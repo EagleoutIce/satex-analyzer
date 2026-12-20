@@ -3617,6 +3617,8 @@ named_enum! {
         Skip => "skip",
         MuSkip => "muskip",
         Toks => "toks",
+        /// LuaTeX manual, "Attributes": an integer whose unset value is -"7FFFFFFF.
+        Attribute => "attribute",
         Box => "box",
         Read => "read",
         Write => "write",

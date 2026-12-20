@@ -234,7 +234,7 @@ impl Machine<'_> {
             (Value::Unknown, Some((quantity, num)), _) => {
                 (Some(num), raw.and_then(Value::exact_ints), Some((sym, quantity, 0)))
             }
-            (Value::Unknown, None, RegKind::Count | RegKind::Dimen) => {
+            (Value::Unknown, None, RegKind::Count | RegKind::Dimen | RegKind::Attribute) => {
                 let quantity = if kind == RegKind::Dimen { Quantity::Dimen } else { Quantity::Int };
                 (register_top(kind), None, Some((sym, quantity, 0)))
             }
@@ -314,7 +314,12 @@ impl Machine<'_> {
             RegKind::MuSkip => (3, FIRST_OTHER_FLOOR),
             RegKind::Box => (4, FIRST_OTHER_FLOOR),
             RegKind::Toks => (5, FIRST_OTHER_FLOOR),
-            RegKind::Read | RegKind::Write | RegKind::Char | RegKind::MathChar | RegKind::UMathChar => {
+            RegKind::Attribute
+            | RegKind::Read
+            | RegKind::Write
+            | RegKind::Char
+            | RegKind::MathChar
+            | RegKind::UMathChar => {
                 return crate::engine::tex::UNNUMBERED;
             }
         };
@@ -582,6 +587,53 @@ impl Machine<'_> {
             Value::OneOf(set) => self.toks_member(sym, set, span),
             _ => vec![self.unknown_text(Unk::Any, span)],
         }
+    }
+
+    /// LuaTeX's `\toksapp` and its relatives (ltx `combine_the_toks`): the text, or the
+    /// register, that follows joins the end or the front of a token register.
+    pub(crate) fn combine_toks(&mut self, how: crate::engine::builtins::Combine, span: Span) {
+        let Some(token) = self.next_x_token() else { return };
+        let target = match token.cs().map(|sym| (sym, self.env.meaning(sym))) {
+            Some((sym, Meaning::Register(RegKind::Toks, _))) => Some(self.storage(sym)),
+            Some((sym, Meaning::Primitive(Primitive::TokensParameter))) => Some(sym),
+            _ => {
+                self.unread(token);
+                self.scan_named(Names::Register, span).map(|n| self.register_sym(RegKind::Toks, n))
+            }
+        };
+        let spread = target.is_none().then(|| self.take_index()).flatten();
+        let Some(next) = self.next_non_blank_x_token() else { return };
+        let braced = self.category_of(next) == Some(Catcode::Begin);
+        let register = matches!(next.cs().map(|s| self.env.meaning(s)), Some(Meaning::Register(RegKind::Toks, _)));
+        self.unread(next);
+        let mut more = match braced || register {
+            true => self.read_general_text(),
+            false => match self.scan_named(Names::Register, next.span) {
+                Some(n) => {
+                    let source = self.register_sym(RegKind::Toks, n);
+                    self.toks_of(source, next.span)
+                }
+                None => vec![self.unknown_text(Unk::Any, next.span)],
+            },
+        };
+        if braced && how.expand {
+            more = self.expand_tokens(Rc::from(more));
+        }
+        let Some(target) = target else {
+            return self.weaken_registers(RegKind::Toks, spread.as_deref(), Value::Unknown, how.global);
+        };
+        if more.is_empty() {
+            return;
+        }
+        let old = self.toks_of(target, span);
+        // An empty register takes another's list without saving its own: the list may outlive
+        // the group.
+        if old.is_empty() && !braced && !how.global && self.env.group_level() > 0 {
+            let both = Value::Toks(Rc::from(Vec::new())).join(&Value::Toks(Rc::from(&more[..])), self.env.sets);
+            self.env.set_value(target, both, true);
+        }
+        let text = if how.front { [more, old].concat() } else { [old, more].concat() };
+        self.assign(target, Value::Toks(Rc::from(text)), how.global, span);
     }
 
     /// `\count0=1`, `\toks@{…}`: a register named by number (tex.web § 1224).

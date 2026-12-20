@@ -32,7 +32,7 @@ impl Machine<'_> {
             Cond::FontChar | Cond::InCsname | Cond::Primitive => self.eval_extra_condition(cond),
             // tex.web § 501; see [`crate::engine::mode`].
             Cond::VMode | Cond::HMode | Cond::InnerMode | Cond::MathMode => self.mode_test(cond),
-            Cond::Opaque => None,
+            Cond::Condition | Cond::Opaque => None,
             Cond::Dim | Cond::AbsDim => {
                 self.abs_from = None;
                 let a = self.scan_dimen();
@@ -724,6 +724,7 @@ impl Machine<'_> {
                 self.abs_from = from.filter(|_| self.abs.is_some());
                 read
             }
+            Some(Primitive::Mode(crate::engine::builtins::ModeCmd::MathStyle(code))) => Some(Value::Int(code.into())),
             // `\the\catcode⟨number⟩` is the category code in force (The TeXbook,
             // ch. 24). expl3 saves and restores its catcodes with it.
             Some(Primitive::CatcodeAssign) => {

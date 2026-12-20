@@ -667,7 +667,7 @@ impl Machine<'_> {
         if self.mode == Modes::RESTRICTED_HORIZONTAL
             && let Some(kind) = self.env.group_kind()
         {
-            let hrule = token.cs().is_some_and(|sym| self.name(self.env.identity(sym)) == "hrule");
+            let hrule = token.cs().is_some_and(|sym| matches!(self.name(self.env.identity(sym)), "hrule" | "nohrule"));
             let msg = if hrule { "\\hrule in a box is dropped" } else { "missing } inserted before vertical material" };
             self.diagnose(Severity::Warning, "mismatched-group", token.span, msg.into());
             if !hrule {
@@ -844,6 +844,7 @@ impl Machine<'_> {
             let set = text.at.get(start..).unwrap_or_default().iter().filter(|s| s.modes == Modes::HORIZONTAL).count();
             self.out.justified_text += set as u64;
         }
+        n.para.lost |= self.engine_value_set("localbox");
         // one line, though the breaker was not followed: it ends with the paragraph
         if n.para.lines == (1, 1) && !n.para.lost && !self.in_inner_list() {
             let text = &mut self.out.facts.text;

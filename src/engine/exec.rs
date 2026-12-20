@@ -189,7 +189,7 @@ fn hull(parts: &[Num]) -> Option<Num> {
 
 fn register_top(kind: RegKind) -> Option<Num> {
     match kind {
-        RegKind::Count => Some(Num::range(value::WORD_MIN, value::WORD_MAX)),
+        RegKind::Count | RegKind::Attribute => Some(Num::range(value::WORD_MIN, value::WORD_MAX)),
         RegKind::Dimen => Some(Num::full(true)),
         _ => None,
     }
@@ -257,6 +257,7 @@ fn zero_of(kind: RegKind) -> Value {
         RegKind::Skip => Value::Glue(Glue::default()),
         RegKind::MuSkip => Value::MuGlue(Glue::default()),
         RegKind::Toks => Value::Toks(Rc::from(Vec::new())),
+        RegKind::Attribute => Value::Int(-value::MAX_INT),
         _ => Value::Int(0),
     }
 }

@@ -1,5 +1,6 @@
 pub mod builtins;
 pub mod commands;
+pub(crate) mod direction;
 pub mod env;
 pub mod exec;
 pub mod hyph;
@@ -13,4 +14,6 @@ pub mod scan;
 pub mod source;
 pub mod tex;
 pub mod tfm;
+pub(crate) mod ucommands;
+pub(crate) mod umath;
 pub mod value;

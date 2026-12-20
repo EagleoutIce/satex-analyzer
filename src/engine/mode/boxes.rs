@@ -8,6 +8,7 @@ impl Machine<'_> {
     /// follow.
     pub(super) fn box_end(&mut self, context: BoxContext, state: BoxState, dims: [Dim; 3]) {
         crate::analysis::observe::box_break(self);
+        let dims = if self.turned() { [Dim::ANY; 3] } else { dims };
         if let BoxContext::Direct | BoxContext::Shift(_) = context {
             let shift = if let BoxContext::Shift(shift) = context { shift } else { Dim::exact(0) };
             crate::analysis::observe::used_at(self, shift);

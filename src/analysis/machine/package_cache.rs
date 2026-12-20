@@ -78,7 +78,7 @@ const STATUSES: [LoadStatus; 8] = [
     LoadStatus::CaseMismatch { on_disk: Sym(0) },
 ];
 const STACK_OPS: [StackOp; 4] = [StackOp::Push, StackOp::Pop, StackOp::Set, StackOp::Current];
-const REGISTERS: [RegKind; 11] = [
+const REGISTERS: [RegKind; 12] = [
     RegKind::Count,
     RegKind::Dimen,
     RegKind::Skip,
@@ -90,6 +90,7 @@ const REGISTERS: [RegKind; 11] = [
     RegKind::Char,
     RegKind::MathChar,
     RegKind::UMathChar,
+    RegKind::Attribute,
 ];
 
 fn index_of<T: PartialEq>(all: &[T], item: &T) -> u8 {

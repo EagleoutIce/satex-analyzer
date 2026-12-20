@@ -761,6 +761,10 @@ impl Machine<'_> {
             Meaning::Primitive(Primitive::FontIdent(font)) => {
                 format!("select font {}", self.font_name_text(font))
             }
+            // ltx `print_cmd_chr`
+            Meaning::Primitive(Primitive::LuaCall { id, protected }) => {
+                format!("{}luacall {id}", if protected { "" } else { "expandable " })
+            }
             // tex.web § 1222: a `\let` copy of a primitive still prints its own
             // name. pgfkeys tests `\meaning` of its `\expanded` copy for that.
             Meaning::Primitive(p) => {

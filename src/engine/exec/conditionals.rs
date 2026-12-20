@@ -435,7 +435,7 @@ impl Machine<'_> {
             Cond::Primitive => 22,
             Cond::AbsNum => 23,
             Cond::AbsDim => 24,
-            Cond::Opaque => return None,
+            Cond::Condition | Cond::Opaque => return None,
         };
         Some(if negate { -code } else { code })
     }

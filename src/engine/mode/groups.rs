@@ -112,6 +112,7 @@ impl Machine<'_> {
             conds: self.conds.len() as u32,
             graf: None,
             looks,
+            direction: Some(0),
         }
     }
 
@@ -351,10 +352,8 @@ impl Machine<'_> {
                     let first = n.first.unwrap_or(Dim::exact(0));
                     [n.wide, first, height.extended_by(n.depth).reduced_by(first)]
                 } else if nest.code == Some(group::VCENTER) {
-                    // tex.web § 736: centred on the axis of the text size,
-                    // as `math_char` reads its fonts.
-                    let by = self.intern("textfont");
-                    let axis = self.family_font(by, 2).and_then(|f| self.font_dimen(f, 22)?.as_dimen());
+                    // tex.web § 736: centred on the axis of the size of the list around it.
+                    let axis = self.axis_height(nest.natural.map_or(0, |n| n.style >> 1));
                     let total = height.extended_by(n.depth);
                     let h = match (axis, total.known()) {
                         // `half` (§ 100) rounds an odd total up.
@@ -453,6 +452,7 @@ impl Machine<'_> {
             // What `\unskip` after `\unhbox` of it, or `\lastskip` after
             // `\unvbox`, sees (§§ 1105, 1110).
             if matches!(kind, BoxState::HBox | BoxState::VBox) {
+                self.note_box_direction(register, nest.direction);
                 self.set_box_last(register, n.tail[0]);
                 self.set_box_under(register, n.tail);
                 // A row it still is: `\unhbox` gives back its cells.
@@ -628,13 +628,22 @@ impl Machine<'_> {
 
     /// A math shift character (tex.web §§ 1137-1138, 1193-1194).
     pub(crate) fn math_shift_token(&mut self, token: Token) {
+        self.math_shift(token, None)
+    }
+
+    /// `kind`: what a LuaTeX `\Ustart…` or `\Ustop…` says, which needs no second `$`.
+    pub(crate) fn math_shift(&mut self, token: Token, kind: Option<bool>) {
         let span = token.span;
+        if self.mode.within(Modes::ANY_MATH) {
+            self.fix_script_space();
+        }
         if let Some(GroupKind::Math { display }) = self.env.group_kind() {
             // tex.web § 1194: the `$` that ends an `\eqno` ends the display
             // too, and needs its second `$`.
             // § 1197 reads it with expansion, before `unsave`.
             let eqno = self.env.nest().is_some_and(|n| matches!(n.part, EQNO | LEQNO));
             if (display || eqno)
+                && kind.is_none()
                 && let Some(next) = self.next_x_token()
                 && self.category_of(next) != Some(Catcode::Math)
             {
@@ -683,7 +692,7 @@ impl Machine<'_> {
         self.end_word();
         // tex.web § 1138: `$$` is display math only in unrestricted
         // horizontal mode.
-        let display = self.mode.meets(Modes::HORIZONTAL) && self.take_math_shift();
+        let display = kind.unwrap_or_else(|| self.mode.meets(Modes::HORIZONTAL) && self.take_math_shift());
         // The lines before a display are packed: `\badness` is theirs (§ 1145, as at `\par`).
         if display {
             self.set_badness(None);
@@ -769,6 +778,10 @@ impl Machine<'_> {
                 }
                 self.new_graf(span, matches!(cmd, ModeCmd::StartPar { indent: true }));
             }
+            // ltx `run_relax`: in math a boundary is nothing, its number is read on.
+            ModeCmd::Horizontal(Material::Boundary { .. }) if self.mode.within(Modes::ANY_MATH) => {}
+            ModeCmd::Horizontal(Material::Boundary { .. })
+                if self.mode.meets(Modes::ANY_MATH) && self.split_mode(token, Modes::ANY_MATH) => {}
             ModeCmd::Horizontal(material) => {
                 if !self.horizontal_material(token) {
                     self.scan_material(material, span);
@@ -809,6 +822,12 @@ impl Machine<'_> {
                     crate::analysis::observe::align(self, crate::analysis::facts::Align::Leaders);
                 }
                 self.scan_box(BoxContext::Leaders, span)
+            }
+            // maincontrol.c `append_local_box`: each line of a paragraph gets the box, so its
+            // height is not followed.
+            ModeCmd::LocalBox => {
+                self.set_engine("localbox", Value::Int(1), false);
+                self.open_list(None, Modes::RESTRICTED_HORIZONTAL, 0, span);
             }
             ModeCmd::ShipOut => {
                 crate::analysis::observe::page(self, span);
@@ -939,7 +958,7 @@ impl Machine<'_> {
             // `unsave` of the math left group and `push_math` of a new one.
             // Another group is `off_save`, read again after its closer; a
             // math shift group makes it "Extra \right".
-            ModeCmd::LeftRight { opens, closes } => {
+            ModeCmd::LeftRight { opens, closes, options } => {
                 let kind = self.env.group_kind();
                 if closes && matches!(kind, Some(GroupKind::Simple | GroupKind::SemiSimple)) {
                     return self.close_group(GroupKind::MathLeft, token);
@@ -950,7 +969,8 @@ impl Machine<'_> {
                     (false, true) => 5,
                     _ => 0,
                 };
-                let code = self.scan_delimiter();
+                let resized = options && self.scan_delimiter_options();
+                let code = self.scan_delimiter().filter(|_| !resized);
                 let math = self.mode.within(Modes::ANY_MATH);
                 if let Some(small) = code.map(|c| c >> 12 & 0xfff).filter(|&s| s > 0)
                     && math

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::engine::linebreak::Kp;
+use crate::engine::umath::{MathParam, size_style, style_number};
 
 const INF_PENALTY: i64 = 10000;
 
@@ -79,8 +80,7 @@ impl Machine<'_> {
         }
         let (z, s) = (self.dimen_parameter("displaywidth"), self.dimen_parameter("displayindent"));
         // § 1199: `e`, the number's width, and `q`, with a quad of space.
-        let quad = self.size_font(0);
-        let quad = self.family_font(quad, 2).and_then(|f| self.font_dimen(f, 6)?.as_dimen());
+        let quad = self.math_param(MathParam::Quad, style_number(0, false));
         // Each way the display may go, as the items it appends: a box, or glue (`None`).
         let mut ways: Vec<Vec<Option<[Dim; 2]>>> = Vec::new();
         let (g1, g2) = (above.join(short_above), below.join(short_below));
@@ -310,68 +310,53 @@ impl Machine<'_> {
         self.math_atom(class, fam, ch);
     }
 
-    /// tex.web §§ 764-766: the space between atoms of type `left` and
-    /// `right` in text style (0 ord … 7 inner): none, or `\thinmuskip`,
-    /// `\medmuskip` or `\thickmuskip` at their natural width.
-    pub(super) fn math_space(&mut self, left: Option<i8>, right: u8, size: u8) -> Dim {
-        let Some(left) = left else { return Dim::exact(0) };
-        // The spaces of the table that hold in text style only.
-        if matches!(Self::space_code(left, right), Some(b'0'))
-            || (size > 0 && matches!(Self::space_code(left, right), Some(b'2'..=b'4')))
-        {
-            return Dim::exact(0);
-        }
-        let Some(name) = Self::space_name(Some(left), right) else { return Dim::ANY };
-        let sym = self.intern(name);
-        let Value::MuGlue(g) = self.env.value(sym) else { return Dim::ANY };
-        self.mu_width(g.width, size).map_or(Dim::ANY, Dim::exact)
-    }
-
-    /// tex.web § 764: the entry of the spacing table between atoms of
-    /// types `left` and `right`.
-    pub(super) fn space_code(left: i8, right: u8) -> Option<u8> {
+    /// tex.web §§ 764, 766: the muskip between atoms of types `left` and `right` (0 ord …
+    /// 7 inner) at text or a script's size (`small`), where the table has one.
+    pub(crate) fn space_name(left: u8, right: u8, small: bool) -> Option<&'static str> {
         const TABLE: [&[u8; 8]; 8] =
             [b"02340001", b"22*40001", b"33**3**3", b"44*04004", b"00*00000", b"02340001", b"11*11111", b"12341011"];
-        let row = usize::try_from(left).ok().and_then(|l| TABLE.get(l))?;
-        row.get(usize::from(right)).copied()
-    }
-
-    /// The muskip that spaces atoms of types `left` and `right` in text
-    /// style, where one does.
-    pub(super) fn space_name(left: Option<i8>, right: u8) -> Option<&'static str> {
-        match Self::space_code(left?, right)? {
-            b'1' | b'2' => Some("thinmuskip"),
-            b'3' => Some("medmuskip"),
-            b'4' => Some("thickmuskip"),
+        match TABLE.get(usize::from(left))?.get(usize::from(right))? {
+            b'2' => Some("thinmuskip"),
+            b'1' if !small => Some("thinmuskip"),
+            b'3' if !small => Some("medmuskip"),
+            b'4' if !small => Some("thickmuskip"),
             _ => None,
         }
     }
 
-    /// The stretch and shrink of the muskip `name`, where known.
-    pub(super) fn muskip_stretch(&mut self, name: &str) -> Option<(Scaled, Scaled)> {
-        let sym = self.intern(name);
-        match self.env.value(sym) {
-            Value::MuGlue(g) => Some((g.stretch.amount, g.shrink.amount)),
-            _ => None,
+    /// The muglue between atoms of types `left` and `right` in `style`
+    /// ([`style_number`]): `None` where there is none, unknown after an atom not known.
+    fn atom_muglue(&mut self, left: Option<i8>, right: u8, style: u8) -> Option<Value> {
+        u8::try_from(left?).map_or(Some(Value::Unknown), |left| self.atom_space(left, right, style))
+    }
+
+    /// That glue's width.
+    fn muglue_width(&mut self, glue: &Option<Value>, style: u8) -> Dim {
+        match glue {
+            None => Dim::exact(0),
+            Some(Value::MuGlue(g)) => self.mu_width(g.width, style).map_or(Dim::ANY, Dim::exact),
+            Some(_) => Dim::ANY,
         }
     }
 
-    /// A width in math units in math size `size` (tex.web §§ 716-717, 732):
-    /// `cur_mu` is the math quad over 18, applied as `n.f`.
-    pub(crate) fn mu_width(&mut self, width: Scaled, size: u8) -> Option<Scaled> {
+    /// A width in math units in `style` (tex.web §§ 716-717, 732): `cur_mu` is the math quad
+    /// over 18, applied as `n.f`. LuaTeX takes the quad of the size's plain style, but after a
+    /// style command that style's own: not known where the two differ.
+    pub(crate) fn mu_width(&mut self, width: Scaled, style: u8) -> Option<Scaled> {
         const UNIT: i64 = 1 << 16;
-        let by = self.size_font(size);
-        let quad = self.family_font(by, 2).and_then(|f| self.font_dimen(f, 6)).and_then(|v| v.as_dimen());
-        let m = quad.and_then(|q| crate::engine::value::x_over_n(q, 18))?;
+        let quad = self.math_param(MathParam::Quad, size_style(style))?;
+        if self.math_param(MathParam::Quad, style) != Some(quad) {
+            return None;
+        }
+        let m = crate::engine::value::x_over_n(quad, 18)?;
         let (n, f) = (m.div_euclid(UNIT), m.rem_euclid(UNIT));
         let y = crate::engine::scan::xn_over_d(width, f, UNIT).0;
         n.checked_mul(width).and_then(|v| v.checked_add(y)).filter(|w| w.abs() <= crate::engine::value::MAX_DIMEN)
     }
 
-    /// The math size of the formula being built: 0 text, 1 script, 2
-    /// scriptscript.
-    pub(crate) fn math_size(&self) -> u8 {
-        self.natural.map_or(0, |n| n.style >> 1)
+    /// The style of the formula being built ([`style_number`]).
+    pub(crate) fn math_style(&self) -> u8 {
+        self.natural.map_or(style_number(0, false), |n| style_number(n.style, n.display))
     }
 
     /// Whether the list being built is inline math whose atoms are followed.
@@ -407,22 +392,27 @@ impl Machine<'_> {
             self.take_back(n, back);
             left = Some(0);
         }
-        let size = n.style >> 1;
-        let space = self.math_space(left, t, size);
-        if let Some(name) = Self::space_name(left, t) {
-            let spec = self.muskip_stretch(name);
+        let style = style_number(n.style, n.display);
+        let glue = self.atom_muglue(left, t, style);
+        let space = self.muglue_width(&glue, style);
+        if let Some(glue) = &glue {
+            let spec = match glue {
+                Value::MuGlue(g) => Some((g.stretch.amount, g.shrink.amount)),
+                _ => None,
+            };
             n.math_breaks = Self::more_breaks(n.math_breaks, spec);
         }
         if t == 2 {
-            let ord = self.math_space(left, 0, size);
+            let ord = self.atom_muglue(left, 0, style);
+            let ord = self.muglue_width(&ord, style);
             n.math_bin = Some(match (space.known(), ord.known()) {
                 (Some(a), Some(b)) => a - b,
                 _ => Scaled::MIN,
             });
         }
         let mut items = self.math_penalty(n, Some(t));
-        if let Some(glue) = self.math_spacing(left, t, size) {
-            match glue {
+        if let Some(glue) = glue {
+            match self.math_spacing(glue, style) {
                 Some(g) => items.extend([Kp::Penalty(INF_PENALTY), g]),
                 None => Self::math_lost(n),
             }
@@ -438,27 +428,17 @@ impl Machine<'_> {
         space
     }
 
-    /// tex.web § 766: the glue between atoms of types `left` and `right` at
-    /// `size`, in points (§ 716 `math_glue`): `None` where there is none,
-    /// `Some(None)` where it is not known.
-    fn math_spacing(&mut self, left: Option<i8>, right: u8, size: u8) -> Option<Option<Kp>> {
-        let code = Self::space_code(left?, right)?;
-        if !(code == b'1' || size == 0 && matches!(code, b'2'..=b'4')) {
-            return None;
-        }
-        let name = Self::space_name(left, right)?;
-        let sym = self.intern(name);
-        let Value::MuGlue(g) = self.env.value(sym) else { return Some(None) };
-        let mut mu = |amount: Scaled, order: u8| if order == 0 { self.mu_width(amount, size) } else { Some(amount) };
-        Some((|| {
-            Some(Kp::Glue {
-                w: mu(g.width, 0)?,
-                st: mu(g.stretch.amount, g.stretch.order)?,
-                sto: g.stretch.order,
-                sh: mu(g.shrink.amount, g.shrink.order)?,
-                sho: g.shrink.order,
-            })
-        })())
+    /// The muglue `glue` in points (tex.web § 716 `math_glue`), where known.
+    fn math_spacing(&mut self, glue: Value, style: u8) -> Option<Kp> {
+        let Value::MuGlue(g) = glue else { return None };
+        let mut mu = |amount: Scaled, order: u8| if order == 0 { self.mu_width(amount, style) } else { Some(amount) };
+        Some(Kp::Glue {
+            w: mu(g.width, 0)?,
+            st: mu(g.stretch.amount, g.stretch.order)?,
+            sto: g.stretch.order,
+            sh: mu(g.shrink.amount, g.shrink.order)?,
+            sho: g.shrink.order,
+        })
     }
 
     /// tex.web § 767: the penalty after the binary or relation atom before,
@@ -658,18 +638,20 @@ impl Machine<'_> {
         let codes = n.atoms.codes()?;
         (self.replay(Self::restart(*n, base), codes)? == [n.along, n.height, n.depth]).then_some(())?;
         let z = self.atoms_size(codes, n.style)?;
-        let by = self.size_font(style >> 1);
-        let (sy, ex) = (self.family_font(by, 2)?, self.family_font(by, 3)?);
-        let mut param = |f, k| self.font_dimen(f, k).and_then(|v| v.as_dimen());
-        let (axis, drt) = (param(sy, 22)?, param(ex, 8)?);
-        let thickness = if rule { drt } else { 0 };
-        let (mut up, mut down) = (param(sy, if rule { 9 } else { 10 })?, param(sy, 12)?);
+        use MathParam as P;
+        let axis = self.axis_height(style >> 1)?;
+        let mut param = |p| self.math_param(p, style_number(style, false));
+        let (mut up, mut down) = match rule {
+            true => (param(P::FractionNumUp)?, param(P::FractionDenomDown)?),
+            false => (param(P::StackNumUp)?, param(P::StackDenomDown)?),
+        };
         if rule {
-            let (clr, delta) = (thickness, half(thickness));
-            up += (clr - ((up - x[2]) - (axis + delta))).max(0);
-            down += (clr - ((axis - delta) - (z[1] - down))).max(0);
+            let delta = half(param(P::FractionRule)?);
+            let (above, below) = (param(P::FractionNumVgap)?, param(P::FractionDenomVgap)?);
+            up += (above - ((up - x[2]) - (axis + delta))).max(0);
+            down += (below - ((axis - delta) - (z[1] - down))).max(0);
         } else {
-            let delta = half(3 * drt - ((up - x[2]) - (z[1] - down)));
+            let delta = half(param(P::StackVgap)? - ((up - x[2]) - (z[1] - down)));
             if delta > 0 {
                 up += delta;
                 down += delta;
@@ -737,7 +719,7 @@ impl Machine<'_> {
         n.along = n.along.extended_by(space);
         if t == 1 {
             n.atoms.push(t, fam, ch);
-            *self.natural = self.math_op(n, &m, z, ch, by);
+            *self.natural = self.math_op(n, &m, z, ch);
             return;
         }
         let (mut size, mut prev) = ([b.width, b.height, b.depth], Some((fam, font, ch)));
@@ -804,14 +786,23 @@ impl Machine<'_> {
             return None;
         }
         if code & RADICAL != 0 {
-            let (sy, ex) = (self.family_font(by, 2)?, self.family_font(by, 3)?);
-            let rule = self.font_dimen(ex, 8)?.as_dimen()?;
-            let mut clr = rule + if display { self.font_dimen(sy, 5)?.as_dimen()? } else { rule }.abs() / 4;
-            let v = h + d + clr + rule;
+            use MathParam as P;
+            let style_no = style_number(style, display);
+            let mut clr = self.math_param(P::RadicalVgap, style_no)?;
+            // An old font's rule is as thick as the sign is high; LuaTeX's takes a given one.
+            let given = match self.math_param_given(P::RadicalRule, style_no) {
+                true => Some(self.math_param(P::RadicalRule, style_no)?),
+                false => None,
+            };
+            let v = h + d + clr + given.map_or_else(|| self.math_param(P::FractionRule, style_no), Some)?;
             let [yw, yh, yd] = self.var_delimiter(code & !RADICAL, style >> 1, [v, v], false)?.map(Dim::known);
             let (yw, yh, yd) = (yw?, yh?, yd?);
+            let rule = given.unwrap_or(yh);
+            let kern =
+                if self.out.plugins.engine.has_luatex() { self.math_param(P::RadicalKern, style_no)? } else { yh };
+            let yd = yd + yh - rule;
             clr += half((yd - (h + d + clr)).max(0));
-            return Some([yw + w.max(0), (h + clr + yh + yh.max(0)).max(0), (yd - h - clr).max(d)]);
+            return Some([yw + w.max(0), (h + clr + rule + kern.max(0)).max(0), (yd - h - clr).max(d)]);
         }
         let f = self.family_font(by, i64::from(code >> 8 & 0xf))?;
         let (m, at) = (self.font_metrics(f)?, self.font_size(f)?);
@@ -887,8 +878,7 @@ impl Machine<'_> {
 
     /// tex.web § 703 `axis_height` of math size `size`.
     pub(super) fn axis_height(&mut self, size: u8) -> Option<Scaled> {
-        let by = self.size_font(size);
-        self.family_font(by, 2).and_then(|f| self.font_dimen(f, 22)?.as_dimen())
+        self.math_param(MathParam::Axis, style_number(2 * size, false))
     }
 
     /// tex.web §§ 706-714 `var_delimiter`: delimiter `code`'s box in math size `size`, centred
@@ -1018,11 +1008,14 @@ impl Machine<'_> {
         m: &crate::engine::tfm::Metrics,
         z: Scaled,
         ch: u32,
-        by: Sym,
     ) -> Option<Natural> {
+        // LuaTeX: a given `\Umathoperatorsize` picks a variant as a delimiter of that size.
+        if n.display && self.math_param_given(MathParam::OperatorSize, style_number(n.style, true)) {
+            return None;
+        }
         let ch = m.successor(ch).filter(|&c| n.display && m.has_char(c)).unwrap_or(ch);
         let b = m.char_box(ch, z)?;
-        let axis = self.family_font(by, 2).and_then(|f| self.font_dimen(f, 22)?.as_dimen())?;
+        let axis = self.axis_height(n.style >> 1)?;
         // `clean_box` hpacks the character and its italic kern from zero (§ 720).
         let (w, h, d) = (b.width + b.italic, b.height.max(0), b.depth.max(0));
         let shift = half(h - d) - axis;
@@ -1050,8 +1043,7 @@ impl Machine<'_> {
         if let Some((_, font, ch)) = alone {
             let (m, z) = (self.font_metrics(font)?, self.font_size(font)?);
             [n.along, n.height, n.depth] = before;
-            let by = self.size_font(n.style >> 1);
-            return self.math_op(n, &m, z, ch, by);
+            return self.math_op(n, &m, z, ch);
         }
         if let (Some(b), Some(width)) = (n.math_box.as_mut(), width) {
             b.op = Some(Op { italic: 0, width, limits: n.display, before });
@@ -1076,14 +1068,19 @@ impl Machine<'_> {
     /// character, the family of a variable one from `\fam` where that is one.
     pub(super) fn math_class(&mut self, c: u32) -> Option<(i64, i64, u32)> {
         let code = char::from_u32(c).and_then(|ch| self.char_code_known(crate::engine::builtins::CodeTable::Math, ch));
-        let code = code.filter(|&v| (0..0x8000).contains(&v))?;
-        let (class, fam, ch) = (code >> 12, (code >> 8) & 0xf, (code & 0xff) as u32);
+        let engine = self.out.plugins.engine;
+        let code = code.filter(|&v| v >= 0 && !crate::engine::builtins::math_code_is_active(v, engine))?;
+        let (class, fam, ch) = match engine.has_unicode_math() {
+            true => crate::engine::builtins::split_math_code(code, engine),
+            false => (code >> 12, (code >> 8) & 0xf, code & 0xff),
+        };
+        let ch = ch as u32;
         if class != 7 {
             return Some((class, fam, ch));
         }
         let sym = self.intern("fam");
         match self.env.value(sym) {
-            Value::Int(f) if (0..16).contains(&f) => Some((class, f, ch)),
+            Value::Int(f) if (0..if engine.has_unicode_math() { 256 } else { 16 }).contains(&f) => Some((class, f, ch)),
             Value::Int(_) => Some((class, fam, ch)),
             _ => None,
         }
@@ -1216,8 +1213,13 @@ impl Machine<'_> {
                 return;
             }
         };
-        let (here, below) = (n.style >> 1, ((n.style >> 1) + 1).min(2));
-        let (here, below) = (self.size_font(here), self.size_font(below));
+        // mlist.c `make_scripts`: another mode sets scripts at fixed shifts.
+        if self.out.plugins.engine.has_luatex() && self.int_parameter("mathscriptsmode") != Some(0) {
+            *self.natural = None;
+            return;
+        }
+        use MathParam as P;
+        let style = style_number(n.style, n.display);
         let op = n.math_box.and_then(|b| b.op).filter(|_| char_nucleus.is_none());
         if let Some(op) = op.filter(|o| o.limits) {
             let present = [flip.is_some() || !sup, flip.is_some() || sup];
@@ -1226,9 +1228,8 @@ impl Machine<'_> {
         }
         let drops = match n.math_box {
             Some(Nucleus { height: bh, depth: bd, .. }) if char_nucleus.is_none() => {
-                let ss = self.family_font(below, 2);
-                let mut sparam = |k| ss.and_then(|f| self.font_dimen(f, k)).and_then(|v| v.as_dimen());
-                let (Some(sup_drop), Some(sub_drop)) = (sparam(18), sparam(19)) else {
+                let drops = [P::SupShiftDrop, P::SubShiftDrop].map(|p| self.math_param(p, style));
+                let [Some(sup_drop), Some(sub_drop)] = drops else {
                     *self.natural = None;
                     return;
                 };
@@ -1236,14 +1237,13 @@ impl Machine<'_> {
             }
             _ => (0, 0),
         };
-        let (sy, ex) = (self.family_font(here, 2), self.family_font(here, 3));
-        let mut param = |k| sy.and_then(|f| self.font_dimen(f, k)).and_then(|v| v.as_dimen());
-        // The shift up is `sup1` in display style, `sup2`, `sup3` where cramped; the shift down
-        // `sub1`, `sub2` beside a superscript (§§ 757-759).
+        // The shifts and the limits to them (§§ 757-759), the shift down beside a superscript
+        // another one.
         let both = flip.is_some();
-        let k = if n.display && n.style & 1 == 0 { 13 } else { 14 + usize::from(n.style & 1) };
-        let (up, down) = (param(k), param(16 + usize::from(both)));
-        let (Some(x_height), Some(up), Some(down)) = (param(5), up, down) else {
+        let down = if both { P::SubSupShiftDown } else { P::SubShiftDown };
+        let params = [P::SupShiftUp, down, P::SupBottomMin, P::SubTopMax, P::SubSupVgap, P::SupSubBottomMax]
+            .map(|p| self.math_param(p, style));
+        let [Some(up), Some(down), Some(bottom_min), Some(top_max), Some(vgap), Some(bottom_max)] = params else {
             *self.natural = None;
             return;
         };
@@ -1253,19 +1253,15 @@ impl Machine<'_> {
             (_, Some(op)) => Dim::exact(op.italic),
             _ => Dim::exact(0),
         };
-        let ss = self.dimen_parameter("scriptspace");
-        let mut shift_up = drops.0.max(up).max(sup_box[2] + x_height.abs() / 4);
+        let ss = self.script_space(style);
+        let mut shift_up = drops.0.max(up).max(sup_box[2] + bottom_min);
         let mut shift_down = drops.1.max(down);
         let mut cols = Dim::exact(w);
         if both {
-            let Some(thick) = ex.and_then(|f| self.font_dimen(f, 8)?.as_dimen()) else {
-                *self.natural = None;
-                return;
-            };
             let gap = (shift_up - sup_box[2]) - (sub_box[1] - shift_down);
-            if gap < 4 * thick {
-                shift_down = 4 * thick - (shift_up - sup_box[2]) + sub_box[1];
-                let psi = (x_height * 4).abs() / 5 - (shift_up - sup_box[2]);
+            if gap < vgap {
+                shift_down = vgap - (shift_up - sup_box[2]) + sub_box[1];
+                let psi = bottom_max - (shift_up - sup_box[2]);
                 if psi > 0 {
                     shift_up += psi;
                     shift_down -= psi;
@@ -1273,7 +1269,7 @@ impl Machine<'_> {
             }
             cols = Dim::exact(sub_box[0]).max(delta.extended_by(Dim::exact(sup_box[0])));
         } else {
-            shift_down = shift_down.max(height - (x_height * 4).abs() / 5);
+            shift_down = shift_down.max(height - top_max);
         }
         let (h, d) = match (both, sup) {
             (true, _) => (sup_box[1] + shift_up, sub_box[2] + shift_down),
@@ -1308,11 +1304,17 @@ impl Machine<'_> {
         present: [bool; 2],
         record: Scripted,
     ) {
-        let ex = self.size_font(n.style >> 1);
-        let ex = self.family_font(ex, 3);
-        let spacing: Option<Vec<Scaled>> =
-            (9..=13).map(|k| ex.and_then(|f| self.font_dimen(f, k)?.as_dimen())).collect();
-        let Some(&[s1, s2, s3, s4, s5]) = spacing.as_deref() else {
+        use MathParam as P;
+        let gaps = [
+            P::LimitAboveVgap,
+            P::LimitBelowVgap,
+            P::LimitAboveBgap,
+            P::LimitBelowBgap,
+            P::LimitAboveKern,
+            P::LimitBelowKern,
+        ];
+        let gaps = gaps.map(|p| self.math_param(p, style_number(n.style, n.display)));
+        let [Some(s1), Some(s2), Some(s3), Some(s4), Some(above), Some(below)] = gaps else {
             *self.natural = None;
             return;
         };
@@ -1321,11 +1323,11 @@ impl Machine<'_> {
         let (mut height, mut depth) = (y.height, y.depth);
         if present[1] {
             width = width.max(xw);
-            height += s5 + xh + xd + (s3 - xd).max(s1);
+            height += above + xh + xd + (s3 - xd).max(s1);
         }
         if present[0] {
             width = width.max(zw);
-            depth += s5 + zh + zd + (s4 - zh).max(s2);
+            depth += below + zh + zd + (s4 - zh).max(s2);
         }
         let [along, h, d] = op.before;
         let after = along.extended_by(Dim::exact(width));

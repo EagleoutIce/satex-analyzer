@@ -17,8 +17,8 @@ use std::rc::Rc;
 
 use crate::analysis::facts::{Load, LoadStatus};
 use crate::analysis::machine::{Machine, Unk};
-use crate::engine::builtins::{LoadKind, LuaOp, OccKind};
-use crate::engine::tex::{Catcode, CatcodeTable, Span, Sym, Tok, Token};
+use crate::engine::builtins::{LoadKind, LuaOp, OccKind, Primitive};
+use crate::engine::tex::{Catcode, CatcodeTable, Meaning, Span, Sym, Tok, Token};
 use crate::engine::value::Value;
 
 /// The Lua files a run has read and its Lua state.  The catcode tables
@@ -124,6 +124,25 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
             let Some(n) = m.scan_number() else { return };
             select(m, n);
         }
+        LuaOp::Call { bytecode, .. } => {
+            let n = m.scan_int();
+            call(m, n, bytecode, by, span);
+        }
+        LuaOp::LateCall => {
+            m.scan_int();
+        }
+        // ltx `shorthand_def_cmd`, `lua_def_code`
+        LuaOp::Def => {
+            let span = m.definition_site(span);
+            let protected = m.prefixes.protected;
+            let Some(name) = m.read_r_token() else { return };
+            m.read_equals();
+            let meaning = match m.scan_int().and_then(|n| u32::try_from(n).ok()) {
+                Some(id) => Meaning::Primitive(Primitive::LuaCall { id, protected }),
+                None => Meaning::Unknown,
+            };
+            m.define(name, meaning, by, crate::engine::builtins::DefMode::Declare, span);
+        }
     }
 }
 
@@ -210,6 +229,20 @@ pub fn engine_version(cfg: &crate::project::config::Config) -> i64 {
 /// `\luatexversion` of the `luatex` on `PATH`, asked once per process.
 pub fn installed_version() -> Option<i64> {
     version_in(&crate::caches::distribution::engine_banner("luatex")?)
+}
+
+/// The banner of the `luatex` on `PATH`, else of [`LUATEX_VERSION`].
+pub fn banner() -> String {
+    crate::caches::distribution::engine_banner("luatex")
+        .filter(|b| version_in(b).is_some())
+        .unwrap_or_else(|| "This is LuaTeX, Version 1.24.0 (TeX Live 2026)".into())
+}
+
+/// `\luatexrevision`: what follows the version in the banner, "0" of 1.24.0.
+pub fn revision() -> String {
+    let banner = banner();
+    let version = banner.split("Version ").nth(1).and_then(|v| v.split_whitespace().next());
+    version.and_then(|v| v.split('.').nth(2)).unwrap_or("0").to_string()
 }
 
 /// The version a banner names: "Version 1.24.0" is 124.
@@ -497,11 +530,11 @@ fn defined_names(tokens: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// A Lua-defined command: it calls function `id` (see
+/// Calls Lua function `id`, or the one of bytecode register `id` (see
 /// [`run::function`]).  When that does not run to its end, what
 /// it reads and what it puts back are unknown.
-pub fn call(m: &mut Machine, id: u32, by: Sym, span: Span) {
-    match run::function(m, id, span) {
+pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Span) {
+    match id.and_then(|id| run::function(m, id, bytecode, span)) {
         Some(tokens) => m.push_tokens(Rc::from(tokens)),
         None => {
             m.note_gap("lua-function", by, span);

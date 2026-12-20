@@ -129,7 +129,7 @@ impl Machine<'_> {
             // tex.web § 463 `scan_rule_spec`: a `\vrule` is 0.4pt wide unless
             // said otherwise, its height and depth running. An `\hrule` is
             // 0.4pt high and nothing deep, its width running.
-            Material::Rule => {
+            Material::Rule { shown } => {
                 let [width, height, depth] = self.scan_rule_spec();
                 // A formula's list takes a `\vrule` as a line does (§ 1056).
                 let item = match self.list_kind() {
@@ -145,13 +145,15 @@ impl Machine<'_> {
                     },
                     _ => Item::Unknown,
                 };
-                crate::analysis::observe::rule(
-                    self,
-                    self.mode.meets(Modes::ANY_HORIZONTAL),
-                    [width, height, depth],
-                    span,
-                );
-                self.note_content(&item);
+                if shown {
+                    crate::analysis::observe::rule(
+                        self,
+                        self.mode.meets(Modes::ANY_HORIZONTAL),
+                        [width, height, depth],
+                        span,
+                    );
+                    self.note_content(&item);
+                }
                 self.append_item(item);
             }
             Material::Glue => {
@@ -180,6 +182,25 @@ impl Machine<'_> {
                 crate::analysis::observe::glue(self, glue, self.mode.meets(Modes::ANY_VERTICAL));
                 self.append_item(Item::glue(Some(0), Some(glue)))
             }
+            // It may kern with a neighbour: its place has no known size.
+            Material::Ghost => {
+                self.next_x_token();
+                self.append_item(Item::Unknown);
+            }
+            // LuaTeX sets ligatures and then kerns over a whole word's nodes: a boundary in it
+            // stops the first, not the second.
+            Material::NoBoundary | Material::Boundary { .. } if self.out.plugins.engine.has_luatex() => {
+                if material == (Material::Boundary { number: true }) {
+                    self.scan_int();
+                }
+                if let Some(n) = &mut *self.natural {
+                    match n.pending {
+                        Some(_) => n.no_boundary = true,
+                        None => n.pushed(Last::Node(crate::engine::direction::OTHER_NODE)),
+                    }
+                }
+            }
+            Material::Boundary { .. } => {}
             Material::NoBoundary => {
                 if let Some(n) = &mut *self.natural {
                     n.no_boundary = true;
@@ -188,7 +209,19 @@ impl Machine<'_> {
             }
             // tex.web §§ 831, 1117: a discretionary is a legal breakpoint,
             // and the last node; `\-` one with no width before a break.
-            Material::Discretionary | Material::Hyphen => {
+            Material::Discretionary | Material::Hyphen | Material::ExHyphen => {
+                if material == Material::ExHyphen {
+                    let sym = self.intern("exhyphenchar");
+                    match self.env.value(sym).as_int().map(u32::try_from) {
+                        Some(Ok(c)) if c > 0 => {
+                            self.end_word();
+                            self.append_char(c);
+                            self.end_word();
+                        }
+                        Some(_) => {}
+                        None => self.append_item(Item::Unknown),
+                    }
+                }
                 if let Some(n) = &mut *self.natural {
                     n.para.breakpoints = n.para.breakpoints.saturating_add(1);
                     n.para.items = None;
@@ -956,7 +989,7 @@ impl Machine<'_> {
                 // tex.web § 463: a `\vrule` 0.4pt wide, an `\hrule` 0.4pt
                 // high and nothing deep, the rest running.
                 Meaning::Primitive(Primitive::Mode(
-                    rule @ (ModeCmd::Horizontal(Material::Rule) | ModeCmd::Vertical(Material::Rule)),
+                    rule @ (ModeCmd::Horizontal(Material::Rule { .. }) | ModeCmd::Vertical(Material::Rule { .. })),
                 )) if context == BoxContext::Leaders => {
                     let vrule = matches!(rule, ModeCmd::Horizontal(_));
                     let [w, h, d] = self.scan_rule_spec();
@@ -1307,8 +1340,12 @@ impl Machine<'_> {
             BoxCmd::VTop => (Some(group::VTOP), Modes::INTERNAL_VERTICAL),
             BoxCmd::VCenter => (Some(group::VCENTER), Modes::INTERNAL_VERTICAL),
         };
+        let direction = self.out.plugins.engine.has_luatex().then(|| self.scan_box_direction(span));
         let to = self.scan_spec();
         self.open_list(code, modes, 0, span);
+        if let Some(direction) = direction {
+            self.begin_box_direction(direction);
+        }
         // An hbox's items: its badness sums them (§ 658), `\unhbox` puts them back (§ 1110).
         if modes == Modes::RESTRICTED_HORIZONTAL
             && let Some(n) = &mut *self.natural

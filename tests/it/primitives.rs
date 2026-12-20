@@ -1,4 +1,4 @@
-//! Every engine primitive must be known (even `Unmodeled` ones) for `\ifx`.
+//! Every engine primitive must be known for `\ifx`.
 //! Which engine has which name was probed against the TeX Live 2026 binaries
 //! (see `engine_catalogs_match_the_installed_engines` in `tests/it/engine.rs`),
 //! and the tables are checked against the TeX Live 2023 measurements in
@@ -679,7 +679,8 @@ fn parameter_kinds_match_the_measured_value_classes() {
                 continue;
             }
             let class = match p {
-                Primitive::IntegerParameter => "int",
+                Primitive::IntegerParameter
+                | Primitive::Special(satex::engine::builtins::Special::Direction { named: false }) => "int",
                 Primitive::DimenParameter => "dimen",
                 Primitive::GlueParameter { mu: false } => "glue",
                 Primitive::GlueParameter { mu: true } => "muglue",

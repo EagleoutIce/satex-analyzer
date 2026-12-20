@@ -23,6 +23,8 @@ macro_rules! named_enum {
                 }
             }
 
+            // Not every list is read back from its names.
+            #[allow(dead_code)]
             pub fn parse(name: &str) -> Option<$name> {
                 Self::ALL.iter().copied().find(|value| value.as_str() == name)
             }

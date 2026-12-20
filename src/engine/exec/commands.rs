@@ -28,7 +28,6 @@ impl Machine<'_> {
             ) | Primitive::Accent
                 | Primitive::Pdf(_)
                 | Primitive::Command(_)
-                | Primitive::Unmodeled
                 | Primitive::AlignMark
                 | Primitive::AlignTab
                 | Primitive::Lua(_)
@@ -102,6 +101,7 @@ impl Machine<'_> {
         // tex.web § 1269: the `\afterassignment` token is put back only
         // once the assignment it followed is done.
         if crate::engine::builtins::assignment(p)
+            && !matches!(p, Primitive::Command(crate::engine::builtins::Syntax::CombineToks(_)))
             && let Some(token) = self.after_assignment.take()
         {
             self.unread(token);
@@ -169,6 +169,7 @@ impl Machine<'_> {
                     | P::Defer(_)
                     | P::OpenIn
                     | P::CloseIn
+                    | P::Command(crate::engine::builtins::Syntax::CombineToks(_))
                     | P::Prefix(Prefix::Immediate)
             ),
         };
@@ -185,7 +186,12 @@ impl Machine<'_> {
         }) {
             self.prefixes.immediate = false;
             // tex.web § 1213: these say how a macro is made, and nothing else is one.
-            if shape && !matches!(p, Some(P::Relax | P::Prefix(_) | P::Def { .. })) {
+            if shape
+                && !matches!(
+                    p,
+                    Some(P::Relax | P::Prefix(_) | P::Def { .. } | P::Lua(crate::engine::builtins::LuaOp::Def))
+                )
+            {
                 let text = format!("You can't use `\\long' or `\\outer' or `\\protected' with {}", name(self));
                 self.diagnose(Severity::Warning, "misused-command", span, text);
             }
@@ -344,6 +350,7 @@ impl Machine<'_> {
                 self.diagnose(Severity::Warning, "extra-endcsname", span, "\\endcsname without \\csname".into())
             }
 
+            P::If(crate::engine::builtins::Cond::Condition) => {}
             P::If(cond) => self.conditional(cond, by, span, false),
             P::Unless => {
                 let Some(next) = self.next_token() else { return };
@@ -492,7 +499,7 @@ impl Machine<'_> {
 
             P::Message { .. } => self.message(by, span),
             P::Lua(op) => crate::plugins::lua::primitive(self, op, by, span),
-            P::LuaCall { id, .. } => crate::plugins::lua::call(self, id, by, span),
+            P::LuaCall { id, .. } => crate::plugins::lua::call(self, Some(id.into()), false, by, span),
             P::Docstrip(op) => crate::project::literate::docstrip(self, op, span),
             P::Accent => {
                 if !self.horizontal_material(Token::new(Tok::Cs(by), span)) {
@@ -532,7 +539,7 @@ impl Machine<'_> {
                     let kern = self.scan_mu_dimen();
                     match kern.filter(|_| self.math_followed()) {
                         Some(k) => {
-                            let width = self.mu_width(k, self.math_size());
+                            let width = self.mu_width(k, self.math_style());
                             self.append_item(crate::engine::mode::Item::Kern(width));
                             // tex.web § 424: `\lastkern` reads a math kern
                             // in mu, before § 717 converts it.
@@ -551,7 +558,7 @@ impl Machine<'_> {
                 let glue = self.scan_glue(true);
                 match glue.filter(|_| self.math_followed()) {
                     Some(g) => {
-                        let width = self.mu_width(g.width, self.math_size());
+                        let width = self.mu_width(g.width, self.math_style());
                         // Glue that neither stretches nor shrinks keeps its
                         // formula one rigid box to the line breaker.
                         let rigid = g.stretch.amount == 0 && g.shrink.amount == 0;
@@ -577,9 +584,10 @@ impl Machine<'_> {
                     self.template_next_cell(false, span);
                 }
             }
-            P::Unmodeled | P::AlignMark => {
-                self.note_gap("unmodeled-primitive", by, span);
-                self.widen_mode(true);
+            // LuaTeX's `\alignmark` is a `#`, which no mode takes (§ 1045).
+            P::AlignMark => {
+                let text = "You can't use `macro parameter character #' here".into();
+                self.diagnose(Severity::Warning, "macro-parameter-character", span, text);
             }
             P::GlueParameter { .. }
             | P::TokensParameter
@@ -762,7 +770,7 @@ impl Machine<'_> {
         }
     }
 
-    pub(super) fn primitive_let(&mut self, by: Sym, span: Span, global: bool, future: bool) {
+    pub(crate) fn primitive_let(&mut self, by: Sym, span: Span, global: bool, future: bool) {
         let span = self.definition_site(span);
         let Some(name) = self.read_r_token() else {
             self.prefixes = Default::default();

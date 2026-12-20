@@ -33,6 +33,7 @@ engine/commands.rs analysis
 engine/commands.rs caches
 engine/commands.rs plugins
 engine/commands.rs project
+engine/direction.rs analysis
 engine/env.rs analysis
 engine/exec.rs analysis
 engine/exec.rs project
@@ -63,6 +64,8 @@ engine/scan.rs analysis
 engine/scan.rs project
 engine/source.rs project
 engine/tfm.rs project
+engine/ucommands.rs analysis
+engine/umath.rs analysis
 lsp/handlers.rs cli
 lsp/mod.rs cli
 plugins/docs/texdoc.rs queries

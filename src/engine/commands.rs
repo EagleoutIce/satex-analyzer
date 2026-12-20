@@ -318,15 +318,67 @@ impl Machine<'_> {
     /// the size is known. It places image `n` again: graphicx loads a file
     /// once and refers to it on every include (pdftex.def `\Gin@setfile`).
     fn ref_ximage(&mut self, n: Option<i64>, span: Span) {
+        self.use_resource(n, [None; 3], span)
+    }
+
+    /// A saved image, or a box LuaTeX saved, gets the next number: its width, height and depth.
+    fn save_resource(&mut self, kind: &str, dims: [Option<i64>; 3]) -> Option<i64> {
+        let n = self.engine_slot_int("ximages", "ximages").map(|n| n + 1);
+        let value = n.map_or(Value::Unknown, Value::Int);
+        self.set_engine("ximages", value.clone(), true);
+        self.set_engine(&format!("resource.{kind}"), value, true);
+        for (k, sp) in n.into_iter().flat_map(|_| ["w", "h", "d"].into_iter().zip(dims)) {
+            self.set_engine(&format!("ximage.{}.{k}", n?), sp.map_or(Value::Unknown, Value::Int), true);
+        }
+        n
+    }
+
+    /// The image or box of number `n`, scaled to the lengths given: one alone scales the others,
+    /// a depth alone takes from the height (probed, LuaTeX 1.24).
+    fn use_resource(&mut self, n: Option<i64>, spec: [Option<Option<i64>>; 3], span: Span) {
+        use crate::engine::mode::{Dim, Item};
         let name = n.map(|n| self.engine_sym(&format!("ximage.{n}.name")));
         if let Some(name) = name.and_then(|sym| text_of_value(&self.env.value(sym))) {
             crate::analysis::observe::placed_image(self, &name, span);
         }
-        let dim =
-            |m: &mut Self, k: &str| Some(crate::engine::mode::Dim::exact(m.engine_int(&format!("ximage.{}.{k}", n?))?));
-        let item = match (dim(self, "w"), dim(self, "h")) {
-            (Some(w), Some(h)) => crate::engine::mode::Item::Box([w, h, crate::engine::mode::Dim::exact(0)]),
-            _ => crate::engine::mode::Item::Unknown,
+        let own = ["w", "h", "d"].map(|k| self.engine_int(&format!("ximage.{}.{k}", n?)));
+        let dims = match (own, spec) {
+            ([Some(w), Some(h), Some(d)], [None, None, None]) => Some([w, h, d].map(Dim::exact)),
+            ([Some(w), Some(h), Some(d)], spec) if spec.iter().all(|s| *s != Some(None)) => {
+                let given = spec.map(Option::flatten);
+                // The engine's rounding is not followed: a unit more or less.
+                let by = |v: i64, to: i64, of: i64| {
+                    if v == 0 {
+                        return Some(Dim::exact(0));
+                    }
+                    let scaled = (i128::from(v) * i128::from(to)).checked_div(of.into())? as i64;
+                    Some(Dim::range(scaled - 1, scaled + 1))
+                };
+                let scaled = match given {
+                    [Some(to), None, None] => [Some(Dim::exact(to)), by(h, to, w), by(d, to, w)],
+                    [None, Some(to), None] => [by(w, to, h), Some(Dim::exact(to)), by(d, to, h)],
+                    [None, None, Some(to)] => [w, h + d - to, to].map(|v| Some(Dim::exact(v))),
+                    [to, high, deep] => {
+                        let scale = |v, to: i64, of| if to == of { Some(Dim::exact(v)) } else { by(v, to, of) };
+                        [
+                            to.map(Dim::exact),
+                            high.map_or_else(|| scale(h, to?, w), |v| Some(Dim::exact(v))),
+                            deep.map_or_else(|| high.and_then(|v| scale(d, v, h)), |v| Some(Dim::exact(v))),
+                        ]
+                    }
+                };
+                Some(scaled.map(|s| s.unwrap_or(Dim::ANY)))
+            }
+            _ => None,
+        };
+        let luatex = self.out.plugins.engine.has_luatex();
+        let item = match dims.map(|dims| (dims, dims.map(|d| d.known()))) {
+            // LuaTeX places a rule.
+            Some((_, [Some(w), Some(h), Some(d)])) if luatex => {
+                Item::Rule { width: Some(Some(w)), height: Some(Some(h)), depth: Some(Some(d)) }
+            }
+            Some((dims, _)) if !luatex || self.list_kind() == Some(true) => Item::Box(dims),
+            _ => Item::Unknown,
         };
         self.note_content(&item);
         self.append_item(item);
@@ -345,7 +397,7 @@ impl Machine<'_> {
 
     /// A write through a number satex could not pin down: any key of the
     /// family may hold it, and an unwritten one is no longer at its default.
-    fn weaken_engine(&mut self, family: &str, global: bool) {
+    pub(crate) fn weaken_engine(&mut self, family: &str, global: bool) {
         let prefix = format!("{ENGINE}{family}");
         for sym in self.bound_shaped(&prefix, "") {
             self.env.set_value(sym, Value::Unknown, global);
@@ -378,7 +430,7 @@ impl Machine<'_> {
     }
 
     /// Whether such a write may have reached this family.
-    fn engine_unpinned<'a>(&mut self, family: impl Into<Key<'a>>) -> bool {
+    pub(crate) fn engine_unpinned<'a>(&mut self, family: impl Into<Key<'a>>) -> bool {
         let family = family.into();
         let sym = self.engine_key(KeyKind::Unpinned, family, 0, format_args!("{family}{ENGINE}any"));
         self.env.get(sym).is_some()
@@ -608,6 +660,10 @@ impl Machine<'_> {
             },
             Primitive::Special(Special::BoxDimen) => RegKind::Dimen,
             Primitive::Special(Special::InterCharToks) => RegKind::Toks,
+            Primitive::Special(Special::MathParam(p)) => crate::engine::umath::level(p),
+            Primitive::Special(Special::Direction { named: true } | Special::BoxDirection { named: true }) => {
+                RegKind::Toks
+            }
             Primitive::Special(_) => RegKind::Count,
             Primitive::FontParam(FontParam::Dimen) => RegKind::Dimen,
             Primitive::FontParam(_) => RegKind::Count,
@@ -648,6 +704,14 @@ impl Machine<'_> {
                     num: crate::engine::value::Num::range(0, crate::engine::value::MAX_DIMEN),
                 })
             }
+            Primitive::LastItem(LastItem::Resource) => {
+                let key = match self.name(self.env.identity(sym)) {
+                    "lastsavedboxresourceindex" => "resource.box",
+                    "lastsavedimageresourceindex" => "resource.image",
+                    _ => "resource.pages",
+                };
+                Some(if self.engine_value_set(key) { self.engine_value(key) } else { Value::Int(0) })
+            }
             Primitive::LastItem(item) => self.last_item(item).or_else(|| last_item_range(item)),
             Primitive::Special(special) => self.special_value(special, sym),
             Primitive::FontParam(param) => self.font_param_value(param, sym),
@@ -680,6 +744,7 @@ impl Machine<'_> {
                 | L::GlueShrink
                 | L::GlueStretchOrder
                 | L::GlueShrinkOrder
+                | L::EtexGlueOrder { .. }
                 | L::GlueToMu
                 | L::MuToGlue
                 | L::FontCharWd
@@ -700,6 +765,10 @@ impl Machine<'_> {
             // penalty, read off the tail of the list.
             L::NodeType => {
                 let n = (*self.natural.end())?;
+                // LuaTeX's `\noboundary` and `\boundary` are nodes.
+                if n.no_boundary && n.pending.is_some() {
+                    return int(-1);
+                }
                 // A word being set ends in its character (tex.web § 1034).
                 let (tail, ligature) = match n.pending {
                     Some(_) => (crate::engine::mode::Last::Char(None), None),
@@ -806,14 +875,22 @@ impl Machine<'_> {
                     }),
                 }
             }
-            L::GlueStretch | L::GlueShrink | L::GlueStretchOrder | L::GlueShrinkOrder => {
+            L::GlueStretch | L::GlueShrink | L::GlueStretchOrder | L::GlueShrinkOrder | L::EtexGlueOrder { .. } => {
                 let glue = self.scan_glue_spec(false)?;
-                use crate::engine::value::Quantity;
+                use crate::engine::value::{Num, Quantity};
+                // LuaTeX's `fi` comes before `fil`, which is order 2 there.
+                let luatex = self.out.plugins.engine.has_luatex();
+                let order = |n: Num| {
+                    let up = |k: i64| k + i64::from(luatex && k > 0);
+                    Value::from_num(Quantity::Int, Num::range(up(n.lo), up(n.hi)))
+                };
                 Some(match item {
                     L::GlueStretch => Value::from_num(Quantity::Dimen, glue.stretch),
                     L::GlueShrink => Value::from_num(Quantity::Dimen, glue.shrink),
-                    L::GlueStretchOrder => Value::from_num(Quantity::Int, glue.stretch_order),
-                    _ => Value::from_num(Quantity::Int, glue.shrink_order),
+                    L::GlueStretchOrder => order(glue.stretch_order),
+                    L::GlueShrinkOrder => order(glue.shrink_order),
+                    L::EtexGlueOrder { shrink: true } => Value::from_num(Quantity::Int, glue.shrink_order),
+                    _ => Value::from_num(Quantity::Int, glue.stretch_order),
                 })
             }
             L::GlueToMu => self.scan_glue_spec(false).map(|g| g.value(true)),
@@ -880,6 +957,7 @@ impl Machine<'_> {
                 self.read_file_name();
                 None
             }
+            L::Resource => unreachable!("`extra_quantity` reads it, which knows its name"),
             L::Xetex(query) => self.xetex_query(query),
         }
     }
@@ -1059,6 +1137,17 @@ impl Machine<'_> {
                     value => Some(value),
                 }
             }
+            Special::HjCode | Special::HyphenationMin => {
+                let key = self.language_code(special, self.read_at)?;
+                let initial = if special == Special::HjCode { 0 } else { -1 };
+                Some(if self.engine_value_set(&key) { self.engine_value(&key) } else { Value::Int(initial) })
+            }
+            Special::Direction { named } => Some(self.direction_value(by, named)),
+            Special::BoxDirection { named } => Some(self.box_direction(named)),
+            Special::MathParam(p) => {
+                let style = self.scan_math_style(self.read_at);
+                Some(style.map_or(Value::Unknown, |s| self.math_param_value(p, s)))
+            }
             Special::Penalties => {
                 let n = self.scan_int()?;
                 let name = self.name(by).to_string();
@@ -1079,6 +1168,47 @@ impl Machine<'_> {
         }
     }
 
+    /// Where a code by language is kept, its character scanned.
+    fn language_code(&mut self, special: Special, span: Span) -> Option<String> {
+        let c = match special {
+            Special::HjCode => self.scan_named(Names::Char, span)?,
+            _ => -1,
+        };
+        let language = self.intern("language");
+        Some(format!("hj.{}.{c}", self.env.value(language).as_int()?))
+    }
+
+    /// textoken.c `immediate_assignment_code`: the next command, or all up to `}`, run if they
+    /// are assignments; another token is dropped.
+    fn assign_in_expansion(&mut self, many: bool) {
+        if many && !self.scan_left_brace() {
+            self.next_x_token();
+            return;
+        }
+        loop {
+            let Some(token) = self.next_non_blank_x_token() else { return };
+            let sym = token.cs().or_else(|| self.active_cs(token));
+            match sym.map(|sym| (sym, self.env.meaning(sym))) {
+                Some((_, Meaning::Primitive(Primitive::Relax))) => continue,
+                Some((sym, Meaning::Primitive(p)))
+                    if crate::engine::builtins::assignment(p) || matches!(p, Primitive::Prefix(_)) =>
+                {
+                    self.execute(p, sym, token.span);
+                    // A prefix takes the command after it along.
+                    if matches!(p, Primitive::Prefix(_)) {
+                        continue;
+                    }
+                }
+                Some((sym, Meaning::Register(..))) => self.do_control_sequence(sym, token.span),
+                _ if many && self.category_of(token) == Some(Catcode::End) => return,
+                _ => {}
+            }
+            if !many || self.over_budget() {
+                return;
+            }
+        }
+    }
+
     fn assign_special(&mut self, special: Special, by: Sym, span: Span) {
         match special {
             // tex.web § 1247: `\wd⟨n⟩=⟨dimen⟩` changes a box satex does not
@@ -1091,6 +1221,20 @@ impl Machine<'_> {
                 let which = self.box_dimen_name(by);
                 self.set_box_dimen(which, n, value);
             }
+            // texlang.c: global, and for the language in force. What it does to words is not followed.
+            Special::HjCode | Special::HyphenationMin => {
+                let key = self.language_code(special, span);
+                self.scan_optional_equals();
+                let value = self.scan_int().map_or(Value::Unknown, Value::Int);
+                self.prefixes = Default::default();
+                self.set_engine("hyph.lost", Value::Unknown, true);
+                match key {
+                    Some(key) => self.set_engine(&key, value, true),
+                    None => self.note_gap("unknown-language-code", by, span),
+                }
+            }
+            Special::Direction { named } => self.assign_direction(by, named, span),
+            Special::BoxDirection { named } => self.assign_box_direction(named, span),
             // tex.web § 1248.
             Special::ParShape => {
                 self.scan_optional_equals();
@@ -1193,6 +1337,7 @@ impl Machine<'_> {
                     _ => self.weaken_engine("interchartoks.", global),
                 }
             }
+            Special::MathParam(p) => self.assign_math_param(p, span),
             // etex_man § 3.12.
             Special::Penalties => {
                 self.scan_optional_equals();
@@ -2120,7 +2265,7 @@ impl Machine<'_> {
         }
     }
 
-    fn font_params(&mut self, font: u32) -> Option<i64> {
+    pub(crate) fn font_params(&mut self, font: u32) -> Option<i64> {
         if font == 0 {
             return Some(self.engine_int("font0.params").unwrap_or(NULL_FONT_PARAMS));
         }
@@ -2304,6 +2449,45 @@ impl Machine<'_> {
                 self.text_pose = None;
             }
             Syntax::Nothing | Syntax::Whatsit | Syntax::NonScript => {}
+            Syntax::CombineToks(how) => self.combine_toks(how, span),
+            Syntax::UMath(command) => self.umath_command(command, by, span),
+            Syntax::LetCharCode => {
+                let c = self.scan_int().map(|c| u32::try_from(c).ok().and_then(char::from_u32));
+                match c {
+                    Some(Some(c)) if c != '\0' => {
+                        self.unread(Token::new(Tok::Chr(c, Catcode::Active), span));
+                        let global = self.prefixes.global;
+                        self.primitive_let(by, span, global, false);
+                    }
+                    Some(_) => {
+                        let text = "invalid number for \\letcharcode".into();
+                        self.diagnose(crate::analysis::facts::Severity::Warning, "invalid-code", span, text);
+                    }
+                    // Any character may be the one: its meaning is read, and lost.
+                    None => {
+                        self.next_token();
+                        self.note_gap("unknown-letcharcode", by, span);
+                    }
+                }
+            }
+            // The marks of the pages before are gone: of which class, no list says.
+            Syntax::ClearMarks => {
+                self.scan_named(Names::Marks, span);
+                for key in ["marks.split", "marks.hist", "marks.page"] {
+                    self.set_list_slot(key, None);
+                }
+            }
+            Syntax::Deferred => self.prefixes.immediate = false,
+            Syntax::Obsolete => {
+                let text = "\\mathoption is obsolete: LuaTeX ends the run".into();
+                self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", span, text);
+                self.halt_capacity("obsolete command");
+            }
+            Syntax::UseResource => {
+                let spec = self.scan_rule_spec();
+                let n = self.scan_int();
+                self.use_resource(n, spec, span);
+            }
             // `\displaylimits` is what an operator has unless told
             Syntax::Limits => {
                 let name = self.name(self.env.identity(by));
@@ -2340,6 +2524,9 @@ impl Machine<'_> {
             // tex.web §§ 1163, 1165: a radical and an accent take an operand after their code.
             Syntax::Number if matches!(self.name(self.env.identity(by)), "mathaccent" | "radical") => {
                 let accent = self.name(self.env.identity(by)) == "mathaccent";
+                if !accent && self.out.plugins.engine.has_luatex() {
+                    self.scan_keywords(&["width"], &["left", "middle", "right"], &[]);
+                }
                 let code = self.scan_named(if accent { Names::MathChar } else { Names::Delimiter }, span);
                 if self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
                     self.math_accent(code, accent);
@@ -2357,29 +2544,19 @@ impl Machine<'_> {
             }
             // tex.web § 1377: `report_illegal_case` scans nothing.
             Syntax::SetLanguage => {}
-            Syntax::NamesNumber => {
-                let span = self.definition_site(span);
-                let Some(name) = self.read_r_token() else { return };
-                let relax = crate::engine::env::Binding::builtin(Meaning::Primitive(Primitive::Relax));
-                self.env.set(name, relax, self.prefixes.global);
-                self.read_equals();
-                self.scan_int();
-                self.define(name, Meaning::Unknown, by, crate::engine::builtins::DefMode::Declare, span);
-            }
-            Syntax::NumberIsNumber => {
-                self.scan_int();
-                self.read_equals();
-                self.scan_int();
-            }
             Syntax::Dimen => {
                 self.scan_dimen();
             }
             Syntax::Fraction { delims, dimen } => {
+                let luatex = self.out.plugins.engine.has_luatex();
                 if delims {
                     self.scan_delimiter();
                     self.scan_delimiter();
                 }
                 if dimen {
+                    if luatex {
+                        self.scan_keywords(&[], &["exact", "norule"], &[]);
+                    }
                     self.scan_dimen();
                 }
             }
@@ -2416,9 +2593,13 @@ impl Machine<'_> {
                 self.read_general_text();
                 self.read_general_text();
             }
-            Syntax::Font => {
-                self.scan_font_ident();
-            }
+            // `\pdfnoligatures`, `\ignoreligaturesinfont`: what a word then measures is not followed.
+            Syntax::Font => match self.scan_font_ident() {
+                Some(0) => {}
+                Some(_) if !self.name(self.env.identity(by)).contains("ligatures") => {}
+                Some(font) => self.set_font_field(font, Key::Static("letterspace"), Value::Unknown),
+                None => self.note_gap("unknown-font", by, span),
+            },
             Syntax::Token => {
                 let token = self.next_token();
                 if let Some(par) = token.filter(|_| self.name(self.env.identity(by)) == "partokenname")
@@ -2499,6 +2680,10 @@ impl Machine<'_> {
                     // Any family may be the one assigned.
                     None => self.weaken_engine(&format!("{name}."), global),
                 }
+                if self.out.plugins.engine.has_luatex() {
+                    let size = (0..3).find(|&s| self.size_font(s) == self.env.identity(by));
+                    self.fixup_math_params(size.unwrap_or(0), family, font, global);
+                }
             }
             Syntax::CopyFont { amount } => {
                 let Some(name_cs) = self.read_r_token() else { return };
@@ -2568,9 +2753,22 @@ impl Machine<'_> {
                     self.scan_int();
                 }
             }
-            Syntax::MathAccent => {
-                while ["fixed", "bottom", "top", "both", "overlay", "nooverflow"].iter().any(|k| self.scan_keyword(k)) {
+            Syntax::MathAccent if self.out.plugins.engine.has_luatex() => {
+                // texmath.c `math_ac`
+                let both = self.scan_keyword("both");
+                let _ = both || ["bottom", "top", "overlay"].iter().any(|k| self.scan_keyword(k));
+                for _ in 0..1 + usize::from(both) {
+                    self.scan_keyword("fixed");
+                    for _ in 0..3 {
+                        self.scan_int();
+                    }
                 }
+                if self.scan_keyword("fraction") {
+                    self.scan_int();
+                }
+            }
+            Syntax::MathAccent => {
+                while ["fixed", "bottom"].iter().any(|k| self.scan_keyword(k)) {}
                 for _ in 0..3 {
                     self.scan_int();
                 }
@@ -2651,7 +2849,13 @@ impl Machine<'_> {
                 if self.scan_keyword("resources") {
                     self.read_general_text();
                 }
-                self.scan_int();
+                let n = self.scan_box_number();
+                let dims = self.box_dims(n).map(|d| d.known());
+                self.fetch_box(n, true);
+                // pdfTeX numbers forms in its object table, LuaTeX with the images.
+                if self.out.plugins.engine.has_luatex() {
+                    self.save_resource("box", dims);
+                }
             }
             Syntax::PdfXImage => {
                 let spec = self.scan_rule_spec();
@@ -2714,12 +2918,10 @@ impl Machine<'_> {
                 };
                 // pdfTeX numbers images from 1 and keeps their sizes for
                 // `\pdfrefximage`.
-                let n = self.engine_slot_int("ximages", "ximages").map(|n| n + 1);
-                self.set_engine("ximages", n.map_or(Value::Unknown, Value::Int), true);
+                let pages = if pdf { Value::Unknown } else { Value::Int(1) };
+                self.set_engine("resource.pages", pages, true);
+                let n = self.save_resource("image", [size.map(|s| s.0), size.map(|s| s.1), Some(0)]);
                 if let Some(n) = n {
-                    for (k, sp) in [("w", size.map(|s| s.0)), ("h", size.map(|s| s.1))] {
-                        self.set_engine(&format!("ximage.{n}.{k}"), sp.map_or(Value::Unknown, Value::Int), true);
-                    }
                     self.set_engine(&format!("ximage.{n}.name"), Value::Toks(file.into()), true);
                 }
             }
@@ -2901,9 +3103,48 @@ impl Machine<'_> {
     fn convert(&mut self, convert: Convert, span: Span) -> Vec<Token> {
         use Convert as C;
         let text: Option<String> = match convert {
+            // LuaTeX counts its own ε-TeX, 2.2
+            C::EtexRevision if self.out.plugins.engine.has_luatex() => Some(".2".into()),
             C::EtexRevision => Some(ETEX_REVISION.into()),
+            C::EtexFullVersion => Some("2.2".into()),
             C::PdftexRevision => Some(pdftex_release().1),
             C::XetexRevision => Some(xetex_release().1),
+            C::FormatName => match self.out.plugins.kernel {
+                crate::plugins::Kernel::Latex => Some("lualatex".into()),
+                crate::plugins::Kernel::Plain => Some("luatex".into()),
+                _ => None,
+            },
+            C::LuatexBanner => Some(crate::plugins::lua::banner()),
+            C::LuatexRevision => Some(crate::plugins::lua::revision()),
+            C::NoBackend => {
+                let text = "this reads a DVI backend, and the run writes a PDF".into();
+                self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", span, text);
+                Some(String::new())
+            }
+            C::Assign { many } => {
+                // The prefixes read so far wait for the command this expands for.
+                let prefixes = std::mem::take(&mut self.prefixes);
+                self.assign_in_expansion(many);
+                self.prefixes = prefixes;
+                return Vec::new();
+            }
+            C::MathStyle => {
+                use crate::engine::mode::Modes;
+                // ltx `convert` `math_style_code`
+                match (self.mode.meets(Modes::ANY_MATH), self.mode.within(Modes::ANY_MATH), *self.natural) {
+                    (false, ..) if !self.mode.is_empty() => Some("-1".into()),
+                    (_, true, Some(_)) => Some(self.math_style().to_string()),
+                    _ => return self.digits_in(crate::engine::value::Num::range(-1, 7), span),
+                }
+            }
+            C::MathCodePart(part) => {
+                let c = self.scan_named(Names::Char, span).and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
+                let code = c.and_then(|c| self.char_code_known(crate::engine::builtins::CodeTable::Math, c));
+                code.map(|code| {
+                    let (class, family, slot) = crate::engine::builtins::split_math_code(code, self.out.plugins.engine);
+                    [class, family, slot][usize::from(part)].to_string()
+                })
+            }
             C::FontId => self.scan_font_ident().and_then(|f| self.font_order(f)).map(|k| k.to_string()),
             C::Xetex(crate::engine::builtins::XeQuery::GlyphName) => self.xetex_glyph_name(),
             C::Xetex(query) => match self.xetex_query(query) {
@@ -3502,7 +3743,7 @@ fn last_item_range(item: LastItem) -> Option<Value> {
         // etex.ch: a conditional's code, negated in its else part
         L::IfType => (-127, 127),
         L::IfBranch => (-1, 1),
-        L::GlueStretchOrder | L::GlueShrinkOrder => (0, 4),
+        L::GlueStretchOrder | L::GlueShrinkOrder | L::EtexGlueOrder { .. } => (0, 4),
         L::ShellEscape => (0, 2),
         L::IfLevel | L::InputLineNo | L::ElapsedTime => (0, i64::from(i32::MAX)),
         _ => return None,

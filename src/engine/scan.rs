@@ -364,9 +364,13 @@ impl Machine<'_> {
     /// § 410: `int_val` … `tok_val`), with `RegKind` naming the level.
     pub fn internal_level(&self, meaning: &Meaning) -> Option<RegKind> {
         let level = |kind: RegKind| match kind {
-            RegKind::Box | RegKind::Read | RegKind::Write | RegKind::Char | RegKind::MathChar | RegKind::UMathChar => {
-                RegKind::Count
-            }
+            RegKind::Attribute
+            | RegKind::Box
+            | RegKind::Read
+            | RegKind::Write
+            | RegKind::Char
+            | RegKind::MathChar
+            | RegKind::UMathChar => RegKind::Count,
             other => other,
         };
         match meaning {
@@ -375,6 +379,10 @@ impl Machine<'_> {
                 Primitive::Register(kind) | Primitive::Expr(kind) => Some(level(*kind)),
                 Primitive::IntegerParameter | Primitive::CatcodeAssign | Primitive::CharCode(_) => Some(RegKind::Count),
                 Primitive::DimenParameter => Some(RegKind::Dimen),
+                // LuaTeX: a style command is the number of its style.
+                Primitive::Mode(crate::engine::builtins::ModeCmd::MathStyle(_)) => {
+                    self.out.plugins.engine.has_luatex().then_some(RegKind::Count)
+                }
                 other => Machine::extra_level(*other),
             },
             _ => None,

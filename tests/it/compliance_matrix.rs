@@ -61,7 +61,7 @@ const LUA_PRELUDE: &str = "\\directlua{tex.enableprimitives(\"\",tex.extraprimit
 /// The state every probe starts from, so a probe that leaks past its group
 /// cannot make the next one pass by accident.
 const RESET: &str = "\\global\\let\\zR\\relax \\global\\let\\zT\\relax \\global\\let\\zX\\relax \\global\\let\\zY\\relax \\global\\let\\zZ\\relax \\count255=1 \\dimen255=1pt \\skip255=1pt plus 1pt \\muskip255=1mu \\toks255={q}\
-\\count0=1 \\dimen0=1pt \\skip0=1pt \\toks0={q}\\setbox255=\\hbox{}\\setbox0=\\hbox{}\
+\\count0=1 \\dimen0=1pt \\skip0=1pt \\toks0={q}\\everyhbox={}\\everyvbox={}\\setbox255=\\hbox{}\\setbox0=\\hbox{}\
 \\def\\victim{v}\\chardef\\cvictim=7 \\lccode`\\A=`\\a \\uccode`\\a=`\\A \\sfcode`\\A=1000 \
 \\catcode`\\@=12 \\escapechar=92 \\closein0 \\closein3 ";
 
@@ -303,7 +303,7 @@ fn template(name: &str, p: Primitive) -> Result<Template, &'static str> {
         )),
         P::Register(k) => {
             let value = register_value(k);
-            t(format!("{cs}%I%={value} \\edef\\zR{{\\the{cs}%I%}}"))
+            t(format!("{cs}%I%={value} \\edef\\zR{{\\the\\boxdir%I%}}"))
         }
         P::RegisterDef(_) => t(format!("{cs}\\zq=%N% \\edef\\zR{{\\meaning\\zq}}")),
         P::FontDef => t(format!("{cs}\\zq=cmr10 \\edef\\zR{{\\fontname\\zq,\\meaning\\zq}}")),
@@ -363,6 +363,26 @@ fn template(name: &str, p: Primitive) -> Result<Template, &'static str> {
             t(format!("{cs}%C%=0 1 65 \\edef\\zR{{\\the{cs}%C%}}"))
         }
         P::Special(Special::UCode { math: false, num: false }) => t(format!("{cs}%C%=1 65 \\edef\\zR{{\\the{cs}%C%}}")),
+        P::Special(Special::Direction { named }) => {
+            let value = if named { "TRT" } else { "1" };
+            t(format!("{cs}{value} \\edef\\zR{{\\the{cs}}}"))
+        }
+        P::Special(Special::BoxDirection { named }) => {
+            let value = if named { "TRT" } else { "1" };
+            t(format!("\\setbox%I%=\\hbox{{}}{cs}%I%={value} \\edef\\zR{{\\the{cs}%I%}}"))
+        }
+        P::Special(Special::HjCode) => t(format!("{cs}%C%=%N% \\edef\\zR{{\\the{cs}%C%}}")),
+        P::Special(Special::HyphenationMin) => t(format!("{cs}=%N% \\edef\\zR{{\\the{cs}}}")),
+        P::Special(Special::MathParam(_)) => {
+            let value = match name {
+                "Umathradicaldegreeraise" => "%N%",
+                n if n.ends_with("spacing") => "3mu plus 1fil",
+                _ => "%D%",
+            };
+            t(format!(
+                "{cs}\\textstyle={value} \\edef\\zR{{\\the{cs}\\textstyle,\\the{cs}\\crampedtextstyle,\\the{cs}\\scriptstyle}}"
+            ))
+        }
         P::FontParam(FontParam::Dimen) => t(format!("{cs}1\\nullfont=%D% \\edef\\zR{{\\the{cs}1\\nullfont}}")),
         P::FontParam(FontParam::HyphenChar | FontParam::SkewChar) => {
             t(format!("{cs}\\nullfont=%N% \\edef\\zR{{\\the{cs}\\nullfont}}"))
@@ -421,7 +441,7 @@ fn template(name: &str, p: Primitive) -> Result<Template, &'static str> {
         P::Mode(ModeCmd::Vertical(Material::Fil(_))) => {
             t(format!("\\setbox%I%=\\vbox{{{cs}}}\\edef\\zR{{\\the\\ht%I%}}"))
         }
-        P::Mode(ModeCmd::Horizontal(Material::Rule)) | P::Mode(ModeCmd::Vertical(Material::Rule)) => {
+        P::Mode(ModeCmd::Horizontal(Material::Rule { .. }) | ModeCmd::Vertical(Material::Rule { .. })) => {
             t(format!("\\setbox%I%=\\vbox{{{cs} height %D% width %D% }}\\edef\\zR{{\\the\\ht%I%,\\the\\wd%I%}}"))
         }
         // `\raise` and `\lower` shift a box in a horizontal list, `\moveleft`
@@ -455,11 +475,13 @@ fn template(name: &str, p: Primitive) -> Result<Template, &'static str> {
         P::Command(Syntax::Internal) => t(format!("\\count%I%=%N% {cs}\\count%I% \\edef\\zR{{done}}")),
         P::Command(Syntax::UMathCharDef { num: false }) => t(format!("{cs}\\zq=0 1 65 \\edef\\zR{{\\meaning\\zq}}")),
         P::Command(Syntax::UMathCharDef { num: true }) => t(format!("{cs}\\zq=%N% \\edef\\zR{{\\meaning\\zq}}")),
+        P::Command(Syntax::CombineToks(_)) => t(format!("\\toks%I%={{a}}{cs}%I%{{b}}\\edef\\zR{{[\\the\\toks%I%]}}")),
+        P::Command(Syntax::LetCharCode) => {
+            t(format!("{cs}65=\\relax \\begingroup\\lccode`\\~=65 \\lowercase{{\\endgroup\\edef\\zR{{\\meaning~}}}}"))
+        }
         P::Command(_) => Err("a stomach command whose effect is the page, the PDF or the terminal"),
         P::Accent => Err("an accent the typesetter builds, which needs a font with the character"),
-        P::Unmodeled | P::AlignMark | P::AlignTab => {
-            Err("left alone on purpose: a meaning of its own for `\\ifx`, nothing else")
-        }
+        P::AlignMark | P::AlignTab => Err("left alone on purpose: a meaning of its own for `\\ifx`, nothing else"),
     }
 }
 
@@ -557,7 +579,7 @@ fn material(name: &str) -> Option<String> {
 /// The value a register of this kind is given.
 fn register_value(k: RegKind) -> &'static str {
     match k {
-        RegKind::Count | RegKind::Char | RegKind::MathChar | RegKind::UMathChar => "%N%",
+        RegKind::Count | RegKind::Attribute | RegKind::Char | RegKind::MathChar | RegKind::UMathChar => "%N%",
         RegKind::Dimen => "%D%",
         RegKind::Skip => "%D% plus 1fil",
         RegKind::MuSkip => "3mu",
@@ -591,6 +613,7 @@ fn conditional(name: &str, c: Cond) -> Result<Template, &'static str> {
         Cond::FontChar => both("", "\\nullfont 65 ".into()),
         Cond::InCsname => both("", String::new()),
         Cond::Primitive => both("", "\\relax".into()),
+        Cond::Condition => Err("nothing where it is read, covered by tests/it/luatex_primitives.rs"),
         Cond::Opaque => Err("a conditional the configuration asks to leave undecided, not a primitive"),
     }
 }
@@ -601,6 +624,14 @@ fn convert(name: &str, c: Convert) -> Result<Template, &'static str> {
     let t = |s: String| Ok(Template::new(s));
     let plain = |arg: &str| Ok(Template::new(format!("\\edef\\zR{{[{cs}{arg}]}}")));
     match c {
+        Convert::EtexFullVersion | Convert::FormatName | Convert::LuatexBanner | Convert::LuatexRevision => plain(""),
+        Convert::MathStyle => plain(""),
+        Convert::MathCodePart(_) => plain("`A "),
+        Convert::NoBackend => plain(" page "),
+        Convert::Assign { many } => t(format!(
+            "\\edef\\zR{{{cs}{}\\the\\count%I%}}",
+            if many { "{\\count%I%=%N% }" } else { "\\count%I%=%N% " }
+        )),
         Convert::EtexRevision | Convert::PdftexRevision | Convert::PdftexBanner | Convert::XetexRevision => plain(""),
         Convert::CreationDate | Convert::NormalDeviate => plain(""),
         Convert::UniformDeviate => plain(" 1"),
@@ -655,6 +686,8 @@ fn last_item(name: &str, item: LastItem) -> Result<Template, &'static str> {
         LastItem::GlueStretch | LastItem::GlueShrink | LastItem::GlueStretchOrder | LastItem::GlueShrinkOrder => {
             setup("\\skip%I%=%D% plus 2fil minus 3pt ", "\\skip%I%")
         }
+        LastItem::EtexGlueOrder { .. } => setup("\\skip%I%=%D% plus 2fil minus 3pt ", "\\skip%I%"),
+        LastItem::Resource => read(""),
         LastItem::GlueToMu => setup("\\skip%I%=%D% plus 2fil ", "\\skip%I%"),
         LastItem::MuToGlue => setup("\\muskip%I%=3mu plus 2fil ", "\\muskip%I%"),
         LastItem::FontCharWd | LastItem::FontCharHt | LastItem::FontCharDp | LastItem::FontCharIc => {

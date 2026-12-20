@@ -27,6 +27,8 @@ pub struct CharMap {
     /// order: the first two and the last are percentages, the rest font
     /// units.
     pub math: Option<Vec<i32>>,
+    /// `MathVariants.minConnectorOverlap`.
+    pub min_overlap: Option<u16>,
     /// The script lists of `GSUB` and `GPOS`, in order.
     pub layout: [Vec<Script>; 2],
     /// The font file, for glyph names (`post`, else the `CFF` charset).
@@ -276,6 +278,7 @@ pub fn parse(data: Vec<u8>) -> Option<CharMap> {
         cap_height: height(os2.and_then(|o| o.capital_height())),
         graphite: face.raw_face().table(Tag::from_bytes(b"Silf")).is_some(),
         math,
+        min_overlap: face.tables().math.and_then(|m| m.variants).map(|v| v.min_connector_overlap),
         layout,
         data: Vec::new(),
     };

@@ -65,6 +65,8 @@ pub enum Cond {
     /// pdfTeX's `\ifincsname`: whether a `\csname` or `\ifcsname` is
     /// scanning its name.
     InCsname,
+    /// LuaTeX's `\ifcondition`: nothing where it is read, a conditional where one is skipped.
+    Condition,
     /// `\ifpdfprimitive⟨cs⟩` (`\ifprimitive`): whether the control sequence
     /// still has the meaning of the primitive of that name.
     Primitive,
@@ -92,6 +94,11 @@ pub enum LastItem {
     GlueShrink,
     GlueStretchOrder,
     GlueShrinkOrder,
+    /// LuaTeX's `\eTeXgluestretchorder` and `\eTeXglueshrinkorder`: the
+    /// order without LuaTeX's `fi`, as ε-TeX counts it.
+    EtexGlueOrder {
+        shrink: bool,
+    },
     GlueToMu,
     MuToGlue,
     FontCharWd,
@@ -115,6 +122,8 @@ pub enum LastItem {
     Xetex(XeQuery),
     /// `\XeTeXpdfpagecount⟨file name⟩`.
     PdfPageCount,
+    /// LuaTeX's `\lastsavedboxresourceindex` and the two of an image.
+    Resource,
 }
 
 /// XeTeX's queries of a font's OpenType and AAT tables (XeTeX reference,
@@ -239,7 +248,20 @@ pub enum Special {
     /// `\Umathcode`, `\Udelcode` and their `…num` forms: the math or
     /// delimiter code table, as the engine packs its 21-bit entries.
     UCode { math: bool, num: bool },
+    /// LuaTeX's `\Umath⟨name⟩⟨style⟩`, by its number ([`crate::engine::umath`]).
+    MathParam(u8),
+    /// LuaTeX's `\textdir` and relatives (`named`), and their numeric `\textdirection` forms
+    /// ([`crate::engine::direction`]).
+    Direction { named: bool },
+    /// `\boxdir⟨n⟩`, `\boxdirection⟨n⟩`.
+    BoxDirection { named: bool },
+    /// LuaTeX's `\hjcode⟨char⟩`, what a character counts as in a pattern, by language.
+    HjCode,
+    /// LuaTeX's `\hyphenationmin`, the shortest word hyphenated, by language.
+    HyphenationMin,
 }
+
+const MATH_STYLES: [&str; 4] = ["displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle"];
 
 /// The font tables (tex.web §§ 578-580, 1253): `\fontdimen⟨n⟩⟨font⟩`,
 /// `\hyphenchar⟨font⟩`, `\skewchar⟨font⟩`, and pdfTeX's per-character codes
@@ -263,20 +285,58 @@ pub enum FontParam {
 /// What a command the stomach obeys reads before it is done, when its
 /// effect is typesetting, output or diagnostics (tex.web part 49; the pdfTeX
 /// manual).
+/// LuaTeX manual, "Math": see [`Syntax::UMath`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
+pub enum UMath {
+    /// `\Usuperscript`, `\Usubscript`: `^` and `_`.
+    Script { sup: bool },
+    /// `\Unosuperscript`, `\Unosubscript`: the script keeps the style.
+    NoScript,
+    /// `\Uradical`, and `\Uroot` with a degree.
+    Radical { root: bool },
+    /// `\Uoverdelimiter` and relatives: a delimiter along a list; `\Uhextensible` has none.
+    Along { list: bool },
+    /// `\Ustack{…}`: the list in the style of a numerator.
+    Stack,
+    /// `\Uvextensible`.
+    Extensible,
+    /// `\Uskewed`, `\Uskewedwithdelims`.
+    Skewed { delims: bool },
+    /// `\Ustartmath`, `\Ustopmath` and their `display` forms.
+    Shift { start: bool, display: bool },
+}
+
+/// What LuaTeX's `\toksapp` (end), `\tokspre` (front) and their `e`, `g` and `x` forms do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
+pub struct Combine {
+    pub front: bool,
+    pub expand: bool,
+    pub global: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum Syntax {
     Nothing,
+    /// LuaTeX's `\U…` commands that stand for a math list's own characters or build an atom
+    /// ([`crate::engine::ucommands`]).
+    UMath(UMath),
+    /// LuaTeX's `\letcharcode⟨number⟩⟨token⟩`: `\let` of an active character.
+    LetCharCode,
+    /// LuaTeX's `\clearmarks⟨class⟩`.
+    ClearMarks,
+    /// LuaTeX's `\deferred`: the next extension waits for `\shipout`, as without it.
+    Deferred,
+    /// LuaTeX's `\useboxresource` and `\useimageresource`: a rule specification and an index.
+    UseResource,
+    /// LuaTeX's `\mathoption`, which ends the run ("obsolete command").
+    Obsolete,
+    CombineToks(Combine),
     /// `\mathord` … `\mathinner`: the next atom's type, tex.web § 1156
     /// (0 ord, 1 op, 2 bin, 3 rel, 4 open, 5 close, 6 punct, 7 inner).
     MathComp(u8),
     /// `\limits`, `\nolimits`, `\displaylimits` (tex.web § 1159).
     Limits,
     Number,
-    /// `\attributedef`, `\luadef`: a name, an optional `=`, a ⟨number⟩.
-    /// The name means what SaTeX does not model, so it is unknown.
-    NamesNumber,
-    /// `\attribute⟨number⟩=⟨number⟩`.
-    NumberIsNumber,
     Dimen,
     /// `\over`, `\atop`, `\above` and their `withdelims` forms (tex.web
     /// § 1181): two delimiters for these, then for `\above…` a dimension.
@@ -406,6 +466,23 @@ pub enum Convert {
     XetexRevision,
     /// LuaTeX's `\fontid⟨font⟩`: the font's number.
     FontId,
+    /// LuaTeX's `\eTeXVersion`: version and revision in one.
+    EtexFullVersion,
+    /// LuaTeX's `\formatname`.
+    FormatName,
+    LuatexBanner,
+    LuatexRevision,
+    /// LuaTeX's `\mathstyle`: the number of the style in force, -1 outside math.
+    MathStyle,
+    /// LuaTeX's `\Umathcharclass`, `\Umathcharfam` and `\Umathcharslot`:
+    /// that part of a character's math code.
+    MathCodePart(u8),
+    /// LuaTeX's `\dvifeedback` and `\dvivariable`, an error in a PDF run.
+    NoBackend,
+    /// LuaTeX's `\immediateassignment`, and `\immediateassigned{…}` for `many`: run in expansion.
+    Assign {
+        many: bool,
+    },
     /// XeTeX's names of a font's variations, features, selectors, glyphs.
     Xetex(XeQuery),
     /// `\Uchar⟨number⟩`: the character, of category 12 (10 for a space);
@@ -455,6 +532,15 @@ pub enum LuaOp {
     SaveCatcodes,
     /// `\catcodetable n`: table `n`'s catcodes come in force, locally.
     SelectCatcodes,
+    /// `\luafunction n` and `\luabytecode n`, which expand, and their
+    /// `…call` forms, which do not: a function of `lua.get_functions_table()`,
+    /// or one of `lua.bytecode`.
+    Call { bytecode: bool, protected: bool },
+    /// `\lateluafunction n`: at shipout.
+    LateCall,
+    /// `\luadef⟨cs⟩=n`: a command that calls function `n`, unexpandable
+    /// after `\protected`.
+    Def,
 }
 
 impl LoadKind {
@@ -831,11 +917,6 @@ pub enum Primitive {
     Accent,
     /// A primitive whose text goes to the PDF writer.
     Pdf(PdfOp),
-    /// An engine primitive this run doesn't interpret. It does nothing but
-    /// has a meaning of its own: `\ifx\csname expanded\endcsname\relax`
-    /// tests existence by comparing meanings (The TeXbook, ch. 20), so
-    /// answering `\relax` would deny every unmodeled primitive.
-    Unmodeled,
     /// LuaTeX's `\alignmark`/`\aligntab`, standing for `#`/`&` where a
     /// definition or alignment is scanned (LuaTeX manual, "Macros"):
     /// meanings of their own, so `\ifx` tells them apart.
@@ -914,6 +995,8 @@ pub enum ModeCmd {
     Insert { vadjust: bool },
     /// `\noalign{…}` (tex.web § 785).
     NoAlign,
+    /// LuaTeX's `\localleftbox{…}` and `\localrightbox{…}`.
+    LocalBox,
     /// `\mathchoice{…}{…}{…}{…}` (tex.web § 1172).
     MathChoice,
     /// `\displaystyle` (0), `\textstyle` (2), `\scriptstyle` (4),
@@ -923,7 +1006,12 @@ pub enum ModeCmd {
     EqNo,
     /// `\left`, `\middle`, `\right` (tex.web § 1191, etex.ch): a delimiter,
     /// then the math left group closes, or opens, or both.
-    LeftRight { opens: bool, closes: bool },
+    LeftRight {
+        opens: bool,
+        closes: bool,
+        /// LuaTeX's `\Uleft`, `\Umiddle`, `\Uright`: keywords before the delimiter.
+        options: bool,
+    },
 }
 
 /// What a [`ModeCmd::Horizontal`] or [`ModeCmd::Vertical`] command scans.
@@ -936,8 +1024,9 @@ pub enum Material {
     Unpackage { take: bool },
     /// `\pagediscards`, `\splitdiscards` (`true`).
     Discards(bool),
-    /// `\vrule`, `\hrule`: a rule specification.
-    Rule,
+    /// `\vrule`, `\hrule`: a rule specification; not `shown` for LuaTeX's `\novrule` and
+    /// `\nohrule`, which take its room.
+    Rule { shown: bool },
     /// `\hskip`, `\vskip`: glue.
     Glue,
     /// `\hfil`, `\hfill`, `\hss`, `\hfilneg` and the vertical ones, by `fil_code` and relatives.
@@ -948,8 +1037,14 @@ pub enum Material {
     Hyphen,
     /// Control space.
     Space,
+    /// LuaTeX's `\automaticdiscretionary`: `\exhyphenchar`, where a line may end.
+    ExHyphen,
     /// `\noboundary`.
     NoBoundary,
+    /// LuaTeX's `\leftghost⟨token⟩`, `\rightghost⟨token⟩`: a character that only kerns.
+    Ghost,
+    /// LuaTeX's `\wordboundary`, and with a ⟨number⟩ `\boundary` and `\protrusionboundary`.
+    Boundary { number: bool },
     /// `\valign`, `\halign`.
     Align,
     /// `\beginL`, `\endL`, `\beginR`, `\endR`: etex.ch's `valign` with a
@@ -1109,13 +1204,18 @@ pub fn expandable(p: Primitive) -> bool {
             | P::Typeset(_)
             | P::Expr(_)
             | P::Lua(
-                LuaOp::Late | LuaOp::InitCatcodes | LuaOp::SaveCatcodes | LuaOp::SelectCatcodes
+                LuaOp::Late
+                    | LuaOp::InitCatcodes
+                    | LuaOp::SaveCatcodes
+                    | LuaOp::SelectCatcodes
+                    | LuaOp::Call { protected: true, .. }
+                    | LuaOp::LateCall
+                    | LuaOp::Def
             )
             | P::Docstrip(_)
             | P::Accent
             | P::Pdf(_)
             | P::End
-            | P::Unmodeled
             | P::AlignMark
             | P::AlignTab
             | P::GlueParameter { .. }
@@ -1177,6 +1277,8 @@ pub fn assignment(p: Primitive) -> bool {
             | P::Special(_)
             | P::FontParam(_)
             | P::FontIdent(_)
+            | P::Lua(LuaOp::Def)
+            | P::Command(Syntax::CombineToks(_) | Syntax::LetCharCode)
             | P::Command(Syntax::SetBox | Syntax::FamilyFont | Syntax::CopyFont { .. } | Syntax::ReadLine)
     )
 }
@@ -1698,87 +1800,111 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
             ("initcatcodetable", LuaOp::InitCatcodes),
             ("savecatcodetable", LuaOp::SaveCatcodes),
             ("catcodetable", LuaOp::SelectCatcodes),
+            ("luafunction", LuaOp::Call { bytecode: false, protected: false }),
+            ("luafunctioncall", LuaOp::Call { bytecode: false, protected: true }),
+            ("luabytecode", LuaOp::Call { bytecode: true, protected: false }),
+            ("luabytecodecall", LuaOp::Call { bytecode: true, protected: true }),
+            ("lateluafunction", LuaOp::LateCall),
+            ("luadef", LuaOp::Def),
         ] {
             put(it, n, P::Lua(op));
         }
-        // Each takes a ⟨number⟩ naming a Lua function or bytecode register
-        // and runs it at once (LuaTeX manual, "Lua related primitives"): a
-        // command, not a stored parameter, so `\luafunction=3` is not valid
-        // engine syntax.
-        for n in ["luafunction", "lateluafunction", "luafunctioncall", "luabytecode", "luabytecodecall"] {
-            put(it, n, P::Command(Syntax::Number));
-        }
-        // `\attribute` is LuaTeX's own register file (LuaTeX manual,
-        // "Attributes"), disjoint from `\count`. `\attributedef` names one
-        // like `\countdef`; `\luadef` names a Lua function like `\chardef`.
-        // satex has no `RegKind` for any of the three, and modeling them as
-        // `\count`-alike would misclassify `\attribute255` as `\count255`.
-        // Their syntax is read, and what they name is unknown.
-        put(it, "attribute", P::Command(Syntax::NumberIsNumber));
-        put(it, "attributedef", P::Command(Syntax::NamesNumber));
-        put(it, "luadef", P::Command(Syntax::NamesNumber));
+        put(it, "attribute", P::Register(RegKind::Attribute));
+        put(it, "attributedef", P::RegisterDef(RegKind::Attribute));
         // `\csstring` is `\string` without the escape character, and
         // `\scantextokens` is `\scantokens` without the file wrapper.
         put(it, "csstring", P::Text(TextOf::String));
         put(it, "scantextokens", P::ScanTokens { text: true });
         // LuaTeX manual, "TeX and LuaTeX primitives" — node attributes,
         // directions, Unicode math, hyphenation control and the rest.
-        for n in "Udelimiterover Udelimiterunder Uhextensible Uleft Umathaxis
-            Umathbinbinspacing Umathbinclosespacing Umathbininnerspacing Umathbinopenspacing
-            Umathbinopspacing Umathbinordspacing Umathbinpunctspacing Umathbinrelspacing
-            Umathcharclass Umathcharfam Umathcharslot Umathclosebinspacing
-            Umathcloseclosespacing Umathcloseinnerspacing Umathcloseopenspacing
-            Umathcloseopspacing Umathcloseordspacing Umathclosepunctspacing
-            Umathcloserelspacing Umathconnectoroverlapmin Umathfractiondelsize
-            Umathfractiondenomdown Umathfractiondenomvgap Umathfractionnumup
-            Umathfractionnumvgap Umathfractionrule Umathinnerbinspacing Umathinnerclosespacing
-            Umathinnerinnerspacing Umathinneropenspacing Umathinneropspacing
-            Umathinnerordspacing Umathinnerpunctspacing Umathinnerrelspacing
-            Umathlimitabovebgap Umathlimitabovekern Umathlimitabovevgap Umathlimitbelowbgap
-            Umathlimitbelowkern Umathlimitbelowvgap Umathnolimitsubfactor
-            Umathnolimitsupfactor Umathopbinspacing Umathopclosespacing Umathopenbinspacing
-            Umathopenclosespacing Umathopeninnerspacing Umathopenopenspacing
-            Umathopenopspacing Umathopenordspacing Umathopenpunctspacing Umathopenrelspacing
-            Umathoperatorsize Umathopinnerspacing Umathopopenspacing Umathopopspacing
-            Umathopordspacing Umathoppunctspacing Umathoprelspacing Umathordbinspacing
-            Umathordclosespacing Umathordinnerspacing Umathordopenspacing Umathordopspacing
-            Umathordordspacing Umathordpunctspacing Umathordrelspacing Umathoverbarkern
-            Umathoverbarrule Umathoverbarvgap Umathoverdelimiterbgap Umathoverdelimitervgap
-            Umathpunctbinspacing Umathpunctclosespacing Umathpunctinnerspacing
-            Umathpunctopenspacing Umathpunctopspacing Umathpunctordspacing
-            Umathpunctpunctspacing Umathpunctrelspacing Umathquad Umathradicaldegreeafter
-            Umathradicaldegreebefore Umathradicaldegreeraise Umathradicalkern Umathradicalrule
-            Umathradicalvgap Umathrelbinspacing Umathrelclosespacing Umathrelinnerspacing
-            Umathrelopenspacing Umathrelopspacing Umathrelordspacing Umathrelpunctspacing
-            Umathrelrelspacing Umathskewedfractionhgap Umathskewedfractionvgap
-            Umathspaceafterscript Umathstackdenomdown Umathstacknumup Umathstackvgap
-            Umathsubshiftdown Umathsubshiftdrop Umathsubsupshiftdown Umathsubsupvgap
-            Umathsubtopmax Umathsupbottommin Umathsupshiftdrop Umathsupshiftup
-            Umathsupsubbottommax Umathunderbarkern Umathunderbarrule Umathunderbarvgap
-            Umathunderdelimiterbgap Umathunderdelimitervgap Umiddle Unosubscript
-            Unosuperscript Uoverdelimiter Uright Uroot Uskewed Uskewedwithdelims Ustack
-            Ustartdisplaymath Ustartmath Ustopdisplaymath Ustopmath Usubscript Usuperscript
-            Uunderdelimiter Uvextensible automaticdiscretionary bodydir  boundary
-            boxdir boxdirection clearmarks crampeddisplaystyle crampedscriptscriptstyle
-            crampedscriptstyle crampedtextstyle deferred dviextension dvifeedback dvivariable
-            eTeXVersion eTeXglueshrinkorder eTeXgluestretchorder eTeXminorversion
-            endlocalcontrol etoksapp etokspre explicitdiscretionary formatname gleaders
-            gtoksapp gtokspre hjcode hpack hyphenationmin ifcondition immediateassigned
-            immediateassignment insertht lastsavedboxresourceindex lastsavedimageresourceindex
-            lastsavedimageresourcepages lastxpos lastypos leftghost letcharcode linedir
-             localleftbox localrightbox luatexbanner luatexrevision mathdir
-             mathoption mathstyle nohrule novrule pagedir  pardir
-             protrusionboundary rightghost saveboxresource
-            savepos textdir  toksapp tokspre tpack useboxresource
-            useimageresource vpack wordboundary xtoksapp xtokspre"
-            .split_whitespace()
-        {
-            put(it, n, P::Unmodeled);
+        for (n, p) in crate::engine::umath::names() {
+            put(it, &n, P::Special(Special::MathParam(p)));
         }
-        // LuaTeX manual, "Directions": the numeric forms are integers
-        // (`assign_direction`), read with `\the` and assigned with `=`.
-        for n in ["bodydirection", "linedirection", "mathdirection", "pagedirection", "pardirection", "textdirection"] {
-            put(it, n, P::IntegerParameter);
+        for (k, n) in MATH_STYLES.iter().enumerate() {
+            put(it, &format!("cramped{n}"), P::Mode(ModeCmd::MathStyle(2 * k as u8 + 1)));
+        }
+        for (n, u) in [
+            ("Usuperscript", UMath::Script { sup: true }),
+            ("Usubscript", UMath::Script { sup: false }),
+            ("Unosuperscript", UMath::NoScript),
+            ("Unosubscript", UMath::NoScript),
+            ("Uradical", UMath::Radical { root: false }),
+            ("Uroot", UMath::Radical { root: true }),
+            ("Uoverdelimiter", UMath::Along { list: true }),
+            ("Uunderdelimiter", UMath::Along { list: true }),
+            ("Udelimiterover", UMath::Along { list: true }),
+            ("Udelimiterunder", UMath::Along { list: true }),
+            ("Uhextensible", UMath::Along { list: false }),
+            ("Ustack", UMath::Stack),
+            ("Uvextensible", UMath::Extensible),
+            ("Uskewed", UMath::Skewed { delims: false }),
+            ("Uskewedwithdelims", UMath::Skewed { delims: true }),
+            ("Ustartmath", UMath::Shift { start: true, display: false }),
+            ("Ustopmath", UMath::Shift { start: false, display: false }),
+            ("Ustartdisplaymath", UMath::Shift { start: true, display: true }),
+            ("Ustopdisplaymath", UMath::Shift { start: false, display: true }),
+        ] {
+            put(it, n, P::Command(Syntax::UMath(u)));
+        }
+        for (n, opens, closes) in [("Uleft", true, false), ("Umiddle", true, true), ("Uright", false, true)] {
+            put(it, n, P::Mode(ModeCmd::LeftRight { opens, closes, options: true }));
+        }
+        for (n, s) in [
+            ("letcharcode", Syntax::LetCharCode),
+            ("clearmarks", Syntax::ClearMarks),
+            ("deferred", Syntax::Deferred),
+            ("mathoption", Syntax::Obsolete),
+            // Outside `tex.runtoks` nothing ends; DVI extensions do nothing in a PDF.
+            ("endlocalcontrol", Syntax::Nothing),
+            ("dviextension", Syntax::Nothing),
+            ("saveboxresource", Syntax::PdfXForm),
+            ("useboxresource", Syntax::UseResource),
+            ("useimageresource", Syntax::UseResource),
+        ] {
+            put(it, n, P::Command(s));
+        }
+        put(it, "dvifeedback", P::Convert(Convert::NoBackend));
+        put(it, "dvivariable", P::Convert(Convert::NoBackend));
+        put(it, "immediateassignment", P::Convert(Convert::Assign { many: false }));
+        put(it, "immediateassigned", P::Convert(Convert::Assign { many: true }));
+        put(it, "ifcondition", P::If(Cond::Condition));
+        put(it, "hjcode", P::Special(Special::HjCode));
+        put(it, "hyphenationmin", P::Special(Special::HyphenationMin));
+        put(it, "leftghost", P::Mode(ModeCmd::Horizontal(Material::Ghost)));
+        put(it, "rightghost", P::Mode(ModeCmd::Horizontal(Material::Ghost)));
+        put(it, "localleftbox", P::Mode(ModeCmd::LocalBox));
+        put(it, "localrightbox", P::Mode(ModeCmd::LocalBox));
+        for n in ["lastsavedboxresourceindex", "lastsavedimageresourceindex", "lastsavedimageresourcepages"] {
+            put(it, n, P::LastItem(LastItem::Resource));
+        }
+        // The first three are `\hbox`, `\vbox` and `\vtop` without callbacks.
+        for (n, cmd) in [
+            ("hpack", ModeCmd::Box(BoxCmd::HBox)),
+            ("vpack", ModeCmd::Box(BoxCmd::VBox)),
+            ("tpack", ModeCmd::Box(BoxCmd::VTop)),
+            ("gleaders", ModeCmd::Leaders),
+            ("nohrule", ModeCmd::Vertical(Material::Rule { shown: false })),
+            ("novrule", ModeCmd::Horizontal(Material::Rule { shown: false })),
+            ("boundary", ModeCmd::Horizontal(Material::Boundary { number: true })),
+            ("protrusionboundary", ModeCmd::Horizontal(Material::Boundary { number: true })),
+            ("wordboundary", ModeCmd::Horizontal(Material::Boundary { number: false })),
+            ("explicitdiscretionary", ModeCmd::Horizontal(Material::Hyphen)),
+            ("automaticdiscretionary", ModeCmd::Horizontal(Material::ExHyphen)),
+        ] {
+            put(it, n, P::Mode(cmd));
+        }
+        for (prefix, expand, global) in [("", false, false), ("e", true, false), ("g", false, true), ("x", true, true)]
+        {
+            for (end, front) in [("app", false), ("pre", true)] {
+                let how = Combine { front, expand, global };
+                put(it, &format!("{prefix}toks{end}"), P::Command(Syntax::CombineToks(how)));
+            }
+        }
+        for (end, named) in [("dir", true), ("direction", false)] {
+            for of in ["body", "line", "math", "page", "par", "text"] {
+                put(it, &format!("{of}{end}"), P::Special(Special::Direction { named }));
+            }
+            put(it, &format!("box{end}"), P::Special(Special::BoxDirection { named }));
         }
         // LuaTeX manual, "TeX and LuaTeX primitives": `\global\let`.
         put(it, "glet", P::Let { global: true, future: false });
@@ -1813,7 +1939,32 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
             put(it, n, P::DimenParameter);
         }
         put(it, "mathsurroundskip", P::GlueParameter { mu: false });
-        put(it, "fontid", P::Convert(Convert::FontId));
+        for (n, c) in [
+            ("fontid", Convert::FontId),
+            ("eTeXVersion", Convert::EtexFullVersion),
+            ("formatname", Convert::FormatName),
+            ("luatexbanner", Convert::LuatexBanner),
+            ("luatexrevision", Convert::LuatexRevision),
+            ("mathstyle", Convert::MathStyle),
+            ("Umathcharclass", Convert::MathCodePart(0)),
+            ("Umathcharfam", Convert::MathCodePart(1)),
+            ("Umathcharslot", Convert::MathCodePart(2)),
+            ("insertht", Convert::InsertHt),
+        ] {
+            put(it, n, P::Convert(c));
+        }
+        // ε-TeX's and pdfTeX's items under LuaTeX's names; `\eTeXglue…order`
+        // counts `fi` too, and so is one less for the infinite orders.
+        for (n, l) in [
+            ("eTeXminorversion", LastItem::EtexVersion),
+            ("eTeXgluestretchorder", LastItem::EtexGlueOrder { shrink: false }),
+            ("eTeXglueshrinkorder", LastItem::EtexGlueOrder { shrink: true }),
+            ("lastxpos", LastItem::LastXPos),
+            ("lastypos", LastItem::LastYPos),
+        ] {
+            put(it, n, P::LastItem(l));
+        }
+        put(it, "savepos", P::Command(Syntax::Whatsit));
         put(it, "setfontid", P::Command(Syntax::SetFontId));
         put(it, "copyfont", P::Command(Syntax::CopyFont { amount: false }));
         put(it, "expandglyphsinfont", P::Command(Syntax::FontExpand));
@@ -1905,7 +2056,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
     put(it, "displaylimits", P::Command(Syntax::Limits));
     put(it, "limits", P::Command(Syntax::Limits));
     put(it, "nolimits", P::Command(Syntax::Limits));
-    for (k, n) in "displaystyle textstyle scriptstyle scriptscriptstyle".split_whitespace().enumerate() {
+    for (k, n) in MATH_STYLES.into_iter().enumerate() {
         put(it, n, P::Mode(ModeCmd::MathStyle(2 * k as u8)));
     }
     put(it, "mathord", P::Command(Syntax::MathComp(0)));
@@ -1949,9 +2100,9 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         put(it, n, P::Mode(ModeCmd::Leaders));
     }
     put(it, "vadjust", P::Mode(ModeCmd::Insert { vadjust: true }));
-    put(it, "left", P::Mode(ModeCmd::LeftRight { opens: true, closes: false }));
-    put(it, "middle", P::Mode(ModeCmd::LeftRight { opens: true, closes: true }));
-    put(it, "right", P::Mode(ModeCmd::LeftRight { opens: false, closes: true }));
+    put(it, "left", P::Mode(ModeCmd::LeftRight { opens: true, closes: false, options: false }));
+    put(it, "middle", P::Mode(ModeCmd::LeftRight { opens: true, closes: true, options: false }));
+    put(it, "right", P::Mode(ModeCmd::LeftRight { opens: false, closes: true, options: false }));
     put(it, "lastbox", P::Mode(ModeCmd::Box(BoxCmd::LastBox)));
     put(it, "batchmode", P::Command(Syntax::Interaction(0)));
     put(it, "nonstopmode", P::Command(Syntax::Interaction(1)));
@@ -1989,8 +2140,8 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
     put(it, "vcenter", P::Mode(ModeCmd::Box(BoxCmd::VCenter)));
     put(it, "halign", P::Mode(ModeCmd::Vertical(Material::Align)));
     put(it, "valign", P::Mode(ModeCmd::Horizontal(Material::Align)));
-    put(it, "hrule", P::Mode(ModeCmd::Vertical(Material::Rule)));
-    put(it, "vrule", P::Mode(ModeCmd::Horizontal(Material::Rule)));
+    put(it, "hrule", P::Mode(ModeCmd::Vertical(Material::Rule { shown: true })));
+    put(it, "vrule", P::Mode(ModeCmd::Horizontal(Material::Rule { shown: true })));
     put(it, "setbox", P::Command(Syntax::SetBox));
     put(it, "vsplit", P::Mode(ModeCmd::Box(BoxCmd::VSplit)));
     put(it, "openout", P::Command(Syntax::OpenOut));
@@ -2279,9 +2430,6 @@ pub enum Limit {
     /// stored: XeTeX's active marker where the low bits ask for it, zero
     /// otherwise.
     MathCode { engine: Engine },
-    /// The parameter takes `lo..=hi`, starts at `other` and silently
-    /// stores `other` for anything else: LuaTeX's directions.
-    Quiet { lo: i64, hi: i64, other: i64 },
 }
 
 /// What an engine does with one assigned value.
@@ -2307,7 +2455,6 @@ impl Limit {
             Limit::Range { start, .. } => Some(start),
             Limit::Fixed(value) => Some(value),
             Limit::MathCode { .. } => None,
-            Limit::Quiet { other, .. } => Some(other),
         }
     }
 
@@ -2320,10 +2467,6 @@ impl Limit {
                 None => Taken::Old,
             },
             Limit::Fixed(_) => Taken::Old,
-            Limit::Quiet { lo, hi, other } => match (lo..=hi).contains(&value) {
-                true => Taken::Yes,
-                false => Taken::Recomposed(other),
-            },
             // Both engines check the low 21 bits alone, so a negative value
             // whose character fits is taken.  XeTeX takes `0x1FFFFF` as the
             // active marker and falls back to it for any other value that
@@ -2347,7 +2490,7 @@ impl Limit {
     /// satex could not pin down joins the old value with.
     pub fn reach(self) -> (i64, i64) {
         match self {
-            Limit::Range { lo, hi, .. } | Limit::Quiet { lo, hi, .. } => (lo, hi),
+            Limit::Range { lo, hi, .. } => (lo, hi),
             Limit::Fixed(value) => (value, value),
             Limit::MathCode { .. } => (crate::engine::value::WORD_MIN, crate::engine::value::WORD_MAX),
         }
@@ -2363,9 +2506,6 @@ impl Limit {
                     None => "the old value is kept".into(),
                 };
                 format!("invalid value ({value}) for \\{name}, which takes {lo}..{hi}. {after}")
-            }
-            Limit::Quiet { lo, hi, other } => {
-                format!("\\{name} takes {lo}..{hi}, so {value} becomes {other} without an error")
             }
             Limit::Fixed(reads) => format!("\\{name} is read-only and reads {reads}. This assignment does nothing"),
             Limit::MathCode { .. } => {
@@ -2414,13 +2554,6 @@ pub fn limit(name: &str, engine: Engine) -> Option<Limit> {
         }
         // tex.web § 1243 (`alter_aux`): "Bad space factor", after which the
         // engine goes on with 1000, which is also a fresh list's.
-        // LuaTeX manual, "Directions": 0 to 3, and anything else is
-        // silently 0 (probed with LuaTeX).
-        "bodydirection" | "linedirection" | "mathdirection" | "pagedirection" | "pardirection" | "textdirection"
-            if engine == Engine::LuaTeX =>
-        {
-            Limit::Quiet { lo: 0, hi: 3, other: 0 }
-        }
         "spacefactor" => Limit::Range { start: 1000, lo: 1, hi: 32767, bad: Some(1000) },
         // XeTeX reference and LuaTeX manual, "Math": the packed form of a
         // math code, which only XeTeX gives an active marker.  A
@@ -2619,15 +2752,18 @@ macro_rules! at {
 /// (`non_math`), `Some(false)` for one math mode refuses, by the name the
 /// engine gave it.
 pub fn math_material(name: &str) -> Option<bool> {
-    match name {
+    match name.strip_prefix("cramped").unwrap_or(name) {
         "mathchar" | "delimiter" | "radical" | "mathaccent" | "mathord" | "mathop" | "mathbin" | "mathrel"
         | "mathopen" | "mathclose" | "mathpunct" | "mathinner" | "underline" | "overline" | "over" | "atop"
         | "above" | "overwithdelims" | "atopwithdelims" | "abovewithdelims" | "displaystyle" | "textstyle"
         | "scriptstyle" | "scriptscriptstyle" | "mathchoice" | "vcenter" | "nonscript" | "mkern" | "mskip"
         | "limits" | "nolimits" | "displaylimits" | "left" | "right" | "middle" | "Umathchar" | "Umathcharnum"
-        | "Udelimiter" | "Uradical" | "Umathaccent" => Some(true),
+        | "Udelimiter" | "Uradical" | "Umathaccent" | "Uroot" | "Uoverdelimiter" | "Uunderdelimiter"
+        | "Udelimiterover" | "Udelimiterunder" | "Uhextensible" | "Uvextensible" | "Ustack" | "Uskewed"
+        | "Uskewedwithdelims" | "Uleft" | "Umiddle" | "Uright" | "Usuperscript" | "Usubscript" | "Unosuperscript"
+        | "Unosubscript" => Some(true),
         "par" | "end" | "dump" | "vskip" | "vfil" | "vfill" | "vss" | "vfilneg" | "unvbox" | "unvcopy"
-        | "pagediscards" | "splitdiscards" | "valign" | "hrule" => Some(false),
+        | "pagediscards" | "splitdiscards" | "valign" | "hrule" | "nohrule" => Some(false),
         _ => None,
     }
 }
@@ -2763,7 +2899,7 @@ pub fn verdict(p: Primitive) -> Judgment {
             at!(V::Approximated, "runs the named Lua function where a host is available. Widens where it is not")
         }
         P::AlignTab => at!(V::Exact, "an `&`: ends the cell, or begins one between rows (tex.web § 785)"),
-        P::Unmodeled | P::AlignMark => at!(V::Unsupported, "widens the mode"),
+        P::AlignMark => at!(V::Exact, "a `#`: in a template or a definition the parameter, elsewhere dropped"),
         P::Docstrip(_) => {
             at!(V::Exact, "recorded as generate/preamble facts, not run as TeX (docstrip.dtx, \"The user interface\")")
         }
@@ -2819,6 +2955,7 @@ fn cond_verdict(c: Cond) -> Judgment {
         C::AbsNum | C::AbsDim | C::InCsname | C::Primitive => {
             at!(V::Exact, "computed from state satex already tracks (`eval_extra_condition`)")
         }
+        C::Condition => at!(V::Exact, "nothing where it is read, a conditional where one is skipped (conditional.c)"),
         C::FontChar => at!(V::Exact, "eTeX manual § 3.10: read from the font's real character table"),
     }
 }
@@ -2841,7 +2978,13 @@ fn last_item_verdict(item: LastItem) -> Judgment {
         L::IfLevel | L::IfType | L::IfBranch => {
             at!(V::Approximated, "exact once the conditional stack has settled. Unknown while a branch is undecided")
         }
-        L::GlueStretch | L::GlueShrink | L::GlueStretchOrder | L::GlueShrinkOrder | L::GlueToMu | L::MuToGlue => {
+        L::GlueStretch
+        | L::GlueShrink
+        | L::GlueStretchOrder
+        | L::GlueShrinkOrder
+        | L::EtexGlueOrder { .. }
+        | L::GlueToMu
+        | L::MuToGlue => {
             at!(V::Exact, "computed from a known glue spec")
         }
         L::FontCharWd => at!(V::Exact, "a TFM's or a native font's real glyph advance"),
@@ -2860,6 +3003,9 @@ fn last_item_verdict(item: LastItem) -> Judgment {
         ),
         L::XetexVersion => at!(V::Exact, "a constant"),
         L::LuatexVersion => at!(V::Exact, "probed from the real `luatex --version` for this run, 124 without one"),
+        L::Resource => {
+            at!(V::Exact, "images and boxes saved in this run, counted together. The pages of a PDF are not")
+        }
         L::PdfPageCount => {
             at!(V::Approximated, "widens to Unknown. The file's page count needs parsing a PDF satex does not read")
         }
@@ -2874,6 +3020,21 @@ fn special_verdict(s: Special) -> Judgment {
         S::BoxDimen => {
             at!(V::Approximated, "round-trips through the register consistently. The box behind it is never built")
         }
+        S::MathParam(_) => at!(
+            V::Approximated,
+            "mlist.c `fixup_math_parameters`: each style's value, taken from the math fonts as a family gets them. An unknown style or font leaves every parameter unknown",
+        ),
+        S::Direction { .. } => at!(
+            V::Approximated,
+            "directions.c `scan_direction`: stored and read back exactly. A vertical direction turns boxes, whose sizes are unknown from there on",
+        ),
+        S::HjCode | S::HyphenationMin => {
+            at!(V::Approximated, "stored by language and read back exactly. Where words then break is unknown",)
+        }
+        S::BoxDirection { .. } => at!(
+            V::Approximated,
+            "exact for a void box, one given its direction in the register, and while only `TLT` was used. Unknown otherwise",
+        ),
         S::ParShape | S::Penalties | S::CharClass | S::InterCharToks | S::UCode { .. } => at!(
             V::Approximated,
             "a table satex stores and reads back exactly for a known entry. One it cannot pin down widens every entry the write may have reached",
@@ -2896,6 +3057,30 @@ fn syntax_verdict(s: Syntax) -> Judgment {
         S::Limits => {
             at!(V::Approximated, "no operand. Where the scripts go is not followed, so the formula's size widens")
         }
+        S::UMath(UMath::Script { .. }) => at!(V::Exact, "read as `^` or `_`"),
+        S::UMath(UMath::Shift { .. }) => at!(V::Exact, "opens and closes a formula as `$` and `$$` do"),
+        S::UMath(UMath::Radical { root: false }) => {
+            at!(V::Approximated, "`\\radical` with no large variant. A slot no TFM font has widens the size")
+        }
+        S::UMath(_) => at!(V::Approximated, "scanned as texmath.c does. The size of what it builds widens"),
+        S::LetCharCode => at!(V::Approximated, "`\\let` of the active character. An unknown number is a gap"),
+        S::ClearMarks => at!(V::Approximated, "every class loses its order, and may be empty or hold an earlier text"),
+        S::Font => at!(
+            V::Approximated,
+            "the font is read. Without its ligatures (`\\ignoreligaturesinfont`, `\\pdfnoligatures`) its text has no known size",
+        ),
+        S::FontExpand => at!(V::Approximated, "its limits are read. Stretching glyphs on a line is not followed"),
+        S::Deferred => at!(V::Exact, "undoes `\\immediate`. Without it extensions wait for `\\shipout` too"),
+        S::UseResource => at!(
+            V::Approximated,
+            "a rule of the saved box's or image's size, scaled to the lengths given within a scaled point",
+        ),
+        S::Obsolete => at!(V::Exact, "ends the run, as LuaTeX does"),
+        S::PdfXForm => at!(V::Approximated, "takes the box. Its size is kept in LuaTeX, its object number is unknown"),
+        S::CombineToks(_) => at!(
+            V::Approximated,
+            "ltx `combine_the_toks`: exact for a known register and text. An unpinned register number weakens every one it may name",
+        ),
         S::Whatsit => at!(V::Exact, "no operand, a whatsit on the current list"),
         S::NonScript => at!(
             V::Approximated,
@@ -2938,7 +3123,14 @@ fn convert_verdict(c: Convert) -> Judgment {
     use Convert as C;
     use Verdict as V;
     match c {
-        C::EtexRevision | C::PdftexRevision | C::XetexRevision | C::FontId | C::FontName => {
+        C::EtexRevision
+        | C::EtexFullVersion
+        | C::PdftexRevision
+        | C::XetexRevision
+        | C::LuatexRevision
+        | C::LuatexBanner
+        | C::FontId
+        | C::FontName => {
             at!(V::Exact, "a real constant or stored name")
         }
         C::StrCmp | C::EscapeHex | C::UnescapeHex | C::EscapeString | C::EscapeName => {
@@ -2954,7 +3146,18 @@ fn convert_verdict(c: Convert) -> Judgment {
         }
         C::Uchar { .. } => at!(V::Exact, "tex.web, eTeX and XeTeX's character and category-code construction rules"),
         C::PdfFontSize => at!(V::Exact, "the font's real design size"),
+        C::NoBackend => at!(V::Exact, "an error that expands to nothing, as in a PDF run"),
+        C::Assign { .. } => at!(
+            V::Approximated,
+            "the assignments run where they expand (textoken.c). A `\\setbox` runs too, where LuaTeX refuses it",
+        ),
         C::Feedback => at!(V::Approximated, "pdfTeX's query of that name, or a number in the object table"),
+        C::FormatName => at!(V::Approximated, "the name TeX Live gives the format of the kernel the run starts from"),
+        C::MathStyle => at!(
+            V::Approximated,
+            "the style of the formula satex follows. Digits of unknown value where it is not followed"
+        ),
+        C::MathCodePart(_) => at!(V::Exact, "read from the character's math code"),
         C::PdfFontName | C::PdfFontObjNum => at!(V::Approximated, "widens to Unknown. No PDF font object is built"),
         C::ColorStackInit => at!(
             V::Approximated,
@@ -2980,7 +3183,7 @@ fn mode_verdict(m: ModeCmd) -> Judgment {
         M::Par | M::StartPar { .. } | M::QuitVMode | M::Shift { .. } => {
             at!(V::Exact, "tex.web's own mode-transition rules")
         }
-        M::Horizontal(Material::Rule) => at!(
+        M::Horizontal(Material::Rule { .. }) => at!(
             V::Approximated,
             "a real rule item in a horizontal list, but a `\\vrule` met in a vertical list starts a paragraph and widens the enclosing box's dimensions rather than answering them exactly",
         ),
@@ -2997,6 +3200,7 @@ fn mode_verdict(m: ModeCmd) -> Judgment {
         M::NoAlign => {
             at!(V::Approximated, "cells run in the alignment's own list, not distinguished from the preamble")
         }
+        M::LocalBox => at!(V::Approximated, "the box is run. The paragraphs whose lines get it have no known height"),
         M::MathChoice => at!(V::Exact, "tex.web § 1172: opens all four styles in sequence"),
         M::MathStyle(_) => at!(
             V::Approximated,
@@ -3013,13 +3217,18 @@ fn material_verdict(m: Material) -> Judgment {
     use Material as M;
     use Verdict as V;
     match m {
-        M::Char | M::Rule | M::Glue | M::Fil(_) | M::Discretionary | M::Space | M::NoBoundary | M::LR => {
+        M::Char | M::Rule { .. } | M::Glue | M::Fil(_) | M::Discretionary | M::Space | M::NoBoundary | M::LR => {
             at!(V::Exact, "a real item, appended to the list satex tracks")
         }
         M::Unpackage { .. } => at!(
             V::Approximated,
             "a void register adds nothing. A real one becomes Unknown, since its content is not tracked once boxed",
         ),
+        M::Boundary { .. } => {
+            at!(V::Exact, "no ligature across it. In math it is nothing and its number is read on (maincontrol.c)")
+        }
+        M::ExHyphen => at!(V::Approximated, "`\\exhyphenchar`, then as `\\-`"),
+        M::Ghost => at!(V::Approximated, "its token is read. What it kerns with widens"),
         M::Discards(_) | M::Hyphen => {
             at!(
                 V::Approximated,
@@ -3075,6 +3284,12 @@ fn lua_verdict(op: LuaOp) -> Judgment {
             V::Approximated,
             "the chunk runs for real where a Lua host is available. A failed or unavailable run is diagnosed and widened",
         ),
+        L::Call { .. } => at!(
+            V::Approximated,
+            "the function runs for real where a Lua host is available. A failed or unavailable run is diagnosed and widened",
+        ),
+        L::LateCall => at!(V::Exact, "a whatsit. What the function does at shipout reaches no later input"),
+        L::Def => at!(V::Exact, "names a Lua function, expandable unless `\\protected`"),
         L::Escape | L::InitCatcodes | L::SaveCatcodes | L::SelectCatcodes => {
             at!(V::Exact, "a real string escape or catcode-table operation")
         }

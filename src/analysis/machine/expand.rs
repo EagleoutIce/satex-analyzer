@@ -4,7 +4,7 @@ use super::*;
 use crate::analysis::facts::Conditional;
 
 impl<'a> Machine<'a> {
-    pub(super) fn do_control_sequence(&mut self, sym: Sym, span: Span) {
+    pub(crate) fn do_control_sequence(&mut self, sym: Sym, span: Span) {
         let head = std::mem::take(&mut self.head_call);
         if head {
             self.end_calls_at_look(sym, span);
@@ -57,10 +57,16 @@ impl<'a> Machine<'a> {
                 }
                 // tex.web § 1038: a command that is neither a character nor
                 // expands ends the word being set.
+                // A boundary decides itself.
                 if !crate::engine::builtins::expandable(p)
-                    && p != Primitive::Mode(crate::engine::builtins::ModeCmd::Horizontal(
-                        crate::engine::builtins::Material::Char,
-                    ))
+                    && !matches!(
+                        p,
+                        Primitive::Mode(crate::engine::builtins::ModeCmd::Horizontal(
+                            crate::engine::builtins::Material::Char
+                                | crate::engine::builtins::Material::NoBoundary
+                                | crate::engine::builtins::Material::Boundary { .. },
+                        ))
+                    )
                 {
                     self.end_word();
                 }

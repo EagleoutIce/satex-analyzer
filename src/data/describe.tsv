@@ -210,15 +210,15 @@ Umathunderbarvgap	Gap above an underbar.
 Umathunderdelimiterbgap	Gap between material and an under delimiter.
 Umathunderdelimitervgap	Gap below an under delimiter.
 Umiddle	Inserts a delimiter in the middle of a \Uleft and \Uright pair.
-Unosubscript	Typesets the next math item without a subscript.
-Unosuperscript	Typesets the next math item without a superscript.
+Unosubscript	Sets a subscript in the style of its base, not a smaller one.
+Unosuperscript	Sets a superscript in the style of its base, not a smaller one.
 Uoverdelimiter	Draws a delimiter over math material.
 Uradical	Draws a radical with given delimiter.
 Uright	Closes a math delimiter pair of variable size.
 Uroot	Draws a radical with a degree.
 Uskewed	Builds a skewed fraction.
 Uskewedwithdelims	Builds a skewed fraction with delimiters.
-Ustack	Stacks math material.
+Ustack	Sets a group with a fraction in the style of a numerator.
 Ustartdisplaymath	Starts display math.
 Ustartmath	Starts inline math.
 Ustopdisplaymath	Ends display math.
@@ -345,7 +345,7 @@ bodydirection	Sets the writing direction of the page body.
 boldmath	Switches math to bold.
 botmark	Mark text from the end of the current page.
 botmarks	Bottom mark of a given mark class.
-boundary	Inserts a boundary whatsit with a given value.
+boundary	Inserts a boundary node with a number.
 box	Uses the contents of a box register and empties it.
 boxdir	Sets the writing direction of a box.
 boxdirection	Sets the writing direction of a box.
@@ -401,7 +401,7 @@ deadcycles	Number of output routine runs without a shipout.
 def	Defines a macro.
 defaulthyphenchar	Hyphen character a font gets when loaded.
 defaultskewchar	Skew character a font gets when loaded.
-deferred	Delays a Lua-level action until the box is shipped out.
+deferred	Makes the next extension wait until the page is shipped out.
 delcode	Delimiter code of a character.
 delimiter	Math delimiter given by a number.
 delimiterfactor	Part of a variable delimiter's height that must be covered.
@@ -453,7 +453,7 @@ endcsname	Ends the control sequence name begun by \csname.
 endgroup	Ends a semi-simple group.
 endinput	Stops reading the current input file after this line.
 endlinechar	Character appended to every input line.
-endlocalcontrol	Ends a local control sequence of Lua-driven input.
+endlocalcontrol	Ends a local run of the main loop that Lua started.
 enlargethispage	Makes the current page larger or smaller.
 ensuremath	Typesets its argument in math mode if needed.
 enumerate	Environment for a numbered list.
@@ -575,7 +575,7 @@ ifabsdim	Tests the absolute value of a dimension.
 ifabsnum	Tests the absolute value of an integer.
 ifcase	Selects a branch by a number.
 ifcat	Tests whether two category codes are equal.
-ifcondition	Wraps a condition test as a conditional.
+ifcondition	Lets a macro that acts as a test be skipped like a conditional.
 ifcsname	Tests whether a control sequence name is defined.
 ifdefined	Tests whether a control sequence is defined.
 ifdim	Compares two dimensions.
@@ -603,8 +603,8 @@ ignoreligaturesinfont	Disables ligatures of a font.
 ignoreprimitiveerror	At 1, infinite shrinkage in a split box is only a warning.
 ignorespaces	Skips following space tokens.
 immediate	Performs the next write, open or close at once.
-immediateassigned	Performs the following assignments at once.
-immediateassignment	Performs the following assignment at once.
+immediateassigned	Runs the assignments in its braces while a text expands.
+immediateassignment	Runs the next assignment while a text expands.
 include	Reads another file on a new page.
 includeonly	Restricts which included files are read.
 indent	Starts a paragraph with an indentation box.
@@ -655,14 +655,14 @@ ldots	Prints an ellipsis.
 leaders	Fills glue with repeated boxes or rules.
 left	Opens a math delimiter pair of variable size.
 lefteqn	Typesets an equation part flush left.
-leftghost	Invisible node at the left of a line.
+leftghost	Takes the place of a character for kerning and shows nothing.
 lefthyphenmin	Smallest number of letters left before a hyphen.
 leftmargin	Indentation of a list.
 leftmarginkern	Kern at the left margin for protrusion.
 leftskip	Glue added at the left of every line.
 leqno	Puts an equation number at the left of a display.
 let	Makes a name mean the same as another token.
-letcharcode	Gives a name the meaning of a character.
+letcharcode	Gives the active character of a number the meaning of the next token.
 letterspacefont	Makes a letterspaced copy of a font.
 lim	Prints the limit operator.
 limits	Puts limits above and below an operator.
@@ -737,7 +737,7 @@ mathnolimitsmode	Controls how limits are placed when not displayed.
 mathnormal	Sets math in the math italic font.
 mathop	Treats the following math as a large operator.
 mathopen	Treats the following math as an opening delimiter.
-mathoption	Sets an option of the math engine.
+mathoption	Obsolete. LuaTeX ends the run.
 mathord	Treats the following math as an ordinary symbol.
 mathpenaltiesmode	Controls math penalties.
 mathpunct	Treats the following math as punctuation.
@@ -806,7 +806,7 @@ noboundary	Suppresses boundary ligatures and kerns.
 nocite	Adds entries to the bibliography without citing.
 noexpand	Stops expansion of the next token.
 nofiles	Stops writing auxiliary files.
-nohrule	Marks a box without a horizontal rule.
+nohrule	A horizontal rule that takes its room and shows nothing.
 noindent	Starts a paragraph without indentation.
 nokerns	Disables kerns in a font.
 noligs	Disables ligatures in a font.
@@ -821,7 +821,7 @@ normaldeviate	Random number with a normal distribution.
 normalfont	Switches to the document font.
 normalsize	Switches to the normal size.
 nospaces	Controls whether spaces are dropped in text.
-novrule	Marks a box without a vertical rule.
+novrule	A vertical rule that takes its room and shows nothing.
 nulldelimiterspace	Width of an empty delimiter.
 nullfont	Font with no characters.
 number	Gives a number as decimal digits.
@@ -1069,7 +1069,7 @@ renewenvironment	Redefines an existing environment.
 repeat	Ends a loop and repeats it.
 resettimer	Resets the timer for \elapsedtime.
 right	Closes a math delimiter pair of variable size.
-rightghost	Invisible node at the right of a line.
+rightghost	Takes the place of a character for kerning and shows nothing.
 righthyphenmin	Smallest number of letters right after a hyphen.
 rightmarginkern	Kern at the right margin for protrusion.
 rightskip	Glue added at the right of every line.

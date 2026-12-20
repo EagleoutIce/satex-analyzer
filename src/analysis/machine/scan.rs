@@ -191,7 +191,10 @@ impl<'a> Machine<'a> {
             Meaning::Primitive(P::Command(
                 crate::engine::builtins::Syntax::MathComp(_)
                 | crate::engine::builtins::Syntax::Limits
-                | crate::engine::builtins::Syntax::Fraction { .. },
+                | crate::engine::builtins::Syntax::Fraction { .. }
+                // These say themselves what they do to the size.
+                | crate::engine::builtins::Syntax::UMath(_)
+                | crate::engine::builtins::Syntax::Deferred,
             )) => true,
             // Glue and kerns, `\mskip` and `\mkern` in math units, are no
             // atoms: `append_item` adds their width (tex.web §§ 732, 761).
@@ -233,7 +236,7 @@ impl<'a> Machine<'a> {
             ))) => true,
             // A rule's size, which `append_item` adds (tex.web § 730).
             Meaning::Primitive(P::Mode(crate::engine::builtins::ModeCmd::Horizontal(
-                crate::engine::builtins::Material::Rule,
+                crate::engine::builtins::Material::Rule { .. } | crate::engine::builtins::Material::Boundary { .. },
             ))) => true,
             // A style node, and a choice of lists the style picks, which
             // `mode_command` follows (tex.web §§ 731, 1171-1174); an equation

@@ -45,6 +45,7 @@ Write	RegK.write
 Char	Meaning.chardef
 MathChar	Meaning.mathchardef
 UMathChar	-	constants of \Umathchardef: XeTeX and LuaTeX math codes are read, not modelled
+Attribute	-	LuaTeX's \attribute registers: whole numbers with scopes as Count's, which TeX itself never reads
 enum	src/engine/value.rs	Value
 Int	AVal.ints
 Dimen	AVal.ints
@@ -88,6 +89,7 @@ AbsDim	IfOp.absdim
 FontChar	IfOp.fontchar
 InCsname	IfOp.incsname
 Primitive	IfOp.primitive
+Condition	-	LuaTeX's \ifcondition: the number of the test before it, counted only where arms are skipped
 enum	src/analysis/machine.rs	CondLimit
 Else	IfLimit.elseCode	
 Or	IfLimit.orCode	

@@ -629,7 +629,9 @@ impl Machine<'_> {
             // tex.web §§ 732, 1171: `\nonscript` is glue of no size in math,
             // which cancels the next glue in script styles; elsewhere it is
             // "Missing $" (§ 1046).
-            Primitive::Command(Syntax::NonScript) if self.math_followed() && self.math_size() == 0 => {
+            Primitive::Command(Syntax::NonScript)
+                if self.math_followed() && crate::engine::umath::size_style(self.math_style()) == 2 =>
+            {
                 Item::glue(Some(0), Some(Default::default()))
             }
             Primitive::Command(Syntax::NonScript) => Item::Unknown,
@@ -647,6 +649,15 @@ impl Machine<'_> {
             Primitive::Command(Syntax::Fraction { .. }) if self.mode.within(Modes::ANY_MATH) => {
                 return self.math_fraction(by);
             }
+            Primitive::Command(Syntax::UMath(crate::engine::builtins::UMath::Skewed { .. }))
+                if self.mode.within(Modes::ANY_MATH) =>
+            {
+                return self.math_fraction(by);
+            }
+            // They append what they build once it is read.
+            Primitive::Command(
+                Syntax::UMath(_) | Syntax::UseResource | Syntax::PdfXForm | Syntax::Deferred | Syntax::Obsolete,
+            ) => return,
             // `note_mark` appends a mark once its text is read.
             Primitive::Command(Syntax::NumberText) => return,
             Primitive::Command(Syntax::GeneralText) if self.name(self.env.identity(by)) == "mark" => return,
@@ -709,7 +720,11 @@ impl Machine<'_> {
         let pending = self.natural.as_ref().and_then(|n| n.pending);
         let within = matches!(pending, Some((f, _)) if f == font);
         let step = match pending {
-            Some((_, left)) if within => metrics.lig_kern(left, c, size),
+            Some((_, left)) if within => {
+                let apart = self.natural.as_mut().is_some_and(|n| std::mem::take(&mut n.no_boundary));
+                let step = metrics.lig_kern(left, c, size);
+                step.filter(|s| !apart || matches!(s, crate::engine::tfm::LigKern::Kern(_)))
+            }
             // A word starts: it meets the font's left boundary first.
             _ => {
                 self.end_word();

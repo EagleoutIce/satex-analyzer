@@ -142,6 +142,34 @@ struct Shared {
     /// The dispatchers of the runs in progress, innermost last. Not in the registry: a
     /// write there would count as the run's.
     dispatch: RefCell<Vec<mlua::Function>>,
+    /// The chunks that hold a function, which may run and stop later: `[\directlua ⟨index⟩]`.
+    chunks: RefCell<Vec<Rc<str>>>,
+}
+
+const CHUNK: &str = "[\\directlua";
+
+/// The name of a `\directlua` chunk, its own if a function of it may run later.
+fn chunk_name(lua: &State, code: &str) -> String {
+    let Some(shared) = lua.app_data_ref::<Shared>().filter(|_| code.contains("function")) else {
+        return format!("{CHUNK}]");
+    };
+    let mut chunks = shared.chunks.borrow_mut();
+    let k = chunks.iter().position(|c| **c == *code).unwrap_or_else(|| {
+        chunks.push(code.into());
+        chunks.len() - 1
+    });
+    format!("{CHUNK} {k}]")
+}
+
+/// The text of the Lua file or the kept chunk `name`.
+fn source_text(lua: &State, name: &str) -> Option<String> {
+    match name.strip_prefix(CHUNK) {
+        Some(k) => {
+            let k: usize = k.trim().strip_suffix(']')?.parse().ok()?;
+            Some(lua.app_data_ref::<Shared>()?.chunks.borrow().get(k)?.to_string())
+        }
+        None => crate::project::overlay::read_to_string(name.as_ref()).ok(),
+    }
 }
 
 /// The name that holds, per path, the last Lua run of that path: a hash of every run before
@@ -580,9 +608,9 @@ fn after(text: &str, from: usize) -> String {
     text.lines().skip(from.saturating_sub(1)).collect::<Vec<_>>().join("\n")
 }
 
-/// The text of lines `from..=to` of a Lua file.
-fn lines(path: &str, from: usize, to: usize) -> Option<String> {
-    let text = crate::project::overlay::read_to_string(path.as_ref()).ok()?;
+/// The text of lines `from..=to` of a Lua file or kept chunk.
+fn lines(lua: &State, path: &str, from: usize, to: usize) -> Option<String> {
+    let text = source_text(lua, path)?;
     Some(text.lines().skip(from.saturating_sub(1)).take((to + 1).saturating_sub(from)).collect::<Vec<_>>().join("\n"))
 }
 
@@ -775,19 +803,20 @@ fn enter(
         if failed && m.cfg.verbose >= 3 {
             crate::util::progress::note!("satex: Lua at {}:{} stopped: {trace}", m.out.file_name(span.file), span.line);
         }
-        let mut texts = vec![(text, stopped_at(&trace, "[\\directlua]"))];
+        let line = text.as_ref().map_or(1, |text| stopped_at(&trace, &chunk_name(&lua, text)));
+        let mut texts = vec![(text, line)];
         for file in stopped {
             let path = m.out.files.get(file as usize).map(|f| f.path.clone()).unwrap_or_default();
             texts.push((crate::project::overlay::read_to_string(path.as_ref()).ok(), stopped_at(&trace, &path)));
         }
         // A function's definers may sit anywhere in its file.
         if let Some((path, from, to)) = origin
-            && let Ok(file) = crate::project::overlay::read_to_string(path.as_ref())
+            && let Some(file) = source_text(&lua, &path)
         {
             // From where the body stopped; on its first line, past the
             // `function` that starts it, not the call it is handed to.
             let line = stopped_at(&trace, &path).clamp(from, to.max(from));
-            let mut own = lines(&path, line, to).unwrap_or_default();
+            let mut own = lines(&lua, &path, line, to).unwrap_or_default();
             if line == from
                 && let Some(at) = own.find("function")
             {
@@ -836,29 +865,40 @@ pub(super) fn chunk(m: &mut Machine, code: &str, span: Span) -> Option<Vec<Token
     // Lua's own state: no kept effect holds it.
     m.side_effects += 1;
     enter(m, span, Some(code.to_string()), None, |lua| {
-        lua.load(code).set_name("=[\\directlua]").set_mode(ChunkMode::Text).exec()
+        lua.load(code).set_name(format!("={}", chunk_name(lua, code))).set_mode(ChunkMode::Text).exec()
     })
 }
 
 /// Calls the function at `id` in `lua.get_functions_table()`, as a
 /// command `token.set_lua` made does, with `id` as its argument.
-pub(super) fn function(m: &mut Machine, id: u32, span: Span) -> Option<Vec<Token>> {
+///
+/// An empty slot of the table calls nothing; one of `lua.bytecode` ends LuaTeX.
+pub(super) fn function(m: &mut Machine, id: i64, bytecode: bool, span: Span) -> Option<Vec<Token>> {
     // Lua's own state: no kept effect holds it.
     m.side_effects += 1;
+    let table = |lua: &State| match bytecode {
+        false => lua.named_registry_value::<Table>(FUNCTIONS),
+        true => lua.globals().get::<Table>("lua")?.get::<Table>("bytecode"),
+    };
     // What the function may assign when it stops: its own lines.
     let origin = state(m).and_then(|lua| {
-        let functions: Table = lua.named_registry_value(FUNCTIONS).ok()?;
+        let functions = table(&lua).ok()?;
         let LV::Function(f) = functions.raw_get::<LV>(id).ok()? else { return None };
         let info = f.info();
-        Some((info.source?.strip_prefix('@')?.to_string(), info.line_defined?, info.last_line_defined?))
+        let source = info.source?;
+        let name = source.strip_prefix(['@', '='])?.to_string();
+        Some((
+            lines(&lua, &name, info.line_defined?, info.last_line_defined?)?,
+            name,
+            info.line_defined?,
+            info.last_line_defined?,
+        ))
     });
-    let text = origin.as_ref().and_then(|(path, from, to)| lines(path, *from, *to));
-    enter(m, span, text, origin, |lua| {
-        let functions: Table = lua.named_registry_value(FUNCTIONS)?;
-        match functions.raw_get::<LV>(id)? {
-            LV::Function(f) => f.call::<()>(id),
-            _ => unknown(lua),
-        }
+    let (text, origin) = origin.map(|(text, name, from, to)| (text, (name, from, to))).unzip();
+    enter(m, span, text, origin, |lua| match table(lua)?.raw_get::<LV>(id)? {
+        LV::Function(f) => f.call::<()>(id),
+        LV::Nil if !bytecode => Ok(()),
+        _ => unknown(lua),
     })
 }
 
@@ -1002,6 +1042,7 @@ fn classify(m: &mut Machine, t: Token) -> Option<(&'static str, Option<i64>, boo
                 RegKind::Skip => "assign_skip",
                 RegKind::MuSkip => "assign_mu_skip",
                 RegKind::Toks => "assign_toks",
+                RegKind::Attribute => "assign_attr",
                 RegKind::Char => "char_given",
                 RegKind::MathChar => "math_given",
                 RegKind::UMathChar => "xmath_given",

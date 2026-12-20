@@ -426,10 +426,9 @@ fn every_limited_name_is_a_primitive_of_that_engine() {
     // `\prevgraf` and `\spacefactor` under four engines, ε-TeX's
     // `\interactionmode` under the three that have it, `\outputbox` and the
     // six read-only modes under a LuaTeX that has them read-only, `\Umathcodenum` and
-    // `\Umathcharnumdef` under two each, their `\XeTeX…` spellings, and
-    // LuaTeX's six directions.
+    // `\Umathcharnumdef` under two each, and their `\XeTeX…` spellings.
     let read_only = if math_modes_assignable() { 0 } else { 6 };
-    assert_eq!(found, 4 + 3 + 4 + 1 + read_only + 2 + 2 + 2 + 6);
+    assert_eq!(found, 4 + 3 + 4 + 1 + read_only + 2 + 2 + 2);
 }
 
 /// Every owned name is a parameter of every engine: these are TeX82's, so a

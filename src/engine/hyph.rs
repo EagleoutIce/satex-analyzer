@@ -194,12 +194,12 @@ impl Machine<'_> {
         Some(parse_exceptions(&self.hyph_text(&format!("hyphenation.{lang}"))?))
     }
 
-    fn engine_value(&mut self, key: &str) -> Value {
+    pub(crate) fn engine_value(&mut self, key: &str) -> Value {
         let sym = self.engine_sym(key);
         self.env.value(sym)
     }
 
-    fn engine_value_set(&mut self, key: &str) -> bool {
+    pub(crate) fn engine_value_set(&mut self, key: &str) -> bool {
         let sym = self.engine_sym(key);
         self.env.get(sym).is_some()
     }

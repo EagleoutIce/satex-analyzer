@@ -169,6 +169,9 @@ pub struct Nest {
     /// The looks at `natural` when the group opened ([`Looked`]).
     #[serde(default)]
     pub looks: Looks,
+    /// The direction of the box the group makes (LuaTeX), `None` where it is not known.
+    #[serde(default)]
+    pub direction: Option<i64>,
 }
 
 /// A count of looks a [`Nest`] keeps: no part of what the group saved, so any two are equal.
@@ -242,6 +245,7 @@ impl Nest {
             },
             // No record began at this count: the joined list counts as looked at.
             looks: Looks(u64::MAX),
+            direction: self.direction.filter(|_| self.direction == other.direction),
         }
     }
 }
@@ -1593,9 +1597,9 @@ pub(crate) const BREAKS: u8 = 4;
 
 /// What a box register records beside its state and size: one record value per register, so
 /// a box is one write and one read, not one per fact. Each field is reset when the register changes.
-const FACTS: [&str; 22] = [
+const FACTS: [&str; 23] = [
     "first", "solid", "last", "one", "lw", "lh", "ld", "lmk", "ln", "lead", "calm", "held", "nh", "nd", "node", "vl",
-    "row", "item", "u1", "u2", "u3", "lig",
+    "row", "item", "u1", "u2", "u3", "lig", "dir",
 ];
 /// Where fact `which` lies in the record: by the text's address first, as callers name facts by literals.
 fn fact_index(which: &str) -> usize {
@@ -1871,7 +1875,7 @@ impl Machine<'_> {
 
     /// Register `n`'s fact `which` as [`crate::engine::env::Env::value`] reads a slot: an
     /// interval or set is unknown.
-    fn box_fact(&mut self, n: i64, which: &str) -> Value {
+    pub(crate) fn box_fact(&mut self, n: i64, which: &str) -> Value {
         match self.box_fact_raw(n, which) {
             Value::Num { .. } | Value::OneOf(_) => Value::Unknown,
             v => v,
@@ -1897,7 +1901,7 @@ impl Machine<'_> {
     /// A write through a box number satex could not pin down: every box
     /// register may hold what was set, and one never set is no longer
     /// known to be void (tex.web §§ 1077, 1079).
-    fn weaken_boxes(&mut self, global: bool) {
+    pub(crate) fn weaken_boxes(&mut self, global: bool) {
         self.weaken_registers(crate::engine::tex::RegKind::Box, None, Value::Unknown, global);
         self.weaken_box_dimens(None, global);
     }
@@ -2196,7 +2200,7 @@ impl Machine<'_> {
         }
     }
 
-    fn set_box_slot(&mut self, register: Option<i64>, which: &'static str, value: Value) {
+    pub(crate) fn set_box_slot(&mut self, register: Option<i64>, which: &'static str, value: Value) {
         let Some(n) = register else { return };
         let i = fact_index(which);
         if let Some(stage) = self.box_stage(n) {
