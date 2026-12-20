@@ -7994,7 +7994,7 @@
         },
         "math_inline": {
           "default": "\\(",
-          "description": "the inline math delimiters typing into the PDF or Typeset view writes: \\( (LaTeX's), $, or auto (the document's most used)",
+          "description": "the inline math delimiters typing into the PDF or Typeset view writes: `\\(` (LaTeX's), `$` or `auto` (the document's most used)",
           "enum": [
             "\\(",
             "$",
@@ -9291,6 +9291,22 @@
               "x-affects": [
                 "output"
               ]
+            }
+          },
+          "type": "object",
+          "x-category": "widget"
+        },
+        "information": {
+          "description": "the document's title page and PDF properties: \\title, \\author, \\date, \\hypersetup, \\DocumentMetadata",
+          "properties": {
+            "enabled": {
+              "default": true,
+              "description": "\"Document information…\": title, author and date, the PDF's title, author, subject and keywords, its language and standard",
+              "type": "boolean",
+              "x-affects": [
+                "output"
+              ],
+              "x-example": "`enabled: false`: no document information lens or manager"
             }
           },
           "type": "object",

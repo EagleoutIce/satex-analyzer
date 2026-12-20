@@ -1186,7 +1186,7 @@ playground:  # what only the web playground reads
     #! affects: output
   tips: true  # tips in the loading banners and the console bar
     #! affects: output
-  math_inline: \(  # the inline math delimiters typing into the PDF or Typeset view writes: \( (LaTeX's), $, or auto (the document's most used)
+  math_inline: \(  # the inline math delimiters typing into the PDF or Typeset view writes: `\(` (LaTeX's), `$` or `auto` (the document's most used)
     #! affects: output
     #! example: `math_inline: $` types `$x$`, `math_inline: auto` the document's most used
     #! option: \(: LaTeX's own
