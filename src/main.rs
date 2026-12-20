@@ -605,9 +605,17 @@ fn root_of_input(path: &std::path::Path, text: &str) -> Option<PathBuf> {
     // folders up, never past a repository's top
     let folders =
         dir.ancestors().take(3).scan(false, |top, d| (!std::mem::replace(top, d.join(".git").exists())).then_some(d));
-    let scan = |(k, d): (usize, &std::path::Path)| if k == 0 { discovery::scan(d) } else { discovery::scan_top(d) };
-    let named =
-        || folders.enumerate().map(scan).map(|d| d.naming_roots(path)).find(|r| !r.is_empty())?.into_iter().next();
+    // a document above names the chapter by its path from there (`chapters/intro`), not by its name alone
+    let spelled = |root: &PathBuf| {
+        let from = satex::project::paths::dir_of(root);
+        let rel = path.strip_prefix(&from).ok().map(|r| r.with_extension("").to_string_lossy().replace('\\', "/"));
+        rel.is_some_and(|r| std::fs::read_to_string(root).is_ok_and(|t| t.contains(&r)))
+    };
+    let roots = |(k, d): (usize, &std::path::Path)| match k {
+        0 => discovery::scan(d).naming_roots(path),
+        _ => discovery::scan_top(d).naming_roots(path).into_iter().filter(spelled).collect(),
+    };
+    let named = || folders.enumerate().map(roots).find(|r| !r.is_empty())?.into_iter().next();
     discovery::declared_root(path, text).or_else(named).filter(|root| !satex::project::paths::same_file(root, path))
 }
 
