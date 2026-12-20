@@ -707,24 +707,31 @@ impl Machine<'_> {
         }
         // The places the run keeps of what it read last stand past the edited lines: what the
         // rest records at one of them it records as this run would.
+        let on_edit = |s: &crate::engine::tex::Span| s.file == window.0 && (window.1..=window.2).contains(&s.line);
         let lasts = |m: &Machine| {
             let spans = [
                 m.project_site,
                 m.typed_at,
-                m.project_call.map(|c| c.1),
+                // asked for only with a token of the same place, and none of the edited lines is left (below)
+                m.project_call.map(|c| c.1).filter(|s| !on_edit(s)),
                 m.text_site.map(|c| c.1),
                 m.built_name.map(|c| c.1),
             ];
             (spans, m.call_parts.as_ref().map(|p| (p.0, p.1)))
         };
         let (mine, theirs) = (lasts(self), lasts(old));
-        let on_edit = |s: &crate::engine::tex::Span| s.file == window.0 && (window.1..=window.2).contains(&s.line);
         let places = |l: &(
             [Option<crate::engine::tex::Span>; 5],
             Option<(crate::engine::tex::Span, crate::engine::tex::Span)>,
         )| { l.0.iter().flatten().chain(l.1.iter().flat_map(|p| [&p.0, &p.1])).any(on_edit) };
         laps.lap("edited lines");
-        if mine != theirs || places(&mine) {
+        if self.cfg.verbose >= 2 {
+            crate::util::progress::note!("satex: splice: places {mine:?} were {theirs:?}");
+        }
+        if mine != theirs {
+            return Err("another place read last");
+        }
+        if places(&mine) {
             return Err("a place on the edited lines");
         }
         // In the body: a package load replays against bindings it reads unnoted.

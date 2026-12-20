@@ -979,6 +979,33 @@ fn a_run_after_an_edit_reuses_the_last_runs_rest_only_when_the_states_meet() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A word changed in the argument of the document's own macro, the commonest edit there is. The run remembered that
+/// call to the end, as the last one with an argument, so the states never met again and each such edit ran all
+/// pages after it. The call matters only to the tokens of its own line.
+#[test]
+fn an_edit_in_an_argument_meets_the_last_run_on_the_next_page() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("incremental-argument");
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let cfg = crate::support::config();
+    let text = "\\documentclass{article}\n\\newcommand\\greet[1]{Hello, #1!}\n\\begin{document}\n\\section{One}\n\\greet{World}\n\
+                \\newpage\n\\section{Two}\nThis page stays.\n\\newpage\n\\section{Three}\nSo does this one.\n\\end{document}\n";
+    std::fs::write(&main, text).unwrap();
+    let mut checkpoints = Checkpoints::new(&cfg).every(64);
+    Machine::build(&mut checkpoints, text, &main, &cfg, true);
+    let edited = text.replace("World", "TeX");
+    std::fs::write(&main, &edited).unwrap();
+    let incremental = Machine::build(&mut checkpoints, &edited, &main, &cfg, true);
+    let at = checkpoints.converged.as_ref().map(|(_, line, _)| *line);
+    assert!(at.is_some_and(|l| (6..=7).contains(&l)), "met at {at:?}");
+    let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
+    assert_eq!(first_difference(&said(&incremental), &said(&full)), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A `\title` is rendered aside (`Machine::aside`) on a copy of the state, which starts
 /// without the last uses of the names. Put back, the run then noted no use from there on,
 /// so after an edit of a definition the last run's rest seemed to read no name the edit
