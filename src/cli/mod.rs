@@ -315,7 +315,7 @@ pub enum Command {
     /// have.  Asks first, never elevates, and is never run by `lint --fix`.
     Install {
         /// Install these packages instead of the ones the document needs.
-        #[arg(value_name = "PACKAGE")]
+        #[arg(value_name = "PACKAGE", value_parser = package_name)]
         packages: Vec<String>,
         /// Install without asking.
         #[arg(long)]
@@ -743,6 +743,17 @@ impl Command {
             // `main.rs` runs them with the config
             Command::Updates | Command::Clones { .. } => Ok(Output::Done),
         }
+    }
+}
+
+/// A package name, not a document: `satex install doc.tex` would install nothing and read every
+/// root of the folder to find one.
+fn package_name(name: &str) -> Result<String, String> {
+    let file = name.ends_with(".tex") || name.contains('/') || std::path::Path::new(name).is_file();
+    if file {
+        Err(format!("`{name}` is a file, not a package: give the document with `-f {name}`"))
+    } else {
+        Ok(name.to_string())
     }
 }
 

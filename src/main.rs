@@ -601,9 +601,14 @@ fn root_of_input(path: &std::path::Path, text: &str) -> Option<PathBuf> {
         return None;
     }
     let dir = satex::project::paths::dir_of(path);
-    discovery::declared_root(path, text)
-        .or_else(|| discovery::scan(&dir).naming_roots(path).into_iter().next())
-        .filter(|root| !satex::project::paths::same_file(root, path))
+    // a chapter in `chapters/` is named by the document above it: its folder, then up to two
+    // folders up, never past a repository's top
+    let folders =
+        dir.ancestors().take(3).scan(false, |top, d| (!std::mem::replace(top, d.join(".git").exists())).then_some(d));
+    let scan = |(k, d): (usize, &std::path::Path)| if k == 0 { discovery::scan(d) } else { discovery::scan_top(d) };
+    let named =
+        || folders.enumerate().map(scan).map(|d| d.naming_roots(path)).find(|r| !r.is_empty())?.into_iter().next();
+    discovery::declared_root(path, text).or_else(named).filter(|root| !satex::project::paths::same_file(root, path))
 }
 
 fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<String>) -> Result<(), String> {

@@ -617,3 +617,37 @@ fn an_output_that_is_no_regular_file_is_only_written_to() {
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("/dev/full: No space left on device"), "{said}");
 }
+
+/// A chapter in a folder of its own is read through the document above it, as an editor reads it.
+/// Bug pinned: `satex lint -f chapters/intro.tex` scanned only `chapters/`, found no root, and
+/// reported `\section` as undefined and a missing `\begin{document}`.
+#[test]
+fn a_chapter_in_a_subfolder_is_read_through_its_root() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("chapter-root"));
+    std::fs::create_dir_all(dir.join("chapters")).unwrap();
+    let main = "\\documentclass{article}\n\\begin{document}\n\\input{chapters/intro}\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), main).unwrap();
+    std::fs::write(dir.join("chapters/intro.tex"), "\\section{Intro}\nText.\n").unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "-f", "chapters/intro.tex", "--format", "json"])
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(stderr.contains("read through its root"), "{stderr}");
+    assert!(!stdout.contains("never defined") && !stdout.contains("begin{document}"), "{stdout}");
+}
+
+/// `satex install` takes package names: a document given there is refused at once with the option
+/// that names it. Bug pinned: `satex install doc.tex` took the file for a package and read every
+/// root of the folder, two minutes in the satex repository.
+#[test]
+fn install_refuses_a_document_for_a_package() {
+    let out = crate::support::satex().args(["install", "doc.tex"]).stdin(std::process::Stdio::null()).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("-f doc.tex"), "{stderr}");
+}

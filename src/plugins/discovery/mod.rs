@@ -39,6 +39,11 @@ pub fn scan(root: &Path) -> Discovery {
     scan_with(root, 1, &crate::project::config::Config::discover(root))
 }
 
+/// [`scan`] of the files in `root` itself: a folder above a chapter may hold any tree.
+pub fn scan_top(root: &Path) -> Discovery {
+    walk(root, 1, &crate::project::config::Config::discover(root), 1)
+}
+
 /// How much of a file is read to tell a document from an input: both
 /// `\documentclass` and the `% !TeX` lines stand at the top.
 const HEAD: usize = 64 * 1024;
@@ -151,6 +156,10 @@ fn classify(path: &Path) -> Option<Found> {
 /// keeps the walk on this thread.
 /// Under the run's settings `cfg`: its `project.root` names the root over every guess.
 pub fn scan_with(root: &Path, threads: usize, cfg: &crate::project::config::Config) -> Discovery {
+    walk(root, threads, cfg, MAX_DEPTH)
+}
+
+fn walk(root: &Path, threads: usize, cfg: &crate::project::config::Config, depth: usize) -> Discovery {
     // `Path::parent` of a bare file name is the empty path, which names the
     // current directory everywhere else but walks nothing here.
     let root = match root.as_os_str().is_empty() {
@@ -159,7 +168,7 @@ pub fn scan_with(root: &Path, threads: usize, cfg: &crate::project::config::Conf
     };
     let mut builder = ignore::WalkBuilder::new(root);
     // A project outside a repository (a playground) keeps its `.gitignore`.
-    builder.max_depth(Some(MAX_DEPTH)).threads(threads.max(1)).require_git(false);
+    builder.max_depth(Some(depth)).threads(threads.max(1)).require_git(false);
     let mut files = match threads > 1 {
         true => {
             let collected = std::sync::Mutex::new(Vec::new());
