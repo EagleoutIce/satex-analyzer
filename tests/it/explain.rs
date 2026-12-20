@@ -975,6 +975,20 @@ fn the_defined_name_types_no_numbered_argument() {
     assert!(!types.contains("control sequence"), "{record:?}");
 }
 
+/// satex's line about a kernel macro is about the kernel's: the document's own `\bar` got "Puts a bar
+/// over math." though it draws a rule.
+#[test]
+fn a_redefined_kernel_name_loses_the_kernels_description() {
+    if !installed() {
+        return;
+    }
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let source = r"\documentclass{article}\def\bar#1{\rule{#1}{1pt}}\begin{document}\bar{2pt}\end{document}";
+    let analysis = Machine::analyze(source, None, &cfg);
+    assert_eq!(str_field(&explain_one(&analysis, "bar"), "does"), None);
+    assert!(str_field(&explain_one(&analysis, "hat"), "does").is_some());
+}
+
 #[test]
 fn description_for_a_primitive_and_a_kernel_macro() {
     if !installed() {

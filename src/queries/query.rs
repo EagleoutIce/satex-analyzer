@@ -5954,11 +5954,16 @@ pub(crate) fn describe_meaning(analysis: &Analysis, name: &str, meaning: &Meanin
     if meaning.as_macro().is_none() {
         return describe(name);
     }
-    describe(&format!("latex:{name}")).or_else(|| {
+    let does = describe(&format!("latex:{name}")).or_else(|| {
         (!crate::engine::builtins::primitive_names(analysis.plugins.engine).contains_key(name))
             .then(|| describe(name))
             .flatten()
-    })
+    })?;
+    // the document's own `\def\bar` is not the kernel's: satex's line is about that one
+    let own = (analysis.facts.defs.iter().rev())
+        .find(|d| d.mac.as_ref().zip(meaning.as_macro()).is_some_and(|(a, b)| std::rc::Rc::ptr_eq(a, b)))
+        .is_some_and(|d| origin(analysis, d.span.file) == "document");
+    (!own).then_some(does)
 }
 
 /// Adds the `documentation`/`reference` link and, when the name has one, the
