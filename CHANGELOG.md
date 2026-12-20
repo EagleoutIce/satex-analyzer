@@ -7,6 +7,10 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Playground
 
+- `fix` **Caret keys.** In the PDF, Home, End, the arrows and the Page keys could open a menu or leave a heading, and Shift or Ctrl+A selected the wrong text.
+- `fix` **Clicks in columns.** A click in two-column text could put the caret in the next paragraph.
+- `fix` **Pasted LaTeX.** LaTeX pasted into the PDF was escaped, and one undo did not take it back.
+- `fix` **Font sizes.** Some documents got false errors that a font such as `cmex8` is not loadable.
 - `fix` **Page layout dialog.** Changing one margin rewrote all of them and dropped options like `includefoot`. [`d716bd4`](https://github.com/EagleoutIce/satex-analyzer/commit/d716bd4)
 - `fix` **Colour dialog.** It showed colours with an umlaut in their name as grey and changed `rgb` definitions to `HTML` when nothing was edited. [`d716bd4`](https://github.com/EagleoutIce/satex-analyzer/commit/d716bd4) [`48aeebe`](https://github.com/EagleoutIce/satex-analyzer/commit/48aeebe)
 - `fix` **Keys in the PDF.** The arrow keys got stuck at `\%` and other escaped characters, and dragged nodes with an `inner sep` or a minimum size landed in the wrong place. [`b78fbfd`](https://github.com/EagleoutIce/satex-analyzer/commit/b78fbfd)
@@ -26,10 +30,33 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Typing in the PDF.** The preview garbled text after edits in several paragraphs, Ctrl+X did nothing, typing `\)` left a second one, and a right-click beside a short line found no text. [`6733e99`](https://github.com/EagleoutIce/satex-analyzer/commit/6733e99) [`5baaa9c`](https://github.com/EagleoutIce/satex-analyzer/commit/5baaa9c)
 - `fix` **Lists in the PDF.** The preview indented a new paragraph in a list wrongly, and a hint covered the line above. [`5baaa9c`](https://github.com/EagleoutIce/satex-analyzer/commit/5baaa9c)
 - `fix` **Outline and glossary.** Headings lost `\&`, `\%` and other escaped characters, and TikZ nodes were listed as glossary entries. [`d009bc5`](https://github.com/EagleoutIce/satex-analyzer/commit/d009bc5) [`7828986`](https://github.com/EagleoutIce/satex-analyzer/commit/7828986)
+- `perf` **Long documents.** Typing in the PDF no longer slows down towards the end of a long file.
 - `perf` **Browser speed.** A tab takes less than half the memory, typing beside long PDFs lags less and a finished build blocks the page less than half as long. [`c589705`](https://github.com/EagleoutIce/satex-analyzer/commit/c589705) [`8a495d6`](https://github.com/EagleoutIce/satex-analyzer/commit/8a495d6) [`d25eeb6`](https://github.com/EagleoutIce/satex-analyzer/commit/d25eeb6)
 
 ### Command line
 
+- `fix` **LuaTeX files.** `\input` under LuaTeX did not find a file the document itself wrote.
+- `fix` **Accents and spaces.** The typeset text shows accented letters and drops spaces that `\unskip` removed.
+- `fix` **Explained arguments.** `satex explain` listed keywords such as `plus` as arguments of a macro.
+- `fix` **Column loops.** A loop in an output routine that tries one unknown height after the other ended only at the step limit.
+- `fix` **Unclosed formulas.** A forgotten `$` is shown where the formula starts instead of at the paragraph's end.
+- `fix` **Missing images.** The message says the image was not found and what to do.
+- `fix` **Closed files.** The editor kept the findings of a file after it was closed.
+- `fix` **Broken settings.** A fault in `satex.yaml` is told in the editor, not only in the server's log.
+- `fix` **Two columns.** Every document with `multicols` got false "Missing number" errors and took half a minute.
+- `fix` **Labels and counters.** A label named like a counter or theorem was taken for it, so duplicate and undefined ones went unreported.
+- `fix` **Misspelled ends.** `\end{documnet}` is told which name it means, and no second `\end{document}` is appended.
+- `fix` **False alarms.** `unicode-math` gave a category code warning, links continued after a `%` were said to hold a space, and `2N` in a formula was taken for newtons.
+- `fix` **Empty references.** An empty `\ref{}` gave no finding.
+- `fix` **Overwritten document.** `satex lint --output` replaced the document itself when given its name.
+- `fix` **Shared folders.** `satex compile` ran BibTeX on another document's `.aux` in the same folder.
+- `fix` **Umlauts in names.** Files, packages and job names with non-ASCII letters were not found under pdfTeX.
+- `fix` **UTF-8 errors.** Characters LaTeX does not know and invalid bytes in included files gave no finding under pdfTeX.
+- `fix` **Lost output.** A full disk or closed output still exited 0, and `--output` refused devices and pipes.
+- `fix` **Skipped files.** An `\input` in skipped text was reported as never read.
+- `fix` **Repeated labels.** Of a label set twice the first one named what a reference points to, and two labels in one `align` could be mixed up.
+- `fix` **Error order.** The error that comes first in the document is listed first, and one error is no longer listed twice.
+- `fix` **Missing chapters.** The advice for a missing project file was to install it.
 - `fix` **Lua errors.** `satex compile` did not list errors of Lua code in a LuaLaTeX build. [`412bdcf`](https://github.com/EagleoutIce/satex-analyzer/commit/412bdcf)
 - `fix` **Settings.** Values outside their documented range, such as `unit: furlong`, were accepted without a warning. [`7ea03cf`](https://github.com/EagleoutIce/satex-analyzer/commit/7ea03cf)
 - `fix` **Formats after an update.** A prepared format of another TeX Live version made `satex compile` end without a PDF. [`1bdd38b`](https://github.com/EagleoutIce/satex-analyzer/commit/1bdd38b)
@@ -39,6 +66,10 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Empty queries.** `satex query` and `satex trace` printed nothing at all when they found nothing. [`a0abf12`](https://github.com/EagleoutIce/satex-analyzer/commit/a0abf12)
 - `fix` **Silent failures.** `satex install --format json` and `satex lint --output` exited 0 on a failed write, and `satex install` accepted unknown names. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
 - `fix` **Threads.** `--threads 0` meant one thread instead of as many as fit. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
+- `fix` **Leftover watcher.** `satex compile --watch` left a second satex rebuilding the document after Ctrl+C.
+- `fix` **Many documents.** Compiling many documents at once ran one analysis for each side by side and could use up the memory.
+- `fix` **Report paths.** `--format github` and `--format sarif` named included files by absolute paths and did not escape commas or spaces.
+- `fix` **Nested files.** More than 15 files open at a time, where TeX stops, gave no finding.
 - `fix` **Zsh completion.** `satex completions install` ignored `ZDOTDIR`. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
 - `fix` **ConTeXt documents.** `satex compile` ran pdflatex on them, Lua and MetaPost code got typography findings and project files were read as LaTeX. [`514ba79`](https://github.com/EagleoutIce/satex-analyzer/commit/514ba79)
 - `fix` **Wrong branch.** A macro called again with another letter could be given the result of its earlier calls. [`ced230f`](https://github.com/EagleoutIce/satex-analyzer/commit/ced230f)
@@ -50,6 +81,9 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Editors
 
+- `fix` **Renaming keys.** Renaming a citation left its `.bib` entry behind, and renaming a label also renamed citations and counters of the same name.
+- `fix` **Server robustness.** A malformed message ended the server, and changes of `satex.yaml` or of files on disk went unnoticed.
+- `perf` **Idle server.** The server computes hovers ahead for at most 15 seconds, set by `lsp.ahead_ms`.
 - `fix` **Findings after an edit.** An edit in an included file left old findings in the open main file, and spaces before the first command left a finding at its old place. [`044d027`](https://github.com/EagleoutIce/satex-analyzer/commit/044d027)
 - `fix` **Jumps in packages.** A jump from an opened package or `latex.ltx` found nothing at first, or took minutes. [`759c4f6`](https://github.com/EagleoutIce/satex-analyzer/commit/759c4f6)
 - `fix` **ConTeXt hover.** Commands were explained as LaTeX's. [`514ba79`](https://github.com/EagleoutIce/satex-analyzer/commit/514ba79)

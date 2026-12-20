@@ -14,7 +14,7 @@ SaTeX merges `satex.yaml` layers, later ones winning:
 4. `--config FILE`,
 5. `--set PATH=VALUE` (repeatable, e.g. `--set limits.memory=8GiB`).
 
-Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). An unknown key or a value of the wrong type is ignored with a warning, and the rest of the file applies. A file that is no valid YAML is ignored as a whole. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address, no port and no bound past which shared caches are deleted: such a setting says "only your own config sets it" below, works in 2, 4 and 5, and is ignored with a warning in 3. A project with `project.ignore_other_configs: true` leaves out the rest of 2 and the files above it, never these settings. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
+Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). An unknown key or a value of the wrong type is ignored with a warning, and the rest of the file applies. A file that is no valid YAML is ignored as a whole. A `--set` that cannot apply ends the run with exit code 1 instead. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address, no port and no bound past which shared caches are deleted: such a setting says "only your own config sets it" below, works in 2, 4 and 5, and is ignored with a warning in 3. A project with `project.ignore_other_configs: true` leaves out the rest of 2 and the files above it, never these settings. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
 
 Rule settings (`lints`, `lint_off`) belong to the [lint rules](lints.md). The `lsp` and `completion` keys belong to the [language server](lsp.md). `limits` is explained [below](#configurable-limits-for-the-analysis).
 
@@ -918,6 +918,12 @@ lsp:  # how satex lsp serves an editor
   client_check_ms: 2000  # how often the server checks that its editor still runs, and exits when it is gone. 0 never checks
     #! affects: memory
     #! example: `0`: the server only ends when its input closes
+  files_check_ms: 2000  # how often an idle server looks whether a file its findings stand on changed on disk. 0 only listens to the editor
+    #! affects: soundness, speed
+    #! example: `0`: a file another program changes is seen once the editor tells of it, or at the next edit
+  ahead_ms: 15000  # how long an idle server computes hovers ahead after a run, the most used names first. 0 computes none ahead
+    #! affects: speed
+    #! example: `0`: a laptop on battery computes a hover only when asked for it
   # port: 2087  # a TCP port to serve on instead of stdio. Only your own config sets it
     #! affects: output
 

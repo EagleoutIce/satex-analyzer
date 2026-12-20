@@ -10,7 +10,7 @@ Every `satex` command follows the same rules for its input, its configuration an
 
 - `-f FILE` names the document. `-f -` reads it from stdin.
 - Without `-f`, a document piped in is read. An empty stdin (`</dev/null`, as cron, CI and editors start a program) counts as nothing piped.
-- With nothing piped, each root document in the current directory is analyzed in turn. Files no root reads are named on stderr.
+- With nothing piped, each root document in the current directory is analyzed in turn. A format for programs (`json`, `sarif`, `github`) holds one document, so with several roots name one with `-f`. Files no root reads are named on stderr.
 - `explain` and `scope` with no root, or several, analyze the smallest LaTeX document instead and say so on stderr.
 - A stdin that stays open and silent for two seconds gets one note on stderr. satex never waits unexplained.
 - `satex cache` and its subcommands never read stdin or a project's document. `-f` still names one for `satex cache`.
@@ -32,7 +32,7 @@ Every command reads the same layers: built-in defaults, the global config, each 
 ### Exit codes
 
 - `0`: the command ran. Findings, and a failed `compile`, still exit 0.
-- `1`: the command could not run, or a file asked for with `--output` could not be written. The message on stderr is `satex: MESSAGE`, on a terminal `error MESSAGE`.
+- `1`: the command could not run, or a file asked for with `--output` could not be written, is one the document reads, or was named twice. The message on stderr is `satex: MESSAGE`, on a terminal `error MESSAGE`.
 - `2`: the command line did not parse.
 
 ## The build view of `satex compile`

@@ -138,7 +138,7 @@ The `controls` command shows the switches and options a package or class defines
 <details>
 <summary>The keys an environment's optional argument takes with <code>query options</code></summary>
 
-{{run(6): satex query options -f samples/paper.tex --for itemize}}
+{{run(6): satex query options -f samples/paper.tex --for includegraphics}}
 
 </details>
 <details>

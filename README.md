@@ -561,7 +561,14 @@ offers  amsmath    15     alignedleftspaceno, alignedleftspace…           amsm
 <summary>The keys an environment's optional argument takes with <code>query options</code></summary>
 
 ```text
-$ satex query options -f samples/paper.tex --for itemize
+$ satex query options -f samples/paper.tex --for includegraphics
+key              value                                             default  file          
+actualtext                                                                  graphicx.sty  @ graphicx.sty:134:13
+alt                                                                         graphicx.sty  @ graphicx.sty:133:13
+angle            \Gin@esetsize \@tempswatrue \edef \@tempa {\tok…           graphicx.sty  @ graphicx.sty:58:13
+artifact         \lowercase {\Gin@boolkey {#1}}{artifact}          true     graphicx.sty  @ graphicx.sty:135:13
+bb               \PackageInfo {pdftex.def}{Option `bb' equivalen…           pdftex.def    @ pdftex.def:186:3
+… 26 more lines omitted
 ```
 
 </details>
@@ -620,9 +627,9 @@ The kernel and the packages are interpreted once and cached. `satex cache build`
 $ satex cache
 cache ~/.cache/satex
   kernel     pdftex-2025 cached (9.0 MiB)
-  pruned     1 caches, 39.1 MiB: no build can use them, or past limits.cache_size
-  packages   222 stored, 421.3 MiB
-… 2 more lines omitted
+  packages   335 stored, 413.9 MiB
+  prepare    63 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +57
+… 1 more line omitted
 ```
 
 </details>

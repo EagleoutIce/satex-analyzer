@@ -126,11 +126,11 @@ The detected TeX installation: provider, version, and the texmf trees searched.
 $ satex query distribution -f samples/paper.tex
 kind        name                                                 count  message   root                                  
                                                                         TeX Liv…                                        
-texmf-tree                                                                        ~/texmf                   
 texmf-tree                                                                        ~/.texliveYYYY/texmf-var  
 texmf-tree                                                                        /usr/local/texlive/texmf-local        
 texmf-tree                                                                        /usr/local/texlive/YYYY/texmf-config  
-… 5384 more lines omitted
+texmf-tree                                                                        /usr/local/texlive/YYYY/texmf-var     
+… 5375 more lines omitted
 ```
 
 ## expansions
@@ -573,19 +573,23 @@ Each answer is `{"type": …, "records": […]}`, or `{"type": …, "error": …
 $ satex query --request doc/src/wiki/request-example.json
 [
   {
-    "hints": [
-      "`\\mybox` has no meaning the run gave it"
-    ],
-    "records": [],
-    "type": "explain"
-  },
-  {
-    "records": [],
-    "type": "controls"
-  },
-  {
-    "records": [],
-    "type": "options"
-  }
-]
+    "hints": [],
+    "records": [
+      {
+        "arguments": [
+          "⟨arg1⟩ the text to box"
+        ],
+        "arity": 1,
+        "body": "\\fbox {#1}",
+        "by": "\\newcommand",
+        "certain": true,
+        "col": 13,
+        "comment": "Draws a frame around its argument.",
+        "context": "outside environments",
+        "does": "Draws a frame around its argument.",
+        "does_from": "the source comment",
+        "effective": "\\mybox{1}",
+        "file": "mypackage.sty",
+        "line": 21,
+… 30 more lines omitted
 ```
