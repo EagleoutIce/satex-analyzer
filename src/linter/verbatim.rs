@@ -3,7 +3,7 @@
 //! `OccKind::Catcode` occurrence for `\` at the span of a
 //! `OccKind::BeginEnvironment` is a body nothing in which was read as TeX.
 //! The same occurrence without a begin is an inline reader (`\verb`,
-//! `\lstinline`), which has to finish on its own line.
+//! `\lstinline`), which finishes on its own line, or at its brace (`\url`).
 //!
 //! Text read this way is program text, not prose, so every rule about
 //! typography has to leave it alone.  [`crate::linter::text::View::verbatim`]
@@ -64,7 +64,7 @@ pub struct Verbatims {
     pub bodies: Vec<Verbatim>,
     /// A `\verb` and its kin: from this column to the closing delimiter
     /// (to the end of the line when none is found) nothing was read as TeX.
-    /// Such a reader has to finish on its line.
+    /// One entry per line: only a braced argument goes on past its first.
     pub inline: Vec<(FileId, u32, u32, u32)>,
 }
 
@@ -102,8 +102,11 @@ pub fn verbatims(analysis: &Analysis, files: &[File]) -> Verbatims {
     for span in escaped {
         let Some(text) = texts.get(&span.file) else { continue };
         let Some(name) = begins.get(&span) else {
-            let end = reader_end(text.line(span.line), span.col).unwrap_or(u32::MAX);
-            out.inline.push((span.file, span.line, span.col, end));
+            let (last, end) = reader_end(text, span.line, span.col).unwrap_or((span.line, u32::MAX));
+            out.inline.extend((span.line..=last).map(|line| {
+                let from = if line == span.line { span.col } else { 1 };
+                (span.file, line, from, if line == last { end } else { u32::MAX })
+            }));
             continue;
         };
         // A body the run expanded a typed command in was read as TeX: `\` was
@@ -118,11 +121,11 @@ pub fn verbatims(analysis: &Analysis, files: &[File]) -> Verbatims {
     out
 }
 
-/// The column just past an inline reader's argument: `\name`, a star,
-/// `[…]`, then `{…}` or a text between two equal delimiters.  `None` when
-/// the line does not spell it so.
-fn reader_end(line: &str, col: u32) -> Option<u32> {
-    let chars: Vec<char> = line.chars().collect();
+/// The line and the column just past an inline reader's argument: `\name`, a star, `[…]`, then
+/// `{…}`, which may go on to the paragraph's end, or a text between two equal delimiters on the
+/// line.  `None` when the source does not spell it so.
+fn reader_end(text: &Text, line: u32, col: u32) -> Option<(u32, u32)> {
+    let chars: Vec<char> = text.line(line).chars().collect();
     let mut i = col.checked_sub(1)? as usize;
     (chars.get(i) == Some(&'\\')).then_some(())?;
     i += 1;
@@ -136,14 +139,19 @@ fn reader_end(line: &str, col: u32) -> Option<u32> {
         i += chars[i..].iter().position(|c| *c == ']')? + 1;
     }
     let open = *chars.get(i)?;
+    if open != '{' {
+        return chars[i + 1..].iter().position(|c| *c == open).map(|j| (line, (i + j) as u32 + 3));
+    }
     let mut depth = 0usize;
-    for (j, c) in chars.iter().enumerate().skip(i + 1) {
-        match *c {
-            '}' if open == '{' && depth == 0 => return Some(j as u32 + 2),
-            '}' if open == '{' => depth -= 1,
-            '{' if open == '{' => depth += 1,
-            c if c == open && open != '{' => return Some(j as u32 + 2),
-            _ => {}
+    let rest = (line + 1..=text.line_count() as u32).map(|n| (n, text.line(n))).take_while(|l| !l.1.trim().is_empty());
+    for (n, body) in std::iter::once((line, text.line(line))).chain(rest) {
+        for (j, c) in body.chars().enumerate().skip(if n == line { i + 1 } else { 0 }) {
+            match c {
+                '}' if depth == 0 => return Some((n, j as u32 + 2)),
+                '}' => depth -= 1,
+                '{' => depth += 1,
+                _ => {}
+            }
         }
     }
     None

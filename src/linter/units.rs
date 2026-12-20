@@ -24,7 +24,7 @@ between them and the unit is italic in math.  The
 
 The rule reads what the run typeset: a digit run followed by letters with no
 space token between them, where the unit is an SI symbol and the document
-set it itself.
+set it itself.  A single italic letter in a formula (`$2N$`) is a variable.
 
 Fix by loading `\\usepackage{siunitx}` and writing `\\qty{⟨number⟩}{⟨unit⟩}`.",
     references: &[Ref { source: Source::SiBrochure, at: "5.4.3" }, Ref { source: Source::Siunitx, at: "\\qty" }],
@@ -114,6 +114,8 @@ fn hand_set_quantity(report: &mut Report) {
                     |i| view.is_prose_or_formula(i),
                 )
                 && !plural(&analysis.settings.conventions.units, &q.number, &q.unit)
+                // `$2N$`: one letter in math italic is a variable
+                && !(q.unit.chars().count() == 1 && view.at_span(q.unit_span).and_then(|i| view.family(i)) == Some(1))
         })
         .cloned()
         .collect();

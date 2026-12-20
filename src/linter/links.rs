@@ -217,7 +217,7 @@ fn written(report: &Report) -> Vec<Written> {
             continue;
         }
         let Some((open, close)) = bibdb::argument(body, at + 1 + name.len()) else { continue };
-        let raw = body[open + 1..close].to_string();
+        let raw = joined(&body[open + 1..close]);
         // the caller writes this link: `#1` of a macro's text is its parameter
         if has_parameter(&raw) && macros.contains(&x.span) {
             continue;
@@ -232,6 +232,23 @@ fn written(report: &Report) -> Vec<Written> {
             doi,
             nested: in_argument(body, at),
         });
+    }
+    out
+}
+
+/// A link as TeX reads it over line ends: a `%` before one takes it away with the next line's
+/// blanks, as a comment or as url.sty's `\Url@percent`.
+fn joined(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let line = if out.ends_with('%') { line.trim_start() } else { line };
+        if out.ends_with('%') {
+            out.pop();
+        }
+        match line.strip_suffix('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)) {
+            Some(cut) if cut.ends_with('%') && !cut.ends_with("\\%") => out.push_str(cut),
+            _ => out.push_str(line),
+        }
     }
     out
 }

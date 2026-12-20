@@ -165,6 +165,12 @@ impl<'a> View<'a> {
         self.modes(index).meets(Modes::ANY_MATH)
     }
 
+    /// The math family the character was set in (its `\mathcode`'s): 1 holds the italic letters.
+    pub fn family(&self, index: usize) -> Option<u16> {
+        let at = self.text.math.binary_search_by_key(&(index as u32), |m| m.0).ok()?;
+        Some((self.text.math[at].1 >> 8) & 0xf)
+    }
+
     /// Whether the run placed the character in text mode and knew which
     /// one: a mode it could not decide proves nothing.
     pub fn text_mode(&self, index: usize) -> bool {

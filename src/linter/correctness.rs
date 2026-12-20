@@ -754,6 +754,15 @@ fn scope_names(analysis: &crate::analysis::machine::Analysis) -> Vec<String> {
 /// at the request that read the file raising it.
 const END_FIX: Applicability = Applicability::Safe;
 
+/// The environments of the kernel's `\begin{x} … ended by \end{y}`.
+fn ended_by(message: &str) -> Option<(String, String)> {
+    let between = |open: &str| -> Option<String> {
+        let rest = &message[message.find(open)? + open.len()..];
+        Some(rest[..rest.find('}')?].to_string())
+    };
+    message.contains(" ended by ").then(|| Some((between("\\begin{")?, between("\\end{")?)))?
+}
+
 /// The run's `missing-end`, with the ending its kernel takes appended.
 fn missing_end(report: &mut Report) {
     let analysis = report.analysis();
@@ -767,7 +776,16 @@ fn missing_end(report: &mut Report) {
         true => "\\end{document}",
         false => "\\bye",
     };
+    // `\\end{documnet}`: the ending is there and gets its name back, a second one would be too many
+    let misspelled = (analysis.facts.occurrences.iter())
+        .filter(|o| o.kind == OccKind::Message)
+        .filter_map(|o| ended_by(&o.key))
+        .find(|(open, found)| open == "document" && closest(found, std::slice::from_ref(open)).is_some());
     for (span, message, exact) in found {
+        if let Some((open, found)) = misspelled.as_ref().filter(|_| exact) {
+            report.add(span, ending, message, Some(format!("`\\end{{{found}}}` misspells `\\end{{{open}}}`")));
+            continue;
+        }
         // The file has its ending: the approximated run lost it, there is nothing to append.
         let written = || {
             report
@@ -857,6 +875,10 @@ fn raised_errors(report: &mut Report) {
             }
         }
     }
+    // XeTeX goes on with U+FFFD and says so in the log only
+    for d in analysis.facts.diagnostics.iter().filter(|d| d.code == "invalid-utf8" && exact(d)) {
+        report.add_as(Severity::Warning, d.span, "", d.message.clone(), None);
+    }
     for (span, message) in own {
         let fixes = super::repair::repairs(&report.edits(), span, &message);
         report.add_fixes(span, "", message, fixes);
@@ -901,11 +923,9 @@ fn caused_library_errors(report: &mut Report) {
         }
         // TeX's message printed for it on that line: `raised-error` reports it once.
         let printed = crate::analysis::machine::TEX_ERRORS.iter().find(|(c, _)| *c == d.code).and_then(|(_, m)| *m);
+        let printed = printed.unwrap_or(&d.message);
         let raised = |o: &crate::analysis::facts::Occurrence| {
-            o.certain
-                && o.span.file == origin.file
-                && o.span.line == origin.line
-                && printed.is_some_and(|m| o.key.starts_with(m))
+            o.certain && o.span.file == origin.file && o.span.line == origin.line && o.key.starts_with(printed)
         };
         if analysis.facts.occurrences.iter().any(|o| raised(o) && crate::linter::shared::is_error(analysis, o)) {
             continue;
@@ -970,6 +990,17 @@ fn undefined_environments(report: &mut Report) {
     }
 }
 
+/// What to say of a file nothing holds, and what to do: a package or class is the installation's
+/// to have, any other file most likely the project's own.
+fn not_found(name: &str, package: bool, distribution: &str) -> (String, String) {
+    let ways = if package { "install it" } else { "create it, correct the name" };
+    let place = if package { "" } else { "beside the document or " };
+    (
+        format!("`{name}` is not {place}in this installation ({distribution})"),
+        format!("`{name}`: {ways}, or add its directory to search_paths"),
+    )
+}
+
 fn unresolved_files(report: &mut Report) {
     let distribution = report.analysis.distribution.describe();
     let empty = report.analysis.distribution.indexed == 0;
@@ -991,7 +1022,8 @@ fn unresolved_files(report: &mut Report) {
         let message = match load.status {
             LoadStatus::NotFound if empty => format!("no TeX installation to search in: {distribution}"),
             LoadStatus::NotFound => {
-                format!("{} `{}` is not in this installation ({distribution})", load.kind.as_str(), load.name)
+                let (message, _) = not_found(&load.name, load.kind.is_package(), &distribution);
+                format!("{} {message}", load.kind.as_str())
             }
             LoadStatus::Unreadable => format!("`{}` was found but could not be read", load.name),
             LoadStatus::CaseMismatch { on_disk } => {
@@ -1009,7 +1041,7 @@ fn unresolved_files(report: &mut Report) {
             let on_disk_name = report.analysis.interner.name(on_disk);
             Some(format!("rename `{on_disk_name}` to match the requested name `{}`", load.name))
         } else {
-            Some(format!("install `{}`, or add its directory to search_paths", load.name))
+            Some(not_found(&load.name, load.kind.is_package(), &distribution).1)
         };
         // `\include` and `\IfFileExists` go on without the file: only a load stops.
         let severity =
@@ -1030,9 +1062,9 @@ fn unresolved_files(report: &mut Report) {
         {
             continue;
         }
-        let message = format!("`{name}` is not in this installation ({distribution})");
-        let fix = Some(format!("install `{name}`, or add its directory to search_paths"));
-        missing_file(report, absent, span, &name, message, fix);
+        let package = [".sty", ".cls"].iter().any(|e| name.ends_with(e));
+        let (message, hint) = not_found(&name, package, &distribution);
+        missing_file(report, absent, span, &name, message, Some(hint));
     }
 }
 
@@ -1306,6 +1338,10 @@ fn undefined_reference(report: &mut Report) {
             report.add(span, &key, message, Some("drop the `[…]` before the label".to_string()));
             continue;
         }
+        if key.is_empty() {
+            report.add(span, &key, "the reference names no label".to_string(), None);
+            continue;
+        }
         let message = format!("no `\\label{{{key}}}` anywhere in the document{}", via.unwrap_or_default());
         let fix = respell_fix(report, span, &key, &keys);
         match fix.filter(|_| report.unread("defined").is_none()) {
@@ -1399,6 +1435,10 @@ fn catcode_escapes_group(report: &mut Report) {
             continue;
         }
         let at = sites.iter().find(|(_, key)| key.starts_with(character)).map(|(span, _)| *span).unwrap_or_default();
+        // A package's own character that the document never writes after it changes nothing there.
+        if !written_after(report, character, at) {
+            continue;
+        }
         // What a stopped run did not read may restore it.
         report.add_at_end(
             "restored",
@@ -1408,6 +1448,23 @@ fn catcode_escapes_group(report: &mut Report) {
             Some("restore it, or make the change inside {…}".to_string()),
         );
     }
+}
+
+/// Whether the document's text holds `character` after `at`: later in that file, or in another one.
+fn written_after(report: &Report, character: char, at: Span) -> bool {
+    let files = report.analysis.files.iter().enumerate();
+    files
+        .filter(|(id, _)| {
+            crate::engine::tex::FileId::try_from(*id).is_ok_and(|id| report.index().origin(id) == "document")
+        })
+        .any(|(id, file)| {
+            let Some(text) = crate::project::overlay::peek(std::path::Path::new(&file.path)) else { return false };
+            let same = id == usize::from(at.file);
+            text.lines().zip(1u32..).any(|(line, n)| match same && n <= at.line {
+                true => n == at.line && line.matches(character).nth(1).is_some(),
+                false => line.contains(character),
+            })
+        })
 }
 
 fn expl_syntax_left_on(report: &mut Report) {
@@ -1454,9 +1511,12 @@ fn missing_graphic(report: &mut Report) {
                 continue;
             }
         }
-        let fix =
-            graphics_dir(report, &name).map(|dir| format!("`{name}` is in `{dir}`: add `\\graphicspath{{{{{dir}}}}}`"));
-        report.add(span, &name, format!("no file for `{name}` in any format the graphics driver reads"), fix);
+        let fix = match graphics_dir(report, &name) {
+            Some(dir) => format!("`{name}` is in `{dir}`: add `\\graphicspath{{{{{dir}}}}}`"),
+            None => "correct the name or add the file".to_string(),
+        };
+        let message = format!("image `{name}` not found: no file of that name in any format the graphics driver reads");
+        report.add(span, &name, message, Some(fix));
     }
 }
 
@@ -1548,19 +1608,14 @@ fn shell_escape(report: &mut Report) {
 /// latex.ltx's `\@checkend` raises `\begin{x} on input line n ended by
 /// \end{y}`.  The rule reports the errors the run raised.
 fn environment_mismatch(report: &mut Report) {
-    let between = |text: &str, open: &str| -> Option<String> {
-        let rest = &text[text.find(open)? + open.len()..];
-        Some(rest[..rest.find('}')?].to_string())
-    };
     let facts = &report.analysis.facts;
     let mismatches: Vec<(Span, String, String, String, bool, usize)> = facts
         .occurrences
         .iter()
         .enumerate()
-        .filter(|(_, o)| o.kind == OccKind::Message && o.key.contains(" ended by "))
+        .filter(|(_, o)| o.kind == OccKind::Message)
         .filter_map(|(i, o)| {
-            let open = between(&o.key, "\\begin{")?;
-            let found = between(&o.key, "\\end{")?;
+            let (open, found) = ended_by(&o.key)?;
             Some((o.span, open, found, o.key.clone(), o.certain, i))
         })
         .collect();
@@ -1641,7 +1696,13 @@ fn environment_mismatch(report: &mut Report) {
                 format!("close `\\begin{{{open}}}` before this line"),
                 report.edits().insert_before(span, &format!("\\end{{{open}}}")),
             ),
-            false => (format!("write `\\end{{{open}}}`"), report.edits().replace_argument(span, &found, &open)),
+            false => {
+                let title = match closest(&found, std::slice::from_ref(&open)) {
+                    Some(_) => format!("did you mean `\\end{{{open}}}`?"),
+                    None => format!("write `\\end{{{open}}}`"),
+                };
+                (title, report.edits().replace_argument(span, &found, &open))
+            }
         };
         report.add_fix(span, &found, message, Fix::new(title, Applicability::Unsafe, edits));
     }

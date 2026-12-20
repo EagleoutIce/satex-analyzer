@@ -56,13 +56,14 @@ The rule lexes the source with TeX's own mouth where the run really was in
 math mode, so a `^` under another catcode regime is not one, and
 `\\left( … \\right)^2` is one atom the script attaches to.
 
-Fix by putting the script between `{` and `}`.",
+Fix by putting the script between `{` and `}`.  That sets another formula, so
+the fix is an unsafe one.",
         references: &[
             Ref { source: Source::Chktex, at: "3" },
             Ref { source: Source::Chktex, at: "25" },
             Ref { source: Source::TeXbook, at: "chapter 16" },
         ],
-        fixes: &[Applicability::Safe],
+        fixes: &[Applicability::Unsafe],
         engines: &[],
         run: math_script_braces,
     },
@@ -494,7 +495,7 @@ fn math_script_braces(report: &mut Report) {
     for finding in findings {
         // `(a+b)^2` is the usual notation and sets as the author means: a note, never a warning
         let severity = if finding.name == "bracket" { Severity::Info } else { Severity::Warning };
-        let fix = Fix::new(finding.fix, Applicability::Safe, finding.edits);
+        let fix = Fix::new(finding.fix, Applicability::Unsafe, finding.edits);
         report.add_fix_as(severity, finding.span, finding.name, finding.message, fix);
     }
 }
@@ -589,7 +590,10 @@ fn math_still_open(report: &mut Report) {
     // be TeX's.
     let raised = analysis.facts.diagnostics.iter().filter(|d| d.code == "missing-dollar");
     if let Some(d) = raised.min_by_key(|d| d.severity != Seen::Warning) {
-        let mut message = format!("math mode was still on where the paragraph ended: {}", d.message);
+        let end = d.origin.unwrap_or(d.span);
+        let opened = opening_dollar(report, end);
+        let on = opened.map(|_| format!(" on line {}", end.line)).unwrap_or_default();
+        let mut message = format!("math mode was still on where the paragraph ended{on}: {}", d.message);
         let severity = match d.severity {
             Seen::Warning => Severity::Error,
             _ => {
@@ -597,7 +601,7 @@ fn math_still_open(report: &mut Report) {
                 Severity::Warning
             }
         };
-        report.add_as(severity, d.origin.unwrap_or(d.span), "unclosed", message, fix);
+        report.add_as(severity, opened.unwrap_or(end), "unclosed", message, fix);
         return;
     }
     // A run stopped by a limit did not reach the end of the text.
@@ -627,6 +631,28 @@ fn math_still_open(report: &mut Report) {
         true => report.add(span, "unclosed", message.into(), fix),
         false => report.add_as(Severity::Warning, span, "unclosed", format!("{message} (may not be)"), fix),
     }
+}
+
+/// The `$` that opened the formula still on at `end`: the last one before the last character the
+/// document set in math there. `None` for a formula something else opened (`equation`, `\[`).
+fn opening_dollar(report: &Report, end: Span) -> Option<Span> {
+    let view = report.text();
+    let before = |i: &usize| view.span(*i).is_some_and(|s| s.file == end.file && s < end);
+    let last = view.ours().rev().find(before).filter(|i| view.math(*i)).and_then(|i| view.span(i))?;
+    let (_, text) = report.edits().text(last.file)?;
+    for line in (1..=last.line).rev() {
+        let chars: Vec<char> = text.line(line).chars().collect();
+        if line < last.line && chars.iter().all(|c| c.is_whitespace()) {
+            return None;
+        }
+        let upto = if line == last.line { last.col as usize } else { chars.len() };
+        let dollar =
+            |i: &usize| chars[*i] == '$' && chars[..*i].iter().rev().take_while(|c| **c == '\\').count() % 2 == 0;
+        if let Some(i) = (0..upto.min(chars.len())).rev().find(dollar) {
+            return Some(Span::new(last.file, line, i as u32 + 1));
+        }
+    }
+    None
 }
 
 // chktex warning 49: `Expected math mode to be %s here.`

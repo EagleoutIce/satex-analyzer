@@ -1099,7 +1099,7 @@ impl Frozen {
 
 /// The repository a directory belongs to: it or its nearest ancestor holding
 /// a `.git` (a directory, or the file a submodule checkout has).
-fn repository(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(crate) fn repository(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     dir.ancestors().find(|d| d.join(".git").exists()).map(|d| d.to_path_buf())
 }
 

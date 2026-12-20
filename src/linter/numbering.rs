@@ -341,7 +341,8 @@ fn name_before(line: &[char], at: usize) -> Option<(usize, String)> {
 /// The counter each label was set after, read off what `\label` wrote
 /// (scope-correct, unlike a counter register read later): cleveref's
 /// `\newlabel{k@cref}{{[section][1][]1}...}`, else hyperref's anchor
-/// `section.1` at the end of `\newlabel{k}`.
+/// `section.1` at the end of `\newlabel{k}`. Of a label set twice the last line holds, as LaTeX
+/// defines it anew at each.
 pub(crate) fn label_counters(analysis: &Analysis) -> HashMap<&str, String> {
     let lines: Vec<&str> = analysis
         .facts
@@ -358,7 +359,7 @@ pub(crate) fn label_counters(analysis: &Analysis) -> HashMap<&str, String> {
     for &label in &labels {
         let cref = format!("\\newlabel{label}@cref[");
         let plain = format!("\\newlabel{label}");
-        let found = lines.iter().find_map(|l| {
+        let found = lines.iter().rev().find_map(|l| {
             let rest = l.strip_prefix(&cref)?;
             Some(rest[..rest.find(']')?].to_string())
         });
@@ -369,7 +370,7 @@ pub(crate) fn label_counters(analysis: &Analysis) -> HashMap<&str, String> {
             if labels.iter().any(|o| o.len() > label.len() && o.starts_with(label)) {
                 return None;
             }
-            let rest = lines.iter().find_map(|l| l.strip_prefix(&plain).filter(|r| !r.starts_with('@')))?;
+            let rest = lines.iter().rev().find_map(|l| l.strip_prefix(&plain).filter(|r| !r.starts_with('@')))?;
             let tail = rest.len() - rest.chars().rev().take_while(|c| c.is_ascii_alphanumeric() || *c == '.').count();
             let name = &rest[tail..rest[tail..].find('.')? + tail];
             (0..name.len())
@@ -380,7 +381,7 @@ pub(crate) fn label_counters(analysis: &Analysis) -> HashMap<&str, String> {
         });
         // No anchor names it (an older kernel's `\label`): the counter the run had stepped.
         let found = found.filter(|c| !c.is_empty()).or_else(|| {
-            let at_label = analysis.facts.label_counters.iter().find(|(k, _)| k == label);
+            let at_label = analysis.facts.label_counters.iter().rev().find(|(k, _)| k == label);
             at_label.map(|(_, c)| c.clone()).filter(|c| counter(c))
         });
         if let Some(c) = found.filter(|c| !c.is_empty()) {
