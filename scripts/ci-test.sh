@@ -39,6 +39,14 @@ if [[ -n "${LIB_BIN-}" ]]; then LIB=("$LIB_BIN"); else LIB=(cargo test --locked 
 it() { "${IT[@]}" "$@"; }
 lib() { "${LIB[@]}" "$@"; }
 
+# Every known red stands under its kind (the head of tests/known-red.txt explains them).
+awk '
+    FNR == 1 { kind = "" }
+    /^# == / { kind = $3; if (kind !~ /^(soundness|ux|precision|speed|flaky)$/) { print FILENAME ": no kind of red: " kind; bad = 1 } next }
+    /^[^#]/ { if (kind == "") { print FILENAME ": no kind given for " $0; bad = 1 } else n[kind]++ }
+    END { for (k in n) printf "known reds, %s: %d\n", k, n[k]; exit bad }
+' tests/known-red*.txt >&2
+
 # Runs a test command; fails on a failing test tests/known-red.txt does not list.
 gated() {
     local logs=${CI_LOG_DIR:-target} name=$1; shift

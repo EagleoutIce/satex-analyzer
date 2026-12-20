@@ -15,4 +15,5 @@ installs:
 # `why` names the feature and how it is missing.  scripts/ci-test.sh prints every skip it makes.
 # One entry per line:
 #   - {test: module::name, before: 2023, why: "TeX Live 2022's kernel has no \\foo (grep latex.ltx)"}
-skip: []
+skip:
+  - {test: incremental::the_end_of_a_paragraph_replays_on_another_paragraph, before: 2021, why: "TeX Live 2019's kernel has no paragraph hooks (grep para/end latex.ltx), so a paragraph's end has no work to replay"}

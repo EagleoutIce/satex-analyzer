@@ -1,27 +1,16 @@
 # Failing tests with an open root (see ~/satex-plan.md): CI runs and reports them, a new failure fails it.
-# Soundness reds (a value or finding silently wrong, a real error missed) block other work. Precision reds are
-# sound but coarse (too many paths or forks, a budget cut, a false possible error). One or two comment lines per
-# entry: owner, root guess, MWE. S = target/scratch. Clean with target/scratch/reds/ledger-clean.py.
-
-# == soundness ==
+# Each stands under its kind (scripts/ci-test.sh refuses one that stands under none):
+#   soundness  a value or finding silently wrong, a real error missed. Blocks other work.
+#   ux         a glitch a person sees in the editor, the playground or the output.
+#   precision  sound but coarse: too many paths or forks, a budget cut, a false possible error.
+#   speed      the result is right, the work for it too much: a cache that does not serve, a run too long.
+#   flaky      green alone, red now and then beside others.
+# One or two comment lines per entry: owner, root guess, MWE. S = target/scratch.
 
 # == precision ==
-# owner param (blind-summary agent 2026-12-17, plan 287): rounds of a loop that typesets run in full each round. Kept effects replay list
-# commands only at the call's own group level (list:op_level) and key on exact counter values. Numbers + SATEX_MEMO_WHY patch S/blind-summary.
-latex::repeated_rounds::paragraphs_in_groups_replay_from_the_first_round
-latex::repeated_rounds::a_counter_step_replays_at_another_value
-latex::repeated_rounds::blinddocument_rounds_reuse_the_first
-# owner param (ask agent 2026-12-12, fable-param DESIGN stage 1, parked NO-GO): a kept effect guards a list it only tested for
-# membership and appended to by its whole text, so a call after the list changed runs again. Needs asks (Match + Inert/Splice). Numbers S/r1212/ask.
-incremental::asked_membership_replays_after_an_append
-incremental::an_append_replays_on_the_list_it_finds
-incremental::a_list_of_fonts_replays_after_an_append
 # main (testdef agent 2026-12-11): an arm that fires the output routine waits at its end (passed(): at_output) until the other arm ends the document,
 # so the rest runs per arm. Releasing the wait joins page-builder states unsoundly (label page {2}, truth 1|2). MWE S/r1211/testdef/t2.tex, rejected-release-output-wait.patch.
 join::a_path_waiting_at_an_output_routines_end_joins_the_one_that_passed
-# main (2026-12-08): since 3fa5071b (loop cut over unknown text) paths of joinrest.sty:3 still fork at line 4
-# (Rest.forking true), so no segment ends there. Cache precision only. MWE S/pkgrest.
-latex::a_package_stays_cacheable_past_a_line_that_joined_paths
 # owner pgf (opus 2026-11-26, digit walk): with scan_fraction reading an unknown-digit char as a place (no stray `?pt` text), pgfmath's walk over `\w`'s printed fraction (tied to its dimen 1..5pt) spells it one plain unknown digit at a time, so the tie is lost and `\w*2+3` may reach 14.99999. Needs fraction places as slices of the printed fraction (like slice_token for integers). MWE S/a thesis-now/m5/pk.tex.
 termination::convergence::pgfmath_keeps_the_bound_of_a_random_operand
 # owner pgf (found by night 2026-11-22, root of the digit-walk cluster): `\csname` over a typed digit in a small interval parts a path per value (exec.rs name_step) and per name (scan_csname_chars) at every lookup, though the names hold one meaning: 40 forks for 3 lookups of a digit in 0..3, 0 for one in 0..9. Keeping such names one token (one_of_spelled) takes the ledger's signed count from 2548 to 259 forks but lets arms join earlier and lose their pairing (tikz_bend 7 s -> 58 s). Experiment + traces: S/night/p2-experiment.patch, S/night/LAND.md.
@@ -34,11 +23,6 @@ documents::one_pgfmath_divide_of_two_intervals_stays_on_few_forks
 documents::four_pgfmath_divides_of_two_intervals_stay_on_few_forks
 # owner reds (one-of class): parting a one-of at `#1.#2` by dark/far/inside (sound, tagfix) forks on every pass, 1109 forks against 439. Log S/reds/log.md.
 documents::pgfmath_divides_learn_past_their_scratch_names
-# owner lua (precision land-03, 2026-11-21): string compares of unknown text now have their three results under LuaTeX (a run per outcome), Lua stops 966 -> 95 on the document, no run is out of step. Left: luaotfload.lua:103 stops at `status.safer_option ~= 0` after it wrote, so `fonts` is missing, tagpdf.lua:119 (`fonts.hashes`) stops the module and `ltx.__tag` is never made: 61 `alloctag` runs are unknown text, garbage props and messages (9.7k forks at expl3 12205 `\__iow_wrap_do:`), limits.seconds at tagpdf.sty:1770. Next: `status` values the engine fixes (safer_option), then what luaotfload meets next; reading a tainted global as the unknown value hangs lua::luacode_environments (tried). MWE S/precision/mwe/lua, log S/precision/log.md.
-# audit 2026-12-07: the failing assert is the missing finding tagged-math-without-mathml (tagging.rs:416, 0 vs 1).
-tagging::lualatex_without_unicode_math_writes_no_mathml
-# owner reds (speed): l3backend-pdftex.def is an `\input`, not a package, so no cache serves it; caching library inputs needs body-time facts in the segment (12 tests differed cold vs cached).
-package_cache::the_backend_loaded_by_begin_document_is_served_from_a_cache
 # owner pgf (Root L): 3869 forks against 543, false extra-else/extra-fi at pgfmath trig 385.
 documents::tikz_loop_of_unknown_height_nodes_converges
 # owner Root X (pgfkeys key of unknown text, 2026-11-25): both tcolorbox reds end in this gap. A later pgf node is taken for a pass of the summarized node loop at pgfmoduleshapes:963 (tail chain, explore.rs reentry), end_covered widens \tcb@split@state with Reach::Havoc to letters, skin@\csname kvtcb@skin@@…\endcsname is then a key of unknown text, pgfkeys' split loop runs out of paths, `#1/\relax` reads on past `\relax\fi` (unforked_end), \ifcsname pgfk@… meets \relax. MWE: the pgfkeys test. S/tlfix/wt-X/target/scratch/REPORT.md.
@@ -49,12 +33,32 @@ documents::graph_arrow_to_a_node_of_unknown_width_joins_its_digit_arms
 # audit 2026-12-07: new messages: "\AfterBoxGroupsClosed is undefined", script-outside-math latex.ltx:595:33; missing-number tcbbreakable.code.tex:298; 8.66M steps.
 # owner pgf (Root A): 14 paths remain, arms of xcolor's clamps meet only at the line's end.
 termination::convergence::colorlet_of_an_unknown_pgfmath_result
-# owner loophead (was pgf; crashfix 2026-11-22: no longer aborts, now slow): in the second build run thirty nodes end with 27 paths waiting at `\clearpage`, past any time; stack samples: path switching (Env::resume under loop_head) and Env::unfold -> widen_in_place.
-# audit 2026-12-07 (bisect: same at 4a2c2312, not a regression): `\colorlet{c1}{blue!\pgfmathresult!red}` drops the call at xcolor.sty:122 (`\XC@sdef`, argument-ends-in-unknown x8 via `\XC@c@lcR` at :479), so `fill=c\i` reads 5 args of unknown text in `\pgf@setfillcolor` (pgfcoregraphicstate.code.tex:168) and `\csname pgfsys@color@#4@fill` gives missing-endcsname x15; conditionals lost, file-ended, paths-widened at the \foreach, end not reached. Same root as colorlet_of_an_unknown_pgfmath_result. Doc S/tikzn-doc.
-# 2026-12-08 (cls2): with the one-of fold the xcolor errors are gone and 34 paths reach `\clearpage`; each `\newpage` group end widens its writes (Env::unfold -> widen_in_place, macro hulls), now charged as walks: ends in ~105 s on line-budget-cut at main.tex:18 instead of hanging.
-termination::convergence::tikz_nodes_of_unknown_width
 # owner pgf (precision land-01, 2026-11-21): the printed fraction now keeps its dimen when read back whole (semantics::a_printed_interval_dimen_read_back_keeps_its_bound green). Left here: pgfmath's parser walks the printed digits (2.5k forks, 39 paths for one signed count), so the result is cut to any number text. MWE S/precision/mwe/c1.
 documents::pgfmath_signed_random_count_plus_a_constant_stays_in_range
 # owner pgf: pgfmath's operation stack is joined at a loop head as a one-of, a pop takes `neg` or the empty operator (missing-number at pgfmathparser:803).
 # audit 2026-12-07: now ends on limits.seconds (600 s, 28.6M steps); missing-number still at pgfmathparser.code.tex:830/831/200, runaway-argument :299/:856.
 documents::tikz_bend_to_a_point_of_unknown_width_closes_the_picture
+# main (2026-12-20): the finding is missing as the run is cut, and says so ("incomplete"): 8 paths stay live from tagpdf.sty:1770 on and use
+# up limits.line_steps and limits.seconds there. luaotfload and `status.safer_option` are fine now. MWE S/hunt1220/work/main/sound/lua.tex, lualatex warns "The package unicode-math is missing".
+tagging::lualatex_without_unicode_math_writes_no_mathml
+
+# == speed ==
+# owner param (blind-summary agent 2026-12-17, plan 287): rounds of a loop that typesets run in full each round. Kept effects replay list
+# commands only at the call's own group level (list:op_level) and key on exact counter values. Numbers + SATEX_MEMO_WHY patch S/blind-summary.
+latex::repeated_rounds::paragraphs_in_groups_replay_from_the_first_round
+latex::repeated_rounds::a_counter_step_replays_at_another_value
+latex::repeated_rounds::blinddocument_rounds_reuse_the_first
+# owner param (ask agent 2026-12-12, fable-param DESIGN stage 1, parked NO-GO): a kept effect guards a list it only tested for
+# membership and appended to by its whole text, so a call after the list changed runs again. Needs asks (Match + Inert/Splice). Numbers S/r1212/ask.
+incremental::asked_membership_replays_after_an_append
+incremental::an_append_replays_on_the_list_it_finds
+incremental::a_list_of_fonts_replays_after_an_append
+# main (2026-12-08): since 3fa5071b (loop cut over unknown text) paths of joinrest.sty:3 still fork at line 4
+# (Rest.forking true), so no segment ends there. Cache precision only. MWE S/pkgrest.
+latex::a_package_stays_cacheable_past_a_line_that_joined_paths
+# owner reds (speed): l3backend-pdftex.def is an `\input`, not a package, so no cache serves it; caching library inputs needs body-time facts in the segment (12 tests differed cold vs cached).
+package_cache::the_backend_loaded_by_begin_document_is_served_from_a_cache
+# owner loophead (was pgf; crashfix 2026-11-22: no longer aborts, now slow): in the second build run thirty nodes end with 27 paths waiting at `\clearpage`, past any time; stack samples: path switching (Env::resume under loop_head) and Env::unfold -> widen_in_place.
+# audit 2026-12-07 (bisect: same at 4a2c2312, not a regression): `\colorlet{c1}{blue!\pgfmathresult!red}` drops the call at xcolor.sty:122 (`\XC@sdef`, argument-ends-in-unknown x8 via `\XC@c@lcR` at :479), so `fill=c\i` reads 5 args of unknown text in `\pgf@setfillcolor` (pgfcoregraphicstate.code.tex:168) and `\csname pgfsys@color@#4@fill` gives missing-endcsname x15; conditionals lost, file-ended, paths-widened at the \foreach, end not reached. Same root as colorlet_of_an_unknown_pgfmath_result. Doc S/tikzn-doc.
+# 2026-12-08 (cls2): with the one-of fold the xcolor errors are gone and 34 paths reach `\clearpage`; each `\newpage` group end widens its writes (Env::unfold -> widen_in_place, macro hulls), now charged as walks: ends in ~105 s on line-budget-cut at main.tex:18 instead of hanging.
+termination::convergence::tikz_nodes_of_unknown_width

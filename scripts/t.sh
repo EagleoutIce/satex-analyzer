@@ -39,7 +39,7 @@ mkdir -p "$(dirname "$lock")"
 # Only the build holds the lock: it is gone when this pipeline ends.
 # BUILD_ONLY=1 builds the unit tests too and prints both binaries' paths.
 lib=(); [ "${BUILD_ONLY:-}" != 1 ] || lib=(--lib)
-bins=$(flock "$lock" "${cap[@]}" cargo test --profile "${PROFILE:-edit}" --test it "${lib[@]}" --no-run --message-format=json |
+bins=$(flock "$lock" "${cap[@]}" cargo test --profile "${PROFILE:-edit}" --test it "${lib[@]}" --no-run --message-format=json-render-diagnostics |
     sed -n '/"kind":\["\(lib\|test\)"\]/s/.*"executable":"\([^"]*\)".*/\1/p')
 bin=$(grep '/it-' <<<"$bins" | tail -1)
 [ -n "$bin" ] || { echo "no test binary built" >&2; exit 1; }
