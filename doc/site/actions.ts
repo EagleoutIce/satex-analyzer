@@ -189,7 +189,7 @@ declare global {
   /** TeX's sample in the text's color: its ink (preview.rs INK, a gray that reads on both themes) as the page's `--fg`. */
   const inked = (svg: string) => svg.replace(/#888(?:888)?\b/gi, getComputedStyle(document.documentElement).getPropertyValue('--fg').trim() || '#000');
   /** A row's face, in the pages' menu and the editor's alike (playground.js showMenu): swatch, picture, label, hint or ▸. */
-  const face = (r: PaItem) => `${r.swatch ? `<i class="pa-sw" style="background:${esc(r.swatch)}"></i>` : ''}${r.img ? `<img class="pa-img" alt="" src="data:image/svg+xml;charset=utf-8,${esc(encodeURIComponent(r.img))}">` : ''}<span>${esc(r.label)}</span>${r.sample ? 'svg' in r.sample ? `<span class="pa-sample"><img alt="" src="data:image/svg+xml;charset=utf-8,${esc(encodeURIComponent(inked(r.sample.svg)))}"></span>` : (self.satexLmLoad?.(), `<span class="pa-sample" style="font-family:${esc(r.sample.font)}">${esc(r.sample.text)}</span>`) : ''}${r.items ? '<span class="pa-more">▸</span>' : r.hint ? `<small>${esc(r.hint)}</small>` : ''}`;
+  const face = (r: PaItem, q = '') => `${r.swatch ? `<i class="pa-sw" style="background:${esc(r.swatch)}"></i>` : ''}${r.img ? `<img class="pa-img" alt="" src="data:image/svg+xml;charset=utf-8,${esc(encodeURIComponent(r.img))}">` : ''}<span>${q ? self.satexMark(r.label, q) : esc(r.label)}</span>${r.sample ? 'svg' in r.sample ? `<span class="pa-sample"><img alt="" src="data:image/svg+xml;charset=utf-8,${esc(encodeURIComponent(inked(r.sample.svg)))}"></span>` : (self.satexLmLoad?.(), `<span class="pa-sample" style="font-family:${esc(r.sample.font)}">${esc(r.sample.text)}</span>`) : ''}${r.items ? '<span class="pa-more">▸</span>' : r.hint ? `<small>${esc(r.hint)}</small>` : ''}`;
   /** Opens the submenu of row `b`, its first row focused when `focus`. */
   function sub(b: HTMLElement, focus: boolean) {
     const m = b.closest('.pa-menu') as any, it: PaItem = m.acts[+b.dataset.i!];
@@ -239,6 +239,8 @@ declare global {
     };
     const key = (e: KeyboardEvent) => {
       const b = document.activeElement?.closest?.('.pa-menu button') as HTMLElement | null, mm = (b?.closest('.pa-menu') ?? m) as any;
+      if (e.key === 'Tab') return close();
+      if (!b && e.key !== 'Escape') return;
       const bs = [...mm.querySelectorAll(':scope > button')] as HTMLElement[], i = bs.indexOf(b!);
       const go: Record<string, () => void> = {
         ArrowDown: () => bs[(i + 1) % bs.length]?.focus(), ArrowUp: () => bs[(i - 1 + bs.length) % bs.length]?.focus(),
@@ -263,7 +265,7 @@ declare global {
     hold();
     close();
     const b = Object.assign(document.createElement('div'), { className: 'tikz-input' });
-    b.innerHTML = `<input type="text" aria-label="${esc(what)}" placeholder="${esc(what)}"><small>Enter writes it, Escape leaves it</small>`;
+    b.innerHTML = `<input type="text" aria-label="${esc(what)}" placeholder="${esc(what)}" autocomplete="off" spellcheck="false"><small>Enter writes it, Escape leaves it</small>`;
     b.style.left = `${Math.max(8, Math.min(x - 120, innerWidth - 260))}px`;
     b.style.top = `${Math.max(8, Math.min(y - 16, innerHeight - 60))}px`;
     document.body.append(b);
@@ -276,7 +278,7 @@ declare global {
       const q = input.value.trim().toLowerCase();
       shown = rows.filter((r) => !q || `${r.label} ${r.hint ?? ''}`.toLowerCase().includes(q)).slice(0, 40);
       at = Math.min(at, shown.length - 1);
-      list.innerHTML = shown.map((r, k) => `<button type="button" data-k="${k}"${k === at ? ' class="on"' : ''}>${face(r)}</button>`).join('');
+      list.innerHTML = shown.map((r, k) => `<button type="button" data-k="${k}"${k === at ? ' class="on" aria-selected="true"' : ''}>${face(r, q)}</button>`).join('');
       list.hidden = !shown.length;
     };
     const take = (r: PaItem) => { close(); r.run?.(); };
@@ -285,7 +287,7 @@ declare global {
     list.onclick = (e) => { const r = shown[+((e.target as HTMLElement).closest('button') as HTMLElement | null)?.dataset.k!]; if (r) take(r); };
     input.onkeydown = (k) => {
       k.stopPropagation();
-      if (k.key === 'Escape') { k.preventDefault(); close(); }
+      if (k.key === 'Escape') { k.preventDefault(); if (list.hidden || !shown.length) close(); else list.hidden = true; }
       if ((k.key === 'ArrowDown' || k.key === 'ArrowUp') && shown.length) { k.preventDefault(); at = (at + (k.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length; draw(); list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }
       if (k.key === 'Enter') { k.preventDefault(); if (shown[at]) return take(shown[at]!); const t = input.value; close(); if (always || t !== value) done(t); }
     };

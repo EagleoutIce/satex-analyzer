@@ -770,7 +770,7 @@ declare global {
       const P = ctx.project?.(), root = P && ctx.file !== P.root && !/\\begin\s*\{document\}/.test(blank(ctx.text)) && /\\begin\s*\{document\}/.test(blank(P.texts[P.root] ?? '')) ? P.root : null;
       const go = (every: boolean) => PA.ask(ctx.x, ctx.y, R.slug(body).replace(/-/g, '').replace(/[^a-z]/g, '').slice(0, 12) || 'mycmd', 'the new command\'s name, letters only', (v) => {
         const name = v.trim().replace(/^\\/, ''), r = R.extract(ctx.text, ctx.all, s[0], s[1], name, every);
-        if ('error' in r) return ctx.toast(r.error);
+        if ('error' in r) return ctx.toast(`Not extracted: ${r.error}`);
         if (!root || !ctx.apply || !ctx.file) return ctx.write(r.edits);
         const at = defPlace(P!.texts[root]!);
         ctx.apply({ edits: { [ctx.file]: r.edits.slice(1), [root]: [{ ...r.edits[0]!, from: at, to: at }] } });
@@ -788,7 +788,7 @@ declare global {
       const body = ctx.text.slice(s[0], s[1]), head = /\\(part|chapter|(?:sub)*section|paragraph)\*?\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/.exec(blank(body));
       const go = (cmd: 'input' | 'include') => PA.ask(ctx.x, ctx.y, R.slug(head?.[2] ?? '') || 'part', 'the new file\'s name, from the root document\'s folder', async (v) => {
         const r = R.moveOut(ctx.text, s[0], s[1], v, cmd, files.has), P = ctx.project?.();
-        if ('error' in r) return ctx.toast(r.error);
+        if ('error' in r) return ctx.toast(`Not moved: ${r.error}`);
         if (P && ctx.apply && ctx.file ? await ctx.apply({ edits: { [ctx.file]: [r.edit] }, add: { [P.dir + r.file]: r.body } }) : await ctx.write([r.edit]) && (files.add(r.file, r.body), true)) ctx.toast(`Moved to ${r.file}`);
       }, true);
       // \include starts a page and is not allowed inside an included file: a chapter of the root document's
@@ -822,7 +822,7 @@ declare global {
         const row = words(t.row);
         i = doc.heads.map((h, k) => [k, words(h.title)] as const).filter(([k, w]) => doc.heads[k]!.level >= 0 && w && row.includes(w)).sort((a, b) => b[1].length - a[1].length)[0]?.[0] ?? -1;
       }
-      const run = (plan: RfPlan | { error: string }) => 'error' in plan ? ctx.toast(plan.error) : apply(plan);
+      const run = (plan: RfPlan | { error: string }) => 'error' in plan ? ctx.toast(`Not changed: ${plan.error}`) : apply(plan);
       const items: PaItem[] = [];
       let call = t.kind === 'source' || t.kind === 'block' ? R.callAt(P.texts, P.dir, at.file, at.at) : null;
       if (i >= 0) {
@@ -833,7 +833,7 @@ declare global {
           const files = ctx.files;
           items.push({ label: `Move ${what} to its own file…`, hint: '\\input', run: () => PA.ask(ctx.x, ctx.y, R.slug(h.title) || what, 'the new file\'s name, from the root document\'s folder', (v) => {
             const r = R.sectionOut(doc, i, v, files.has, P.dir);
-            if ('error' in r) ctx.toast(r.error); else apply(r).then((ok) => ok && ctx.toast(`Moved to ${Object.keys(r.add ?? {})[0]}`));
+            if ('error' in r) ctx.toast(`Not moved: ${r.error}`); else apply(r).then((ok) => ok && ctx.toast(`Moved to ${Object.keys(r.add ?? {})[0]}`));
           }, true) });
         }
         // a section that is a whole file: that file's rows too

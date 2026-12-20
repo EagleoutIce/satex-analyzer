@@ -95,5 +95,10 @@ declare global {
       if (wrote) ctx.apply(r!.edits, kept);
       if (notes || !wrote) say(notes || 'no changes');
     });
+  /** `text` as HTML with each word of `query` in `<mark>` (the docs search, the finders and the suggestions look alike). */
+  self.satexMark = (text: string, query: string) => {
+    const e = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`), ws = query.trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return ws.length ? text.split(new RegExp(`(${ws.join('|')})`, 'i')).map((t, i) => i % 2 ? `<mark>${e(t)}</mark>` : e(t)).join('') : e(text);
+  };
   self.satexSnapshot = { list, get, set, setKeys, text, keys, arg, call, drop, span, same, fill, write };
 })();

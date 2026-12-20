@@ -163,7 +163,7 @@ const md = (s: string) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 async function page({ root, index, params = new URLSearchParams(location.search) }: SearchPage) {
   const input = root.querySelector<HTMLInputElement>('#ls-search')!, list = root.querySelector<HTMLOListElement>('#ls-list')!;
   const total = root.querySelector<HTMLElement>('#ls-total')!, kinds = root.querySelector<HTMLElement>('#ls-kinds')!;
-  total.textContent = 'loading the index…';
+  total.textContent = 'Loading the index…';
   let rows: Index = prepare([]);
   // the project's own run where `satex gui` serves the page, else the site's index
   for (const url of index) {
@@ -189,7 +189,7 @@ async function page({ root, index, params = new URLSearchParams(location.search)
         + (r.usage ? `<pre class="ls-usage"><code>${esc(r.usage)}</code></pre>` : '')
         + (others.length ? `<p class="ls-also muted">also defined by ${others.map(esc).join(', ')}</p>` : '') + '</li>';
     }).join('');
-    total.textContent = !rows.rows.length ? 'no index: build the site or open this page from satex gui'
+    total.textContent = !rows.rows.length ? 'The index is missing. Build the site or open this page from satex gui.'
       : input.value.trim() ? `${hits.length === 60 ? 'the best 60' : hits.length} of ${rows.rows.length.toLocaleString('en')} names · ${ms.toFixed(0)} ms`
       : `${rows.rows.length.toLocaleString('en')} names of the installation's packages, classes and kernel, and the run's keys`;
     const u = new URL(location.href);

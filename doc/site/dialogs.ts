@@ -107,10 +107,10 @@ dialog.pop.pop-peek::backdrop { opacity: 0; }
 .sd-pick { display: flex; gap: .35rem; align-items: baseline; min-width: 0; } .sd-pick span, .sd-pick small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sd-pick span { flex: none; max-width: 70%; }
 .sd-row label { display: inline-flex; gap: .25rem; align-items: center; }
 .sd-num { width: 4.2rem; }
-.sd-len { width: 9rem; }
+.sd-lenin { width: 9rem; } .sd-num.sd-bad { border-color: var(--error, #c33); }
 .sd-alt { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: .3rem .4rem; border: 1px solid var(--c-border); border-radius: 6px; background: var(--c-sunk); color: var(--c-fg); }
 .sd-injects { display: grid; grid-template-columns: 1fr 1fr; gap: .15rem; margin-top: .2rem; } .sd-grid th.sd-colh .sd-injects .sd-tex-in { margin-top: 0; } .sd-injects .sd-tex-in { font-size: .8em; }
-/* a TeX length field: the editor's token colours painted by a mirror over the input's transparent text */
+/* a TeX length field: the editor's token colors painted by a mirror over the input's transparent text */
 .sd-tex-in { position: relative; display: inline-block; max-width: 100%; overflow: hidden; vertical-align: middle; border-radius: 6px; }
 .sd-grid th.sd-colh .sd-tex-in { display: block; margin-top: .2rem; } .sd-grid th.sd-colh .sd-tex-in input { margin-top: 0; }
 .sd-form > .sd-tex-in, .sd-form > .sd-tex-in > input { width: 100%; box-sizing: border-box; }
@@ -273,7 +273,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     return e;
   };
   const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
-  /** A TeX length's text as the editor colours it: control sequences (`.tok-cmd`, each a `.cs-tip`
+  /** A TeX length's text as the editor colors it: control sequences (`.tok-cmd`, each a `.cs-tip`
    * whose hover shows the name's card) and numbers (`.tok-num`). */
   const texTokens = (text: string) => esc(text).replace(/(\\(?:[A-Za-z@]+|.))|(-?(?:\d+\.?\d*|\.\d+))/g, (m, cs, n) =>
     cs ? `<span class="tok-cmd cs-tip" data-cs="${cs}">${cs}</span>` : `<span class="tok-num">${n}</span>`);
@@ -471,13 +471,16 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     };
     return api;
   }
+  /** `b` disabled with `why` as its title, back to its own title when `why` is falsy. */
+  const gate = (b: HTMLButtonElement, why: string | null | false | undefined) => { b.dataset.was ??= b.title; b.disabled = !!why; b.title = why || b.dataset.was; };
   /** What every widget's footer says about its keys. */
   const HINT = 'Enter applies, Esc cancels, Ctrl+Z undoes.';
 
   /** The footer every dialog and view shares: a note and the keys, then Reset, Cancel and Apply (each only when given).
    * The classes fit both styles (dialogs.js `.sd`, views.js `.tv`). */
-  function footer({ note = '', hint = HINT, extra = [], reset, cancel, apply, label = 'Apply', tag = 'footer', cls = '' }: { note?: string; hint?: string; extra?: Node[]; reset?: (() => void) | null; cancel?: (() => unknown) | null; apply?: (() => void) | null; label?: string; tag?: 'footer' | 'div'; cls?: string }) {
+  function footer({ note = '', hint, extra = [], reset, cancel, apply, label = 'Apply', tag = 'footer', cls = '' }: { note?: string; hint?: string; extra?: Node[]; reset?: (() => void) | null; cancel?: (() => unknown) | null; apply?: (() => void) | null; label?: string; tag?: 'footer' | 'div'; cls?: string }) {
     const b = (text: string, kind: string, title: string, f?: (() => unknown) | null) => f ? h('button', { type: 'button', class: `tv-button tv-${kind} sd-${kind}`, title, onclick: () => f() }, text) : null;
+    hint ??= `${[apply && 'Enter applies', cancel && 'Esc cancels', 'Ctrl+Z undoes'].filter(Boolean).join(', ')}.`;
     const ok = b(label, 'primary', 'Write into the document (Ctrl+Enter)', apply);
     const el = h(tag, { class: cls }, h('span', { class: 'sd-muted tv-muted sd-foot-note', style: 'flex:1;min-width:10rem' }, note, note && hint ? h('span', { class: 'sd-sep', 'aria-hidden': 'true' }, ' · ') : null, hint ? h('span', { class: 'sd-hint' }, hint) : null), ...extra,
       b('Reset', 'ghost', 'Back to how the dialog opened', reset), b('Cancel', 'ghost', 'Close without writing (Esc)', cancel), ok);
@@ -576,7 +579,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       open--;
       if (mine !== seq) { told(api); return false; }
       // no answer (the server busy with a run): the last result stays, a wanted Apply says why it waits no more
-      if (!r || r.error) { api.error = r?.error ?? 'no answer from the analysis: Apply again'; api.wanted = false; told(api); return false; }
+      if (!r || r.error) { api.error = r?.error ?? 'No answer from the analysis. Apply again.'; api.wanted = false; told(api); return false; }
       api.error = '';
       result = r;
       if (r.state) set(r.state);
@@ -665,7 +668,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
   /**
    * The property editor every widget shares: one row per option (`key | value | ↑ ↓ ×`) and "Add
    * property", completed from `keys` (`{name, type, choices?, default?}`, the run's). The value's
-   * widget follows the key's type: a colour (names of `colors`, a picker), a length (number and
+   * widget follows the key's type: a color (names of `colors`, a picker), a length (number and
    * unit), a choice, a truth value, a node (`nodes`), none for a flag, text otherwise. `get()` gives
    * the options now, `set(list)` takes them after each edit, `commit()` ends a gesture (an undo
    * step). `skip(o)` hides options other fields show: they keep their places. A key added without
@@ -711,8 +714,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         return [self.satexLengths.field({ value: v ?? '', label: `${k} value`, bare: true, placeholder: d != null ? `default: ${d}` : 'a length: 2cm, 1.5in, 0.5\\linewidth', onvalue: (t: string) => change(t || null), oncommit: commit })];
       }
       if (type === 'color') {
-        const t = text(v, { list: `${uid}-c`, placeholder: 'a colour: red, blue!30' });
-        const pick = h('input', { type: 'color', title: 'Pick any colour: written as {rgb,255:red,…}', 'aria-label': `${k} colour picker` });
+        const t = text(v, { list: `${uid}-c`, placeholder: 'a color: red, blue!30' });
+        const pick = h('input', { type: 'color', title: 'Pick any color: written as {rgb,255:red,…}', 'aria-label': `${k} color picker` });
         const show = (val: string | null) => { const c = css(val ?? ''); if (/^#[0-9a-f]{6}$/i.test(c ?? '')) pick.value = c!; };
         show(v);
         t.addEventListener('input', () => show(t.value));
@@ -876,7 +879,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
   const injected = (spec = '') => [...spec.matchAll(/[<>]\{((?:[^{}]|\{[^{}]*\})*)\}/g)].map((m) => m[1]).join('');
   /** A column spec's alignment letter, its injects and argument left out (`>{\bf}r` is `r`, not the `b` of `\bf`). */
   const alignOf = (spec = '', letters = 'lcrSpmbX') => spec.replace(/[<>@!]\{(?:[^{}]|\{[^{}]*\})*\}|\{(?:[^{}]|\{[^{}]*\})*\}/g, '').replace(new RegExp(`[^${letters}]`, 'g'), '')[0] ?? 'l';
-  /** The CSS of what an inject sets for each cell, as far as a preview shows it: font switches, sizes, colour, math, alignment. */
+  /** The CSS of what an inject sets for each cell, as far as a preview shows it: font switches, sizes, color, math, alignment. */
   const SWITCH: Record<string, string> = {
     bf: 'font-weight:bold', bfseries: 'font-weight:bold', textbf: 'font-weight:bold', boldmath: 'font-weight:bold',
     it: 'font-style:italic', itshape: 'font-style:italic', em: 'font-style:italic', sl: 'font-style:oblique', slshape: 'font-style:oblique', mathit: 'font-style:italic',
@@ -894,7 +897,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
   /** A command that stands between rows; the server reads the rules into `before`, the others into the next cell's text. */
   const BETWEEN = String.raw`\\(?:(?:end(?:first)?head|end(?:last)?foot|hline|newpage)(?![A-Za-z@])|(?:(?:top|mid|bottom)rule|addlinespace|(?:no)?pagebreak)(?![A-Za-z@])${OPT}|specialrule(?:${GROUP}){3}|(?:cline|cmidrule|morecmidrules|noalign|arrayrulecolor|SetRow)(?![A-Za-z@])${OPT}(?:\s*\([^)]*\))?${GROUP}|rowcolor(?![A-Za-z@])${OPT}${GROUP}(?:\[[^\]]*\]){0,2})`;
   const LEAD = new RegExp(`^(?:${GAP}${BETWEEN})+${GAP}`);
-  /** longtable's section ends keep their place when rows move; a row's colour goes with its row. */
+  /** longtable's section ends keep their place when rows move; a row's color goes with its row. */
   const isMark = (x: string) => /^\\end(first|last)?(head|foot)/.test(x), isOwn = (x: string) => /^\\(rowcolor|SetRow)/.test(x);
   /** What opens a cell's text and is none of it (`\endhead`, `\rowcolor{gray}`), as written. */
   const lead = (c?: TCell) => c?.text.match(LEAD)?.[0] ?? '';
@@ -1349,8 +1352,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const filled = t().rows.some((r) => r.cells.some((c) => c.text.trim()));
       if (!filled) return doImport(text);
       ask.replaceChildren(h('span', { class: 'sd-muted' }, `Replace the ${t().rows.length} rows with the imported data?`),
-        h('button', { type: 'button', class: 'sd-primary', onclick: () => { ask.hidden = true; doImport(text); } }, 'Replace'),
-        h('button', { type: 'button', class: 'sd-ghost', onclick: () => { ask.hidden = true; } }, 'Cancel'));
+        h('button', { type: 'button', class: 'tv-button tv-ghost sd-ghost', onclick: () => { ask.hidden = true; } }, 'Cancel'),
+        h('button', { type: 'button', class: 'tv-button tv-primary sd-primary', onclick: () => { ask.hidden = true; doImport(text); } }, 'Replace'));
       ask.hidden = false;
     };
     /** The step of a CSV import: which columns to take, and whether the cells go into the table or stay in the file. */
@@ -1361,31 +1364,32 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const names = boxes.map(() => h('span')), seen = boxes.map(() => h('small', { class: 'sd-muted' }));
       const special = () => /[%&#$_^~\\{}"]/.test(text) || head.checked && rows[0]!.some((v) => v.includes(','));
       const taken = () => boxes.flatMap((b, c) => b.checked ? [c] : []);
-      const go = h('button', { type: 'button', class: 'sd-primary', onclick: () => { ask.hidden = true; doImport(text, taken()); } });
+      const go = h('button', { type: 'button', class: 'tv-button tv-primary sd-primary', onclick: () => { ask.hidden = true; doImport(text, taken()); } });
       const keep = host.keep && h('button', { type: 'button', onclick: async () => {
         const ok = await host.keep!(name, text, (file) => T.pgfTable(file, text, taken(), head.checked, has('booktabs'))).catch((e) => note(e.message));
         if (ok) f.close();
       } }, 'Keep as file');
-      const all = h('button', { type: 'button', class: 'sd-ghost', onclick: () => { const on = taken().length < n; for (const b of boxes) b.checked = on; label(); } });
+      keep?.classList.add('tv-button', 'tv-ghost', 'sd-ghost');
+      const all = h('button', { type: 'button', class: 'tv-button tv-ghost sd-ghost', onclick: () => { const on = taken().length < n; for (const b of boxes) b.checked = on; label(); } });
       const label = () => {
         const k = taken().length;
         names.forEach((s, c) => { s.textContent = head.checked && rows[0]![c]?.trim() || `Column ${c + 1}`; });
         seen.forEach((s, c) => { s.textContent = rows.slice(head.checked ? 1 : 0, 4).map((r) => r[c]?.trim()).filter(Boolean).join(', '); });
         go.textContent = `${filled ? 'Replace the table' : 'Import'} (${k} ${k === 1 ? 'column' : 'columns'})`;
-        go.disabled = !k;
+        gate(go, !k && 'Tick at least one column');
         if (keep) { keep.disabled = !k || special(); keep.title = special() ? 'pgfplotstable cannot read this file (% & # $ _ ^ ~ \\ { } " or a comma in a name): import it, the cells are escaped' : `Put ${name} into the project and let pgfplotstable read it at every build${pkg('pgfplotstable')}`; }
         all.textContent = k < n ? 'All' : 'None';
       };
       label();
       ask.replaceChildren(h('label', { class: 'sd-pick' }, head, 'The first row names the columns'),
         h('div', { class: 'sd-picks', role: 'group', 'aria-label': 'columns to import' }, boxes.map((b, c) => h('label', { class: 'sd-pick' }, b, names[c], seen[c]))),
-        h('div', { class: 'sd-row' }, go, keep, all, h('button', { type: 'button', class: 'sd-ghost', onclick: () => { ask.hidden = true; } }, 'Cancel')));
+        h('div', { class: 'sd-row' }, all, h('button', { type: 'button', class: 'tv-button tv-ghost sd-ghost', onclick: () => { ask.hidden = true; } }, 'Cancel'), keep, go));
       ask.hidden = false;
       go.focus();
     };
     const fileIn = h('input', { type: 'file', accept: '.csv,.tsv,.txt,.json,text/csv,application/json', hidden: true, onchange: async () => { const fl = fileIn.files?.[0]; fileIn.value = ''; if (fl) importing(await fl.text(), fl.name); } });
     // the clipboard when the browser allows it, else a box to paste into
-    const pasteBox = h('div', { class: 'sd-import', hidden: true }, importBox, h('div', { class: 'sd-row' }, h('button', { type: 'button', class: 'sd-primary', onclick: () => importing(importBox.value) }, 'Import')));
+    const pasteBox = h('div', { class: 'sd-import', hidden: true }, importBox, h('div', { class: 'sd-row' }, h('button', { type: 'button', class: 'tv-button tv-primary sd-primary', onclick: () => importing(importBox.value) }, 'Import')));
     const paste = () => (navigator.clipboard?.readText?.() ?? Promise.reject()).then((text) => text.trim() ? importing(text) : Promise.reject(), () => { pasteBox.hidden = false; importBox.focus(); });
     // a file dropped on the grid imports too
     wrap.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); wrap.classList.add('sd-over'); } });
@@ -1751,7 +1755,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const kx = nat[0]! / w, ky = nat[1]! / hh, r = (v: number) => Math.max(0, Math.round(v * 100) / 100);
     return [r(x0 * kx - pad), r((hh - y1) * ky - pad), r((w - x1) * kx - pad), r(y0 * ky - pad)];
   };
-  /** The colour channels `decodearray` maps of a raster's bytes: `gray`, `rgb`, `indexed`, `cmyk`, else null. */
+  /** The color channels `decodearray` maps of a raster's bytes: `gray`, `rgb`, `indexed`, `cmyk`, else null. */
   function colorModel(b?: Uint8Array | null): string | null {
     if (b?.[0] === 0x89 && b[1] === 0x50) return ({ 0: 'gray', 4: 'gray', 2: 'rgb', 6: 'rgb', 3: 'indexed' } as Record<number, string>)[b[25]!] ?? null;
     if (b?.[0] !== 0xff || b[1] !== 0xd8) return null;
@@ -1763,11 +1767,11 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     return null;
   }
   /** `decodearray` (n values, two per channel) maps channel value v to Dmin + v·(Dmax − Dmin) (PDF reference § 8.9.5.2): `tint` takes
-   * white to `rgb` by `strength`, `invert` swaps each pair; a colour of a gray image is its own luminance. */
+   * white to `rgb` by `strength`, `invert` swaps each pair; a color of a gray image is its own luminance. */
   const DECODE = {
     invert: (n: number) => Array(n / 2).fill([1, 0]).flat(),
     tint: (n: number, rgb: number[], strength: number) => (n === 2 ? [0.2126 * rgb[0]! + 0.7152 * rgb[1]! + 0.0722 * rgb[2]!] : rgb).flatMap((c) => [0, Math.round((1 - strength * (1 - c)) * 1000) / 1000]),
-    /** The preset `d` is, with its colour: invert, tint, custom or none. */
+    /** The preset `d` is, with its color: invert, tint, custom or none. */
     of: (d?: number[] | null): [string, number[]?] => !d?.length ? ['none'] : d.every((x, i) => x === (i % 2 ? 0 : 1)) ? ['invert'] : d.every((x, i) => i % 2 || x === 0) ? ['tint', d.length === 6 ? [d[1], d[3], d[5]] : [d[1], d[1], d[1]]] : ['custom'],
   };
   /** A styled file picker in place of the browser's: a button and a drop zone that name the chosen file. */
@@ -1804,7 +1808,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const sign = (k: keyof ImgState, n?: number | null) => n === 0 ? add(k, 'a size of 0 hides the figure') : n! < 0 && add(k, 'negative: the figure is turned over and covers the text before it', false);
     const large = (bp: number) => L.check(`${bp.toFixed(2)}bp`);
     const t = st.trim ?? [0, 0, 0, 0], [w, hh] = st.natural ? [st.natural[0]! - t[0]! - t[2]!, st.natural[1]! - t[1]! - t[3]!] : [1, 1];
-    add('trim', st.trim && Math.min(w, hh) <= 0 ? 'the crop leaves nothing of the figure' : [...t, w, hh].map(large).find(Boolean) ?? '');
+    add('trim', st.trim && Math.min(w, hh) <= 0 ? 'the trim leaves nothing of the figure' : [...t, w, hh].map(large).find(Boolean) ?? '');
     for (const k of ['width', 'height'] as const) {
       const v = st[k] ?? '', m = sizeIssue(v);
       if (m) add(k, m); else sign(k, L.parts(unbraced(v))?.n);
@@ -1835,7 +1839,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const side = h('div');
     const was = clone(s());
     let wrong = '';
-    const f = frame(view, host, 'Edit image', { main, side, sub: s().file, redraw: () => sync(), wrong: () => wrong, foot: 'Your crop, rotation, size and tint go into the \\includegraphics options.' });
+    const f = frame(view, host, 'Edit figure', { main, side, sub: s().file, redraw: () => sync(), wrong: () => wrong, foot: 'Your crop, rotation, size and tint go into the \\includegraphics options.' });
     let nat = s().natural; // [w, h] bp
     let model: string | null = null; // the raster's channels, null for a PDF or an unread file
     const vector = /\.(pdf|eps|ps|mps)$/i.test(ctx.path ?? s().file);
@@ -1868,19 +1872,21 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       shown.push(() => { if (document.activeElement !== e || read(e.value) !== get()) e.value = text(get()); });
       return i;
     };
+    /** A typed number, null when empty or not one. */
+    const nbr = (v: string) => v.trim() && Number.isFinite(+v) ? +v : null;
     const num = (i: number, label: string) => [h('label', { for: `sd-trim-${i}-${fid}` }, label), bind('trim', h('input', { id: `sd-trim-${i}-${fid}`, type: 'number', step: 'any', class: 'sd-num', 'data-k': 'trim', 'data-i': i }),
-      (v) => +v || 0, () => s().trim?.[i] ?? 0, (v) => { const st = s(); (st.trim ??= [0, 0, 0, 0])[i] = v; st.clip = true; }, fmt)];
+      (v) => nbr(v) ?? 0, () => s().trim?.[i] ?? 0, (v) => { const st = s(); (st.trim ??= [0, 0, 0, 0])[i] = v; st.clip = true; }, fmt)];
     const angle = slider({ min: -180, max: 180, step: 1, 'aria-label': 'angle', oninput: (e: Event) => setAngle(+(e.target as HTMLInputElement).value) });
     const turned = (a: number) => a ? ((a % 360) + 540) % 360 - 180 || null : null;
-    const angleNum = bind('angle', h('input', { type: 'number', step: 'any', class: 'sd-num', 'aria-label': 'angle in degrees' }), (v) => turned(+v), () => s().angle || null, (v) => { s().angle = v; }, (v) => fmt(v ?? 0));
+    const angleNum = bind('angle', h('input', { type: 'number', step: 'any', class: 'sd-num', 'aria-label': 'angle in degrees' }), (v) => turned(nbr(v) ?? 0), () => s().angle || null, (v) => { s().angle = v; }, (v) => fmt(v ?? 0));
     const setAngle = (a: number) => { s().angle = turned(a); sync(); };
     const lenInput = (key: 'width' | 'height', presets: string[]) => {
-      const input = bind(key, h('input', { class: 'sd-len', id: `sd-${key}-${fid}`, list: `sd-${key}-l-${fid}`, 'aria-label': key, placeholder: 'natural' }), (v) => v || null, () => s()[key] || null, (v) => { s()[key] = v; });
+      const input = bind(key, h('input', { class: 'sd-lenin', id: `sd-${key}-${fid}`, list: `sd-${key}-l-${fid}`, 'aria-label': key, placeholder: 'natural' }), (v) => v || null, () => s()[key] || null, (v) => { s()[key] = v; });
       return [input, h('datalist', { id: `sd-${key}-l-${fid}` }, presets.map((p) => h('option', { value: p }))), texField(input)];
     };
     const [wIn, wList, wBox] = lenInput('width', ['\\linewidth', '0.8\\linewidth', '0.5\\linewidth', '\\textwidth', '5cm']);
     const [hIn, hList, hBox] = lenInput('height', ['\\textheight', '0.3\\textheight', '4cm']);
-    const scale = bind('scale', h('input', { type: 'number', step: 'any', class: 'sd-num', id: `sd-scale-${fid}`, placeholder: '1' }), (v) => v ? +v : null, () => s().scale ?? null, (v) => { s().scale = v; });
+    const scale = bind('scale', h('input', { type: 'number', step: 'any', class: 'sd-num', id: `sd-scale-${fid}`, placeholder: '1' }), nbr, () => s().scale ?? null, (v) => { s().scale = v; });
     const keep = h('input', { type: 'checkbox', role: 'switch', onchange: (e: Event) => { s().keepaspectratio = (e.target as HTMLInputElement).checked; sync(); } });
     const clip = h('input', { type: 'checkbox', role: 'switch', onchange: (e: Event) => { s().clip = (e.target as HTMLInputElement).checked; sync(); } });
     const order = h('select', { id: `sd-order-${fid}`, onchange: (e: Event) => { s().size_first = (e.target as HTMLSelectElement).value === 'upright'; sync(); } },
@@ -1897,32 +1903,35 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const c = Object.assign(document.createElement('canvas'), { width: w, height: hh }), g = c.getContext('2d', { willReadFrequently: true })!;
       g.drawImage(pic, 0, 0, w, hh);
       const box = contentBox(g.getImageData(0, 0, w, hh).data, w, hh);
-      if (!box) return say('The figure looks empty, so there is nothing to crop to.');
-      const p = +pad.value || 0, most = Math.min((box[2] - box[0]) * nat[0] / w, (box[3] - box[1]) * nat[1] / hh) / 2;
+      if (!box) return say('The figure looks empty, so there is nothing to trim to.');
+      const p = nbr(pad.value);
+      pad.classList.toggle('sd-bad', p == null); pad.setAttribute('aria-invalid', String(p == null));
+      if (p == null) return say('The padding is not a number. Enter it in bp.');
+      const most = Math.min((box[2] - box[0]) * nat[0] / w, (box[3] - box[1]) * nat[1] / hh) / 2;
       if (-p >= most) return say(`A padding of ${fmt(p)} bp cuts away all content. Use more than −${fmt(most)} bp.`);
       say('');
       s().trim = trimTo(box, w, hh, nat, p);
       s().clip = true;
       sync();
-    } }, 'Crop to content');
+    } }, 'Trim to content');
     // tint: decodearray, for a raster the driver reads it of
-    const tintColor = h('input', { type: 'color', value: '#1f6feb', 'aria-label': 'tint colour', oninput: () => setTint('tint') });
+    const tintColor = h('input', { type: 'color', value: '#1f6feb', 'aria-label': 'tint color', oninput: () => setTint('tint') });
     const strength = slider({ min: 0, max: 100, step: 1, value: 60, 'aria-label': 'tint strength', oninput: () => setTint('tint') });
     const strengthOut = h('output', { class: 'sd-out' });
     const tintWhy = h('p', { class: 'sd-muted sd-why' });
     const preset = (mode: string, label: string, title: string) => h('button', { type: 'button', 'data-tint': mode, title, onclick: () => setTint(mode) }, label);
     // a blocked tint says why where the buttons are, not only in the note below
     const tintSeg = h('span', { class: 'sd-seg', role: 'group', 'aria-label': 'tint' },
-      preset('none', 'None', 'Show the colours as they are in the file'), preset('tint', 'Tint', 'Turn white into the colour and keep black'),
+      preset('none', 'None', 'Show the colors as they are in the file'), preset('tint', 'Tint', 'Turn white into the color and keep black'),
       preset('invert', 'Invert', 'Invert each channel (decodearray 1 0)'),
       h('button', { type: 'button', disabled: true, title: 'Not possible: decodearray maps each channel on its own and cannot mix red, green and blue into gray' }, 'Grayscale'));
     const channels = () => (({ gray: 2, rgb: 6 }) as Record<string, number>)[model ?? ''] ?? 0;
     /** Why decodearray cannot apply here, or null. */
     const tintBlocked = () => vector ? 'PDF and EPS figures are drawn, not sampled: the driver drops decodearray for them (pdftex.def, xetex.def, dvipdfmx.def).'
       : !ctx.decode ? `The graphics driver${ctx.driver ? ` ${ctx.driver}` : ''} of this run does not read decodearray: pdfTeX, LuaTeX, XeTeX and dvipdfmx do, dvips does not.`
-      : model === 'indexed' ? 'A palette PNG: decodearray would remap the palette\'s indices, not its colours.'
+      : model === 'indexed' ? 'A palette PNG: decodearray would remap the palette\'s indices, not its colors.'
       : model === 'cmyk' ? 'A CMYK JPEG: its four channels are not offered here.'
-      : !model ? 'The file\'s colour channels are not read yet.' : null;
+      : !model ? 'The file\'s color channels are not read yet.' : null;
     const rgbOf = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
     const hexOf = (rgb: number[]) => '#' + rgb.map((c) => Math.round(Math.max(0, Math.min(1, c)) * 255).toString(16).padStart(2, '0')).join('');
     function setTint(mode: string) {
@@ -1959,9 +1968,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       // the name as written, and the format the run found for it (`example-image` is a PDF)
       row(h('span', { class: 'sd-chip sd-file', title: ctx.path ?? '' }, s().file, ...[(ctx.path ?? s().file).match(/\.(\w+)$/)?.[1]].filter(Boolean).map((x) => h('span', { class: 'sd-fmt', title: `the file the run reads is a ${x.toUpperCase()}` }, x.toUpperCase()))), ctx.path ? download : null),
       ...(replace ? [replace] : []),
-      h('h4', {}, 'Crop ', h('span', { class: 'sd-unit' }, 'trim, bp')),
+      h('h4', {}, 'Trim ', h('span', { class: 'sd-unit' }, 'bp')),
       h('div', { class: 'sd-quad' }, ...num(0, 'left'), ...num(2, 'right'), ...num(3, 'top'), ...num(1, 'bottom')), says('trim'),
-      row(fit, h('label', { class: 'sd-inl', title: 'Space to keep around the content, in bp. A negative value cuts into it.' }, 'padding', pad)),
+      row(fit, h('label', { class: 'sd-inl', title: 'Space to keep around the content, in bp. A negative value cuts into it.' }, 'padding', pad, h('span', { class: 'sd-unit' }, 'bp'))),
       row(h('label', { class: 'sd-inl' }, clip, 'clip'), h('button', { type: 'button', class: 'sd-ghost', style: 'margin-left:auto', onclick: () => { s().trim = null; s().clip = false; say(''); sync(); } }, 'Reset crop')),
       h('h4', {}, 'Rotate ', h('span', { class: 'sd-unit' }, 'degrees, counterclockwise')),
       row(h('button', { type: 'button', title: 'Rotate 90° counterclockwise', onclick: () => setAngle((s().angle ?? 0) + 90) }, '⟲ 90°'), h('button', { type: 'button', title: 'Rotate 90° clockwise', onclick: () => setAngle((s().angle ?? 0) - 90) }, '⟳ 90°'), angleNum),
@@ -1973,7 +1982,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       h('p', { class: 'sd-muted' }, 'Key order matters. angle=90,width=3cm makes the rotated figure 3cm wide. width=3cm,angle=90 makes it 3cm high.'),
       h('h4', {}, 'Tint ', h('span', { class: 'sd-unit' }, 'decodearray')),
       tintSeg,
-      h('div', { class: 'sd-form sd-tint' }, h('label', {}, 'colour'), tintColor, h('label', {}, 'strength'), h('div', { class: 'sd-row', style: 'margin:0;flex-wrap:nowrap' }, strength, strengthOut)),
+      h('div', { class: 'sd-form sd-tint' }, h('label', {}, 'color'), tintColor, h('label', {}, 'strength'), h('div', { class: 'sd-row', style: 'margin:0;flex-wrap:nowrap' }, strength, strengthOut)),
       tintWhy,
       // graphicx's `alt` key, where the run defines it: what a tagged PDF reads out in place of the figure
       ...(ctx.alt ? [h('h4', {}, 'Alternative text ', h('span', { class: 'sd-unit' }, 'alt')), alt, says('alt'),
@@ -1996,8 +2005,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         const k = Math.min(480 / w, 320 / hh);
         picture = h('div', { class: 'sd-ph', style: `width:${w * k}px;height:${hh * k}px` }, h('div', {}, h('b', {}, s().file), h('br'), got?.kind === 'pdf' ? 'PDF: no renderer here, the crop works on its box' : 'no preview', h('br'), nat ? `${fmt(nat[0])} × ${fmt(nat[1])} bp` : ''));
       }
-      fit.disabled = picture.tagName !== 'IMG';
-      if (fit.disabled) fit.title = 'Needs the rendered figure';
+      gate(fit, picture.tagName !== 'IMG' && 'Needs the rendered figure');
       if (picture.tagName !== 'IMG') { stage.replaceChildren(picture); framed(); }
       sync();
     })();
@@ -2021,7 +2029,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       }
       for (const [k, i] of fields) { const bad = found.some(([x, , stops]) => x === k && stops); i.classList.toggle('sd-bad', bad); i.setAttribute('aria-invalid', String(bad)); }
       const stop = found.find(([, , stops]) => stops);
-      wrong = stop ? `${stop[0] === 'trim' ? 'crop' : stop[0]}: ${stop[1]}` : '';
+      wrong = stop ? `${stop[0]}: ${stop[1]}` : '';
       unread.textContent = st.unread?.length ? `Kept as written, not shown here: ${st.unread.join(', ')}.` : '';
       // tint: the preset the array is, the reason it cannot apply, the preview's filter
       const [mode, rgb] = DECODE.of(st.decode), blocked = tintBlocked();
@@ -2029,10 +2037,10 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (mode === 'tint' && ui.join() !== st.decode!.join()) { tintColor.value = hexOf(rgb!); strength.value = '100'; }
       strength.fill();
       strengthOut.textContent = `${strength.value}%`;
-      for (const b of tintSeg.querySelectorAll('[data-tint]')) { b.setAttribute('aria-pressed', String(b.dataset.tint === mode)); b.disabled = b.dataset.tint !== 'none' && !!blocked; if (b.disabled) b.title = blocked; }
+      for (const b of tintSeg.querySelectorAll<HTMLButtonElement>('[data-tint]')) { b.setAttribute('aria-pressed', String(b.dataset.tint === mode)); gate(b, b.dataset.tint !== 'none' && blocked); }
       tintWhy.classList.toggle('sd-blocked', !!blocked);
       tintColor.disabled = strength.disabled = !!blocked;
-      tintWhy.textContent = blocked ?? (mode === 'custom' ? `A decodearray of its own: ${st.decode!.join(' ')}.` : model === 'gray' ? 'A gray image has one channel: a tint darkens it by the colour\'s luminance.' : 'decodearray maps each channel from [0, 1] to [Dmin, Dmax]; the preview applies the same map.');
+      tintWhy.textContent = blocked ?? (mode === 'custom' ? `A decodearray of its own: ${st.decode!.join(' ')}.` : model === 'gray' ? 'A gray image has one channel: a tint darkens it by the color\'s luminance.' : 'decodearray maps each channel from [0, 1] to [Dmin, Dmax]; the preview applies the same map.');
       const d = st.decode?.length && st.decode.length === channels() ? st.decode : null;
       funcs.forEach((fn, c) => { const [lo, hi] = d ? (d.length === 2 ? d : d.slice(2 * c, 2 * c + 2)) : [0, 1]; fn.setAttribute('type', 'linear'); fn.setAttribute('slope', String(hi - lo)); fn.setAttribute('intercept', String(lo)); });
       const look = d && !blocked ? `url(#${fid})` : '';
@@ -2048,7 +2056,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     }
     function preview(l: number, b: number, r: number, tp: number, look: string) {
       const st = s(), cw = nat![0]! - l - r, ch = nat![1]! - b - tp;
-      if (cw <= 0 || ch <= 0) return prevBox.replaceChildren(h('span', { class: 'sd-note' }, 'The crop leaves nothing.'));
+      if (cw <= 0 || ch <= 0) return prevBox.replaceChildren(h('span', { class: 'sd-note' }, 'The trim leaves nothing.'));
       const a = (st.angle ?? 0) * Math.PI / 180, rw = Math.abs(cw * Math.cos(a)) + Math.abs(ch * Math.sin(a)), rh = Math.abs(cw * Math.sin(a)) + Math.abs(ch * Math.cos(a));
       const q = Math.min(300 / rw, 180 / rh);
       const inner = picture!.tagName === 'IMG' ? h('img', { src: (picture as HTMLImageElement).src, alt: '' }) : h('div', { class: 'sd-ph' }, st.file);

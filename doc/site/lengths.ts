@@ -13,7 +13,7 @@ declare global {
     satexLengths: {
       parts(text: unknown): { n: number; unit: string } | null; check(text: unknown): string; sp(text: string, o?: Opts): number | null;
       to(text: string, unit: string, o?: Opts): number | null; show(value: number, unit: string, o?: { per?: Record<string, number>; decimals?: number }): string;
-      field(o: FieldOpts): Wrap; MESSAGE: string; UNITS: string[];
+      field(o: FieldOpts): Wrap; MESSAGE: string; CANNOT: string; UNITS: string[];
     };
   }
 }
@@ -26,6 +26,8 @@ declare global {
   // signs stack (`--2cm`), a comma is a decimal point, units ignore case and `true` (`1,5TRUEcm`), as TeX reads them
   const RE = /^\s*([-+\s]*)(\d+[.,]?\d*|[.,]\d+)?\s*((?:true)?(?:pt|pc|in|bp|cm|mm|dd|cc|sp|em|ex|mu|px)|\\[A-Za-z@]+)?\s*$/i;
   const MESSAGE = 'a length: a number and a unit (2cm, 0.5\\linewidth)';
+  // a unit this place cannot measure (em, ex: the font's, unknown here)
+  const CANNOT = 'the page cannot measure that here: a number with a unit (2cm, 1.5in, 12pt)';
   /** A length as typed: `{n, unit}` (`1.5in`, `0.5\linewidth`, `-\textwidth` is -1), a bare number has unit ''; else null. */
   const parts = (text: unknown) => {
     const m = RE.exec(String(text));
@@ -83,5 +85,5 @@ declare global {
     wrap.input = input;
     return wrap;
   };
-  self.satexLengths = { parts, check, sp, to, show, field, MESSAGE, UNITS: Object.keys(PT) };
+  self.satexLengths = { parts, check, sp, to, show, field, MESSAGE, CANNOT, UNITS: Object.keys(PT) };
 })();

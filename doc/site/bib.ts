@@ -318,7 +318,7 @@ declare global {
         if (type.value === r.type) return say('choose another type first');
         ask({ bib: 'convert', key: r.key, to: type.value }).then((res) => {
           const note = el('div', 'tv-refs-note', `<span>@${esc(r.type)} → @${esc(type.value)}${res?.notes?.length ? ': ' + esc(res.notes.join('; ')) : ''}</span>`);
-          note.append(button('Apply', () => write(res), 'tv-primary'), button('Cancel', () => note.remove()));
+          note.append(button('Cancel', () => note.remove()), button('Apply', () => write(res), 'tv-primary'));
           top.after(note);
         }, fail);
       });
@@ -500,7 +500,7 @@ declare global {
       const apply = button(`Apply selected`, async () => {
         const nodes = chosen(rows, picks, keys, constantNames);
         const files = Object.entries(nodes);
-        if (!files.length) return say('nothing selected');
+        if (!files.length) return say('Nothing selected.');
         const all = [];
         for (const [file, ns] of files) all.push(await ask({ bib: 'print', file, nodes: ns }).catch((e) => { fail(e); return null; }));
         write({ edits: joined(all.filter(Boolean).map((r) => r!.edits)), notes: all.flatMap((r) => r?.notes ?? []) });
@@ -542,14 +542,18 @@ declare global {
     const liveLabel = el('label', 'tv-muted', ' as I type');
     liveLabel.prepend(live);
     suggest.setAttribute('role', 'listbox');
+    suggest.id = `tv-suggest-${Math.random().toString(36).slice(2, 8)}`;
+    Object.entries({ role: 'combobox', 'aria-controls': suggest.id, 'aria-expanded': 'false', 'aria-autocomplete': 'list' }).forEach(([k, v]) => target.setAttribute(k, v));
     let found: Candidate[] = [], at = -1, asked = 0, timer: ReturnType<typeof setTimeout> | undefined;
     const take = (c: Candidate) => { target.value = c.id; found = []; suggest.replaceChildren(); getIt.click(); };
-    const draw = () => suggest.replaceChildren(...found.map((c, i) => {
+    const draw = () => { target.setAttribute('aria-expanded', String(!!found.length)); suggest.replaceChildren(...found.map((c, i) => {
       const row = el('div', `tv-suggest-row${i === at ? ' on' : ''}`, `<span class="tv-suggest-title">${esc(c.title)}</span><span class="tv-muted">${esc([c.who.split(', ').slice(0, 3).join(', ') + (c.who.split(', ').length > 3 ? ' et al.' : ''), c.where, c.year].filter(Boolean).join(' · '))}</span><span class="tv-suggest-src">${esc(c.source)}</span>`);
       row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(i === at));
+      target.setAttribute('aria-expanded', 'true');
       row.onmousedown = (e) => { e.preventDefault(); take(c); };
       return row;
-    }));
+    })); };
     target.oninput = () => {
       clearTimeout(timer);
       const q = target.value.trim();
@@ -563,12 +567,12 @@ declare global {
         found = [];
         for (let k = 0; found.length < 10 && all.some((a) => a[k]); k++) for (const a of all) if (a[k] && found.length < 10) found.push(a[k]!);
         at = -1;
-        if (found.length) draw(); else suggest.replaceChildren(el('div', 'tv-muted', 'nothing found'));
+        if (found.length) draw(); else suggest.replaceChildren(el('div', 'tv-muted', 'Nothing found.'));
       }, 300);
     };
     target.onkeydown = (e) => {
       if (found.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); at = at < 0 ? (e.key === 'ArrowDown' ? 0 : found.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : found.length - 1)) % found.length; draw(); return; }
-      if (e.key === 'Escape' && found.length) { found = []; draw(); return; }
+      if (e.key === 'Escape' && found.length) { e.preventDefault(); e.stopPropagation(); found = []; draw(); return; }
       if (e.key === 'Enter') { if (at >= 0 && found[at]) take(found[at]!); else getIt.click(); }
     };
     const drop = el('div', 'tv-refs-drop', '<b>Paste or drop</b> <span class="tv-muted">BibTeX (Zotero Better BibTeX, dblp), RIS, EndNote (.enw), CSL-JSON or arXiv Atom</span>');
