@@ -130,12 +130,8 @@ fn scan(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
         .filter(|o| cfg.image.enabled && o.kind == OccKind::Graphics && mine(o.span.file))
         .map(|o| (o.key.as_str(), o.detail.as_ref()))
         .collect();
-    let cmd = "\\includegraphics";
-    for (start, _) in text.match_indices(cmd).filter(|_| !read.is_empty()) {
-        let line = text[..start].rfind('\n').map_or(0, |n| n + 1);
-        if super::handlers::uncommented(&text[line..start]).len() < start - line {
-            continue;
-        }
+    let ran = file.filter(|_| !read.is_empty()).map(|f| super::type_at::ran(analysis, doc, f)).unwrap_or_default();
+    for (start, _) in text.match_indices("\\includegraphics").filter(|(at, _)| ran.contains(at)) {
         let Some((img, len)) = graphic::parse(&text[start..], None) else { continue };
         let name = img.file.trim();
         let Some((_, detail)) =

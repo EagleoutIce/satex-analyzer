@@ -3,6 +3,8 @@
 //! last line end, and a `%` that kept it from being a space, dropped). `\include` and `\subfile` are not offered: they set page breaks and a preamble. The playground's moves across files are
 //! doc/site/refactor.ts.
 use super::{Cx, put, rewrite};
+use crate::engine::{builtins::LoadKind, tex::Span};
+use crate::text::Pos;
 use lsp_types::CodeAction;
 use regex::Regex;
 use std::path::Path;
@@ -39,8 +41,9 @@ fn blank(text: &str) -> String {
     out
 }
 
-/// The headings at line starts, `(line start, level)`; level -1 ends every section.
-fn heads(code: &str) -> Vec<(usize, i32)> {
+/// The headings at line starts whose command (at the given byte) `ran`, `(line start, level)`; level -1 ends every section.
+fn heads(code: &str, ran: &dyn Fn(usize) -> bool) -> Vec<(usize, i32)> {
+    let here = |m: regex::Match| m.as_str().find('\\').is_some_and(|k| ran(m.start() + k)).then_some(m.start());
     let level = |cmd: &str| {
         ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"]
             .iter()
@@ -48,16 +51,16 @@ fn heads(code: &str) -> Vec<(usize, i32)> {
             .map_or(-1, |l| l as i32)
     };
     let mut out: Vec<(usize, i32)> =
-        HEAD.captures_iter(code).map(|c| (c.get(0).map_or(0, |m| m.start()), level(&c[1]))).collect();
-    out.extend(STOP.find_iter(code).map(|m| (m.start(), -1)));
+        HEAD.captures_iter(code).filter_map(|c| Some((here(c.get(0)?)?, level(&c[1])))).collect();
+    out.extend(STOP.find_iter(code).filter_map(|m| Some((here(m)?, -1))));
     out.sort();
     out
 }
 
 /// The moves of the section whose heading starts the line at `at`: `(title, from, to, text)`, Move up and Move down
 /// where a section of its level stands before or after it.
-pub(super) fn moves(text: &str, at: usize) -> Vec<(String, usize, usize, String)> {
-    let hs = heads(&blank(text));
+fn moves(text: &str, at: usize, ran: &dyn Fn(usize) -> bool) -> Vec<(String, usize, usize, String)> {
+    let hs = heads(&blank(text), ran);
     let Some(i) = hs.iter().position(|h| h.0 == at && h.1 >= 0) else { return Vec::new() };
     let lvl = hs[i].1;
     let end = |i: usize| hs[i + 1..].iter().find(|h| h.1 <= lvl).map_or(text.len(), |h| h.0);
@@ -94,20 +97,24 @@ pub(super) fn inlined(body: &str, mid: bool) -> &str {
 
 pub(super) fn actions(cx: &Cx) -> Vec<CodeAction> {
     let body = cx.doc.body();
-    let Some(start) = cx.doc.offset(crate::text::Pos { line: cx.pos.line, col: 1 }) else { return Vec::new() };
+    let Some(start) = cx.doc.offset(Pos::new(cx.pos.line, 1)) else { return Vec::new() };
     let line = cx.doc.line(cx.pos.line);
-    let mut out: Vec<CodeAction> = moves(body, start)
+    let Some(file) = super::super::type_at::file_of(cx.analysis, cx.path) else { return Vec::new() };
+    let ran = super::super::type_at::ran(cx.analysis, cx.doc, file);
+    let mut out: Vec<CodeAction> = moves(body, start, &|at| ran.contains(&at))
         .into_iter()
         .map(|(title, from, to, now)| rewrite(cx, title, vec![put(cx.doc, from, to, now)]))
         .collect();
-    // an \input on this line: the file it reads, from this file's folder or one above
+    // an \input on this line: the file the run read for it
     let code = blank(line);
     for c in CALL.captures_iter(&code) {
-        let (whole, arg) = (c.get(0).expect("match"), c[2].trim());
-        let dirs = Path::new(cx.path).ancestors().skip(1).take(4);
-        let Some((file, text)) = dirs
-            .flat_map(|d| [d.join(arg), d.join(format!("{arg}.tex"))])
-            .find_map(|f| crate::project::overlay::read_to_string(&f).ok().filter(|_| f.is_file()).map(|t| (f, t)))
+        let whole = c.get(0).expect("match");
+        let here = |s: &Span| s.file == file && cx.doc.offset(Pos::new(s.line, s.col)) == Some(start + whole.start());
+        let read = (cx.analysis.facts.loads.iter().filter(|l| l.kind == LoadKind::Input))
+            .find(|l| here(&l.span) || l.call.as_ref().is_some_and(here))
+            .and_then(|l| l.path.as_deref());
+        let Some((file, text)) =
+            read.and_then(|f| Some((Path::new(f), crate::project::overlay::read_to_string(Path::new(f)).ok()?)))
         else {
             continue;
         };
@@ -132,7 +139,7 @@ mod tests {
     fn moves_swap_sections_and_keep_blank_lines() {
         let t = "\\begin{document}\n\\section{A}\nA.\n\n\\section{B}\nB.\n\\subsection{B1}\nB1.\n\n\\end{document}\n";
         let b = t.find("\\section{B}").unwrap();
-        let m = moves(t, b);
+        let m = moves(t, b, &|_| true);
         assert_eq!(m.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["Move section up"]);
         let (_, from, to, now) = &m[0];
         let up = format!("{}{now}{}", &t[..*from], &t[*to..]);
@@ -140,12 +147,14 @@ mod tests {
             up,
             "\\begin{document}\n\\section{B}\nB.\n\\subsection{B1}\nB1.\n\n\\section{A}\nA.\n\n\\end{document}\n"
         );
-        let down = moves(&up, up.find("\\section{B}").unwrap());
+        let down = moves(&up, up.find("\\section{B}").unwrap(), &|_| true);
         let (_, from, to, now) = down.iter().find(|m| m.0 == "Move section down").unwrap();
         assert_eq!(format!("{}{now}{}", &up[..*from], &up[*to..]), t);
         // a commented heading is none; a subsection has no sibling here
-        assert!(moves(t, t.find("\\subsection").unwrap()).is_empty());
-        assert!(heads(&blank("% \\section{x}\n")).is_empty());
+        assert!(moves(t, t.find("\\subsection").unwrap(), &|_| true).is_empty());
+        assert!(heads(&blank("% \\section{x}\n"), &|_| true).is_empty());
+        // the run skipped section B: A has no section to change places with
+        assert!(moves(t, t.find("\\section{A}").unwrap(), &|at| at != b).is_empty());
     }
 
     /// Intuition: what "Move to a new file" wrote comes back as it was: the `%` it added before the file's last line

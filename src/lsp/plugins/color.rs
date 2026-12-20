@@ -183,7 +183,9 @@ fn writes(cx: &Cx, slot: Range) -> Option<Json> {
         return Some(json!({ "title": "Write here", "nodes": { "name": name, "own": own } }));
     }
     let fresh = fresh_name(cx.analysis, &cx.cfg().color.name);
-    let at = preamble_end(doc).map(|line| Position { line, character: 0 });
+    // a definition goes before the `\begin{document}` this file ran
+    let document = super::pairs(cx.analysis, cx.path, "document").into_iter().next();
+    let at = document.map(|(b, _)| Position { line: b.span.line.saturating_sub(1), character: 0 });
     let define = at.map(|at| Node {
         package: Some(Package { name: "xcolor".into(), options: String::new() }),
         ..Node::call("definecolor", &["", "", ""], at)
@@ -191,18 +193,13 @@ fn writes(cx: &Cx, slot: Range) -> Option<Json> {
     Some(json!({ "title": format!("Define {fresh}"), "name": fresh, "nodes": { "name": name, "define": define } }))
 }
 
-/// Whether the cursor is on the name a color command defines.
+/// Whether the cursor is on the name a color command defines: the run made a color of that name at this call, or, for a
+/// call that has not run yet, the command is one of xcolor's.
 fn at_definition(cx: &Cx) -> bool {
     cx.at.place.as_ref().is_some_and(|p| {
-        p.open == '{'
-            && p.nth() == 0
-            && matches!(p.cmd.as_str(), "definecolor" | "providecolor" | "xdefinecolor" | "colorlet")
+        let ours = matches!(p.cmd.as_str(), "definecolor" | "providecolor" | "xdefinecolor" | "colorlet");
+        p.open == '{' && (p.nth() == 0 && ours || defined_here(cx, p.inside.trim()))
     })
-}
-
-/// The LSP line of `\begin{document}`, where a definition goes before.
-fn preamble_end(doc: &Text) -> Option<u32> {
-    doc.body().lines().position(|l| l.trim_start().starts_with("\\begin{document}")).map(|i| i as u32)
 }
 
 /// A name the picker defines that no color has: `mycolor`, `mycolor2`, …

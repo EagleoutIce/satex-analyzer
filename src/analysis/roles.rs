@@ -853,7 +853,7 @@ fn roles_at(analysis: &Analysis, typed: &Typed, cmd: &str, depth: usize) -> Vec<
         RoleKind::Type(_) => false,
     };
     if body.is_none() && !out.iter().any(decides) {
-        out.extend(seed(cmd));
+        out.extend(seed(analysis, cmd));
     }
     out
 }
@@ -1137,7 +1137,7 @@ fn param_after(analysis: &Analysis, group: &[Token]) -> Option<(usize, String)> 
 
 /// The conventions of the kernel and common packages, for a command whose
 /// meaning is theirs: where its first braced argument is a key or a name.
-fn seed(cmd: &str) -> Vec<Role> {
+fn seed(analysis: &Analysis, cmd: &str) -> Vec<Role> {
     use LoadKind as L;
     use OccKind as O;
     let first = |kind| vec![Role { arg: 0, kind, prefix: String::new(), suffix: String::new() }];
@@ -1155,7 +1155,9 @@ fn seed(cmd: &str) -> Vec<Role> {
             .collect(),
         "ref" | "eqref" | "pageref" | "autoref" | "nameref" | "cref" | "Cref" | "cpageref" | "Cpageref" | "vref"
         | "Vref" | "labelcref" | "subref" => first(RoleKind::Occ(O::Ref)),
-        c if c.contains("cite") => first(RoleKind::Occ(O::Cite)),
+        "cite" | "nocite" => first(RoleKind::Occ(O::Cite)),
+        // a command no file defined: its name is all there is. A defined one is probed (`\citestyle` names no entry)
+        c if c.contains("cite") && !analysis.defined(c) => first(RoleKind::Occ(O::Cite)),
         // minted's lexer, which only Pygments reads
         "minted" | "mintinline" | "inputminted" | "newminted" | "newmint" | "newmintinline" | "newmintedfile" => {
             first(RoleKind::Type(Ty::Key(KeyKind::Language)))

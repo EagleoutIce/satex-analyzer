@@ -8,7 +8,8 @@ use super::handlers::{Arg, argument_at, uncommented};
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::{self, KeyKind, RoleKind, Ty};
 use crate::engine::builtins::{LoadKind, OccKind};
-use crate::engine::tex::Span;
+use crate::engine::tex::{FileId, Span};
+use crate::fixed::HashSet;
 use crate::text::{Pos, Text};
 
 /// What ends a name typed in an argument: a group, a list's comma, a key's `=`, a space.
@@ -131,7 +132,12 @@ pub(super) fn type_at(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> 
         }
     }
     at.hits.extend(super::handlers::node_hits(analysis, doc, pos));
-    if dimension(before, after) {
+    // a number the run set on the page (`(5in)`) is text
+    if let Some(n) = dimension(before, after)
+        && !file.is_some_and(|file| {
+            set_at(analysis, Span { file, line: pos.line, col: pos.col - n as u32 }, |c| c.is_ascii_digit() || c == '.')
+        })
+    {
         at.hits.push(Hit::of(Ty::Dimen));
     }
     // a type below another says more of the text: a label's slot is no bare name
@@ -285,8 +291,21 @@ pub(super) fn file_of(analysis: &Analysis, path: &str) -> Option<crate::engine::
 /// Whether the run set the `\` at `span` as a character (`verbatim`). A command's
 /// output carries the command's place: only a `\` set there is the `\` itself.
 pub(super) fn set_as_text(analysis: &Analysis, span: Span) -> bool {
+    set_at(analysis, span, |c| c == '\\')
+}
+
+/// Whether the run set a character `is` takes at `span`.
+fn set_at(analysis: &Analysis, span: Span, is: impl Fn(char) -> bool) -> bool {
     let text = &analysis.facts.text;
-    text.chars.chars().zip(&text.at).any(|(c, s)| c == '\\' && s.span == span)
+    text.chars.chars().zip(&text.at).any(|(c, s)| s.span == span && is(c))
+}
+
+/// The bytes of `doc`, the file `file`, at which a command the file itself calls ran: not one in an arm TeX skipped,
+/// in a comment, in a listing or in a macro's body.
+pub(super) fn ran(analysis: &Analysis, doc: &Text, file: FileId) -> HashSet<usize> {
+    (analysis.facts.expansions.iter().filter(|e| e.span.file == file && e.within.is_none()))
+        .filter_map(|e| doc.offset(Pos::new(e.span.line, e.span.col)))
+        .collect()
 }
 
 /// [`set_as_text`], or the run expanded the `\` as an active character (listings' code):
@@ -298,14 +317,15 @@ pub(super) fn read_as_text(analysis: &Analysis, span: Span) -> bool {
 }
 
 /// Whether a number with a unit's first letters stands at the cursor (`2.5c`) where a
-/// quantity goes: an argument's or a key's value, or after a control word (`\\vskip 2c`).
-fn dimension(before: &str, after: &str) -> bool {
+/// quantity goes: an argument's or a key's value, or after a control word (`\\vskip 2c`). Returns how far back it starts.
+fn dimension(before: &str, after: &str) -> Option<usize> {
     let letters = before.chars().rev().take_while(char::is_ascii_alphabetic).count();
     let head = &before[..before.len() - letters];
     let digits = head.chars().rev().take_while(|c| c.is_ascii_digit() || *c == '.').count();
     let lead = head[..head.len() - digits].trim_end_matches([' ', '-', '+']);
     let word = lead.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '@');
-    digits > 0
+    (digits > 0
         && (lead.ends_with(['{', '[', '(', '=', ',']) || (word.len() < lead.len() && word.ends_with('\\')))
-        && !after.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !after.starts_with(|c: char| c.is_ascii_alphanumeric()))
+    .then_some(digits + letters)
 }

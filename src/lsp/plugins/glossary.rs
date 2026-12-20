@@ -217,7 +217,10 @@ fn stored(cx: &Cx, e: &Entry) -> Vec<(String, String)> {
     let at_call = |s: crate::engine::tex::Span| s.file == e.span.file && (e.span.line..=last).contains(&s.line);
     for d in a.facts.defs.iter().filter(|d| at_call(d.span)) {
         let name = a.interner.name(d.name);
-        let Some(i) = name.find(e.key.as_str()) else { continue };
+        // the key as a word of the name: `b` in `glo@b@name`, not in `blank`
+        let word = |c: char| c.is_alphanumeric();
+        let whole = |i: &usize| !name[..*i].ends_with(word) && !name[i + e.key.len()..].starts_with(word);
+        let Some(i) = name.match_indices(e.key.as_str()).map(|m| m.0).find(whole) else { continue };
         let what = name[i + e.key.len()..].trim_matches('@');
         let Some(mac) = &d.mac else { continue };
         if what.is_empty() || what.contains(['@', ' ']) || out.iter().any(|(f, _)| f == what) {

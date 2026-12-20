@@ -52,7 +52,7 @@ impl TypePlugin for Frame {
         };
         Some(json!({
             "title": TITLE,
-            "compile": { "engine": "pdflatex", "label": s.label, "lines": [s.lines.0, s.lines.1], "edit": edit_of(cx.path, s.edits.clone()) },
+            "compile": { "engine": cx.analysis.plugins.engine.program(), "label": s.label, "lines": [s.lines.0, s.lines.1], "edit": edit_of(cx.path, s.edits.clone()) },
             "sections": [
                 { "kind": "text", "markdown": note },
                 { "kind": "actions", "items": [{ "title": TITLE, "edits": s.edits }] },
@@ -60,7 +60,8 @@ impl TypePlugin for Frame {
         }))
     }
     fn lenses(&self, analysis: &Analysis, doc: &Text, path: &str) -> Vec<CodeLens> {
-        if !defined(analysis) {
+        // the call goes before this file's own `\begin{document}`
+        if !defined(analysis) || super::pairs(analysis, path, "document").is_empty() {
             return Vec::new();
         }
         let uri = super::super::handlers::path_uri(path);
@@ -122,7 +123,8 @@ fn setup(a: &Analysis, doc: &Text, path: &str, line: u32) -> Option<Setup> {
     let at = doc.offset(Pos::new(document.span.line, 1))?;
     let call = format!("\\{COMMAND}{{{label}}}");
     // an earlier restriction is replaced
-    let old = text[..at].find(&format!("\\{COMMAND}{{"));
+    let ran = super::super::type_at::ran(a, doc, document.span.file);
+    let old = text[..at].match_indices(&format!("\\{COMMAND}{{")).map(|m| m.0).find(|o| ran.contains(o));
     match old.and_then(|o| Some((o, closing(text, o + COMMAND.len() + 1, '{')?))) {
         Some((o, c)) => edits.push(put(doc, o, c + 1, call)),
         None => edits.push(put(doc, at, at, format!("{call}\n"))),
