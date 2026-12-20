@@ -1,0 +1,25 @@
+source doc/src/wiki/how/example.tex
+alt After an edit in line 7 the lines before it are kept, the edited paragraph runs again, and the rest is reused where the state is the same as before.
+
+frame 1:1-24 12
+mark 1-13 old
+set R lines 1–13 | kept from the first run
+
+frame 7:8-12 12
+line 7 \greet{TeX}
+mark 7-7 open
+drop R lines 1–13
+set R lines 1–6 | kept
+set R line 7 | edited | open
+
+frame 6:1-32 12
+mark 1-6 old
+set R lines 1–6 | the saved state is loaded
+
+frame 7:1-11 3,8
+mark 7-7 new
+set R line 7 | runs again
+
+frame 8:1-69 12
+mark 8-13 old
+set R lines 8–13 | same state, so reused

@@ -1,6 +1,6 @@
 # Developing satex
 
-This page covers working on satex itself: building, testing, debugging, and documenting it.
+Building, testing, debugging and documenting satex itself.
 For using satex, see the [README](../README.md). For contribution guidelines (hooks, commit messages), see [CONTRIBUTING](../CONTRIBUTING.md).
 For what satex computes and why, see [SEMANTICS](../SEMANTICS.md) and the [domains](wiki/domains.md) page.
 
@@ -28,8 +28,8 @@ scripts/setup-hooks.sh
 The binary is at `target/fast/satex`. Analysis runs about as fast as `release`, so measurements remain meaningful.
 Use `release` only when a few percent matters.
 
-`scripts/pgo.sh` builds the release binary with a profile of its own runs over `benches/docs.txt` (PGO): about a seventh fewer instructions per lint.
-Its stack frames are larger, so run it with `ulimit -s 262144` until the analysis has a stack of its own.
+`scripts/pgo.sh` builds the release binary with a profile of its own runs over `benches/docs.txt` (profile-guided optimization).
+Its stack frames are larger, so raise the stack limit first: `ulimit -s 262144`.
 
 Give parallel work its own target directory (`--target-dir target/<name>`) so running tests don't block builds and builds don't wait for each other's locks.
 
@@ -64,7 +64,6 @@ scripts/test-tier.sh fast -- --nocapture  # libtest arguments after --
 
 A filter that names no test fails, in `scripts/t.sh` too.
 The tests run in parallel shards, `SHARDS` processes of `THREADS` threads, balanced by `tests/times.txt`.
-Each shard gets its own `target/scratch/lock2.sh` slot when that script exists.
 Run the tier script itself outside a slot, or it runs all shards in its own.
 All shards share the suite's caches in `target/scratch/test-cache`, so the kernel and every package are built once.
 A shard killed by the OOM killer reruns its unfinished tests, then one at a time, and names what still does not finish.
@@ -85,7 +84,7 @@ A wall-clock bound in a test (a hang detector, a latency bound, a wait for anoth
 A count of tries or a fixed bound fails on a loaded machine.
 
 Integration tests live in `tests/it/<area>.rs`, one module per area, collected by `tests/it/main.rs` into a single `it` binary.
-`cargo test` links one test binary and libtest schedules every test across all cores instead of running 49 small binaries sequentially.
+`cargo test` links one test binary and libtest schedules every test across all cores instead of running one binary per module sequentially.
 CI splits the run into shards by module (`scripts/ci-test.sh`) to keep any one job under its time limit.
 
 `compliance_matrix` fails on purpose while its ledger of known divergences
@@ -108,7 +107,7 @@ A test that satex gets wrong on an old TeX Live is a bug. It stays red and is no
 
 ### One command for CI
 
-`scripts/regress.sh` runs what CI runs: the 8 shards, `lib`, the quick modules and compliance, each through the known-red gate of `scripts/ci-test.sh`. It uses `target/scratch/lock2.sh` when that exists.
+`scripts/regress.sh` runs what CI runs: the 8 shards, `lib`, the quick modules and compliance, each through the known-red gate of `scripts/ci-test.sh`.
 
 ```sh
 scripts/regress.sh                      # full, the source of truth
@@ -166,7 +165,7 @@ A package-level bug usually shrinks to a few lines, which become the regression 
 Keep traces and scratch files in `target/scratch/` (git ignores `target/`) and delete large traces when done.
 Don't use `/tmp`: traces reach hundreds of megabytes.
 
-Don't use `git stash`, `git checkout`, or `git reset` to compare with an older state while others work in the tree.
+Don't use `git stash`, `git checkout`, or `git reset` to compare with an older state.
 Use a separate worktree instead:
 
 ```sh
@@ -210,8 +209,8 @@ Write the documentation in American English, in short sentences.
   In dark mode a CSS filter inverts the logo's lightness and keeps its hues.
 - `doc/site/examples/*.tex` are the landing page's examples. `examples/commands.txt` names the command of each one that does not run `lint`.
   The build runs it with the native `satex` and shows the output as it is. The examples are also the playground's first files.
-  `site.js` colors them with the editor's tokenizer, CodeMirror's stex mode.
-- `site.js` holds the light/dark toggle (kept in `localStorage`) and the running table of contents of every page.
+  `site.ts` colors them with the editor's tokenizer, CodeMirror's stex mode.
+- `site.ts` holds the light/dark toggle (kept in `localStorage`) and the running table of contents of every page.
 - The playground runs the `satex` binary itself, built for `wasm32-unknown-emscripten`.
   Emscripten compiles the vendored Lua. `.cargo/config.toml` holds the link flags.
 - Its TeX files are what `satex query files` reports for each sample in `samples/`, once per kernel (pdfTeX, XeTeX, LuaTeX, plain TeX), copied into a `texmf.bundle`.
@@ -228,7 +227,7 @@ Write the documentation in American English, in short sentences.
 - The page also carries data from satex itself: `satex query --list`, the rules with their explanations (`satex lint --rules`, `satex lint --explain`),
   and `satex completions json` (the command tree, the config keys and the rule codes) for the argument line's completion.
 
-In the browser, `doc/site/worker.js` fetches the wasm and the bundle and imports the caches once.
+In the browser, `doc/site/worker.ts` fetches the wasm and the bundle and imports the caches once.
 Every run is a fresh instance over an in-memory file system, as a process would be.
 The language server is one more instance that stays alive. Under Emscripten `satex lsp` has no threads and no stdio.
 It sets up the engine and returns, and `src/lsp/wasm.rs` exports `satex_lsp`, which takes one JSON-RPC message and returns the replies.
@@ -243,10 +242,10 @@ Uploaded files join the open project. A folder or a zip is unpacked in the page 
 `doc/site/playground.yaml` is the satex.yaml of those runs.
 
 `satex gui [DIR]` serves the same page on a project of the user's machine. Its server is `src/cli/gui`, which `cargo playground` shares: the static files, the compile endpoint and the page's manifest.
-The manifest gets `local`, and `worker.js` then runs `LocalEngine` instead of the wasm. It reads and saves the project's files through the server and sends each message to a native `satex lsp --lines` (`src/lsp/batch.rs`, the code `satex_lsp` runs too).
+The manifest gets `local`, and `worker.ts` then runs `LocalEngine` instead of the wasm. It reads and saves the project's files through the server and sends each message to a native `satex lsp --lines` (`src/lsp/batch.rs`, the code `satex_lsp` runs too).
 A newer text stops the run under way through `/__satex/lsp/cancel`, as the shared counter does for the wasm. `satex/analyze` names the file shown (`first`): it runs before the other documents with newer texts. A run's findings stream out when it ends, before the message's other runs. `satex gui --dev` serves `play.html`, the scripts and the styles from `doc/site`, so a page edit needs no site build.
 
-`cargo playground` does all of it and serves the result at <http://127.0.0.1:8000/play/> (`--port`, `--out`). It builds with the incremental `playground` profile, so a rebuild after an edit takes seconds. `--release` builds what the published site ships. A last build serves at once while the new one builds. The new one replaces it in two steps: first without the slow steps (package caches, hover cards, manuals, the examples' results, showcase captures), which keep their last results meanwhile (`build.py --fast`), then whole. The site's memos are keyed on what their output depends on: the analysis cache key, plus the reporting code for what a query prints, plus the language server for the lint findings. A newer `cargo playground` stops the build under way and takes over the port.
+`cargo playground` does all of it and serves the result at <http://127.0.0.1:8000/play/> (`--port`, `--out`). It builds with the incremental `playground` profile, so a rebuild after an edit takes seconds. `--release` builds what the published site ships. The last build serves at once while a new one builds. The new build replaces it in two steps. First it skips the slow steps (package caches, hover cards, manuals, the examples' results, showcase captures), which keep their last results (`build.py --fast`). Then it builds everything. The site's memos are keyed on their inputs: the analysis cache key, the reporting code for query output, and the language server for lint findings. A newer `cargo playground` stops the build under way and takes over the port.
 To build and test it step by step you need the native and the wasm build, the
 [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) (the version in the workflow), pandoc and pdftocairo:
 
@@ -286,3 +285,31 @@ scripts/regress-docs.sh            # compare with it
 ```
 
 The script prints every deterioration and exits non-zero. It reports a document that is newly incomplete (`budget-exhausted`, `stalled-loop`, `limit-reached`), a new diagnostic code or a higher count, a time more than 50% above the baseline, and a new lint finding or a higher count.
+
+## Benchmarks
+
+`scripts/bench.py` is the entry point for `satex lint` timings. `python3 scripts/bench.py --build` builds the release binary, runs the documents of `benches/docs.txt` under every kernel, and writes the entry for the current version to `doc/site/bench/data.json`. Entries of other versions stay.
+
+Compare two binaries with `--ab`. It runs both on the documents of `benches/ab.txt`, or on the documents you name:
+
+```sh
+python3 scripts/bench.py --ab OLD NEW
+python3 scripts/bench.py --ab OLD NEW --scenario edit gen:bigbuild-8   # rebuild after one edit
+python3 scripts/bench.py --ab NEW NEW --args-new "--set cache.files=true"
+```
+
+A speedup counts only when the findings, steps, build runs and pages of both binaries agree. The verdict is the median of the paired CPU-time ratios with a 95 % bootstrap interval and a sign test. Wall time is shown but never compared. Fewer than six pairs cannot show a change.
+
+- `--scenario build` measures a whole build with warm package caches. `edit` measures a rebuild after one changed comment line. `cold` empties the cache before every run.
+- `gen:bigbuild-N` generates a document of N chapters with TikZ, biblatex, microtype, cleveref and varioref.
+- `python3 scripts/bench_compile.py` compares `satex compile` with latexmk and the plain engine. It measures a cold build, a rebuild without changes and a rebuild after one changed word.
+
+## Analysis internals
+
+These notes explain behaviour a contributor must keep. The user-facing rules are in [SEMANTICS](../SEMANTICS.md).
+
+- **Lua runtime.** A `\directlua` chunk runs in one Lua 5.3 state. The engine's Lua libraries are effects on the machine, and the rest of the standard library runs as stock Lua. A value SaTeX does not know is an unknown value. A truth test of it, a comparison, or passing it to the engine stops the run. A run that stopped at such a test runs again once per outcome, at most `lua.outcomes` times.
+- **Keys from written files.** Each line a `\write` hands an opened file runs in a copy of the kernel state at `\begin{document}`. A line that defines `\r@k` or `\b@k` declares the key `k`. A `\citation` or `\bibcite` names a citation, and a `.bib` name is a bibliography. A key declared by a call in the document's own files (for example `\newglossaryentry{k}`) is declared the same way during the run.
+- **Cache key.** Every cache is keyed on `cache_key` in `src/caches/format.rs`, a digest of the interpreter's source with comments and reporting code left out. An edit to what a cache holds changes the key, so no build reuses another build's cache. `satex cache export` and `satex cache import` move caches between machines.
+- **Cache paths.** Stored paths are relative to a root tag (`$TEXMF-DIST`, `$TEXMF-LOCAL`, `$PROJECT`). A copied tree therefore reuses its caches.
+- **TikZ split depth.** The split depth stays shallow on purpose. Deeper splits run pgfmath's parser over more unknown text and report more than a real run would.

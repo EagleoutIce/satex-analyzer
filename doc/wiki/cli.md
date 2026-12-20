@@ -12,7 +12,7 @@ Every `satex` command follows the same rules for its input, its configuration an
 - Without `-f`, a document piped in is read. An empty stdin (`</dev/null`, as cron, CI and editors start a program) counts as nothing piped.
 - With nothing piped, each root document in the current directory is analyzed in turn. A format for programs (`json`, `sarif`, `github`) holds one document, so with several roots name one with `-f`. Files no root reads are named on stderr.
 - `explain` and `scope` with no root, or several, analyze the smallest LaTeX document instead and say so on stderr.
-- A stdin that stays open and silent for two seconds gets one note on stderr. satex never waits unexplained.
+- A stdin that stays open and silent for two seconds gets one note on stderr.
 - `satex cache` and its subcommands never read stdin or a project's document. `-f` still names one for `satex cache`.
 - `query --request -` reads the request from stdin.
 
@@ -41,7 +41,7 @@ Off a terminal `compile` prints `satex: label: text` lines, which scripts read. 
 
 The view has four panes. **Passes** shows a gauge per pass (time, files, pages, bytes against the last build of the same document) and the tools run. **Log** is the engine's output and follows its end. **Diagnostics** lists errors, then warnings, as `file:line code message`. **Files** lists what the engine wrote. A wide terminal shows all four, a tall one stacks them, a short one shows the focused pane.
 
-The bars estimate from the last build of the document, which `.satex-build` keeps (files opened, pages shipped, bytes printed, seconds per pass). The pass shows `pass k/n` of the passes that build ran, its share, an eta and the whole build's share. A first build has no estimate: a moving block and counts.
+The bars estimate from the last build of the document, which `.satex-build` keeps (files opened, pages shipped, bytes printed, seconds per pass). The pass shows `pass k/n` of the passes that build ran, its share, an eta and the whole build's share. A first build has no estimate, so the bars show a moving block and plain counts.
 
 | Key | Action |
 | --- | --- |
@@ -55,13 +55,13 @@ The bars estimate from the last build of the document, which `.satex-build` keep
 | `q`, `Esc` | quit |
 | `Ctrl-C` | stop the build |
 
-The look follows the terminal, as the `supports-unicode`, `supports-color` and `supports-hyperlinks` crates read it: Unicode glyphs or ASCII, 16/256/true colour or none (`NO_COLOR`, `CLICOLOR_FORCE`), and OSC 8 links on file names and `file:line` (`FORCE_HYPERLINK` forces them). The labelled-line mode links file names the same way. Off a terminal there are no escape codes.
+The look follows the terminal: Unicode or ASCII glyphs, 16, 256 or true colour, or none. `NO_COLOR` turns colour off and `CLICOLOR_FORCE` forces it. OSC 8 links on file names and `file:line` are on where the terminal supports them, and `FORCE_HYPERLINK` forces them. The labelled-line mode links file names the same way. Off a terminal there are no escape codes.
 
 ## Shell completion
 
 `satex completions install` sets completion up for the current shell (bash, zsh or fish). It adds one line to the shell's startup file (`$ZDOTDIR/.zshrc` for zsh when `ZDOTDIR` is set), and running it again changes nothing.
 
-`satex completions <shell>` prints a completion script to stdout. The shell can be `bash`, `zsh`, `fish`, `elvish` or `powershell`.
+`satex completions <shell>` prints the script for the shell to read. On a terminal it prints the line that loads it instead. The shell can be `bash`, `zsh`, `fish`, `elvish` or `powershell`.
 
 The script asks `satex` for completions each time you press Tab. So the lists are always those of the installed version:
 
@@ -109,21 +109,21 @@ A build runs what the project's files say (a `latexmkrc` is a program). So the f
 The server listens on 127.0.0.1 only. The address carries a random token, and the server answers only a browser that has it. Other users and other web sites cannot reach the project.
 A file that is not UTF-8 is never overwritten, and a file with `\r\n` line ends keeps them.
 
-A release has the pages built in, also from `cargo install`. Links to the documentation open the web site. `--site DIR` serves another built site. A checkout of satex has no pages until `cargo playground` builds them in `target/site`, which `satex gui` finds by itself.
+A release has the pages built in, also from `cargo install`. Links to the documentation open the web site. `--site DIR` serves another built site.
 
 ## Package updates
 
-`satex updates main.tex` lists each package and class the document loads with its status. `outdated` means the index knows a newer release. `current` means the installed one is the newest. `unknown` means satex cannot tell.
+`satex updates -f main.tex` lists each package and class the document loads with its status. `outdated` means the index knows a newer release. `current` means the installed one is the newest. `unknown` means satex cannot tell.
 
 The installed version is what the file's `\ProvidesPackage` set when it ran. The newest comes from `updates.index`, by default CTAN's JSON API. Network access is off by default (`updates.fetch: false`). Without a fresh record a package is `unknown`, never `current`. Records are cached in the cache directory under `updates` for `updates.refresh_days`.
 
 With `updates.changes: true` satex also gets the newest release of each outdated package from `updates.archives` and unpacks it under the cache. It then runs a document that loads the package once with each release. The columns `added`, `removed` and `changed` name the commands (`\x`), environments (`{x}`) and options (`[x]`) whose meaning differs. A command changed when its arity, prefixes or body differ. Internal names are only counted. A release that ships only `.dtx` sources is reported in `note`.
 
 ```sh
-satex updates main.tex --set updates.fetch=true --set updates.changes=true
+satex updates -f main.tex --set updates.fetch=true --set updates.changes=true
 ```
 
-## Code packages share
+## Shared code between packages
 
 `satex clones` finds code that stands in more than one package. It is made for people who keep a package archive or prepare an upload. It reads the files as TeX's mouth does and runs none of them.
 
@@ -145,40 +145,10 @@ The report has four parts, each largest first.
 
 Sizes are tokens, for a block those that are equal in both places. A command, a brace and a run of text are one token each. `--min-tokens` sets the least a copy must hold. `--all` lists every row, and `--format json` gives them as records with a `kind`: `file`, `block`, `packages`, `family` and one `summary`.
 
-Copies within one package need `--within`. A `.dtx` is left out when a file docstrip wrote from it is there. Tables of data, such as character lists, are left out: few of their token windows differ in more than names and values (`clones.min_variety`). Font definitions (`*.fd`) are not read by default (`clones.files`). The last lines count what was left out, and the windows so common that not every two files were compared (`clones.partners`).
+Copies within one package need `--within`. A `.dtx` is left out when a file docstrip wrote from it is there. Tables of data, such as character lists, are left out: few of their token windows differ in more than names and values (`clones.min_variety`). Font definitions (`*.fd`) are not read by default (`clones.files`). The last lines of the report count what was left out, and the token windows so common that not every pair of files was compared (`clones.partners`).
 
 Each file's hashes are kept in the cache directory under `clones`, so the next run only reads what changed and what matches.
 
 ## Command tree as JSON
 
-`satex completions json` prints the subcommands, flags, value names, possible values, query names and config keys as JSON. It is hidden from `--help`. Tools such as the web playground use it.
-
-## Benchmarks
-
-`scripts/bench.py` is the one entry point for `satex lint` timings. `python3 scripts/bench.py --build` builds the release binary, runs the documents of `benches/docs.txt` under every kernel and writes the entry for the current version to `doc/site/bench/data.json`. Entries of other versions stay. `cargo playground` then serves the Benchmarks page from that file, and shows a hint while it is missing. `cargo bench --bench analysis` runs the Criterion micro-benchmarks. CI appends an entry on each release.
-
-`python3 scripts/bench.py --ab OLD NEW` compares two binaries on the documents of `benches/ab.txt`, or on the documents given.
-
-```sh
-python3 scripts/bench.py --ab target/base/satex target/fast/satex            # the A/B corpus, 9 pairs each
-python3 scripts/bench.py --ab OLD NEW --pairs 15 benches/docs/thesis/main.tex
-python3 scripts/bench.py --ab OLD NEW --scenario edit gen:bigbuild-8         # rebuilds after an edit
-python3 scripts/bench.py --ab NEW NEW --args-new "--set cache.files=true"    # one binary, two settings
-```
-
-A benchmark never reports a speedup that is a change of behaviour or noise:
-
-- **Identity.** Every run yields its findings as a set, its steps, build runs and pages, and whether it reached the end. All runs of one binary must agree, with cold caches and with warm ones. The old binary is the reference of the new one. Other findings, pages or end fail the comparison, and the findings only one binary has are listed. Other steps or runs fail too, unless `--allow steps,runs` says the change means them.
-- **Metric.** Steps are the same on every machine, allocations nearly (`--stats-json` gives both). Time is CPU seconds, user plus system, of the process and its children. Wall time is shown, never compared. Where Linux allows (`perf_event_open`), the user-space instructions are counted too. They repeat to about 0.01 %, so a small change shows there first. The verdict stays with the CPU time.
-- **Pairs.** Each pair starts both binaries together, so both see the same load. The order swaps every pair. `--serial` runs them one after the other.
-- **Verdict.** The change is the median of the paired CPU ratios, with its 95 % bootstrap interval and a sign test. It is "no significant change" unless the interval excludes 0 and the sign test has p < 0.05. A real change under `--min-effect` (1 %) is named so and counts as none. Fewer than six pairs can never show a change.
-- **Caches.** Each binary has its own cache folder under `--work`, named by the binary's hash, and its own copy of the document. `SATEX_NO_SETUP` keeps the background cache build off. Both caches of a comparison have the same past, the documents run with them in order. Otherwise both start empty (`--fresh` forces it): a cache serves a document differently after other documents used it. A binary runs unmeasured until two runs in a row report the same cache use and the same steps served from caches (`--prime`, at most 8). A measured run that is served other steps fails: the caches still moved.
-- **Load.** A run starts while the 1-minute load is at most `--max-load` (3/4 of the cores). Above it `--on-load` waits (`--load-wait`, 120 s, then goes on with a warning), warns or refuses.
-
-`--scenario` names what is measured. `build` is the whole build from nothing with warm package caches (`cache.document=false`). `edit` is the rebuild after one comment line changed, from the files the last build left. `cold` empties the cache folder before every run.
-
-The table per document shows CPU seconds, instructions, wall seconds, steps, runs, pages, allocations, peak memory and findings, then the phases (`discovery`, `format`, `document`, `hooks`, `lint`), the package caches reused and rebuilt, and the call memo. All runs go to a JSON file under `--work`.
-
-`gen:bigbuild-N` is a generated document with the shape of a big build: N chapters in files, TikZ figures, biblatex, microtype, cleveref and varioref, three and more runs. `--local` adds the documents of `benches/local.txt`. Git ignores that file: private documents are listed there and nowhere else.
-
-`python3 scripts/bench_compile.py` compares `satex compile --system satex` with latexmk and the plain engine on the documents of `benches/compile.txt` and, with `--big article-200,book-1000`, on generated ones. It measures a cold build, a rebuild with nothing changed and a rebuild after one changed word. For each it records the median wall time of N runs and its spread, CPU time, peak memory and engine passes. It also checks that each PDF has latexmk's page count and text. The clock is pinned for every tool. The entry goes to `doc/site/bench/compile.json`; the module docstring says which caches each scenario has.
+`satex completions json` prints the subcommands, flags, value names, possible values, query names and config keys as JSON. It is hidden from `--help`.

@@ -16,5 +16,5 @@ Source: ChkTeX 1.7.9 manual, § 8.
 
 ## Not covered
 
-* chktex's own parser limits, such as warning 14, do not arise in an interpreter that reads across lines.
+* Warning 14 (`Could not find argument for command`) is off by default in chktex and has no satex rule. satex reads arguments as TeX does and has no separate check for them.
 * ConTeXt warnings 47 and 48 are out of scope. satex interprets LaTeX and plain TeX.

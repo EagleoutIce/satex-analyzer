@@ -1,0 +1,8 @@
+\documentclass{article}
+\begin{document}
+\def\who{Ann}
+\def\late{Hello, \who}
+\edef\early{Hello, \who}
+\def\who{Bob}
+\late{} and \early
+\end{document}

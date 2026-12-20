@@ -4,11 +4,11 @@
 
 # Configuration
 
-This page is the reference for `satex.yaml`: where settings come from, and every setting with its default. The limits and assumptions it sets belong to the stages in [how SaTeX works](how-satex-works.md).
+Where the settings of `satex.yaml` come from, and every setting with its default. The limits and assumptions it sets belong to the stages in [how SaTeX works](how-satex-works.md).
 
 SaTeX merges `satex.yaml` layers, later ones winning:
 
-1. the built-in defaults (the file below),
+1. the built-in defaults ([below](#settings)),
 2. your global config (`~/.config/satex/satex.yaml`, `%APPDATA%\satex\satex.yaml` on Windows),
 3. every `satex.yaml` from the filesystem root down to the input file's directory,
 4. `--config FILE`,
@@ -18,7 +18,20 @@ Mappings merge recursively. A list replaces the outer one unless its key ends in
 
 Rule settings (`lints`, `lint_off`) belong to the [lint rules](lints.md). The `lsp` and `completion` keys belong to the [language server](lsp.md). `limits` is explained [below](#configurable-limits-for-the-analysis).
 
-{{file: satex.yaml}}
+Write only what you change. This file reads a local folder of styles, turns one rule off and gives the run less memory:
+
+```yaml
+search_paths: [styles]
+lint_off: [analysis-imprecision]
+limits:
+  memory: 2GiB
+```
+
+## Settings
+
+A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The commented [`satex.yaml`](../../satex.yaml) holds every default with examples, ready to copy from.
+
+{{settings}}
 
 ## Plugins
 
@@ -59,7 +72,7 @@ A package is cached per **read set**: the meanings, registers, hooks, options an
 - **Steps** stay what reading would take: `--stats-json` gives `served_steps`, the part replayed, beside `steps`.
 - **Size**: a text a segment grew or edited is stored as the change to the text it began with. A replay checks that text by digest first. A site defined again in one segment keeps one fact.
 - **`satex cache build`** prepares the kernel and `cache.index.packages` (or named packages) for `cache.index.engines`, in parallel on `limits.threads`. It reports progress per package and only rebuilds stale ones (`--refresh` forces).
-- **Background builder** (`cache.background: ask|yes|no`, default `ask`). The first run on a terminal asks once whether satex may prepare the kernels and the installed packages in the background. The editor asks the same once. The answer goes into the global config. On yes, a detached process at the lowest priority runs `satex cache build --background`: the kernel of each engine cached here, then `cache.index.common`, then the packages runs here loaded, then the `cache.index.most_loaded` (200) packages installed packages load most. There is one builder per cache directory. It takes no build lock, so a run never waits on it. It ends `full` when the cache directory reaches `limits.cache_size`, and it never evicts another cache to make room. Once it is done, full or failed, it does not start again until a new satex build. Without `nice` in `/usr/bin` or `/bin` it runs at normal priority, which `satex cache` shows. Only a terminal run whose input and output are both terminals asks, and never `install`, `query`, `gui` or an interactive trace. `satex cache` shows its state, `satex cache stop` stops it until `satex cache build --background` resumes it. `SATEX_NO_SETUP` or `CI` set never asks nor starts it.
+- **Background builder** (`cache.background: ask|yes|no`, default `ask`). The first run on a terminal asks once whether satex may prepare the kernels and the installed packages in the background. The editor asks the same once. The answer goes into the global config. On yes, a detached process at the lowest priority runs `satex cache build --background`: the kernel of each engine cached here, then `cache.index.common`, then the packages this machine's runs loaded, then the `cache.index.most_loaded` (200) installed packages that load most often. There is one builder per cache directory. It takes no build lock, so a run never waits on it. It ends `full` when the cache directory reaches `limits.cache_size`, and it never evicts another cache to make room. Once it is done, full or failed, it does not start again until a new satex build. Without `nice` in `/usr/bin` or `/bin` it runs at normal priority, which `satex cache` shows. Only a terminal run whose input and output are both terminals asks, and never `install`, `query`, `gui` or an interactive trace. `satex cache` shows its state, `satex cache stop` stops it until `satex cache build --background` resumes it. `SATEX_NO_SETUP` or `CI` set never asks nor starts it.
 - **Pruning** keeps this build's kernel and four recent ones, then trims by `limits.cache_size` (2 GiB) least-recently used. `satex cache prune` does only that.
 
 A build's **rerun** resumes from the last saved state before the first file it reads that changed. A build file read in the preamble (scrlayer-notecolumn sums and opens its `.slnc` there) would send every rerun back into the preamble. So once the rerun is past that read, it compares its state with the last run's on the same line. Where they differ only in names and `\read` streams that a stretch of the last run after that line never read nor set, and every file that stretch read is unchanged, the rerun goes on from the last run's state at the stretch's end, with its own values of those names (`cache.rejoin`, on by default). The stretch then runs alike in both runs. The rerun takes the longest such stretch: up to the first line that reads a name bound otherwise. In the body these are the labels the `.aux` changed, so a rerun runs only what reads them, and the end of the document, which checks every label. A load served from its cache counts as a read of what its key holds. The cost of comparing two states grows with their size. Where the last run's states ahead lie less than `cache.rejoin_steps` apart, the rerun compares none and runs on. The language server and `--watch` always compare. `-vv` says why a rerun did not go on so.
@@ -69,9 +82,11 @@ A **document cache** keeps a run's whole analysis, one file per document (`cache
 - **Served** when the document's text, the settings, the installation's trees (their `ls-R` stamps, or those of every directory of a tree without one) and every file the run read or looked for are unchanged. Files the run wrote itself (`.aux`, `.toc`) are its output, not its input. A served run executes nothing: `served_steps` equals `steps`, and `satex summary` shows `cached` for `document`.
 - **Exact**: the stored run is served as the bytes it was stored as, so a later run's facts are the first run's, byte for byte. A run a budget stopped is stored once it built no cache. The next run would stop at the same place, so it is served, with the limit's note (`--set cache.document=false` runs again).
 - **Comment edits stand**: a changed text is served too when every change lies inside one line behind a `%` that every read of the run took as a comment (tex.web § 354), in the main file or in a project file. Not when the edit touches a `%\satex@` directive or a magic comment, when a line is added or removed, when the file was read raw (`\read`, `\pdffilesize` digits), or when the engine is LuaTeX. The rules read the files as they are, so findings follow the new comment (a suppression, a `TODO`). `-v` says `only comments changed`.
-- **A build goes on**: when `limits.seconds` leaves no time for the build's next run, the build is kept with the files that run reads (`.aux`, `.toc`). The next `satex` process goes on with that run and has the whole time for it.
+- **A build goes on**: when `limits.seconds` leaves no time for the build's next run, the build keeps the files that run reads (`.aux`, `.toc`). The next `satex` process starts from that run and has the whole time for it.
 - **Not used** by `satex trace`, under `--stats`, or while another run's files stand in for the disk (`lint --fix`, the language server's unsaved buffers). `-v` says why a stored one was not served.
 - Under `clock: now` a served run keeps the date of the run that stored it, with the assumption `clock-assumed`.
+
+Prepare the caches for these packages and engines:
 
 ```yaml
 cache:
@@ -86,7 +101,7 @@ cache:
 
 ## Profiles
 
-A profile is a partial config chosen by the input's kind. A `.sty` is read as its author sees it: `@` a letter, no `\documentclass`, no document-only lints.
+A profile is a partial config chosen by the input's kind. A `.sty` is read as its author sees it: `@` is a letter, no `\documentclass`, no document-only lints.
 
 | Profile | Chosen for |
 | --- | --- |
@@ -109,7 +124,7 @@ profiles:
 
 {{fields: Project project}}
 
-A rule's own settings live under `lints.⟨code⟩`. [Lint rules](lints.md) lists the rules, and `lint_off` turns one off.
+A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) lists the rules, and `lint_off` turns one off.
 
 {{fields: UnusedDefinition lints.unused-definition}}
 
@@ -142,7 +157,7 @@ A rule's own settings live under `lints.⟨code⟩`. [Lint rules](lints.md) list
 A package reads the same clock as the document, as in a TeX job. A package cache is a function of what its load found, the clock and the job name among it:
 
 - A value the load only stores is filled in where the cache is served. `\count@=\time`, arithmetic on it (`\advance`, `\multiply`, `\divide`), and `\the` of it, `\jobname` or `\pdfcreationdate` inside an `\edef` are stored as what they compute.
-- A test on such a value (`\ifnum`) is stored with its outcome. The cache is served where the test comes out the same (pgfmath's random seed at any minute but midnight).
+- A test on such a value (`\ifnum`) is stored with its outcome. The cache is served where the test has the same outcome, for example pgfmath's random seed, which differs only at midnight.
 - Anything else that looks at the value keys that part of the load on the exact value. It is read again where the value differs.
 
 One cache file serves every date and every job name. Document caches are kept per setting.
@@ -162,7 +177,7 @@ analysis:
 
 ## Stubs
 
-Stubs are a temporary exception. The goal is to have none. A stub stands in for a macro SaTeX cannot yet run. Each use is an `assumption`.
+Stubs stand in for a macro SaTeX cannot yet run. Each use is an `assumption`.
 
 ```yaml
 stubs:
@@ -170,7 +185,7 @@ stubs:
   \xinttheexpr: { until: \relax, result: { text: number } }
 ```
 
-`args`: `s` star, `o` optional, `m` mandatory, or `until` a delimiter. `result` is an element of the [unknown-text lattice](domains.md#unknown-text-the-textclass-lattice): `nothing`, `number` / `{ number: [lo, hi] }`, `dimen`, `text` / `{ text: digits | number | dimension | cs-free | any }`, `box` / `{ box: { width, height, depth } }`. `sets` names what it assigns (`sets: { \pgfmathresult: number }`). A document that redefines the name gets its own definition.
+`args`: `s` star, `o` optional, `m` mandatory, or `until` a delimiter. `result` is an element of the [unknown-text lattice](domains.md#unknown-text): `nothing`, `number` / `{ number: [lo, hi] }`, `dimen`, `text` / `{ text: digits | number | dimension | cs-free | any }`, `box` / `{ box: { width, height, depth } }`. `sets` names what it assigns (`sets: { \pgfmathresult: number }`). A document that redefines the name gets its own definition.
 
 ## Configurable limits for the analysis
 

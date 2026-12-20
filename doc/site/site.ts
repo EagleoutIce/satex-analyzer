@@ -340,7 +340,7 @@ interface Stream {
   const TY = new Set(['number', 'dimen', 'glue', 'muglue', 'control sequence']);
   /** A type's name linking to the wiki's Ty lattice; hovered, it shows its card ([`tyCard`]). */
   // a type with a card of its own is underlined as more to see; one the lattice lacks has only a note
-  const tyLink = (t: string) => `<a class="ty${TYPES().has(t) ? '' : ' ty-plain'}" target="_blank" rel="noopener" href="${document.querySelector('a.brand')?.getAttribute('href')?.replace(/index\.html$/, '') ?? ''}wiki/domains.html#argument-types-the-ty-lattice" data-ty="${esc(t)}" data-fam="${esc(TYPES().get(t)?.family ?? '')}"${TYPES().has(t) ? '' : ` title="the type ${esc(t)} in the Ty lattice"`}>${esc(t)}</a>`;
+  const tyLink = (t: string) => `<a class="ty${TYPES().has(t) ? '' : ' ty-plain'}" target="_blank" rel="noopener" href="${document.querySelector('a.brand')?.getAttribute('href')?.replace(/index\.html$/, '') ?? ''}wiki/domains.html#argument-types" data-ty="${esc(t)}" data-fam="${esc(TYPES().get(t)?.family ?? '')}"${TYPES().has(t) ? '' : ` title="the type ${esc(t)} in the Ty lattice"`}>${esc(t)}</a>`;
   /** The lattice by name (`satex completions json`'s `types`), when the page has it. */
   const TYPES = () => (window.satexTypes ??= new Map((window.satexTypeList ?? []).map((t: Rec): [string, Rec] => [t.name, t])));
   /** A type's card: its chain up to `any`, what it is, the types right below it. */
@@ -467,7 +467,12 @@ interface Stream {
     // a native `title` would bring the browser's own tooltip: lent to the note while hovered
     let titled: HTMLElement | null = null;
     const untitle = () => { if (titled) { titled.title = titled.dataset.title!; delete titled.dataset.title; titled = null; } };
-    document.addEventListener('mouseover', (e) => {
+    // what the note is about was taken away or hidden (a page drawn anew), not left by the pointer
+    const gone = () => !!titled && !(titled.isConnected && titled.checkVisibility({ visibilityProperty: true }));
+    // where the pointer was last moved to: a browser also says `mouseover` when the page changes under a resting one
+    let rest = [NaN, NaN];
+    document.addEventListener('mousemove', (e) => { const moved = e.clientX !== rest[0] || e.clientY !== rest[1]; rest = [e.clientX, e.clientY]; if (moved && gone()) over(e); }, true);
+    const over = (e: MouseEvent) => {
       // a context menu open (actions.ts): no note over or beside it
       if (document.querySelector('.pa-menu')) { untitle(); note.hide(); return; }
       // inside an open note (a card with links): leave it as it is, so its links can be clicked
@@ -478,10 +483,11 @@ interface Stream {
       const card = ty ? tyCard(ty) : '', html = card || (chip ? `<div class="ty-what">${esc(chip.dataset.tip)}</div>` : '');
       const t = !html && ((e.target as Element).closest?.('[title]') ?? (titled?.contains(e.target) ? titled : null));
       if (t) {
-        if (t === titled) return;
+        // (back under the pointer: its open note stays)
+        if (t === titled) { if (!note.el.hidden) note.show(t, esc(t.dataset.title), t.closest('.tip')); return; }
         // the element the open note is about drawn again under the pointer (a build landed, its layer redrawn): the
         // note moves to the new one at once, never closed and opened again after the delay
-        const again = !note.el.hidden && !!titled && !titled.isConnected && t.title === titled.dataset.title;
+        const again = !note.el.hidden && gone() && t.title === titled!.dataset.title;
         untitle();
         if (!t.title.trim()) return;
         titled = t as HTMLElement;
@@ -491,11 +497,14 @@ interface Stream {
         if (again) open(); else note.later(open, 450);
         return;
       }
+      // its element may come back under the resting pointer (a build lands): the note waits for it, 3 s at most
+      if (!html && !note.el.hidden && gone() && e.clientX === rest[0] && e.clientY === rest[1]) return note.hide(3000);
       untitle();
       // a short grace period: the pointer crosses the gap between a name and its card
       if (!html) { if (!(e.target as Element).closest?.('.tip-note')) note.hide(250); return; }
       note.show((chip ?? a)!, html, (chip ?? a)!.closest('.tip, .cm-tooltip'));
-    });
+    };
+    document.addEventListener('mouseover', over);
     // a related type in a type card opens its own card in place
     document.addEventListener('click', (e) => {
       const chip = (e.target as Element).closest?.('.tip-note a.ty-chip');
@@ -533,7 +542,7 @@ interface Stream {
       (d.t ? `<div class="cs-sig"><code>${esc(d.t)}</code></div>` : '') +
       (d.d ? `<p>${esc(d.d).replace(/`([^`]+)`/g, '<code>$1</code>')}</p>` : '') + `<div class="cs-src">${esc(d.f)}.lean:${d.l}</div></div>`;
     document.addEventListener('mouseover', async (e) => {
-      const cs = (e.target as Element).closest?.('code.cs[data-cs] span[data-cs], code.cs[data-cs]'), ln = (e.target as Element).closest?.('[data-lean]');
+      const cs = (e.target as Element).closest?.('code.cs[data-cs] span[data-cs], code.cs[data-cs], pre.tex [data-cs]'), ln = (e.target as Element).closest?.('[data-lean]');
       const el = cs ?? ln;
       if (!el) return;
       let html = '';
@@ -1905,7 +1914,7 @@ interface Stream {
   // Long tables: a header click sorts, a text box and one select per badge kind filter, pages
   // of a chosen size, and a columns menu on the header that hides any column.
   const RANK: Record<string, number> = { error: 0, warning: 1, info: 2, hint: 3 };
-  const FACETS: Record<string, string> = { sev: 'severity', cat: 'category', eng: 'engine', fix: 'quick fix', from: 'origin' };
+  const FACETS: Record<string, string> = { sev: 'severities', cat: 'categories', eng: 'engines', fix: 'quick fixes', from: 'origins' };
   const facet = (row: HTMLElement, k: string): string[] => [...row.querySelectorAll<HTMLElement>('.' + k)].flatMap((e): string[] => k === 'sev' ? [e.title.split(' ').pop()!]
     : k === 'eng' ? e.textContent.split(', ') : k === 'fix' ? [e.className.replace(/.*fix-/, '')] : [e.textContent.split(' ')[0]]);
   const key = (cell?: HTMLElement) => { const sev = cell?.querySelector<HTMLElement>('.sev'); return (sev ? RANK[sev.title.split(' ').pop()!] ?? 9 : '') + (cell?.textContent.trim() ?? ''); };
@@ -1921,14 +1930,21 @@ interface Stream {
     // the summary takes the width the other columns leave, cut to one line
     const grow = Math.max(names.indexOf('summary'), 0) || heads.length - 1;
     for (const row of [table.tHead!.rows[0]!, ...rows]) row.cells[grow]?.classList.add('fill');
-    for (const row of rows) if (row.cells[grow]) row.cells[grow].title = row.cells[grow].textContent.trim();
+    for (const row of rows) {
+      if (row.cells[grow]) row.cells[grow].title = row.cells[grow].textContent.trim();
+      for (const cell of row.cells) if (cell.textContent.length > 40) cell.classList.add('say');
+    }
+    table.classList.add('long');
+    const scroll = Object.assign(document.createElement('div'), { className: 'table-scroll' });
+    table.before(scroll);
+    scroll.append(table);
     const bar = Object.assign(document.createElement('div'), { className: 'filters' });
     const text = Object.assign(document.createElement('input'), { type: 'search', placeholder: `filter ${rows.length} rows…` });
     const selects = Object.entries(FACETS).flatMap(([k, label]) => {
       const values = [...new Set(rows.flatMap((r) => facet(r, k)))].sort();
       if (!values.length) return [];
       const select = document.createElement('select');
-      select.innerHTML = `<option value="">${label}</option>` + (k === 'sev' || k === 'cat' ? '' : '<option value="—">none</option>') +
+      select.innerHTML = `<option value="">all ${label}</option>` + (k === 'sev' || k === 'cat' ? '' : '<option value="—">none</option>') +
         values.map((v) => `<option>${v}</option>`).join('');
       select.dataset.k = k;
       return [select];
@@ -1947,14 +1963,11 @@ interface Stream {
     };
     // the engine and origin columns start hidden: the summary gets their room
     names.forEach((name, i) => toggle(name, saved[name] ?? !['engine', 'origin'].includes(name), (on: boolean) => { for (const row of table.rows) if (row.cells[i]) row.cells[i].hidden = !on; }));
-    toggle('wrap text', saved['wrap text'] ?? false, (on: boolean) => table.classList.toggle('wrap', on));
+    // one line per row where that leaves every column in view, else the long cells wrap
+    toggle('wrap text', saved['wrap text'] ?? table.scrollWidth > scroll.clientWidth, (on: boolean) => table.classList.toggle('wrap', on));
     menu.onclick = menu.onkeydown = (e: Event) => e.stopPropagation();
     document.addEventListener('click', (e) => { if (!menu.contains(e.target as Node)) menu.open = false; });
     bar.append(menu);
-    table.classList.add('long');
-    const scroll = Object.assign(document.createElement('div'), { className: 'table-scroll' });
-    table.before(scroll);
-    scroll.append(table);
     const pager = Object.assign(document.createElement('div'), { className: 'pager' });
     const size = Object.assign(document.createElement('select'), { title: 'rows per page',
       innerHTML: SIZES.map((n) => `<option value="${n}">${n ? `${n} per page` : 'all rows'}</option>`).join('') });
@@ -2436,8 +2449,114 @@ interface Stream {
     }
   }
 
+  // The films of the docs (satex-doc's film.rs). Here the bar is the only clock: a step is over when its part is full.
+  for (const film of document.querySelectorAll<SVGSVGElement>('svg.film')) {
+    const steps = [...film.querySelectorAll<SVGElement>('.fm-f')], pointer = film.querySelector<SVGElement>('.fm-at')!;
+    const box = Object.assign(document.createElement('div'), { className: 'film-box' });
+    const keys = Object.assign(document.createElement('div'), { className: 'film-keys', innerHTML:
+      '<button class="ghost" type="button" aria-label="previous step" title="Previous step">◀</button><button class="ghost" type="button"></button>' +
+      '<button class="ghost" type="button" aria-label="next step" title="Next step">▶</button><div class="film-bar">' +
+      steps.map((_, i) => `<button type="button" aria-label="step ${i + 1} of ${steps.length}" title="Step ${i + 1}"><i></i></button>`).join('') + '</div><span></span>' });
+    box.style.setProperty('--hold', `${film.dataset.hold}s`);
+    film.classList.add('still');
+    film.before(box);
+    box.append(film, keys);
+    const [back, toggle, on, ...parts] = keys.querySelectorAll('button'), place = keys.querySelector('span')!;
+    let at = 0;
+    const play = (yes: boolean) => {
+      box.classList.toggle('paused', !yes);
+      toggle!.textContent = yes ? 'Pause' : 'Play';
+    };
+    const show = (i: number) => {
+      at = (i + steps.length) % steps.length;
+      steps.forEach((s, k) => s.classList.toggle('on', k === at));
+      parts.forEach((p, k) => { p.classList.toggle('done', k < at); p.classList.toggle('on', k === at); p.toggleAttribute('aria-current', k === at); });
+      pointer.style.cssText = steps[at]!.dataset.at!;
+      place.textContent = `${at + 1} / ${steps.length}`;
+    };
+    const step = (i: number) => { play(false); show(i); };
+    back!.onclick = () => step(at - 1);
+    on!.onclick = () => step(at + 1);
+    toggle!.onclick = () => play(box.classList.contains('paused'));
+    parts.forEach((p, i) => { p.onclick = () => step(i); p.addEventListener('animationend', () => show(i + 1)); });
+    // out of sight it waits, so a reader who arrives has not missed the start
+    new IntersectionObserver(([e]) => box.classList.toggle('away', !e!.isIntersecting), { threshold: .4 }).observe(film);
+    play(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+    show(0);
+  }
+
+  // The search through every page of the docs (build.py `search_sections`): a dialog, its index fetched once.
+  const searchUrl = document.querySelector<HTMLMetaElement>('meta[name="satex-docs"]')?.content;
+  if (searchUrl) {
+    type Section = [at: string, page: string, heading: string, text: string];
+    const MOST = 30, AROUND = 70;
+    const docsRoot = searchUrl.replace(/[^/]*$/, '');
+    const box = Object.assign(document.createElement('dialog'), { className: 'docs-search', innerHTML:
+      '<input type="search" placeholder="Search the docs" aria-label="search the docs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="docs-hits">' +
+      '<div id="docs-hits" role="listbox" aria-label="results"></div>' });
+    box.setAttribute('aria-label', 'search the docs');
+    document.body.append(box);
+    const input = box.querySelector('input')!, hits = box.querySelector<HTMLElement>('#docs-hits')!;
+    let index: Promise<Section[]> | null = null, asked = 0;
+    const load = () => index ??= fetch(searchUrl).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); }).catch((e) => { index = null; throw e; });
+    const choose = (to: Element | null | undefined) => {
+      if (!to) return;
+      for (const a of hits.querySelectorAll('a')) a.setAttribute('aria-selected', String(a === to));
+      input.setAttribute('aria-activedescendant', to.id);
+      to.scrollIntoView({ block: 'nearest' });
+    };
+    const marked = (text: string, words: RegExp) => text.split(words).map((t, i) => i % 2 ? `<mark>${esc(t)}</mark>` : esc(t)).join('');
+    const search = async () => {
+      const turn = ++asked, words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+      input.removeAttribute('aria-activedescendant');
+      if (!words.length) { hits.innerHTML = ''; return; }
+      let all: Section[];
+      try { all = await load(); } catch { if (turn === asked) hits.innerHTML = '<p>The search index could not be loaded.</p>'; return; }
+      if (turn !== asked) return;
+      const found: [number, Section][] = [];
+      for (const s of all) {
+        const page = s[1].toLowerCase(), heading = s[2].toLowerCase(), text = s[3].toLowerCase();
+        let score = 0;
+        for (const w of words) {
+          const one = (heading.includes(w) ? heading.startsWith(w) ? 12 : 8 : 0) + (page.includes(w) ? s[2] ? 2 : 10 : 0) + (text.includes(w) ? 1 : 0);
+          if (!one) { score = 0; break; }
+          score += one;
+        }
+        if (score && text.includes(words.join(' '))) score += 2;
+        // what changed once comes after what holds
+        if (score) found.push([s[0].startsWith('changelog') ? score / 4 : score, s]);
+      }
+      found.sort((a, b) => b[0] - a[0]);
+      const mark = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+      hits.innerHTML = found.slice(0, MOST).map(([, [at, page, heading, text]], i) => {
+        const first = Math.max(0, text.search(mark)), from = Math.max(0, first - AROUND);
+        const cut = `${from ? '…' : ''}${text.slice(from, first + 2 * AROUND)}${text.length > first + 2 * AROUND ? '…' : ''}`;
+        return `<a role="option" id="docs-hit-${i}" href="${esc(docsRoot + at)}" aria-selected="false"><b>${marked(heading || page, mark)}</b>${heading ? `<small>${esc(page)}</small>` : ''}<span>${marked(cut, mark)}</span></a>`;
+      }).join('') + (found.length > MOST ? `<p>${found.length - MOST} more. Add a word to narrow the search.</p>` : '') || '<p>Nothing found.</p>';
+      choose(hits.querySelector('a'));
+    };
+    const open = () => { if (box.open) return; box.showModal(); input.select(); load().catch(() => {}); };
+    input.addEventListener('input', search);
+    box.addEventListener('keydown', (e) => {
+      const at = hits.querySelector<HTMLAnchorElement>('a[aria-selected="true"]');
+      if (e.key === 'Enter' && e.target === input && !e.isComposing) { e.preventDefault(); at?.click(); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const as = [...hits.querySelectorAll('a')], i = at ? as.indexOf(at) : -1; choose(as[(i + (e.key === 'ArrowDown' ? 1 : as.length - 1)) % as.length]); }
+    });
+    // a hit on this page only moves it: the dialog has to go
+    hits.addEventListener('click', (e) => { if ((e.target as Element).closest('a')) box.close(); });
+    for (const b of document.querySelectorAll('[data-docs-search]')) b.addEventListener('click', open);
+    // the playground has keys of its own
+    if (!document.body.classList.contains('play')) document.addEventListener('keydown', (e) => {
+      const typing = (e.target as Element).closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+      const slash = e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing, k = e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
+      if ((slash || k && !typing) && !document.querySelector('dialog[open]')) { e.preventDefault(); open(); }
+    });
+  }
+
   // The headings of a documentation page, the one in view marked; a heading
   // in a group (`.fold`: the lint rules' categories) comes under the group's name.
+  // on a narrow screen the pages fold away above the text
+  if (matchMedia('(max-width: 52rem)').matches) document.querySelector('.side-pages')?.removeAttribute('open');
   const toc = document.getElementById('toc');
   const heads = [...document.querySelectorAll<HTMLElement>('body.doc main :is(h2, h3)[id]')];
   if (!toc || heads.length < 2) return toc?.remove();
@@ -2447,7 +2566,7 @@ interface Stream {
   const blocks = heads.map((h) => {
     const g = h.closest('.fold[id]')?.querySelector('.fold-head')?.textContent ?? null;
     const name = g?.split(/\s+[(—-]/)[0] ?? '';
-    const open = g && g !== group ? `<div class="grp-block"><span class="grp-row"><a class="grp" href="#category-${esc(name.toLowerCase())}" data-cat="${esc(name)}">${esc(g)}</a><button type="button" class="grp-more" aria-expanded="false" title="list its rules">▸</button></span><div class="grp-items" hidden>` : '';
+    const open = g && g !== group ? `<div class="grp-block"><span class="grp-row"><a class="grp" href="#category-${esc(name.toLowerCase())}" data-cat="${esc(name)}">${esc(g)}</a><button type="button" class="grp-more" aria-expanded="false" title="list its rules" aria-label="list its rules">▸</button></span><div class="grp-items" hidden>` : '';
     const close = group && g !== group ? '</div></div>' : '';
     group = g;
     // the heading's name, not its gloss: "Meaning sets: what … may mean" lists as "Meaning sets"

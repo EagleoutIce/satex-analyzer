@@ -52,7 +52,7 @@ The three non-letter primitives (`\ `, `\/`, `\-`) are registered by satex for e
 
 **`tex`**: satex's `tex` engine is eTeX-extended (`Engine::has_etex` is always `true`), so all 67 eTeX primitives below are registered although Knuth's TeX has none of them. If `tex` is meant to be Knuth's TeX they have to be dropped from its table; if it is "TeX with eTeX" the engine should be called `etex`.
 
-`TeXXeTstate`, `beginL`, `beginR`, `botmarks`, `clubpenalties`, `currentgrouplevel`, `currentgrouptype`, `currentifbranch`, `currentiflevel`, `currentiftype`, `detokenize`, `dimexpr`, `displaywidowpenalties`, `eTeXrevision`, `eTeXversion`, `endL`, `endR`, `everyeof`, `firstmarks`, `fontchardp`, `fontcharht`, `fontcharic`, `fontcharwd`, `glueexpr`, `glueshrink`, `glueshrinkorder`, `gluestretch`, `gluestretchorder`, `gluetomu`, `ifcsname`, `ifdefined`, `iffontchar`, `interactionmode`, `interlinepenalties`, `lastlinefit`, `lastnodetype`, `marks`, `middle`, `muexpr`, `mutoglue`, `numexpr`, `pagediscards`, `parshapedimen`, `parshapeindent`, `parshapelength`, `predisplaydirection`, `protected`, `readline`, `savinghyphcodes`, `savingvdiscards`, `scantokens`, `showgroups`, `showifs`, `showtokens`, `splitbotmarks`, `splitdiscards`, `splitfirstmarks`, `topmarks`, `tracingassigns`, `tracinggroups`, `tracingifs`, `tracingnesting`, `tracingscantokens`, `tracingstacklevels`, `unexpanded`, `unless`, `widowpenalties`
+The names are the ones `initial_meanings(Engine::Tex)` registers that `doc/primitive-facts/tex.tsv` lacks. The counts above give their number.
 
 **pdftex** (measured: etex): `ignoreprimitiveerror`, `pdfptexuseunderscore`
 
@@ -175,7 +175,7 @@ Initial values that LaTeX changes are in the `initial_ini` vs `initial_latex` co
 
 ## Reproducing
 
-Candidate names: `strings` of the four binaries ∪ satex names ∪ `tex.primitives()`. Defined-name filter: `\ifx\name\undefined` in `-ini`. Probe per name: `\def\sh{\showthe\name 0 \relax}`, `\expandafter\ifx\noexpand\name\name` (expandability), `\meaning`, one process per name; LaTeX columns use `-fmt=` on `pdflatex.ini`/`xelatex.ini`/`lualatex.ini` formats built with `-ini -etex`, then `\documentclass{article}\begin{document}`. satex's side: a scratch crate calling `satex::builtins::initial_meanings(&mut Interner, Engine)` for each `Engine::ALL` and `builtins::limit(..)`/`owned(..)` for initial values.
+Candidate names: `strings` of the four binaries, the satex names and `tex.primitives()`. Defined-name filter: `\ifx\name\undefined` in `-ini`. Probe per name: `\def\sh{\showthe\name 0 \relax}`, `\expandafter\ifx\noexpand\name\name` (expandability), `\meaning`, one process per name; LaTeX columns use `-fmt=` on `pdflatex.ini`/`xelatex.ini`/`lualatex.ini` formats built with `-ini -etex`, then `\documentclass{article}\begin{document}`. satex's side: a scratch crate calling `satex::builtins::initial_meanings(&mut Interner, Engine)` for each `Engine::ALL` and `builtins::limit(..)`/`owned(..)` for initial values.
 
 
 ## How satex's tables follow these facts
@@ -183,6 +183,6 @@ Candidate names: `strings` of the four binaries ∪ satex names ∪ `tex.primiti
 `tests/it/primitives.rs` reads the TSV files: every engine registers the measured names (`every_engine_registers_the_measured_primitives`), parameters have the measured value class (`parameter_kinds_match_the_measured_value_classes`) and start at the measured iniTeX value (`parameters_start_where_the_measured_engines_start_them`). What satex deliberately keeps apart from the TeX Live 2023 measurement:
 
 - **Newer than TeX Live 2023** (satex targets current engines): `\ignoreprimitiveerror` (pdfTeX, XeTeX, LuaTeX) and `\pdfptexuseunderscore` (pdfTeX), new in TeX Live 2025; LuaTeX's `\mathemptydisplaymode`, new in TeX Live 2025; LuaTeX's `\mathdefaultsmode`, writable and 0 in LuaTeX 1.17, a fixed 1 in the newer LuaTeX `builtins::limit` was measured on.
-- **Probe artifacts, not mismatches**: `\setlanguage` outside LuaTeX ("You can't use `\setlanguage' after \the"; its `assign_int` is LuaTeX's), `\spacefactor` (owned by the current list), `\catcodetable` (a Lua op in satex that reads back as the table in force, initially 0).
+- **Probe artifacts, not mismatches**: `\setlanguage` outside LuaTeX ("You can't use `\setlanguage' after \the". Its `assign_int` is LuaTeX's.), `\spacefactor` (owned by the current list), `\catcodetable` (a Lua op in satex that reads back as the table in force, initially 0).
 - **Set by the run, not by iniTeX**: `\pdfoutput` and `\outputmode` come from the output plugin.
 - **Alias**: `\pdfoptionpdfminorversion` is `\pdfminorversion` under a second name; satex leaves it unmodeled rather than keep a second value.

@@ -1,8 +1,8 @@
 <!-- generated from doc/src/wiki/writing-type-plugins.md.in by satex-doc; do not edit -->
 
-# Writing a type plugin
+# Writing an editor plugin
 
-A [type plugin](type-plugins.md) is one file in `src/lsp/plugins/`. It names the types of the lattice it triggers on and implements the features it has. Every feature has a default that adds nothing.
+An [editor plugin](type-plugins.md) is one file in `src/lsp/plugins/`. It names the types of the lattice it triggers on and implements the features it has. Every feature has a default that adds nothing.
 
 ```rust
 pub(super) struct Units;
@@ -25,7 +25,7 @@ impl TypePlugin for Units {
 Steps:
 
 1. Add the file and its entry in `PLUGINS` (`src/lsp/plugins/mod.rs`).
-2. Add `pub <name>: <Name>Plugin` with `enabled: bool` to `TypePlugins` (`src/project/config.rs`).
+2. Add `pub <name>: Switch` to `TypePlugins` (`src/project/config.rs`), or a struct of its own with `enabled: bool` if the plugin has more settings.
 3. Document each setting under `type_plugins.<name>:` in `satex.yaml`, among the plugins of its category, with `#!` lines and `#! category:` under the plugin's key. The schema and the [configuration page](configuration.md) follow from it.
 4. Test each feature on a small document through the language server (`tests/it/lsp.rs`), and that `enabled: false` removes it.
 
@@ -33,7 +33,7 @@ Every number a plugin uses is a setting. A plugin reads the run's facts, never a
 
 ## Views
 
-`view` returns a dialog as JSON. One renderer, `doc/site/views.js`, draws it in the playground and in the VS Code webview. Clients without views get the plugin's code actions and hover.
+`view` returns a dialog as JSON. One renderer, `doc/site/views.ts`, draws it in the playground and in the VS Code webview. Clients without views get the plugin's code actions and hover.
 
 ```json
 { "title": "Length 12pt", "sections": [ { "kind": "…", … } ] }

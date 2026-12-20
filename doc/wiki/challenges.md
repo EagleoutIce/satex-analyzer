@@ -1,10 +1,10 @@
 # Why TeX is hard to analyze
 
-This page is for the problems: what makes TeX harder to analyze than other languages. Under each problem it says what SaTeX does about it and names the research behind that.
+This page lists what makes TeX harder to analyze than other languages. Each problem comes with what SaTeX does about it and the research behind that.
 [How SaTeX works](how-satex-works.md) shows the whole process on one example and comes first. [What TeX does](../../SEMANTICS.md) is the next chapter.
-Every example is a complete document. Below each one, a table puts the text one pdflatex run ships (read from the boxes `\tracingoutput` logs, random seed 7) next to the text satex computes (`satex query typeset`), paragraph by paragraph. If a row is not equal, a short list says why: which conditional stayed undecided. Two collapsed blocks show the commands that ran, with the computed text and with a trace of what each call inserted, what each primitive set and how each conditional went.
+Every example is a complete document, run through both pdflatex and SaTeX. Below it stands whether they typeset the same text. Where they differ, a table shows both paragraph by paragraph, and a list says which undecided test is the reason. The collapsed block has the commands to try it yourself.
 
-How to read a table. In the satex column the notation is **bold**, so a literal `{`, `|` or `…` in the text stays plain:
+SaTeX's notation is **bold** in a table, so a literal `{`, `|` or `…` in the text stays plain:
 
 | Notation | Meaning |
 |---|---|
@@ -17,12 +17,13 @@ How to read a table. In the satex column the notation is **bold**, so a literal 
 | ✓ | equal |
 | ⊇ | covers: pdflatex's text is one of satex's choices, so the result is sound but less precise |
 | ✗ | differs: unsound, a bug |
+| `▢ name` | a picture the text stands for, here a tikz picture |
 
-## A frame: an abstract machine with reflection
+## An abstract machine with reflection
 
 λ-calculus is close in one respect: there are no real calls or return values, only rewriting, and loops are tail recursion through `\expandafter`.
 But TeX has no binding and no hygiene, and arguments are token streams.
-A better frame is an abstract machine:
+An abstract machine fits better:
 
 | TeX | machine |
 |---|---|
@@ -40,7 +41,7 @@ The machine view shows how to make the analysis stop: keep only finitely many pl
 - **[Term rewriting](https://en.wikipedia.org/wiki/Rewriting).** A macro is a rewrite rule on the head of the token stream. The rules change while rewriting, and which rule applies depends on catcodes and the store.
 - **Macro processors** such as [m4](https://en.wikipedia.org/wiki/M4_(computer_language)) and the [C preprocessor](https://en.wikipedia.org/wiki/C_preprocessor). They also rescan their output, but they do not typeset, and their syntax is fixed.
 - **Reflective Lisps.** [Fexprs](https://en.wikipedia.org/wiki/Fexpr) receive their arguments unevaluated, and [3-Lisp](https://doi.org/10.1145/800017.800513) lets a program inspect and change its own interpreter. `\meaning`, `\catcode` and `\def` at run time play these roles.
-- **[Abstract interpretation](https://doi.org/10.1145/512950.512973).** satex executes TeX on abstract values. Soundness comes from over-approximating every concrete run. What it shares with the classic setting and where it differs is in [the ideas](how-satex-works.md#ideas-and-contributions).
+- **[Abstract interpretation](https://doi.org/10.1145/512950.512973).** satex executes TeX on abstract values. Soundness comes from over-approximating every concrete run. What it shares with the classic setting and where it differs is in [SaTeX and other tools](other-tools.md).
 - **[Partial evaluation](https://en.wikipedia.org/wiki/Partial_evaluation).** Known parts run, unknown parts stay as they are, as with satex's typed unknowns.
 - **[Control-flow analysis](https://en.wikipedia.org/wiki/Control-flow_analysis) (k-CFA).** Contexts that keep calls apart. In TeX the call is the macro and its input position.
 
@@ -52,7 +53,9 @@ The machine view shows how to make the analysis stop: keep only finitely many pl
 There is no syntax tree before execution, so a graph of tokens fits better than a tree.
 Each token is a node. An edge leads to the tokens that can come next: the next character in the file, the body a macro expands to, the arm a conditional takes.
 A `\catcode` change alters the edges for every token read after it, and a loop is a cycle.
-satex analyzes this graph instead of a parse tree. It terminates because it keeps finitely many abstract input positions per site, so every cycle is finite (see [the frame](#a-frame-an-abstract-machine-with-reflection)).
+satex analyzes this graph instead of a parse tree. It terminates because it keeps finitely many abstract input positions per site, so every cycle is finite (see [the machine](#an-abstract-machine-with-reflection)).
+
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -63,13 +66,13 @@ $foo
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>bar</code></td><td><code>bar</code></td><td>✓</td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>bar</code></p>
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f 01-catcode.tex --set limits.seconds=60
+l.5 \foo ⇒ bar
 $ satex query typeset -f 01-catcode.tex --set limits.seconds=60
 5:5  paragraph  bar
 6:15  page  page 1
@@ -79,19 +82,14 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
-
-```sh
-$ satex trace --format compact -f 01-catcode.tex --set limits.seconds=60
-l.5 \foo ⇒ bar
-```
-
-</details>
+</div>
 
 
 ### 2. Code is data
 
 Macros take token lists, build names with `\csname`, extend themselves (`\g@addto@macro`), redefine themselves, and read their own text (`\meaning`).
+
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -104,23 +102,9 @@ Macros take token lists, build names with `\csname`, extend themselves (`\g@addt
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>AB, first, AB, macro:-&gt;AB</code></td><td><code>AB, first, AB, macro:-&gt;AB</code></td><td>✓</td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>AB, first, AB, macro:-&gt;AB</code></p>
 
-<details><summary>Computed text</summary>
-
-```sh
-$ satex query typeset -f 02-code-is-data.tex --set limits.seconds=60
-7:6  paragraph  AB, first, AB, macro:->AB
-8:15  page  page 1
-assumption  page-one-arm
-assumption  clock-assumed
-```
-
-</details>
-
-<details><summary>Trace</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
 $ satex trace --format compact -f 02-code-is-data.tex --set limits.seconds=60
@@ -130,12 +114,21 @@ l.7 \once ⇒ \global \let \once \relax first (defines \once)
 l.7 \@gobble ⇒ nothing
 l.7 \hook ⇒ AB
 l.7 \meaning\hook ⇒ macro:->
+$ satex query typeset -f 02-code-is-data.tex --set limits.seconds=60
+7:6  paragraph  AB, first, AB, macro:->AB
+8:15  page  page 1
+assumption  page-one-arm
+assumption  clock-assumed
 ```
 
 </details>
 
+</div>
+
 **What SaTeX does.** Code is data in satex too: a definition changes the stored macros, and the run goes on with the changed store. This follows [Dalla Preda, Giacobazzi and Debray](https://www2.cs.arizona.edu/~debray/Publications/metamorphism.html), who track the versions of self-modifying code as abstract values (phase semantics).
 
+
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -147,13 +140,16 @@ l.7 \meaning\hook ⇒ macro:->
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>[a][b][c]</code></td><td><code>[a][b][c]</code></td><td>✓</td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>[a][b][c]</code></p>
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f r4-self-modifying.tex --set limits.seconds=60
+l.6 \add ⇒ \g@addto@macro \list@ {[a]} (defines \list@)
+l.6 \add ⇒ \g@addto@macro \list@ {[b]} (defines \list@)
+l.6 \add ⇒ \g@addto@macro \list@ {[c]} (defines \list@)
+l.6 \list@ ⇒ [a][b][c]
 $ satex query typeset -f r4-self-modifying.tex --set limits.seconds=60
 6:25  paragraph  [a][b][c]
 7:15  page  page 1
@@ -163,22 +159,14 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
-
-```sh
-$ satex trace --format compact -f r4-self-modifying.tex --set limits.seconds=60
-l.6 \add ⇒ \g@addto@macro \list@ {[a]} (defines \list@)
-l.6 \add ⇒ \g@addto@macro \list@ {[b]} (defines \list@)
-l.6 \add ⇒ \g@addto@macro \list@ {[c]} (defines \list@)
-l.6 \list@ ⇒ [a][b][c]
-```
-
-</details>
+</div>
 
 ### 3. Arguments are found at run time
 
 How many arguments a command takes depends on how it reads them: `\@ifnextchar`, xparse, delimited parameters.
 Many macros also push their own end markers into the stream, or use `\aftergroup`.
+
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -192,23 +180,9 @@ Many macros also push their own end markers into the stream, or use `\aftergroup
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>(a) (none)b [everything up to the dot] after</code></td><td><code>(a) (none)b [everything up to the dot] after</code></td><td>✓</td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>(a) (none)b [everything up to the dot] after</code></p>
 
-<details><summary>Computed text</summary>
-
-```sh
-$ satex query typeset -f 03-arguments.tex --set limits.seconds=60
-8:8  paragraph  (a) (none)b [everything up to the dot] after
-9:15  page  page 1
-assumption  page-one-arm
-assumption  clock-assumed
-```
-
-</details>
-
-<details><summary>Trace</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
 $ satex trace --format compact -f 03-arguments.tex --set limits.seconds=60
@@ -219,12 +193,21 @@ l.8 \opt ⇒ \@ifnextchar [\opt@with \opt@without
 l.3 \@ifnextchar ⇒ \let \reserved@d =[\def \reserved@a {\op… (defines \reserved@d \reserved@a \reserved@b … 1 more)
 l.3 \opt@without ⇒ (none)
 l.8 \upto ⇒ [everything up to the dot]
+$ satex query typeset -f 03-arguments.tex --set limits.seconds=60
+8:8  paragraph  (a) (none)b [everything up to the dot] after
+9:15  page  page 1
+assumption  page-one-arm
+assumption  clock-assumed
 ```
 
 </details>
 
+</div>
+
 **What SaTeX does.** An unknown token list is abstracted as a regular language over token classes, as [Christensen, Møller and Schwartzbach](https://www.brics.dk/JSA/) do for strings and [Unevalizer](https://www.cs.au.dk/~amoeller/papers/unevalizer/) for JavaScript's `eval`. So `\ifx` and argument reading still decide what they can, and a catcode write to an unknown character never touches a structural one.
 
+
+<div class="ran-both agree-covers">
 
 ```tex
 \documentclass{article}
@@ -234,17 +217,21 @@ l.8 \upto ⇒ [everything up to the dot]
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>nonempty</code></td><td><code><b>{</b>empty<b>|</b>nonempty<b>}</b></code></td><td>⊇</td></tr>
+<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
+<tr><td>⊇</td><td><code>nonempty</code></td><td><code><b>{</b>empty<b>|</b>nonempty<b>}</b></code></td></tr>
 </table>
 
 Why:
 
 - `{empty|nonempty}`: l.4 `\ifx\x\empty empty\else nonempty\fi` is undecided, it reads `\x`, `\empty`, `\else`, `\fi`.
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f r5-token-domain.tex --set limits.seconds=60
+l.3 \ifodd\pdfuniformdeviate ⇒ undecided
+l.4 \ifx\x\empty ⇒ undecided
 $ satex query typeset -f r5-token-domain.tex --set limits.seconds=60
 4:15  paragraph  {empty|nonempty}
 5:15  page  page 1
@@ -254,15 +241,7 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
-
-```sh
-$ satex trace --format compact -f r5-token-domain.tex --set limits.seconds=60
-l.3 \ifodd\pdfuniformdeviate ⇒ undecided
-l.4 \ifx\x\empty ⇒ undecided
-```
-
-</details>
+</div>
 
 ### 4. Typesetting feeds back into control flow
 
@@ -270,6 +249,8 @@ Conditionals branch on box sizes and page state.
 Whether a box has zero width can depend on fonts, kerning and hundreds of other things.
 Floats and breakable boxes read `\pagegoal` and `\pagetotal`, so the page builder's state is part of the control flow.
 Without a model of it, every float may land here or later, and every breakable box may split anywhere.
+
+<div class="ran-both agree-covers">
 
 ```tex
 \documentclass{article}
@@ -280,17 +261,22 @@ Without a model of it, every float may land here or later, and every breakable b
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>wide, empty page</code></td><td><code><b>⟦</b>f<b>⟧</b>wide, <b>{</b>empty page<b>|</b>page started<b>}</b></code></td><td>⊇</td></tr>
+<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
+<tr><td>⊇</td><td><code>wide, empty page</code></td><td><code><b>⟦</b>f<b>⟧</b>wide, <b>{</b>empty page<b>|</b>page started<b>}</b></code></td></tr>
 </table>
 
 Why:
 
 - `{empty page|page started}`: l.5 `\ifdim\pagegoal=\maxdimen` is undecided, it reads `\pagegoal`, `\maxdimen`.
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f 04-typesetting.tex --set limits.seconds=60
+l.3 \textit ⇒ \protect \textit   (defines \reserved@a \check@icl \check@icr … 40 more)
+l.4 \ifdim\wd0>3pt ⇒ true
+l.5 \ifdim\pagegoal=\maxdimen ⇒ undecided
 $ satex query typeset -f 04-typesetting.tex --set limits.seconds=60
 3:25  paragraph  ⟦f⟧wide, {empty page|page started}
 6:15  page  page 1
@@ -300,19 +286,12 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
+</div>
 
-```sh
-$ satex trace --format compact -f 04-typesetting.tex --set limits.seconds=60
-l.3 \textit ⇒ \protect \textit   (defines \reserved@a \check@icl \check@icr … 40 more)
-l.4 \ifdim\wd0>3pt ⇒ true
-l.5 \ifdim\pagegoal=\maxdimen ⇒ undecided
-```
+**What SaTeX does.** Typesetting is modelled only as far as a decision reads it. Relations between values matter here: [octagons](https://doi.org/10.1007/s10990-006-8609-1) and zonotopes keep that a dimension minus itself is zero, where intervals forget it. Intervals therefore let impossible branches survive, and paths multiply, as pgf's math shows.
 
-</details>
 
-**What SaTeX does.** Typesetting is modelled only as far as a decision reads it. Relations between values matter here: [octagons](https://doi.org/10.1007/s10990-006-8609-1) and zonotopes keep that a dimension minus itself is zero, where intervals forget it, so impossible branches survive and paths multiply, as in pgf's math.
-
+<div class="ran-both agree-covers">
 
 ```tex
 \documentclass{article}
@@ -324,17 +303,20 @@ l.5 \ifdim\pagegoal=\maxdimen ⇒ undecided
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>always</code></td><td><code><b>{</b>always<b>|</b>never<b>}</b></code></td><td>⊇</td></tr>
+<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
+<tr><td>⊇</td><td><code>always</code></td><td><code><b>{</b>always<b>|</b>never<b>}</b></code></td></tr>
 </table>
 
 Why:
 
 - `{always|never}`: l.6 `\ifdim\dimen2=0pt` is undecided, it reads `\dimen`.
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f r6-relational.tex --set limits.seconds=60
+l.6 \ifdim\dimen2=0pt ⇒ undecided
 $ satex query typeset -f r6-relational.tex --set limits.seconds=60
 6:20  paragraph  {always|never}
 7:15  page  page 1
@@ -344,29 +326,24 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
-
-```sh
-$ satex trace --format compact -f r6-relational.tex --set limits.seconds=60
-l.6 \ifdim\dimen2=0pt ⇒ undecided
-```
-
-</details>
+</div>
 
 **Where the model stands.**
-The line breaker is [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web)'s ([§§ 813](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15997)–[890](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17438)) for a paragraph whose items, metrics and parameters are known.
-Anything else keeps an interval of lines.
-A forced break mid-paragraph keeps one active node per fitness class ([§ 836](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L16474)), so with `\adjdemerits` the lines after it may choose the lines before it.
-satex breaks such a segment only when one class ends it, as after `\\`, and keeps the interval otherwise.
-The page builder runs `\output` at forced breaks (`analysis.assume_forced_page_breaks`, an assumption, on by default, reported as `forced-page-breaks` where a page may fill).
-A page past its `\vsize` then stands for several of TeX's pages, so a `\vsplit` in its output routine takes the whole box: a note column of all its notes would else overflow, add a page and move every note in the next run (scrlayer-notecolumn), and the build never settles.
+The line breaker follows [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) ([§§ 813](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15997)–[890](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17438)) for a paragraph whose items, metrics and parameters are known.
+Other paragraphs keep an interval of lines.
+A forced break mid-paragraph keeps one active node per fitness class ([§ 836](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L16474)). So with `\adjdemerits`, the lines after it may choose the lines before it.
+satex breaks such a segment only when one class ends it, as after `\\`. Otherwise it keeps the interval.
+The page builder runs `\output` at forced breaks. This is the assumption `analysis.assume_forced_page_breaks`, on by default, and it is reported as `forced-page-breaks` where a page may fill.
+A page past its `\vsize` then stands for several of TeX's pages. So a `\vsplit` in the output routine takes the whole box. Otherwise a note column would overflow, add a page, and never settle.
 With the assumption off, a page that may have filled parts the run: one path runs `\output`, the other reads on.
 TeX's choice of the best break ([§§ 1005](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19552)–[1010](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19654)) is not modelled yet, so floats that TeX places on the next pages wait for `\clearpage` under the assumption.
 The float loops of LaTeX's output routine then run at the end, where unknown box sizes make them converge only by widening.
 
 **A rounded node around a paragraph that breaks.**
 
-The height of a node with `text width` depends on the line breaker, and pgf's rounded corners read it. satex marks each possible hyphen (`·`) but does not choose the breaks, so the height stays unknown, and pgf's math leaves a long tail of unknown boxes.
+The height of a node with `text width` depends on the line breaker, and pgf's rounded corners read it. satex marks each possible hyphen (`·`) but does not choose the breaks, so the height stays unknown, and pgf's math then meets many boxes of unknown height.
+
+<div class="ran-both agree-covers">
 
 ```tex
 \documentclass{article}
@@ -378,13 +355,17 @@ The height of a node with `text width` depends on the line breaker, and pgf's ro
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>files, de-pen-den-cies, more</code></td><td><code>files, de<b>·</b>pen<b>·</b>den<b>·</b>cies, more</code></td><td>⊇</td></tr>
+<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
+<tr><td>⊇</td><td><code>files, de-pen-den-cies, more</code></td><td><code>files, de<b>·</b>pen<b>·</b>den<b>·</b>cies, more</code></td></tr>
 </table>
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f s2-rounded-paragraph.tex --set limits.seconds=60
+l.4 \tikzpicture ⇒ \begingroup \tikz@startup@env \tikz@coll… (defines ; : | … 327 more)
+l.5 \node ⇒ \tikz@path@overlay {node} (defines \tikz@signal@path \pgfutil@reserved@d \pgfutil@reserved@a … 587 more)
 $ satex query typeset -f s2-rounded-paragraph.tex --set limits.seconds=60
 5:64  paragraph  files, de·pen·den·cies, more
 7:15  page  page 1
@@ -394,20 +375,13 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
-
-```sh
-$ satex trace --format compact -f s2-rounded-paragraph.tex --set limits.seconds=60
-l.4 \tikzpicture ⇒ \begingroup \tikz@startup@env \tikz@coll… (defines ; : | … 327 more)
-l.5 \node ⇒ \tikz@path@overlay {node} (defines \tikz@signal@path \pgfutil@reserved@d \pgfutil@reserved@a … 587 more)
-```
-
-</details>
+</div>
 
 ### 5. Packages are interpreters
 
 pgf computes with macro loops, tcolorbox splits boxes, hyperref and biblatex run hooks per page.
-A small document executes hundreds of thousands of lines of library code.
+
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -418,13 +392,16 @@ A small document executes hundreds of thousands of lines of library code.
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>4.99994</code></td><td><code>4.99994<b>▢ tikz</b></code></td><td>✓</td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>4.99994</code></p>
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f 05-packages.tex --set limits.seconds=60
+l.4 \pgfmathparse ⇒ \begingroup \pgfmath@catcodes \pgfmath@q… (defines " \ifpgfmath@quickparse \pgfmath@parse@next … 202 more)
+l.4 \pgfmathresult ⇒ 4.99994
+l.5 \tikz ⇒ \begingroup \tikz@startup@env \tikz@coll… (defines ; : | … 341 more)
+l.5 \draw ⇒ \path [draw] (defines \tikz@signal@path \pgfutil@reserved@d \pgfutil@reserved@a … 2827 more)
 $ satex query typeset -f 05-packages.tex --set limits.seconds=60
 4:41  paragraph  4.99994▢ tikz
 6:15  page  page 1
@@ -434,23 +411,15 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
-
-```sh
-$ satex trace --format compact -f 05-packages.tex --set limits.seconds=60
-l.4 \pgfmathparse ⇒ \begingroup \pgfmath@catcodes \pgfmath@q… (defines " \ifpgfmath@quickparse \pgfmath@parse@next … 202 more)
-l.4 \pgfmathresult ⇒ 4.99994
-l.5 \tikz ⇒ \begingroup \tikz@startup@env \tikz@coll… (defines ; : | … 341 more)
-l.5 \draw ⇒ \path [draw] (defines \tikz@signal@path \pgfutil@reserved@d \pgfutil@reserved@a … 2827 more)
-```
-
-</details>
+</div>
 
 ### 6. Unknown inputs everywhere
 
 The `.aux` file is missing on a first run, and the clock, `\pdfelapsedtime` and random numbers change every run.
 Without knowing what a macro contains, SaTeX cannot read the tokens after it.
 One unknown spreads: forks multiply, and arms with different code cannot be merged.
+
+<div class="ran-both agree-covers">
 
 ```tex
 \documentclass{article}
@@ -472,20 +441,30 @@ Hehe
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>1 50</code></td><td><code>1 <b>⟨?⟩</b></code></td><td>⊇</td></tr>
-<tr><td><code>bazx</code></td><td><code>bazx</code></td><td>✓</td></tr>
-<tr><td><code>X1XHehe</code></td><td><code>X1XHehe</code></td><td>✓</td></tr>
-<tr><td><code>1 Later</code></td><td><code>1 Later</code></td><td>✓</td></tr>
+<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
+<tr><td>⊇</td><td><code>1 50</code></td><td><code>1 <b>⟨?⟩</b></code></td></tr>
+<tr><td>✓</td><td><code>bazx</code></td><td><code>bazx</code></td></tr>
+<tr><td>✓</td><td><code>X1XHehe</code></td><td><code>X1XHehe</code></td></tr>
+<tr><td>✓</td><td><code>1 Later</code></td><td><code>1 Later</code></td></tr>
 </table>
 
 Why:
 
 - `⟨?⟩`: l.5 sets a character the run could not compute.
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f 06-unknown.tex --set limits.seconds=60
+l.3 \ref ⇒ \__cmd_start:nNNnnn {s}\ref  \ref code {… (defines \l__cmd_environment_bool \l__cmd_args_tl \l__cmd_fn_tl … 18 more)
+l.4 \pdfuniformdeviate ⇒ 􏿿
+l.5 \par ⇒ \scan_stop: \mode_if_horizontal:TF {\mod…
+l.8 \foo ⇒ \ifx \bar \undefined \else \bar \fi 
+l.6 \bar ⇒ baz
+l.9 \par ⇒ \scan_stop: \mode_if_horizontal:TF {\mod…
+l.14 \ifcsname ⇒ true
+… 4 more
 $ satex query typeset -f 06-unknown.tex --set limits.seconds=60
 3:12  paragraph  1 ⟨?⟩
 8:5  paragraph  bazx
@@ -500,24 +479,12 @@ recognized gaps
 
 </details>
 
-<details><summary>Trace</summary>
-
-```sh
-$ satex trace --format compact -f 06-unknown.tex --set limits.seconds=60
-l.3 \ref ⇒ \__cmd_start:nNNnnn {s}\ref  \ref code {… (defines \l__cmd_environment_bool \l__cmd_args_tl \l__cmd_fn_tl … 18 more)
-l.4 \pdfuniformdeviate ⇒ 􏿿
-l.5 \par ⇒ \scan_stop: \mode_if_horizontal:TF {\mod…
-l.8 \foo ⇒ \ifx \bar \undefined \else \bar \fi 
-l.6 \bar ⇒ baz
-l.9 \par ⇒ \scan_stop: \mode_if_horizontal:TF {\mod…
-l.14 \ifcsname ⇒ true
-… 4 more
-```
-
-</details>
+</div>
 
 **What SaTeX does.** Unknown conditions stay as choices, as in [TypeChef](https://doi.org/10.1145/2048066.2048128), [SuperC](https://doi.org/10.1145/2254064.2254103) and variational execution, which keep presence conditions and values as choices. One token stream with a choice node replaces two forked paths, and the rest is shared. After a bounded number of forks at one conditional, the arms are skipped to `\fi` and their effects over-approximated on one path.
 
+
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -526,13 +493,13 @@ l.14 \ifcsname ⇒ true
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>12X</code></td><td><code>12X</code></td><td>✓</td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>12X</code></p>
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f r3-choice.tex --set limits.seconds=60
+l.3 \ifdefined\unknownmacro ⇒ false
 $ satex query typeset -f r3-choice.tex --set limits.seconds=60
 3:33  paragraph  12X
 4:15  page  page 1
@@ -542,25 +509,20 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
-
-```sh
-$ satex trace --format compact -f r3-choice.tex --set limits.seconds=60
-l.3 \ifdefined\unknownmacro ⇒ false
-```
-
-</details>
+</div>
 
 **Unknown must stay cheap.** An unknown value must not cost more than a known one.
 Library code reads text one token at a time. pgfmath reads a number digit by digit, expl3 breaks a message into lines by counting its characters, and LaTeX's output routine reads every mark.
 Fed one unknown value, each such loop forks at every step and hits a limit instead of ending.
 satex keeps unknowns small instead: digits typed with an interval, a value that is one of a few texts, a mark that is one of the texts given to its class.
 A small interval is split into its values where a name is spelled from it, so each path builds the name TeX builds.
-A loop that still forks at every step is a bug.
+A loop that forks at every step is a defect of the analysis.
 
 **A reference in math inside positioned nodes.**
 
 A `\ref` to an unknown label in math in a tikz node, with the nodes placed by `positioning`, is sound but far too imprecise: the text of each node becomes a large choice of unknown characters.
+
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -578,23 +540,9 @@ A `\ref` to an unknown label in math in a tikz node, with the nodes placed by `p
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>B?? B?? B?? B??</code></td><td><code><b>i</b>B<b></b>??<b>i</b>B<b></b>??<b>i</b>B<b></b>??<b>i</b>B<b></b>??</code></td><td>✓</td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>B?? B?? B?? B??</code></p>
 
-<details><summary>Computed text</summary>
-
-```sh
-$ satex query typeset -f s1-tikz-ref.tex --set limits.seconds=60
-7:16  paragraph  B??B??B??B??
-13:15  page  page 1
-assumption  page-one-arm
-assumption  clock-assumed
-```
-
-</details>
-
-<details><summary>Trace</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
 $ satex trace --format compact -f s1-tikz-ref.tex --set limits.seconds=60
@@ -606,14 +554,23 @@ l.8 \node ⇒ \tikz@path@overlay {node} (defines \tikz@signal@path \pgfutil@rese
 l.8 \ref ⇒ \__cmd_start:nNNnnn {s}\ref  \ref code {… (defines \l__cmd_environment_bool \l__cmd_args_tl \l__cmd_fn_tl … 51 more)
 l.9 \node ⇒ \tikz@path@overlay {node} (defines \tikz@signal@path \pgfutil@reserved@d \pgfutil@reserved@a … 474 more)
 … 2 more
+$ satex query typeset -f s1-tikz-ref.tex --set limits.seconds=60
+7:16  paragraph  B??B??B??B??
+13:15  page  page 1
+assumption  page-one-arm
+assumption  clock-assumed
 ```
 
 </details>
+
+</div>
 
 ### 7. Termination is not structural
 
 Loops are tail recursion through `\expandafter`, error recovery, or expansion cuts.
 Their length can depend on an unknown value.
+
+<div class="ran-both agree-covers">
 
 ```tex
 \documentclass{article}
@@ -625,17 +582,22 @@ Their length can depend on an unknown value.
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>....</code></td><td><code><b>{</b>.<b>…</b><b>|</b><b>}</b></code></td><td>⊇</td></tr>
+<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
+<tr><td>⊇</td><td><code>....</code></td><td><code><b>{</b>.<b>…</b><b>|</b><b>}</b></code></td></tr>
 </table>
 
 Why:
 
 - `{.…|}`: l.4 `\ifnum\n>0` is undecided, it reads `\n`.
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f 07-termination.tex --set limits.seconds=60
+l.2 \newcount ⇒ \e@alloc \count \countdef {\count 10}\in… (defines \n)
+l.6 \down ⇒ \ifnum \n >0 .\advance \n -1 \expandafte…
+l.4 \down ⇒ \ifnum \n >0 .\advance \n -1 \expandafte…
 $ satex query typeset -f 07-termination.tex --set limits.seconds=60
 6:6  paragraph  {.…|}
 7:15  page  page 1 maybe
@@ -645,19 +607,12 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
+</div>
 
-```sh
-$ satex trace --format compact -f 07-termination.tex --set limits.seconds=60
-l.2 \newcount ⇒ \e@alloc \count \countdef {\count 10}\in… (defines \n)
-l.6 \down ⇒ \ifnum \n >0 .\advance \n -1 \expandafte…
-l.4 \down ⇒ \ifnum \n >0 .\advance \n -1 \expandafte…
-```
+**What SaTeX does.** [Van Horn and Might](https://doi.org/10.1145/1863543.1863553) derive an analysis from the concrete machine and keep the continuation in the store under finitely many addresses, so the analysis ends by construction. Pushdown variants ([PDCFA](https://arxiv.org/abs/1007.4268)) keep calls and returns matched. For TeX the pending input of a recursion grows with its depth, so satex bounds it. How many passes a loop on an unknown gets before a summary replaces it is a cost question. [Kuznetsov et al.](https://doi.org/10.1145/2254064.2254088) merge states when an estimate says that merging pays.
 
-</details>
 
-**What SaTeX does.** [Van Horn and Might](https://doi.org/10.1145/1863543.1863553) derive an analysis from the concrete machine and keep the continuation in the store under finitely many addresses, so the analysis ends by construction. Pushdown variants ([PDCFA](https://arxiv.org/abs/1007.4268)) keep calls and returns matched. For TeX the pending input of a recursion grows with its depth, so satex bounds it. How many passes a loop on an unknown gets before a summary replaces it is a cost question, as in state merging by [Kuznetsov et al.](https://doi.org/10.1145/2254064.2254088), who merge when an estimate says it pays.
-
+<div class="ran-both agree-covers">
 
 ```tex
 \documentclass{article}
@@ -668,17 +623,21 @@ l.4 \down ⇒ \ifnum \n >0 .\advance \n -1 \expandafte…
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>((())) ()</code></td><td><code>((())) <b>{</b>(<b>…</b>)<b>…</b><b>|</b><b>}</b></code></td><td>⊇</td></tr>
+<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
+<tr><td>⊇</td><td><code>((())) ()</code></td><td><code>((())) <b>{</b>(<b>…</b>)<b>…</b><b>|</b><b>}</b></code></td></tr>
 </table>
 
 Why:
 
 - `{(…)…|}`: l.2 `\ifnum#1>0` is undecided.
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f r1-input-stack.tex --set limits.seconds=60
+l.4 \nest ⇒ \ifnum 3>0 (\nest {\numexpr 3-1\relax })…
+l.5 \nest ⇒ \ifnum \pdfuniformdeviate 4>0 (\nest {\n…
 $ satex query typeset -f r1-input-stack.tex --set limits.seconds=60
 4:9  paragraph  ((())) {(…)…|}
 6:15  page  page 1
@@ -688,15 +647,11 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
+</div>
 
-```sh
-$ satex trace --format compact -f r1-input-stack.tex --set limits.seconds=60
-l.4 \nest ⇒ \ifnum 3>0 (\nest {\numexpr 3-1\relax })…
-l.5 \nest ⇒ \ifnum \pdfuniformdeviate 4>0 (\nest {\n…
-```
+Both macros count the same register down. `\costly` also builds a box on each pass. Both end with the same text.
 
-</details>
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -708,13 +663,17 @@ l.5 \nest ⇒ \ifnum \pdfuniformdeviate 4>0 (\nest {\n…
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>done</code></td><td><code>done</code></td><td>✓</td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>done</code></p>
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f r7-merge-cost.tex --set limits.seconds=60
+l.2 \newcount ⇒ \e@alloc \count \countdef {\count 10}\in… (defines \n)
+l.6 \cheap ⇒ \ifnum \n >0 \advance \n -1 \expandafter…
+l.6 \costly ⇒ \ifnum \n >0 \setbox 0\hbox {\tiny long …
+l.3 \cheap ⇒ \ifnum \n >0 \advance \n -1 \expandafter…
+l.6 \costly ⇒ \ifnum \n >0 \setbox 0\hbox {\tiny long …
 $ satex query typeset -f r7-merge-cost.tex --set limits.seconds=60
 6:16  paragraph  done
 7:15  page  page 1
@@ -724,23 +683,14 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
-
-```sh
-$ satex trace --format compact -f r7-merge-cost.tex --set limits.seconds=60
-l.2 \newcount ⇒ \e@alloc \count \countdef {\count 10}\in… (defines \n)
-l.6 \cheap ⇒ \ifnum \n >0 \advance \n -1 \expandafter…
-l.6 \costly ⇒ \ifnum \n >0 \setbox 0\hbox {\tiny long …
-l.3 \cheap ⇒ \ifnum \n >0 \advance \n -1 \expandafter…
-l.6 \costly ⇒ \ifnum \n >0 \setbox 0\hbox {\tiny long …
-```
-
-</details>
+</div>
 
 ### 8. Global, untyped state
 
 Registers and `\aftergroup` act on global state, and one macro may open a group that another closes.
 Paragraph and page state change only when the output routine runs.
+
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -752,13 +702,16 @@ Paragraph and page state change only when the output routine runs.
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>inside after the group italic upright</code></td><td><code>inside after the group italic upright</code></td><td>✓</td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>inside after the group italic upright</code></p>
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f 08-global-state.tex --set limits.seconds=60
+l.5 \x ⇒  after the group
+l.6 \open ⇒ \begingroup \itshape 
+l.2 \itshape ⇒ \not@math@alphabet \itshape \mathit \fon… (defines \delayed@f@adjustment \f@shape@saved \f@series@saved … 26 more)
+l.6 \close ⇒ \endgroup 
 $ satex query typeset -f 08-global-state.tex --set limits.seconds=60
 5:42  paragraph  inside after the group italic upright
 7:15  page  page 1
@@ -768,21 +721,13 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
-
-```sh
-$ satex trace --format compact -f 08-global-state.tex --set limits.seconds=60
-l.5 \x ⇒  after the group
-l.6 \open ⇒ \begingroup \itshape 
-l.2 \itshape ⇒ \not@math@alphabet \itshape \mathit \fon… (defines \delayed@f@adjustment \f@shape@saved \f@series@saved … 26 more)
-l.6 \close ⇒ \endgroup 
-```
-
-</details>
+</div>
 
 ### 9. Progressive recursion
 
 Macros call each other in a cycle and define the macros that continue it. Names are built from a counter, so the cycle never reaches the same macro twice.
+
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -793,13 +738,13 @@ Macros call each other in a cycle and define the macros that continue it. Names 
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>end3</code></td><td><code>end3</code></td><td>✓</td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>end3</code></p>
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f 09-progressive.tex --set limits.seconds=60
+l.5 \a ⇒ \ifnum 0<3 \expandafter \def \csname b0\… (defines \b0 \a1 \b1 … 3 more)
 $ satex query typeset -f 09-progressive.tex --set limits.seconds=60
 5:6  paragraph  end3
 6:15  page  page 1
@@ -809,17 +754,12 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
+</div>
 
-```sh
-$ satex trace --format compact -f 09-progressive.tex --set limits.seconds=60
-l.5 \a ⇒ \ifnum 0<3 \expandafter \def \csname b0\… (defines \b0 \a1 \b1 … 3 more)
-```
+**What SaTeX does.** Supercompilers ([Sørensen and Glück](https://arxiv.org/abs/1005.5278), [Leuschel](https://doi.org/10.1007/3-540-36377-7_17)) stop when a new configuration embeds an earlier one (homeomorphic embedding) and replace both by their most specific generalization (anti-unification). This catches a loop whose key grows every pass, which an equality test misses. Each new definition makes a new version of the program.
 
-</details>
 
-**What SaTeX does.** Supercompilers ([Sørensen and Glück](https://arxiv.org/abs/1005.5278), [Leuschel](https://doi.org/10.1007/3-540-36377-7_17)) stop when a new configuration embeds an earlier one (homeomorphic embedding) and replace both by their most specific generalization (anti-unification). This catches a loop whose key grows every pass, which an equality test misses. Together with the self-modifying view of problem 2, each new definition is a new version of the program, not a new program.
-
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -829,13 +769,13 @@ l.5 \a ⇒ \ifnum 0<3 \expandafter \def \csname b0\… (defines \b0 \a1 \b1 … 
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>.....</code></td><td><code>.....</code></td><td>✓</td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>.....</code></p>
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f r2-growing-key.tex --set limits.seconds=60
+l.4 \grow ⇒ \ifnum \numexpr 0<5 .\grow {\numexpr 0+1…
 $ satex query typeset -f r2-growing-key.tex --set limits.seconds=60
 4:9  paragraph  .....
 5:15  page  page 1
@@ -845,18 +785,13 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
-
-```sh
-$ satex trace --format compact -f r2-growing-key.tex --set limits.seconds=60
-l.4 \grow ⇒ \ifnum \numexpr 0<5 .\grow {\numexpr 0+1…
-```
-
-</details>
+</div>
 
 ### 10. The engine is not fixed
 
 pdfTeX, XeTeX and LuaTeX differ in fonts, line breaking and Lua callbacks.
+
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -865,13 +800,14 @@ pdfTeX, XeTeX and LuaTeX differ in fonts, line breaking and Lua callbacks.
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>pdfTeX</code></td><td><code>pdfTeX</code></td><td>✓</td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>pdfTeX</code></p>
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f 10-engine.tex --set limits.seconds=60
+l.3 \ifdefined\directlua ⇒ false
+l.3 \ifdefined\XeTeXversion ⇒ false
 $ satex query typeset -f 10-engine.tex --set limits.seconds=60
 3:69  paragraph  pdfTeX
 4:15  page  page 1
@@ -881,15 +817,7 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
-
-```sh
-$ satex trace --format compact -f 10-engine.tex --set limits.seconds=60
-l.3 \ifdefined\directlua ⇒ false
-l.3 \ifdefined\XeTeXversion ⇒ false
-```
-
-</details>
+</div>
 
 ### 11. A document is a fixpoint computation
 
@@ -901,6 +829,8 @@ Inside one run the output routine is a cycle of its own: it runs when a page fil
 
 In this example the label moves away from the page the last run recorded. The kept `.aux` says page 1, so this run breaks the page and writes page 2. The next run reads 2, does not break, and writes 1 again. latexmk gives up after its maximum number of runs.
 
+<div class="ran-both agree-covers">
+
 ```tex
 \documentclass{article}
 \usepackage{refcount}
@@ -911,18 +841,27 @@ The label was on page \pageref{x}.
 \end{document}
 ```
 
-<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>
-<tr><td><code>The label was on page 1.</code></td><td><code>The label was on page <b>⟨?⟩</b>.</code></td><td>⊇</td></tr>
-<tr><td><code>Here.</code></td><td><code>Here.</code></td><td>✓</td></tr>
+<p>⊇ SaTeX's result covers pdflatex's text and is less precise:</p>
+<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
+<tr><td>⊇</td><td><code>The label was on page 1.</code></td><td><code>The label was on page <b>⟨?⟩</b>.</code></td></tr>
+<tr><td>✓</td><td><code>Here.</code></td><td><code>Here.</code></td></tr>
 </table>
 
 Why:
 
 - `⟨?⟩`: l.4 sets a character the run could not compute.
 
-<details><summary>Computed text</summary>
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
+$ satex trace --format compact -f 11-fixpoint.tex --set limits.seconds=60
+l.4 \pageref ⇒ \__cmd_start:nNNnnn {s}\pageref  \pagere… (defines \l__cmd_environment_bool \l__cmd_args_tl \l__cmd_fn_tl … 18 more)
+l.5 \getpagerefnumber ⇒ \romannumeral \ltx@ifundefined {r@x}{\ex…
+l.5 \ifnum\getpagerefnumber{x}=1 ⇒ undecided
+l.5 \getpagerefnumber ⇒ \romannumeral \ltx@ifundefined {r@x}{\ex…
+l.5 \ifnum\getpagerefnumber{x}=1 ⇒ undecided
+l.5 \newpage ⇒ \if@noskipsec \ifx \@nodocument \relax \… (defines \par \@outputbox@reinsertbskip \@elt … 147 more)
+l.6 \label ⇒ \@bsphack \begingroup \UseHookWithArgume… (defines \thepage \protect \reserved@a)
 $ satex query typeset -f 11-fixpoint.tex --set limits.seconds=60
 4:2  paragraph  The label was on page ⟨?⟩.
 5:38  page  page 1 → 2 maybe
@@ -935,39 +874,133 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>Trace</summary>
+</div>
+
+**What SaTeX does.** satex runs the build itself, as latexmk does, and never needs a file an engine wrote. The files a run writes live in a virtual file system, and the first run starts without any. When a run ends, a file it read back starts another round only where a changed line names a key the run read (a reference, a citation, a key it used) or a macro it expanded or defined (`\@abspage@last` at each shipout, a note column's `\slnc@note`), up to `limits.build_runs` rounds. A line nobody refers to, or one that only changes what a table of contents sets, needs no other round: what such a round would refine is typesetting alone. 
+
+A round resumes from the last checkpoint before the first read of a changed file, so the part of the document before it is not analyzed again. A file in which a round changed a line already there (a label's page, a counter written back) is from then on the join of what the rounds wrote, so its text only grows and the build settles. 
+
+Lines only added, as `\bibcite` after the bibliography's first round, stay exact. A build stopped by `limits.build_runs` while files still change reports the limit. Past the last round, what still changes is joined the same way: a [widening](https://doi.org/10.1145/512950.512973) of the [Kleene iteration](https://en.wikipedia.org/wiki/Kleene_fixed-point_theorem) the build is. 
+
+The files an earlier engine run left on disk are read only with `load.build_files`.
+
+### 12. When a name is looked up decides what it means
+
+`\def` keeps a name in the body, `\edef` replaces it by what it means now. `\expandafter` and `\noexpand` move that moment token by token.
+Two macros with the same text can therefore differ, and only the order of the run tells which one is meant.
+
+<div class="ran-both agree-equal">
+
+```tex
+\documentclass{article}
+\begin{document}
+\def\who{Ann}
+\def\late{Hello, \who}
+\edef\early{Hello, \who}
+\def\who{Bob}
+\late{} and \early
+\end{document}
+```
+
+<p>✓ pdflatex and SaTeX agree: <code>Hello, Bob and Hello, Ann</code></p>
+
+<details><summary>What ran, and what SaTeX computed</summary>
 
 ```sh
-$ satex trace --format compact -f 11-fixpoint.tex --set limits.seconds=60
-l.4 \pageref ⇒ \__cmd_start:nNNnnn {s}\pageref  \pagere… (defines \l__cmd_environment_bool \l__cmd_args_tl \l__cmd_fn_tl … 18 more)
-l.5 \getpagerefnumber ⇒ \romannumeral \ltx@ifundefined {r@x}{\ex…
-l.5 \ifnum\getpagerefnumber{x}=1 ⇒ undecided
-l.5 \getpagerefnumber ⇒ \romannumeral \ltx@ifundefined {r@x}{\ex…
-l.5 \ifnum\getpagerefnumber{x}=1 ⇒ undecided
-l.5 \newpage ⇒ \if@noskipsec \ifx \@nodocument \relax \… (defines \par \@outputbox@reinsertbskip \@elt … 147 more)
-l.6 \label ⇒ \@bsphack \begingroup \UseHookWithArgume… (defines \thepage \protect \reserved@a)
+$ satex trace --format compact -f 12-expansion-time.tex --set limits.seconds=60
+l.5 \who ⇒ Ann
+l.7 \late ⇒ Hello, \who 
+l.4 \who ⇒ Bob
+l.7 \early ⇒ Hello, Ann
+$ satex query typeset -f 12-expansion-time.tex --set limits.seconds=60
+7:6  paragraph  Hello, Bob and Hello, Ann
+8:15  page  page 1
+assumption  page-one-arm
+assumption  clock-assumed
 ```
 
 </details>
 
-**What SaTeX does.** satex runs the build itself, as latexmk does, and never needs a file an engine wrote. The files a run writes live in a virtual file system, and the first run starts without any. When a run ends, a file it read back starts another round only where a changed line names a key the run read (a reference, a citation, a key it used) or a macro it expanded or defined (`\@abspage@last` at each shipout, a note column's `\slnc@note`), up to `limits.build_runs` rounds. A line nobody refers to, or one that only changes what a table of contents sets, needs no other round: what such a round would refine is typesetting alone. A round resumes from the last checkpoint before the first read of a changed file, so the part of the document before it is not analyzed again. A file in which a round changed a line already there (a label's page, a counter written back) is from then on the join of what the rounds wrote, so its text only grows and the build settles. Lines only added, as `\bibcite` after the bibliography's first round, stay exact. A build stopped by `limits.build_runs` while files still change reports the limit. Past the last round, what still changes is joined the same way: a [widening](https://doi.org/10.1145/512950.512973) of the [Kleene iteration](https://en.wikipedia.org/wiki/Kleene_fixed-point_theorem) the build is. The files an earlier engine run left on disk are read only with `load.build_files`.
+</div>
 
-## Direction
+**What SaTeX does.** It expands at the moment TeX expands, with the definition in force there. Each use in the [graph](how-satex-works.md#10-the-graph-of-definitions-and-uses) points to the definition it read.
 
-Two goals are fixed. A result is exact, or over-approximated and reported: SaTeX is never silently wrong. Every run ends: the line guard bounds the steps per source line, whatever the precision.
+### 13. Code runs far from where it stands
 
-The open work is speed. SaTeX runs the real kernel and package code, so a document costs what each TeX operation costs, times how many run. The goal is a cost per operation within 10x of pdfTeX's. Today a plain command (`\relax`, a macro call, `\def`, a character) costs tens of times as much, often close to 100x, and a box more. Costs are counted in instructions, never in wall time: `scripts/bench.py` reports them, and a micro document that runs one command in a loop gives its price per command. A change must keep `--stats` and the findings identical.
+`\aftergroup` and `\afterassignment` put a token aside for later, `\everypar` and the LaTeX hooks insert code at places the document never names.
+The call and its effect are in different groups, often in different files.
 
-- **Certain heads.** A command whose meaning and operands lie concrete in the token list (`\relax`, characters, a macro call with whole arguments, `\let`, `\def`, a count set to digits) makes no choice. It runs once, with no start snapshot to rerun it from and no environment fork (`Machine::certain_head`). The fast tier (`fast`) runs TeX's own rules over such tokens in a loop of its own.
-- **Record once.** A dependency is recorded once per call site and meaning version, and invalidated when the name is defined again. It is never recorded per execution. A call site decided on known arguments opens no record again while what it read stands.
-- **Loop detection stays per execution.** Repeats, unread input and call shapes compare a round with the round before. They are the termination argument, so they cannot be recorded once.
-- **The ceiling of skipping snapshots is low.** With every head taken as certain (an unsound probe), a real document got only 5.5 % cheaper. Its cost lies in macro expansion itself: reading arguments, delimited scans, and the bookkeeping per call.
+<div class="ran-both agree-equal">
 
-Open soundness red: `documents::notecolumn_loop_over_slnc_file` reports a false `missing-number`. Bisected to commit d9ed1e41 (input frames held by value). The suspect is `same_frame`: `Input::save_into` keeps a frame below the top when `same_frame` takes it for a copy, where the old code compared the frame's box itself.
+```tex
+\documentclass{article}
+\newcount\notes
+\begin{document}
+\def\note{\aftergroup\count}
+\def\count{\advance\notes1 [\the\notes]}
+{\note\itshape one} {two}
+{\note\note three}
+\end{document}
+```
 
-## Where satex is still wrong or stuck
+<p>✓ pdflatex and SaTeX agree: <code>one[1] two three[2][3]</code></p>
 
-Each example runs under a 60 second limit.
-This list is computed when the page is built: every example above whose table has a row marked ✗.
+<details><summary>What ran, and what SaTeX computed</summary>
 
-None: every example above is computed exactly or covered soundly.
+```sh
+$ satex trace --format compact -f 13-later.tex --set limits.seconds=60
+l.2 \newcount ⇒ \e@alloc \count \countdef {\count 10}\in… (defines \notes)
+l.6 \note ⇒ \aftergroup \count 
+l.6 \itshape ⇒ \not@math@alphabet \itshape \mathit \fon… (defines \delayed@f@adjustment \f@shape@saved \f@series@saved … 26 more)
+l.4 \count ⇒ \advance \notes 1 [\the \notes ]
+l.7 \note ⇒ \aftergroup \count 
+l.4 \count ⇒ \advance \notes 1 [\the \notes ]
+$ satex query typeset -f 13-later.tex --set limits.seconds=60
+6:17  paragraph  one[1] two three[2][3]
+8:15  page  page 1
+assumption  page-one-arm
+assumption  clock-assumed
+```
+
+</details>
+
+</div>
+
+**What SaTeX does.** The tokens put aside are part of the [state](how-satex-works.md#what-satex-knows-at-a-point), and the end of the group or the assignment reads them. So a finding there can still name the command that put them aside.
+
+### 14. An error does not end the run
+
+TeX repairs an error and goes on: it inserts a missing number, drops a token, closes a group. The text after an error depends on the repair.
+An analysis that stops at the first error sees nothing of the rest, and one that skips the line gets another document.
+
+<div class="ran-both agree-equal">
+
+```tex
+\documentclass{article}
+\begin{document}
+\dimen0=\missing 3pt
+Width \the\dimen0.
+\end{document}
+```
+
+<p>✓ pdflatex and SaTeX agree: <code>Width 3.0pt.</code></p>
+
+<details><summary>What ran, and what SaTeX computed</summary>
+
+```sh
+$ satex trace --format compact -f 14-recovery.tex --set limits.seconds=60
+l.4 \the\dimen0. ⇒ 3.0pt
+$ satex query typeset -f 14-recovery.tex --set limits.seconds=60
+4:2  paragraph  Width 3.0pt.
+5:15  page  page 1
+assumption  page-one-arm
+assumption  clock-assumed
+```
+
+</details>
+
+</div>
+
+**What SaTeX does.** It repairs as [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) does and goes on, and reports the error with the line that caused it.
+
+

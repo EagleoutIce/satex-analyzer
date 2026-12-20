@@ -1,0 +1,7 @@
+\documentclass{article}
+\newsavebox\word
+\newdimen\size
+\begin{document}
+\sbox\word{Hello}\size=\wd\word
+\ifdim\size>1cm wide\else narrow\fi
+\end{document}

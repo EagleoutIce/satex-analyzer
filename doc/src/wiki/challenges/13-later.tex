@@ -1,0 +1,8 @@
+\documentclass{article}
+\newcount\notes
+\begin{document}
+\def\note{\aftergroup\count}
+\def\count{\advance\notes1 [\the\notes]}
+{\note\itshape one} {two}
+{\note\note three}
+\end{document}

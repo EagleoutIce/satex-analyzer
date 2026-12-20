@@ -13,13 +13,13 @@ This chapter builds on [what TeX does](../../SEMANTICS.md). The [formal model](f
 
 One invariant holds everywhere: a construct is followed **exactly**, or its result is **over-approximated** with a diagnostic, or a **named assumption** (`analysis.assume_*`) stands in and is reported. The [soundness invariant](#soundness-invariant) states it in full.
 
-- [`Value`](#value-what-a-control-sequence-or-register-holds) and [the set lift `OneOf`](#the-set-lift-oneof)
-- [Character codes](#character-codes-as-sets), [colors](#colors-color-and-colors), [meaning sets](#meaning-sets-what-a-control-sequence-may-mean)
-- [Modes and boxes](#modes-and-box-dimensions), [unknown text](#unknown-text-the-textclass-lattice), [category sets](#category-sets-as-a-lattice-element), [argument types](#argument-types-the-ty-lattice)
-- [Files written in the run](#files-written-in-the-run), [names from unknown text](#names-from-unknown-text), [call summaries](#call-summaries-what-a-call-did-twice)
-- [The join](#the-join-in-general), [precision limits](#precision-limits-where-the-domains-stop-being-precise), [known limits](#known-limits), [the soundness invariant](#soundness-invariant)
+- [`Value`](#values) and [the set lift `OneOf`](#sets-of-values)
+- [Character codes](#character-codes-as-sets), [colors](#colors), [meaning sets](#meaning-sets)
+- [Modes and boxes](#modes-and-box-dimensions), [unknown text](#unknown-text), [category sets](#category-sets-as-a-lattice-element), [argument types](#argument-types)
+- [Files written in the run](#files-written-in-the-run), [names from unknown text](#names-from-unknown-text), [call summaries](#call-summaries)
+- [The join](#the-join-in-general), [precision limits](#where-precision-is-lost), [known limits](#known-limits), [the soundness invariant](#soundness-invariant)
 
-## `Value`: what a control sequence or register holds
+## Values
 
 [`src/engine/value.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/value.rs): every kind has an exact value, a hull, a bounded set of either, and a top.
 
@@ -35,12 +35,12 @@ The bounded set is `OneOf` for every kind (below). Code that does not inspect th
 
 - **Numbers through text.** `\the`, `\number` of a bounded number give one token of typed digits that carries its `Num`. A later scan reads the `Num` back, so a bound survives text and a recursion over it ends.
 - **Typed digits** stay inside the interval their name spells, even after a widening join.
-- **Loop heads keep the digits both passes spell where they differ.** Where two passes of a head differ only in digit runs, a run they spell differently keeps the tokens both spell alike at its start and end, and only the part between becomes one typed token, of a length only where both agree, so a bound that grows each pass still settles. The five zeros after a differing digit, which a delimited argument counts, keep their place.
-- **Typed digits of few numbers.** Texts that are each one number join to one token of typed digits over their hull. While the numbers fit `limits.value_set` the token also keeps the set (`OneOf`). A number scan reads the set back as it does a register's (`abs_exact`), so `\ifnum` decides member by member. An `\edef` that expands a macro of two texts to `7` or `70` so stays 7 or 70, not 7..70, and takes no path.
+- **Loop heads keep the digits both passes spell where they differ.** Where two passes of a head differ only in digit runs, a run they spell differently keeps the tokens both spell alike at its start and end, and only the part between becomes one typed token, of a length only where both agree, so a bound that grows each pass still settles.
+- **Typed digits of few numbers.** Texts that are each one number join to one token of typed digits over their hull. While the numbers fit `limits.value_set` the token also keeps the set (`OneOf`). A number scan reads the set back as it does a register's (`abs_exact`), so `\ifnum` decides member by member. An `\edef` that expands a macro with the texts `7` and `70` yields `7` or `70`, not the range 7 to 70, and takes no path.
 - **One token of typed digits** is one number on a path. `\ifx` calls two macros equal when they hold the same tokens and all they hold of unknown is typed digits. Other unknown text may differ between copies.
 - **Tests.** `\ifnum` and `\ifdim` decide by the interval, `\ifpdfabsnum` by the interval of the absolute values.
 - **Not zero.** An interval around 0 may exclude 0 (`Num::nz`, a reduced product with the sign). A failed test against 0 sets it, and a join or widening keeps it only where both sides exclude 0. So `[-6,-1]` joined with `[1,6]` is never 0 for `\ifnum ...=0`, and a number told apart from 0 has no one-digit arm `0`.
-- **Digits then typed digits** (`9` then digits in 331..350) read as one number in an interval: appending the digits of `d` grows with `d`, so the ends give 9331..9350. supp-pdf's register loop compares such a number.
+- **Digits then typed digits** (`9` then digits in 331..350) read as one number in an interval: appending the digits of `d` grows with `d`, so the ends give 9331..9350. A register loop compares such a number.
 - **Digits then typed digits of either sign** part by sign there. A `-` ends the digits, so `1\x` is 1 and then `-` and the magnitude on one path, and more digits on the other (`part_sign`). `\numexpr 1\x` may be below 0.
 - **Past the largest number** the scan's interval stops at 2147483647, as TeX reads on at it ([tex.web § 445](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L8773)): `1` then any digits is 11 or more.
 - **Digits then one whole typed number**, printed by `\number`, are those tokens again, not a fresh number of their hull. TeX prints what it read, leading zeros dropped ([§ 65](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L1613)). Where the value may pass the largest number, only typed digits a macro read whole to put them back together print so. So l3fp's `\int_value:w 1 \token_to_str:N #1` keeps the `1` that `1 #1` takes off again.
@@ -52,7 +52,7 @@ The bounded set is `OneOf` for every kind (below). Code that does not inspect th
 - **An undecided `\ifcase` whose arms are one character each** (`\alphalph`'s letters, l3int's hex digits) takes no path: the arm is one one-of token over the characters the selector may pick, and the conditional stays open behind it until its `\fi`, as TeX leaves an arm with its closer behind ([tex.web § 509](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L9875)). l3int's `\exp_after:wN \exp_after:wN \if_case:w` expands that closer next. Arms of commands, an empty arm and arms of several characters stay paths: one token would stand where TeX has none or several. In a paragraph the token is typeset as text of its class (`characters_in_a_paragraph`).
 - **Token lists** past the set keep their frame: pgfmath's operand stacks with different tops join to one stack whose top is typed digits, so a delimited pop still finds its braces.
 
-## The set lift: `OneOf`
+## Sets of values
 
 `Value::OneOf` is the one set lift `Set_k(D)` for every kind: a few values, each exact or a hull. `{[0pt,10pt], [100pt,110pt]}` stays two ranges, not `[0pt,110pt]`.
 
@@ -63,11 +63,11 @@ The bounded set is `OneOf` for every kind (below). Code that does not inspect th
 | test | `\ifnum`/`\ifdim` decide member by member. When members disagree, each arm keeps the narrowed part that passes (`Num::narrow`). The arms rejoin at `\fi`. A test of an expression that is one register plus a constant (`\numexpr\count1-10`) narrows that register by the bound minus the constant, in `\ifnum` and in each `\ifcase` arm. So does a test of a box's length (`\ht`, `\wd`, `\dp`), and of a dimension `\the` printed and a macro kept (its fraction's name carries the print). A name a join left one of several such texts reads as their hull where no path parts. |
 | arithmetic | `Num::lift` on the hull: exact at a point, else the interval's corners (cut at zero). An overflow clips, a 32-bit wraparound ([tex.web § 1238](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L23134)) widens to the whole word range. |
 
-Macro bodies use the same lift as [meaning sets](#meaning-sets-what-a-control-sequence-may-mean) (`limits.meaning_set`).
+Macro bodies use the same lift as [meaning sets](#meaning-sets) (`limits.meaning_set`).
 
 ## Category codes
 
-Every character has one of TeX's sixteen category codes ([The TeXbook, chapter 7](https://ctan.org/pkg/texbook)). Pages here link each "category N" to its row.
+Every character has one of TeX's sixteen category codes ([The TeXbook, chapter 7](https://ctan.org/pkg/texbook)). Other pages link to a row here by its category number.
 
 | Code | Category |
 |---|---|
@@ -90,9 +90,9 @@ Every character has one of TeX's sixteen category codes ([The TeXbook, chapter 7
 
 ### Category sets as a lattice element
 
-A character whose category is not pinned keeps the set of categories it may have, one bit each (`CatcodeTable::unknown`, [tex.web § 232](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L4811)). A join unions the sets, the save stack restores them (per group, only the first save of a slot on each path joins: it is what the group's end leaves), and `\the\catcode` reads them as a set of numbers. Callers ask `cats` or `is_unknown` before trusting `get`.
+A character whose category is not pinned keeps the set of categories it may have, one bit each (`CatcodeTable::unknown`, [tex.web § 232](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L4811)). A join unions the sets, the save stack restores them (per group, only the first save of a slot on each path joins: it is what the group's end leaves), and a category set by `\global` or under `\globaldefs` stays past it. Where only some paths set it globally, the group's end leaves both. Also, `\the\catcode` reads them as a set of numbers. Callers ask `cats` or `is_unknown` before trusting `get`.
 
-The table a LaTeX format hands to the document is the kernel run's own for ASCII, and under pdfTeX for the bytes 128-255, which utf8.def makes active and reads characters from: latex.ltx's loops make `^^@` invalid (15), the control characters 1-31 active, tab a space, `^^J` other and `^^L` active. The format cache stores these codes. XeTeX and LuaTeX read characters, whose codes are the engine's own.
+The table a LaTeX format hands to the document is the kernel run's own for ASCII, and under pdfTeX for the bytes 128-255, which utf8.def makes active and reads characters from: The kernel makes `^^@` invalid (15), the control characters 1-31 active, tab a space, `^^J` other and `^^L` active. The format cache stores these codes. XeTeX and LuaTeX read characters, whose codes are the engine's own.
 
 ## Character codes as sets
 
@@ -102,14 +102,14 @@ Code table entries (`\lccode`, `\uccode`, `\sfcode`, `\mathcode`, `\delcode`, [t
 - A set with an invalid member, or any set for `\mathcode`, becomes `Unknown`.
 - `\lowercase`/`\uppercase` ([tex.web § 1288](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L23608)) turn a character with a few possible codes into one token for the shifted characters, categories kept. An unknown code gives unknown text.
 
-## Colors: `Color` and `Colors`
+## Colors
 
 An xcolor color is `Color { model, components }`, one `Num` per component in xcolor's units. A binding holds `Colors`, a component-wise hull.
 
 - **Join**: the hull per component. Two models never join: converting would invent a value xcolor never stored, so the binding widens to `Unknown`.
 - A few exact colors are a `OneOf`, as for every kind.
 
-## Meaning sets: what a control sequence may mean
+## Meaning sets
 
 After a join of paths that disagree, a `Binding` ([`src/engine/env.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/env.rs)) keeps the possible meanings in `may` (at most `limits.meaning_set`). Code that does not look at the set reads the meaning as unknown.
 
@@ -124,14 +124,14 @@ After a join of paths that disagree, a `Binding` ([`src/engine/env.rs`](https://
 | format cache | stores the set with the meaning: installed without it, a kernel name such as LuaLaTeX's `para/end` hook would be unknown, and a maybe-undefined one certainly defined |
 | widening | only where a later pass runs from the join, see the list below |
 
-- **Only "undefined" added**: a set that gained no defined meaning over what the head had (a name defined on one pass, not yet on another) stays the join, in either reach. It cannot grow further, so it is its own widening, and code in it (pgfmath's dispatch macros) is still run as code (`defined_grows`).
+- **Only "undefined" added**: a set that gained no defined meaning over what the head had (a name defined on one pass, not yet on another) stays the join, in either reach. It cannot grow further, so it is its own widening, and code in it (pgfmath's dispatch macros) is still run as code.
 - **Where structure is kept** (`Reach::Joined`): a loop head's join, and a loop summary's join when the body runs once more from it. The members are every text a reaching path holds. A pass that writes another text reaches the loop again and widens further.
 - **Texts that differ only in numbers** where a number is data (it begins the text, an argument `{1.5pt}` or a value `\pgf@x=1.5pt`), with control sequences between them, join to one text at once, each differing number typed digits (`numbers_join`). A set would part a path per text at every expansion: pgf's path buffer holds a coordinate per path. A number that is part of a command (`\count1`) or a text of numbers alone keeps its set.
 - **Lists of names** (texts of known control sequences only, such as LaTeX's float queues `\@elt\bx@A…`) keep their set while it fits `limits.meaning_set`, even when it grows. A float moves between lists, and its box stays a box. Past the limit they become one typed text that may hold their names in any order and number (`names_hull`, at most `limits.text_names` names). Running it runs `\@elt` on those boxes, never unknown code.
 - **Texts with the same operators** (`+`, `.`) between runs at the same places keep them, with one typed token per run, before digit runs are merged. `12+1` and `345+1` widen to a printed integer, `+`, `1`. A `-` that begins a run is its sign. Runs alike in all texts stay as they are.
 - **Printed integers** (`0`, or no leading zero, after a `-` or not) widen to a printed integer of the most digits, after one unknown sign character where one may be negative (`printed_hull`). They never widen to digits that may read `08`.
 - **Texts of other shapes** that differ only in digit runs become texts with typed digits, up to the set's bound. Slices of one printed number count as that number (`unslice`).
-- **Everywhere else** (`Reach::Havoc`: a summary toward the loop's entry, a summary cut short, a call summarized by its effect, a group end not followed) an unseen write may be any text of its kind. Macros with the same prefixes become one macro of unknown text of their classes, length-bounded when all are (`macro_hull`), unless all members are one text. Pointers, texts that are each exactly one known name (microtype's `\MT@font`), stay exactly one of those names: their set while it fits `limits.meaning_set`, the one meaning for one name (`one_names`). The length all texts share is kept, as `macro_hull` keeps it, so `\string` spells one of the names. A set with "undefined" keeps it. Anything else is an unknown meaning.
+- **Everywhere else** (`Reach::Havoc`: a summary toward the loop's entry, a summary cut short, a call summarized by its effect, a group end not followed) an unseen write may be any text of its kind. Macros with the same prefixes become one macro of unknown text of their classes, length-bounded when all are, unless all members are one text. Pointers, texts that are each exactly one known name (microtype's `\MT@font`), stay exactly one of those names: their set while it fits `limits.meaning_set`, the one meaning for one name (`one_names`). The length all texts share is kept, so `\string` spells one of the names. A set with "undefined" keeps it. Anything else is an unknown meaning.
 
 A widened macro whose members all hold a token holds one too, so `\ifx` can still tell it from a primitive, a character or a macro with parameters. Typed text that may be empty does not count as a token, and a token for one of several texts joins by the class of those texts.
 
@@ -156,7 +156,7 @@ The list's tail (`Last`) is what `\lastskip`, `\lastkern`, `\lastpenalty` and `\
 | box | hbox or vbox where the packing tells it, which `\lastbox` takes back ([tex.web § 1080](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20962)), also after `\unvbox`. A paragraph's last line is an hbox unless a mark, insertion or `\vadjust` may follow it ([tex.web § 655](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L12999)). A paragraph the line breaker set whole keeps every line on the recorded list: its interline glue, the hbox with its list's natural width, and the penalty between lines ([tex.web §§ 889](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17420)–[890](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17438)). So `\lastbox` takes the lines back one by one with their sizes, and `\unhbox` of one adds its width. The last row of an alignment keeps its size and its columns' widths where all are known, so `\lastbox` gives the row and then each cell, between 0pt and the row's height, as a span leaves an empty box ([tex.web § 809](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15920)). A paragraph with no legal break that is alone on its vertical list is one line whatever it holds ([tex.web § 863](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L16982)): where its size is not known, the line keeps the list's height and depth as intervals, `\lastbox` takes it, and the list is empty after. Material that may move out of the line (a mark, an insertion, `\vadjust`) keeps the line unknown. An inline formula goes to the line breaker as pieces between its breakpoints and spacing glue ([tex.web §§ 760](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L14963)–[767](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15091)): a penalty after each binary and relation atom, glue that stretches but is no breakpoint ([§ 866](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17054)). Where a piece is not known (a binary atom turned ordinary, stretchable explicit glue, a fraction of the whole list) the formula is one unknown item. A list `\lastbox` empties is 0pt wide. A box of unknown kind, or an item that may be a box, is never read as no box. |
 | mixed kinds | `Last::Unknown`, still holding the join of each reading (zero where of another kind) |
 
-Where the tail is not known at all, an engine quantity is still in its own range, never any word: `\lastnodetype` from -1, `\badness` 0..1000000, `\currentifbranch` -1..1, a glue order 0..4, each bound wide enough for every engine's codes (`last_item_range`).
+Where the tail is not known at all, an engine quantity is still in its own range, never any word: `\lastnodetype` from -1, `\badness` 0..1000000, `\currentifbranch` -1..1, a glue order 0..4, each bound wide enough for every engine's codes.
 
 A list also counts the items it holds at least, so an internal vertical list with items left never reads `-1` ([tex.web §§ 1080](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20962), [1105](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21264)).
 
@@ -179,7 +179,7 @@ A font keeps what a character reads of it (the name its metrics come from, its s
 | display math | the paragraph's lines before it ([tex.web § 1145](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21755)), then the penalties, skips and the formula's box in display style ([§§ 1199](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L22500)–[1205](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L22604)), `\prevgraf` plus three. `\predisplaysize` is not followed: each skip is the join of the normal and the short one. A number beside the formula joins with one on its own line unless it surely fits. Display style takes an operator's successor and limits, `sup1`, `\mathchoice`'s first list. A display-style fraction widens. |
 | `\unhbox`, `\unvbox` | the natural size recorded at packing ([tex.web § 1110](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21332)), the tail kept, an hbox's recorded items go back onto the list, so a paragraph breaks them |
 | `\write`, `\openout`, `\closeout` | nothing when `\immediate`, else a whatsit ([tex.web §§ 1352](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L24702), [1375](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L24937)) |
-| `\pdfextension` | a whatsit or nothing, of no size ([LuaTeX manual, "PDF extensions"](https://ctan.org/pkg/luatex)) |
+| `\pdfextension` | a whatsit or nothing, of no size ([LuaTeX manual § 3.2.2](https://ctan.org/pkg/luatex)) |
 | `\discretionary` | its unbroken text ([tex.web §§ 651](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L12946), [1119](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21419)) |
 | unknown box | `Dim::ANY` for all sizes |
 
@@ -216,7 +216,7 @@ A paragraph in a vertical box is broken as `line_break` does it ([tex.web §§ 8
 - **Hyphenation** ([tex.web §§ 919](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L18072)–[965](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L18820)) uses the format's own `\patterns` and `\hyphenation` (`src/engine/hyph.rs`). Each found gap is a may-hyphen (`·` in the typeset view). A one-line paragraph gets none ([tex.web § 902](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17669)). An unknown language or `\lccode` marks every gap. A ligature hyphenates by its letters ([tex.web § 898](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17617)). Inside it the discretionary breaks to its first letters and the hyphen, then the rest ([tex.web §§ 913](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17967)–[916](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L18031)).
 - Line parameters are read at `\par`. If they changed after a line was set, the sizes widen.
 
-## Unknown text: the `TextClass` lattice
+## Unknown text
 
 Unknown text has a class: the set of token kinds it may hold ([`src/engine/tex.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/tex.rs)). Classes are ordered by inclusion.
 
@@ -279,7 +279,7 @@ A one-of token stands for one of a few texts (a joined `\@currenvir`, `v` plus `
 - An expanding scan that may not part expands each text on its own (`expand_members`). A text may lead back to the token (`\a` is `x` or `y\a`): met again inside its own expansion, the token is unknown text.
 - A read that splits it (`\ifx`, `\csname`, a scan, a keyword) narrows it on each path to the texts that path took (`split_one_of_groups`, [`src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs)). Every copy on that path, in a macro, an argument or a name being built, then holds those texts.
 - A `\csname` whose paths join inside the name keeps per name what each path took, and narrows again when it parts per name.
-- A token read from a macro a join left one of several texts (`\exp_after:wN` on a joined `\g_x_prop`) remembers that macro while every make of it read it unchanged (`Carried::owners`). When its texts differ in the control sequences they run, not only in data, a split narrows the macro too, and a delimited scan that would cut every text into a part before and after the delimiter parts per text instead, since two separate tokens lose which part goes with which. So a property list tested flat on a path is flat when the put reads it again. Texts that differ only in data (pgfmath's digits) stay joined.
+- A token read from a macro a join left one of several texts (`\exp_after:wN` on a joined `\g_x_prop`) remembers that macro while every make of it read it unchanged. When its texts differ in the control sequences they run, not only in data, a split narrows the macro too, and a delimited scan that would cut every text into a part before and after the delimiter parts per text instead, since two separate tokens lose which part goes with which. So a property list tested flat on a path is flat when the put reads it again. Texts that differ only in data (pgfmath's digits) stay joined.
 - A token register a join left several lists is read the same way: `\the\toks` gives one one-of token, on one path, which remembers the register. A copy (`\toks0=\toks2`), an `\edef` or a typeset box takes it whole. Only a read that tells the lists apart (`\ifx`, a delimited scan) parts, a path per answer, and where the lists differ in code it keeps the register at the lists that path took. Once every `\the` parted a path per list, also where nothing was decided.
 - A delimited argument never ends in a known text without the delimiter ([tex.web § 392](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L8022)). So a delimited scan over a one-of token with such a text next to others parts by kind: texts with unknown text that may hold the delimiter, known texts without it, known texts with it (`scan_one_of`). The last end the argument at their own delimiter, each with its own rest. Where the scan still ends in the token as unknown text, the argument takes each text up to its first delimiter, never a text with its delimiter (`split_prefix`).
 - A `\csname` that may not part again keeps a one-of token of characters as one of the names it spells. That name holds one of their meanings, an undefined one `\relax`. A definition of it may give each of those names its meaning.
@@ -301,7 +301,7 @@ Typed text may carry a maximum token count (`LEN_MARK`, at most 20).
 | the rest after reading one token | one less, 0 is no text |
 | a join | the larger bound, a collapsed run sums them |
 
-A loop pass that has strictly less left to read is not counted against `limits.widen_after` (`pass_bound`), so such loops run exactly to their end. Less means fewer lines left in the open `\read` streams, or as many and less pending bounded input. Typed text counts by its bound, one of several texts by its longest text. So a loop that peels records off a list joined from lists of several lengths (l3str's `c \s__str N \s__str` records of a string of unknown length) reads every record exactly, and no pass widens the list to text that lost its separators. A loop over a file satex wrote (scrlayer-notecolumn's `.slnc` read-back) thus reads each line exactly, and no join of its passes turns a line's text into code. A [loop summary](#call-summaries-what-a-call-did-twice) widens what its passes wrote against the loop's start: bounds no pass moved stay, moved ones go to the end of their range, and a widened token list keeps its frame.
+A loop pass that has strictly less left to read is not counted against `limits.widen_after` (`pass_bound`), so such loops run exactly to their end. Less means fewer lines left in the open `\read` streams, or as many and less pending bounded input. Typed text counts by its bound, one of several texts by its longest text. So a loop that peels records off a list joined from lists of several lengths (l3str's `c \s__str N \s__str` records of a string of unknown length) reads every record exactly, and no pass widens the list to text that lost its separators. A loop over a file satex wrote (scrlayer-notecolumn's `.slnc` read-back) thus reads each line exactly, and no join of its passes turns a line's text into code. A [loop summary](#call-summaries) widens what its passes wrote against the loop's start: bounds no pass moved stay, moved ones go to the end of their range, and a widened token list keeps its frame.
 
 ### Names from unknown text
 
@@ -316,7 +316,7 @@ A loop pass that has strictly less left to read is not counted against `limits.w
 - A definition may reach every name with a meaning that its unknown part can spell: the known text around it, characters of the part's class, as many as its length allows. Each such name may now mean the new meaning too (a weak update). Past `limits.text_names` such names none is touched, and the name is assumed to redefine none of them (`unknown-name-defines-fresh`, an assumption).
 - A name of wholly unknown text adds no family. It is assumed fresh (`unknown-name-defines-fresh`, an assumption): it defines no undefined name. Otherwise one such definition would make every `\ifcsname` undecided. The rest of the run rests on that assumption: an error after it is a possible one ([When a finding is certain](#when-a-finding-is-certain)). Its text must have a bounded length to reach names with a meaning.
 
-## Argument types: the `Ty` lattice
+## Argument types
 
 [`src/analysis/roles.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/roles.rs) types each argument of a command by what TeX read it as. The record numbers them by their place in the usage line, optional ones counted.
 A type stands for the texts an argument may hold, so a type is below another when every text it admits the other admits too.
@@ -325,221 +325,79 @@ A register's name is text of its value's kind, because a scanner reads the regis
 
 ```mermaid
 flowchart LR
-  t0["any"]:::top
-  t1["quantity"]:::quantity
-  t2["number"]:::quantity
-  t3["dimen"]:::quantity
-  t4["glue"]:::quantity
-  t5["muglue"]:::quantity
-  t6["box"]:::quantity
-  t7["register"]:::register
-  t8["control sequence"]:::cs
-  t9["conditional"]:::cs
-  t10["options"]:::key
-  t11["date, at least"]:::text
-  t12["text"]:::text
-  t13["name"]:::text
-  t14["definition body"]:::text
-  t15["overlay specification"]:::text
-  t16["tl variable"]:::expl3
-  t17["str variable"]:::expl3
-  t18["clist variable"]:::expl3
-  t19["seq variable"]:::expl3
-  t20["prop variable"]:::expl3
-  t21["fp variable"]:::expl3
-  t22["bool variable"]:::expl3
-  t23["regex variable"]:::expl3
-  t24["coffin variable"]:::expl3
-  t25["flag variable"]:::expl3
-  t26["intarray variable"]:::expl3
-  t27["cctab variable"]:::expl3
-  t28["count register"]:::register
-  t29["dimen register"]:::register
-  t30["skip register"]:::register
-  t31["muskip register"]:::register
-  t32["toks register"]:::register
-  t33["box register"]:::register
-  t34["read register"]:::register
-  t35["write register"]:::register
-  t36["counter"]:::register
-  t37["dimen name"]:::register
-  t38["skip name"]:::register
-  t39["muskip name"]:::register
-  t40["toks name"]:::register
-  t41["box name"]:::register
-  t42["read name"]:::register
-  t43["write name"]:::register
-  t44["key"]:::key
-  t45["label"]:::key
-  t46["citation key"]:::key
-  t47["option key"]:::key
-  t48["pgf key"]:::key
-  t49["environment name"]:::key
-  t50["declared key"]:::key
-  t51["index entry"]:::key
-  t52["color name"]:::key
-  t53["code language"]:::key
-  t54["file"]:::file
-  t55["TeX file (.tex)"]:::file
-  t56["package (.sty)"]:::file
-  t57["class (.cls)"]:::file
-  t58["bibliography database (.bib)"]:::file
-  t59["bibliography style (.bst)"]:::file
-  t60["biblatex bibliography style (.bbx)"]:::file
-  t61["biblatex citation style (.cbx)"]:::file
-  t62["theme (.sty)"]:::file
-  t63["graphic file"]:::file
-  subgraph g0_register[" "]
-    direction LR
-    t7
-    t32
-    t33
-    t34
-    t35
-  end
-  t0 --> g0_register
-  subgraph g8_expl3[" "]
-    direction LR
-    t19
-    t20
-    t21
-    t22
-    t23
-    t24
-    t25
-    t26
-    t27
-  end
-  t8 --> g8_expl3
-  subgraph g12_text[" "]
-    direction LR
-    t11
-    t14
-    t15
-  end
-  t12 --> g12_text
-  subgraph g13_register[" "]
-    direction LR
-    t36
-    t37
-    t38
-    t39
-    t40
-    t41
-    t42
-    t43
-  end
-  t13 --> g13_register
-  subgraph g44_key[" "]
-    direction LR
-    t45
-    t46
-    t47
-    t48
-    t49
-    t50
-    t51
-    t52
-    t53
-  end
-  t44 --> g44_key
-  subgraph g54_file[" "]
-    direction LR
-    t55
-    t56
-    t57
-    t58
-    t59
-    t60
-    t61
-    t62
-    t63
-  end
-  t54 --> g54_file
+  t0["any"]:::ty-top
+  t1["quantity"]:::ty-quantity
   t0 --> t1
+  t2["number"]:::ty-quantity
   t1 --> t2
+  t3["dimen"]:::ty-quantity
   t4 --> t3
+  t4["glue"]:::ty-quantity
   t1 --> t4
+  t5["muglue"]:::ty-quantity
   t1 --> t5
+  t6["box"]:::ty-quantity
   t2 --> t6
+  t7["register<br/>toks register<br/>box register<br/>read register<br/>write register"]:::ty-register
+  t0 --> t7
+  t8["control sequence"]:::ty-cs
   t0 --> t8
+  t9["conditional"]:::ty-cs
   t8 --> t9
+  t10["options"]:::ty-key
   t0 --> t10
+  t11["date, at least<br/>definition body<br/>overlay specification"]:::ty-text
+  t12 --> t11
+  t12["text"]:::ty-text
   t0 --> t12
+  t13["name"]:::ty-text
   t12 --> t13
-  t8 --> t16
-  t16 --> t17
-  t16 --> t18
-  t2 --> t28
-  t3 --> t29
-  t4 --> t30
-  t5 --> t31
-  t13 --> t44
-  t13 --> t54
-  classDef top fill:#eef0f2,stroke:#8a8f98,color:#1f2328
-  classDef quantity fill:#dbeafe,stroke:#3b82f6,color:#1f2328
-  classDef register fill:#ffedd5,stroke:#f97316,color:#1f2328
-  classDef key fill:#ede9fe,stroke:#8b5cf6,color:#1f2328
-  classDef file fill:#ccfbf1,stroke:#14b8a6,color:#1f2328
-  classDef cs fill:#fee2e2,stroke:#ef4444,color:#1f2328
-  classDef expl3 fill:#fef9c3,stroke:#ca8a04,color:#1f2328
-  classDef text fill:#dcfce7,stroke:#22c55e,color:#1f2328
+  t14["tl variable"]:::ty-expl3
+  t8 --> t14
+  t15["str variable"]:::ty-expl3
+  t14 --> t15
+  t16["clist variable"]:::ty-expl3
+  t14 --> t16
+  t17["seq variable<br/>prop variable<br/>fp variable<br/>bool variable<br/>regex variable<br/>coffin variable<br/>flag variable<br/>intarray variable<br/>cctab variable"]:::ty-expl3
+  t8 --> t17
+  t18["count register"]:::ty-register
+  t2 --> t18
+  t19["dimen register"]:::ty-register
+  t3 --> t19
+  t20["skip register"]:::ty-register
+  t4 --> t20
+  t21["muskip register"]:::ty-register
+  t5 --> t21
+  t22["counter<br/>dimen name<br/>skip name<br/>muskip name<br/>toks name<br/>box name<br/>read name<br/>write name"]:::ty-register
+  t13 --> t22
+  t23["key"]:::ty-key
+  t13 --> t23
+  t24["label<br/>citation key<br/>option key<br/>pgf key<br/>environment name<br/>declared key<br/>index entry<br/>color name<br/>code language"]:::ty-key
+  t23 --> t24
+  t25["file"]:::ty-file
+  t13 --> t25
+  t26["TeX file (.tex)<br/>package (.sty)<br/>class (.cls)<br/>bibliography database (.bib)<br/>bibliography style (.bst)<br/>biblatex bibliography style (.bbx)<br/>biblatex citation style (.cbx)<br/>theme (.sty)<br/>graphic file"]:::ty-file
+  t25 --> t26
+  classDef ty-top fill:#eef0f2,stroke:#8a8f98,color:#1f2328
+  classDef ty-quantity fill:#dbeafe,stroke:#3b82f6,color:#1f2328
+  classDef ty-register fill:#ffedd5,stroke:#f97316,color:#1f2328
+  classDef ty-key fill:#ede9fe,stroke:#8b5cf6,color:#1f2328
+  classDef ty-file fill:#ccfbf1,stroke:#14b8a6,color:#1f2328
+  classDef ty-cs fill:#fee2e2,stroke:#ef4444,color:#1f2328
+  classDef ty-expl3 fill:#fef9c3,stroke:#ca8a04,color:#1f2328
+  classDef ty-text fill:#dcfce7,stroke:#22c55e,color:#1f2328
 ```
 
-The diagram follows `Ty::parent`, one colour per family: the top `any` (grey), quantities (blue), registers (orange), keys and options (purple), files (teal), control sequences (red), expl3 variables (yellow) and text (green). Each type is its own node. Three or more types below one parent, with none below them, stand in one stacked cluster. `nothing` is below every type and left out. The labels are the ones signatures and hovers show. In each example the `⟨…⟩` part has the type. The table names the type above only where the label does not show it.
+The picture follows `Ty::parent`, one color per family: the top `any` (grey), quantities (blue), registers (orange), keys and options (purple), files (teal), control sequences (red), expl3 variables (yellow) and text (green). Three or more types below one parent share a box when nothing is below them. `nothing` is below every type and left out.
 
-| Label | Meaning | Example |
-|---|---|---|
-| `any` | no information, the join of unrelated types |  |
-| `quantity` | a number, dimen, glue or muglue | `\numexpr1+⟨\dimexpr 1pt\relax⟩` is read as a quantity |
-| `number` | ⟨number⟩, read by `scan_int` | `\penalty⟨100⟩` |
-| `dimen` | ⟨dimen⟩, read by `scan_dimen`, below `glue` | `\kern⟨2pt⟩` |
-| `glue` | ⟨glue⟩, a dimen with optional stretch and shrink | `\hskip⟨1pt plus 1fil⟩` |
-| `muglue` | ⟨mudimen⟩ or ⟨muglue⟩ | `\mskip⟨3mu⟩` |
-| `count register` | a count register an assignment names, below `number` | `\advance⟨\count@⟩ by 1` |
-| `box` | a box register's number, below `number` | `\setbox⟨0⟩\hbox{}` |
-| `dimen register` | a dimen register an assignment names, below `dimen` | `\advance⟨\parindent⟩ by 1pt` |
-| `skip register` | a skip register an assignment names, below `glue` | `\advance⟨\parskip⟩ by 1pt` |
-| `muskip register` | a muskip register an assignment names, below `muglue` | `\advance⟨\medmuskip⟩ by 1mu` |
-| `toks register`, `read register`, `write register` | the other registers an assignment names | `⟨\toks@⟩={a}` |
-| `register` | a register of a kind the text does not fix, what a body assigns `#1` to | `\def\x#1#2{\advance⟨#1⟩ by #2}` |
-| `text` | balanced text of any kind | `\textbf{⟨a name or code⟩}` |
-| `name` | characters forming a name, below `text` | `\csname ⟨foo⟩\endcsname` |
-| `counter` | the name of a LaTeX counter, `c@⟨counter⟩`, below `name` | `\setcounter{⟨section⟩}{1}` |
-| `⟨kind⟩ name` | the name of a register of that kind a `\csname` forms | `\csname dimen⟨foo⟩\endcsname` |
-| `key` | a key of no known kind, below `name` | `\mykey{⟨x⟩}` of unknown role |
-| `label` | a label a command defines or references, below `key` | `\ref{⟨sec:intro⟩}` |
-| `citation key` | a bibliography entry's key | `\cite{⟨knuth84⟩}` |
-| `option key` | an option or key a key list names | `\usepackage[⟨draft⟩]{x}` |
-| `pgf key` | a key pgfkeys stores under its family's path, below `option key` | `\draw[⟨thick⟩]` is `/tikz/thick` |
-| `environment name` | an environment's name, below `key` | `\begin{⟨itemize⟩}` |
-| `declared key` | a key a document command declares and others read by its name, below `key` | `\gls{⟨graph⟩}` after `\newglossaryentry{graph}` |
-| `index entry` | a term an index or glossary program sorts, below `key` | `\index{⟨source⟩}` |
-| `file` | a file of no known kind, below `name` | `\input{⟨a⟩}` read as `.bib` and `.tex` |
-| `TeX file (.tex)` | a file read as TeX source | `\input{⟨chapter1⟩}` |
-| `package (.sty)` | a package | `\usepackage{⟨amsmath⟩}` |
-| `class (.cls)` | a document class | `\documentclass{⟨article⟩}` |
-| `bibliography database (.bib)` | a BibTeX database | `\bibliography{⟨refs⟩}` |
-| `bibliography style (.bst)` | a BibTeX style | `\bibliographystyle{⟨plain⟩}` |
-| `biblatex bibliography style (.bbx)` | a biblatex bibliography style | `\usepackage[style=⟨authoryear⟩]{biblatex}` |
-| `biblatex citation style (.cbx)` | a biblatex citation style | `\usepackage[citestyle=⟨numeric⟩]{biblatex}` |
-| `theme (.sty)` | a package the code names by a prefix around the text, below `file` | `\usetheme{⟨Madrid⟩}` |
-| `graphic file` | a figure, its extension decided by the run | `\includegraphics{⟨fig⟩}` |
-| `control sequence` | a control sequence an assignment defines | `\def⟨\foo⟩{}` |
-| `conditional` | a conditional `\newif` defines, `\if⟨name⟩`, below `control sequence` | `\newif⟨\ifdraft⟩` |
-| `tl variable`, `seq variable`, `prop variable`, `fp variable`, `bool variable`, `regex variable`, `coffin variable`, `flag variable`, `intarray variable`, `cctab variable` | an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`) | `\tl_set:Nn⟨\l_my_tl⟩{x}` |
-| `str variable`, `clist variable` | a string or comma list, which expl3 keeps as token lists, below `tl variable` | `\str_set:Nn⟨\l_my_str⟩{x}` |
-| `options` | the key list a load takes in its optional argument | `\usepackage⟨[a,b]⟩{x}` |
-| `overlay specification` | text a command reads between `<` and `>`, beamer's overlay specification, below `text` | `\only<⟨2-⟩>{x}` |
-| `definition body` | a definition's replacement text, code, below `text` | `\def\x{⟨\kern1pt⟩}` |
-| `nothing` | no text, below every type |  |
+The [types page](types.md#all-types) lists each type with an example.
 
 - **Join**: the nearest type above both (`Ty::join`). A dimen and a skip register give `glue`, a label and a citation key give `key`, a `.bib` and a `.tex` use give `file`. The lattice is a tree, so disagreeing uses never stay a set.
 - **expl3 variables.** A name a definition reads (`get_r_token`) while a module function of a variable kind runs (`\tl_…:N…`, `\seq_…:c…`) is a variable of that kind: what the run did, not the name's suffix. Register-backed kinds (`int`, `dim`, `skip`, `muskip`, `box`, `ior`/`iow`) are registers of their kind.
 - **Where types come from.** A scanner's read of the argument (`Facts::types`, joined per place). Else its role (a label is a `key`, a load a `file`, `\bibdata` a `.bib`). Else its macro's body (`roles::assigned`, [tex.web §§ 1057](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20524), [1224](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L22902)): `#1` after `\penalty` is a number, `#1` heading an assignment a `register`, `#1` inside `\csname` a `name`.
 - **Overlays and themes.** Text a macro's parameter text reads between literal `<` and `>` (`\def\a<#1>`) is an `overlay specification`, so beamer's `\only<2->` is typed by its code, not by its name. A package a load names behind a prefix of the code's own (`beamertheme⟨name⟩.sty`) is a `theme`.
 - **Wrappers** inherit the types of arguments they hand on whole.
-- **Use.** Types order what an editor offers. They add no narrowing to the run: the scanners already read into the [value domains](#value-what-a-control-sequence-or-register-holds).
+- **Use.** Types order what an editor offers. They add no narrowing to the run: the scanners already read into the [value domains](#values).
 
 ## Files written in the run
 
@@ -559,7 +417,7 @@ The diagram follows `Ty::parent`, one colour per family: the top `any` (grey), q
 - **Reads** see the run's files first ([tex.web § 537](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L10365)), then the disk. A file neither written nor on disk is absent ([tex.web § 1275](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L23509)).
 - **`\openin` streams** hold the texts each may read and where in each it stands, an interval of lines. A join keeps both sides' texts and the hull of their places. Widened, a place that moved may be anywhere up to the text's end. `\ifeof` and `\read` part the path per place, each exact. Past `limits.value_set` places the stream is unknown. An unknown line stands for any number of lines, none too: `\read` of it gives unknown text and leaves the stream on it, after it, or one line further (closed past the end), and before unknown lines only `\ifeof` is undecided. A stream number in an interval parts the path per stream ([tex.web § 435](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L8639)).
 
-## Call summaries: what a call did twice
+## Call summaries
 
 [`src/analysis/machine/calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/calls.rs) summarizes a call by its effect, so parsers that read unknown text one token at a time (pgfmath, l3fp, calc, listings) converge after two runs.
 
@@ -567,14 +425,14 @@ The diagram follows `Ty::parent`, one colour per family: the top `any` (grey), q
 | --- | --- |
 | key | the macro's definition, the call site, the control sequences in its arguments |
 | record | the first `limits.call_summary_after` (2) runs over unknown operands run the real body and record the names written and read. Runs over known operands are not recorded. Calls a scan expands are not recorded either. |
-| apply | from the third call, if an operand is unknown text or a meaning set: the recorded writes are joined, widened (`widen_slot`) and assigned. The body is skipped. One `call-summarized` imprecision per key. A name a run read but did not write, with a precise value then, must hold that value now for at least one run, else the call runs. That run must have had the same argument tokens too, and each of its unknown ones must stand for at least what this call's stands for (`args_alike`): `\ifx#1c` may decide otherwise for another character. Any name counts, not only count registers. |
+| apply | from the third call, if an operand is unknown text or a meaning set: the recorded writes are joined, widened (`widen_slot`) and assigned. The body is skipped. One `call-summarized` imprecision per key. A name a run read but did not write, with a precise value then, must hold that value now for at least one run, else the call runs. That run must have had the same argument tokens too, and each of its unknown ones must stand for at least what this call's stands for. `\ifx#1c` may decide otherwise for another character. Any name counts, not only count registers. |
 | relate | a name every run left as the same text of its own arguments' typed numbers (slices spelling one whole count as it) gets that text of this call's numbers, not the widened join. `\pgfmath@bgroup@strip` of a new number thus keeps it whole and typed. |
 | own | the key ignores characters, so `\cnt+1` and `max(\cnt,10)` share one. A write that holds tokens of its run's arguments, where this call's arguments differ, describes no other call: the call runs. |
 | never | runs that read on in the file, change a catcode, leave a group, conditional or mode, add to a list, write different names, accumulate (`x` then `x…`), update a macro or token list they read before writing it (a stack push or pop: what it held below differs per call, and runs that agree say nothing of it. A register they update is no reason: its joined value widens to its range), or leave code rather than data. Such a key always runs the real body. |
 
 A macro that peels unknown text at a delimiter puts the rest back and splits it again on the next level. Past `limits.rest_splits` (8) splits of one rest at one site, that rest counts as having no more delimiters, so the loop ends.
 
-### Learned effects: what a definition's runs teach
+### Learned effects
 
 A parser that reads an unknown number forks at each digit, and no digit model ends that. Its runs on other values already show what it leaves, and each is a run of the real code. So a run of a definition that keeps forking stops there and leaves what those runs left. A call whose operands are known forks nowhere, so it always runs for real. An unknown operand reached through a register, a macro or `\the` is found where it first decides something, with no look at the arguments.
 
@@ -591,7 +449,7 @@ A parser that reads an unknown number forks at each digit, and no digit model en
 
 This is the named assumption `call-learned-effect` (`analysis.assume_call_learned_effect`): the call writes what its runs wrote, and raises nothing on the unknown value. If no run has taught it anything, the call runs as before. Sampling the type's values instead would need a machine snapshot and a run per sample at each call. No extra runs are needed, because the document makes them anyway.
 
-### Kept effects: exact replay of a repeated call
+### Kept effects
 
 A drawing calls the same producers again and again: a key handler, a point computation, a loop over the same list. A run on known values is a function of what it read. So a main-loop call that ran `limits.call_memo_steps` steps (100 by default) keeps its effect, and a later call of the same code on the same arguments, while every name the run read holds what it held, makes the run's assignments instead of running. Nothing is approximated: a replay leaves the state the run would leave.
 
@@ -618,7 +476,7 @@ A drawing calls the same producers again and again: a key handler, a point compu
 
 Inside a package that is cached, nothing is kept: a replayed load runs no calls, so a cold and a warm run see the same.
 
-### Package caches: a load as a function of what it found
+### Package caches
 
 A package cache stores a load in segments. Each segment is a function of the state it found. Three kinds of dependence, from weak to strong:
 
@@ -636,7 +494,7 @@ A package cache stores a load in segments. Each segment is a function of the sta
 - **A request line is stored once per context.** Other packages loaded before change what the line does, not what follows it. Where the stored line does not fit, it alone is recorded again, and the chain goes on after it.
 - **Ambient texts are parameters character by character.** In a recorded load, `\pdfcreationdate` and `\jobname` give tokens tagged with their place in the text (`Span::TAG`). Each character is a leaf of its own (its code), and the text's length and spaces another. Where a tagged token is read, the segment reads its leaf exactly. Two reads only move it and depend on the shape alone: a macro argument whose delimiters hold no character of its category, and a `\def` body. A definition or `\let` that stores tagged tokens keeps them as holes, filled from the leaves where it is served. Expanding such a macro moves them on (`Env::meaning_to_move`). Any other read of its text reads every leaf it holds. A tagged token a segment stores elsewhere (a token register) is read exactly at the segment's end. A call that meets a tagged token keeps no effect. So datetime2, which takes the date apart by macro arguments, is served at every date: the year and day it stores are the serving date's, and its test on the zone keys on the zone's characters alone.
 
-### The line guard: termination
+### The step limit of a line
 
 One check bounds every run, whatever the precision: `Machine::check_budget` charges every step (token read, driver pass, replay) to the source line being read, summed over all paths. A replayed package charges no line.
 
@@ -650,15 +508,15 @@ A line's budget is `limits.line_steps` in the preamble, where a line loads a pac
 
 A widened expl3 variable keeps the shape of its kind. Its name gives the kind (`\l_x_fp` is an `fp`). The ends that all the kind's constants share (`\c_zero_fp`, `\c_nan_fp`, ...) stay, around typed text of the classes between them. So an `fp` stays `\s__fp \__fp_chk:w` … `;`, and the module's parsers find their delimiters. This is the named assumption `variable-kind-shape` (`analysis.assume_variable_kind_shape`): only the module's functions write such a variable. A kind whose constants share no end (`tl`) widens as before.
 
-### Pages: one arm past a budget
+### Pages past a budget
 
-A float of unknown height parts the output routine at every `\ifdim` that tries to place it. Followed, the routine ran once per arm of every float, tens of paths stood side by side inside one shipout, and a thesis never ended. Widening there was no better: it made what the routine wrote unknown, fonts and file lists included.
+A float of unknown height parts the output routine at every `\ifdim` that tries to place it. Followed, the routine ran once per arm of every float, tens of paths stood side by side inside one shipout, and the analysis did not finish on real documents. Widening there was no better: it made what the routine wrote unknown, fonts and file lists included.
 
 So where floats and page parts land is assumed, not followed. Past `limits.output_forks` choices in a run (0 by default), a choice undecided inside an output routine, or in the text of a `\clearpage` around one, takes its first arm and parts no path: a float fits where it is tried, a loop around a page clear ends (`analysis.assume_page_one_arm`, reported as `page-one-arm`). A package command that asked how full the page is (`\pagetotal`, `\pagegoal` and the like) and then chooses takes its last arm the same way, the one where its box fits: a breakable `tcolorbox` goes on the page whole. What the other arms would do is not followed, so an error only they raise is not reported. A call that meets its last round's state again, with such an assumed arm the last choice since, would loop forever on it. That arm adds no state, so the choice's next meeting takes its next arm (the exit from the same state) instead of a cut: `\@killglue` on unknown material ends, and nothing is widened. A loop whose values are new in every round never meets its state again: `multicols` tries one column height after the other. So a choice that took its assumed arm `limits.heads_apart` times with nothing read in between takes the next arm as well. The arm taken learns no value from its test (no path took the other arm): a page count compared with the last page's number stays the interval it was, where it had become that number and was written to the `.aux` as such.
 
-Where a mark lands on the page is assumed too. `\pdfsavepos` saves a position that `\pdflastxpos` and `\pdflastypos` read, or that a `\write` expands at shipout. satex does not place lines on pages, so each reads as the page's middle (`analysis.assume_positions`, reported as `position-assumed`). Marks then compare as one point: soulpos finds every underline on one line, and zref's positions are known numbers. Read as any number instead, each pair of marks soulpos compares parted a path, and the next build run parted a path at every underline that reads it. The point is the middle, not 0: a note column computes its notes' room from the page's height minus the position, and at 0 it carried a note to the next page, so the build gained a page every run. With the assumption off, a position is any number: a mark may sit off the page.
+Where a mark lands on the page is assumed too. `\pdfsavepos` saves a position that `\pdflastxpos` and `\pdflastypos` read, or that a `\write` expands at shipout. satex does not place lines on pages, so each reads as the page's middle (`analysis.assume_positions`, reported as `position-assumed`). Marks then compare as one point. Read as any number instead, each pair of compared marks would part a path. The point is the middle, not 0: a note column computes its notes' room from the page's height minus the position, and at 0 it carried a note to the next page, so the build gained a page every run. With the assumption off, a position is any number: a mark may sit off the page.
 
-A random number is any number of its range. Only one that a package draws while it loads is assumed, to be the middle of the range (`analysis.assume_package_random`, reported as `random-assumed`). Such a draw makes an id: tagpdf names its namespace by one, and read as unknown digits it made every structure element of a tagged document unknown.
+A random number is any number of its range. Only one that a package draws while it loads is assumed, to be the middle of the range (`analysis.assume_package_random`, reported as `random-assumed`). Such a draw makes an id, so a read as unknown digits would make the id unknown.
 
 Calls nested deeper than `limits.call_rec_depth` are neither learned from nor summarized: the record stack is shared between paths, so its length is the cost of a call. A choice inside a value scan counts against `limits.site_forks` times `limits.scan_site_factor`: a scan's arms join where it ends, but a walker over unknown text forks per token.
 
@@ -678,14 +536,14 @@ Rules that keep cuts sound and convergent:
 - **Unwinding** drops token lists and closes the conditionals and groups their text opened ([tex.web §§ 281](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L6035)–[283](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L6070)), widening values a group restores. A name in the dropped text that is undefined becomes of unknown meaning: the rest may define it (`\newcommand\foo` cut before its definition). Levels left open become [stacks as intervals](#stacks-as-intervals). An opener may stand in a list that ended before the cut. Its group stays open, and its closer went with the text. A `}` that then meets such `\begingroup`s above a `{` group closes them first (`unbalanced-path`, an assumption). This holds only while the lists the cut left are read.
 - **The output routine** is a unit: an open output group ([tex.web § 989](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19360)), flushed with its conditionals when it ends ([tex.web § 1100](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21213)).
 
-## After an edit: the last run's rest
+## After an edit
 
 An edit reruns little. The run resumes at the last saved state whose input is unchanged. It stops where its state meets the last run's again: from there the last run's rest is this run's. Nothing is approximated. The result is the full run's.
 
 | Step | Rule |
 | --- | --- |
 | resume | at the last saved state that read nothing changed. A file it has open must begin as it did. A project file's size is one unknown number per file with as many digits as the size has, or `0` for an empty one: `\IfFileExists` and `\include` ask for it before they open the file (l3file's `\file_full_name:n`, which takes it apart digit by digit), and typing must not change what they read. An edit that changes the number of digits does. `analysis.file_size_digits: false` knows no length: 1 to 2³¹-1, a fork per length. Two reads of one file are one token, so the test of `name` against `name.tex` is decided. |
-| place | the first edit at a place finds no state of the last run nearby. The old text is run again from the state before it, only to save states: one at the edit's line, `limits.checkpoints_after_edit` on the first lines past it between paragraphs. It is the last run again, checked by the files it reads. It looks at most `limits.checkpoint_meet_steps` steps past the edit, and no further than the last run's next state between paragraphs (one inside a paragraph cannot be met). The language server does this ahead, while idle, for the line of the last request at the caret (a code action, a highlight, a completion): the edit that follows finds its states placed (`placedSteps` 0 in `satex/runInfo`). The run stops for any message. Where the last run has less than `cache.rejoin_steps` left after the state before the edit, a run from the command line places nothing. The language server and `--watch` always do, as the next edits there use the states too. |
+| place | the first edit at a place finds no state of the last run nearby. The old text is run again from the state before it, only to save states: one at the edit's line, `limits.checkpoints_after_edit` on the first lines past it between paragraphs. It is the last run again, checked by the files it reads. It looks at most `limits.checkpoint_meet_steps` steps past the edit, and no further than the last run's next state between paragraphs (one inside a paragraph cannot be met). The language server does this ahead, while idle, for the line of the last request at the caret (a code action, a highlight, a completion): the edit that follows finds its states placed. The run stops for any message. Where the last run has less than `cache.rejoin_steps` left after the state before the edit, a run from the command line places nothing. The language server and `--watch` always do, as the next edits there use the states too. |
 | meet | at a line start between paragraphs where the last run saved a state with the same text left to read. Modes, lists, conditionals, groups, saves, files written and held, names, facts and the graph must be equal. Counts that are absolute (source read, assignments, groups) compare by how long ago when made since the runs parted. |
 | delta | bindings may differ. Per name the run keeps the step of its last read or write. A name the last run's rest never touched keeps this run's binding to the end. One it touched ends the reuse, and the run goes on. |
 | lists | a recorded list (a paragraph's items, a page's boxes) is named by where it was made. The run begins with every list the last run made, each under its name, so one list has one name in both and its own new lists come after. Without that the runs do not meet. |
@@ -703,7 +561,7 @@ An edit that adds a fact row or a graph vertex (a new `\label`, a typed command)
 Every domain joins the same way: **hull plus bounded union**. It keeps the exact members while they fit the limit and takes the hull otherwise. The join never fails.
 
 - **Undecided splits** (a conditional, a meaning set, a mode test) run each arm separately, then join the environments, globals included. With `arm_joins` (default), arms inside an `\edef` body join where they meet in the body: twelve tests are twelve splits, not 4096 runs.
-- **What a join keeps.** A name one arm defined is that definition or undefined. It runs with the definition, and each run is a possible "Undefined control sequence", hung on the conditionals its definitions hang on ([tex.web § 370](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7723)). A test of it (`\ifx`, `\ifdefined`, `\ifcsname`) parts the arms by its answer. Registers join their values. A group's end restores what either path saved there. Only a path that saved nothing there leaves its current value in the join ([tex.web § 283](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L6070)). Paths in different groups join in the groups of the path that goes on. A summary goes on in the groups of its last pass. A group only the other path stood in leaves its writes at the joined level. Differing catcodes or pending `\afterassignment`/`\aftergroup` tokens keep paths apart, up to two per place. Differing pending prefixes (`\global`, `\long`, `\protected` on one path only) keep them apart until the assignment took them.
+- **What a join keeps.** A name one arm defined is that definition or undefined. It runs with the definition, and each run is a possible "Undefined control sequence", hung on the conditionals its definitions hang on ([tex.web § 370](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7723)). A test of it (`\ifx`, `\ifdefined`, `\ifcsname`) parts the arms by its answer. Registers join their values. A group's end restores what either path saved there. Only a path that saved nothing there leaves its current value in the join ([tex.web § 283](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L6070)). Paths in different groups join in the groups of the path that goes on. A summary goes on in the groups of its last pass. A group only the other path stood in leaves its writes at the joined level. Differing catcodes or pending `\afterassignment`/`\aftergroup` tokens keep paths apart, up to two per place. Paths that left another number of braces open in an alignment's cell stay apart until it ends, since an `&` ends the cell on one of them only ([tex.web § 342](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7257)). Passes of one loop that do so join, and no `&` is then taken for the cell's end as it is read. Differing pending prefixes (`\global`, `\long`, `\protected` on one path only) keep them apart until the assignment took them.
 - **A joined macro in an expanding scan** (`\edef`, `\write`): one of several texts is read a path per text where a text holds a token that expands. The scan reads each text on, so the stored text holds what TeX's expansion leaves ([tex.web § 477](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L9381)). Texts of plain data stay one token. Where no more paths may part the texts are stored as they are.
 - **Scheduling.** The path furthest behind runs next, so paths that can meet do. Paths at a join point (`analysis.join_paths_at`, the end of an output routine) wait there until the running path has passed them: further on, between two commands, in their mode, so their texts meet. Then they join and run on as paths behind. A path at an output routine's end inside a command waits on, since the command may fire the routine again (a `\clearpage` loop). No path is dropped: the end state joins every path that ended (one gap remains, see Known limits). Ends that wait to run different code still join their effects, never pick one.
 - **Text given back.** A scan that gives up (an argument taken to end in unknown text) gives back the document text it read by moving the file back, not by holding the tokens. The path then stands where one that never read the text does, so both meet where the statement ends. Held tokens would count as read, and the path would stay ahead of the others to the end of the file.
@@ -755,13 +613,13 @@ Arms of an undecided conditional that reach its `\fi` go on as one path (`fi_mar
 | --- | --- |
 | `limits.choices` per command | the conditional is widened: both arms skipped, one unknown token in their place (`undecided-condition`) |
 | `limits.choices` inside an expanding scan of text (`\edef`, `\expanded`) | the scan ends as a whole: its pending expansions go, what it opened is closed, and the rest of its text is one unknown token for all its paths (`undecided-condition`). An expanding scan assigns nothing, so the token covers every arm. Skipping only the conditional would let the code after `\fi` (l3fp's parser) run on text no arm made |
-| `limits.scan_forks` (64) undecided choices in one number scan, replays and the scans inside it counted | at its next new choice the expansion around the scan is cut, as at a region limit: it leaves one unknown token, and what it assigned is unknown (`undecided-number`). Ending the number scan alone is not enough: what takes the number (l3fp's dispatch) runs on text no arm made, and its runaways refute every path. Inside an expanding scan of text that scan ends instead, as in the row above: what took the number is text of it too. l3fp runs a whole computation in one `\romannumeral`: on unknown digits it parted 1.7M times (`round(\pdfuniformdeviate 300/7)`, 1154 s) |
+| `limits.scan_forks` (64) undecided choices in one number scan, replays and the scans inside it counted | at its next new choice the expansion around the scan is cut, as at a region limit: it leaves one unknown token, and what it assigned is unknown (`undecided-number`). Ending the number scan alone is not enough: what takes the number (l3fp's dispatch) runs on text no arm made, and its runaways refute every path. Inside an expanding scan of text that scan ends instead, as in the row above: what took the number is text of it too. l3fp runs a whole computation in one `\romannumeral`: on unknown digits it forks at every digit, so the cut applies) |
 | `limits.alike` waiting paths at one place | paths whose input differs only in text join |
 | `limits.paths` | the two furthest back are cut to their shared input levels and joined |
 | fork backstop at a hot site | no new arm, except for paths a look-ahead parted that cannot be joined (other input): they get their arms, since following one would be unsound. Under a cut one is followed and the cut summarizes the region |
 | fork backstop at an argument end | a delimited argument that may end at a place or read on. For the call's last parameter one path reads on: the argument from that place is unknown text covering both ends, and what the other end leaves to run, its delimiter too, may run (`unforked-argument-end`). Before another parameter, and at a literal of the parameter text, the arms leave the input at different places, which no path covers: the hot site does not refuse that fork, a one-of split there either. A one-of whose split is refused at the call's last parameter is read on like unknown text, its end covered alike |
 
-Paths join between two commands where they stand alike: same input, conditionals, groups and scans (`absorb`). Inside an expansion two paths stay apart while both run next a switch each set to another test (`\let\ifhit\iftrue` on one, `\iffalse` on the other): joined there, the test would part them again at once, as a second choice with the arms' other differences unpaired. They join behind it. Only a switch counts: kept apart before any command bound differently (pgfmath's macros in a loop), paths piled up and a loop summary lost a conditional of pgf's rounded corners. Measured on a TikZ node with unknown height, `limits.alike` 8 takes 2.8k forks, 16 takes 5.1k.
+Paths join between two commands where they stand alike: same input, conditionals, groups and scans (`absorb`). Inside an expansion two paths stay apart while both run next a switch each set to another test (`\let\ifhit\iftrue` on one, `\iffalse` on the other): joined there, the test would part them again at once, as a second choice with the arms' other differences unpaired. They join behind it. Only a switch counts: kept apart before any command bound differently (pgfmath's macros in a loop), paths piled up and a loop summary lost a conditional of pgf's rounded corners.
 
 #### Code a join makes unknown
 
@@ -785,14 +643,14 @@ Joining pending code into unknown text keeps what it may do (`may_run`):
 - Only data joins that way. Paths whose pending code differs never join until a common point. Code differs only between passes of one loop.
 - What a `_` or `^` awaits of the next token (its operand, its script group) is the path's own. Paths take turns between commands, so a shared flag would make one path's `_` the operand of another's. Paths that differ in it stand at different points and do not join. Passes of a loop that differ in it await nothing.
 - The same code is not the same when the paths bind its names apart. Two paths of one parser whose `\pgfmath@parse@next` reads the next token in two of its states stand at different points: past `limits.alike` they wait on, not joined (`reads_alike`). Joined, the token and the text it reads lost their pairing, and the parse read a `+` as a number.
-- A path raising an error with an exact cause (a certainly undefined name) is dropped: the document is assumed to compile. Library code that redefines `\fi` drops its path too. One rule decides every such refutation (`may_refute`): only a fault library code opened, never during a probe or once no path compiles (errors kept). A dropped path waits in case no path compiles. It is settled once the running path, alone, closed the file the fault stood in or reads on in a later line of it (`settle_closed`): kept longer, it held the fork open and no later line of a package was a checkpoint for its cache.
+- A path raising an error with an exact cause (a certainly undefined name) is dropped: the document is assumed to compile. Library code that redefines `\fi` drops its path too. One rule decides every such refutation (`may_refute`): only a fault library code opened, never during a probe or once no path compiles (errors kept). A dropped path waits in case no path compiles. It is settled once the running path, alone, closed the file the fault stood in or reads on in a later line of it (`settle_closed`).
 - A scan library code opened that runs past the main file's end on a path that is kept says the analysis ended early (`analysis-ended-early`), not that the document lacks its end. A chapter's end, or a refuted path, hides no `missing-end`.
 - A cut keeps the lists holding the document's own text, and one in an output routine ends only the routine ([tex.web § 1100](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21213)). The list the cut command was reading goes in any case: it stands mid-command, and a loop body copied into `\iterate` would otherwise run on, the conditional it opened still open.
 - A call dropped in text a cut left takes its arguments with it. A `\fi` there of a conditional open below may have been TeX's, so that level becomes `many`: closed or still open (`unbalanced-conditional`, an assumption).
 - A conditional widened past `limits.choices` reads the tokens its arms' last macros take past its `\fi` only when they are whole on every text they stand for. A one-of token with a member that closes a conditional (a `\fi` an argument read took from a rest that may be empty) stays in the input and runs, a path per member, so no `\fi` is lost in data.
 - A conditional's level ends with the file it began in. A skip of it that reaches that end past an approximation ends there too, with the levels its skipped text opened (`unbalanced-conditional`, an assumption). Without an approximation the skip reads on as TeX does ([tex.web § 336](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7144)). Whether one came is counted per open conditional, by its level on the stack and its `\if…`, so a recursive call of the same code never vouches for the outer one. Without a count the answer is unsure.
 
-## Precision limits: where the domains stop being precise
+## Where precision is lost
 
 The `limits:` settings in `satex.yaml` trade precision for a bounded search ([`src/project/config.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/project/config.rs), details in [Configuration](configuration.md#configurable-limits-for-the-analysis)). Past each, the value moves up the lattice with a diagnostic. Time, memory and thread limits never coarsen a result: they only stop a run.
 
@@ -843,7 +701,7 @@ Where `satex` does not yet reach the invariant:
 | a file the run wrote with unknown text that is also on disk | read as on disk |
 | a byte that is no UTF-8 in the main file, under pdfTeX | the main file is held as text, a Latin-1 one as its characters, so `Invalid UTF-8 byte` is not raised for it. It is in a file the document reads |
 | loops spanning call sites | met again only through an undecided conditional, otherwise left to the stall limit |
-| paths in different modes joined at `\fi` | a vertical-mode and a horizontal-mode path join their lists as one, so text set after the join may be lost on both. Red test `differential::text_past_a_par_ending_a_paragraph_on_one_path_is_set_on_every_path`. |
+| paths in different modes joined at `\fi` | a vertical-mode and a horizontal-mode path join their lists as one, so text set after the join may be lost on both.  |
 | a definition site first run before the document starts or in a cached load | counted as the first path's: a later run on that path replaces the text another path gave it there. |
 | a list of names widened where no pass is checked (`Reach::Havoc`) | holds only the names seen, as the class hull holds only the classes seen: a pass not run that adds another name is not covered |
 
@@ -857,8 +715,8 @@ An error is certain only if every run of the document has it. One mechanism deci
 
 - **Facts carry it.** The run records three kinds of fact a finding stands on: an occurrence (`certain`), an engine error's row (severity `warning` when exact) and an undefined name (no undecided conditional around it). A fact is certain when no undecided conditional or parted path encloses it and the mode is one mode (`exact`).
 - **Rows the run rests on.** A gap (`unsupported`: a limit, a cut, an engine error on an approximated path) and an assumption about lost state (`unknown-text-run`, `region-catcodes`, `unknown-name-defines-fresh`, ...) hold for everything after them in run order. `Diagnostic::rest` is the one place that says which rows do. It marks the path as approximated too. An engine error in the document's own code on such a path, met by a command that approximated nothing itself, is also said as a possible error: the approximation may have no part in it.
-- **Premises do not.** Assumptions about the run's surroundings that `satex.yaml` sets are premises: the clock, a stub, forced page breaks, that library code compiles (`PREMISES`). Findings are stated under them.
-- **One gate.** A rule reports an error at a place. The linter looks up the facts at that place (`Index::unsure`). If one is not certain, the error becomes a possible one and says why. A certain error fact at the place backs every finding there.
+- **Premises do not.** Assumptions about the run's surroundings that `satex.yaml` sets are premises: the clock, a stub, forced page breaks, that library code compiles. Findings are stated under them.
+- **One gate.** A rule reports an error at a place. The linter looks up the facts at that place. If one is not certain, the error becomes a possible one and says why. A certain error fact at the place backs every finding there.
 
 | the facts at the place | the finding | its note |
 |---|---|---|

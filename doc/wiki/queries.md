@@ -4,62 +4,55 @@
 
 # Queries
 
-This page is the reference for the queries. A query prints facts one run of the document left. It does not run the document again ([how SaTeX works](how-satex-works.md#9-results-read-off-the-run)).
+This page is the reference for the queries. A query prints facts one run of the document left. It does not run the document again ([how SaTeX works](how-satex-works.md#11-results-read-off-the-run)).
+
 `satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. Every query takes `--filter EXPR` (e.g. `'tag=macro and arity>0'`) and `--format json`/`csv`. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
 
-- [calls](#calls): which control sequences each macro's body invokes (since 0.1.0)
-- [catcodes](#catcodes): explicit \catcode assignments the document makes (since 0.1.0)
-- [definitions](#definitions): every macro, environment and register the document or its packages define (since 0.1.0)
-- [dependencies](#dependencies): files, packages and classes read, and what loaded each (since 0.1.0)
-- [dependency-graph](#dependency-graph): the dependency graph between files and packages as records (since 0.1.0)
-- [diagnostics](#diagnostics): what satex noticed while interpreting, apart from lint rules (since 0.1.0)
-- [distribution](#distribution): the detected TeX installation, version and searched trees (since 0.1.0)
-- [expansions](#expansions): how often each macro was expanded during the run (since 0.1.0)
-- [exports](#exports): the names installed packages define, each with the package or library to load (since 0.2.5)
-- [files](#files): every file read, in the order it was opened (since 0.1.0)
-- [gaps](#gaps): constructs the run could not interpret, grouped by cause (since 0.1.0)
+
+**[Names](#names)**
+
+- [definitions](#definitions): every macro, environment and register the document or its packages define
 - [letters](#letters): where a punctuation character becomes a letter or stops being one: what names are typeable where (since 0.2.6)
+- [options](#options): the keys an environment or command's optional argument accepts
+- [pgfkeys](#pgfkeys): pgfkeys defined at the end of the run and what each does
+- [exports](#exports): the names installed packages define, each with the package or library to load (since 0.2.5)
 - [library](#library): every installed name and the run's keys, with their documentation (since 0.2.10)
-- [occurrences](#occurrences): package banners, passed options and other one-off events (since 0.1.0)
-- [options](#options): the keys an environment or command's optional argument accepts (since 0.1.0)
-- [pgfkeys](#pgfkeys): pgfkeys defined at the end of the run and what each does (since 0.1.0)
-- [plugins](#plugins): what each plugin chose for this run, and why (since 0.1.0)
-- [previews](#previews): arrow tips and patterns the run declared, drawn by TeX (since 0.2.0)
-- [produces](#produces): where a given text can come from, expanded or not (since 0.1.0)
-- [project](#project): document class, engine and build settings detected or assumed (since 0.1.0)
-- [recursion](#recursion): macros that call themselves, directly or through others (since 0.1.0)
-- [side-effects](#side-effects): definitions and assignments a macro makes when called (since 0.1.0)
-- [tagging](#tagging): PDF tagging: whether it is on, the standard, language, title and each package's status (since 0.2.5)
-- [trace](#trace): every step: macro expansions, primitives run, changes made (only with `trace: true`, or use `satex trace`) (since 0.1.0)
-- [type-plugins](#type-plugins): the editor's type plugins: the types each triggers on and its features (since 0.2.0)
+
+**[What the run did](#what-the-run-did)**
+
+- [trace](#trace): every step: macro expansions, primitives run, changes made (only with `trace: true`, or use `satex trace`)
+- [expansions](#expansions): how often each macro was expanded during the run
+- [calls](#calls): which control sequences each macro's body invokes
+- [recursion](#recursion): macros that call themselves, directly or through others
+- [side-effects](#side-effects): definitions and assignments a macro makes when called
+- [catcodes](#catcodes): explicit \catcode assignments the document makes
+- [occurrences](#occurrences): package banners, passed options and other one-off events
+- [produces](#produces): where a given text can come from, expanded or not
+
+**[Files and setup](#files-and-setup)**
+
+- [files](#files): every file read, in the order it was opened
+- [dependencies](#dependencies): files, packages and classes read, and what loaded each
+- [dependency-graph](#dependency-graph): the dependency graph between files and packages as records
+- [project](#project): document class, engine and build settings detected or assumed
+- [distribution](#distribution): the detected TeX installation, version and searched trees
+
+**[The typeset result](#the-typeset-result)**
+
 - [typeset](#typeset): the text the document typesets, one row per paragraph (since 0.2.0)
+- [previews](#previews): arrow tips and patterns the run declared, drawn by TeX (since 0.2.0)
+- [tagging](#tagging): PDF tagging: whether it is on, the standard, language, title and each package's status (since 0.2.5)
 
-## calls
+**[What SaTeX itself decided](#what-satex-itself-decided)**
 
-The call graph: which control sequences a macro's replacement text invokes.
+- [diagnostics](#diagnostics): what satex noticed while interpreting, apart from lint rules
+- [gaps](#gaps): constructs the run could not interpret, grouped by cause
+- [plugins](#plugins): what each plugin chose for this run, and why
+- [type-plugins](#type-plugins): the editor's type plugins: the types each triggers on and its features (since 0.2.0)
 
-```text
-$ satex query calls -f samples/paper.tex --filter 'name=\maketitle'
-name        callee                  
-\maketitle  \@ifnextchar            
-\maketitle  \let                    
-\maketitle  \@footnotetext          
-\maketitle  \@footnotemark          
-\maketitle  \H@@footnotetext        
-… 6 more lines omitted
-```
+## Names
 
-## catcodes
-
-Explicit category code assignments (`\catcode`) the document makes. `doc/src/wiki/queries/demo.tex` makes `!` active:
-
-```text
-$ satex query catcodes -f doc/src/wiki/queries/demo.tex
-code  kind    key  detail     
-13    Active  !    was Other  
-```
-
-## definitions
+### definitions
 
 Every name the document or its packages define. `origin` is `document` for files in the main file's directory tree, `library` otherwise. `package` names the package or class.
 
@@ -74,125 +67,11 @@ macro  \reserved@a               #1\@nil                                        
 … 2592 more lines omitted
 ```
 
-## dependencies
-
-The files, packages and classes the document reads, and what loaded each. Lua modules loaded by `\directlua` chunks appear with kind `lua`. `texlive` names each file's TeX Live package (see [configuration](configuration.md#plugins)).
-
-```text
-$ satex query dependencies -f samples/paper.tex --filter 'kind=package'
-kind     status          name            by              file                
-package  read            amsmath                         paper.tex           @ paper.tex:4:1
-package  read            amstext         amsmath         amsmath.sty         @ amsmath.sty:126:1
-package  read            amsgen          amstext         amstext.sty         @ amstext.sty:27:1
-package  read            amsbsy          amsmath         amsmath.sty         @ amsmath.sty:127:1
-package  already-loaded  amsgen          amsbsy          amsbsy.sty          @ amsbsy.sty:27:1
-… 49 more lines omitted
-```
-
-## dependency-graph
-
-The dependency graph as records. `satex dependencies` renders it as DOT or JSON (see the [command line](cli.md)).
-
-```text
-$ satex query dependency-graph -f samples/paper.tex --filter 'file=paper.tex'
-tag                  name                                                          file       
-macro-call           \documentclass                                                paper.tex  @ paper.tex:1:1
-variable-definition  \pkgcls@targetdate                                            paper.tex  @ paper.tex:1:1
-use                  @                                                             paper.tex  @ paper.tex:1:1
-use                  11pt                                                          paper.tex  @ paper.tex:1:1
-macro-call           \value                                                        paper.tex  @ paper.tex:0:0
-… 529 more lines omitted
-```
-
-## diagnostics
-
-Everything SaTeX noticed while interpreting the document: widened conditionals, extra `\else`, and the rest of the internal diagnostics distinct from the [lint rules](lints.md). `satex lint` and the editor show the findings that matter.
-
-```text
-$ satex query diagnostics -f samples/paper.tex
-severity    code                count  message                         file            
-assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:9350:12
-assumption  forced-page-breaks  1      the page fills or may fill he…  paper.tex       @ paper.tex:82:15
-assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:20715:3
-assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:20717:7
-assumption  clock-assumed       1      the document is assumed to be…  expl3-code.tex  @ expl3-code.tex:8203:38
-```
-
-## distribution
-
-The detected TeX installation: provider, version, and the texmf trees searched.
-
-```text
-$ satex query distribution -f samples/paper.tex
-kind        name                                                 count  message   root                                  
-                                                                        TeX Liv…                                        
-texmf-tree                                                                        ~/.texliveYYYY/texmf-var  
-texmf-tree                                                                        /usr/local/texlive/texmf-local        
-texmf-tree                                                                        /usr/local/texlive/YYYY/texmf-config  
-texmf-tree                                                                        /usr/local/texlive/YYYY/texmf-var     
-… 5375 more lines omitted
-```
-
-## expansions
-
-Every macro call, with how many times it was expanded.
-
-```text
-$ satex query expansions -f samples/paper.tex --filter 'name=\newcommand'
-name         count  package         file                
-\newcommand  1      article         article.cls         @ article.cls:48:1
-\newcommand  1      article         article.cls         @ article.cls:203:3
-\newcommand  1      article         article.cls         @ article.cls:268:1
-\newcommand  1      article         article.cls         @ article.cls:302:1
-\newcommand  1      article         article.cls         @ article.cls:306:1
-… 163 more lines omitted
-```
-
-## files
-
-Every file read while analyzing the document, in the order it was opened.
-
-```text
-$ satex query files -f samples/paper.tex
-id   kind     file                                      
-0    input    paper.tex                                 
-1    input    latex.ltx                                 
-2    input    texsys.cfg                                
-3    input    texsys.aux                                
-4    input    expl3.ltx                                 
-… 300 more lines omitted
-```
-
-## gaps
-
-Lists the places the run could not interpret, grouped by cause. Widened recursion and undecided conditionals are not gaps: both stay sound. `satex --stats` and `gaps.log` use the same list.
-
-```text
-$ satex query gaps -f doc/src/wiki/challenges/06-unknown.tex
-severity     code                    count  message                        file            
-unsupported  unbalanced-conditional  1      end of 06-unknown.tex occurr…  06-unknown.tex  @ 06-unknown.tex:0:0
-```
-
-## letters
+### letters
 
 Where a punctuation character becomes a letter (catcode 11) or stops being one, per file of the project, at the user's line that caused it (`\makeatletter`, `\ExplSyntaxOn`). Line 0 holds the letters a file opened with (`@` in a package). Replayed up to a place, the records give the characters a command's name may hold there. Completion uses them to end the name typed (after `\sum_` in a body none is typed) and to offer only names typeable there, and the playground's editor colors command names by them.
 
-## occurrences
-
-Package and class identification banners, passed options, and other one-off events.
-
-```text
-$ satex query occurrences -f samples/paper.tex --filter 'kind=identification'
-kind            key                   detail                  file                  
-identification  article               2025/01/22 v1.4n Stan…  article.cls           @ article.cls:45:1
-identification  size11.clo            2025/01/22 v1.4n Stan…  size11.clo            @ size11.clo:44:1
-identification  amsmath               2025/07/09 v2.17z AMS…  amsmath.sty           @ amsmath.sty:29:1
-identification  amstext               2024/11/17 v2.01 AMS …  amstext.sty           @ amstext.sty:26:1
-identification  amsgen                1999/11/30 v2.0 gener…  amsgen.sty            @ amsgen.sty:26:1
-… 38 more lines omitted
-```
-
-## options
+### options
 
 `--for NAME` lists the keys an environment's or command's optional argument accepts. SaTeX follows what the command's code calls until it reaches a key-setting call (keyval, xkeyval, pgfkeys, l3keys, or a package's own copy such as enumitem's) and lists the keys of the family it used. An optional argument that takes no keys (enumerate's label template) is reported as `positional`.
 
@@ -206,7 +85,7 @@ kind        name       detail
 positional  \mybanner  takes an optional argument (\mybanner[plain]) not read through a recognized key family  
 ```
 
-## pgfkeys
+### pgfkeys
 
 The pgfkeys keys defined at the end of the run and what each does (`initial`, `code`, `code args`, `is family`, `is choice`, `is if`). `--prefix PATH` narrows to one path, e.g. `/tikz/pingu`.
 
@@ -221,39 +100,170 @@ code args  /demo/label               \def \demolabel {#1: #2}                   
 … 1929 more lines omitted
 ```
 
-## plugins
+### exports
 
-The provider, platform, engine, output target, and build system plugins chose for this run, and why. The values and what they are detected from are in [configuration](configuration.md#plugins).
+The names the installed packages define, read off their text, each with the file to load for it: the package most files use that defines the name itself, or the TikZ library that declares an arrow tip, shape or key. Names with `@` or `_` are internals and left out.
 
-```text
-$ satex query plugins -f samples/paper.tex
-kind              name                                                                               detail             
-provider          texlive (TeX 3.141592653 (TeX Live 2026))                                          detected           
-platform          linux                                                                              this machine       
-engine            pdflatex (pdftex primitives)                                                       build configurat…  
-kernel            latex2e                                                                            default            
-output            pdf                                                                                build configurat…  
-… 4 more lines omitted
-```
+### library
 
-## previews
+Every name a document or a package author writes that the installation defines (no `@` internals, no expl3 `__` privates), and the run's pgfkeys and l3keys, each with its kind (`command`, `environment`, `key`), the files that define it and what its package's documentation says: the first sentence (`text`), the usage line (`usage`) and the manual (`link`). The first file is the one to load, or the one the run itself read the name from: the kernel's `\textbf`, the class's `\section`. The site's [library search](https://eagleoutice.github.io/satex-analyzer/search/) ranks these rows as you type.
 
-The arrow tips and fill patterns the run declared, each drawn by TeX (`latex` and `dvisvgm`) as SVG. The names are `arrow:SPEC` and `pattern:NAME`. The pictures are kept in `previews.json` in the cache directory, where completion reads them. `doc/src/wiki/queries/demo.tex` loads the `arrows.meta` and `patterns` libraries:
+## What the run did
+
+### trace
+
+Every step: which macro expanded, which primitive ran, what changed. Use `satex trace`. `satex query trace` is empty unless `trace: true` is set.
 
 ```text
-$ satex query previews -f doc/src/wiki/queries/demo.tex
-name                                      
-arrow:-.                                  
-arrow:-<                                  
-arrow:->                                  
-arrow:->|                                 
-arrow:-Bar                                
-… 349 more lines omitted
+$ satex trace -f samples/paper.tex
+index   step         name                      detail    arguments                 file           
+678     expand       \documentclass                                                paper.tex      @ paper.tex:1:1
+8412    open-file    article                   /usr/lo…                            paper.tex      @ paper.tex:1:1
+10261   expand       \par                                                          paper.tex      @ paper.tex:2:1
+10268   expand       \newif                              \ifdraft                  paper.tex      @ paper.tex:3:1
+10272   define       \ifdraft                  iffalse                             paper.tex      @ paper.tex:3:7
+… 185 more lines omitted
 ```
 
-## produces
+Range options:
 
-Where a piece of text can come from, with or without expansion. `--text` is a literal, case-sensitive substring. `kind` says how: `source` (literal in a file. `tag` `comment` if commented out), `macro body` (at the definition), `value` (a register, counter or length. Dimensions in points), `occurrence` (a label, section title, …), `metadata` (`\title`, `\author`, `\date`), or `expansion` (a call the run expanded).
+- `--lines FROM:TO` records only those lines of the main file and what their calls do.
+- `--steps FROM:TO` records only those steps. Either end may be left out (`40:`, `:60`). Nothing outside the range is recorded.
+- `--from [FILE:]LINE[:COL]` starts at a position and runs to the end. `FILE` is a trailing part of a path, for a subfile. `--to` and `--lines` take it too.
+- `--to [FILE:]LINE[:COL]` ends at a position.
+
+Other options:
+
+- `--interactive` (`-i`) opens the [stepper](#the-stepper).
+- `--state` adds the state each step ran in, for `--format json` and `csv`.
+- `--include-internal` adds packages, classes and the kernel. Only the document's own files are shown by default.
+- `--format compact` prints at most 8 text lines: what each top-level call of the main file expands to, and each conditional's outcome.
+
+```text
+$ satex trace -f samples/paper.tex --lines 10:11
+index  step    name         detail                        file       
+0      expand  \newcommand                                paper.tex  @ paper.tex:11:1
+105    define  \highlight   \long macro:#1->\textbf {#1}  paper.tex  @ paper.tex:11:13
+```
+
+#### The stepper
+
+`satex trace -i` steps through the document on the terminal. It shows the line with the current token lit, what the step does, and the state it ran in. A dot marks what changed since the step before.
+
+| Key | Goes to |
+|---|---|
+| Right, Enter | the next step, into a call |
+| Left | the step before |
+| `o`, `u` | over the call, out of it |
+| Down, Up | the next line, the line before |
+| `g` | a line by its number |
+| `/`, then `f` and `F` | a command by its name, then the next and the previous one |
+| `?`, `q` | all keys, quit |
+
+`--lines`, `--from` and `--to` set the part to step through. `--include-internal` steps into packages, classes and the kernel too. With keys from a pipe, the steps are printed one by one instead.
+
+#### The state at each step
+
+`--state` (or `trace_state: true`) gives each step the analysis state it ran in, to track down where a result lost precision. It costs nothing while off. With `--format json` each record has a `state` object. With `--format csv` it is one JSON cell in the `state` column. A text table leaves it out.
+
+| Key | What it contains |
+| --- | --- |
+| `paths` | `live` paths, `forks` made so far, the `peak`, and `apart`: why the waiting paths do not join (progress, stacks, tags), as `SATEX_WHY_APART` prints it |
+| `choices` | the undecided choices this path took: the command, its place, `arm` of `arms`, and `joined` when the choice splits a joined meaning set |
+| `mode` | the modes the path may be in |
+| `conditionals`, `groups` | the conditional and group stacks, innermost first. `many` marks a widened entry |
+| `input` | the input stack, top first: a file and position, a token list and the macro it expands, a `\scantokens` text |
+| `bindings` | the step's own name and the names ahead, then the paired ones: `meaning`, the meaning set `may` a join left (`maybe_undefined` when one member is undefined), `certain`, `global`, and a register's `value` |
+| `paired` | the names a join kept paired across its arms, and how many arms |
+| `catcodes` | the catcode of each non-alphanumeric character in the file text ahead |
+
+A `value` names its type in the [`Ty` lattice](domains.md#argument-types) (`number`, `dimen`, `glue`, `muglue`, `quantity`, `text`, `any`) and what is known about its value: `exact`, an `interval` `[lo, hi]`, a `set`, or `unknown`. Typed unknown text appears as its own names (`unknown digits:0..1439`). `limits.trace_state` caps each list. In the playground, *dev mode* in the settings turns this on: the trace shows the domains of the selected step, the editor menu offers *Inspect state here*, and the trace exports as JSON or CSV.
+
+### expansions
+
+Every macro call, with how many times it was expanded.
+
+```text
+$ satex query expansions -f samples/paper.tex --filter 'name=\newcommand'
+name         count  package         file                
+\newcommand  1      article         article.cls         @ article.cls:48:1
+\newcommand  1      article         article.cls         @ article.cls:203:3
+\newcommand  1      article         article.cls         @ article.cls:268:1
+\newcommand  1      article         article.cls         @ article.cls:302:1
+\newcommand  1      article         article.cls         @ article.cls:306:1
+… 163 more lines omitted
+```
+
+### calls
+
+The call graph: which control sequences a macro's replacement text invokes.
+
+```text
+$ satex query calls -f samples/paper.tex --filter 'name=\maketitle'
+name        callee                  
+\maketitle  \@ifnextchar            
+\maketitle  \let                    
+\maketitle  \@footnotetext          
+\maketitle  \@footnotemark          
+\maketitle  \H@@footnotetext        
+… 6 more lines omitted
+```
+
+### recursion
+
+Macros that call themselves, directly or through another macro.
+
+`doc/src/wiki/queries/demo.tex` defines `\countdown`, which calls itself:
+
+```text
+$ satex query recursion -f doc/src/wiki/queries/demo.tex --filter 'name=\countdown'
+kind    name        file      
+direct  \countdown  demo.tex  @ demo.tex:8:12
+```
+
+### side-effects
+
+Definitions and assignments a macro makes as a side effect of being called. A direct `\def` or `\newcommand` at that point does not count.
+
+```text
+$ satex query side-effects -f samples/paper.tex --filter 'file=paper.tex'
+tag                  name                       detail                       file       
+macro-call           \documentclass             while expanding at 731:7     paper.tex  @ paper.tex:1:1
+variable-definition  \ifdraft                   while expanding at 3:1       paper.tex  @ paper.tex:3:7
+variable-definition  \drafttrue                 while expanding at 3:1       paper.tex  @ paper.tex:3:7
+variable-definition  \draftfalse                while expanding at 3:1       paper.tex  @ paper.tex:3:7
+macro-call           \usepackage                while expanding at 1:1       paper.tex  @ paper.tex:4:1
+… 117 more lines omitted
+```
+
+### catcodes
+
+Explicit category code assignments (`\catcode`) the document makes. `doc/src/wiki/queries/demo.tex` makes `!` active:
+
+```text
+$ satex query catcodes -f doc/src/wiki/queries/demo.tex
+code  kind    key  detail     
+13    Active  !    was Other  
+```
+
+### occurrences
+
+Package and class identification banners, passed options, and other one-off events.
+
+```text
+$ satex query occurrences -f samples/paper.tex --filter 'kind=identification'
+kind            key                   detail                  file                  
+identification  article               2025/01/22 v1.4n Stan…  article.cls           @ article.cls:45:1
+identification  size11.clo            2025/01/22 v1.4n Stan…  size11.clo            @ size11.clo:44:1
+identification  amsmath               2025/07/09 v2.17z AMS…  amsmath.sty           @ amsmath.sty:29:1
+identification  amstext               2024/11/17 v2.01 AMS …  amstext.sty           @ amstext.sty:26:1
+identification  amsgen                1999/11/30 v2.0 gener…  amsgen.sty            @ amsgen.sty:26:1
+… 38 more lines omitted
+```
+
+### produces
+
+Where a piece of text can come from, with or without expansion. `--text` is a literal, case-sensitive substring. `kind` says how: `source` (a literal in a file, with the `tag` `comment` when it is commented out), `macro body` (at the definition), `value` (a register, counter or length, dimensions in points), `occurrence` (a label, section title, …), `metadata` (`\title`, `\author`, `\date`), or `expansion` (a call the run expanded).
 
 ```text
 $ satex query produces -f samples/paper.tex --text 1.5em
@@ -268,7 +278,7 @@ source      class                       \setlength\@tempdima{1.5em}%       artic
 … 11 more lines omitted
 ```
 
-Only the places that stand behind an expansion, for a text the document never writes out:
+Text the document never writes out appears only through an expansion. These rows show where it comes from:
 
 ```text
 $ satex query produces -f samples/paper.tex --text Introduction --filter 'kind!=source'
@@ -279,29 +289,57 @@ occurrence  write    \@writefiletoccontentslinesectionnumberline1Int…  \@write
 occurrence  write    \newlabelsec:intro11Introductionsection.1         \newlab…  latex.ltx  @ latex.ltx:9552:34
 ```
 
-# Explain
+## Files and setup
 
-`satex explain NAME…` shows what a control sequence means: where it is defined, what it takes, what it does. Without `-f` it explains against the smallest LaTeX document.
+### files
+
+Every file read while analyzing the document, in the order it was opened.
 
 ```text
-$ satex explain '\itshape'
-\itshape @ latex.ltx:12499:13
-  tag            macro
-  context        outside environments
-  usage          \itshape
-  takes          0
-  uses           0 times, in this run
-  by             \def
-  does           Switches to italic.
-  documentation  The LaTeX2e sources, [source2e](https://ctan.org/pkg/source2e)
-  body           \not@math@alphabet \itshape \mathit \fontshape \itdefault \selectfont 
-… 2 more lines omitted
+$ satex query files -f samples/paper.tex
+id   kind     file                                      
+0    input    paper.tex                                 
+1    input    latex.ltx                                 
+2    input    texsys.cfg                                
+3    input    texsys.aux                                
+4    input    expl3.ltx                                 
+… 300 more lines omitted
 ```
 
-## project
+### dependencies
+
+The files, packages and classes the document reads, and what loaded each. Lua modules loaded by `\directlua` chunks appear with kind `lua`. `texlive` names each file's TeX Live package (see [configuration](configuration.md#plugins)).
+
+```text
+$ satex query dependencies -f samples/paper.tex --filter 'kind=package'
+kind     status          name            by              file                
+package  read            amsmath                         paper.tex           @ paper.tex:4:1
+package  read            amstext         amsmath         amsmath.sty         @ amsmath.sty:126:1
+package  read            amsgen          amstext         amstext.sty         @ amstext.sty:27:1
+package  read            amsbsy          amsmath         amsmath.sty         @ amsmath.sty:127:1
+package  already-loaded  amsgen          amsbsy          amsbsy.sty          @ amsbsy.sty:27:1
+… 49 more lines omitted
+```
+
+### dependency-graph
+
+The dependency graph as records. `satex dependencies` renders it as DOT or JSON (see the [command line](cli.md)).
+
+```text
+$ satex query dependency-graph -f samples/paper.tex --filter 'file=paper.tex'
+tag                  name                                                          file       
+macro-call           \documentclass                                                paper.tex  @ paper.tex:1:1
+variable-definition  \pkgcls@targetdate                                            paper.tex  @ paper.tex:1:1
+use                  @                                                             paper.tex  @ paper.tex:1:1
+use                  11pt                                                          paper.tex  @ paper.tex:1:1
+macro-call           \value                                                        paper.tex  @ paper.tex:0:0
+… 529 more lines omitted
+```
+
+### project
 
 The document class, engine, and build configuration SaTeX detected or was told to assume (see [profiles](configuration.md#profiles)).
-The first row's `kernel` is the LaTeX kernel's release the run read (`\fmtversion`). The playground's writers use it (`\mathcolor` from 2022-06).
+The first row's `kernel` is the LaTeX kernel's release the run read (`\fmtversion`). The playground uses it to decide whether `\mathcolor` exists (LaTeX 2022-06 and later).
 
 The rows below list what the project scan found, without what `.gitignore` excludes.
 `unreachable` lists the inputs, packages, classes and bibliographies no root reads.
@@ -318,102 +356,24 @@ packages                                                             1      samp
 … 1 more line omitted
 ```
 
-## recursion
+### distribution
 
-Macros that call themselves, directly or through another macro.
-
-`doc/src/wiki/queries/demo.tex` defines `\countdown`, which calls itself:
+The detected TeX installation: provider, version, and the texmf trees searched.
 
 ```text
-$ satex query recursion -f doc/src/wiki/queries/demo.tex --filter 'name=\countdown'
-kind    name        file      
-direct  \countdown  demo.tex  @ demo.tex:8:12
+$ satex query distribution -f samples/paper.tex
+kind        name                                                 count  message   root                                  
+                                                                        TeX Liv…                                        
+texmf-tree                                                                        ~/texmf                   
+texmf-tree                                                                        ~/.texliveYYYY/texmf-var  
+texmf-tree                                                                        /usr/local/texlive/texmf-local        
+texmf-tree                                                                        /usr/local/texlive/YYYY/texmf-config  
+… 5384 more lines omitted
 ```
 
-## side-effects
+## The typeset result
 
-Definitions and assignments a macro makes as a side effect of being called. A direct `\def` or `\newcommand` at that point does not count.
-
-```text
-$ satex query side-effects -f samples/paper.tex --filter 'file=paper.tex'
-tag                  name                       detail                       file       
-macro-call           \documentclass             while expanding at 731:7     paper.tex  @ paper.tex:1:1
-variable-definition  \ifdraft                   while expanding at 3:1       paper.tex  @ paper.tex:3:7
-variable-definition  \drafttrue                 while expanding at 3:1       paper.tex  @ paper.tex:3:7
-variable-definition  \draftfalse                while expanding at 3:1       paper.tex  @ paper.tex:3:7
-macro-call           \usepackage                while expanding at 1:1       paper.tex  @ paper.tex:4:1
-… 117 more lines omitted
-```
-
-## trace
-
-Every step: which macro expanded, which primitive ran, what changed. Use `satex trace`. `satex query trace` is empty unless `trace: true` is set.
-
-```text
-$ satex trace -f samples/paper.tex
-index   step         name                      detail    arguments                 file           
-678     expand       \documentclass                                                paper.tex      @ paper.tex:1:1
-8412    open-file    article                   /usr/lo…                            paper.tex      @ paper.tex:1:1
-10261   expand       \par                                                          paper.tex      @ paper.tex:2:1
-10268   expand       \newif                              \ifdraft                  paper.tex      @ paper.tex:3:1
-10272   define       \ifdraft                  iffalse                             paper.tex      @ paper.tex:3:7
-… 185 more lines omitted
-```
-
-`--lines FROM:TO` records only those lines of the main file and what their calls do. `--steps FROM:TO` only those steps. Either end may be left out (`40:`, `:60`). Nothing outside the range is recorded. `--from [FILE:]LINE[:COL]` starts at a position (`FILE` is a trailing part of a path, for a subfile, and `--to` and `--lines` take it too) and runs to the end. `--to [FILE:]LINE[:COL]` ends there. `--interactive` steps through the events one at a time, showing each macro's definition, arguments and inserted tokens: Enter or `e` steps into a call, `o` steps over it, `l` goes to the next line of the main file, `s N` to line N, `c` runs on, `q` quits. Only the document's own files are shown. `--include-internal` adds packages, classes and the kernel. `--format compact` prints at most 8 text lines instead: what each top-level call of the main file expands to, and each conditional's outcome. `--interactive` marks each run of hidden steps in gray, and with `--lines`, `--from` or `--to` ends with the text those lines typeset.
-
-```text
-$ satex trace -f samples/paper.tex --lines 10:11
-index  step    name         detail                        file       
-0      expand  \newcommand                                paper.tex  @ paper.tex:11:1
-105    define  \highlight   \long macro:#1->\textbf {#1}  paper.tex  @ paper.tex:11:13
-```
-
-### Dev mode: the state at each step
-
-`--state` (or `trace_state: true`) gives each step the analysis state it ran in, to track down where a result lost precision. It costs nothing while off. With `--format json` each record has a `state` object. With `--format csv` it is one JSON cell in the `state` column. A text table leaves it out.
-
-| Key | What it contains |
-| --- | --- |
-| `paths` | `live` paths, `forks` made so far, the `peak`, and `apart`: why the waiting paths do not join (progress, stacks, tags), as `SATEX_WHY_APART` prints it |
-| `choices` | the undecided choices this path took: the command, its place, `arm` of `arms`, and `joined` when the choice splits a joined meaning set |
-| `mode` | the modes the path may be in |
-| `conditionals`, `groups` | the conditional and group stacks, innermost first. `many` marks a widened entry |
-| `input` | the input stack, top first: a file and position, a token list and the macro it expands, a `\scantokens` text |
-| `bindings` | the step's own name and the names ahead, then the paired ones: `meaning`, the meaning set `may` a join left (`maybe_undefined` when one member is undefined), `certain`, `global`, and a register's `value` |
-| `paired` | the names a join kept paired across its arms, and how many arms |
-| `catcodes` | the catcode of each non-alphanumeric character in the file text ahead |
-
-A `value` names its type in the [`Ty` lattice](domains.md#argument-types-the-ty-lattice) (`number`, `dimen`, `glue`, `muglue`, `quantity`, `text`, `any`) and what is known about its value: `exact`, an `interval` `[lo, hi]`, a `set`, or `unknown`. Typed unknown text appears as its own names (`unknown digits:0..1439`). `limits.trace_state` caps each list. In the playground, *dev mode* in the settings turns this on: the trace shows the domains of the selected step, the editor menu offers *Inspect state here*, and the trace exports as JSON or CSV.
-
-## exports
-
-The names the installed packages define, read off their text, each with the file to load for it: the package most files use that defines the name itself, or the TikZ library that declares an arrow tip, shape or key. Names with `@` or `_` are internals and left out. The site build ships this list to the playground, whose bundle holds only a few packages, so its fixes and completion still name `booktabs` for `\toprule`.
-
-
-## library
-
-Every name a document or a package author writes that the installation defines (no `@` internals, no expl3 `__` privates), and the run's pgfkeys and l3keys, each with its kind (`command`, `environment`, `key`), the files that define it and what its package's documentation says: the first sentence (`text`), the usage line (`usage`) and the manual (`link`). The first file is the one to load, or the one the run itself read the name from: the kernel's `\textbf`, the class's `\section`. The site's [library search](https://eagleoutice.github.io/satex-analyzer/search/) ranks these rows as you type.
-## tagging
-
-PDF tagging as `\DocumentMetadata` set it up, read from the run with the kernel's own `\GetDocumentProperties`: whether tagging is on and under which engine, the PDF standards claimed (`UA-2`, `A-4F`), the language (and, under `set`, the one the preamble wrote, before LaTeX guesses one), the title the XMP gets, and the PDF version. `running` is the tagging code's own answer at `\begin{document}` (`\tag_if_active:TF`), which `\tagpdfsetup` can turn against the declaration. `modules` are the tagging code's files the run read, `marked` the marked-content sequences it wrote by tag (pdfTeX). Then each loaded package and class with its status in TeX Live's `latex-tagging-status.ltx`, which satex runs as TeX: `unlisted` where the list has no entry. Without `\DocumentMetadata` the query gives only these statuses, which show what turning tagging on would meet. An installation without the list gives none. The tagging lints read the same facts.
-
-## type-plugins
-
-The editor's type plugins this run would offer: each plugin, its category, the types it triggers on and its features. See [type plugins](type-plugins.md) for what each does.
-
-```text
-$ satex query type-plugins -f samples/paper.tex
-category     name             types                                       about                                         
-widget       color            color name                                  swatches, colors defined at the position, c…  
-widget       environment      environment name                            change one environment to another, both end…  
-widget       table            environment the run met                     a grid dialog for each tabular, booktabs an…  
-widget       image            graphic file                                a crop, rotate and size dialog for each fig…  
-widget       float            environment the run met                     a float's placement: what each letter lets …  
-… 24 more lines omitted
-```
-
-## typeset
+### typeset
 
 The text satex computes for the typeset document, one row per paragraph, then the named assumptions it rests on. `{a|b}` is a choice between the arms of an undecided conditional. `⟦x⟧` is text set in a box: it reaches the page only if the box is used. `⟨?⟩` is a character the run could not know. `│` is a table's `|`, `―` an `\hline` or other `\hrule`, `▬` a `\rule` bar. Rules of no width (struts) are left out. The [challenges](challenges.md) compare it with what pdflatex sets.
 
@@ -426,6 +386,100 @@ assumption  clock-assumed
 ```
 
 In JSON each row also says where its characters came from. `sites` gives where each was set. `origins` gives where a character was read, when that is elsewhere. Its `source` names who wrote that text: `document`, `class`, `package` or `kernel`. `def` and `def_line` name the macro whose replacement text held it. `generated` marks text made by expanding a primitive there, such as `\number\year` in `\today` or the digits of `\thepage`. `math` marks where the math mode changes: `inline`, `display`, `math` when either may hold, and an empty mode where math ends. The playground's origins and math layers draw these.
+
+### previews
+
+The arrow tips and fill patterns the run declared, each drawn by TeX (`latex` and `dvisvgm`) as SVG. The names are `arrow:SPEC` and `pattern:NAME`. The pictures are kept in `previews.json` in the cache directory, where completion reads them. `doc/src/wiki/queries/demo.tex` loads the `arrows.meta` and `patterns` libraries:
+
+```text
+$ satex query previews -f doc/src/wiki/queries/demo.tex
+name                                      
+arrow:-.                                  
+arrow:-<                                  
+arrow:->                                  
+arrow:->|                                 
+arrow:-Bar                                
+… 349 more lines omitted
+```
+
+### tagging
+
+PDF tagging as `\DocumentMetadata` set it up, read from the run with the kernel's own `\GetDocumentProperties`: whether tagging is on and under which engine, the PDF standards claimed (`UA-2`, `A-4F`), the language (and, under `set`, the one the preamble wrote, before LaTeX guesses one), the title the XMP gets, and the PDF version. `running` is the tagging code's own answer at `\begin{document}` (`\tag_if_active:TF`), which `\tagpdfsetup` can turn against the declaration. `modules` are the tagging code's files the run read, `marked` the marked-content sequences it wrote by tag (pdfTeX). Then each loaded package and class with its status in TeX Live's `latex-tagging-status.ltx`, which satex runs as TeX: `unlisted` where the list has no entry. Without `\DocumentMetadata` the query gives only these statuses, which show what turning tagging on would meet. An installation without the list gives none. The tagging lints read the same facts.
+
+## What SaTeX itself decided
+
+### diagnostics
+
+Everything SaTeX noticed while interpreting the document: widened conditionals, extra `\else`, and the rest of the internal diagnostics distinct from the [lint rules](lints.md). `satex lint` and the editor show the findings that matter.
+
+```text
+$ satex query diagnostics -f samples/paper.tex
+severity    code                count  message                         file            
+assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:9350:12
+assumption  forced-page-breaks  1      the page fills or may fill he…  paper.tex       @ paper.tex:82:15
+assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:20715:3
+assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:20717:7
+assumption  clock-assumed       1      the document is assumed to be…  expl3-code.tex  @ expl3-code.tex:8203:38
+```
+
+### gaps
+
+Lists the places the run could not interpret, grouped by cause. Widened recursion and undecided conditionals are not gaps: both stay sound. `satex --stats` and `gaps.log` use the same list.
+
+```text
+$ satex query gaps -f doc/src/wiki/challenges/06-unknown.tex
+severity     code                    count  message                        file            
+unsupported  unbalanced-conditional  1      end of 06-unknown.tex occurr…  06-unknown.tex  @ 06-unknown.tex:0:0
+```
+
+### plugins
+
+The provider, platform, engine, output target, and build system plugins chose for this run, and why. The values and what they are detected from are in [configuration](configuration.md#plugins).
+
+```text
+$ satex query plugins -f samples/paper.tex
+kind              name                                                                               detail             
+provider          texlive (TeX 3.141592653 (TeX Live 2026))                                          detected           
+platform          linux                                                                              this machine       
+engine            pdflatex (pdftex primitives)                                                       build configurat…  
+kernel            latex2e                                                                            default            
+output            pdf                                                                                build configurat…  
+… 4 more lines omitted
+```
+
+### type-plugins
+
+The editor plugins this run would offer: each plugin, its category, the types it triggers on and its features. See [editor plugins](type-plugins.md) for what each does.
+
+```text
+$ satex query type-plugins -f samples/paper.tex
+category     name             types                                       about                                         
+widget       color            color name                                  swatches, colors defined at the position, c…  
+widget       environment      environment name                            change one environment to another, both end…  
+widget       table            environment the run met                     a grid dialog for each tabular, booktabs an…  
+widget       image            graphic file                                a crop, rotate and size dialog for each fig…  
+widget       float            environment the run met                     a float's placement: what each letter lets …  
+… 24 more lines omitted
+```
+
+# Explain
+
+`satex explain NAME…` shows what a control sequence means: where it is defined, what it takes, what it does. Without `-f` it explains against the smallest LaTeX document.
+
+```text
+$ satex explain '\itshape'
+\itshape @ latex.ltx:12499:13
+  tag            macro
+  context        outside environments
+  usage          \itshape
+  takes          0
+  uses           0 times, in this run
+  package        kernel
+  by             \def
+  does           Switches to italic.
+  documentation  The LaTeX2e sources, [source2e](https://ctan.org/pkg/source2e)
+… 3 more lines omitted
+```
 
 ## Several definitions
 
@@ -456,7 +510,7 @@ A name without its own redefinitions can still behave differently by context. `e
 | `+`, `!`, `>{…}` | before a letter: may contain `\par`, no spaces before it, a processor applied to it |
 | `…` | the probe could not decide the rest |
 
-`effective` writes a call: `\section*?[1]{2}` is `som` (optional star, optional argument, mandatory argument). `[default]` shows a default. `takes` is the least and most arguments a call reads.
+`effective` writes the call in the signature notation: `\section*?[1]{2}` is `som` (optional star, optional argument, mandatory argument). `[default]` shows a default. `takes` is the least and most arguments a call reads.
 
 SaTeX finds a signature by running the command on probe input and watching what it reads ([SEMANTICS § 13](https://eagleoutice.github.io/satex-analyzer/SEMANTICS#13-expl3), "What a command takes").
 
@@ -475,14 +529,14 @@ In a [request](#json-requests), an `explain` entry takes the same place as `"at"
 ```text
 $ satex explain '\itshape' --at preamble
 \itshape @ latex.ltx:13803:22
-  tag            macro
-  when           preamble
-  context        outside environments
-  usage          \itshape
-  takes          0
-  package        kernel
-  does           Switches to italic.
-… 4 more lines omitted
+  tag      macro
+  when     preamble
+  context  outside environments
+  usage    \itshape
+  takes    0
+  package  kernel
+  body     \not@math@alphabet \itshape \mathit \fontshape \itdefault \selectfont 
+… 1 more line omitted
 ```
 
 # Slice

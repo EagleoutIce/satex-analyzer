@@ -6,7 +6,7 @@ This document states what `satex` assumes TeX, ε-TeX and LaTeX2e do. Every
 claim here describes the engines. Where `satex`
 deliberately departs from them, the departure is marked **[abstraction]** and
 justified.
-After [why TeX is hard](Challenges), this chapter says what TeX does. The [abstract domains](Domains) come next.
+After [why TeX is hard](doc/wiki/challenges.md), this chapter says what TeX does. The [abstract domains](doc/wiki/domains.md) come next.
 
 Sources: [*TeXbook*][texbook] (Knuth, *The TeXbook*, cited by chapter, since it has no
 numbered sections), [*tex.web*][tex.web] (Knuth, *TeX: The Program*, cited by module
@@ -22,9 +22,11 @@ TeX reads in three stages. The **mouth** turns characters into tokens, the
 **gullet** expands expandable tokens, and the **stomach** executes everything
 else. ([*TeXbook*][texbook] ch. 7, [*TeX by Topic*][tex-by-topic] ch. 1–2.)
 
-`satex` implements the same three stages. It does not implement the fourth,
-typesetting: no boxes, glue setting or page builder. Everything that only
-affects typeset output is a no-operation.
+`satex` implements the same three stages. Of the fourth, typesetting, it
+computes what a later command can read: box sizes, line breaks and the page
+builder ([how SaTeX works, stage 8](doc/wiki/how-satex-works.md#8-typesetting)).
+It places no ink, and what only affects the look of the output is a
+no-operation.
 
 A run starts in the interaction mode `interaction:` in `satex.yaml` names,
 as the engine's `-interaction` would set it (`nonstopmode` by default, as
@@ -42,6 +44,8 @@ call. Each is raised as the error TeX prints (`raised-error`, like
 `\errmessage`) and counted: the hundredth error in one paragraph ends the
 run, as it does in every TeX mode but errorstopmode ([§ 82][tw-82]), and a
 paragraph's end clears the count (§ 1096).
+
+Two errors TeX goes on from. The first drops a token, the second puts in a value:
 
 ```tex
 \iftrue a\fi\fi   % the second \fi is ignored (§ 510)
@@ -94,8 +98,9 @@ character, U+FFFD, per sequence. `luatex` stops with "String contains an
 invalid utf-8 sequence". **[abstraction]** `satex` reads XeTeX's replacement
 character under both and records an `invalid-utf8` gap for `luatex`.
 
-TeX strips trailing spaces from each input line and appends the character
-`\endlinechar` (13 by default, category 5). If `\endlinechar` is outside
+TeX strips trailing spaces from each input line ([tex.web § 31][tw-31]) and
+appends the character `\endlinechar` (13 by default, category 5)
+([tex.web § 360][tw-360]). If `\endlinechar` is outside
 0–255 nothing is appended and the line yields no end-of-line token at all.
 The last line of a file is a line even without a final newline, and gets the
 `\endlinechar` like any other ([tex.web § 31][tw-31]).
@@ -110,6 +115,8 @@ of the line and moves to state `N`. State `S` is entered after any control
 word, including a one-letter one, and after a control symbol whose character
 has category 10 (the control space `\ `, or `\~` under expl3), but after no other
 control symbol. ([*TeXbook*][texbook] ch. 8, [tex.web § 303][tw-303], [§§ 343][tw-343]–[354][tw-354], [§ 240][tw-240].)
+
+In this example the same blanks are skipped after a command and a line end is a space or a `\par`, depending on the state:
 
 ```tex
 \def\a{x}\a  y   % the blanks after \a are skipped (state S): xy
@@ -183,8 +190,7 @@ and `\c` in the input. ([*TeXbook*][texbook] ch. 20.)
 A macro's parameter text is a pattern, and reading the arguments matches it
 against the input with no expansion. A delimited argument is a cut of the
 input: what lies before the delimiter at brace level 0. Over unknown text
-`satex` lists every cut that may begin the delimiter (`scanDelim` in the
-[formal model](doc/wiki/formal-semantics.md)).
+`satex` lists every cut that may begin the delimiter ([formal model](doc/wiki/formal-semantics.md)).
 
 * An **undelimited** argument is the next token, or, if that token begins a
   group, the whole group with one level of braces removed. Leading spaces are
@@ -249,69 +255,25 @@ Everything else is executed by the stomach.
   a file, so a definition or argument goes on past it. (*LuaTeX manual*.)
 * A line gets the `\endlinechar` in force when TeX starts reading it, which is
   once the previous line has been used up. ([tex.web § 362][tw-362].)
-* Lua runs in one real Lua 5.3 state a run (LuaTeX's Lua): a `\directlua`
-  chunk, the modules it `require`s or `dofile`s (found by SaTeX's resolver and
-  recorded as loads), and the function a `token.set_lua` command calls
-  (function `id` of `lua.get_functions_table()`, passed `id`). What the chunk
-  or function prints with `tex.print`/`sprint`/`tprint`/`cprint`/`write` is
-  read after it returns. `token.put_next` puts tokens back at once.
-  (*LuaTeX manual*, "Lua general", "The token library", "The tex library".)
-  * `string`, `table`, `math`, `utf8` and `coroutine` run as the stock Lua 5.3
-    libraries. The engine's libraries are Rust effects on the machine: the token library's
-    scanners, `get_next`, `put_next`, `new`, `create`, `is_defined`,
-    `get_macro`, `set_macro`, `set_char`, `set_lua` (local unless
-    `"global"`, unexpandable if `"protected"`) and token fields, `tex.count`
-    and `tex.dimen` (get, set, `getcount`, `setcount`, …), catcodes,
-    `inputlineno`, `luatexversion`, `enableprimitives`, `runtoks(f)`,
-    `kpse.find_file`, `lfs.attributes`, `texio.write` (a no-op),
-    `callback.register` of a callback whose effect SaTeX does not read,
-    `os.date("%z")`, `node.id`/`node.subtype` numbers, `sio`'s readers,
-    `lua.newtable`, LPeg itself (vendored C, `vendor/lpeg`) and a read-only
-    `io.open`/`io.lines` of files the resolver finds (an absolute path only
-    when the resolver finds its file name there). There is no writing, no
-    other `os` (the clock is unknown), no `debug`, no binary chunk. Command
-    numbers are LuaTeX's (`token.commands()`). The `mode` of a register
-    command is its number.
-  * Every global and library field LuaTeX has (`src/data/luatex-fields.txt`,
-    listed by LuaHBTeX, with `luaharfbuzz` only when the engine is known to be
-    LuaHBTeX) exists: one SaTeX does not implement is, if a function, a
-    function that stops the run when called, and otherwise the unknown
-    value. A field LuaTeX does not have is nil. A value SaTeX does not know (a token field, the clock, a
-    `status` field, …) is the unknown value. Arithmetic, concatenation,
-    length and indexing of it give it again. Lua is patched
-    (`vendor/lua/SATEX.patch`) so that a truth test (`if`, `while`,
-    `and`, `or`, `not`), `==`, `rawequal`, `<`, use as a table key, a `for`
-    bound, `type`, `tostring`, `table.concat` or a library argument check
-    of it stops the run. Passing it to the engine stops the run, and so do
-    a module SaTeX cannot find and a callback that changes what it reads.
-    `pcall` does not catch any of these, so no branch is taken on an unknown
-    value. A run that stopped at a truth test, `==` or `<` of it and wrote
-    nothing runs again once per outcome, from its start, with the outcomes
-    of its tests given to the VM (`satex_choose`), at most `lua.outcomes`
-    runs. Up to the first test each run gets what the first run's library
-    calls returned, so the machine reads its input once. After it the VM
-    stops a run before it stores into state it found, and the host refuses
-    library calls that act on the machine, `token.put_next` kept back. What
-    the runs print and put back is one of their texts: `\tex_strcmp:D` of
-    an unknown string is one of `-1`, `0`, `1`. A scanned string of unknown
-    text is the unknown value. `status.ini_version` is true while the kernel is read (or with
-    no format), and `status.luatex_engine` is the engine `fmtutil.cnf`
-    builds the `lualatex` format with. A run also stops past the step limit (1000 Lua instructions a
-    step) or the memory limit. **[abstraction]**
-  * A chunk that stops leaves an unknown token and a `lua-output` gap. So
-    does a command whose function stops, after reading what it read so far,
-    with a `lua-function` gap. The names the text that did not run (from
-    the line where the chunk, function or module loading stopped) defines
-    through `token.set_*` get an unknown meaning. That includes direct
-    calls, calls through a local and calls through a forwarding function
-    defined anywhere in the file. The modules the chunk names are loads.
-  * After a run that stopped, or one inside undecided conditionals, a
-    global the state lacks is unknown rather than nil when the text that
-    may not have run (the chunk, the modules whose loading stopped, the
-    function's own lines) assigns it, and every global when that text uses
-    `load`, `_G`, `_ENV` or `rawset`. After a package cache restores Lua
-    this state did not run, every missing global is unknown.
-    **[abstraction]**
+* Lua runs in one real Lua 5.3 state per run. A `\directlua` chunk, the
+  modules it loads and the function a `token.set_lua` command calls run in it.
+  What the code prints is read back after it returns. `token.put_next` puts
+  tokens back at once. (*LuaTeX manual*, "Lua general", "The token library".)
+  * The stock `string`, `table`, `math`, `utf8` and `coroutine` libraries run
+    as they are. Library calls that change the document act on the modeled
+    machine. Libraries that would write files, read the clock or load binary
+    code are not available.
+  * A field LuaTeX has always exists. A function SaTeX does not implement stops
+    the run when called. A value SaTeX does not know is the unknown value, and
+    arithmetic, concatenation and indexing on it stay unknown.
+  * A test of an unknown value (`if`, `and`, `==`, `<`, a table key, and
+    similar) stops the run. The run is then repeated once per outcome of that
+    test, up to a fixed number of runs, so no branch is taken on an unknown
+    value. A run also stops at its step or memory limit. **[abstraction]**
+  * A chunk or function that stops leaves an unknown token and a `lua-output`
+    or `lua-function` gap. Names it may have defined get an unknown meaning.
+  * After a run that stopped, a global it may have assigned is unknown rather
+    than nil. **[abstraction]**
 
 ## 9. Conditionals
 
@@ -396,8 +358,7 @@ group saves the old entry, and the group's end puts it back. Two numbers
 decide a save: the level the entry was set at and the current level. Where
 `satex` cannot tell either exactly (a loop left groups open, a loop was
 summarized), it records that the name may have been saved, and the name is
-unknown at the group's end (`touched` in the
-[formal model](doc/wiki/formal-semantics.md)).
+unknown at the group's end ([formal model](doc/wiki/formal-semantics.md)).
 
 A group is opened by a begin-group *character* (`{`, catcode 1) and closed by
 an end-group character (`}`, catcode 2), including a control sequence whose
@@ -408,6 +369,7 @@ and `$$`…`$$`), by `\left`…`\right`, by a box constructor (`\hbox`, `\vbox`,
 inserts. Each records its kind on the save stack, and a closer of the wrong
 kind is an error: `}` ends every group but a `\begingroup`, `$` or `\left`
 one, `\endgroup` only a `\begingroup` one.
+The first two lines below close what they open, the third mixes the two kinds:
 
 ```tex
 \bgroup x\egroup        % plain TeX: \let\bgroup={ and \let\egroup=}
@@ -421,6 +383,8 @@ one, `\endgroup` only a `\begingroup` one.
 Every non-global assignment is undone when the group closes.
 `\aftergroup⟨token⟩` keeps the token back and inserts it just after the group
 ends, in the order the `\aftergroup`s were given. ([tex.web § 326][tw-326].)
+
+Here `\x` is kept back while it means `b` and runs when it means `a` again:
 
 ```tex
 \def\x{a}
@@ -437,9 +401,12 @@ already pushed for that name are not removed. They are discarded instead of
 restored when the group ends, which is why alternating local and global
 assignments to one name make the save stack grow. ([tex.web § 279][tw-279], [§ 283][tw-283], [*TeX by Topic*][tex-by-topic], "Save size".)
 
+A local, a global and again a local definition of one name in one group. The global one stays:
+
 ```tex
 \def\x{0}
-{\def\x{1}\gdef\x{2}\def\x{3}}   % \x is 2: the entry saved before \gdef is discarded
+{\def\x{1}\gdef\x{2}\def\x{3}}
+\x   % 2: the entry saved before \gdef is discarded
 ```
 
 Some assignments ignore grouping entirely: `\globaldefs` forces every
@@ -571,7 +538,7 @@ TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue�
 ## 12. The LaTeX2e layer
 
 `satex` reads the installation's own [`latex.ltx`][latex.ltx], class and package files, so
-the kernel is not assumed and, apart from the temporary stubs of § 16, nothing
+the kernel is not assumed and, apart from the optional user stubs of § 16, nothing
 about it is stubbed: `\newcommand`,
 `\newenvironment`, `\NewDocumentCommand`, `\newcounter`, `\newlength`,
 `\newif`, `\DeclareOption`, `\ProcessOptions`, `\define@key` and the rest run
@@ -610,34 +577,17 @@ a package's own `\@ifnextchar`-style hand code all look the same from
 outside.
 
 Labels, citations and the other keys a document declares through its
-auxiliary files are observed the same way. Every line a `\write` hands an
-opened file, expanded as `\immediate` expands it, or as shipout does with
-`\protect` acting as `\noexpand`, is run in a copy of the kernel state at
-`\begin{document}`, `@` a letter, where the next run reads the `.aux` back.
-A key is text the document gave the writing call: characters whose tokens
-stand in the document's own file, never text found by searching the source.
-A name the line defines that is made of such a key is a key the writing
-call declares (`\newlabel{k}` defines `\r@k`, `\bibcite{k}` `\b@k`). A key
-the same call declares as another's extension (cleveref's `k@cref`) is that
-key with the extension as suffix. A name of that shape a body call reads is
-a use of the key, declared or not. A line that defines nothing but whose
-argument its own call reads in such a name (`\cite{k}` writes `\citation{k}`
-and tests `\b@k`) names the key for the program that reads the file: a
-citation, and the declarations of that shape are bibliography entries. A
-line written in another line's argument (`\@writefile{toc}{\contentsline…}`)
-goes onward to a list file. An entry whose level has a running head
-(`\⟨level⟩mark`) is a sectioning unit. What else is written names files. A
-name that resolves to a `.bib` database, or ends in `.bib` (a `.bcf`
-datasource), is a bibliography. Keys that never pass through a read-back file are declared the same way
-during the run: a name a call in the document's own files defines whose
-spelling embeds the content of one of the call's braced arguments
-(`\newglossaryentry{k}` defines `\glo@k@name`, `\DeclareAcronym{k}` its
-properties) declares key `k`, unless the call loaded a file of that name or
-read the key itself as a name. The first call to define names of a key
-declares it. A later one, and a read of a name of its shape by a call given
-that key, uses it. The keys a line carries for another program
-(`\indexentry`, `\glossaryentry`) are entries. No table of `.aux` commands
-is consulted.
+auxiliary files are observed, not looked up. Each line a `\write` hands an
+opened file is run in a copy of the kernel state at `\begin{document}`, where
+the next run reads the `.aux` back. A key is text the document itself gave the
+writing call. A name the line defines from such a key is a declaration of
+that key (`\newlabel{k}` defines `\r@k`, `\bibcite{k}` defines `\b@k`). A
+body call that reads a name of that shape uses the key. A line that writes a
+citation for the program reading the file names a citation. A name ending in
+`.bib` is a bibliography. Keys that never pass through a `.aux` file, such as
+glossary entries, are declared during the run the same way. The first call
+that defines names of a key declares it. No table of `.aux` commands is
+consulted.
 
 Copied-not-run text keeps the expansion behavior of the definition it comes
 from: one whose real definition is `\protected` (the expl3 definition
@@ -707,9 +657,11 @@ signature is only compared with this (`expl3-signature-mismatch`).
 ### Meanings and their context
 
 A name can mean different things at different places in a run beyond the
-preamble/document split (§ "Several definitions" in the wiki): `\item`
+preamble/document split ([Queries, Several definitions](doc/wiki/queries.md#several-definitions)): `\item`
 outside any list raises the kernel's error, inside `enumerate` or `itemize`
 (both built on `\trivlist`) it typesets one.
+
+The same command outside and inside a list:
 
 ```tex
 \item a                               % "Lonely \item": the kernel's error
@@ -718,8 +670,7 @@ outside any list raises the kernel's error, inside `enumerate` or `itemize`
 
 Every recorded definition carries the environment stack in force where it
 was made, `\@currenvir` generalized to however deeply the run had nested.
-The stack is tracked the same way as the document's boundary (§ 9's
-`document_depth`), read from the `\begin`/`\end` the run executes, never
+The stack is tracked the same way as the document's boundary (§ 9), read from the `\begin`/`\end` the run executes, never
 from a table of environment names. `explain` groups a name's definitions by
 that context: two made in different places with the same replacement text
 are one meaning, shown under every context that holds it. Two with different
@@ -727,7 +678,7 @@ text are two meanings.
 
 A name never redefined can still differ by context when what it calls does:
 the error a real use in the run raised there (found the same way
-`raised-error` finds one, § lint) stands in for the meaning. Without a real
+`raised-error` lint finds one) stands in for the meaning. Without a real
 use in that context, the meaning falls back to what probing the command turns
 up instead.
 
@@ -743,34 +694,30 @@ one outcome in silence nor invents a meaning. Known departures are listed in
 would be useless (where floats land, positions on the page), a named
 assumption (`analysis.assume_*`) takes its place. It is reported where it is
 made, and the findings after it say they rest on it
-([soundness invariant](Domains#soundness-invariant)).
+([soundness invariant](doc/wiki/domains.md#soundness-invariant)).
 
-* **Undecided conditionals.** Every choice `satex` cannot decide, an
-  undecided conditional (`\ifcase` over a selector interval included), a
-  name a join left with one of several meanings, a set of modes, unknown
-  digits at `\futurelet`, an unknown character that may be active, or a
-  conditional crossing a file end, is made by one primitive: it takes
-  every arm the choice allows, each on a path of its own. With `arm_joins`
-  on (the default), inside a body read while expanding
-  (`\edef`, `\xdef`, `\message`, `\write`, `\expanded`) the unit of a
-  path is one token of the scan, and what the
-  body holds so far goes with the path. The arms part at the choice and
-  join where they meet again in the body, at the latest at its `}`: the
-  body keeps what both arms made before and after, and one token that
-  stands for either arm's text between (an unknown token when that text
-  is not brace balanced). So `k` independent tests in one body cost `k`
-  splits, not `2^k` runs, and no arm is skipped. The name a `\csname`
-  builds goes with the path the same way: the arms join at `\endcsname`
-  as one of the names built (up to `meaning_set` of them, then one name
-  with an unknown part), and the command goes on with each. Elsewhere (a number scan, an
-  argument being read) the command is re-run from where it began with the
-  arm scripted, so the choice is followed exactly like one the main loop
-  reads. With `arm_joins` off every choice is made that way. The arms' environments are then merged
-  (§ 9), so a name defined in any arm exists afterwards and carries the
-  control dependency that made it. Past `limits.choices` (8) choices on
-  one path, or past 64 runs of one command, a conditional's arms are both
-  skipped to its `\fi`, what their code may do is done (`may_run`), and they
-  give unknown text, reported as Assumption `undecided-condition`.
+* **Undecided conditionals.** Every choice `satex` cannot decide is made the
+  same way: an undecided conditional (`\ifcase` over an interval included), a
+  name a join left with several meanings, a set of modes, unknown digits at
+  `\futurelet`, an unknown character that may be active, or a conditional
+  crossing a file end. The choice takes every arm it allows, each on a path of
+  its own. Past `limits.choices` (8) choices on one path, or past 64 runs of
+  one command, both arms are skipped to their `\fi`. What their code may do is
+  still done, and the arms give unknown text, reported as Assumption
+  `undecided-condition`.
+* **Arms join.** Inside a body read while expanding (`\edef`, `\xdef`,
+  `\message`, `\write`, `\expanded`), one token of the scan is a step of a path.
+  The arms split at the choice and join where they meet again in the body, at
+  the latest at its `}`. The body keeps what both arms made, and one token
+  stands for either arm's text in between, or an unknown token when that text
+  is not brace balanced. So `k` independent tests in one body cost `k` splits,
+  not `2^k` runs, and no arm is skipped. A `\csname` joins its arms at
+  `\endcsname` the same way. Elsewhere, such as a number scan or an argument,
+  the command is re-run from its start with the arm chosen, so the choice is
+  followed like one the main loop reads. With `arm_joins` off, every choice is
+  made that way, and the arms' environments are merged (§ 9). A name defined
+  in any arm then exists afterwards and carries the control dependency that
+  made it.
 * **Undecided loops** are analyzed to a fixpoint. **[abstraction]** A
   command that branches this way is a *loop head* while its paths run. A
   path that comes back to the head at the same place (below) with nothing
@@ -955,11 +902,8 @@ made, and the findings after it say they rest on it
   round again is a loop head as above. `meaning_splits` (4) counts such
   choices the command has already made on its path, not how deep paths
   nest. Past it, or past `limits.choices` choices in all, or inside an
-  `\edef` or a scan, the name is one of unknown meaning. The default is
-  deliberately shallow: on a TikZ document deeper splits run pgfmath's
-  parser over more unknown text and report more that a real run does not.
-  A name that is a switch on every path (`\iftrue`, `\iffalse`, or a switch
-  already joined) is an undecided switch after the join, still a
+  `\edef` or a scan, the name is one of unknown meaning. A name that is a switch on every path
+  (`\iftrue`, `\iffalse`, or a switch already joined) is an undecided switch after the join, still a
   conditional, so its `\else` and `\fi` match it. `\endinput` on a path
   ends the file for that path.
 * **File end inside a scan** ([tex.web §§ 336][tw-336]–[339][tw-339]): a file or `\scantokens`
@@ -983,9 +927,10 @@ made, and the findings after it say they rest on it
   over: `\endinput\input a` ends `a` after one line and reads the outer file
   on. The flag is one global in [tex.web][tex.web], and eTeX reads a `\scantokens`
   pseudo file with the same code, so `\scantokens{\endinput}` ends the pseudo
-  file alone. Closing a file closes no group, so an `\endinput` inside one is
-  still an `unbalanced-file` report. Under an undecided conditional each
-  path ends its own file.
+  file alone. Closing a file closes no group: one that an `\input` file
+  leaves open holds on in the file that read it, and is an `unbalanced-file`
+  report at the end of the run. Under an undecided conditional each path ends
+  its own file.
 
 Three limits are incompleteness instead of over-approximation, because a sound
 analysis of them would not terminate. None is ever silent: each reports an
@@ -1034,8 +979,9 @@ counted while one source line is read, over all paths and replays. Past
 guard cuts it (`site-forks-widened`): what it assigned is unknown, and the line
 reads on after an unknown token. A choice inside a value scan is not
 counted: its arms join where the scan ends, and they may hold what ends the number.
-Every count and limit is in steps or
-choices, never in seconds, so the result does not depend on the machine.
+Every limit except `limits.seconds` counts steps or choices, so its result
+does not depend on the machine. `limits.seconds` is the one wall-clock limit:
+a run it stops can differ between machines.
 A drive whose paths were all dropped before the input ended (none of them
 a run of the document as followed, so an approximation on the way went
 wrong) does not end the run either: it reads on from the last path, as
@@ -1051,17 +997,17 @@ an optional fallback, off by default.
 
 A cache must not change an answer: a run that starts from one reports
 what the run that wrote it did. The model proves this only for a replay whose
-recorded reads and writes are complete (`replay_eq`). That the Rust records all
+recorded reads and writes are complete. That the Rust records all
 of them is tested, not proven.
 
 * The **kernel cache** holds the meanings and catcodes [`latex.ltx`][latex.ltx] leaves. It
   is keyed on the installation, the engine, the preloaded format and the
   cache key, and rejected when a file it was read from changed.
-* Every cache is keyed on `cache_key` (`src/caches/format.rs`): the digest
-  `build.rs` takes of the interpreter's source, comments and reporting code
-  left out. No version is bumped by hand. An edit to what a cache holds or
-  how it is encoded changes the key, so no build replays another's cache.
-  Pruning keeps the newest caches of other keys and bounds the rest by size.
+* Every cache is keyed on a digest of the interpreter's source, comments and
+  reporting code left out. No version is bumped by hand. An edit to what a
+  cache holds or how it is encoded changes the key, so no build replays
+  another's cache. Pruning keeps the newest caches of other keys and bounds the
+  rest by size.
 * Paths are stored relative to a root tag: `$TEXMF-DIST/…`, `$TEXMF-LOCAL/…`,
   `$PROJECT/…`. A load resolves them against its own roots, so a copied or
   unpacked tree reuses its caches.
@@ -1069,11 +1015,10 @@ of them is tested, not proven.
   year of `\fmtversion` in `latex.ltx`, and the path's year or the file
   stem only when it has none. A tree at any path is named alike.
 * `satex cache export ARCHIVE` writes the caches this build can use, and the
-  content hashes, into one postcard file keyed by the cache key.
+  content hashes, into one file keyed by the cache key.
   `satex cache import ARCHIVE` unpacks them into the cache directory.
-  An archive of another key or layout is skipped whole, an entry it cannot
-  use alone, each with one line naming the reason. A directory argument
-  names its `satex-cache.bin`.
+  An archive of another key or layout is skipped whole, and an entry that
+  cannot be used alone is skipped with a line giving the reason.
 * A **bundle** (`texmf.bundle`) is a directory laid out like `texmf-dist`
   with such an archive. Its root takes the tag `TEXMF-DIST` when no other
   root has it, else `SATEX-BUNDLE`, so caches built against an installation
@@ -1127,7 +1072,7 @@ purpose. `stubs:` in `satex.yaml` replaces the expansion of a named macro by
 an effect summary. Its arguments are read and recorded. Then a result is left
 (a box of unknown size, unknown digits, unknown text or nothing) and the names
 in `sets` become unknown. The result is typed: an element of the
-[lattice of unknown text](doc/wiki/domains.md#unknown-text-the-textclass-lattice),
+[lattice of unknown text](doc/wiki/domains.md#unknown-text),
 the narrowest one that is sound for the macro.
 
 A stub is sound exactly when its summary is. `sets` must list every name the
@@ -1171,6 +1116,7 @@ redefines the name gets its own meaning back.
 [tw-347]: https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7326
 [tw-352]: https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7371
 [tw-358]: https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7503
+[tw-360]: https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7522
 [tw-362]: https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7563
 [tw-367]: https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7681
 [tw-372]: https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7745

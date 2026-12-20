@@ -42,22 +42,11 @@ The second line serves the language server over TCP. `docker build -t satex .` b
 
 Shell completion: after installing, run `satex completions install` once. It adds the hook to the startup file of your shell (bash, zsh or fish). `satex completions <shell>` prints the script for bash, zsh, fish, elvish or powershell. Query names and `--set` keys complete from the program itself. See the [command line page](doc/wiki/cli.md).
 
-```sh
-source <(satex completions bash)   # bash: add to ~/.bashrc
-```
-
-zsh and fish are on the [command line page](doc/wiki/cli.md#shell-completion).
-
 Current version: {{version}}. `satex --version` also lists the plugins included in this build and the configuration in effect:
 
 {{run(12): satex --version}}
 
-<details>
-<summary>Full satex <code>--help</code> output</summary>
-
-{{run: satex --help}}
-
-</details>
+Run `satex --help` for every command and flag.
 
 ## Linting
 
@@ -65,12 +54,7 @@ Context-sensitive diagnostics: undefined names, duplicates, dead code and misuse
 
 {{run(24): satex lint -f samples/paper.tex}}
 
-<details>
-<summary> List all rules alongside a description with <code>--rules</code> </summary>
-
-{{run: satex lint --rules}}
-
-</details>
+`satex lint --rules` lists every rule with a description. The [lints page](doc/wiki/lints.md) explains each one.
 <details>
 <summary>Explain one rule with <code>--explain</code></summary>
 
@@ -107,7 +91,7 @@ Use `--all` to list every definition and `--at` to ask at a specific place in th
 </details>
 
 <details>
-<summary>Explain a user-defined macro <code>--at</code> document</summary>
+<summary>Explain a user-defined macro such as <code>\norm</code></summary>
 
 {{run: satex explain -f samples/paper.tex '\norm'}}
 
@@ -124,11 +108,12 @@ A document summary shows the commands, dependencies, and metadata of a document.
 
 {{run(8): satex summary -f samples/paper.tex}}
 
-### Explore Package Options and Feature Flags
+</details>
+
+### Package Options
 
 The `controls` command shows the switches and options a package or class defines, and what each governs. You can also use `query options` to see what keys an environment's optional argument takes.
 
-</details>
 <details>
 <summary>Switches and options, and what each one governs, with <code>controls</code></summary>
 
@@ -163,7 +148,7 @@ The lints of category `performance` report the packages and files that take most
 {{run(6): satex lint -f samples/paper.tex --filter 'category=performance'}}
 
 `--timings` breaks the time down per phase and file, `--stats` sums up counts and wall time. Both measure the run itself and change between runs.
-The kernel and the packages are interpreted once and cached. `satex cache build` prepares the packages in `cache.index` ahead of time.
+The kernel and the packages are interpreted once and cached. `satex cache build` prepares the packages in `cache.index.packages` ahead of time.
 
 <details>
 <summary>The cached kernel with <code>cache</code></summary>
@@ -208,7 +193,7 @@ The commands a document defines itself, without packages and without internal `@
 
 </details>
 
-Every command prints text by default. You can use `--format json`, `csv` or `markdown` whenever it prints rows. Some formats like `github`, `sarif` and `lsp` may be specific to commands like `lint`.
+Every command prints text by default. You can use `--format json`, `csv` or `markdown` whenever it prints rows. `github` and `sarif` are formats of `lint`.
 
 ## Editor integration
 
@@ -218,7 +203,7 @@ Every command prints text by default. You can use `--format json`, `csv` or `mar
 
 ## Configuration
 
-SaTeX merges its built-in defaults, your global `~/.config/satex/satex.yaml`, every `satex.yaml` from the filesystem root down to the document, `--config FILE`, and `--set PATH=VALUE`, each overriding the one before. `satex --version` lists what was used. Plugins detect the installation, engine, output and build system (latexmk, make, l3build, …). TeX, e-TeX, pdfTeX and LaTeX2e are modeled in full. XeTeX, LuaTeX and ConTeXt are experimental. See the [configuration wiki page](doc/wiki/configuration.md). The [command line page](doc/wiki/cli.md) gives the rules every command shares: input, config, output and exit codes.
+SaTeX merges its built-in defaults, your global `~/.config/satex/satex.yaml`, every `satex.yaml` from the filesystem root down to the document, `--config FILE`, and `--set PATH=VALUE`, each overriding the one before. `satex --version` lists what was used. Plugins detect the installation, engine, output and build system (latexmk, make, l3build, …). TeX, e-TeX, pdfTeX and LaTeX2e are modeled, as the [concrete semantics][concrete semantics] sets out. XeTeX, LuaTeX and ConTeXt are experimental. See the [configuration wiki page](doc/wiki/configuration.md). The [command line page](doc/wiki/cli.md) gives the rules every command shares: input, config, output and exit codes.
 
 ## How it works
 
@@ -232,15 +217,15 @@ Concretely:
 - **State.** Meanings of control sequences, category codes, register values
   and the save stack, are tracked during the analysis. A value SaTeX cannot decide while running is `unknown`, and that spreads to everything computed from it.
 - **Transfer.** Every primitive has the effect associated with the [concrete TeX/eTeX semantics][concrete semantics]. 
-- **Branching.** We analyze every branch of a conditional if the test is not deterministic. This also applies transitively to macro-expansions.
+- **Branching.** SaTeX analyzes every branch of a conditional whose test is not deterministic. This also applies to branches reached through macro expansion.
 - **Soundness.** A construct is followed exactly, or its result is over-approximated with a diagnostic. SaTeX never picks one outcome to move on.
 - **Termination.** Loops on unknown values are widened or summarized after a few passes. Every step is charged to the source line being read: past a line's budget in [`limits`][config] the expansion is cut and widened, and the run reads on. Every run therefore ends.
 
-The [challenges page](doc/wiki/challenges.md#direction) states the direction of the work: the cost per TeX operation, close to pdfTeX's.
+The [comparison with other tools](doc/wiki/other-tools.md) says where SaTeX is weaker, speed first.
 
 ## Gaps
 
-Use `satex query gaps -f <document>` to get details on noted issues SaTeX has with analyzing the document (and its dependencies). The [challenges page](doc/wiki/challenges.md) describes what makes TeX hard to analyze.
+Use `satex query gaps -f <document>` to list the gaps SaTeX noted in the document and its dependencies. The [challenges page](doc/wiki/challenges.md) describes what makes TeX hard to analyze.
 
 ## Related Work
 

@@ -416,10 +416,23 @@ def wiki(table):
     return {Path(src).stem.lower(): dst for src, dst in table.items()} | {"home": "guide.html"}
 
 
+def sidebar_text(table):
+    """The wiki's _Sidebar.md without its entries for pages satex-doc has yet to write: a new template
+    must not stop the site."""
+    by_name, kept = wiki(table), []
+    for line in (ROOT / "doc/wiki/_Sidebar.md").read_text().splitlines():
+        name = m[1].lower() if (m := re.match(r"\s*- \[[^\]]+\]\(([\w-]+)(?:#[^)]*)?\)", line)) else None
+        if name and name not in by_name:
+            print(f"playground: no page {name} yet, left out of the navigation. `satex-doc` writes it", file=sys.stderr)
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def sidebar(table):
-    """The wiki's _Sidebar.md, its GitHub wiki names resolved to site pages."""
+    """The wiki's sidebar, its GitHub wiki names resolved to site pages."""
     by_name = wiki(table)
-    text = (ROOT / "doc/wiki/_Sidebar.md").read_text()
+    text = sidebar_text(table)
     text = re.sub(r"<img[^>]*>\s*", "", text)
 
     def target(m):
@@ -432,9 +445,8 @@ def sidebar(table):
 
 
 def chapters(table):
-    """The Semantics section of the sidebar in reading order: (title, site page) of its top-level entries."""
-    text = (ROOT / "doc/wiki/_Sidebar.md").read_text()
-    block = text.split("[📖 Semantics]", 1)[1].split("\n\n", 1)[0]
+    """The sidebar's groups on how it works and what it computes, in reading order: (title, site page)."""
+    block = sidebar_text(table).split("How it works**", 1)[1]
     by_name = wiki(table)
     return [(m[1], by_name[m[2].split("#")[0].lower()]) for m in re.finditer(r"^- \[([^\]]+)\]\(([^)]+)\)", block, flags=re.M)]
 
@@ -452,14 +464,80 @@ def chapter_nav(dst, order):
 
 
 MERMAID = ('<script type="module">import m from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";'
-           'm.initialize({ startOnLoad: false, theme: "neutral", flowchart: { nodeSpacing: 14, rankSpacing: 26, padding: 6, curve: "basis", useMaxWidth: false } }); m.run();</script>')
+           'm.initialize({ startOnLoad: false, theme: "neutral", flowchart: { nodeSpacing: 18, rankSpacing: 46, padding: 8, subGraphTitleMargin: { top: 4, bottom: 10 }, curve: "basis", useMaxWidth: matchMedia("(max-width: 52rem)").matches } }); m.run();</script>')
+# the four kinds of node of the wiki's pictures: the site colours them by its theme (style.css), GitHub by these lines
+THEMED = re.compile(r"^ *classDef (?:src|open|out|ty-\w+) .*\n?", re.M)
 
 
 def markdown(text):
     """The page's HTML; a Mermaid block becomes a diagram drawn in the browser."""
-    body = run("pandoc", "-f", "gfm", "-t", "html5", "--syntax-highlighting=none", "--wrap=none", input=text)
-    body, charts = re.subn(r'<pre class="mermaid"><code>(.*?)</code></pre>', r'<pre class="mermaid">\1</pre>', body, flags=re.S)
+    # GitHub's math in the form older pandocs know too
+    text = re.sub(r"(?ms)^```math\n(.*?)^```$", r"$$\1$$", re.sub(r"\$`([^`\n]+)`\$", r"$\1$", text))
+    body = run("pandoc", "-f", "gfm+tex_math_dollars", "-t", "html5", "--mathml", "--syntax-highlighting=none", "--wrap=none", input=text)
+    body, charts = re.subn(r'<pre class="mermaid"><code>(.*?)</code></pre>', lambda m: f'<pre class="mermaid">{THEMED.sub("", m[1])}</pre>', body, flags=re.S)
+    # a film moves in the page, where site.ts steps it, and both it and the architecture take the theme's colours
+    def drawn(m):
+        svg = ROOT / "doc/wiki/img" / m[1]
+        text = svg.read_text() if svg.is_file() else ""
+        if 'class="film"' in text:
+            return text
+        if 'class="map"' not in text:
+            return m[0]
+        if not m[2]:
+            return text
+        # only its own step, drawn without `:target`, in the first picture's styles: no id and no rule twice
+        text = re.sub(r"<style>.*?</style>|<view [^>]*>|<defs>.*?</defs>", "", text, flags=re.S)
+        text = re.sub(r'<g class="mp-step mp-(\w+)">(.*?)</g>\n?', lambda s: f"<g>{s[2]}</g>" if s[1] == m[2] else "", text, flags=re.S)
+        return text.replace('class="map"', f'class="map mp-at-{m[2]}"', 1)
+    body = re.sub(r'<img src="img/([\w-]+\.svg)(?:#(\w+))?"[^>]*>', drawn, body)
     return body + MERMAID if charts else body
+
+
+def tex_blocks(body, satex, work):
+    """The page's TeX blocks coloured, each command with its card (`data-cs`), and under each what SaTeX computes of it:
+    the text it typesets and the errors TeX raises. A fragment runs as the body of an article."""
+    def computed(source):
+        whole = "\\documentclass" in source
+        first = 0 if whole else 1
+        text = source if whole else f"\\documentclass{{article}}\\begin{{document}}\n{source}\n\\end{{document}}\n"
+        dir = work / "blocks" / digest(text.encode())
+        dir.mkdir(parents=True, exist_ok=True)
+        (dir / "block.tex").write_text(text)
+        env = dict(os.environ, SATEX_CACHE=str(work / f"cache-{KERNELS[0][0]}"))
+        ask = lambda *a: json.loads(proc([str(satex), *a, "-f", "block.tex", "--format", "json"], cwd=dir, env=env, capture_output=True, text=True).stdout or "[]")
+        own = lambda r: r.get("line") and Path(str(r.get("path") or r.get("file"))).name == "block.tex"
+        texts = [r["detail"] for r in ask("query", "typeset") if r.get("kind") == "paragraph" and own(r) and r.get("detail")]
+        errors = [(r["line"] - first, r["message"]) for r in ask("lint") if r.get("severity") == "error" and own(r)]
+        return texts, errors
+
+    def block(m):
+        source = html.unescape(m[1]).rstrip("\n")
+        lines = "\n".join(tex_html(l, n) for n, l in enumerate(source.split("\n")))
+        pre = f'<pre class="tex"><code>{lines}</code></pre>'
+        if satex is None:
+            return pre
+        texts, errors = memo(work, "block", [source, inspect.getsource(tex_blocks)], lambda: computed(source), key=VIEW, later=([], []))
+        said = [f'typesets {" ¶ ".join(f"<samp>{html.escape(t)}</samp>" for t in texts)}'] if texts else []
+        said += [f'<span class="f-error">line {n}: {html.escape(t)}</span>' for n, t in errors]
+        return f'<figure class="snip">{pre}<figcaption><b>SaTeX</b> {" · ".join(said)}</figcaption></figure>' if said else pre
+    return re.sub(r'<pre class="(?:tex|latex)"><code>(.*?)</code></pre>', block, body, flags=re.S)
+
+
+def search_sections(dst, title, body):
+    """The sections of a page for the docs search: address, page title, heading, text. A section runs from one heading
+    to the next."""
+    plain = lambda t: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", t))).strip()
+    body = re.sub(r"<(script|style|svg|nav|button)\b.*?</\1>|<a class=\"self\".*?</a>|<!--.*?-->", " ", body, flags=re.S)
+    parts = re.split(r"(<h[1-4]\b[^>]*>.*?</h[1-4]>)", body, flags=re.S)
+    sections = [[dst, title, "", plain(parts[0])]]
+    for head, text in zip(parts[1::2], parts[2::2]):
+        level, at = head[2], re.match(r'<h\d\b[^>]*\bid="([^"]*)"', head)
+        if level == "1" or not at:
+            # no address of its own: part of the section before it
+            sections[-1][3] = f"{sections[-1][3]} {plain(head) if level != '1' else ''} {plain(text)}".strip()
+        else:
+            sections.append([f"{dst}#{at[1]}", title, plain(head), plain(text)])
+    return [s for s in sections if s[2] or s[3]]
 
 
 def rewrite(body, source, table, homepage, repo, out, root):
@@ -673,6 +751,16 @@ def bundle(satex, work):
     env = dict(os.environ, SATEX_CACHE=str(work / "cache-install"))
     bundled = lambda p: f"/texmf.bundle/{p.relative_to(dist).as_posix()}"
 
+    metrics = {p.stem: p for p in dist.glob("fonts/tfm/**/*.tfm")}
+
+    @functools.cache
+    def fonts_named(path):
+        """The metrics of every size a font table in `path` names (amsmath's `<8>cmex8`): one document reads a few of them."""
+        if path.suffix not in (".sty", ".cls", ".fd", ".def", ".ltx"):
+            return set()
+        tables = re.findall(r"\\DeclareFontShape(.*?)(?:\n\s*\n|\Z)", path.read_text("latin-1"), re.S)
+        return {metrics[n] for t in tables for n in re.findall(r"[A-Za-z][\w-]*", t) if n in metrics}
+
     def listed(job):
         flags, doc, cwd = job
         read = {(cwd / e).resolve() for e in files_read(satex, flags, doc, cwd, env) if (cwd / e).resolve().is_relative_to(dist)}
@@ -684,7 +772,7 @@ def bundle(satex, work):
         option = lambda p: (p.relative_to(dist).parts[0] == "tex" and p.suffix not in (".sty", ".cls", ".tex", ".ltx")) or p.suffix in (".tfm", ".vf")
         # A package's own images (mwe's example-image): \includegraphics finds them on the tree's ls-R.
         images = {q for p in read if p.suffix == ".sty" for q in p.parent.iterdir() if q.suffix in (".pdf", ".png", ".jpg")}
-        return read | images | {q for p in read if option(p) for q in p.parent.glob(f"*{p.suffix}")}
+        return read | images | {m for p in read for m in fonts_named(p)} | {q for p in read if option(p) for q in p.parent.glob(f"*{p.suffix}")}
 
     absent = {}
     reads = {}  # (kernel, document or package) -> the distribution files it reads
@@ -2097,6 +2185,7 @@ def main():
     assets |= {
         "css": emit(out, "style.css", (SITE / "style.css").read_bytes()),
         "sketchjs": emit(out, "sketch.js", script("sketch.js")),
+        "strokesjs": emit(out, "strokes.js", script("strokes.js")),
         "sitejs": emit(out, "site.js", script("site.js")),
         "clijs": emit(out, "cli.js", script("cli.js")),
         "cmjs": emit(out, "codemirror.js", script("codemirror.js")),
@@ -2137,7 +2226,7 @@ def main():
 
     def page(dst, title, body, side=True, kind=None):
         root = "../" * dst.count("/")
-        side_html = markdown(nav).replace("@ROOT@", root) if side else ""
+        side_html = markdown(nav).replace(f'href="@ROOT@{dst}"', f'href="@ROOT@{dst}" aria-current="page"').replace("@ROOT@", root) if side else ""
         values = {"title": html.escape(title), "root": root, "body": body, "sidebar": side_html,
                   "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"]),
                   "class": kind or ("doc" if side else "home"), "date": built, "crate": cargo["name"], **assets}
@@ -2180,6 +2269,7 @@ def main():
                 body = commit_ranges(body)
             if dst == "wiki/formal-semantics.html":
                 body = formal(body)
+            body = tex_blocks(body, None if args.docs_only else args.satex.resolve(), work)
             nav_html = chapter_nav(dst, order)
             body = body.replace("</h1>", "</h1>" + nav_html, 1) + nav_html if nav_html else body
             done.append((dst, title_of(text), body))
@@ -2210,7 +2300,7 @@ def main():
     names, pending = set(), []
     for dst, title, body in written:
         body, found = sem.mark_cards(body, PREVIEW_NAMES())
-        names |= found
+        names |= found | {html.unescape(n) for n in re.findall(r'<pre class="tex">.*?</pre>', body, re.S) for n in re.findall(r'data-cs="([^"]+)"', n)}
         pending.append((dst, title, body))
     for key in ("intro", "install"):
         parts[key], found = sem.mark_cards(parts[key], PREVIEW_NAMES())
@@ -2224,6 +2314,7 @@ def main():
     card_data.update((k, v) for k, v in sem.directive_cards(ROOT).items() if k in names)
     assets["cards"] = emit(out, "cs-cards.json", json.dumps(card_data, ensure_ascii=False, separators=(",", ":")).encode())
     # the command line's help on every page's `satex …` lines (cli.js), from clap's command tree
+    assets["docsearch"] = emit(out, "docs.json", json.dumps([s for d in written for s in search_sections(*d)], ensure_ascii=False, separators=(",", ":")).encode())
     assets["cli"] = emit(out, "cli.json", run(str(args.satex.resolve()), "completions", "json").encode())
     print(f"cards: {len(card_data)} of {len(names)} control sequences named in code spans", file=sys.stderr)
     # a name without a card is plain code: a hover never says only that it knows nothing
@@ -2390,7 +2481,7 @@ def showcase(out, live):
 
 
 # what a showcase capture shows: the playground's code and style, besides its example and its entry
-SHOT_SOURCES = ("tex.js", "playground.js", "lengths.js", "snapshot.js", "sketch.js", "views.js", "bib.js", "dialogs.js", "layers.js", "pdfedit.js", "mathlayout.js", "actions.js", "refactor.js", "draw.js", "site.js", "style.css", "play.html", "quiet.mjs", "showcase/capture.mjs")
+SHOT_SOURCES = ("tex.js", "playground.js", "lengths.js", "snapshot.js", "sketch.js", "strokes.js", "views.js", "bib.js", "dialogs.js", "layers.js", "pdfedit.js", "mathlayout.js", "actions.js", "refactor.js", "draw.js", "site.js", "style.css", "play.html", "quiet.mjs", "showcase/capture.mjs")
 
 
 def recapture(out):

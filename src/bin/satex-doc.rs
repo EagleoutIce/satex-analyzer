@@ -16,7 +16,7 @@
 //!       The same, but keeps at most 10 lines of output and appends a line
 //!       saying how many more were left out.
 //!
-//!   {{file: satex.yaml}}
+//!   {{file: samples/paper.tex}}
 //!       Inlines that file's content in a fenced code block.
 //!
 //!   {{example: doc/src/wiki/challenges/01-catcode.tex}}
@@ -64,9 +64,9 @@
 //!       stdout (`file PATH`: in that file), escaped for a Mermaid label.
 //!       A picture's labels so are what the program printed.
 //!
-//!   {{graph: FILE LINE…}}
-//!       The vertices `satex dependencies` has on those lines of FILE and
-//!       the edges between them, as a Mermaid flowchart.
+//!   {{graph: FILE LINE:FROM-TO…}}
+//!       What `satex dependencies` has between these pieces of FILE's text,
+//!       as a Mermaid flowchart.
 //!
 //! Run with `--check` to verify the generated files are up to date without
 //! writing anything; exits non-zero if any file is stale. Used by
@@ -84,7 +84,12 @@
 //! drift and fails if a citation no longer resolves, or resolves to a
 //! different line than what is checked in. See [`refresh_citations`].
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+#[path = "satex-doc/film.rs"]
+mod film;
+#[path = "satex-doc/map.rs"]
+mod map;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
@@ -110,6 +115,14 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("doc/src/wiki/intellij.md.in", "doc/wiki/intellij.md"),
     ("doc/src/wiki/vscode.md.in", "doc/wiki/vscode.md"),
     ("doc/src/wiki/how-satex-works.md.in", "doc/wiki/how-satex-works.md"),
+    ("doc/src/wiki/how/run.film", "doc/wiki/img/how-run.svg"),
+    ("doc/src/wiki/how/loop.film", "doc/wiki/img/how-loop.svg"),
+    ("doc/src/wiki/how/grow.film", "doc/wiki/img/how-grow.svg"),
+    ("doc/src/wiki/how/edit.film", "doc/wiki/img/how-edit.svg"),
+    ("doc/src/wiki/how/arch.map", "doc/wiki/img/how-arch.svg"),
+    ("doc/src/wiki/how/stages.map", "doc/wiki/img/how-stages.svg"),
+    ("doc/src/wiki/types.md.in", "doc/wiki/types.md"),
+    ("doc/src/wiki/other-tools.md.in", "doc/wiki/other-tools.md"),
     ("doc/src/wiki/domains.md.in", "doc/wiki/domains.md"),
     ("doc/src/wiki/challenges.md.in", "doc/wiki/challenges.md"),
     ("doc/src/chktex-coverage.md.in", "doc/chktex-coverage.md"),
@@ -269,39 +282,30 @@ fn type_table() -> String {
 }
 
 /// The type lattice as a Mermaid flowchart from [`Ty::parent`], coloured by
-/// [`Ty::family`], one node per type. Three or more leaves of one parent and
-/// family stand in a stacked cluster that one edge reaches. `nothing` is left out.
+/// [`Ty::family`]. Three or more leaves of one parent and family are the lines
+/// of one node. `nothing` is left out.
 fn types_chart() -> String {
     use satex::analysis::roles::Ty;
     let all: Vec<Ty> = Ty::all().into_iter().filter(|t| *t != Ty::Bottom).collect();
-    let id = |t: Ty| all.iter().position(|x| *x == t).unwrap_or(0);
     let leaf = |t: Ty| t != Ty::Top && !all.iter().any(|c| *c != Ty::Top && c.parent() == t);
-    let mut out = String::from("```mermaid\nflowchart LR\n");
+    let like = |a: Ty, b: Ty| leaf(a) && leaf(b) && a.parent() == b.parent() && a.family() == b.family();
+    let mut nodes: Vec<Vec<Ty>> = Vec::new();
     for &t in &all {
-        let name = if t == Ty::Top { "any".to_string() } else { t.to_string() };
-        let _ = writeln!(out, "  t{}[\"{}\"]:::{}", id(t), name.replace('"', "#quot;"), t.family()); // not prose
-    }
-    let mut clustered: Vec<Ty> = Vec::new();
-    for &parent in &all {
-        let mut families: Vec<(&str, Vec<Ty>)> = Vec::new();
-        for &c in all.iter().filter(|c| **c != Ty::Top && c.parent() == parent && leaf(**c)) {
-            match families.iter_mut().find(|(f, _)| *f == c.family()) {
-                Some((_, leaves)) => leaves.push(c),
-                None => families.push((c.family(), vec![c])),
-            }
-        }
-        for (family, leaves) in families.into_iter().filter(|(_, leaves)| leaves.len() >= 3) {
-            // In an LR chart a cluster laid out LR stacks its unlinked nodes.
-            let _ = writeln!(out, "  subgraph g{}_{family}[\" \"]\n    direction LR", id(parent)); // not prose
-            for c in &leaves {
-                let _ = writeln!(out, "    t{}", id(*c));
-            }
-            let _ = writeln!(out, "  end\n  t{} --> g{}_{family}", id(parent), id(parent));
-            clustered.extend(leaves);
+        let alike = all.iter().filter(|c| like(t, **c)).count();
+        match nodes.iter_mut().find(|n| alike >= 3 && like(t, n[0])) {
+            Some(node) => node.push(t),
+            None => nodes.push(vec![t]),
         }
     }
-    for &t in all.iter().filter(|t| **t != Ty::Top && !clustered.contains(t)) {
-        let _ = writeln!(out, "  t{} --> t{}", id(t.parent()), id(t));
+    let id = |t: Ty| nodes.iter().position(|n| n.contains(&t)).unwrap_or(0);
+    let mut out = String::from("```mermaid\nflowchart LR\n");
+    for (i, node) in nodes.iter().enumerate() {
+        let name = |t: &Ty| if *t == Ty::Top { "any".to_string() } else { label(&t.to_string()) };
+        let names = node.iter().map(name).collect::<Vec<_>>().join("<br/>");
+        let _ = writeln!(out, "  t{i}[\"{names}\"]:::ty-{}", node[0].family()); // not prose
+        if node[0] != Ty::Top {
+            let _ = writeln!(out, "  t{} --> t{i}", id(node[0].parent()));
+        }
     }
     for (class, fill, stroke) in [
         ("top", "#eef0f2", "#8a8f98"),
@@ -313,7 +317,7 @@ fn types_chart() -> String {
         ("expl3", "#fef9c3", "#ca8a04"),
         ("text", "#dcfce7", "#22c55e"),
     ] {
-        let _ = writeln!(out, "  classDef {class} fill:{fill},stroke:{stroke},color:#1f2328");
+        let _ = writeln!(out, "  classDef ty-{class} fill:{fill},stroke:{stroke},color:#1f2328");
     }
     out.push_str("```\n");
     out
@@ -345,12 +349,26 @@ fn run(check: bool) -> Result<(), String> {
         .map(|(src, _)| fs::read_to_string(src).map_err(|e| format!("{src}: {e}")))
         .collect::<Result<_, _>>()?;
     let expanded = expand_all(templates.iter().flat_map(|t| directives(t)).collect());
+    // A page that fails keeps its last text, and the others are written all the same.
+    let mut failed = Vec::new();
     for ((src, dst), template) in TEMPLATES.iter().zip(&templates) {
-        let generated = render(template, &expanded).map_err(|e| format!("{src}: {e}"))?;
-        let generated = linkify_citations(&generated);
+        let rendered =
+            render(template, &expanded).and_then(|text| match src.rsplit('/').next().and_then(|f| f.split_once('.')) {
+                Some((name, "film")) => film::svg(&text, name),
+                Some((_, "map")) => map::svg(&text),
+                _ => Ok(linkify_citations(&text)),
+            });
+        let generated = match rendered {
+            Ok(text) => text,
+            Err(e) => {
+                failed.push(format!("{src}: {e}"));
+                continue;
+            }
+        };
         let dead = dead_anchors(&generated);
         if !dead.is_empty() {
-            return Err(format!("{src}: links to no heading of the page: {}", dead.join(", ")));
+            failed.push(format!("{src}: links to no heading of the page: {}", dead.join(", ")));
+            continue;
         }
         let existing = fs::read_to_string(dst).unwrap_or_default();
         if existing == generated || check && without_cache_state(&existing) == without_cache_state(&generated) {
@@ -377,11 +395,10 @@ fn run(check: bool) -> Result<(), String> {
         }
     }
     if check {
-        return if stale.is_empty() {
-            Ok(())
-        } else {
-            Err(format!("out of date, run `satex-doc`: {}", stale.join(", ")))
-        };
+        if !stale.is_empty() {
+            failed.push(format!("out of date, run `satex-doc`: {}", stale.join(", ")));
+        }
+        return if failed.is_empty() { Ok(()) } else { Err(failed.join("\nsatex-doc: ")) };
     }
     if fs::read_to_string(STAMP).unwrap_or_default() != here {
         fs::write(STAMP, &here).map_err(|e| format!("{STAMP}: {e}"))?;
@@ -389,6 +406,9 @@ fn run(check: bool) -> Result<(), String> {
     }
     for path in &written {
         println!("wrote {path}");
+    }
+    if !failed.is_empty() {
+        return Err(failed.join("\nsatex-doc: "));
     }
     if written.is_empty() {
         println!("up to date");
@@ -789,11 +809,11 @@ fn dead_anchors(page: &str) -> Vec<String> {
     dead
 }
 
+/// The section on the examples satex gets wrong, nothing while there is none.
 fn still_wrong(wrong: &[String]) -> String {
-    if wrong.is_empty() {
-        "None: every example above is computed exactly or covered soundly.\n".into()
-    } else {
-        wrong.join("\n") + "\n"
+    match wrong {
+        [] => String::new(),
+        _ => format!("## Where satex is still wrong\n\nThe rows marked ✗ stand under:\n\n{}\n", wrong.join("\n")),
     }
 }
 
@@ -845,6 +865,9 @@ fn expand(directive: &str) -> Result<String, String> {
     }
     if directive == "limits" {
         return limits_table();
+    }
+    if directive == "settings" {
+        return Ok(settings_tables());
     }
     if directive == "satex-directives" {
         return Ok(satex_directives());
@@ -971,62 +994,72 @@ fn pick(pattern: &str, source: &str) -> Result<String, String> {
     Ok(label(&found.as_str().split_whitespace().collect::<Vec<_>>().join(" ")))
 }
 
-/// A line and column.
-type Place = (u64, u64);
-
-/// `{{graph: FILE LINE…}}`: what `satex dependencies` has on those lines of FILE. The vertices of one place are
-/// one node (a definition is a name and a macro, a count a name and its register), named by the first.
+/// `{{graph: FILE LINE:FROM-TO…}}`: what `satex dependencies` has between these pieces of FILE's text, drawn
+/// from what is written to what reads it. A piece holds every vertex that starts in it.
 fn graph_chart(spec: &str) -> Result<String, String> {
     let mut words = spec.split_whitespace();
     let file = words.next().ok_or("graph: no file")?;
-    let lines =
-        words.map(|w| w.parse::<u64>().map_err(|_| format!("graph: bad line {w}"))).collect::<Result<Vec<_>, _>>()?;
+    let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let pieces = words
+        .map(|w| {
+            let (line, cols) = w.split_once(':')?;
+            let (from, to) = cols.split_once('-')?;
+            let (line, from, to): (usize, usize, usize) = (line.parse().ok()?, from.parse().ok()?, to.parse().ok()?);
+            let source = text.lines().nth(line.checked_sub(1)?)?.get(from.checked_sub(1)?..to)?;
+            Some((line, from, to, source))
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| format!("graph: bad piece in `{spec}`"))?;
     let json: serde_json::Value =
         serde_json::from_str(&stdout_of(&format!("satex dependencies --format json -f {file}"))?)
             .map_err(|e| format!("satex dependencies: {e}"))?;
     let list = |key: &str| json[key].as_array().cloned().unwrap_or_default();
-    let mut places: BTreeMap<(u64, u64), (String, &str)> = BTreeMap::new();
-    let mut place_of: HashMap<u64, (u64, u64)> = HashMap::new();
-    for v in list("vertices") {
-        let (Some(id), Some(line), Some(col), Some(name), Some(tag)) =
-            (v["id"].as_u64(), v["line"].as_u64(), v["col"].as_u64(), v["name"].as_str(), v["tag"].as_str())
-        else {
+    let mut piece_of: HashMap<u64, usize> = HashMap::new();
+    let mut kinds = vec!["out"; pieces.len()];
+    for v in list("vertices").iter().filter(|v| v["file"] == file) {
+        let (Some(id), Some(line), Some(col)) = (v["id"].as_u64(), v["line"].as_u64(), v["col"].as_u64()) else {
             continue;
         };
-        if v["file"] != file || !lines.contains(&line) {
-            continue;
+        let holds = |p: &(usize, usize, usize, &str)| p.0 as u64 == line && (p.1 as u64..=p.2 as u64).contains(&col);
+        let Some(i) = pieces.iter().position(holds) else { continue };
+        piece_of.insert(id, i);
+        if v["tag"].as_str().is_some_and(|t| t.ends_with("definition")) {
+            kinds[i] = "exact";
         }
-        let kind = if tag.ends_with("definition") { "definition" } else { "use" };
-        let place = places.entry((line, col)).or_insert_with(|| (name.to_string(), kind));
-        if kind == "definition" {
-            place.1 = kind;
-        }
-        place_of.insert(id, (line, col));
     }
-    let mut edges: BTreeMap<(Place, Place), Vec<String>> = BTreeMap::new();
+    let mut edges: BTreeSet<(usize, usize, bool)> = BTreeSet::new();
     for e in list("edges") {
-        let ends = (e["from"].as_u64().and_then(|v| place_of.get(&v)), e["to"].as_u64().and_then(|v| place_of.get(&v)));
-        let (Some(&from), Some(&to)) = ends else { continue };
-        let types = edges.entry((from, to)).or_default();
+        let end = |key: &str| e[key].as_u64().and_then(|v| piece_of.get(&v)).copied();
+        let (Some(reader), Some(written)) = (end("from"), end("to")) else { continue };
         for t in e["types"].as_array().into_iter().flatten().filter_map(|t| t.as_str()) {
-            // A definition's name is defined by its macro: one node here.
-            if (from != to || t != "defined-by") && !types.iter().any(|x| x == t) {
-                types.push(t.to_string());
+            match t {
+                "reads" if reader != written => _ = edges.insert((written, reader, false)),
+                "control-dependency" if reader != written => {
+                    kinds[written] = "open";
+                    edges.insert((written, reader, true));
+                }
+                _ => {}
             }
         }
     }
-    let id = |(line, col): (u64, u64)| format!("l{line}c{col}");
     let mut out = String::from("```mermaid\nflowchart LR\n");
-    for (&at, (name, kind)) in &places {
-        let (open, close) = if *kind == "definition" { ("[", "]") } else { ("(", ")") };
-        let _ = writeln!(out, "  {}{open}\"{}<br/>line {}:{}\"{close}:::{kind}", id(at), label(name), at.0, at.1); // not prose
+    for (i, (line, _, _, source)) in pieces.iter().enumerate() {
+        let _ = writeln!(out, "  n{i}[\"line {line}<br/>{}\"]:::{}", label(source.trim()), kinds[i]); // not prose
     }
-    for ((from, to), types) in edges.iter().filter(|(_, types)| !types.is_empty()) {
-        let _ = writeln!(out, "  {} -->|\"{}\"| {}", id(*from), types.join(", "), id(*to));
+    for (from, to, test) in &edges {
+        let _ = writeln!(out, "  n{from} {} n{to}", if *test { "-.->|\"decides\"|" } else { "-->|\"read by\"|" });
     }
-    out.push_str("  classDef definition fill:#dbeafe,stroke:#3b82f6,color:#1f2328\n  classDef use fill:#eef0f2,stroke:#8a8f98,color:#1f2328\n```\n");
+    out.push_str(CLASSES);
+    out.push_str("```\n");
     Ok(out)
 }
+
+/// The kinds of node of the wiki's pictures, for GitHub: the site colours them by its theme.
+const CLASSES: &str = "  classDef src fill:#eef0f2,stroke:#8a8f98,color:#1f2328
+  classDef exact fill:#dcfce7,stroke:#22c55e,color:#1f2328
+  classDef open fill:#ffedd5,stroke:#f97316,color:#1f2328
+  classDef out fill:#dbeafe,stroke:#3b82f6,color:#1f2328
+";
 
 /// Run `command` (whose first word must be `satex`) with the built binary,
 /// and render its stdout as a fenced code block. `limit` caps the number of
@@ -1210,12 +1243,16 @@ fn example(path: &str) -> Result<String, String> {
     let boxes = Regex::new("⟦[^⟧]*⟧").expect("boxes regex");
     let boxed_only = |c: &str| c.contains('⟦') && boxes.replace_all(c, "").trim().is_empty();
     pairs.retain(|(e, c)| (!e.is_empty() || !joined(c).is_empty()) && !(e.is_empty() && boxed_only(&joined(c))));
-    let mut table = String::from("<table><tr><th>pdflatex ships</th><th>satex computes</th><th></th></tr>\n");
+    let mut table = String::new();
+    let mut worst = "✓";
     let mut wrong = None;
     let mut why: Vec<String> = Vec::new();
     for (e, c) in &pairs {
         let text = joined(c);
         let m = mark(satex::queries::query::typeset_verdict(&text, e));
+        if m == "✗" || worst == "✓" {
+            worst = m;
+        }
         if m == "✗" && wrong.is_none() {
             wrong = Some((e.clone(), text.clone()));
         }
@@ -1243,26 +1280,42 @@ fn example(path: &str) -> Result<String, String> {
         }
         let _ = writeln!(
             table,
-            "<tr><td><code>{}</code></td><td><code>{}</code></td><td>{m}</td></tr>",
+            "<tr><td>{m}</td><td><code>{}</code></td><td><code>{}</code></td></tr>",
             escape(e),
             styled(c)
         );
     }
-    if !assumed.is_empty() {
-        let _ = writeln!(
-            table,
-            "<tr><td><code></code></td><td><code>assumes {}</code></td><td></td></tr>",
-            escape(&assumed.join(", "))
-        );
-    }
-    table.push_str("</table>\n");
+    // Equal text stands once. A table of two equal columns says nothing more.
+    let (kind, verdict) = match worst {
+        "✓" => {
+            let text: Vec<String> = pairs
+                .iter()
+                .map(|(e, _)| format!("<code>{}</code>", escape(e)))
+                .filter(|t| t != "<code></code>")
+                .collect();
+            let text = if text.is_empty() { "no text".to_string() } else { text.join(" ¶ ") };
+            ("equal", format!("<p>✓ pdflatex and SaTeX agree: {text}</p>\n"))
+        }
+        m => {
+            let (kind, says) = match m {
+                "⊇" => ("covers", "SaTeX's result covers pdflatex's text and is less precise"),
+                _ => ("wrong", "SaTeX's result differs, a bug"),
+            };
+            let head = "<tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>";
+            (kind, format!("<p>{m} {says}:</p>\n<table>{head}\n{table}</table>\n"))
+        }
+    };
+    let assumes = match assumed.is_empty() {
+        true => String::new(),
+        false => format!("<p>It assumes {}.</p>\n", escape(&assumed.join(", "))),
+    };
     why.truncate(5);
-    let mut out = format!("{source}\n{table}\n");
+    let mut out = format!("<div class=\"ran-both agree-{kind}\">\n\n{source}\n{verdict}{assumes}\n");
     if wrong.is_some() {
         out.insert_str(0, WRONG);
     }
     if let Some((e, c)) = wrong {
-        let _ = writeln!(out, "Differs: pdflatex ships `{e}` where satex computes `{c}`.\n");
+        let _ = writeln!(out, "pdflatex ships `{e}` where satex computes `{c}`.\n");
     }
     if !why.is_empty() {
         let _ = writeln!(out, "Why:\n\n{}\n", why.join("\n"));
@@ -1277,14 +1330,13 @@ fn example(path: &str) -> Result<String, String> {
         let shown = String::from_utf8_lossy(&stdout).lines().map(redact_paths).collect::<Vec<_>>().join("\n");
         (format!("satex {}", args.join(" ")), shown)
     };
-    for (title, args) in
-        [("Computed text", &["query", "typeset"][..]), ("Trace", &["trace", "--format", "compact"][..])]
-    {
+    out.push_str("<details><summary>What ran, and what SaTeX computed</summary>\n\n```sh\n");
+    for args in [&["trace", "--format", "compact"][..], &["query", "typeset"]] {
         let (command, shown) = text(args);
-        let shown = if shown.trim().is_empty() { "(no output)".to_string() } else { shown };
-        let _ =
-            write!(out, "<details><summary>{title}</summary>\n\n```sh\n$ {command}\n{shown}\n```\n\n</details>\n\n");
+        let shown = if shown.trim().is_empty() { "(no output)" } else { &shown };
+        let _ = writeln!(out, "$ {command}\n{shown}"); // not prose
     }
+    out.push_str("```\n\n</details>\n\n</div>\n");
     Ok(out)
 }
 
@@ -1767,11 +1819,17 @@ fn queries_list() -> Result<String, String> {
         ));
     }
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-    let mut out = String::new();
+    let (mut out, mut last) = (String::new(), String::new());
     for row in rows {
+        let group = row["group"].as_str().unwrap_or("");
+        if group != last {
+            let _ = writeln!(out, "\n**[{group}](#{})**\n", anchor(group));
+            last = group.to_string();
+        }
         let (name, about) = (row["name"].as_str().unwrap_or(""), row["about"].as_str().unwrap_or(""));
-        let since = row["since"].as_str().unwrap_or("");
-        let _ = writeln!(out, "- [{name}](#{name}): {about} (since {since})");
+        let since =
+            row["since"].as_str().filter(|s| *s != "0.1.0").map(|s| format!(" (since {s})")).unwrap_or_default();
+        let _ = writeln!(out, "- [{name}](#{name}): {about}{since}");
     }
     Ok(out)
 }
@@ -1861,17 +1919,19 @@ fn primitives_table() -> Result<String, String> {
     for (heading, source, map) in sections {
         let mut rows = String::new();
         let (mut sound, mut exact) = (0usize, 0usize);
+        // primitives modelled alike share a row, at the place of the first
+        let mut alike: Vec<(String, Vec<String>)> = Vec::new();
         for (name, p) in map {
             total += 1;
             let display = display_primitive(name);
             if let Some(reason) = bugs.get(name.as_str()) {
                 bug_notes.push((name.clone(), (*reason).to_string()));
-                let _ = writeln!(rows, "| {display} | `{p:?}` | known bug | Not modeled soundly, see below |");
+                let _ = writeln!(rows, "| {display} | known bug | Not modeled soundly, see below |");
                 continue;
             }
-            modeled += 1;
-            sound += 1;
             let (verdict, detail, site) = builtins::verdict(*p);
+            sound += usize::from(verdict != Verdict::Unsupported);
+            modeled += usize::from(verdict != Verdict::Unsupported);
             exact += usize::from(verdict == Verdict::Exact);
             let verdict = match verdict {
                 Verdict::Exact => "exact",
@@ -1880,25 +1940,31 @@ fn primitives_table() -> Result<String, String> {
             };
             let label = source_ref(&site);
             sites.insert(label.clone(), source_url(&site));
-            let _ = writeln!(
-                rows,
-                "| {display} | [`{p:?}`][{label}] | {verdict} | {} |",
-                sentence(detail).replace('|', "\\|")
-            );
+            let how = format!("[{verdict}][{label}] | {}", sentence(detail).replace('|', "\\|"));
+            match alike.iter_mut().find(|(h, _)| *h == how) {
+                Some((_, names)) => names.push(display),
+                None => alike.push((how, vec![display])),
+            }
+        }
+        for (how, names) in &alike {
+            let _ = writeln!(rows, "| {} | {how} |", names.join(", "));
         }
         let status = match sound == map.len() {
-            true => format!("**Fully modeled**: all {} primitives, {exact} of them exactly.", map.len()),
-            false => format!("{sound} of {} primitives modeled soundly, {exact} of them exactly.", map.len()),
+            true => format!("**All modeled**: {} primitives, {exact} of them exactly.", map.len()),
+            false => format!(
+                "{sound} of {} primitives are modeled, {exact} of them exactly. The others end in a diagnostic.",
+                map.len()
+            ),
         };
         let _ = writeln!(out, "## {heading}{}\n", if sound == map.len() { " ✓" } else { "" });
         let _ = writeln!(out, "{status} Source: {source}.\n");
-        let _ = writeln!(out, "| primitive | modeled as | fidelity | how |");
-        let _ = writeln!(out, "| --- | --- | --- | --- |");
+        let _ = writeln!(out, "| primitives | fidelity | how |");
+        let _ = writeln!(out, "| --- | --- | --- |");
         out.push_str(&rows);
         out.push('\n');
     }
 
-    let _ = writeln!(out, "**{modeled} of {total} primitives modeled soundly.**");
+    let _ = writeln!(out, "**{modeled} of {total} primitives are modeled. The others end in a diagnostic.**");
     if !bug_notes.is_empty() {
         let _ = writeln!(out, "\nKnown bugs, tracked for a fix and not counted above:\n");
         for (name, reason) in &bug_notes {
@@ -1915,6 +1981,11 @@ fn primitives_table() -> Result<String, String> {
 /// A table cell as a sentence: no leading article, a capital first letter.
 fn sentence(text: &str) -> String {
     let rest = ["a ", "an ", "the "].iter().find_map(|a| text.strip_prefix(a)).unwrap_or(text);
+    // a file's name (`tex.web`) and a name like `eTeX` are written as they are, also where a sentence begins
+    let named = |word: &str| word.trim_end_matches('.').contains('.') || word.contains(char::is_uppercase);
+    if rest.split(' ').next().is_some_and(named) {
+        return rest.to_string();
+    }
     let mut chars = rest.chars();
     chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
@@ -1986,6 +2057,45 @@ fn limits_table() -> Result<String, String> {
         );
     }
     Ok(out)
+}
+
+/// `{{settings}}`: one folded table per section of `satex.yaml`, for a reader who looks one setting up. `limits` and
+/// the type plugins have pages of their own.
+fn settings_tables() -> String {
+    const ELSEWHERE: [&str; 2] = ["limits", "type_plugins"];
+    let all = satex::project::config::described();
+    let cell = |text: &str| text.replace('|', "\\|").replace('<', "&lt;");
+    let row = |key: &str, default: &serde_json::Value, text: &str| {
+        let value = default.to_string().replace("\",\"", "\", \"");
+        let value = match value.chars().count() > 48 {
+            true => format!("{}…", value.chars().take(44).collect::<String>()),
+            false => value,
+        };
+        format!("| `{key}` | `{}` | {} |\n", value.replace('|', "\\|"), cell(text))
+    };
+    const HEAD: &str = "| Setting | Default | What it does |\n| --- | --- | --- |\n";
+    let (mut single, mut sections) = (String::from(HEAD), String::new());
+    for (key, default, text) in all.iter().filter(|(key, ..)| !key.contains('.') && !ELSEWHERE.contains(&key.as_str()))
+    {
+        let inside = format!("{key}.");
+        let rows: String = all
+            .iter()
+            .filter(|(k, ..)| k.starts_with(&inside))
+            .filter_map(|(k, d, t)| Some(row(k, d.as_ref()?, t)))
+            .collect();
+        match default {
+            _ if !rows.is_empty() => {
+                let _ = write!(
+                    sections,
+                    "<details><summary><code>{key}</code> {}</summary>\n\n{HEAD}{rows}\n</details>\n\n",
+                    cell(text)
+                );
+            }
+            Some(default) => single.push_str(&row(key, default, text)),
+            None => {}
+        }
+    }
+    format!("{single}\n{sections}")
 }
 
 /// `{{fields: NAME key}}`: each field of `config::NAME` as `` `key.field`

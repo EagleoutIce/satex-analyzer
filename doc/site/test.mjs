@@ -12,7 +12,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { QUIET } from './quiet.mjs';
-import { scratchDir } from './profile.mjs';
+import { scratchDir, slow } from './profile.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:8000/';
 const bytes = async (url) => base.startsWith('file:') ? readFileSync(fileURLToPath(base + url)) : new Uint8Array(await (await fetch(base + url)).arrayBuffer());
@@ -221,6 +221,13 @@ const books = [...(await text('wiki/lints.html')).matchAll(/<a href="[^"]*texboo
   .concat(Object.values(manifest.rules).flatMap((r) => [...(r.explanation ?? '').matchAll(/\[([^\]]*)\]\(https:[^)]*texbook[^)]*\)/g)].map((m) => m[1])
     .concat((r.references ?? []).filter((x) => /texbook/.test(x.url ?? '')).map((x) => x.cite ?? ''))));
 check('TeXbook links carry their chapter', books.length > 3 && books.every((t) => /chapter|appendix/.test(t)), books.filter((t) => !/chapter|appendix/.test(t)).slice(0, 3).join(' | '));
+// the docs search finds sections of every documentation page, and each hit's address stands on its page
+const sections = JSON.parse(await text((await text('guide.html')).match(/<meta name="satex-docs" content="([^"]+)"/)[1]));
+const docPages = [...new Set(sections.map(([at]) => at.split('#')[0]))], docHtml = new Map(await Promise.all(docPages.map(async (p) => [p, await text(p)])));
+const lostHits = sections.filter(([at]) => at.includes('#') && !docHtml.get(at.split('#')[0]).includes(`id="${at.split('#')[1]}"`)).map(([at]) => at);
+const navPages = [...(await text('guide.html')).matchAll(/<aside class="side">.*?<\/aside>/gs)].flatMap((m) => [...m[0].matchAll(/href="([^":#]+\.html)/g)].map((h) => h[1]));
+check('docs search covers every page of the side navigation', navPages.length > 10 && navPages.every((p) => docPages.includes(p)), navPages.filter((p) => !docPages.includes(p)).join(', '));
+check('docs search hits lead to a place on their page', sections.length > 300 && !lostHits.length, lostHits.slice(0, 5).join(', '));
 const landing = await text('index.html');
 check('landing examples are highlighted without JS', /<span class="ln"[^>]*>.*?<span class="tok-cmd[ "]/.test(landing));
 check('landing shows no static command output', !/<pre class="output"|\$ satex explain/.test(landing));
@@ -296,7 +303,7 @@ async function browser() {
     };
     /** The page's answer; a script that throws is a failed check of its own and the checks after it still run. */
     const js = (expr) => run(expr).catch((e) => { check('script', false, e.message.slice(0, 300)); return null; });
-    const until = async (expr, ms = 120000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) if (await run(expr).catch(() => false)) return true; return false; };
+    const until = async (expr, ms = 120000) => { for (const end = Date.now() + ms * slow(); Date.now() < end; await sleep(150)) if (await run(expr).catch(() => false)) return true; return false; };
     const key = async (key, modifiers = 0, code = key) => {
       for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, modifiers, windowsVirtualKeyCode: { Enter: 13, Escape: 27, F2: 113, Tab: 9, Backspace: 8, ArrowLeft: 37, z: 90 }[key] ?? 0, ...(key === 'Enter' ? { text: '\r' } : {}) });
     };
@@ -389,6 +396,15 @@ async function browser() {
     check('rule table links to cards', await js(`const a = document.querySelector('main table a[href^="#"]'); return !!document.getElementById(a.getAttribute('href').slice(1))?.closest('section.rule')`));
     check('rule entry shows the default severity once', await js(`return [...document.querySelectorAll('section.rule')].every((c) => c.querySelectorAll('.sev').length === 1 && !/ — /.test(c.querySelector('.badges').textContent))`));
     check('contents grouped by category', await js(`return document.querySelectorAll('#toc .grp').length > 3`));
+    // the docs search: `/` opens it on any page, the best section comes first, Enter goes there
+    const press = async (k, code, n = 0) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: n, ...(type === 'keyDown' && k.length === 1 ? { text: k } : {}) }); };
+    await press('/', 'Slash', 191);
+    check('/ opens the docs search', await until(`return !!document.querySelector('.docs-search[open]')`, 5000));
+    await send('Input.insertText', { text: 'unused-package' });
+    check('docs search: the rule itself comes first', await until(`return document.querySelector('#docs-hits a[aria-selected="true"] b')?.textContent === 'unused-package'`, 10000), await js(`return document.getElementById('docs-hits').textContent.slice(0, 200)`));
+    await shot('docs-search');
+    await press('Enter', 'Enter', 13);
+    check('docs search: Enter goes to the section', await until(`return location.href.endsWith('/wiki/lints.html#unused-package') && !document.querySelector('.docs-search[open]')`, 10000), await js('return location.href'));
 
     // the playground: no lint run on load, the findings come from the language server
     await send('Page.navigate', { url: base + 'play/index.html' });
@@ -637,7 +653,7 @@ async function browser() {
       await send('Input.insertText', { text: '\\pgfm' });
       const fast = await until(`return window.__seen > 0`, 15000);
       const took = await js(`return window.__seen`);
-      check('typing \\pgfm shows candidates within 300 ms of the keystroke', fast && took < 300, `${took} ms, ${await js(`return ${popup}.slice(0, 5).join(' ')`)}`);
+      check('typing \\pgfm shows candidates within 300 ms of the keystroke', fast && took < 300 * slow(), `${took} ms, ${await js(`return ${popup}.slice(0, 5).join(' ')`)}`);
       await shot('w6-fast-complete');
       await key('Escape');
       });
@@ -684,7 +700,7 @@ async function browser() {
       await section('trace viewer', async () => {
       // the trace dialog: library groups, the how-row, the stepper's token stream, breadcrumb, cards, forks, progress
       const body = `document.getElementById('trace-body')`;
-      const traceOf = async (needle, at, live = null) => {
+      const traceOf = async (needle, at) => {
         const p = await spot(needle, at);
         await mouse(...p);
         await js(`document.querySelectorAll('#play-ctx li').forEach((l) => l.remove())`); // no stale menu
@@ -694,17 +710,16 @@ async function browser() {
           throw new Error(`no Trace in the menu at ${needle}: ${await js(`return document.getElementById('play-ctx')?.textContent.slice(0, 200)`)}`);
         }
         await js(`[...document.querySelectorAll('#play-ctx li')].find((l) => /Trace/.test(l.textContent)).click()`);
-        if (live) await live();
         return until(`return !!document.querySelector('#trace-body .tr-now') || /no step|failed|not used/.test(${body}.textContent)`, 120000);
       };
       const setLib = (on) => js(`const b = document.getElementById('trace-internal'); if (b.checked !== ${on}) b.click()`);
       await open('trv', '\\documentclass{article}\n\\usepackage{tikz}\n\\newcommand{\\twice}[1]{#1#1}\n\\newcommand{\\pick}{\\ifnum\\pdfuniformdeviate 10>5 late\\else early\\fi}\n\\begin{document}\n\\pgfmathparse{sign(42)}\n\\pgfmathresult\n\\twice{ab}\n\\pick\\relax\n\\end{document}\n');
       // 7: live progress while the run goes
-      let seen = [];
-      const watch = async () => { for (let k = 0; k < 12; k++) { seen.push(await js(`return document.getElementById('trace-live')?.textContent ?? ''`)); await sleep(250); } };
+      // (every text it shows, read in the page: samples from here miss those of a fast run)
+      await js(`self.__live = []; new MutationObserver(() => { const t = document.getElementById('trace-live')?.textContent; if (t && t !== self.__live.at(-1)) self.__live.push(t); }).observe(document.body, { subtree: true, childList: true, characterData: true })`);
       await setLib(false);
-      await traceOf('\\pgfmathresult', 3, watch);
-      seen = seen.filter(Boolean);
+      await traceOf('\\pgfmathresult', 3);
+      const seen = await js(`return self.__live`) ?? [];
       check('trace shows live progress: phase and elapsed', seen.some((t) => /^Tracing: .+ · \d+\.\d\d s$/.test(t)) && new Set(seen).size > 1, JSON.stringify(seen.slice(0, 4)));
       // 1: library work folds into one named line; the switch opens it without a query
       const groups = await js(`return [...document.querySelectorAll('#trace-body .tr-group')].map((g) => [g.tagName, g.textContent])`);

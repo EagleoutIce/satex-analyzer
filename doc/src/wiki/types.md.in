@@ -1,0 +1,36 @@
+<!-- generated from doc/src/wiki/types.md.in by satex-doc; do not edit -->
+
+# Types
+
+TeX has no types, only text. But a command that adds its argument to a length reads a length, and one that hands it to `\cite` reads a citation key.
+SaTeX runs the command, sees how TeX reads each argument, and gives the argument that type.
+
+{{file: doc/src/wiki/types/own.tex}}
+
+The two commands declare nothing about their arguments. `satex explain` shows what the run found:
+
+{{run: satex explain '\note' -f doc/src/wiki/types/own.tex}}
+
+{{run: satex explain '\gap' -f doc/src/wiki/types/own.tex}}
+
+So in the editor the first argument of `\note` completes color names and opens the color picker, and the argument of `\gap` gets the unit converter. The same picker works at a package's command, a TikZ key and your own macro.
+
+## What an editor does with a type
+
+| Text of type | What you get |
+|---|---|
+| color | swatch, color names, [color picker](type-plugins.md#color) |
+| length | value in other units, [converter](type-plugins.md#units) |
+| label, citation key | completion with the target's text, go to definition, rename |
+| file, package, class | completion of the files that exist, go to the file |
+| key list | the keys the run knows, with their values and documentation ([keys](type-plugins.md#keys)) |
+
+The [editor plugins](type-plugins.md) page lists all of them, and [you can write your own](writing-type-plugins.md) for a type.
+
+## All types
+
+The text in ⟨…⟩ is the argument that has the type. A type *below* another is a special case of it: a label is a key, and a key is a name.
+
+{{type-table}}
+
+If two uses of an argument disagree, it gets the nearest type above both. The [domains page](domains.md#argument-types) shows the order as a picture and says where each type is read off.

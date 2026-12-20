@@ -1,0 +1,157 @@
+source doc/src/wiki/how/example.tex
+alt SaTeX reads the example line by line. Every step shows the stage at work, the input and what it becomes, the store, the open groups, the undecided tests, the text being typeset, and the graph of definitions and uses.
+
+frame 1:1-24 2,4
+step {{pick: ^(\d+) +execute +\\def .*example\.tex:1:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \def\greet#1{Hello, #1!}
+set E \greet | {{pick: ^ +body +(.*)$ :: satex explain \greet -f doc/src/wiki/how/example.tex}}
+def greet 1 \greet
+
+frame 2:1-23 3,4,9
+step {{pick: ^(\d+) +expand +\\documentclass .*example\.tex:2:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \documentclass{article}
+to the code of article.cls
+set E \section | {{pick: ^ +body +(.*)$ :: satex explain \section -f doc/src/wiki/how/example.tex}}
+
+frame 3:1-15 3,4
+step {{pick: ^(\d+) +expand +\\newcount .*example\.tex:3:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \newcount\stars
+to {{pick: ^l\.3 \\newcount ⇒ (\S+ \\count \\countdef) :: satex trace --format compact -f doc/src/wiki/how/example.tex}} …
+set E \stars | {{pick: ^ +value +(0)$ :: satex explain \stars -f doc/src/wiki/how/example.tex}}
+def stars 3 \stars
+
+frame 4:1-64 2,4
+step {{pick: ^(\d+) +execute +\\def .*example\.tex:4:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \def\rate{\ifnum\stars>0 *\advance\stars-1 \expandafter\rate\fi}
+set E \rate | {{pick: ^ +body +(.*)$ :: satex explain \rate -f doc/src/wiki/how/example.tex}}
+def rate 4 \rate
+
+frame 5:1-16 3,4,9
+step {{pick: ^(\d+) +expand +\\begin .*example\.tex:5:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \begin{document}
+to \document
+set S document
+set M (vertical mode)
+
+frame 6:1-32 3,4,8,9
+step {{pick: ^(\d+) +expand +\\section .*example\.tex:6:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \section{Intro}\label{sec:intro}
+to {{pick: ^l\.6 \\section ⇒ (\\@startsection \{section\}\{1\}) :: satex trace --format compact -f doc/src/wiki/how/example.tex}} …
+set M {{pick: paragraph +(1 Intro)$ :: satex query typeset -f doc/src/wiki/how/example.tex}}
+def label 6 sec:intro
+
+frame 7:1-13 3
+step {{pick: ^(\d+) +expand +\\greet .*example\.tex:7:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \greet{World}
+to {{pick: ^l\.7 \\greet ⇒ (Hello, World!) :: satex trace --format compact -f doc/src/wiki/how/example.tex}}
+use call 7 \greet
+edge greet call
+
+frame 7:1-13 8
+in \greet{World}
+to {{pick: ^l\.7 \\greet ⇒ (Hello, World!) :: satex trace --format compact -f doc/src/wiki/how/example.tex}}
+set M {{pick: paragraph +(Hello, World!)  :: satex query typeset -f doc/src/wiki/how/example.tex}}
+
+frame 8:1-27 4,6
+step {{pick: ^(\d+) +condition +\\ifodd .*example\.tex:8:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \ifodd\pdfuniformdeviate 2 \def\parity{odd}\else \def\parity{even}\fi
+to \ifodd ?
+set C \ifodd | {{pick: ^l\.8 \\ifodd\\pdfuniformdeviate ⇒ (undecided)$ :: satex trace --format compact -f doc/src/wiki/how/example.tex}} | open
+use test 8 \ifodd | open
+
+frame 8:28-43 4,5
+step {{pick: ^(\d+) +execute +\\def .*example\.tex:8:28$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \def\parity{odd}
+set C \ifodd | true | open
+set E \parity | {{pick: ^l\.9 \\parity ⇒ (odd)$ :: satex trace --format compact -f doc/src/wiki/how/example.tex}}
+def odd 8 \parity=odd
+edge test odd if
+
+frame 8:50-66 4,5
+step {{pick: ^(\d+) +execute +\\def .*example\.tex:8:50$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \def\parity{even}
+set C \ifodd | false | open
+set E \parity | {{pick: ^l\.9 \\parity ⇒ (even)$ :: satex trace --format compact -f doc/src/wiki/how/example.tex}}
+def even 8 \parity=even
+edge test even if
+
+frame 8:67-69 5
+step {{pick: ^(\d+) +execute +\\fi .*example\.tex:8:67$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \fi
+drop C \ifodd
+set E \parity | odd or even | open
+
+frame 9:13-19 3,8
+step {{pick: ^(\d+) +expand +\\parity .*example\.tex:9:13$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in The draw is \parity.
+to The draw is {{pick: draw is (\S+)\.  ? :: satex query typeset -f doc/src/wiki/how/example.tex}}.
+set M Hello, World! The draw is {{pick: draw is (\S+)\.  ? :: satex query typeset -f doc/src/wiki/how/example.tex}}.
+use use 9 \parity
+edge odd use
+edge even use
+
+frame 10:1-27 4,6
+step {{pick: ^(\d+) +execute +\\pdfuniformdeviate .*example\.tex:10:8$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \stars=\pdfuniformdeviate 4
+to \stars=0..3
+set E \stars | {{pick: branch +\\ifnum +(0\.\.3) > 0: true :: satex trace --lines 10:11 -f doc/src/wiki/how/example.tex}} | open
+def set 10 \stars
+
+frame 11:1-5 3
+step {{pick: ^(\d+) +expand +\\rate .*example\.tex:11:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \rate
+to {{pick: ^ +body +(.*)$ :: satex explain \rate -f doc/src/wiki/how/example.tex}}
+use rcall 11 \rate
+edge rate rcall
+
+frame 4:11-25 4,6
+step {{pick: ^(\d+) +condition +\\ifnum .*example\.tex:4:11$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \ifnum\stars>0 *\advance\stars-1 \expandafter\rate\fi
+to \ifnum 0..3>0 ?
+set C \ifnum | undecided | open
+use num 4 \ifnum | open
+edge set num
+
+frame 4:26-43 4,5,8
+step {{pick: ^(\d+) +execute +\\advance .*example\.tex:4:27$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in *\advance\stars-1 \expandafter\rate\fi
+set C \ifnum | true | open
+set E \stars | {{pick: branch +\\ifnum +(0\.\.2) > 0: true :: satex trace --lines 10:11 -f doc/src/wiki/how/example.tex}} | open
+def less 4 \stars
+edge num less if
+
+frame 4:44-60 3,7
+step {{pick: ^(\d+) +expand +\\rate .*example\.tex:4:56$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \expandafter\rate\fi
+to \rate
+to {{pick: ^ +body +(.*)$ :: satex explain \rate -f doc/src/wiki/how/example.tex}}
+edge less num
+
+frame 11:1-5 5,7
+in \rate
+to \fi
+drop C \ifnum
+set E \stars | {{pick: ^ +value +(0)$ :: satex explain \stars -f doc/src/wiki/how/example.tex}}
+set M … The draw is {{pick: draw is (\S+)\.  ? :: satex query typeset -f doc/src/wiki/how/example.tex}}. {{pick: \. (\{\*…\|\})See :: satex query typeset -f doc/src/wiki/how/example.tex}}
+
+frame 12:5-19 3,8,9
+step {{pick: ^(\d+) +expand +\\ref .*example\.tex:12:5$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in See \ref{sec:intro}
+to See {{pick: See (1) and :: satex query typeset -f doc/src/wiki/how/example.tex}}
+set M … See {{pick: See (1) and :: satex query typeset -f doc/src/wiki/how/example.tex}}
+use ref 12 sec:intro
+edge label ref
+
+frame 12:25-39 3,8,9
+step {{pick: ^(\d+) +expand +\\ref .*example\.tex:12:25$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in and \ref{sec:outro}.
+to and {{pick: and (\?\?)\. :: satex query typeset -f doc/src/wiki/how/example.tex}}.
+set M … See 1 and {{pick: and (\?\?)\. :: satex query typeset -f doc/src/wiki/how/example.tex}}.
+use noref 12 sec:outro | open
+
+frame 13:1-14 4,8,10,11
+step {{pick: ^(\d+) +expand +\\end .*example\.tex:13:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
+in \end{document}
+to {{pick: page +(page 1–2)$ :: satex query typeset -f doc/src/wiki/how/example.tex}}
+drop S document
+set M {{pick: page +(page 1–2)$ :: satex query typeset -f doc/src/wiki/how/example.tex}}
