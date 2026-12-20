@@ -2263,10 +2263,13 @@ fn library_text_names_its_source_and_math_its_mode() {
             .cloned()
             .unwrap_or_default()
     };
-    let at =
-        |row: &serde_json::Value, w: &str| row["detail"].as_str().and_then(|d| d.find(w)).expect("in detail") as u64;
+    // places count characters, and a month's name may hold hyphenation marks
+    let at = |row: &serde_json::Value, w: &str| {
+        row["detail"].as_str().and_then(|d| Some(d[..d.find(w)?].chars().count())).expect("in detail") as u64
+    };
     let on = paragraph(&rows, "we add");
-    let year = on["detail"].as_str().and_then(|d| d.find("20")).expect("a year") as u64;
+    // past the comma: the day may be the 20th
+    let year = at(on, ", 20") + 2;
     let o = origin_at(on, year);
     assert_eq!((o["source"].as_str(), o["generated"].as_bool()), (Some("class"), Some(true)), "{on}");
     let month = origin_at(on, at(on, "On ") + 3);

@@ -4590,6 +4590,114 @@ fn lint_text_puts_correctness_first_grouped_by_rule() {
     assert!(at("bug") < at("astyle") && at("astyle") < at("zstyle"), "{text}");
 }
 
+/// An error that stands first in the source is the likely cause of the next ones, so its rule leads
+/// the list. Bug pinned: the rules stood in the order of their numbers, and a misspelled
+/// environment came after the `\\item` it broke.
+#[test]
+fn lint_text_puts_the_first_error_first() {
+    let record = |code: &str, line: u64| {
+        let of = serde_json::json!({
+            "code": code, "category": "correctness", "severity": "error", "file": "a.tex", "message": "m", "line": line, "col": 1
+        });
+        of.as_object().unwrap().clone()
+    };
+    let records = vec![record("aftermath", 5), record("cause", 4), record("aftermath", 9)];
+    let text = satex::cli::render::lint(&records, satex::cli::render::Links::default(), true);
+    let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("{s} missing in {text}"));
+    assert!(at("cause") < at("aftermath"), "{text}");
+}
+
+/// Intuition: what `\\advance` reads next is decided by what it advances, not by what that holds.
+/// Bug pinned: with an unknown `\\vsize`, `\\advance\\vsize\\n\\baselineskip` read the number `\\n` alone,
+/// and `\\baselineskip` was then assigned: "Missing number", and a line skip of 0pt.
+#[test]
+fn an_advance_reads_its_amount_by_the_parameters_kind() {
+    if !installed() {
+        return;
+    }
+    let cases = [
+        ("\\vsize=\\pdfelapsedtime sp", "\\advance\\vsize\\n\\baselineskip"),
+        ("\\parskip=\\pdfelapsedtime sp", "\\advance\\parskip\\n\\baselineskip"),
+        ("\\thinmuskip=\\pdfelapsedtime mu", "\\advance\\thinmuskip\\n\\medmuskip"),
+        ("\\tolerance=\\pdfelapsedtime", "\\advance\\tolerance\\n"),
+    ];
+    for (unknown, advance) in cases {
+        let analysis = analyze(&format!(
+            "\\documentclass{{article}}\n\\newcount\\n \\n=2\n\\begin{{document}}\n{{{unknown}\\relax{advance}\\relax\\message{{[\\the\\baselineskip|\\the\\medmuskip]}}}}x\n\\end{{document}}\n"
+        ));
+        let errors: Vec<_> = satex::linter::lint(&analysis).into_iter().filter(|r| r["severity"] == "error").collect();
+        assert!(errors.is_empty(), "{advance}: {errors:#?}");
+        let kept = analysis.facts.occurrences.iter().any(|o| o.key == "[12.0pt|4.0mu plus 2.0mu minus 4.0mu]");
+        assert!(kept, "{advance} changed another parameter");
+    }
+}
+
+/// Intuition: in an output routine an undecided choice takes one assumed arm, so a loop that ends by
+/// another one needs that arm to change. Bug pinned: values new in each round hid the repetition, and
+/// the loop ran until the step limit (multicol balancing columns of unknown height).
+#[test]
+fn a_loop_in_the_output_routine_ends_on_unknown_values() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\output={\\count1=0 \\loop\\dimen0=\\pdfuniformdeviate 999999 sp \
+                  \\advance\\count1 1 \\ifdim\\dimen0>9sp \\repeat\\shipout\\box255 \\global\\let\\SatexOut\\relax}\nx\\par\\penalty-10000\n\\end{document}\n";
+    let analysis = analyze(source);
+    assert!(defined(&analysis, "SatexOut"), "the routine goes on after the loop");
+    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "line-budget-cut"), "the loop ends by itself");
+}
+
+/// A document in two columns is a plain document: no error, and no loop. Bug pinned: the balancing
+/// of the columns ran against a line skip of 0pt until the step budget ended, half a minute.
+#[test]
+fn two_columns_balance_without_an_error() {
+    if !installed() || !crate::support::installed_file_has("multicol.sty", "") {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{multicol}\n\\begin{document}\n\\begin{multicols}{2}\nSome text in two columns.\n\nAnother paragraph.\n\\end{multicols}\nAfter.\n\\end{document}\n";
+    let analysis = analyze(source);
+    let found: Vec<_> = satex::linter::lint(&analysis)
+        .into_iter()
+        .filter(|r| r["severity"] == "error" || r["category"] == "precision")
+        .collect();
+    assert!(found.is_empty(), "{found:#?}");
+    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "line-budget-cut"), "the columns loop");
+}
+
+/// A chapter nobody has is the project's to create, a package the installation's to have. Bug pinned:
+/// a deleted chapter was advised to be installed.
+#[test]
+fn a_missing_chapter_is_not_to_be_installed() {
+    if !installed() {
+        return;
+    }
+    for (load, hint) in [("\\input{nochapter}", "create it"), ("\\usepackage{nopackagexyz}", "install it")] {
+        let (head, body) = if load.starts_with("\\use") { (load, "") } else { ("", load) };
+        let source = format!("\\documentclass{{article}}\n{head}\n\\begin{{document}}\n{body}x\n\\end{{document}}\n");
+        let analysis = Machine::analyze(&source, None, &crate::support::config());
+        let found = satex::linter::lint(&analysis);
+        let said: Vec<String> =
+            found.iter().filter(|r| r["code"] == "unresolved-file").map(|r| format!("{r:?}")).collect();
+        assert!(!said.is_empty() && said.iter().all(|s| s.contains(hint)), "{load}: {said:#?}");
+    }
+}
+
+/// One error TeX prints is one finding, also where library code raised it (`\\hspace`'s `\\@hspace`).
+/// Bug pinned: an error whose text names a part (the unit inserted) came a second time, as an error
+/// in `latex.ltx`.
+#[test]
+fn an_error_in_library_code_is_said_once() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\nA\\hspace{2} B\n\\end{document}\n";
+    let analysis = Machine::analyze(source, None, &crate::support::config());
+    let found = satex::linter::lint(&analysis);
+    let errors: Vec<_> = found.iter().filter(|r| r["severity"] == "error").collect();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert!(errors[0]["message"].as_str().unwrap().starts_with("Illegal unit of measure"), "{errors:#?}");
+}
+
 /// `\beamer@modecount` is back at 0 after every frame (`\beamer@savemode`
 /// at its start, `\beamer@resumemode` at its end, beamerbaseframe.sty), as
 /// `pdflatex` says here: a width only known as an interval in a TikZ node

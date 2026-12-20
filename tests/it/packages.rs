@@ -481,8 +481,9 @@ fn a_theme_is_read_after_the_class_it_expects() {
     if !installed() {
         return;
     }
-    let dir =
-        crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-expect-{}", std::process::id())));
+    let dir = crate::support::scratch_dir(
+        crate::support::tmp_root().join(format!("satex-expect-theme-{}", std::process::id())),
+    );
     let path = dir.join("beamerthemeplain.sty");
     let source =
         "\\mode<presentation>\n\\setbeamertemplate{navigation symbols}{}\n\\usecolortheme{whale}\n\\mode<all>\n";

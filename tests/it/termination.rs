@@ -2900,3 +2900,32 @@ mod loop_watch {
         }
     }
 }
+
+/// TeX Live opens 15 input files at a time (`max_in_open`), the main file among them, and stops for
+/// good at the next. Text read by `\scantokens` counts as a file. Bug pinned: a chain of `\input`
+/// of any depth up to `limits.file_depth` was "no findings", and `\scantokens` got one level more.
+/// The borders are pdfTeX's own: 14 levels beside the main file build, 15 do not.
+#[test]
+fn input_levels_end_where_tex_ends_them() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("input-levels"));
+    for i in 1..=15 {
+        let next = if i < 15 { format!("\\input{{g{}}}", i + 1) } else { String::new() };
+        std::fs::write(dir.join(format!("g{i}.tex")), format!("{next}x\n")).unwrap();
+    }
+    let cfg = crate::support::config();
+    for (levels, ends) in [(14, false), (15, true)] {
+        let files = format!("\\input{{g{}}}", 16 - levels);
+        let texts = format!(
+            "\\def\\a#1{{\\ifnum#1>0 \\scantokens\\expandafter{{\\expandafter\\a\\expandafter{{\\number\\numexpr#1-1}}x}}\\fi}}\\a{{{levels}}}"
+        );
+        for text in [files, texts] {
+            let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{text}\n\\end{{document}}\n");
+            let run = satex::analysis::machine::Machine::analyze(&text, Some(&dir.join("main.tex")), &cfg);
+            let said = run.facts.diagnostics.iter().any(|d| d.code == "capacity-exceeded");
+            assert_eq!((said, run.exhausted), (ends, false), "{levels} levels of {text}: {:?}", run.facts.diagnostics);
+        }
+    }
+}

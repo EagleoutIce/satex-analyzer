@@ -1,44 +1,45 @@
 //! What a run without a TeX distribution silently gave up.
 //!
-//! Most targets guard on `satex::project::paths::which("kpsewhich")` and return quietly
-//! when there is none, so a run on a runner with no TeX looks exactly like
-//! a run where every one of them passed.  This target makes the two
-//! distinguishable: it reports which targets are gated that way, and with
-//! `SATEX_REQUIRE_TEX` set it fails rather than let the gate pass.
+//! Many tests return quietly when a program they need is missing, so a run
+//! without TeX looks like one where they passed. This reports what is missing,
+//! and fails where `SATEX_REQUIRE_TEX` promises a distribution.
 
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-fn tests_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
+/// What the rest of the suite asks of a runner that promises a distribution; any more is reported.
+const PROMISED: [&str; 4] = ["kpsewhich", "tex", "pdftex", "pdflatex"];
+
+/// Every program the tests look up on `PATH`, and how many test functions the files that do hold
+/// (an upper bound: some of them need none).
+fn gated() -> (std::collections::BTreeSet<String>, usize) {
+    let (mut programs, mut tests) = (std::collections::BTreeSet::new(), 0);
+    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it")];
+    while let Some(folder) = folders.pop() {
+        for path in std::fs::read_dir(&folder).expect("the tests' folder").flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                let text = std::fs::read_to_string(&path).expect("a test file");
+                let probed =
+                    text.split("which(\"").skip(1).filter_map(|t| t.split_once("\")")).map(|(name, _)| name.into());
+                let before = programs.len();
+                programs.extend(probed.filter(|name: &String| name.bytes().all(|b| b.is_ascii_alphanumeric())));
+                if programs.len() > before || text.contains("installed()") || text.contains("which(\"") {
+                    tests += text.matches("#[test]").count();
+                }
+            }
+        }
+    }
+    (programs, tests)
 }
 
-/// Every `tests/*.rs` that probes for `kpsewhich` before working, with how
-/// many test functions it holds.  The count is an upper bound: a gated file
-/// may still hold tests that need no distribution.
-fn gated() -> Vec<(String, usize)> {
-    let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(tests_dir()) else { return found };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().is_none_or(|x| x != "rs") {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        if !text.contains("satex::project::paths::which(\"kpsewhich\")")
-            && !text.contains("Command::new(\"kpsewhich\")")
-        {
-            continue;
-        }
-        let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        if name == "distribution_guard" {
-            continue;
-        }
-        found.push((name, text.matches("#[test]").count()));
-    }
-    found.sort();
-    found
+/// The scan sees the gates: it once looked in a folder the tests had left, and reported none.
+#[test]
+fn the_gates_are_found() {
+    let (programs, tests) = gated();
+    assert!(PROMISED.iter().all(|p| programs.contains(*p)) && tests > 100, "{programs:?}, {tests} tests");
 }
 
 /// A runner that promises a distribution must have one, and it must resolve
@@ -48,7 +49,8 @@ fn the_promised_distribution_is_there() {
     if !std::env::var("SATEX_REQUIRE_TEX").is_ok_and(|v| v != "0") {
         return;
     }
-    assert!(satex::project::paths::which("kpsewhich").is_ok(), "SATEX_REQUIRE_TEX is set, but no kpsewhich is on PATH");
+    let missing: Vec<_> = PROMISED.iter().filter(|p| satex::project::paths::which(p).is_err()).collect();
+    assert!(missing.is_empty(), "SATEX_REQUIRE_TEX is set, but these are not on PATH: {missing:?}");
     let found = Command::new("kpsewhich").arg("latex.ltx").output().expect("kpsewhich latex.ltx");
     let path = String::from_utf8_lossy(&found.stdout);
     assert!(
@@ -61,20 +63,14 @@ fn the_promised_distribution_is_there() {
 /// summary when there is one, since a passing test's output is captured.
 #[test]
 fn report_the_distribution_gate() {
-    let gated = gated();
-    let upper_bound: usize = gated.iter().map(|(_, count)| count).sum();
-    let present = satex::project::paths::which("kpsewhich").is_ok();
-    let names: Vec<&str> = gated.iter().map(|(name, _)| name.as_str()).collect();
-
-    let verdict = if present {
-        format!("A TeX distribution is present: the {} gated targets ran.", gated.len())
+    let (programs, tests) = gated();
+    let missing: Vec<_> = programs.into_iter().filter(|p| satex::project::paths::which(p).is_err()).collect();
+    let verdict = if missing.is_empty() {
+        "Every program the tests look for is here.".to_string()
     } else {
-        format!(
-            "No TeX distribution: {} gated targets returned early, up to {upper_bound} test functions.",
-            gated.len()
-        )
+        format!("Not here: {}. What needs them returned early, among {tests} tests.", missing.join(", "))
     };
-    let report = format!("### Distribution gate ({})\n\n{verdict}\n\nGated targets: {}\n", os(), names.join(", "));
+    let report = format!("### Distribution gate ({})\n\n{verdict}\n", os());
     eprintln!("{report}");
 
     if let Some(summary) = std::env::var_os("GITHUB_STEP_SUMMARY")

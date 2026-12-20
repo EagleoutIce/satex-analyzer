@@ -183,11 +183,10 @@ fn every_example_is_served_unchanged() {
     let dir = project("examples");
     let mut cfg = config(&dir);
     cfg.load.packages = false;
-    for entry in std::fs::read_dir(&examples).expect("the examples").flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|e| e != "tex") {
-            continue;
-        }
+    let paths = std::fs::read_dir(&examples).expect("the examples").flatten().map(|e| e.path());
+    let paths: Vec<_> = paths.filter(|p| p.extension().is_some_and(|e| e == "tex")).collect();
+    assert!(!paths.is_empty(), "no example in {}", examples.display());
+    for path in paths {
         let source = std::fs::read_to_string(&path).expect("an example");
         let cold = Machine::analyze(&source, Some(&path), &cfg);
         let warm = Machine::analyze(&source, Some(&path), &cfg);

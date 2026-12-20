@@ -1,9 +1,8 @@
 //! TeX, e-TeX and pdfTeX compliance of the interpreter, pinned against
 //! `pdftex -ini -etex`.  Each test runs a small primitive-only probe and reads
 //! back the replacement text of `\R` (set with `\edef`), which is what the
-//! real engine prints with `\meaning\R`.  Tests that record a known
-//! divergence are `#[ignore]`d with a one-line reason, so the suite stays
-//! green while the divergence is documented.
+//! real engine prints with `\meaning\R`.  A known divergence stays red and
+//! stands in tests/known-red.txt with its reason.
 
 use satex::analysis::machine::{Analysis, Machine};
 
@@ -626,8 +625,10 @@ fn self_nesting_number_scan_stops_instead_of_crashing() {
 
 #[test]
 fn scantokens_in_everyeof_runs_out_of_input_levels() {
+    // TeX's own fatal error, not a budget of satex
     let a = analyze(r"\everyeof{\scantokens{}}\scantokens{}");
-    assert!(a.exhausted);
+    assert!(a.facts.diagnostics.iter().any(|d| d.code == "capacity-exceeded"), "{:?}", a.facts.diagnostics);
+    assert!(!a.exhausted);
 }
 
 #[test]

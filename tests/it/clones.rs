@@ -251,17 +251,13 @@ fn a_thesis_sized_source_is_searched_fast() {
         )
     };
     let source: String = (0..300).map(page).collect();
-    let started = std::time::Instant::now();
+    let started = crate::support::worked();
     let groups = satex::linter::clones::groups_in(&source, &Clones::default());
-    let took = started.elapsed();
+    let took = crate::support::worked() - started;
     assert!(!groups.is_empty());
-    // Linear search takes a fraction of this even on a loaded machine; a quadratic one far more.
+    // Linear search takes a fraction of this; a quadratic one far more.
     const SEARCH_SECONDS: u64 = 10;
-    assert!(
-        took < crate::support::under_load(std::time::Duration::from_secs(SEARCH_SECONDS)),
-        "{} bytes took {took:?}",
-        source.len()
-    );
+    assert!(took.as_secs() < SEARCH_SECONDS, "{} bytes took {took:?}", source.len());
 }
 
 /// Copied figures are worth acting on: the lint reports them, but an editor

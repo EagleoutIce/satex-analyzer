@@ -584,6 +584,10 @@ fn a_script_of_more_than_one_token_is_reported() {
     let found = findings(&doc.analysis, "math-script-braces");
     assert!(found.iter().any(|m| m.contains("`_12`")), "{found:?}");
     assert!(found.iter().any(|m| m.contains("`^abc`")), "{found:?}");
+    // braces set another formula (`x^{12}`, not `x^1 2`): `--fix` alone must not write them
+    let all = satex::linter::lint(&doc.analysis);
+    let kinds: Vec<_> = all.iter().filter(|r| r["code"] == "math-script-braces").map(|r| &r["applicability"]).collect();
+    assert!(!kinds.is_empty() && kinds.iter().all(|k| **k == "unsafe"), "{kinds:?}");
 }
 
 #[test]
@@ -632,12 +636,27 @@ fn an_escaped_brace_after_left_is_not_reported() {
 // chktex warning 16: `Mathmode still on at end of LaTeX file.`
 #[test]
 fn math_left_open_is_reported() {
-    let Some(doc) = on_disk("open", &math_document("Text $x + y\n\nnext paragraph"), true) else {
+    let Some(doc) = on_disk("left-open", &math_document("Text $x + y\n\nnext paragraph"), true) else {
         return;
     };
     let found = findings(&doc.analysis, "math-still-open");
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("math mode was still on"), "{found:?}");
+}
+
+/// Intuition: a forgotten `$` is put right where the formula starts, so that is where it is shown,
+/// and the message names the paragraph's end. Bug it pins: it stood at the paragraph's end, lines
+/// away. A display no `$` opened keeps its place.
+#[test]
+fn an_unclosed_formula_is_shown_at_its_dollar() {
+    for (name, body, at) in
+        [("two", "Costs \\$5, $a$ and $x + y\ngoes on\n\nnext", (3, 20)), ("display", "\\[ x\n\n\\] next", (4, 1))]
+    {
+        let Some(doc) = on_disk(&format!("dollar-{name}"), &math_document(body), true) else { return };
+        let found = satex::linter::lint(&doc.analysis);
+        let r = found.iter().find(|r| r["code"] == "math-still-open").unwrap_or_else(|| panic!("{name}: {found:?}"));
+        assert_eq!((r["line"].as_u64(), r["col"].as_u64()), (Some(at.0), Some(at.1)), "{name}: {r:?}");
+    }
 }
 
 // A display that closed before `\end{document}` leaves no math mode on.
@@ -934,6 +953,29 @@ fn a_lemma_sharing_the_theorem_counter_is_named_by_its_environment() {
     let body = "\\usepackage{amsthm}\n\\usepackage{cleveref}\n\\newtheorem{theorem}{Theorem}\n\\newtheorem{lemma}[theorem]{Lemma}\n\\begin{document}\n\\begin{lemma}\\label{l}x\\end{lemma}\nBy Lemma~\\ref{l}.\n\\end{document}\n";
     let Some(doc) = on_disk("lemma-name", &format!("\\documentclass{{article}}\n{body}"), true) else { return };
     assert!(findings(&doc.analysis, "bare-reference").is_empty());
+}
+
+/// Intuition: LaTeX defines a label anew at each `\newlabel`, so `\ref` prints what the last one
+/// numbers. Bug pinned: the first one's kind was named in the finding and its fix.
+#[test]
+fn a_label_set_twice_is_what_the_last_one_numbers() {
+    let equation = "\\begin{equation}x\\label{k}\\end{equation}";
+    for (package, first, last, kind) in [
+        ("", equation, "\\section{C}\\label{k}", "section"),
+        ("\\usepackage{hyperref}", equation, "\\section{C}\\label{k}", "section"),
+        ("\\usepackage{cleveref}", equation, "\\section{C}\\label{k}", "section"),
+        ("\\usepackage{cleveref}", "\\section{C}\\label{k}", equation, ""),
+    ] {
+        let source = format!(
+            "\\documentclass{{article}}\n{package}\n\\begin{{document}}\n{first}\n{last}\n\nLook at \\ref{{k}}.\n\\end{{document}}\n"
+        );
+        let Some(doc) = on_disk("label-twice", &source, true) else { return };
+        let found = findings(&doc.analysis, "bare-reference");
+        // an equation's number alone is the custom
+        let named = found.iter().any(|m| m.contains(&format!("of a {kind},")));
+        assert_eq!(named, !kind.is_empty(), "{package}: {found:?}");
+        assert!(named || found.is_empty(), "{package}: {found:?}");
+    }
 }
 
 // chktex warnings 24 and 42: `Delete this space to maintain correct
@@ -1466,10 +1508,10 @@ fn an_unused_label_may_be_used_in_a_file_not_read() {
     if satex::project::paths::which("kpsewhich").is_err() {
         return;
     }
-    let dir = crate::support::tmp_root().join(format!("satex-chktex-unread-{}", std::process::id()));
+    let dir = crate::support::tmp_root().join(format!("satex-chktex-unread-label-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temporary directory");
     std::fs::write(dir.join("part.tex"), "See \\ref{s}.\n").expect("part");
-    let source = "\\documentclass{article}\n\\begin{document}\n\\section{S}\\label{s}\n\\iffalse\n\\input{part}\n\\fi\n\\end{document}\n";
+    let source = "\\documentclass{article}\n\\begin{document}\n\\section{S}\\label{s}\n\\def\\z{\\z}\\csname z\\endcsname\n\\iffalse\n\\input{part}\n\\fi\n\\end{document}\n";
     let path = dir.join("doc.tex");
     std::fs::write(&path, source).expect("doc");
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
@@ -1976,7 +2018,8 @@ See \ref{nb:A}, \ref{nb:B}, \ref{nb:C}.
 }
 
 /// A reference whose label may stand in a part the run never read is the
-/// analysis's gap: a precision note, not a warning.
+/// analysis's gap: a precision note, not a warning. The run cuts an endless loop short, so it cannot
+/// tell what comes after it; a part TeX itself skips hides no label.
 #[test]
 fn a_reference_into_an_unread_part_is_a_precision_note() {
     if satex::project::paths::which("kpsewhich").is_err() {
@@ -1985,13 +2028,17 @@ fn a_reference_into_an_unread_part_is_a_precision_note() {
     let dir = crate::support::tmp_root().join(format!("satex-chktex-unread-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temporary directory");
     std::fs::write(dir.join("part.tex"), "\\section{P}\\label{sec:p}\n").expect("write part");
-    let source = "\\documentclass{report}\n\\begin{document}\n\\iffalse\n\\include{part}\n\\fi\nSee~\\ref{sec:p}.\n\\end{document}\n";
+    let source = "\\documentclass{report}\n\\begin{document}\n\\def\\z{\\z}\\csname z\\endcsname\n\\iffalse\n\\include{part}\n\\fi\nSee~\\ref{sec:p}.\n\\end{document}\n";
     let path = dir.join("main.tex");
     std::fs::write(&path, source).expect("write document");
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
-    let analysis = Machine::analyze(source, Some(&path), &cfg);
-    let rows: Vec<_> =
-        satex::linter::lint(&analysis).into_iter().filter(|r| r["code"] == "undefined-reference").collect();
+    let undefined = |source: &str| -> Vec<_> {
+        let analysis = Machine::analyze(source, Some(&path), &cfg);
+        satex::linter::lint(&analysis).into_iter().filter(|r| r["code"] == "undefined-reference").collect()
+    };
+    let skipped = undefined(&source.replace("\\csname z\\endcsname", ""));
+    assert!(skipped.len() == 1 && skipped[0]["category"] == "correctness", "TeX skips the part: {skipped:?}");
+    let rows = undefined(source);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["category"], "precision", "{rows:?}");
     assert!(rows[0]["message"].as_str().unwrap_or_default().contains("never read"), "{rows:?}");

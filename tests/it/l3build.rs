@@ -149,13 +149,13 @@ fn a_build_lua_that_never_ends_is_stopped() {
     let dir = bundle("endless");
     std::fs::write(dir.join("build.lua"), "module = \"endless\"\npcall(function() while true do end end)\n").unwrap();
     let settings = satex::project::config::L3buildConfig { seconds: 1, ..Default::default() };
-    let start = std::time::Instant::now();
+    let start = crate::support::worked();
     for _ in 0..20 {
         let config = satex::plugins::l3build::L3build::read(&dir, &settings).expect("build.lua is read");
         assert_eq!((config.string("module"), config.how), (Some("endless"), "read"));
     }
-    let limit = crate::support::under_load(std::time::Duration::from_secs(10));
-    assert!(start.elapsed() < limit, "each read waited: {:?}", start.elapsed());
+    let took = crate::support::worked() - start;
+    assert!(took.as_secs() < 10, "each read ran the loop again: {took:?}");
     let out = crate::support::satex()
         .args(["lint", "-f", "demo-doc.tex", "--set", "l3build.seconds=1", "--set", "kernel=plain"])
         .current_dir(&dir)

@@ -153,7 +153,9 @@ fn two_processes_agree() {
             .env("SATEX_CACHE", &cache)
             .output()
             .expect("satex runs");
-        String::from_utf8_lossy(&output.stdout).into_owned()
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(serde_json::from_str::<serde_json::Value>(&said).is_ok(), "`query {query}` answers: {output:?}");
+        said
     };
     // The first run builds the caches; what is compared is two runs that
     // both read them, so only the process differs.

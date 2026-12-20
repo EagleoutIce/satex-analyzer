@@ -185,6 +185,26 @@ fn import_from_an_offline_zip() {
     }
 }
 
+/// Intuition: a new project is the sources of the old one. Bug pinned: `--from` a folder that was
+/// built copied its `.aux`, `.log` and PDF too, stale from the first build on. What may be a source
+/// stays: a figure's PDF, a shipped `.bbl`, a `.log` no document wrote.
+#[test]
+fn a_built_folder_gives_its_sources_only() {
+    let base = folder("built");
+    let (old, dir) = (base.join("old"), base.join("new"));
+    std::fs::create_dir_all(old.join("ch")).unwrap();
+    std::fs::write(old.join("a.tex"), "\\documentclass{article}\\begin{document}\\input{ch/b}\\end{document}\n")
+        .unwrap();
+    let kept = ["ch/b.tex", "ch/b.pdf", "a.bbl", "data.log"];
+    let built = ["a.aux", "a.log", "a.fls", "a.fdb_latexmk", "a.pdf", "a.synctex.gz", "ch/b.aux"];
+    kept.iter().chain(&built).for_each(|f| std::fs::write(old.join(f), "x").unwrap());
+    let (ok, _, err) = new(&["--from", old.to_str().unwrap(), "--no-check", dir.to_str().unwrap()], None);
+    assert!(ok && kept.iter().all(|f| dir.join(f).is_file()), "{err}");
+    assert!(built.iter().all(|f| !dir.join(f).exists()), "{:?}", built.map(|f| (f, dir.join(f).exists())));
+    let (ok, _, err) = new(&["--from", base.join("gone.zip").to_str().unwrap(), dir.to_str().unwrap()], None);
+    assert!(!ok && err.contains("no such file or folder"), "{err}");
+}
+
 /// Intuition: an archive entry that points outside the project (`../x`) refuses the whole import:
 /// nothing is written, inside or beside the target.
 #[test]

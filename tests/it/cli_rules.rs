@@ -259,6 +259,8 @@ fn a_broken_config_warns_once() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(stderr.matches("ignored: invalid type").count(), 1, "{stderr}");
+    // in the words of YAML: it said `expected u64`
+    assert!(stderr.contains("expected a whole number"), "{stderr}");
 }
 
 /// Intuition: a setting of the wrong type names itself and is dropped alone, as an unknown key is;
@@ -492,4 +494,126 @@ fn lint_output_creates_its_folder_and_fails_when_it_cannot_write() {
         .output()
         .unwrap();
     assert!(!bad.status.success(), "{}", String::from_utf8_lossy(&bad.stderr));
+}
+
+/// Intuition: a report must not cost the user a file. Bug pinned: `--output json=main.tex` put the
+/// report in the document's place, with exit 0, and so did a second report in the first one's; `-`,
+/// standard input elsewhere, made a file of that name.
+#[test]
+fn lint_output_spares_the_document_and_an_earlier_report() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("lint-output-over");
+    let source = std::fs::read(dir.join("main.tex")).unwrap();
+    let run = |outputs: &[&str]| {
+        let outputs = outputs.iter().flat_map(|o| ["--output", o]);
+        let mut satex = crate::support::satex();
+        satex.args(["lint", "-f", "main.tex", "--format", "compact"]).args(outputs).current_dir(&dir).output().unwrap()
+    };
+    for over in ["json=main.tex", "sarif=./main.tex"] {
+        let out = run(&[over]);
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("reads this file"), "{out:?}");
+        assert_eq!(std::fs::read(dir.join("main.tex")).unwrap(), source, "{over}");
+    }
+    let out = run(&["json=r", "sarif=./r"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("twice"), "{out:?}");
+    assert!(std::fs::read_to_string(dir.join("r")).unwrap().starts_with('['), "the first report stays");
+    let out = run(&["json=-"]);
+    assert!(
+        !dir.join("-").exists() && String::from_utf8_lossy(&out.stdout).lines().any(|l| l.starts_with('[')),
+        "{out:?}"
+    );
+}
+
+/// Intuition: output that could not be written is no success, in any command and format, and the reason is on stderr.
+/// A reader that has seen enough (`| head`) is no fault. Pins `satex lint --format json > /dev/full`: exit 0, nothing
+/// written, nothing said, so a CI step kept an empty report.
+#[cfg(target_os = "linux")]
+#[test]
+fn output_that_cannot_be_written_fails_the_command() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("full");
+    let full = || std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let run = |args: &[&str], out: Stdio| {
+        let mut satex = crate::support::satex();
+        satex.args(args).current_dir(&dir).stdin(Stdio::null()).stdout(out).stderr(Stdio::piped());
+        satex.spawn().unwrap()
+    };
+    let commands: [&[&str]; 9] = [
+        &["--help"],
+        &["lint", "-f", "main.tex", "--format", "json"],
+        &["lint", "-f", "main.tex"],
+        &["query", "files", "-f", "main.tex"],
+        &["query", "--list"],
+        &["summary", "-f", "main.tex", "--format", "json"],
+        &["tokens", "-f", "main.tex"],
+        &["cache", "status"],
+        &["--version"],
+    ];
+    for args in commands {
+        let out = run(args, full().into()).wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {said}");
+        assert!(said.contains("No space left on device"), "{args:?}: {said}");
+        let mut closed = run(args, Stdio::piped());
+        drop(closed.stdout.take());
+        let out = closed.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!said.contains("roken pipe") && !said.contains("panicked"), "{args:?}: {said}");
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {said}");
+    }
+}
+
+/// Intuition: `--output` to a device or a pipe is written to it: it is never read, and never replaced by a file. Pins
+/// `--output json=/dev/full`, read without end until the machine ended satex, and a FIFO that hung the run.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_output_that_is_no_regular_file_is_only_written_to() {
+    use std::os::unix::fs::FileTypeExt;
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("device");
+    let lint = |to: &str| {
+        crate::support::satex()
+            .args(["lint", "-f", "main.tex", "--output", &format!("json={to}")])
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    // bounded: a satex that reads the device would fill the memory
+    let ended = |mut child: std::process::Child| {
+        let mut status = None;
+        crate::support::poll(std::time::Duration::from_secs(60), || {
+            status = child.try_wait().unwrap();
+            status.is_some()
+        });
+        child.kill().ok();
+        let mut said = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut said).unwrap();
+        (status.and_then(|s| s.code()), said)
+    };
+    // the FIFO first: the fault there is a hang, not memory
+    let fifo = dir.join("report");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let child = lint("report");
+    let (sent, received) = std::sync::mpsc::channel();
+    let from = fifo.clone();
+    std::thread::spawn(move || sent.send(std::fs::read_to_string(from)));
+    let (code, said) = ended(child);
+    assert_eq!(code, Some(0), "{said}");
+    let text = received.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap();
+    assert!(text.starts_with('['), "{text:?}");
+    assert!(std::fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+    let (code, said) = ended(lint("/dev/null"));
+    assert_eq!(code, Some(0), "{said}");
+    let (code, said) = ended(lint("/dev/full"));
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("/dev/full: No space left on device"), "{said}");
 }

@@ -202,7 +202,7 @@ fn doi_fields_hold_the_bare_doi() {
     let cite = "\\cite{a}\n\\printbibliography";
     let linked = "@article{a, author = {A}, title = {T}, journal = {J}, year = {2020},\n  doi = {https://dx.doi.org/10.1000/XYZ},\n}\n";
     let found = lint("doi-link", &biblatex(""), cite, linked, |_| {});
-    if found.is_empty() {
+    if !crate::support::installed() {
         return;
     }
     let r = found.iter().find(|r| r["code"] == "malformed-doi").unwrap_or_else(|| panic!("{found:#?}"));
@@ -226,7 +226,7 @@ fn malformed_urls_in_the_document_and_the_database() {
     let body = "\\url{www.example.org}\n\\url{https://example.org/a b}\n\\footnote{\\url{https://example.org/100%25}}\n}}\n\\footnote{\\url{https://example.org/#top}}\n\\url{https://example.org/100%25}\n\\cite{a}\n\\printbibliography";
     let bib = "@online{a, author = {A}, title = {T}, year = {2020},\n  url = {https://example.org/a\\_b},\n}\n";
     let found = lint("urls", &format!("\\usepackage{{url}}\n{}", biblatex("")), body, bib, |_| {});
-    if found.is_empty() {
+    if !crate::support::installed() {
         return;
     }
     let said = messages(&found, "malformed-url");
@@ -235,6 +235,22 @@ fn malformed_urls_in_the_document_and_the_database() {
     }
     // the same `%25` at the top level is an escape `\url` reads verbatim
     assert_eq!(said.len(), 5, "{said:#?}");
+}
+
+/// Intuition: a link may go on over a line end that a `%` takes away, and its second line is as
+/// little a formula as its first. Bug pinned: such a link was said to hold a space, and the `_` of
+/// its second line to need braces.
+#[test]
+fn a_link_goes_on_over_a_commented_line_end() {
+    let body =
+        "\\url{https://example.org/a/%\n  b_long_c_long.html} and $x_ab$.\n\\emph{\\url{https://example.org/a/%\n  b}}";
+    let found = lint("joined", "\\usepackage{url}", body, "", |_| {});
+    if !crate::support::installed() {
+        return;
+    }
+    assert!(messages(&found, "malformed-url").is_empty(), "{found:#?}");
+    let scripts = messages(&found, "math-script-braces");
+    assert_eq!(scripts.len(), 1, "only the formula's: {scripts:#?}");
 }
 
 /// Intuition: `#1` of a macro's own text is its parameter, and TeX puts the link the caller wrote
@@ -247,7 +263,7 @@ fn a_macros_parameter_is_no_part_of_a_link() {
         \\newcommand*\\fixed[1]{\\wrapped{\\url{www.example.org}}{#1}}";
     let body = "\\noted{https://example.org}{a}\n\\named{example.org}{b}\n\\fixed{c}\n\\emph{\\url{https://example.org/100%25}}\n}}";
     let found = lint("parameters", preamble, body, "", |_| {});
-    if found.is_empty() {
+    if !crate::support::installed() {
         return;
     }
     let said = messages(&found, "malformed-url");
@@ -347,7 +363,7 @@ fn the_hosts_answers_make_the_findings() {
             links.doi_resolver = resolver.clone();
         },
     );
-    if found.is_empty() {
+    if !crate::support::installed() {
         return;
     }
     let dead = messages(&found, "dead-link");
@@ -382,7 +398,7 @@ fn with_the_network_off_no_host_is_asked() {
         cfg.lints.links.doi_resolver = resolver.clone();
         cfg.lints.links.wait = 5;
     });
-    if found.is_empty() {
+    if !crate::support::installed() {
         return;
     }
     assert!(messages(&found, "dead-link").is_empty() && messages(&found, "moved-link").is_empty());

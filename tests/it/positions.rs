@@ -81,6 +81,27 @@ fn a_lean_scope_is_the_full_scope_cut_to_what_completion_shows() {
     }
 }
 
+/// A request answers as the same query with `-f` does: the settings are those of its document's
+/// folder, wherever it is asked from. Bug pinned: it read the settings of the working directory.
+#[test]
+fn a_request_is_run_under_the_settings_of_its_document() {
+    use std::io::Write;
+    let dir = document("request-settings");
+    std::fs::write(dir.join("satex.yaml"), "load:\n  inputs: false\n").unwrap();
+    let mut child = crate::support::satex()
+        .args(["query", "--request", "-"])
+        .current_dir(dir.parent().unwrap())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let body = serde_json::json!({ "file": dir.join("main.tex"), "queries": [{ "type": "definitions" }] });
+    child.stdin.take().unwrap().write_all(body.to_string().as_bytes()).unwrap();
+    let out: serde_json::Value = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
+    let defined = names(out[0]["records"].as_array().unwrap()).into_iter().map(str::to_string).collect::<Vec<_>>();
+    assert!(defined.contains(&"\\a".into()) && !defined.contains(&"\\c".into()), "{defined:?}");
+}
+
 #[test]
 fn explain_and_slice_take_a_file_without_its_extension() {
     let dir = document("explain");
@@ -133,6 +154,45 @@ fn github_and_sarif_count_columns_in_characters() {
     let sarif: serde_json::Value = serde_json::from_str(&lint_after_umlaut("sarif", &["--format", "sarif"])).unwrap();
     let region = &sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["region"];
     assert_eq!(region["startColumn"], column, "{sarif}");
+}
+
+/// What reads GitHub annotations and SARIF looks a path up in the repository, whatever folder satex
+/// ran in and however `-f` spelled the document. Both formats have signs of their own a name must
+/// not break: `,` and `:` end a property of a GitHub command, a SARIF path is a URI.
+/// Bug pinned: an included file's path was the machine's absolute one, a subfolder's was that
+/// folder's own, and a name with a comma or a space was written as it is.
+#[test]
+fn github_and_sarif_name_files_from_the_repository() {
+    let repo = crate::support::scratch_dir(crate::support::tmp_root().join("satex-report-paths"));
+    let dir = repo.join("my, docs");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.tex"), "\\foo\n\\input{part}\n").unwrap();
+    std::fs::write(dir.join("part.tex"), "\\bar\n").unwrap();
+    let lint = |from: &std::path::Path, file: &std::path::Path, format: &str| {
+        let out = crate::support::satex()
+            .args(["--no-config", "--no-classes", "--no-packages", "--set", "limits.seconds=0"])
+            .args(["lint", "--format", format, "-f"])
+            .arg(file)
+            .current_dir(from)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let main = dir.join("main.tex");
+    for (from, file) in [(&dir, std::path::Path::new("main.tex")), (&dir, &main), (&repo, &main)] {
+        let github = lint(from, file, "github");
+        for name in ["main", "part"] {
+            assert!(github.contains(&format!("file=my%2C docs/{name}.tex,line=1")), "{from:?} {file:?}: {github}");
+        }
+        let sarif: serde_json::Value = serde_json::from_str(&lint(from, file, "sarif")).unwrap();
+        let results = sarif["runs"][0]["results"].as_array().unwrap();
+        let uri = |r: &serde_json::Value| r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"].clone();
+        for name in ["main", "part"] {
+            assert!(results.iter().any(|r| uri(r) == format!("my%2C%20docs/{name}.tex")), "{from:?} {file:?}: {sarif}");
+        }
+        assert!(results.iter().all(|r| r.get("fixes").is_none_or(|f| f.is_array())), "`fixes` is a list: {sarif}");
+    }
 }
 
 /// A query's name and the flags only some queries take are checked before

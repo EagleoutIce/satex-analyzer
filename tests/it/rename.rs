@@ -156,3 +156,67 @@ fn a_label_moves_with_references_in_arguments() {
     let sites = rename(&fixture, 3, 19, "s:one", false, "s:two").expect("a rename");
     assert_eq!(sites, ["3:19=s:two", "4:22=s:two", "5:17=s:two"]);
 }
+
+/// A key moves wherever it is written: in a display (amsmath reads the label late), in a list, in
+/// the body of a macro that ran. Bug pinned: those sites were left out without a word and the
+/// references dangled. A key no one wrote, as `\figref{c}` builds it, refuses the rename.
+#[test]
+fn a_key_moves_at_every_site_or_is_refused() {
+    if !installed() || !crate::support::installed_file_has("cleveref.sty", "") {
+        return;
+    }
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let fixture = write(
+        "key-sites",
+        "\\documentclass{article}\n\\usepackage{amsmath,cleveref}\n\\newcommand\\see{see \\ref{e}}\n\\newcommand\\figref[1]{\\ref{fig:#1}}\n\\begin{document}\n\\begin{equation}\\label{e}x\\end{equation}\n\\begin{align}a&=b\\label{f}\\\\c&=d\\label{ef}\\end{align}\n\\cref{f, e} \\eqref{ef} \\see\n\\section{C}\\label{fig:c}\\figref{c} \\cite{x, y}\n\\begin{thebibliography}{9}\\bibitem{x}X\\bibitem{y}Y\\end{thebibliography}\n\\end{document}\n",
+        cfg,
+    );
+    let moved = |line, col, name| rename(&fixture, line, col, name, false, "new");
+    assert_eq!(moved(6, 24, "e").unwrap(), ["3:26=new", "6:24=new", "8:10=new"]);
+    assert_eq!(moved(7, 25, "f").unwrap(), ["7:25=new", "8:7=new"]);
+    // an `align` writes both labels at its end: `ef` was taken for `f` with a package's addition
+    assert_eq!(moved(7, 40, "ef").unwrap(), ["7:40=new", "8:20=new"]);
+    assert_eq!(moved(10, 48, "y").unwrap(), ["9:45=new", "10:48=new"]);
+    let refused = moved(9, 19, "fig:c").expect_err("built by a macro");
+    assert!(refused.contains("cannot reach it"), "{refused}");
+}
+
+/// Only the whole key is the key. Bug pinned: in a macro that never ran `{stepper}` was taken for `{step}`.
+#[test]
+fn a_longer_key_in_a_body_stays() {
+    if !installed() {
+        return;
+    }
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let source = "\\documentclass{article}\n\\newcounter{step}\\newcounter{stepper}\n\\newcommand\\x{\\stepcounter{stepper}\\stepcounter{step}}\n\\begin{document}\n\\stepcounter{step}\n\\end{document}\n";
+    let fixture = write("longer-key", source, cfg);
+    assert_eq!(rename(&fixture, 2, 13, "step", false, "phase").unwrap(), ["2:13=phase", "3:49=phase", "5:14=phase"]);
+}
+
+/// Labels, citations and counters are namespaces of their own: one word may name one of each, and
+/// a rename moves only the one under the cursor. A citation moves with its database entry and the
+/// fields that name it. Bugs pinned: renaming a label moved the citations of that name, and the
+/// entry kept the old key, so every `\cite` became undefined without a word.
+#[test]
+fn a_rename_stays_in_its_namespace_and_reaches_the_database() {
+    if !installed() {
+        return;
+    }
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let source = "\\documentclass{article}\n\\newcounter{item}\n\\begin{document}\n\\section{A}\\label{item}\\ref{item}\\cite{item}\\stepcounter{item}\n\\label{alpha}\\ref{alpha}\n\\bibliographystyle{plain}\\bibliography{refs}\n\\end{document}\n";
+    let directory = crate::support::tmp_root().join(format!("satex-rename-spaces-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let bib = "@book{item,\n  title = {item}}\n@inbook{ part ,\n  crossref = {item},\n  title = \"item\"}\n";
+    std::fs::write(directory.join("refs.bib"), bib).unwrap();
+    let fixture = write("spaces", source, cfg);
+    let moved = |line, col, name| rename(&fixture, line, col, name, false, "new");
+    assert_eq!(moved(4, 19, "item").unwrap(), ["4:19=new", "4:29=new"], "the label");
+    assert_eq!(moved(4, 40, "item").unwrap(), ["4:40=new", "1:7=new", "4:15=new"], "the citation");
+    assert_eq!(moved(4, 58, "item").unwrap(), ["2:13=new", "4:58=new"], "the counter");
+    // a label may have a command's name
+    assert_eq!(moved(5, 8, "alpha").unwrap(), ["5:8=new", "5:19=new"]);
+    let sources = Sources::default();
+    let entry = fixture.directory.join("refs.bib").to_string_lossy().to_string();
+    let plan = rename::plan(&fixture.analysis, &sources, &entry, Pos::new(1, 7), "item", false).expect("a rename");
+    assert_eq!(plan.sites.len(), 3, "the same from the database");
+}

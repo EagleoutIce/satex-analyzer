@@ -964,10 +964,16 @@ fn include_is_read_or_said_unread() {
     assert!(read(&analysis, "ch2") != (unread > 0), "read {} unread {unread}", read(&analysis, "ch2"));
     let said = |a: &Analysis| satex::linter::lint(a).iter().filter(|r| r["code"] == "unread-document").count();
     assert_eq!(said(&analysis), unread, "the lint names each unread file");
-    // A file named in text no run reads stays unread: the lint must say so.
-    let skipped = source.replace("\\include{ch2}", "\\iffalse\\include{ch2}\\fi");
+    // TeX skips it, and so did a run that reached the end and cut no loop: no part is missing.
+    let skipped = source.replace("\\csname z\\endcsname", "").replace("\\include{ch2}", "\\iffalse\\include{ch2}\\fi");
     let analysis = Machine::analyze(&skipped, Some(&path), &cfg);
-    assert_eq!((count(&analysis, "file-not-read"), said(&analysis)), (1, 1));
+    assert_eq!((count(&analysis, "file-not-read"), said(&analysis)), (0, 0));
+    // A run cut short says what it never came to.
+    let mut short = cfg.clone();
+    short.limits.steps = 1000;
+    let analysis = Machine::analyze(&source, Some(&path), &short);
+    let unread = count(&analysis, "file-not-read");
+    assert!(unread > 0);
 }
 
 fixtures! {

@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+mod session;
+
 // Without a format the catcodes are INITEX's (tex.web § 232); prepended with
 // no newline so line/column positions below stay on their original lines.
 const FIXTURE: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\catcode`\\^=7 \\def\\greet#1{Hello, #1!}\n\\greet{world}\n\\def\\unused{\\greet{x}}\n\\let\\alias\\greet\n";
@@ -856,14 +858,10 @@ fn completion_pictures_what_tikz_keys_draw() {
     assert!(dashed["data"]["preview"].as_str().is_some_and(|s| s.contains("stroke-dasharray")), "{dashed}");
     // TeX draws tips and patterns in the background: a later completion has them.
     let mut pictured = |line: u32, character: u32, label: &str| {
-        (0..120).any(|_| {
+        crate::support::poll(std::time::Duration::from_secs(60), || {
             let found = find(&complete(&mut server, &uri, line, character), label);
             let found = found.unwrap_or_else(|| panic!("{label} offered"));
-            let svg = found["data"]["preview"].as_str().is_some_and(|s| s.contains("<svg"));
-            if !svg {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-            }
-            svg
+            found["data"]["preview"].as_str().is_some_and(|s| s.contains("<svg"))
         })
     };
     assert!(pictured(6, draw, "-Stealth"), "no picture of -Stealth");
@@ -4017,7 +4015,9 @@ fn open_with(tag: &str, text: &str, files: &[(&str, &str)], sets: &[&str]) -> (S
     server.notify("initialized", json!({}));
     let (uri, _) = open_file(&mut server, &dir, "main.tex");
     // the first findings may come before the run settles: wait out a debounce
-    std::thread::sleep(std::time::Duration::from_millis(satex::project::config::LspConfig::default().debounce_ms) * 2);
+    crate::support::pause(
+        std::time::Duration::from_millis(satex::project::config::LspConfig::default().debounce_ms) * 2,
+    );
     (server, uri, dir)
 }
 
@@ -7166,13 +7166,19 @@ fn every_plugin_has_integration_support() {
 fn publishes(server: &mut Server, uri: &str, version: i64) -> Vec<Vec<(String, String, String)>> {
     const QUIET: Duration = Duration::from_secs(2);
     let mut sequence = Vec::new();
-    let mut reached = false;
+    // a run says so (`satex/runInfo`) right before its findings; one answered from the kept run does not
+    let (mut ran, mut reached) = (false, false);
     loop {
-        let msg = match server.messages.recv_timeout(if reached { QUIET } else { SILENCE }) {
+        let msg = match server.messages.recv_timeout(match (reached, ran) {
+            (true, true) => QUIET,
+            (true, false) => crate::support::under_load(QUIET),
+            _ => SILENCE,
+        }) {
             Ok(Some(msg)) => msg,
             Err(mpsc::RecvTimeoutError::Timeout) if reached => return sequence,
             other => panic!("the server ended or went silent: {other:?}"),
         };
+        ran |= msg["method"] == "satex/runInfo" && msg["params"]["version"] == version;
         if msg["method"] != "textDocument/publishDiagnostics" || msg["params"]["uri"] != uri || provisional(&msg) {
             continue;
         }
@@ -8825,15 +8831,10 @@ fn font_view_reads_the_run_and_writes_packages() {
     }
     // each offer's sample, set by TeX in the background: a later view has it
     if crate::support::installed() && std::process::Command::new("dvisvgm").arg("--version").output().is_ok() {
-        let sampled = (0..120).any(|_| {
+        let sampled = crate::support::poll(std::time::Duration::from_secs(60), || {
             let fonts = font_section(&mut server, &uri, "Font");
             let item = fonts["items"].as_array().unwrap().iter().find(|i| i["title"] == "Libertinus").cloned();
-            let svg =
-                item.is_some_and(|i| i["svg"].as_str().is_some_and(|s| s.starts_with("<svg") && s.contains("<path")));
-            if !svg {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-            }
-            svg
+            item.is_some_and(|i| i["svg"].as_str().is_some_and(|s| s.starts_with("<svg") && s.contains("<path")))
         });
         assert!(sampled, "no sample of Libertinus");
     }
@@ -9069,6 +9070,7 @@ fn a_reopened_document_gets_its_diagnostics_again() {
         "textDocument/didOpen",
         json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 2, "text": text } }),
     );
+    assert_eq!(server.published()["params"]["diagnostics"], json!([]), "a closed file shows none");
     let again = server.published();
     assert_eq!(again["params"]["version"], 2, "{again}");
     assert_eq!(again["params"]["diagnostics"], first["params"]["diagnostics"]);
@@ -9642,7 +9644,9 @@ fn a_request_at_the_caret_places_the_checkpoints_of_the_next_edit() {
     // the caret moves on, and the server is idle for a while
     let line = line_of(&first, "Paragraph 30.");
     at(&mut server, &uri, "textDocument/codeAction", line as u32, 0);
-    std::thread::sleep(std::time::Duration::from_millis(satex::project::config::LspConfig::default().debounce_ms) * 20);
+    crate::support::pause(
+        std::time::Duration::from_millis(satex::project::config::LspConfig::default().debounce_ms) * 20,
+    );
     let second = first.replacen("Paragraph 30.", "Paragraph 30, typed.", 1);
     let (resumed, placed) = edit(&mut server, &second);
     assert_eq!((resumed, placed), (Some(line + 1), Some(0)), "the edit at the caret (resumed line, placed steps)");

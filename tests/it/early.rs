@@ -84,20 +84,24 @@ fn early_findings_are_the_run_s() {
     assert!(early::retracted(&early, &last, &analysis).is_empty());
 }
 
-/// Intuition: the sketch follows every `\input` it sees, and the run skips a false branch, but
-/// the run says it left that existing file unread (`file-not-read`), so it cannot rule on the
-/// marker there either. The finding stays, unconfirmed, and the one it did read is confirmed.
+/// Intuition: the sketch follows every `\input` it sees. Where the run cut an endless loop short it
+/// cannot rule on the part after it: the finding there stays, unconfirmed, and the one it did read
+/// is confirmed. A part TeX itself skips is none of the document: its finding is withdrawn.
 /// Bug pinned: a finding in a part the run never read was retracted as if the run had judged it.
 #[test]
 fn a_file_the_run_leaves_unread_keeps_its_early_finding_unconfirmed() {
-    let body = "% TODO: kept\n\\iffalse\n\\input{old}\n\\fi\n";
-    let project = project("unread", &[("doc.tex", &document(body)), ("old.tex", "% TODO: stale\n")]);
     let mut cfg = crate::support::bare();
     cfg.load.inputs = true;
-    let (early, last, analysis) = both(&project, &cfg);
-    assert!(early::retracted(&early, &last, &analysis).is_empty(), "{:?}", messages(&last));
-    let verdict = early::verdict(&early, &last, &analysis).unwrap();
-    assert!(verdict.contains("early findings: 1 confirmed, 1 unchecked"), "{verdict}");
+    for (name, before, said) in [
+        ("unread", "\\catcode`\\{=1 \\catcode`\\}=2 \\def\\z{\\z}\\csname z\\endcsname\n", "1 unchecked"),
+        ("skipped", "", "1 withdrawn"),
+    ] {
+        let body = format!("% TODO: kept\n{before}\\iffalse\n\\input{{old}}\n\\fi\n");
+        let project = project(name, &[("doc.tex", &document(&body)), ("old.tex", "% TODO: stale\n")]);
+        let (early, last, analysis) = both(&project, &cfg);
+        let verdict = early::verdict(&early, &last, &analysis).unwrap();
+        assert!(verdict.contains(&format!("early findings: 1 confirmed, {said}")), "{name}: {verdict}");
+    }
 }
 
 /// Intuition: a run a budget stopped read part of the document only, so it cannot tell a wrong
@@ -481,8 +485,8 @@ fn a_prefix_says_what_the_run_says_of_the_lines_it_read() {
 #[test]
 fn prefixes_leave_the_run_as_it_is() {
     let project = project("prefix-same", &[("doc.tex", &document(DECIDED_LATE))]);
-    let (prefixes, with) = prefixes(&project, config());
-    let mut cfg = config();
+    let (prefixes, with) = prefixes(&project, crate::support::alone(config()));
+    let mut cfg = crate::support::alone(config());
     cfg.stream.enabled = false;
     let (none, without) = self::prefixes(&project, cfg);
     assert!(!prefixes.is_empty() && none.is_empty(), "off hands on nothing: {}", none.len());

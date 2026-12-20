@@ -137,13 +137,10 @@ fn a_kernel_build_over_the_seconds_limit_stops_with_the_limit_named() {
         ..crate::support::config()
     };
     cfg.limits.seconds = 1;
-    let start = std::time::Instant::now();
+    let start = crate::support::worked();
     let analysis = Machine::analyze("", Some(&dir.join("kernel.tex")), &cfg);
-    assert!(
-        start.elapsed() < crate::support::under_load(std::time::Duration::from_secs(20)),
-        "the build took {:?}",
-        start.elapsed()
-    );
+    let took = crate::support::worked() - start;
+    assert!(took.as_secs() < 20, "the build took {took:?}");
     let hit =
         analysis.facts.diagnostics.iter().any(|d| d.code == "limit-reached" && d.message.contains("limits.seconds"));
     assert!(hit, "no seconds limit named");
@@ -721,20 +718,16 @@ fn a_seconds_limit_stops_the_run() {
     let mut cfg = Config { engine: Some(Engine::PdfTeX), kernel: Some(Kernel::None), ..crate::support::config() };
     (cfg.limits.steps, cfg.limits.line_steps, cfg.limits.site_expansions) = (u64::MAX, 0, u32::MAX);
     (cfg.limits.facts, cfg.limits.vertices, cfg.limits.seconds) = (usize::MAX, usize::MAX, 1);
-    let started = std::time::Instant::now();
+    let started = crate::support::worked();
     // Millions of tokens, read in seconds: only the clock stops it early.
     let source = "\\relax\n".repeat(8_000_000);
     let analysis = Machine::analyze(&source, None, &cfg);
-    assert!(
-        started.elapsed() < crate::support::under_load(std::time::Duration::from_secs(20)),
-        "ran {:?}",
-        started.elapsed()
-    );
+    let took = crate::support::worked() - started;
+    assert!(took.as_secs() < 20, "ran {took:?}");
     assert!(
         analysis.facts.diagnostics.iter().any(|d| d.code == "budget-exhausted" && d.message.contains("limits.seconds")),
-        "{} steps in {:?}: {:?}",
+        "{} steps in {took:?}: {:?}",
         analysis.steps,
-        started.elapsed(),
         analysis.facts.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
 }

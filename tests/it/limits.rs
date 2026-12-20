@@ -903,13 +903,10 @@ fn a_cut_call_counts_each_macro_of_the_dropped_text_once() {
         "\\catcode`\\{{=1 \\catcode`\\}}=2 {tower}\\edef\\zr{{\\noexpand\\zr\\expandafter\\noexpand{}}}\\zr",
         name(40)
     );
-    let started = std::time::Instant::now();
+    let started = crate::support::worked();
     analyze(Engine::PdfTeX, &source);
-    assert!(
-        started.elapsed() < crate::support::under_load(std::time::Duration::from_secs(30)),
-        "took {:?}",
-        started.elapsed()
-    );
+    let took = crate::support::worked() - started;
+    assert!(took.as_secs() < 30, "took {took:?}");
 }
 
 /// Intuition: a walk into one-of tokens (balanced, printed, classified, first meanings) follows the
@@ -925,13 +922,10 @@ fn a_walk_into_one_of_texts_stops_at_the_walk_budget() {
         source += &format!("\\edef\\y{{\\ifnum\\pdfuniformdeviate 2=0 {copies}\\fi}}");
     }
     source += "\\edef\\z{\\detokenize\\expandafter{\\y}}\\message{\\y}\\ifx\\y\\z\\fi";
-    let started = std::time::Instant::now();
+    let started = crate::support::worked();
     analyze(Engine::PdfTeX, &source);
-    assert!(
-        started.elapsed() < crate::support::under_load(std::time::Duration::from_secs(30)),
-        "took {:?}",
-        started.elapsed()
-    );
+    let took = crate::support::worked() - started;
+    assert!(took.as_secs() < 30, "took {took:?}");
 }
 
 /// `limits.expansion_tokens` cuts an expanding scan in the middle of its text, inside a brace its

@@ -130,3 +130,14 @@ fn siunitx_is_still_recommended_where_the_document_sets_a_unit_by_hand() {
     let found = findings_with("siunitx-hand", "\\usepackage{siunitx}\n", "A delay of 2ms.");
     assert_eq!(found, ["2ms"]);
 }
+
+/// One italic letter in a formula is a variable: `$2N+1$` sets no two newtons. Pins 43 theorems
+/// with 688 such findings. Upright letters and units of more letters still count.
+#[test]
+fn a_variable_after_a_number_is_no_unit() {
+    if !installed() {
+        return;
+    }
+    assert!(findings("variable", "\\(2N+1\\), \\(3m\\) and \\[\\frac{N(2N+1)}{6}\\]").is_empty());
+    assert_eq!(findings("upright", "\\(2\\mathrm{N}\\) and \\(5kg\\) and 2N."), ["2N", "5kg", "2N"]);
+}

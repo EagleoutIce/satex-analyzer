@@ -302,6 +302,11 @@ pub fn satex() -> std::process::Command {
     // Never the first-start question: a test's stdin may be a terminal.
     command.env("SATEX_CACHE", test_cache()).env("SATEX_NO_SETUP", "1");
     command.env("XDG_CONFIG_HOME", user_config()).env("APPDATA", user_config());
+    // The same run on a desk as on a CI runner: no cache builder aside, no colors or width of the caller's.
+    command.env("CI", "1");
+    for of_caller in ["NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "COLUMNS", "LINES"] {
+        command.env_remove(of_caller);
+    }
     command
 }
 
@@ -343,13 +348,57 @@ pub fn warm_suite_kernel() {
     });
 }
 
-/// `bound` stretched by the machine's load: the one-minute load average per core, at least
-/// once. A hang or latency bound holds as written on an idle machine; under other jobs a
-/// test's threads get a share of the cores, and its wall time stretches by that factor.
-pub fn under_load(bound: std::time::Duration) -> std::time::Duration {
+/// How much slower than alone this machine runs a test: the one-minute load per core, at least once.
+fn load() -> f64 {
     let load = std::fs::read_to_string("/proc/loadavg").ok().and_then(|l| l.split(' ').next()?.parse::<f64>().ok());
     let cores = std::thread::available_parallelism().map_or(1, usize::from) as f64;
-    bound.mul_f64(load.map_or(1.0, |l| (l / cores).max(1.0)))
+    // no load to read (macOS, Windows): a busy machine is assumed
+    load.map_or(3.0, |l| (l / cores).max(1.0))
+}
+
+/// How long to wait for something that comes within `bound` on an idle machine: five times that, and
+/// more under load. Only a test that fails waits it out. What a test's own work may cost is
+/// [`worked`], never the clock: the clock counts the other jobs of the machine too.
+pub fn under_load(bound: std::time::Duration) -> std::time::Duration {
+    bound.mul_f64(5.0 * load())
+}
+
+/// The time this thread has worked so far: its own time on a core, not the clock's, so other tests
+/// and programs do not count. Where the system does not tell (macOS, Windows), a fifth of the clock's.
+pub fn worked() -> std::time::Duration {
+    static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let began = *BEGAN.get_or_init(std::time::Instant::now);
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|s| s.split(' ').next()?.parse().ok())
+        .map_or_else(|| began.elapsed() / 5, std::time::Duration::from_nanos)
+}
+
+/// A pause of `least`, longer on a busy machine: for a server that says nothing when it is done.
+pub fn pause(least: std::time::Duration) {
+    std::thread::sleep(least.mul_f64(load()));
+}
+
+/// Waits until process `pid` has nothing left to do: `least` is over, and for a while it took no time
+/// on any core. For work that says nothing when it ends; a fixed sleep is too short on a busy machine.
+/// Not for `satex lsp`: idle, it computes hovers ahead for minutes ([`pause`]).
+pub fn settled(pid: u32, least: std::time::Duration) {
+    // fields 14 and 15 of proc(5) `stat`, in ticks, after the name in parentheses
+    let ticks = || {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let fields: Vec<u64> = stat.rsplit(')').next()?.split(' ').skip(12).take(2).flat_map(str::parse).collect();
+        Some(fields.iter().sum::<u64>())
+    };
+    std::thread::sleep(least);
+    let mut was = ticks();
+    if was.is_none() {
+        return std::thread::sleep(least * 4);
+    }
+    poll(std::time::Duration::from_secs(60), || {
+        std::thread::sleep(std::time::Duration::from_millis(200).mul_f64(load()));
+        let now = ticks();
+        std::mem::replace(&mut was, now) == now
+    });
 }
 
 /// Asks `done` every tenth of a second until it says yes (true) or [`under_load`]`(bound)` passed
@@ -437,6 +486,17 @@ pub fn seed_kernel_in(cfg: &Config, project: &Path) {
         name.starts_with("format-") && name.ends_with(".postcard") && own.is_some() && interpreter(p) == own
     });
     link_kernels(file.iter().cloned().chain(others), &dir);
+}
+
+/// `cfg` with a cache of its own that holds the kernels alone: for a run whose steps are compared
+/// with another's. A package cache counts the steps of the document that stored it, so in the
+/// shared [`test_cache`] the count depends on which test stored it, and when.
+pub fn alone(mut cfg: Config) -> Config {
+    static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    cfg.cache.dir = Some(scratch_dir(tmp_root().join(format!("alone-{n}"))));
+    seed_kernel(&cfg);
+    cfg
 }
 
 /// The directory `dir` as a cache of a test's own for the `satex` binary: the suite's kernels

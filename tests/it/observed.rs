@@ -889,3 +889,30 @@ fn a_bookmark_that_drops_heading_tokens_is_reported_with_its_fix() {
     assert_eq!(replacement(2), "Sub \\texorpdfstring{$z$}{z}");
     assert_eq!(replacement(3), "short \\texorpdfstring{$a$}{a}");
 }
+
+/// Intuition: a counter, a label and a citation of one name are three things, told apart by the
+/// names their calls build (`c@item`, `r@item`, `b@item`). Bug pinned: beside a counter `item` the
+/// label `item` was a use of the counter, so a second `\\label{item}` and a `\\ref` to no label went
+/// unreported, and `\\cite{item}` was no citation.
+#[test]
+fn a_label_is_told_apart_from_a_counter_of_its_name() {
+    if !installed() {
+        return;
+    }
+    let kinds = |body: &str| {
+        let source = format!(
+            "\\documentclass{{article}}\n\\newcounter{{item}}\n\\begin{{document}}\n\\section{{A}}\\label{{other}}\\ref{{other}}\n{body}\\stepcounter{{item}}\n\\end{{document}}\n"
+        );
+        let analysis = analyze(&source);
+        let of = |o: &&satex::analysis::facts::Occurrence| o.key == "item" && o.span.line == 5;
+        let mut kinds: Vec<_> = analysis.facts.occurrences.iter().filter(of).map(|o| o.kind.as_str()).collect();
+        kinds.sort();
+        kinds.dedup();
+        (kinds, findings(&analysis, "duplicate-label").len(), findings(&analysis, "undefined-reference").len())
+    };
+    assert_eq!(kinds("\\label{item}\\ref{item}\\cite{item}"), (vec!["cite", "key-use", "label", "ref"], 0, 0));
+    assert_eq!(kinds("\\label{item}\\label{item}"), (vec!["key-use", "label"], 1, 0));
+    assert_eq!(kinds("\\ref{item}"), (vec!["key-use", "ref"], 0, 1));
+    // a reference left empty is undefined in LaTeX too
+    assert_eq!(kinds("\\ref{}"), (vec!["key-use"], 0, 1));
+}

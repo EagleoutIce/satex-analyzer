@@ -564,6 +564,34 @@ fn primitives_take_keywords_and_quantities() {
     );
 }
 
+/// Intuition: a macro whose body ends in an open scan takes no argument for it: TeX looks for `plus`
+/// after `\hskip 1pt`, but the glue is the macro's. What the scan cannot do without (a number, a
+/// group, a unit) is the caller's. Pins `\a [l] [minus ⟨dimen⟩|l]` for `\def\a{\hskip 1pt plus 1fil}`.
+#[test]
+fn a_scan_the_body_began_makes_its_lookahead_no_argument() {
+    let analysis = analyze(
+        r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\def\fil{\hskip 1pt plus 1fil}\def\glue{\hskip 1pt}\def\down{\vskip 1pt}\def\step{\advance\count1 by 1}
+\def\pen{\penalty10}\def\bar{\vrule width 1pt}\def\part{\hskip 1pt plus}
+\def\open{\hskip}\def\add{\advance\count1}\def\reg{\count0}\def\box{\hbox}\def\wide{\hbox to}
+",
+    );
+    for name in ["fil", "glue", "down", "step", "pen", "bar"] {
+        assert_eq!(str_field(&explain_one(&analysis, name), "effective"), Some(&*format!("\\{name}")));
+    }
+    assert_calls(
+        &analysis,
+        &[
+            ("part", r"\part⟨dimen⟩", "⟨dimen⟩"),
+            ("open", r"\open⟨glue⟩ [plus ⟨dimen⟩] [minus ⟨dimen⟩]", "⟨glue⟩[plus ⟨dimen⟩][minus ⟨dimen⟩]"),
+            ("add", r"\add [by]⟨number⟩", "[by]⟨number⟩"),
+            ("reg", r"\reg [=]⟨number⟩", "[=]⟨number⟩"),
+            ("box", r"\box [to|spread ⟨dimen⟩]{1}", "[to|spread ⟨dimen⟩]m"),
+            ("wide", r"\wide⟨dimen⟩{1}", "⟨dimen⟩m"),
+        ],
+    );
+}
+
 #[test]
 fn forms_a_lookahead_leads_to() {
     // `#{` leaves the group to `\hbox`, which reads it; a star or a left-out

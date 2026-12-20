@@ -102,15 +102,13 @@ fn a_read_only_folder_says_what_it_could_not_create() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("doc.tex"), "\\documentclass{article}\n\\begin{document}\nA\n\\end{document}\n").unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-    // root (a CI container) writes there all the same
-    if std::fs::write(dir.join("probe"), "").is_ok() {
-        let _ = std::fs::remove_dir_all(&dir);
-        return;
-    }
+    // root (a CI container) writes there all the same: a file in the folder's place stops it too
+    let root = std::fs::write(dir.join(".satex-build"), "").is_ok();
+    let why = if root { "File exists" } else { "Permission denied" };
     let out = crate::support::satex().args(["compile", "-f", "doc.tex"]).current_dir(&dir).output().unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("cannot create ") && stderr.contains(".satex-build: Permission denied"), "{stderr}");
+    assert!(stderr.contains("cannot create ") && stderr.contains(&format!(".satex-build: {why}")), "{stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -137,6 +135,10 @@ fn a_plain_tex_file_builds_with_pdftex() {
     assert!(dir.join("doc.pdf").is_file(), "no PDF: {said}");
     // satex's own build without an analysis reads the kernel from the source too
     let (_, said) = satex_build(&dir, "doc.tex");
+    assert!(said.contains("$ pdftex ") && !said.contains("pdflatex"), "{said}");
+    // `\bye` alone says plain TeX too
+    std::fs::write(dir.join("bare.tex"), "Hello.\n\\bye\n").unwrap();
+    let (_, said) = satex_build(&dir, "bare.tex");
     assert!(said.contains("$ pdftex ") && !said.contains("pdflatex"), "{said}");
     // a file that never ends is TeX's fatal error, said as one
     std::fs::write(dir.join("open.tex"), "% !TeX program = tex\nHello.\n").unwrap();
@@ -293,6 +295,29 @@ fn the_satex_build_equals_latexmk_across_edits() {
         }
         dumped(&ours, "doc");
     }
+}
+
+/// Two documents in one folder share no bibliography. Bug pinned: building the second ran BibTeX on
+/// the first one's `.aux` and rewrote its `.bbl`.
+#[test]
+fn a_build_leaves_another_documents_bibliography_alone() {
+    if !crate::support::installed() || ["pdflatex", "bibtex"].iter().any(|t| satex::project::paths::which(t).is_err()) {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-two"));
+    let write = |name: &str, body: &str| {
+        let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        std::fs::write(dir.join(name), text).unwrap();
+    };
+    std::fs::write(dir.join("refs.bib"), "@misc{k, title={T}, year={2001}}\n").unwrap();
+    write("cites.tex", "\\cite{k}\\bibliographystyle{plain}\\bibliography{refs}");
+    write("plain.tex", "Text.");
+    satex_build(&dir, "cites.tex");
+    let bbl = dir.join("cites.bbl");
+    assert!(bbl.is_file(), "its own build runs BibTeX");
+    std::fs::remove_file(&bbl).unwrap();
+    let (_, said) = satex_build(&dir, "plain.tex");
+    assert!(!bbl.exists() && !said.contains("bibtex"), "{said}");
 }
 
 /// Intuition: a glossary is set from the file makeglossaries writes, as a bibliography from
@@ -906,7 +931,7 @@ fn a_warm_engine_whose_build_directory_is_removed_still_ends() {
     std::fs::write(&left, "PWD x\n").unwrap();
     std::fs::write(&own, "PWD x\n").unwrap();
     // the reaper has read the record before its keep goes
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    crate::support::settled(reaper.id(), std::time::Duration::from_millis(500));
     std::fs::remove_dir_all(&keep).unwrap();
     let deadline = std::time::Instant::now() + crate::support::under_load(std::time::Duration::from_secs(70));
     let ended = loop {
@@ -1204,6 +1229,60 @@ fn a_watch_recovers_from_a_failing_build() {
     let at = watch.wait(at, "Undefined control sequence").max(watch.wait(at, "watch: watching"));
     std::fs::write(dir.join("doc.tex"), doc("Fixed.")).unwrap();
     watch.wait(at, "satex: findings: 0 (+0 new, −1 fixed)");
+}
+
+/// The satex a watch starts aside explains one build and ends. Nothing else ends it: it is out of
+/// the terminal's Ctrl+C. Pins a helper that took the watch's own `--watch` and went on building
+/// the document after the watch was closed, one more with each watch.
+#[cfg(unix)]
+#[test]
+fn what_a_watch_starts_aside_ends_by_itself() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-watch-aside"));
+    let doc = "\\documentclass{article}\n\\begin{document}\nSome \\foo text.\n\\end{document}\n";
+    std::fs::write(dir.join("doc.tex"), doc).unwrap();
+    let watch = Watching::start(&dir, &["--set", "compile.explain=true"]);
+    let bound = std::time::Duration::from_secs(60);
+    let pid = || std::fs::read_to_string(dir.join(".satex-build/doc.explaining")).ok().filter(|p| !p.trim().is_empty());
+    let explained = || dir.join(".satex-build/doc.explained").exists();
+    assert!(crate::support::poll(bound, || pid().is_some() && explained()), "no explanation: {}", watch.said());
+    let pid = pid().unwrap();
+    let kill =
+        |how: &str| std::process::Command::new("kill").args([how, pid.trim()]).output().unwrap().status.success();
+    let ended = crate::support::poll(bound, || !kill("-0"));
+    if !ended {
+        kill("-9");
+    }
+    assert!(ended, "the satex aside ({pid}) still runs: {}", watch.said());
+}
+
+/// Explanations made aside take turns on a machine, whatever document they are for. Pins one for each
+/// of 25 documents compiled at once: eleven analyses side by side took more than 6 GB.
+#[test]
+fn an_explanation_aside_waits_for_its_turn() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-turn"));
+    let doc = "\\documentclass{article}\n\\begin{document}\nSome \\foo text.\n\\end{document}\n";
+    std::fs::write(dir.join("doc.tex"), doc).unwrap();
+    let turn = std::fs::File::create(dir.join("machine.aside")).unwrap();
+    turn.lock().unwrap();
+    let out = crate::support::satex()
+        .args(["compile", "-f", "doc.tex", "--system", "satex", "--set", "limits.seconds=0"])
+        .env("SATEX_BACKGROUND_LOCK", dir.join("machine.run"))
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(said.contains("explains the messages aside"), "{said}");
+    let explained = || dir.join(".satex-build/doc.explained").exists();
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    assert!(!explained(), "explained while another one had the turn");
+    drop(turn);
+    assert!(crate::support::poll(std::time::Duration::from_secs(120), explained), "no explanation in its turn");
 }
 
 /// A watch skips the build of an edit pdfTeX cannot read: inside a comment, by the analysis'
@@ -1813,7 +1892,7 @@ fn a_warm_engine_dies_with_its_reaper() {
     assert!(alive(), "the engine runs while its reaper does");
     reaper.kill().unwrap();
     reaper.wait().unwrap();
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let end = std::time::Instant::now() + crate::support::under_load(std::time::Duration::from_secs(5));
     while alive() && std::time::Instant::now() < end {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }

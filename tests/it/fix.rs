@@ -712,6 +712,23 @@ fn a_context_document_is_not_held_to_latex_conventions() {
     }
 }
 
+/// Intuition: a category code left changed matters where the character is read afterwards. Bug
+/// pinned: every document with unicode-math was warned about `⨽`, which the package sets and no
+/// document writes.
+#[test]
+fn a_category_code_left_changed_is_reported_where_it_is_read() {
+    if !installed() {
+        return;
+    }
+    for (name, after, found) in [("read", "a|b", 1), ("unread", "a b", 0)] {
+        let source =
+            format!("\\documentclass{{article}}\n\\catcode`\\|=11\n\\begin{{document}}\n{after}\n\\end{{document}}\n");
+        let (records, dir) = lint_codes(&format!("catcode-{name}"), &source, "catcode-escapes-group");
+        assert_eq!(records.len(), found, "{name}: {records:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// A name a package defined is named with the package and its line, and the
 /// message warns that renewing it changes the package's own uses: amsmath's
 /// `\text` is what `\newcommand{\text}` most often runs into. The fix is one short
@@ -845,6 +862,26 @@ fix_cases! {
     /// `\end` inside an open `{`: closed before the `\end`, which runs the
     /// environment's end code outside the group, so a review.
     missing_brace_before_end_closes_the_group("err-end-group", article("\\begin{center}\n{\\bfseries x\n\\end{center}\n"), "raised-error", true, &article("\\begin{center}\n{\\bfseries x\n}\\end{center}\n"));
+}
+
+/// A display closed by one `$` is TeX's `Display math should end with $$` (tex.web § 1197), as a
+/// student's `\[ x $` is; a display closed whole, `$$` from a macro included, is none.
+/// Bug pinned: the missing `$` was made up without a word, lint said "no findings".
+#[test]
+fn a_display_closed_by_one_dollar_is_an_error() {
+    if !installed() {
+        return;
+    }
+    let said = |name: &str, body: &str| {
+        let (records, dir) = lint_codes(name, &article(body), "raised-error");
+        let _ = std::fs::remove_dir_all(&dir);
+        records.iter().filter(|r| format!("{r:?}").contains("Display math should end with $$")).count()
+    };
+    assert_eq!(said("display-bracket", "\\[ x $\nMore.\n"), 1);
+    assert_eq!(said("display-dollars", "$$ x $\nMore.\n"), 1);
+    assert_eq!(said("display-eqno", "$$ x \\eqno 1 $\nMore.\n"), 1);
+    let whole = "\\[ x \\] $$ x $$ $$ x \\eqno 1 $$ \\def\\d{$$}\\d x \\d\n\\begin{equation} x \\end{equation}\n";
+    assert_eq!(said("display-whole", whole), 0);
 }
 
 /// Scripts of both kinds, a script after `{}`, or after a space-separated
@@ -1014,4 +1051,22 @@ fn long_without_arguments_flags_only_long_argumentless_macros_of_the_document() 
     let lines: Vec<_> = records.iter().map(|r| r["line"].as_u64().unwrap()).collect();
     assert_eq!(lines, [4], "{records:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `\\end{documnet}` is the document's end misspelled: one fix, the right name. Pins the safe fix
+/// that appended a second `\\end{document}` and left the typo, and a fix without "did you mean".
+#[test]
+fn a_misspelled_end_gets_its_name_back() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\nHello.\n\\end{documnet}\n";
+    let (records, dir) = lint_codes("misspelled-end", source, "environment-mismatch");
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["fix"], "did you mean `\\end{document}`?");
+    assert!(records[0].contains_key("edits"), "{records:?}");
+    let (records, dir) = lint_codes("misspelled-end-missing", source, "missing-end");
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(records.iter().all(|r| !r.contains_key("edits")), "{records:?}");
 }

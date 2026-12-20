@@ -1218,6 +1218,7 @@ fn finish(what: &str, report: Report) -> Report {
         report.widened,
         report.known.values().sum::<usize>()
     );
+    assert!(report.checked > 0 || !available(Engine::PdfTeX), "{what}: pdfTeX is here and nothing was compared");
     for (at, times) in &report.known {
         println!("  {times}x \\{}: {}", KNOWN[*at].0.trim(), KNOWN[*at].1);
     }

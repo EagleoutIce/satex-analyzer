@@ -1847,11 +1847,7 @@ fn a_resumed_beamer_build_after_an_overlay_edit_says_what_a_fresh_build_says() {
     let main = dir.join("main.tex");
     let text = "\\documentclass{beamer}\n\\usetheme{Madrid}\\usecolortheme{default}\n\\title{Slides}\\author{S. Peaker}\\date{}\n\\begin{document}\n\\begin{frame}\\titlepage\\end{frame}\n\\begin{frame}{Outline}\\tableofcontents\\end{frame}\n\\section{Overlays}\n\\begin{frame}{Items}\n\\begin{itemize}[<+->]\\item first \\item second \\item \\alert{third}\\end{itemize}\n\\pause Then more.\n\\only<2>{Only on two.}\\uncover<3->{Uncovered from three.}\n\\end{frame}\n\\end{document}\n";
     std::fs::write(&main, text).unwrap();
-    // A cache's steps are those of the document that stored it: another test's beamer cache, stored
-    // between the two builds in a shared directory, counts others.
-    let mut cfg = crate::support::config();
-    cfg.cache.dir = Some(crate::support::scratch_dir(dir.join("cache")));
-    crate::support::seed_kernel(&cfg);
+    let cfg = crate::support::alone(crate::support::config());
     let mut checkpoints = Checkpoints::new(&cfg).every(64);
     Machine::build(&mut checkpoints, text, &main, &cfg, true);
     let edited = text.replacen("\\begin{frame}\\titlepage", "\\begin{frame}\\only<2>{two}\n\\titlepage", 1);
@@ -1952,6 +1948,7 @@ fn progress_never_names_a_line_past_the_file() {
     let _ = std::fs::remove_dir_all(&dir);
     let lines = edited.lines().count() as u64 + 1;
     let seen = seen.lock().unwrap();
+    assert!(!seen.is_empty(), "the builds named no line of the file");
     let past: Vec<_> = seen.iter().filter(|(_, line, _)| *line > lines).collect();
     assert!(past.is_empty(), "{} of {} statuses past line {lines}: {past:?}", past.len(), seen.len());
 }
@@ -2358,7 +2355,7 @@ fn carried_build_with(tag: &str, text: &str, files: &[(&str, &str)], carry: u8) 
     for (name, text) in files {
         std::fs::write(dir.join(name), text).unwrap();
     }
-    let mut cfg = crate::support::config();
+    let mut cfg = crate::support::alone(crate::support::config());
     cfg.limits.call_memo_carry = carry;
     let runs = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let mut checkpoints = Checkpoints::new(&cfg);
@@ -2852,7 +2849,8 @@ fn a_call_that_ends_in_letters_replays_its_work_and_sets_them_anew() {
     ] {
         let defs = format!("\\catcode`\\@=11 {defs}");
         let (on, off) = memo_on_off(&spun(&defs, uses));
-        assert!(on.call_memo[1] > 2, "{defs}: the later calls replay: {:?}", on.call_memo);
+        // two calls' work at least: 300 rounds of `\\spin`, more than ten tokens each
+        assert!(on.call_memo[2] > 2 * 300 * 10, "{defs}: the later calls replay: {:?}", on.call_memo);
         assert_ne!(text_of(&off, "wide"), text_of(&off, "huge@"), "{defs}: the fonts differ");
         assert_eq!(on.tex_steps(), off.tex_steps(), "{defs}: {:?}", on.call_memo);
         let text = |a: &Analysis| postcard::to_allocvec(&a.facts.text).expect("serializable");
@@ -3138,7 +3136,8 @@ fn memo_on_off_in(text: &str, path: Option<&std::path::Path>, fast: bool) -> (An
     let on = satex::project::config::Config { fast, ..crate::support::config() };
     let mut off = on.clone();
     off.limits.call_memo_steps = 0;
-    (Machine::analyze(text, path, &on), Machine::analyze(text, path, &off))
+    let run = |cfg| Machine::analyze(text, path, &crate::support::alone(cfg));
+    (run(on), run(off))
 }
 
 /// `on` says and leaves in `names` what `off` does.
@@ -3479,20 +3478,22 @@ fn a_replayed_call_has_its_own_vertices() {
 /// Intuition: an alignment's state is kept under a name per level and column, found by those
 /// numbers, and a replayed alignment must leave the state a run leaves. Pins an alignment in a cell
 /// of another, kept and replayed at a low threshold, that gives other widths than one that ran.
+/// The later uses must save more than a document with one use does: its own hooks replay too.
 #[test]
 fn a_replayed_alignment_in_an_alignment_measures_alike() {
     if !installed() {
         return;
     }
     let body = r"\two{a}\edef\first{\the\wd0}\two{a}\two{bb}\edef\other{\the\wd0}\two{a}\edef\last{\the\wd0}";
-    let two = r"\newcommand\two[1]{\setbox0\hbox{\vbox{\halign{A##&B##\cr#1&\vbox{\halign{D##&E##\cr#1#1&3\cr4&\vbox{\halign{F##\cr#1\cr}}\cr}}\cr7&8\cr}}}}";
-    let text = format!("\\documentclass{{article}}\n{two}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    let two = r"\newcommand\two[1]{\setbox0\hbox{\begin{tabular}{ll}#1&\begin{tabular}{l|r}#1#1&3\\4&\begin{tabular}{l}#1\end{tabular}\end{tabular}\\7&8\end{tabular}}}";
+    let text = |body| format!("\\documentclass{{article}}\n{two}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
     let (mut low, mut off) = (crate::support::config(), crate::support::config());
     (low.limits.call_memo_steps, off.limits.call_memo_steps) = (5, 0);
-    let (on, off) = (Machine::analyze(&text, None, &low), Machine::analyze(&text, None, &off));
-    assert!(on.call_memo[1] > 0, "some call replays: {:?}", on.call_memo);
+    let once = Machine::analyze(&text(r"\two{a}"), None, &low).call_memo;
+    let (on, off) = (Machine::analyze(&text(body), None, &low), Machine::analyze(&text(body), None, &off));
+    assert!(on.call_memo[2] > 2 * once[2], "the later uses replay: {:?}, one use {once:?}", on.call_memo);
     // As pdfTeX measures them.
-    for (name, width) in [("first", "54.72237pt"), ("other", "80.00023pt"), ("last", "54.72237pt")] {
+    for (name, width) in [("first", "80.00014pt"), ("other", "104.44466pt"), ("last", "80.00014pt")] {
         assert_eq!(text_of(&on, name).replace(' ', ""), width, "\\{name}");
     }
     same_as_off(&on, &off, &["first", "other", "last"]);
@@ -3507,7 +3508,7 @@ fn new_arguments(least: u32) -> (Analysis, Analysis) {
     let uses: String = (0..14).map(|i| format!("\\head{{t{}{i}}}", ["a", "bb", "c"][i % 3])).collect();
     let text =
         format!("\\documentclass{{article}}\n{COUNTING}{defs}\n\\begin{{document}}\n{uses}\n\\end{{document}}\n");
-    let (mut on, mut off) = (crate::support::config(), crate::support::config());
+    let [mut on, mut off] = [(); 2].map(|()| crate::support::alone(crate::support::config()));
     (on.limits.call_memo_steps, off.limits.call_memo_steps) = (least, 0);
     (Machine::analyze(&text, None, &on), Machine::analyze(&text, None, &off))
 }

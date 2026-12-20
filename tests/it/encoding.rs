@@ -325,3 +325,229 @@ fn a_job_name_with_a_space_is_quoted() {
     let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!said.contains("wrongjobname") && !said.contains("Undefined"), "{said}");
 }
+
+// Names cross the engine's edge: bytes inside an 8-bit engine, text outside.
+
+/// `body` in a document beside `files`, under `engine`, as its errors and warnings say it (`line:col: message`).
+fn said_in(tag: &str, files: &[(&str, &str)], job: &str, text: &str, engine: &str) -> String {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("edge-{tag}-{engine}")));
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    std::fs::write(dir.join(job), text).unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "--format", "compact", "--set", &format!("engine={engine}"), "-f", job])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn latex(preamble: &str, body: &str) -> String {
+    format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n")
+}
+
+/// Intuition: a file is the one its name spells, whatever the engine holds the name as. Every way TeX and LaTeX open a
+/// file finds one with an umlaut, composed or decomposed. Pins `\input{Kapitelä}` reported as not installed, its text
+/// unread, where pdflatex reads it. The primitives get the name as characters: utf8.def's active bytes end a name they
+/// scan, so pdflatex finds no `\@@input Kapitelä.tex` either.
+#[test]
+fn a_file_with_an_umlaut_in_its_name_is_found() {
+    if !installed() {
+        return;
+    }
+    let files = [
+        ("Kapitelä.tex", "\\def\\gelesen{}\n"),
+        ("Zerlegtu\u{308}.tex", "\\def\\gelesen{}\n"),
+        ("Paketé.sty", "\\ProvidesPackage{Paketé}\\def\\gelesen{}\n"),
+        ("Klasseö.cls", "\\ProvidesClass{Klasseö}\\LoadClass{article}\\def\\gelesen{}\n"),
+    ];
+    let read = "\\ifx\\gelesen\\undefined\\errmessage{UNGELESEN}\\fi";
+    let bodies = [
+        latex("", &format!("\\input{{Kapitelä}}{read}")),
+        latex("", &format!("\\include{{Kapitelä}}{read}")),
+        latex("", &format!("\\input{{Zerlegtu\u{308}}}{read}")),
+        latex("", &format!("\\makeatletter\\edef\\name{{\\detokenize{{Kapitelä.tex}}}}\\@@input \\name\\relax{read}")),
+        latex("", "\\IfFileExists{Kapitelä.tex}{}{\\errmessage{UNGELESEN}}"),
+        latex(
+            "",
+            "\\newread\\strom\\edef\\name{\\detokenize{Kapitelä.tex}}\\openin\\strom=\\name\\relax\\ifeof\\strom\\errmessage{UNGELESEN}\\fi",
+        ),
+        latex("\\usepackage{Paketé}\n", read),
+        format!("\\documentclass{{Klasseö}}\n\\begin{{document}}\n{read}\n\\end{{document}}\n"),
+    ];
+    for engine in ["pdftex", "xetex", "luatex"] {
+        for (i, text) in bodies.iter().enumerate() {
+            let said = said_in(&format!("found{i}"), &files, "main.tex", text, engine);
+            for wrong in ["not in this installation", "UNGELESEN", "never read"] {
+                assert!(!said.contains(wrong), "{engine}: {text}\n{said}");
+            }
+        }
+    }
+}
+
+/// Intuition: a name that fits no file is said to be missing, as it is written and where it stands. `ü` in one character
+/// and `u` with a combining mark are two names, as on a Linux disk.
+#[test]
+fn a_missing_file_with_an_umlaut_is_named_as_written() {
+    if !installed() {
+        return;
+    }
+    for engine in ["pdftex", "xetex", "luatex"] {
+        let files = [("Zerlegtu\u{308}.tex", "x\n")];
+        let said = said_in("missing", &files, "main.tex", &latex("", "\\input{Fehltä}\n\\input{Zerlegtü}"), engine);
+        for (place, name) in
+            [("main.tex:3:1:", "`Fehltä.tex` is not beside"), ("main.tex:4:1:", "`Zerlegtü.tex` is not beside")]
+        {
+            assert!(said.lines().any(|l| l.starts_with(place) && l.contains(name)), "{engine}: {said}");
+        }
+    }
+}
+
+/// Intuition: what a run writes under a name it reads back under it, and the text is the one it wrote: the job's own name
+/// and a written line are bytes inside, text on the disk. Pins the first run's contents list read back by the second with
+/// each `ö` as two letters, and `\jobname` with an umlaut unequal to the same letters typed.
+#[test]
+fn a_name_and_a_text_written_are_read_back() {
+    if !installed() {
+        return;
+    }
+    let name = "\\edef\\job{\\jobname}\\edef\\typed{\\detokenize{Jobä}}\\ifx\\job\\typed\\else\\errmessage{ANDERS}\\fi";
+    let back = "\\newwrite\\strom\\immediate\\openout\\strom=\\detokenize{Ausä.tex} \\immediate\\write\\strom{\\string\\def\\string\\x{\\detokenize{Grö}}}\
+                \\immediate\\closeout\\strom\\input{Ausä}\\edef\\x{\\detokenize\\expandafter{\\x}}\\edef\\y{\\detokenize{Grö}}\
+                \\ifx\\x\\y\\else\\errmessage{ANDERS}\\fi";
+    let rerun = "\\makeatletter\\AtBeginDocument{\\@ifundefined{r@k}{}{\\edef\\x{\\detokenize\\expandafter\\expandafter\
+                 \\expandafter{\\csname r@k\\endcsname}}\\edef\\y{\\detokenize{{Grö}{1}}}\\ifx\\x\\y\\else\\errmessage{ANDERS}\\fi}}\n";
+    let label = "\\protected@write\\@auxout{}{\\string\\newlabel{k}{{\\detokenize{Grö}}{1}}}\\ref{k}";
+    for engine in ["pdftex", "xetex", "luatex"] {
+        for (i, text) in [latex("", name), latex("", back), latex(rerun, label)].iter().enumerate() {
+            let said = said_in(&format!("back{i}"), &[], "Jobä.tex", text, engine);
+            assert!(!said.contains("ANDERS") && !said.contains("not in this installation"), "{engine}: {text}\n{said}");
+        }
+    }
+}
+
+/// Intuition: the LaTeX kernel makes the bytes 128 to 255 active (utf8.def), so under pdfTeX they are the characters it
+/// declares, and one it does not declare, or a byte that is no UTF-8, is an error. Pins `★` and a Latin-1 part linted
+/// without a finding where pdflatex stops.
+#[test]
+fn the_kernel_reads_utf8_under_pdftex() {
+    if !installed() {
+        return;
+    }
+    let fine = said_in("utf8", &[], "main.tex", &latex("", "\\textbf{ü} ä €, \\section{Größe}"), "pdftex");
+    assert!(!fine.contains("error"), "{fine}");
+    let star = said_in("star", &[], "main.tex", &latex("", "Hier ★ da"), "pdftex");
+    assert!(star.contains("main.tex:3:6") && star.contains("Unicode character ★ (U+2605)"), "{star}");
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("edge-latin1"));
+    let latin1 = |text: String| text.chars().map(|c| c as u8).collect::<Vec<u8>>();
+    std::fs::write(dir.join("part.tex"), latin1("M\u{fc}ller\n".into())).unwrap();
+    std::fs::write(dir.join("root.tex"), latex("", "\\input{part}")).unwrap();
+    std::fs::write(dir.join("said.tex"), latin1(latex("\\usepackage[latin1]{inputenc}\n", "M\u{fc}ller"))).unwrap();
+    for (file, invalid) in [("root.tex", true), ("said.tex", false)] {
+        let out = crate::support::satex()
+            .args(["lint", "--format", "compact", "-f", file])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(said.contains("Invalid UTF-8 byte"), invalid, "{file}: {said}");
+    }
+}
+
+/// Intuition: the text a document typesets is the text a reader sees, not the bytes the engine read. Pins `satex query
+/// typeset` and the hover showing `Ã¼` for `ü`.
+#[test]
+fn typeset_text_is_shown_as_characters() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("edge-typeset"));
+    std::fs::write(dir.join("main.tex"), latex("", "Siehe \\textbf{ü} und ß.")).unwrap();
+    let out = crate::support::satex().args(["query", "typeset", "-f", "main.tex"]).current_dir(&dir).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(!said.contains('Ã') && said.contains('ß'), "{said}");
+}
+
+/// Intuition: a file holds what the engine shows, and each engine shows its own characters: `pdflatex` is built with
+/// cp227.tcx, which shows the bytes 128-255, XeTeX and LuaTeX write UTF-8. The expected texts are theirs. Pins `ö` in
+/// the `.aux` as `^^c3^^b6` or `^^f6`, which the next build with another engine read as a byte that is no UTF-8.
+#[test]
+fn a_written_umlaut_stands_in_the_file_as_itself() {
+    if !installed() {
+        return;
+    }
+    let text = latex("", "\\makeatletter\\immediate\\write\\@auxout{\\string\\typeout{\\detokenize{Grö}}}");
+    for engine in [Engine::PdfTeX, Engine::XeTeX, Engine::LuaTeX] {
+        let cfg = Config { engine: Some(engine), ..crate::support::config() };
+        let analysis = Machine::analyze(&text, Some(std::path::Path::new("main.tex")), &cfg);
+        let aux = analysis.written.iter().find(|(name, _)| name == "main.aux").and_then(|(_, t)| t.clone());
+        assert!(aux.as_deref().is_some_and(|t| t.contains("{Grö}")), "{engine:?}: {aux:?}");
+    }
+}
+
+/// The paragraphs `satex query typeset` shows for `body`, marks and trailing space aside.
+fn typeset(tag: &str, preamble: &str, body: &str) -> Vec<String> {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(tag));
+    std::fs::write(dir.join("main.tex"), latex(preamble, body)).unwrap();
+    let args = ["query", "typeset", "--format", "json", "-f", "main.tex"];
+    let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let paragraphs = rows.iter().filter(|r| r["kind"] == "paragraph");
+    paragraphs.map(|r| r["detail"].as_str().unwrap().trim().replace('·', "")).collect()
+}
+
+/// Intuition: `\unskip` takes a space off the page, and one set again in its place is one space, not two. The texts are
+/// those of `pdftotext` on pdflatex's PDF. Pins `a  bold` for `a \textbf{bold}`, where the kernel's `\sw@slant` takes
+/// the space and puts it back, and the space that stayed in `a \unskip b`.
+#[test]
+fn a_space_taken_off_and_put_back_is_one_space() {
+    if !installed() {
+        return;
+    }
+    let commands = ["textbf", "texttt", "textsc", "textsf", "textrm", "textup", "textmd", "textit", "emph"];
+    let body: String = commands.iter().map(|c| format!("a \\{c}{{x}} b\n\n")).collect();
+    let body =
+        format!("{body}a \\unskip b\n\na \\unskip\\hskip 3pt b\n\na\\hskip 3pt\\unskip b\n\na \\unskip\\unskip{{}} b");
+    let mut want = vec!["a x b"; commands.len()];
+    want.extend(["ab", "a b", "ab", "a b"]);
+    assert_eq!(typeset("edge-unskip", "", &body), want);
+}
+
+/// Intuition: an accent set over a letter is the accented letter a reader sees, whether the font holds it (T1) or
+/// `\accent` builds it (OT1), and an interword space is a space in every encoding. Pins `Gro` for `Grö` under OT1, and
+/// `²` for `š` and `␣` for each space under T1.
+#[test]
+fn an_accented_letter_is_one_character() {
+    if !installed() {
+        return;
+    }
+    let body = "Größe \\\"u \\'e \\`{\\i} \\v{s} \\H o \\=a Ä\n\n\\textbf{Äpfel} \\MakeUppercase{ü}";
+    for preamble in ["", "\\usepackage[T1]{fontenc}"] {
+        assert_eq!(typeset("edge-accent", preamble, body), ["Größe ü é ì š ő ā Ä", "Äpfel Ü"], "{preamble}");
+    }
+    let visible = typeset("edge-visible", "\\usepackage[T1]{fontenc}", "a\\char32 b \\l");
+    assert_eq!(visible, ["a␣b ł"]);
+}
+
+/// Intuition: what is wrong with a byte is said where the byte stands, in the file that holds it, and by every engine:
+/// pdflatex stops there, xelatex puts U+FFFD and says so in its log. Pins the error at the `\input` that read the file,
+/// and no word at all under XeTeX.
+#[test]
+fn a_byte_that_is_no_utf8_is_named_in_its_own_file() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("edge-place"));
+    std::fs::write(dir.join("part.tex"), b"Gut.\n\nM\xfcller\n").unwrap();
+    std::fs::write(dir.join("main.tex"), latex("", "Top\n\\input{part}\nEnd \\undefined")).unwrap();
+    for (engine, says) in [("pdftex", "Invalid UTF-8 byte \"FC"), ("xetex", "bytes that are no UTF-8 (1)")] {
+        let engine = format!("engine={engine}");
+        let args = ["lint", "--format", "compact", "--set", &engine, "-f", "main.tex"];
+        let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        let line = said.lines().find(|l| l.contains(says)).unwrap_or_else(|| panic!("{engine}: {said}"));
+        assert!(line.starts_with("part.tex:3:2:"), "{engine}: {line}");
+        assert!(said.contains("main.tex:5:"), "the error after it keeps its place: {said}");
+    }
+}
