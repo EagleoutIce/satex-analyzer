@@ -767,6 +767,23 @@ fn png_info(b: &[u8]) -> Option<(i64, i64, i64, i64)> {
     Some((w, h, xr, yr))
 }
 
+/// A PNG whose data pdfTeX and LuaTeX cannot copy into the PDF (`writepng.c`).
+pub struct RecodedPng {
+    pub width: u64,
+    pub height: u64,
+    /// An alpha channel, else interlacing alone.
+    pub alpha: bool,
+}
+
+/// The PNG `b` when the engine has to unpack it and compress it again: color type 4 or 6
+/// (PNG specification, IHDR), or interlaced.
+pub fn recoded_png(b: &[u8]) -> Option<RecodedPng> {
+    let (width, height, ..) = png_info(b)?;
+    let (alpha, interlaced) = (b.get(25)? & 4 != 0, *b.get(28)? != 0);
+    let (width, height) = (u64::try_from(width).ok()?, u64::try_from(height).ok()?);
+    (alpha || interlaced).then_some(RecodedPng { width, height, alpha })
+}
+
 /// Width, height and resolution (0 none) of a JPEG file.
 fn jpeg_info(b: &[u8]) -> Option<(i64, i64, i64, i64)> {
     if !b.starts_with(&[0xff, 0xd8]) {

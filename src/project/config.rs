@@ -3498,7 +3498,8 @@ impl Default for PackageSuccessor {
 }
 
 /// `lints.build-cost:` in `satex.yaml`: when a part of the build is worth
-/// a format (`preamble-cost`) or `\includeonly` (`includeonly-available`).
+/// a format (`preamble-cost`), `\includeonly` (`includeonly-available`) or another image
+/// (`transparent-image`).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuildCost {
@@ -3509,11 +3510,13 @@ pub struct BuildCost {
     /// Paragraph text the body must set for `\includeonly` to be worth a
     /// draft build's bother: a book, not a thesis that builds in seconds.
     pub characters: u64,
+    /// Pixels from which a PNG the engine has to recode is worth changing (`transparent-image`).
+    pub pixels: u64,
 }
 
 impl Default for BuildCost {
     fn default() -> BuildCost {
-        BuildCost { tokens: 2_000_000, share: 0.5, characters: 500_000 }
+        BuildCost { tokens: 2_000_000, share: 0.5, characters: 500_000, pixels: 4_000_000 }
     }
 }
 
@@ -4573,6 +4576,22 @@ struct Documented {
     category: Option<String>,
     /// `#! option: value: text` lines: the values a setting takes and what each means.
     options: Vec<(String, String)>,
+}
+
+/// Each setting with a description in the reference `satex.yaml`, sorted: its dotted key, its default and the
+/// description with the values it takes. A section's own entry has no default.
+pub fn described() -> Vec<(String, Option<serde_json::Value>, String)> {
+    let defaults = keys();
+    let mut all: Vec<_> = documented_keys(include_str!("../../satex.yaml"))
+        .into_iter()
+        .map(|(key, d)| {
+            let options = d.options.iter().map(|(value, text)| format!(". `{value}`: {text}"));
+            let text = d.description + &options.collect::<String>();
+            (key.clone(), defaults.get(&key).cloned(), text)
+        })
+        .collect();
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all
 }
 
 /// What serde `said` of a wrong type, with the type as someone writing YAML names it, not Rust.

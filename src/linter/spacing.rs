@@ -201,7 +201,7 @@ ordinary English, so those findings come as notes.
 
 Code shown as text is not prose.  Every prose rule skips text in math, in
 verbatim and in the typewriter family (`\\ttdefault`, as `\\texttt` and
-`\\url` set), and this one a call too: a `(` right after a name, around a
+`\\url` set), and this one applies to a call too: a `(` right after a name, around a
 list of single words or nothing, as in `plot(x, y)` or `c(1, 2, 3)`.  What an
 undefined command or environment leaves behind is unknown code as well, so
 every prose rule skips it: the command's arguments and the rest of its

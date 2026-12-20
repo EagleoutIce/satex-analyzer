@@ -95,12 +95,12 @@ number.
 satex decides *numbered* by running the document: `\\refstepcounter`
 redefines `\\@currentlabel` (clsguide § counters), so an environment whose
 body redefined it stepped a counter.
-`\\@captype` and `\\@listctr` say the number went to something inside, and
+A caption or a list item inside it takes the number instead, and
 amsmath's `\\notag`, `\\nonumber` and `\\tag` say the display governs itself.
 
 Fix by writing the starred environment and dropping the label that nothing
 reads.",
-        references: &[Ref { source: Source::Amsmath, at: "3.1" }, Ref { source: Source::Clsguide, at: "counters" }],
+        references: &[Ref { source: Source::Amsmath, at: "3.1" }],
         fixes: &[Applicability::Unsafe],
         engines: &[],
         run: unreferenced_numbered_display,

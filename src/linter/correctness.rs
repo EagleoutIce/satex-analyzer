@@ -77,7 +77,7 @@ extensions count is the driver's (pdftex.def, dvips.def, xetex.def), so it
 follows the output.
 
 Fix by adding the file, or by producing the format the driver reads.",
-        references: &[Ref { source: Source::Graphics, at: "pdftex.def" }],
+        references: &[Ref { source: Source::Graphics, at: "4.4" }],
         fixes: &[],
         engines: &[],
         run: missing_graphic,
@@ -95,12 +95,12 @@ per argument, `N` a single token, `n` a braced group.
 
 What the function really consumes (the calls the run saw, or probe input
 for one the document defines) takes a different number of arguments, or an
-optional one or a star, which no expl3 signature has.  `\\foo:nn⟨a⟩` that takes
-one argument leaves the second for whatever follows.
+optional one or a star, which no expl3 signature has.  A `\\foo:nn{a}{b}` whose
+function takes one argument leaves the second for whatever follows.
 
 Fix by renaming the function to the signature it has, or its parameter
 text.",
-        references: &[Ref { source: Source::Interface3, at: "Naming conventions" }],
+        references: &[Ref { source: Source::Interface3, at: "1.1" }],
         fixes: &[],
         engines: &[],
         run: expl3_signature_mismatch,
@@ -163,7 +163,7 @@ document's error too: it is shown at the call that opens it.
 
 The common errors come with a fix read off the source.  Safe ones write out
 what TeX's recovery does: a `}` that closes no group is deleted, a `\\\\` with
-no line to end too, a bare length gets its `pt`, `\\csname` its `\\endcsname`
+no line to end, a bare length gets its `pt`, `\\csname` its `\\endcsname`
 before the first command that does not expand.  The others guess the intent
 and need a review: an argument that never closes is closed at the end of its
 line (or of its paragraph, offered too), a math-only token is set as a
@@ -781,19 +781,24 @@ fn missing_end(report: &mut Report) {
         .filter(|o| o.kind == OccKind::Message)
         .filter_map(|o| ended_by(&o.key))
         .find(|(open, found)| open == "document" && closest(found, std::slice::from_ref(open)).is_some());
+    let taken = (analysis.facts.occurrences.iter())
+        .filter(|o| o.kind == OccKind::Message)
+        .filter_map(|o| ended_by(&o.key))
+        .any(|(_, found)| found == "document");
     for (span, message, exact) in found {
         if let Some((open, found)) = misspelled.as_ref().filter(|_| exact) {
             report.add(span, ending, message, Some(format!("`\\end{{{found}}}` misspells `\\end{{{open}}}`")));
             continue;
         }
-        // The file has its ending: the approximated run lost it, there is nothing to append.
+        // The file has its ending: the approximated run lost it, or an open environment took it
+        // (its own finding). There is nothing to append.
         let written = || {
             report
                 .edits()
                 .text(span.file)
                 .is_some_and(|(_, t)| crate::linter::shared::uncommented(t.body()).contains(ending))
         };
-        if !exact && written() {
+        if (!exact || taken) && written() {
             continue;
         }
         let edits = report.edits().text(span.file).map(|(path, text)| {
@@ -1680,6 +1685,10 @@ fn environment_mismatch(report: &mut Report) {
         };
         count(OccKind::BeginEnvironment) > count(OccKind::EndEnvironment)
     };
+    // An environment that takes its body whole (`align`) raises the error at its own `\begin`.
+    let whole = |open: &str, at: Span| {
+        facts.occurrences.iter().any(|o| o.kind == OccKind::BeginEnvironment && o.key == open && o.span == at)
+    };
     for (span, open, found, message, certain, i) in mismatches {
         let message = message.split("\n\n").next().unwrap_or_default().to_string();
         // Over-approximated: reported, but as a consequence to check after
@@ -1694,6 +1703,11 @@ fn environment_mismatch(report: &mut Report) {
         if !certain {
             let message = format!("{message} (on some of the paths the analysis followed)");
             report.add_as(Severity::Info, span, &found, message, None);
+            continue;
+        }
+        if whole(&open, span) {
+            let help = format!("close `\\begin{{{open}}}` before `\\end{{{found}}}`");
+            report.add(span, &found, message, Some(help));
             continue;
         }
         if !begun(&open, span) {
@@ -1775,10 +1789,8 @@ fn expl3_signature_mismatch(report: &mut Report) {
         }
         let name = analysis.interner.name(def.name);
         let Some(declared) = crate::engine::tex::expl3_arity(name) else { continue };
-        // A name a package builds for the document (mathtools' `\MT_delim_abs_nostar:`) stands nowhere in its text.
-        if crate::queries::query::origin(analysis, def.span.file) == "document"
-            && report.edits().text(def.span.file).is_some_and(|(_, text)| !text.body().contains(name))
-        {
+        // A name a package builds for the document (mathtools' `\MT_delim_abs_nostar:`) is not the document's.
+        if !def.spelled && crate::queries::query::origin(analysis, def.span.file) == "document" {
             continue;
         }
         // Only the meaning in force is what calls and probes describe.
@@ -1797,7 +1809,11 @@ fn expl3_signature_mismatch(report: &mut Report) {
             let mandatory = shape.matches("{}").count();
             (mandatory, shape.matches('*').count() + shape.matches('[').count())
         };
-        if mandatory == declared as usize && other == 0 {
+        // interface3, "Conditionals": the branches may be left to the selector the test ends in
+        // (`\@firstoftwo`), which takes them after the function is done.
+        let branches = name.chars().rev().take_while(|c| matches!(c, 'T' | 'F')).count();
+        let declared_at_least = (declared as usize).saturating_sub(branches);
+        if (declared_at_least..=declared as usize).contains(&mandatory) && other == 0 {
             continue;
         }
         let takes = match other {

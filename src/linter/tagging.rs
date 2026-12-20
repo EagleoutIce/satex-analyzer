@@ -207,8 +207,8 @@ either. The rule fires when the run looked for these files, found none, and
 wrote none. The formulas are then tagged with their LaTeX source as
 alternative text, which PDF/UA-2 accepts less well than MathML.
 
-Fix by compiling with LuaLaTeX and loading unicode-math, or by making the
-MathML file once with such a run.",
+Fix by compiling with LuaLaTeX and loading unicode-math, which lets luamml
+write the MathML file.",
         references: &[Ref { source: Source::LatexLab, at: "latex-lab-math" }],
         fixes: &[],
         engines: &[],

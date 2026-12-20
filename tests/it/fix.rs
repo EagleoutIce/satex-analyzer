@@ -1112,8 +1112,11 @@ fn a_name_a_package_builds_is_not_the_documents_signature() {
         let source = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\nA.\n\\end{{document}}\n");
         let (records, dir) = lint_codes(name, &source, "expl3-signature-mismatch");
         let _ = std::fs::remove_dir_all(dir);
-        records.len()
+        records.iter().map(|r| r["message"].to_string()).collect::<Vec<_>>()
     };
-    assert_eq!(of("built-name", "\\usepackage{mathtools}\\DeclarePairedDelimiter\\abs{\\lvert}{\\rvert}"), 0);
-    assert_eq!(of("own-name", "\\ExplSyntaxOn\\cs_new:Npn \\my_f:n #1#2 {#1#2}\\ExplSyntaxOff"), 1);
+    assert_eq!(of("built-name", "\\usepackage{mathtools}\\DeclarePairedDelimiter\\abs{\\lvert}{\\rvert}"), [""; 0]);
+    assert_eq!(of("own-name", "\\ExplSyntaxOn\\cs_new:Npn \\my_f:n #1#2 {#1#2}\\ExplSyntaxOff").len(), 1);
+    // a test leaves its branches to `\\use_i:nn`
+    let branches = "\\ExplSyntaxOn\\cs_new:Npn \\my_if:nTF #1 {\\if_int_odd:w #1~\\exp_after:wN\\use_i:nn\\else:\\exp_after:wN\\use_ii:nn\\fi:}\\ExplSyntaxOff";
+    assert_eq!(of("branches", branches), [""; 0]);
 }

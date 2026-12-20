@@ -4,6 +4,7 @@ use crate::analysis::facts::LoadStatus;
 use crate::engine::tex::{Span, Sym};
 use crate::linter::fix::{Applicability, Fix};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
+use crate::project::config::Engine;
 
 pub static RULES: &[Rule] = &[
     Rule {
@@ -62,7 +63,7 @@ a conditional terminates it.",
     Rule {
         code: "package-after-preamble",
         since: "0.1.0",
-        category: Category::Performance,
+        category: Category::Correctness,
         severity: Severity::Error,
         summary: "package loaded after the preamble",
         explanation: "\
@@ -129,7 +130,7 @@ dumps one from the document's own preamble, and TeX reads a `%&`(format) line
 before anything else (web2c manual, \"Format files\").
 
 Fix by dumping the preamble into a format and starting every build from it.",
-        references: &[Ref { source: Source::Companion, at: "formats" }],
+        references: &[Ref { source: Source::TeXWeb, at: "1299" }],
         fixes: &[Applicability::Unsafe],
         engines: &[],
         run: preamble_cost,
@@ -155,7 +156,122 @@ Fix by listing the parts being written in `\\includeonly` while drafting.",
         engines: &[],
         run: includeonly_available,
     },
+    Rule {
+        code: "transparent-image",
+        since: "0.2.11",
+        category: Category::Performance,
+        severity: Severity::Info,
+        summary: "large PNG with an alpha channel",
+        explanation: "\
+pdfTeX and LuaTeX copy the data of a plain PNG into the PDF as it is.  A PNG
+with an alpha channel or interlacing has to be unpacked, split and compressed
+again, in every build.  That takes about a second per 13 million pixels, and
+the rule fires from `lints.build-cost.pixels` in `satex.yaml` on.
+
+Fix by saving the image without transparency and interlacing, on the color of
+the page.",
+        references: &[],
+        fixes: &[],
+        engines: &[Engine::PdfTeX, Engine::LuaTeX],
+        run: transparent_image,
+    },
+    Rule {
+        code: "repeated-test",
+        since: "0.2.11",
+        category: Category::Performance,
+        severity: Severity::Info,
+        summary: "switch tested again inside its own arm",
+        explanation: "\
+A switch `\\newif` made is tested inside an arm of a test of the same switch,
+and nothing sets it in between.  The inner test always selects the same arm, so
+the other arm never runs.
+
+Fix by keeping only the arm the inner test selects.",
+        references: &[Ref { source: Source::TeXWeb, at: "498" }],
+        fixes: &[],
+        engines: &[],
+        run: repeated_test,
+    },
 ];
+
+/// The PNGs the engine recodes, each once, at its first inclusion.
+fn transparent_image(report: &mut Report) {
+    let analysis = report.analysis();
+    let least = analysis.settings.lints.build_cost.pixels;
+    let mut seen = BTreeSet::new();
+    for image in analysis.facts.occurrences.iter().filter(|o| o.kind == crate::engine::builtins::OccKind::Graphics) {
+        let Some(path) = image.detail.as_deref().filter(|p| seen.insert(p.to_string())) else { continue };
+        let Some(recoded) = crate::project::overlay::read_bytes(std::path::Path::new(path))
+            .ok()
+            .and_then(|bytes| crate::engine::pdfbox::recoded_png(&bytes))
+            .filter(|png| png.width * png.height >= least)
+        else {
+            continue;
+        };
+        let why = if recoded.alpha { "has an alpha channel" } else { "is interlaced" };
+        let message = format!(
+            "{} ({} × {} pixels) {why}: every build unpacks and compresses it again",
+            image.key, recoded.width, recoded.height
+        );
+        report.add(image.span, &image.key, message, None);
+    }
+}
+
+/// The tests of a `\newif` switch inside an arm of a test of the same switch. Quiet where anything
+/// between the two may set it: an assignment there, or a call that reaches a macro that names it.
+fn repeated_test(report: &mut Report) {
+    use crate::analysis::facts::Conditional;
+    use crate::engine::builtins::{Cond, Primitive};
+    let analysis = report.analysis();
+    let switch = |name: Sym| {
+        matches!(analysis.env.meaning(name).prim(), Some(Primitive::If(Cond::True | Cond::False)))
+            && !matches!(analysis.interner.name(name), "iftrue" | "iffalse")
+    };
+    let between = |at: &Span, from: &Span, to: &Span| {
+        at.file == from.file && from.before(at.line, at.col) && at.before(to.line, to.col)
+    };
+    let mut tests: BTreeMap<Sym, Vec<&Conditional>> = BTreeMap::new();
+    for test in analysis.facts.conditionals.iter().filter(|c| switch(c.name)) {
+        tests.entry(test.name).or_default().push(test);
+    }
+    let mut nested: Vec<(&Conditional, &Conditional)> = Vec::new();
+    for sites in tests.values() {
+        for inner in sites.iter().filter(|c| !c.undecided && c.taken.len() == 1) {
+            let outer = sites.iter().find(|o| o.fi.is_some_and(|fi| between(&inner.at, &o.at, &fi)));
+            nested.extend(outer.map(|outer| (*outer, *inner)));
+        }
+    }
+    if nested.is_empty() {
+        return;
+    }
+    let graph = &analysis.calls;
+    for (outer, inner) in nested {
+        if crate::queries::query::origin(analysis, inner.at.file) != "document" {
+            continue;
+        }
+        let name = outer.name;
+        let assigned = (0..analysis.graph.len())
+            .filter_map(|i| analysis.graph.vertex(crate::engine::env::NodeId::at(i)))
+            .any(|v| v.name == name && between(&v.span, &outer.at, &inner.at));
+        let setters: BTreeSet<Sym> = (analysis.facts.defs.iter())
+            .filter(|d| d.mac.as_ref().is_some_and(|m| m.replacement_text.iter().any(|t| t.cs() == Some(name))))
+            .map(|d| d.name)
+            .collect();
+        let called = analysis.facts.expansions.iter().filter(|e| between(&e.span, &outer.at, &inner.at));
+        let mut queue: Vec<Sym> = called.map(|e| e.name).collect();
+        let mut reached: BTreeSet<Sym> = queue.iter().copied().collect();
+        while let Some(sym) = queue.pop() {
+            let calls = graph.get(sym).map(|i| graph.calls(i)).unwrap_or_default();
+            queue.extend(calls.iter().map(|&j| graph.name(j as usize)).filter(|&s| reached.insert(s)));
+        }
+        if assigned || !reached.is_disjoint(&setters) {
+            continue;
+        }
+        let shown = analysis.interner.cs(name);
+        let message = format!("{shown} is tested again inside its own test at {}", report.place(outer.at));
+        report.add(inner.at, &shown, message, None);
+    }
+}
 
 fn duplicate_package(report: &mut Report) {
     let analysis = report.analysis();
@@ -253,7 +369,7 @@ fn unused_package(report: &mut Report) {
             continue;
         }
         // a run that did not reach the end may not have met the use: a note, never a fix
-        let message = format!("{} defines {} names, none of which are used", load.name, names.len());
+        let message = format!("nothing {} adds to the format is used ({} names)", load.name, names.len());
         if report.unread("used").is_some() {
             report.add_absent("used", load.span, &load.name, message, None);
             continue;

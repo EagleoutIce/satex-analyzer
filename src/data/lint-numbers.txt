@@ -177,3 +177,5 @@ X004 runnable-write
 # released v0.2.9: the 164 numbered lines above never change (fnv 30e93a145daa3df8)
 C076 pdf-string-drops
 # released v0.2.10: the 165 numbered lines above never change (fnv 54c3429ac17c4b8b)
+P007 transparent-image
+P008 repeated-test

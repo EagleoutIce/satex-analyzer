@@ -1,5 +1,5 @@
 //! Colors xcolor stores and reads through `\color@⟨name⟩` (xcolor § 2.5),
-//! and the `\pdfcolorstack`s the run executed (pdfTeX manual § 8.9.8), as
+//! and the `\pdfcolorstack`s the run executed (pdfTeX manual § 4.19), as
 //! [`crate::analysis::observe`] recorded them.
 
 use crate::fixed::HashMap;
@@ -97,13 +97,13 @@ named after the color it takes.",
         summary: "unbalanced color stack",
         explanation: "\
 `\\pdfcolorstack⟨stack⟩ push` and `pop` nest like `q`/`Q` in the page's own
-content stream (pdfTeX manual, § 8.9.8): a viewer that reads the stack back
+content stream (pdfTeX manual, § 4.19): a viewer that reads the stack back
 after the page still expects it empty.  A stack number the run could not
 decide is left out, since satex would otherwise be guessing which stack a
 push or pop belongs to.
 
 Fix by balancing every push with a pop in the same group.",
-        references: &[Ref { source: Source::Pdftex, at: "8.9.8" }],
+        references: &[Ref { source: Source::Pdftex, at: "4.19" }],
         fixes: &[],
         engines: &[Engine::PdfTeX, Engine::LuaTeX],
         run: unbalanced_color_stack,
@@ -126,7 +126,7 @@ at its first place, with the number of the others.
 
 The fix darkens or lightens the color in its hue until it reaches the
 ratio.  It rewrites the document's own `\\definecolor` where there is one.
-The limits are `lints.low-contrast-color`.",
+`lints.low-contrast-color` in `satex.yaml` sets the limits.",
         references: &[Ref { source: Source::Wcag, at: "1.4.3" }],
         fixes: &[Applicability::Unsafe],
         engines: &[],

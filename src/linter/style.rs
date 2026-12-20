@@ -38,6 +38,8 @@ Fix by deleting the first definition, or by checking which one was meant.",
         severity: Severity::Info,
         summary: "label never referenced",
         explanation: "\
+A `\\label` that no `\\ref`, `\\pageref` or `\\cref` in the run reads.
+
 Fix by deleting the `\\label`, or by checking the `\\ref` that was meant to use it.",
         references: &[],
         fixes: &[Applicability::Unsafe],
@@ -117,7 +119,7 @@ glue only in horizontal mode).  It says the macro *inserts* a space where
 every reading was horizontal, and that it *may* where some might have been.
 Only a space that a character, box or rule follows in its list is reported.
 The glue that ends a paragraph goes (§ 816), and glue before it only widens
-the end of the last line. One an `\\unskip` takes is gone too (§ 1105), as
+the end of the last line. A space that an `\\unskip` removes is gone too (§ 1105), as
 at `\\end{center}`.
 
 Fix by writing `%` at the end of that line.",

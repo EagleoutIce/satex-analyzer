@@ -32,8 +32,8 @@ typeset after it. A viewer may also just reject the page.
 satex does not break pages into content streams itself, so it checks the
 order the run executes the literals in.
 
-Fix by closing what is opened in the same group, or by using one environment
-for both ends.",
+Fix by closing what is opened in the same group, or by putting the literals
+that open and close it in one environment.",
         references: &[Ref { source: Source::Pdf, at: "8.4.2" }, Ref { source: Source::Pdf, at: "14.6" }],
         fixes: &[],
         engines: &[Engine::PdfTeX, Engine::LuaTeX, Engine::XeTeX],

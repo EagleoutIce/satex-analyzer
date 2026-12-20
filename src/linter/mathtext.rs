@@ -26,7 +26,7 @@ the `fleqn` and `leqno` class options and the class's `\\everydisplay`
 left alone.
 
 Both spellings put the run in the same mode.  satex takes the first
-character set in math mode, lexes the source before it with TeX's own mouth,
+character set in math mode, reads the source before it with TeX's tokenizer,
 and reports the math shift characters standing there, so math an environment
 opened is left alone.
 
@@ -52,7 +52,7 @@ chapter 16).  `x^12` sets the exponent 1 and then a 2 of its own size, and
 `(a+b)^2` puts the exponent on the closing parenthesis alone. That last one is
 the usual notation and looks as meant, so it is only a note.
 
-The rule lexes the source with TeX's own mouth where the run really was in
+The rule reads the source with TeX's tokenizer where the run really was in
 math mode, so a `^` under another catcode regime is not one, and
 `\\left( … \\right)^2` is one atom the script attaches to.
 
@@ -119,7 +119,7 @@ Fix by closing the formula.",
         summary: "math delimiter in the wrong mode",
         explanation: "\
 LaTeX's four math delimiters each test the mode before they act.  `\\(` and
-`\\[` require that math is off, `\\)` inner math and `\\]` display math.  Where
+`\\[` require that math is off, while `\\)` requires inner math and `\\]` display math.  Where
 the test fails they call `\\@badmath`, which reports `Bad math environment
 delimiter` (source2e, ltmath.dtx).
 
@@ -146,7 +146,7 @@ three variables.
 
 satex decides this from the run, not from a list of names: the name the
 letters spell has to be a command this document has whose body sets exactly
-those letters.  So `\\argmax` from `\\DeclareMathOperator` is suggested too,
+those letters.  So a `\\DeclareMathOperator` command such as `\\argmax` is suggested for its letters,
 and `\\mathrm{sin}` is left alone.
 
 Fix by writing the command.",
@@ -184,8 +184,7 @@ Fix by writing the command.",
         summary: "doubled punctuation",
         explanation: "\
 `etc..` sets two periods where one does both jobs.  `,,`, `;;`, `?.`,
-`!.`, `,.`, `;.` and `:.` are the same slip.  It counts a period a command
-set too.  Three periods (`ellipsis-dots`) and `e.g.,` are fine.
+`!.`, `,.`, `;.` and `:.` are the same slip.  A period that a command sets also counts.  Three periods (`ellipsis-dots`) and `e.g.,` are fine.
 
 Fix by deleting the extra mark.",
         references: &[],

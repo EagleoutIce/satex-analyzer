@@ -6274,6 +6274,11 @@
               ],
               "x-example": "a 50-page article never gets includeonly-available"
             },
+            "pixels": {
+              "default": 4000000,
+              "minimum": 0,
+              "type": "integer"
+            },
             "share": {
               "default": 0.5,
               "description": "the share of the whole run the part must take",

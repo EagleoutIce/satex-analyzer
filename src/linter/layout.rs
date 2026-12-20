@@ -16,8 +16,8 @@ pub static RULES: &[Rule] = &[
         summary: "line wider than the text block",
         explanation: "\
 TeX breaks a paragraph into lines and packs each to the line width (tex.web
-§ 889). A line whose natural width, less all its glue can shrink, still
-passes the width sticks out into the right margin, and TeX writes
+§ 889). A line whose natural width still exceeds the width once all its glue
+has shrunk sticks out into the right margin, and TeX writes
 `Overfull \\hbox (…pt too wide) in paragraph` to the log (§ 666).
 
 satex runs TeX's own line breaker (§§ 813-890) on the paragraph, so it
@@ -76,8 +76,9 @@ that set it, by how much it passes the line, where its width and the line
 width were known on every visit.
 
 An `\\includegraphics` whose `width=` is the reason gets the fix
-`width=\\linewidth`, where every other key leaves that its final width (no
-`height`, `scale`, `angle`, `bb` or a key satex does not know, no comment). It changes the picture's size, so it is unsafe. Otherwise
+`width=\\linewidth`. It applies only when no other key sets the final width: no
+`height`, `scale`, `angle`, `bb` or key satex does not know, and no comment. It
+changes the picture's size, so it is unsafe. Otherwise
 scale the material down (`\\resizebox`, a smaller font), or let it stick
 out on purpose (`\\makebox[\\linewidth]{…}`), which TeX does not report.",
         references: &[Ref { source: Source::TeXWeb, at: "889" }, Ref { source: Source::Graphics, at: "4.4" }],

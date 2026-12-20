@@ -1114,10 +1114,10 @@ pub fn written_by_run(path: &str) -> bool {
     })
 }
 
-/// Every rule, by category and then from the most severe down.
+/// Every rule, by category and then by number.
 pub fn rules() -> Vec<Record> {
     let mut rules: Vec<&Rule> = all().collect();
-    rules.sort_by_key(|rule| (rule.category as u8, rule.severity as u8, rule.code));
+    rules.sort_by_key(|rule| (rule.category as u8, rule.number()));
     rules
         .into_iter()
         .map(|rule| {
