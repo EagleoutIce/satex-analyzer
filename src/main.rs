@@ -10,7 +10,7 @@ use satex::cli::{CacheAction, Command, Context, Format, Output};
 use satex::project::config::{Config, Engine};
 use satex::queries::query;
 
-#[derive(Parser)]
+#[derive(Clone, Parser)]
 #[command(name = "satex", about = "Static analyzer for TeX and LaTeX")]
 struct Cli {
     #[command(subcommand)]
@@ -221,7 +221,7 @@ fn main() {
         let run = std::thread::Builder::new().stack_size(stack).spawn(run).map_err(|e| e.to_string())?;
         run.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     };
-    if let Err(message) = run() {
+    if let Err(message) = run().and_then(|()| satex::cli::out::written()) {
         // no message glued to a live row
         satex::util::progress::finish();
         let message = render::terminal_safe(&without_os_code(&message));
@@ -251,7 +251,7 @@ fn without_os_code(message: &str) -> String {
 fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
     let mut cmd = <Cli as clap::CommandFactory>::command();
     cmd.build();
-    let mut out = io::stdout().lock();
+    let mut out = satex::cli::out::stdout();
     if shell == "install" {
         return install_completions(target);
     }
@@ -367,7 +367,7 @@ fn install_completions(target: Option<&str>) -> Result<(), String> {
             .ok_or_else(|| format!("no automatic setup for the shell `{shell}`. See `satex completions --help`"))?;
         let text = std::fs::read_to_string(&file).unwrap_or_default();
         if text.lines().any(|l| l.trim() == line) {
-            println!("{shell}: already set up in {}", file.display());
+            let _ = writeln!(satex::cli::out::stdout(), "{shell}: already set up in {}", file.display());
             continue;
         }
         if let Some(dir) = file.parent() {
@@ -375,7 +375,9 @@ fn install_completions(target: Option<&str>) -> Result<(), String> {
         }
         let sep = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
         std::fs::write(&file, format!("{text}{sep}# satex shell completion\n{line}\n")).map_err(|e| e.to_string())?;
-        println!("{shell}: added to {}. Run `source {}` to use it in this shell", file.display(), file.display());
+        let at = file.display();
+        let _ =
+            writeln!(satex::cli::out::stdout(), "{shell}: added to {at}. Run `source {at}` to use it in this shell");
     }
     Ok(())
 }
@@ -425,7 +427,15 @@ fn every_set(args: impl Iterator<Item = String>, parsed: Vec<String>) -> Vec<Str
 fn run() -> Result<(), String> {
     #[cfg(not(target_os = "emscripten"))]
     clap_complete::CompleteEnv::with_factory(<Cli as clap::CommandFactory>::command).complete();
-    let mut cli = Cli::parse();
+    let mut cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) if error.use_stderr() => error.exit(),
+        // `--help`: clap's own exit drops an error of the output
+        Err(help) => {
+            let _ = help.print().inspect_err(satex::cli::out::failed);
+            return Ok(());
+        }
+    };
     cli.set = every_set(std::env::args().skip(1), std::mem::take(&mut cli.set));
     // `satex compile DOCUMENT`: the document as `-f` names it
     if let Some(Command::Compile { document: Some(doc), .. }) = &cli.command {
@@ -493,7 +503,7 @@ fn run() -> Result<(), String> {
             return Err(format!("`--format {}` does not apply to `--version`. Try text or json", cli.format.as_str()));
         }
         let (cfg, layers) = configure(&cli, None)?;
-        let mut out = anstream::stdout().lock();
+        let mut out = satex::cli::out::stdout();
         let text = match cli.format {
             Format::Json => format!(
                 "{}\n",
@@ -512,6 +522,8 @@ fn run() -> Result<(), String> {
         }
         return Ok(());
     }
+    // before anything of the document is in memory
+    let _turn = std::env::var_os(satex::cli::compile::ASIDE).and_then(|_| satex::cli::cache::background::aside_turn());
     // `explain` and `scope` without a document run the smallest LaTeX
     // document, so the kernel and class still define `\section` and the like.
     let explaining = matches!(cli.command, Some(Command::Explain { .. } | Command::Scope { .. }));
@@ -617,7 +629,12 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     // tokenize without an analysis, such as `tokens`, keep this one.
     satex::engine::source::set_encoding(satex::plugins::Plugins::sniff_engine(&cfg, &source).encoding());
     if let Some(Command::Lsp { port, host, lines, .. }) = &cli.command {
-        return satex::cli::lsp::run(&cfg, cli.file.as_deref(), *port, host.as_deref(), *lines);
+        let again = cli.clone();
+        let configure = Box::new(move |at: Option<(&Path, &str)>| match at {
+            Some((file, text)) => configure_at(&again, Some(file), Some(text)),
+            None => configure(&again, None),
+        });
+        return satex::cli::lsp::run(&cfg, configure, cli.file.as_deref(), *port, host.as_deref(), *lines);
     }
     if let Some(Command::Clones { paths, installed, against, package, min_tokens, within, all }) = &cli.command {
         cfg.clones.min_tokens = min_tokens.unwrap_or(cfg.clones.min_tokens);
@@ -628,7 +645,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
             true => render::terminal_safe(&satex::cli::clones::text(&records, &asked, &cfg.clones)),
             false => rendered(&records, cli, cli.link_policy(false)),
         };
-        let _ = write!(anstream::stdout().lock(), "{text}");
+        let _ = write!(satex::cli::out::stdout(), "{text}");
         return Ok(());
     }
     // First start: may satex prepare caches in the background? Never for
@@ -647,13 +664,14 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
             outputs: output,
         };
         let code = satex::cli::watch::lint(&root, &args, || configure(cli, Some(&source)));
+        satex::cli::out::written()?;
         return match code {
             0 => Ok(()),
             code => std::process::exit(code),
         };
     }
     if let Some(Command::Cache { action }) = &cli.command {
-        let mut out = anstream::stdout().lock();
+        let mut out = satex::cli::out::stdout();
         let json = cli.format == Format::Json;
         return match action.as_ref().unwrap_or(&CacheAction::Status) {
             CacheAction::Build { packages, refresh, engines, preamble, background } => {
@@ -688,7 +706,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         };
     }
     if let Some(Command::Query { request: Some(request), .. }) = &cli.command {
-        let mut out = anstream::stdout().lock();
+        let mut out = satex::cli::out::stdout();
         return satex::cli::query::run_request(request, &cfg, cli.file.as_deref(), &mut out).map(drop);
     }
 
@@ -774,7 +792,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         let screen = !*no_tui && cli.format.is_text() && std::env::var_os(satex::cli::compile::ASIDE).is_none();
         let linger = *tui || *watch;
         if let Some(_screen) = (screen && linger).then(|| satex::cli::board::Screen::open(true)).flatten() {
-            let mut out = anstream::stdout().lock();
+            let mut out = satex::cli::out::stdout();
             let mut show = |records: &[satex::queries::query::Record]| {
                 let _ = write!(out, "{}", render::terminal_safe(&render::lint(records, links, !cli.no_group())));
                 let _ = out.flush();
@@ -875,7 +893,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     };
     let links = cli.link_policy(satex::util::progress::terminal(io::stdout()));
     let context = Context { analysis: &analysis, source: &source, format: cli.format, links };
-    let mut out = anstream::stdout().lock();
+    let mut out = satex::cli::out::stdout();
     if analyzed {
         satex::util::progress::phase("checking the rules");
     }
@@ -1010,7 +1028,10 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         let _ = out.flush();
         anstream::eprintln!("{}", render::stats_json(&analysis, started.elapsed()));
     }
-    if let Some(Command::Compile { system, incremental, watch: true, .. }) = &cli.command {
+    // a satex started aside has its starter's arguments, and the starter watches
+    if let Some(Command::Compile { system, incremental, watch: true, .. }) = &cli.command
+        && std::env::var_os(satex::cli::compile::ASIDE).is_none()
+    {
         let system = if *incremental { Some("satex") } else { system.as_deref() };
         let group = !cli.no_group();
         let mut show = |records: &[satex::queries::query::Record]| {
@@ -1032,7 +1053,12 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
 /// [`satex::project::config::Profile::detect`] on `source` — or, when `configure` is
 /// called before there is one (`--version`, with no `-f` read yet), a light
 /// read of `cli.file` just for the sniff.
-fn resolve_profile(cli: &Cli, cfg: &Config, source: Option<&str>) -> Result<satex::project::config::Profile, String> {
+fn resolve_profile(
+    cli: &Cli,
+    file: Option<&Path>,
+    cfg: &Config,
+    source: Option<&str>,
+) -> Result<satex::project::config::Profile, String> {
     use satex::project::config::Profile;
     if let Some(name) = &cli.profile {
         return Profile::parse(name)
@@ -1044,19 +1070,18 @@ fn resolve_profile(cli: &Cli, cfg: &Config, source: Option<&str>) -> Result<sate
     // `cache build` analyzes the documents it writes itself: a class and
     // its packages, never plain TeX. `lsp` serves LaTeX documents and reads
     // no source up front.
-    if cli.file.is_none() && matches!(cli.command, Some(Command::Cache { .. } | Command::Lsp { .. })) {
+    if file.is_none() && matches!(cli.command, Some(Command::Cache { .. } | Command::Lsp { .. })) {
         return Ok(Profile::Document);
     }
     let owned;
     let text = match source.filter(|s| !s.is_empty()) {
         Some(text) => text,
         None => {
-            owned =
-                cli.file.as_deref().and_then(|p| satex::project::overlay::read_to_string(p).ok()).unwrap_or_default();
+            owned = file.and_then(|p| satex::project::overlay::read_to_string(p).ok()).unwrap_or_default();
             &owned
         }
     };
-    Ok(Profile::detect(cli.file.as_deref(), text))
+    Ok(Profile::detect(file, text))
 }
 
 /// `cfg`, and the files merged into it, in merge order: built-in defaults,
@@ -1066,15 +1091,18 @@ fn resolve_profile(cli: &Cli, cfg: &Config, source: Option<&str>) -> Result<sate
 /// `--set` (applied by the caller) is not a file and so is never in this
 /// list.
 fn configure(cli: &Cli, source: Option<&str>) -> Result<(Config, Vec<PathBuf>), String> {
+    let asked = requested(cli)?;
+    configure_at(cli, asked.as_deref().or(cli.file.as_deref()), source)
+}
+
+/// [`configure`] for another document than the command line's: the language server's roots.
+fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<(Config, Vec<PathBuf>), String> {
     if cli.no_config && cli.config.is_some() {
         return Err("`--no-config` and `--config` contradict each other".into());
     }
-    let (mut cfg, mut layers) = if cli.no_config {
-        (Config::default(), Vec::new())
-    } else {
-        Config::discover_layers(&base_dir(cli.file.as_deref()))
-    };
-    let profile = resolve_profile(cli, &cfg, source)?;
+    let (mut cfg, mut layers) =
+        if cli.no_config { (Config::default(), Vec::new()) } else { Config::discover_layers(&base_dir(file)) };
+    let profile = resolve_profile(cli, file, &cfg, source)?;
     cfg.apply_profile(profile)?;
     if let Some(path) = &cli.config {
         cfg.merge(path)?;
@@ -1527,6 +1555,12 @@ fn config_flags(cli: &Cli) -> Vec<String> {
     cli.max_memory.iter().for_each(|m| add("--max-memory", Some(m.as_u64().to_string())));
     cli.threads.iter().for_each(|n| add("--threads", Some(n.to_string())));
     flags
+}
+
+/// The document a `query --request` names: its settings are those of that document's folder.
+fn requested(cli: &Cli) -> Result<Option<PathBuf>, String> {
+    let Some(Command::Query { request: Some(request), .. }) = &cli.command else { return Ok(None) };
+    satex::cli::query::request_file(request)
 }
 
 fn base_dir(path: Option<&Path>) -> PathBuf {

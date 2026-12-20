@@ -6,6 +6,7 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.options.Configurable
+import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.ui.components.JBTextField
@@ -50,14 +51,16 @@ class SatexConfigurable : Configurable {
 
     override fun isModified(): Boolean {
         val s = SatexSettings.get().state
-        return path.text != s.path || memory.text != s.maxMemory || cores.text != s.cores.toString()
+        return path.text.trim() != s.path || memory.text.trim() != s.maxMemory || cores.text.trim() != s.cores.toString()
     }
 
     override fun apply() {
         val s = SatexSettings.get().state
+        val threads = cores.text.trim().toIntOrNull()?.takeIf { it >= 0 }
+            ?: throw ConfigurationException("Threads: a whole number, 0 for no limit")
         s.path = path.text.trim()
         s.maxMemory = memory.text.trim()
-        s.cores = cores.text.trim().toIntOrNull()?.coerceAtLeast(0) ?: s.cores
+        s.cores = threads
         // a running server keeps its command line: start it again with the new one
         ProjectManager.getInstance().openProjects.forEach { project ->
             val servers = LanguageServerManager.getInstance(project)

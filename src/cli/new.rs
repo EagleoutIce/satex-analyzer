@@ -56,8 +56,8 @@ pub fn write(o: &Options, cfg: &TemplatesConfig) -> Result<(PathBuf, Project), S
         anstream::eprintln!("{line}");
     }
     anstream::eprintln!(
-        "satex: wrote {} files into {}, main file {}",
-        project.files.len(),
+        "satex: wrote {} into {}, main file {}",
+        if project.files.len() == 1 { "1 file".into() } else { format!("{} files", project.files.len()) },
         dir.display(),
         project.main
     );

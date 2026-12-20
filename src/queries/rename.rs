@@ -6,7 +6,7 @@
 //! A site the source does not spell stops the rename.
 
 use crate::fixed::HashSet;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::analysis::facts::{Definition, MeaningKind};
@@ -233,44 +233,104 @@ fn uses(
     Ok(out)
 }
 
-/// The kinds of occurrence that carry a name a document can rename.
-fn renamable(kind: OccKind) -> bool {
-    matches!(
-        kind,
-        OccKind::Label
-            | OccKind::Ref
-            | OccKind::Cite
-            | OccKind::BibItem
-            | OccKind::BeginEnvironment
-            | OccKind::EndEnvironment
-            | OccKind::Key
-            | OccKind::KeyUse
-    )
+/// The namespace an occurrence's name lives in, as the kind that defines its names: a label, a
+/// citation and a name a call declares (an environment, a counter, a glossary entry) may share
+/// one spelling.
+fn space(kind: OccKind) -> Option<OccKind> {
+    match kind {
+        OccKind::BeginEnvironment | OccKind::EndEnvironment => Some(OccKind::Key),
+        _ => Some(kind.target().unwrap_or(kind)).filter(|k| SPACES.contains(k)),
+    }
 }
 
-/// Every call that reads the key, and the commands that read it.
-fn keys(analysis: &Analysis, sources: &Sources, key: &str) -> (Vec<Site>, BTreeSet<String>) {
+const SPACES: [OccKind; 3] = [OccKind::Label, OccKind::BibItem, OccKind::Key];
+
+/// Where the databases spell the citation key: at its entry, and in the fields that name entries.
+fn database(analysis: &Analysis, sources: &Sources, key: &str) -> Result<Vec<Site>, String> {
     let mut out = Vec::new();
-    let mut readers = BTreeSet::new();
-    for occ in analysis.facts.occurrences.iter().filter(|o| o.key == key && renamable(o.kind)) {
+    for entry in crate::plugins::bib::known(analysis) {
+        let fields = (entry.fields.iter().zip(&entry.at))
+            .filter(|((name, _), _)| crate::plugins::bib::ENTRY_FIELDS.iter().any(|f| name.eq_ignore_ascii_case(f)))
+            .filter(|((_, value), _)| value.split(',').any(|v| v.trim() == key))
+            .map(|(_, &(_, from, to))| (from, to));
+        let head = (entry.key == key).then_some(entry.span);
+        for (from, to) in head.into_iter().chain(fields) {
+            let path = &entry.file;
+            let refused = |why: &str| format!("`{key}` stands in `{path}`, {why}");
+            if !editable(analysis, path) {
+                return Err(refused("which this project may not edit"));
+            }
+            let text = sources.get(path).ok_or_else(|| refused("which cannot be read"))?;
+            let written = text.body().get(from..to).unwrap_or_default();
+            // the entry's key follows its opening delimiter, a field's value has its own
+            let open = written.find(['{', '(', '"']).map_or(0, |i| i + 1);
+            let end = if head == Some((from, to)) { written.find(',').unwrap_or(written.len()) } else { written.len() };
+            let inner = written.get(open..end).unwrap_or_default().trim_end_matches(['}', '"', ')']);
+            let start = from + open;
+            let found = items(&text, text.pos(start), text.pos(start + inner.len()), key);
+            if found.is_empty() {
+                return Err(refused("which changed since it was read"));
+            }
+            out.extend(found.into_iter().map(|at| site(path, at, key)));
+        }
+    }
+    Ok(out)
+}
+
+/// Where `key` stands in `from..to` as a whole item of a comma list (`\cref{a, b}`).
+fn items(text: &Text, from: Pos, to: Pos, key: &str) -> Vec<Pos> {
+    let (mut at, mut out) = (from, Vec::new());
+    for item in text.slice(from, to).unwrap_or_default().split_inclusive(',') {
+        let written = item.strip_suffix(',').unwrap_or(item);
+        let lead = written.len() - written.trim_start().len();
+        for (i, c) in item.char_indices() {
+            if i == lead && written.trim() == key {
+                out.push(at);
+            }
+            at = if c == '\n' { Pos::new(at.line + 1, 1) } else { Pos::new(at.line, at.col + 1) };
+        }
+    }
+    out
+}
+
+/// What [`keys`] finds: the sites, the commands that read the key, and the calls that use it and
+/// spell it nowhere, by command: a macro that holds it, or one that builds it.
+type Keys = (Vec<Site>, BTreeSet<String>, BTreeMap<String, Span>);
+
+/// Every call that reads the key of one namespace, and the commands that read it.
+fn keys(analysis: &Analysis, sources: &Sources, key: &str, of: OccKind) -> Keys {
+    let (mut out, mut readers, mut unspelled) = (Vec::new(), BTreeSet::new(), BTreeMap::new());
+    for occ in analysis.facts.occurrences.iter().filter(|o| o.key == key && space(o.kind) == Some(of)) {
         let Some((path, text, mut scan)) = scan_at(sources, analysis, occ.span) else { continue };
+        // A command that takes its argument as it is and reads it later (amsmath's `\label` in a
+        // display) is recorded at the key.
+        let at = Pos::of(occ.span);
+        let end = Pos::new(at.line, at.col + key.chars().count() as u32);
+        let after = text.slice(end, Pos::new(end.line, end.col + 1)).unwrap_or_default();
+        if text.slice(at, end) == Some(key) && !after.starts_with(|c: char| c.is_alphanumeric()) {
+            out.push(site(&path, at, key));
+            continue;
+        }
         let Some(call) = scan.advance() else { continue };
         let Some(reader) = scan.name(&call).map(str::to_string) else { continue };
+        let before = out.len();
         // `\newtheorem{thm}[x]{T}`: optionals around the key.
         for _ in 0..3 {
             scan.star();
             scan.optional();
             let Some(group) = scan.argument() else { break };
-            let Some(written) = text.slice(group.inner_start, group.inner_end) else { break };
-            if written.trim() == key {
-                let skip = (written.len() - written.trim_start().len()) as u32;
-                out.push(site(&path, Pos::new(group.inner_start.line, group.inner_start.col + skip), key));
-                readers.insert(reader);
+            let found = items(&text, group.inner_start, group.inner_end, key);
+            out.extend(found.into_iter().map(|at| site(&path, at, key)));
+            if out.len() > before {
                 break;
             }
         }
+        match out.len() > before {
+            true => _ = readers.insert(reader),
+            false => _ = unspelled.entry(reader).or_insert(occ.span),
+        }
     }
-    (out, readers)
+    (out, readers, unspelled)
 }
 
 /// Leaves the scan right after the name a declaration declares.
@@ -348,10 +408,11 @@ fn bodies(
     key: &str,
     keyed: bool,
     readers: &BTreeSet<String>,
+    unspelled: &mut BTreeMap<String, Span>,
 ) -> Vec<Site> {
     let spelled: BTreeSet<&str> = members.iter().map(|d| analysis.interner.name(d.name)).collect();
     let mut seen: HashSet<Span> = HashSet::default();
-    let mut out = Vec::new();
+    let (mut out, mut held) = (Vec::new(), BTreeSet::new());
     for def in analysis.facts.defs.iter().filter(|d| d.mac.is_some()) {
         if !seen.insert(def.span) {
             continue;
@@ -365,7 +426,7 @@ fn bodies(
         skip_head(&mut scan, &text, def.span, &name, subject.as_deref());
         let tokens = body_tokens(analysis, &mut scan, def.by);
         let mut reader: Option<String> = None;
-        for lexeme in &tokens {
+        for (i, lexeme) in tokens.iter().enumerate() {
             match lexeme.tok {
                 Tok::Cs(_) => {
                     let Some(name) = scan.name(lexeme).map(str::to_string) else { continue };
@@ -377,12 +438,15 @@ fn bodies(
                 }
                 // `\stepcounter{step}` in a body that never ran.
                 Tok::Chr(_, Catcode::Begin) => {
-                    if keyed && reader.as_deref().is_some_and(|r| readers.contains(r)) {
-                        let at = lexeme.end;
-                        let end = Pos::new(at.line, at.col + key.chars().count() as u32);
-                        if text.slice(at, end) == Some(key) {
-                            out.push(site(&path, at, key));
+                    let ran = unspelled.contains_key(&name) || held.contains(&name);
+                    if keyed && (ran || reader.as_deref().is_some_and(|r| readers.contains(r))) {
+                        let close = tokens[i..].iter().find(|t| matches!(t.tok, Tok::Chr(_, Catcode::End)));
+                        let found = items(&text, lexeme.end, close.map_or(lexeme.end, |c| c.start), key);
+                        if ran && !found.is_empty() {
+                            unspelled.remove(&name);
+                            held.insert(name.clone());
                         }
+                        out.extend(found.into_iter().map(|at| site(&path, at, key)));
                     }
                     reader = None;
                 }
@@ -397,6 +461,10 @@ fn bodies(
 /// What a rename at `at` renames, without its sites ([`plan`] finds those): the key of a name
 /// the project declares, or of a key it spells (a label, a citation).
 pub fn target(analysis: &Analysis, path: &str, at: Pos, name: &str, is_command: bool) -> Result<String, String> {
+    // a label or a citation is the project's own, whatever else has its name
+    if !is_command && SPACES[..2].iter().any(|s| spelled_in(analysis, name, *s)) {
+        return Ok(name.to_string());
+    }
     let (members, key, _) = family(analysis, path, at, name, is_command)?;
     if members.is_empty() && !analysis.facts.occurrences.iter().any(|o| o.key == key) {
         return Err(format!("nothing in this project spells `{key}`"));
@@ -404,7 +472,13 @@ pub fn target(analysis: &Analysis, path: &str, at: Pos, name: &str, is_command: 
     Ok(key)
 }
 
-/// What a rename of the name at `at` would touch.
+/// Whether the document uses or defines `key` in a namespace.
+fn spelled_in(analysis: &Analysis, key: &str, of: OccKind) -> bool {
+    analysis.facts.occurrences.iter().any(|o| o.key == key && space(o.kind) == Some(of))
+        || of == OccKind::BibItem && crate::plugins::bib::known(analysis).iter().any(|e| e.key == key)
+}
+
+/// What a rename of the name at `at` would touch: the names of the one namespace it stands in.
 pub fn plan(
     analysis: &Analysis,
     sources: &Sources,
@@ -413,17 +487,51 @@ pub fn plan(
     name: &str,
     is_command: bool,
 ) -> Result<Plan, String> {
+    if !is_command {
+        let held: Vec<OccKind> = SPACES.into_iter().filter(|s| spelled_in(analysis, name, *s)).collect();
+        for of in held.iter().copied().filter(|s| *s != OccKind::Key) {
+            let plan = sites_of(analysis, sources, &[], name.to_string(), true, of);
+            // the only namespace with the name needs no site at the cursor
+            if held.len() == 1 || plan.as_ref().is_ok_and(|p| p.at(path, at).is_some()) {
+                return plan;
+            }
+        }
+        if held.len() > 1 && !held.contains(&OccKind::Key) {
+            return Err(format!("`{name}` is a label and a citation key: rename it where one of them is written"));
+        }
+    }
     let (members, key, keyed) = family(analysis, path, at, name, is_command)?;
+    sites_of(analysis, sources, &members, key, keyed, OccKind::Key)
+}
+
+/// Every site of a key in one namespace, with the names its declaration made.
+fn sites_of(
+    analysis: &Analysis,
+    sources: &Sources,
+    members: &[&Definition],
+    key: String,
+    keyed: bool,
+    of: OccKind,
+) -> Result<Plan, String> {
     let mut sites = Vec::new();
     let spans: HashSet<Span> = members.iter().map(|d| d.span).collect();
     for span in &spans {
-        let named = members.iter().find(|d| d.span == *span).map(|d| analysis.interner.name(d.name)).unwrap_or(name);
+        let named = members.iter().find(|d| d.span == *span).map(|d| analysis.interner.name(d.name)).unwrap_or(&key);
         sites.push(declaration(sources, analysis, *span, named, &key, keyed)?);
     }
-    sites.extend(uses(analysis, sources, &members, &key, keyed)?);
-    let (key_sites, readers) = if keyed { keys(analysis, sources, &key) } else { (Vec::new(), BTreeSet::new()) };
+    sites.extend(uses(analysis, sources, members, &key, keyed)?);
+    let (key_sites, readers, mut unspelled) = if keyed { keys(analysis, sources, &key, of) } else { Keys::default() };
     sites.extend(key_sites);
-    sites.extend(bodies(analysis, sources, &members, &key, keyed, &readers));
+    if of == OccKind::BibItem {
+        sites.extend(database(analysis, sources, &key)?);
+    }
+    sites.extend(bodies(analysis, sources, members, &key, keyed, &readers, &mut unspelled));
+    if let Some((command, at)) = unspelled.first_key_value() {
+        return Err(format!(
+            "`{key}` is built by `\\{command}` at {}:{}, where a rename cannot reach it",
+            at.line, at.col
+        ));
+    }
     sites.sort();
     sites.dedup();
     if sites.is_empty() {

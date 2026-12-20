@@ -119,7 +119,12 @@ fn one_line(text: &str) -> String {
 }
 
 /// Writes `text` to `path` as a temporary file renamed over it, and only if the content differs.
+/// What is there and no regular file (a device, a pipe) is written to: a read of it may never
+/// end, and a rename would put a file in its place.
 pub fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
+    if std::fs::metadata(path).is_ok_and(|there| !there.is_file()) {
+        return std::fs::OpenOptions::new().write(true).open(path)?.write_all(text.as_bytes());
+    }
     if std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
         return Ok(());
     }
@@ -132,8 +137,9 @@ pub fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(&temporary, path).inspect_err(|_| drop(std::fs::remove_file(&temporary)))
 }
 
-/// Each `--output FORMAT=FILE` written with the findings. The error names the last file that failed,
-/// the others are still written.
+/// Each `--output FORMAT=FILE` written with the findings, `-` to standard output. Never over a file
+/// the run read, nor one over another. The error names the last file that failed, the others are
+/// still written.
 pub fn write_outputs(
     outputs: &[(Format, PathBuf)],
     records: &[Record],
@@ -141,9 +147,21 @@ pub fn write_outputs(
     group: bool,
 ) -> Result<(), String> {
     let mut failed = Ok(());
-    for (format, path) in outputs {
+    let same = crate::project::paths::same_file;
+    for (i, (format, path)) in outputs.iter().enumerate() {
         let text = document(*format, records, analysis, group, Links(false));
-        if let Err(e) = write_if_changed(path, &text) {
+        let wrote = if path == Path::new("-") {
+            // an error of standard output is told at the end ([`super::out::written`])
+            let _ = super::out::stdout().write_all(text.as_bytes());
+            Ok(())
+        } else if analysis.files.iter().any(|f| same(path, Path::new(&f.path))) {
+            Err("the document reads this file, it is left as it is".to_string())
+        } else if outputs[..i].iter().any(|(_, earlier)| same(path, earlier)) {
+            Err("`--output` names this file twice, the first one is kept".to_string())
+        } else {
+            write_if_changed(path, &text).map_err(|e| e.to_string())
+        };
+        if let Err(e) = wrote {
             failed = Err(format!("{}: {e}", path.display()));
         }
     }
@@ -226,7 +244,7 @@ pub fn lint(
     args: &Lint<'_>,
     mut configure: impl FnMut() -> Result<(Config, Vec<PathBuf>), String>,
 ) -> i32 {
-    let mut out = anstream::stdout();
+    let mut out = super::out::stdout();
     let tty = crate::util::progress::terminal(std::io::stdout());
     catch_interrupt();
     let dir = root.canonicalize().ok().and_then(|r| r.parent().map(Path::to_path_buf)).unwrap_or_default();

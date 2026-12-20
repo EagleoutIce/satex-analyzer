@@ -14,6 +14,7 @@ pub mod install;
 mod lint;
 pub mod lsp;
 pub mod new;
+pub mod out;
 pub mod query;
 pub mod render;
 #[cfg(not(target_os = "emscripten"))]
@@ -67,7 +68,7 @@ pub struct Context<'a> {
 
 /// One `satex` subcommand and its arguments, parsed by clap.
 /// [`Command::run`] dispatches it against a [`Context`].
-#[derive(Subcommand)]
+#[derive(Clone, Subcommand)]
 pub enum Command {
     /// Run a query.  `satex query --list` names them all.
     Query {
@@ -447,7 +448,7 @@ pub enum Command {
 }
 
 /// `satex cache`'s further commands.
-#[derive(Subcommand)]
+#[derive(Clone, Subcommand)]
 pub enum CacheAction {
     /// Interpret the kernel, replacing its cache, and the given packages,
     /// or `cache.index`'s configured ones when none are given.  Builds only

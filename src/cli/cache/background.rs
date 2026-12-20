@@ -191,6 +191,15 @@ pub(crate) fn machine_lock() -> PathBuf {
     dir.join(format!("satex-background-{user}.run"))
 }
 
+/// Waits until no other satex of this user explains a build aside, and holds the place while the file
+/// lives: many documents compiled at once have their explanations made one after another. `None` where
+/// the lock cannot be had: then nothing waits.
+pub fn aside_turn() -> Option<std::fs::File> {
+    let path = machine_lock().with_extension("aside");
+    let file = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(path).ok()?;
+    file.lock().ok().map(|()| file)
+}
+
 /// Whether the caches go to the default directory: neither `cache.dir` nor `SATEX_CACHE` names one.
 fn default_dir(cfg: &Config) -> bool {
     cfg.cache.dir.is_none() && std::env::var_os("SATEX_CACHE").is_none_or(|d| d.is_empty())

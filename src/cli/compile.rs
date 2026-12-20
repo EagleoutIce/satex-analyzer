@@ -559,6 +559,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let engine = analysis.plugins.engine;
     // latexmk runs LaTeX: a plain TeX file (`% !TeX program = tex`) runs its own program.
     let latex = analysis.plugins.kernel == crate::plugins::Kernel::Latex;
+    let plain = analysis.plugins.kernel == crate::plugins::Kernel::Plain;
     let program = match latex || analysis.plugins.program.is_empty() {
         true => engine.program(),
         false => analysis.plugins.program.as_str(),
@@ -569,7 +570,14 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let program = context_program.as_deref().unwrap_or(program);
     let out_dir = out_dir.filter(|_| !context_run);
     // Knuth's `tex` writes DVI only: pdfTeX runs the same plain format and writes PDF.
-    let program = if program == "tex" { "pdftex" } else { program };
+    // A document that ends in `\bye` is plain TeX's, whatever LaTeX the engine's name stands for.
+    let program = match program {
+        "tex" => "pdftex",
+        "pdflatex" if plain => "pdftex",
+        "lualatex" if plain => "luatex",
+        "xelatex" if plain => "xetex",
+        _ => program,
+    };
     let installed = |p: &str| crate::project::paths::which(p).is_ok();
     let arara = analysis.plugins.magic.iter().any(|m| m.key == "arara");
     let asked = system.unwrap_or(&analysis.settings.compile.system);
@@ -1529,7 +1537,9 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
         std::fs::read_dir(at).into_iter().flatten().filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
     listed.sort();
     let stems = |ext: &str| -> Vec<String> {
-        listed.iter().filter_map(|n| n.strip_suffix(&format!(".{ext}")).map(str::to_string)).collect()
+        // a file beside a log of its name is another job's, whose own build runs its tools
+        let own = |stem: &&str| *stem == job || !listed.contains(&format!("{stem}.log"));
+        listed.iter().filter_map(|n| n.strip_suffix(&format!(".{ext}"))).filter(own).map(str::to_string).collect()
     };
     let tool = |program: &str, args: &[&str], input: String, output: String| Tool {
         program: program.into(),

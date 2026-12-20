@@ -719,8 +719,11 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     let mut documents: HashMap<FileId, &'static str> = HashMap::default();
     let bodies = Bodies::new(analysis);
     // the paragraph's lines as the run's breaker set them, where all are known
+    let taken: std::collections::HashSet<u32> = text.taken().into_iter().collect();
     let linebreaks = |began: u32, end: u32, record: &mut Record| {
-        let off = |k: usize| lost[k] || text.inserts.iter().any(|&(a, b)| (a..b).contains(&(k as u32)));
+        let off = |k: usize| {
+            lost[k] || taken.contains(&(k as u32)) || text.inserts.iter().any(|&(a, b)| (a..b).contains(&(k as u32)))
+        };
         if let Some(lines) = crate::plugins::typeset::lines::of_paragraph(text, &glyphs, off, began, end) {
             record.insert("linebreaks".into(), json!(lines));
         }
@@ -963,7 +966,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                 note(&MATH.to_string())
             );
         }
-        let lands = on_page[i] && !c_is_space(&c);
+        let lands = on_page[i] && !c.is_empty() && !c_is_space(&c);
         let piece = if boxed { format!("{}{c}{}", note("⟦"), note("⟧")) } else { c };
         // an insert's text (a footnote) goes to the foot, after the paragraph that set it
         if text.inserts.iter().any(|&(a, b)| (a..b).contains(&(i as u32))) {
@@ -1528,7 +1531,7 @@ pub(crate) fn environments(analysis: &Analysis) -> Vec<(Span, Span, String)> {
     out
 }
 
-/// Each character as set: one a font's ligature program joins to the one
+/// Each character as set: a space an `\unskip` took is empty, one a font's ligature program joins to the one
 /// before (tex.web § 1035) is empty, and that one shows the ligature, as
 /// TeX's text conventions write it in Unicode (`--` an en dash). Second, at
 /// each ligature's first character, what the font joined and the glyph set.
@@ -1541,10 +1544,30 @@ fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
         .map(|s| (slots.get(&*s.encoding), &*s.encoding != "OT1" || sets_dashes(&mut fonts, s.font)))
         .collect();
     let shown = |c: char, spot: &crate::analysis::facts::Spot| {
+        // glue, no slot of the font
+        if c == ' ' {
+            return c;
+        }
         let layout = layouts.get(usize::from(spot.font_state)).filter(|(_, dashes)| *dashes || c < ' ');
-        layout.and_then(|(slots, _)| slots.as_ref()?.get(&(c as u32)).copied()).unwrap_or(c)
+        let Some(slots) = layout.and_then(|(slots, _)| slots.as_ref()) else { return c };
+        match c {
+            // slot 32 ([`Machine::note_char`]): where the encoding names no symbol, OT1's stroke of `ł`
+            '\u{2423}' => slots.symbols.get(&32).copied().unwrap_or(NOTE_OPEN),
+            c => slots.symbols.get(&(c as u32)).copied().unwrap_or(c),
+        }
     };
     let mut out: Vec<String> = text.chars.chars().zip(&text.at).map(|(c, spot)| public(shown(c, spot))).collect();
+    for &(at, accent) in &text.accents {
+        let Some(spot) = text.at.get(at as usize) else { continue };
+        if let Some((slots, _)) = layouts.get(usize::from(spot.font_state))
+            && let Some(accented) = slots.as_ref().and_then(|s| s.accented(accent, &out[at as usize]))
+        {
+            out[at as usize] = accented;
+        }
+    }
+    for at in text.taken() {
+        out[at as usize].clear();
+    }
     let mut seq: Vec<String> = out.clone();
     let mut held: Option<(usize, u32)> = None;
     for (i, (c, spot)) in text.chars.chars().zip(&text.at).enumerate() {
@@ -1631,11 +1654,74 @@ fn step_name(analysis: &Analysis, sym: crate::engine::tex::Sym) -> String {
     }
 }
 
-/// Per font encoding of the run (`OMS`), the character each slot it
-/// declares a text symbol at stands for: `\DeclareTextSymbol` in the
-/// encoding's `.def` file names the command, `tuenc.def` its code point.
+/// What an 8-bit font encoding's slots stand for.
+struct Slots {
+    symbols: HashMap<u32, char>,
+    /// The accent command whose accent a slot holds (`\"`).
+    accents: HashMap<u32, String>,
+    unicode: std::rc::Rc<Unicode>,
+}
+
+impl Slots {
+    /// `base` under the accent in slot `accent`: the composed character, else the two in a row.
+    fn accented(&self, accent: u16, base: &str) -> Option<String> {
+        let command = self.accents.get(&u32::from(accent))?;
+        match self.unicode.composites.get(&(command.clone(), base.to_string())) {
+            Some(c) => Some(c.to_string()),
+            None => Some(format!("{base}{}", self.unicode.accents.get(command)?)),
+        }
+    }
+}
+
+/// What `tuenc.def` says each text command stands for in Unicode.
+struct Unicode {
+    symbols: HashMap<String, char>,
+    /// The combining character of each accent command.
+    accents: HashMap<String, char>,
+    /// The character an accent command makes of a base.
+    composites: HashMap<(String, String), char>,
+}
+
+impl Unicode {
+    /// `\DeclareUnicodeSymbol` and its kin, before 2020 `\DeclareTextSymbol` with `\UnicodeEncodingName`.
+    fn of(tuenc: &str) -> Unicode {
+        let point = |hex: &str| char::from_u32(u32::from_str_radix(hex, 16).ok()?);
+        let one = |kind: &str, name: &str| -> HashMap<String, char> {
+            let code = regex::Regex::new(&format!(
+                r#"\\Declare(?:Unicode|Text){kind}\{{\\({name})\}}\s*(?:\\UnicodeEncodingName\s*)?\{{"([0-9A-Fa-f]+)\}}"#
+            ));
+            let code = code.expect("tuenc regex");
+            code.captures_iter(tuenc).filter_map(|c| Some((c[1].to_string(), point(&c[2])?))).collect()
+        };
+        let symbols = one("Symbol", r"\w+");
+        let composite = regex::Regex::new(
+            r#"\\DeclareUnicodeComposite\{\\([^}]+)\}\s*(?:\{([^}]*)\}|(\\\w+)\s*)\{"([0-9A-Fa-f]+)\}"#,
+        )
+        .expect("composite regex");
+        let composites = composite
+            .captures_iter(tuenc)
+            .filter_map(|c| {
+                // `{i}` or `\i `
+                let of = c.get(2).or(c.get(3))?.as_str();
+                Some(((c[1].to_string(), base(&symbols, of)?), point(&c[4])?))
+            })
+            .collect();
+        Unicode { accents: one("Accent", "[^}]+"), composites, symbols }
+    }
+}
+
+/// The base character an encoding file names: itself, or a symbol's command (`\i`).
+fn base(symbols: &HashMap<String, char>, name: &str) -> Option<String> {
+    match name.strip_prefix('\\') {
+        Some(command) => symbols.get(command).map(char::to_string),
+        None => Some(name.to_string()),
+    }
+}
+
+/// Per font encoding of the run (`OMS`), what its slots stand for: `\DeclareTextSymbol`, `\DeclareTextAccent`
+/// and `\DeclareTextComposite` in the encoding's `.def` file name the commands, `tuenc.def` their characters.
 /// `\{` sets slot 102 of an OMS font, which is `{`, not `f`.
-fn encoding_slots(analysis: &Analysis) -> HashMap<String, HashMap<u32, char>> {
+fn encoding_slots(analysis: &Analysis) -> HashMap<String, Slots> {
     let roots = &analysis.distribution.roots;
     let read =
         |name: &str| crate::caches::distribution::tex_file(roots, name).and_then(|p| std::fs::read_to_string(p).ok());
@@ -1646,36 +1732,34 @@ fn encoding_slots(analysis: &Analysis) -> HashMap<String, HashMap<u32, char>> {
         return out;
     }
     let Some(unicode) = read("tuenc.def") else { return out };
-    let points = unicode_points(&unicode);
+    let unicode = std::rc::Rc::new(Unicode::of(&unicode));
+    let slot = |n: &str| match n.as_bytes()[0] {
+        b'"' => u32::from_str_radix(&n[1..], 16).ok(),
+        b'\'' => u32::from_str_radix(&n[1..], 8).ok(),
+        _ => n.parse().ok(),
+    };
     for encoding in encodings {
         let Some(def) = read(&format!("{}enc.def", encoding.to_lowercase())) else { continue };
-        let symbol = regex::Regex::new(&format!(
-            r#"\\DeclareTextSymbol\{{\\(\w+)\}}\{{{}\}}\{{(\d+|"[0-9A-Fa-f]+|'[0-7]+)\}}"#,
-            regex::escape(encoding)
-        ))
-        .expect("symbol regex");
-        let slot = |n: &str| match n.as_bytes()[0] {
-            b'"' => u32::from_str_radix(&n[1..], 16).ok(),
-            b'\'' => u32::from_str_radix(&n[1..], 8).ok(),
-            _ => n.parse().ok(),
+        // the command, a composite's base and the slot
+        let rows = |kind: &str| -> Vec<(String, Option<String>, u32)> {
+            let row = regex::Regex::new(&format!(
+                r#"\\DeclareText{kind}\{{\\([^}}]+)\}}\s*\{{{}\}}\s*(?:\{{([^}}]*)\}})?\{{(\d+|"[0-9A-Fa-f]+|'[0-7]+)\}}"#,
+                regex::escape(encoding)
+            ))
+            .expect("slot regex");
+            row.captures_iter(&def)
+                .filter_map(|c| Some((c[1].to_string(), c.get(2).map(|b| b.as_str().to_string()), slot(&c[3])?)))
+                .collect()
         };
-        let table: HashMap<u32, char> =
-            symbol.captures_iter(&def).filter_map(|c| Some((slot(&c[2])?, *points.get(&c[1])?))).collect();
-        out.insert(encoding.to_string(), table);
+        let composed = |(command, of, slot): (String, Option<String>, u32)| {
+            Some((slot, *unicode.composites.get(&(command, base(&unicode.symbols, &of?)?))?))
+        };
+        let mut symbols: HashMap<u32, char> = rows("Composite").into_iter().filter_map(composed).collect();
+        symbols.extend(rows("Symbol").into_iter().filter_map(|(c, _, slot)| Some((slot, *unicode.symbols.get(&c)?))));
+        let accents = rows("Accent").into_iter().map(|(command, _, slot)| (slot, command)).collect();
+        out.insert(encoding.to_string(), Slots { symbols, accents, unicode: unicode.clone() });
     }
     out
-}
-
-/// The code point `tuenc.def` gives each text symbol: `\DeclareUnicodeSymbol`,
-/// before 2020 `\DeclareTextSymbol` with `\UnicodeEncodingName`.
-fn unicode_points(tuenc: &str) -> HashMap<&str, char> {
-    let code = regex::Regex::new(
-        r#"\\Declare(?:Unicode|Text)Symbol\{\\(\w+)\}\s*(?:\\UnicodeEncodingName\s*)?\{"([0-9A-Fa-f]+)\}"#,
-    )
-    .expect("tuenc regex");
-    code.captures_iter(tuenc)
-        .filter_map(|c| Some((c.get(1)?.as_str(), char::from_u32(u32::from_str_radix(&c[2], 16).ok()?)?)))
-        .collect()
 }
 
 /// A character as typeset text: satex's private-use sentinels vanish.
@@ -7804,7 +7888,7 @@ mod tests {
         let old = r#"\DeclareTextSymbol{\textbraceleft}       \UnicodeEncodingName{"007B}"#;
         let new = r#"\DeclareUnicodeSymbol{\textbraceright}{"007D}"#;
         let text = format!("{old}\n{new}");
-        let points = super::unicode_points(&text);
+        let points = super::Unicode::of(&text).symbols;
         assert_eq!(points.get("textbraceleft"), Some(&'{'));
         assert_eq!(points.get("textbraceright"), Some(&'}'));
     }

@@ -485,11 +485,14 @@ pub fn github(url: &str) -> Option<(String, Option<String>)> {
 pub fn import(from: &str, cfg: &TemplatesConfig) -> Result<Project, String> {
     let local = Path::new(from);
     let (files, location, sha) = if local.is_dir() {
-        (folder(local, cfg)?, local.display().to_string(), None)
+        (without_build(local, folder(local, cfg)?), local.display().to_string(), None)
     } else if local.is_file() {
         let bytes = std::fs::read(local).map_err(|e| format!("{from}: {e}"))?;
         (unzip(&bytes, cfg)?, local.display().to_string(), Some(sha256(&bytes)))
     } else {
+        if !from.contains("://") && github(from).is_none() {
+            return Err(format!("{from}: no such file or folder"));
+        }
         let (url, sub) = github(from).unwrap_or_else(|| (from.to_string(), None));
         if !cfg.fetch {
             return Err(format!("{from}: fetching is off (`templates.fetch`)"));
@@ -535,6 +538,20 @@ pub fn main_of(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
         .map(|(n, _)| n)
         .min_by_key(|n| (n.matches('/').count(), !n.ends_with("main.tex"), n.len()))
         .cloned()
+}
+
+/// The `files` of `dir` without what a build of them wrote: the `.aux`, `.log` and their kin, and the
+/// main document's PDF. A `.bbl` stays (it may be shipped for want of the `.bib`), as does any other
+/// PDF: it may be a figure.
+fn without_build(dir: &Path, files: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
+    let mut files: BTreeMap<String, Vec<u8>> = files.into_iter().collect();
+    let pdf = main_of(&files).and_then(|m| Some(format!("{}.pdf", m.strip_suffix(".tex")?)));
+    let load = crate::project::config::Load::default();
+    files.retain(|name, _| {
+        let built = load.is_build_file(&dir.join(name)) && !name.ends_with(".bbl");
+        !built && !name.contains(".synctex") && pdf.as_deref() != Some(name)
+    });
+    files.into_iter().collect()
 }
 
 /// A local folder's files, as an archive's are taken: links not followed, sizes capped.

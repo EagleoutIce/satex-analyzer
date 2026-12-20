@@ -1042,7 +1042,7 @@ mod tests {
         if Command::new("flock").arg("-V").output().is_err() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("satex-board-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("satex-board-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let lock = dir.join("held.lock");
         let quiet = || Stdio::null();

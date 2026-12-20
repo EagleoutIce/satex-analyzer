@@ -472,11 +472,17 @@ pub fn answer_request(body: &Json, analysis: &crate::analysis::machine::Analysis
         .then(|| queries.iter().map(|entry| answer(analysis, source, entry)).collect())
 }
 
+/// The document `request` names as its `file`, if it does.
+pub fn request_file(request: &str) -> Result<Option<std::path::PathBuf>, String> {
+    let body: Json = serde_json::from_str(&read_request(request)?).map_err(|e| format!("{request}: {e}"))?;
+    Ok(body.get("file").and_then(Json::as_str).map(std::path::PathBuf::from))
+}
+
 fn read_request(request: &str) -> Result<String, String> {
     if request == "-" {
-        let mut buf = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf).map_err(|e| e.to_string())?;
-        return Ok(buf);
+        // read once, asked for twice: the settings are its document's
+        static PIPED: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
+        return PIPED.get_or_init(|| std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())).clone();
     }
     std::fs::read_to_string(request).map_err(|e| format!("{request}: {e}"))
 }

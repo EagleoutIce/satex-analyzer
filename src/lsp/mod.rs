@@ -32,8 +32,11 @@ mod bib;
 pub use batch::lines;
 mod dialogs;
 mod directive;
+mod disk;
+mod frames;
 mod graphic;
 mod handlers;
+pub use disk::Configure;
 pub mod knowledge;
 mod labels;
 pub(crate) mod plugins;
@@ -60,7 +63,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError, select};
-use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
+use frames::{Client, In, Out};
+use lsp_server::{ErrorCode, Message, Notification, Request, Response};
 use lsp_types::{
     CodeActionParams, CodeActionProviderCapability, CompletionOptions, CompletionParams, DidChangeTextDocumentParams,
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentHighlightParams,
@@ -164,15 +168,17 @@ fn process_exists(pid: u32) -> bool {
 }
 
 #[cfg_attr(target_os = "emscripten", allow(unreachable_code))]
-pub fn serve(cfg: Config, root: PathBuf, main: Option<PathBuf>) -> Result<(), String> {
+pub fn serve(cfg: Config, configure: Configure, root: PathBuf, main: Option<PathBuf>) -> Result<(), String> {
     #[cfg(target_os = "emscripten")]
-    wasm::serve(cfg, root, main);
-    let (connection, io_threads) = match cfg.lsp.port {
-        Some(port) => Connection::listen((cfg.lsp.host.as_str(), port)).map_err(|e| e.to_string())?,
-        None => Connection::stdio(),
+    wasm::serve(cfg, configure, root, main);
+    let client = frames::open(cfg.lsp.port.map(|port| (cfg.lsp.host.as_str(), port)))?;
+    let params = match initialize(&client) {
+        Ok(params) => params,
+        Err(why) => {
+            client.close();
+            return Err(why);
+        }
     };
-    let params =
-        connection.initialize(serde_json::to_value(server_capabilities()).unwrap()).map_err(|e| e.to_string())?;
     // The folder the client opened, in its own spelling: the working
     // directory is the resolved one, and a folder opened through a symlink
     // must be answered under the symlink (#17).
@@ -192,7 +198,7 @@ pub fn serve(cfg: Config, root: PathBuf, main: Option<PathBuf>) -> Result<(), St
     // First start: the background build question, as the terminal asks it.
     let setup = cfg.clone();
     if let Some(ask) = setup_prompt(&setup) {
-        let _ = connection.sender.send(Message::Request(ask));
+        let _ = client.out.send(Message::Request(ask).into());
     }
     let debounce = Duration::from_millis(cfg.lsp.debounce_ms.max(1));
     let hovers = Hovers::default();
@@ -212,21 +218,17 @@ pub fn serve(cfg: Config, root: PathBuf, main: Option<PathBuf>) -> Result<(), St
         .stack_size(cfg.limits.stack.as_u64() as usize)
         .spawn(move || {
             handlers::VIEW.with_borrow_mut(|view| named.iter().for_each(|r| view.add(r)));
-            let engine = Engine::new(cfg, root, main, outbox).with_hovers(engine_hovers).with_folders(named);
+            let engine = Engine::new(cfg, configure, root, main, outbox).with_hovers(engine_hovers).with_folders(named);
             engine_loop(engine_rx.clone(), Engine { inbox: Some(engine_rx), ..engine }, debounce)
         })
         .map_err(|e| e.to_string())?;
 
-    let result = main_loop(&connection, &engine_tx, &outbox_rx, &hovers, &refreshes(&params), &setup);
+    let result = main_loop(&client, &engine_tx, &outbox_rx, &hovers, &params, &setup);
     crate::analysis::probe::stop_all();
     let _ = engine_tx.send(EngineMsg::Shutdown);
     let _ = engine.join();
     crate::util::progress::listen(None);
-    // The writer thread only stops once every `Sender` feeding it is gone
-    // (`Connection::sender` among them), so it has to be dropped before
-    // `io_threads.join()` can return.
-    drop(connection);
-    io_threads.join().map_err(|e| e.to_string())?;
+    client.close();
     result
 }
 
@@ -273,14 +275,65 @@ fn server_capabilities() -> ServerCapabilities {
 
 // --- connection thread: frames JSON-RPC, forwards to the engine --------
 
+/// The error a request gets outside the session: before `initialize`, after `shutdown`.
+fn refused(req: Request, code: ErrorCode, when: &str) -> Out {
+    Message::Response(Response::new_err(req.id, code as i32, format!("`{}` {when}", req.method))).into()
+}
+
+const NO_SHUTDOWN: &str = "the language client sent `exit` without `shutdown`";
+
+/// Waits for `initialize` and answers it: its params.
+fn initialize(client: &Client) -> Result<Json, String> {
+    loop {
+        match client.incoming.recv() {
+            Ok(In::Message(Message::Request(req))) if req.method == "initialize" => {
+                let result = serde_json::json!({ "capabilities": server_capabilities() });
+                let _ = client.out.send(Message::Response(Response::new_ok(req.id, result)).into());
+                return Ok(req.params);
+            }
+            Ok(In::Message(Message::Request(req))) => {
+                let _ = client.out.send(refused(req, ErrorCode::ServerNotInitialized, "came before `initialize`"));
+            }
+            Ok(In::Message(Message::Notification(not))) if not.method == "exit" => return Err(NO_SHUTDOWN.into()),
+            Ok(In::Message(_)) => {}
+            Ok(In::Refused(error)) => drop(client.out.send(Out::Refused(error))),
+            Ok(In::End(Some(why))) => return Err(why),
+            Ok(In::End(None)) | Err(_) => {
+                return Err("the language client closed the connection before `initialize`".into());
+            }
+        }
+    }
+}
+
+/// How long the server waits for `exit` after `shutdown`.
+const EXIT_WAIT: Duration = Duration::from_secs(30);
+
+/// After `shutdown`: refuses every request until `exit`, or until the client is gone.
+fn await_exit(client: &Client) -> Result<(), String> {
+    loop {
+        match client.incoming.recv_timeout(EXIT_WAIT) {
+            Ok(In::Message(Message::Request(req))) => {
+                let _ = client.out.send(refused(req, ErrorCode::InvalidRequest, "came after `shutdown`"));
+            }
+            Ok(In::Message(Message::Notification(not))) if not.method == "exit" => return Ok(()),
+            Ok(In::Message(_)) => {}
+            Ok(In::Refused(error)) => drop(client.out.send(Out::Refused(error))),
+            Ok(In::End(_)) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(RecvTimeoutError::Timeout) => return Err("the language client sent no `exit` after `shutdown`".into()),
+        }
+    }
+}
+
 fn main_loop(
-    connection: &Connection,
+    client: &Client,
     engine_tx: &Sender<EngineMsg>,
     outbox: &Receiver<Notification>,
     hovers: &Hovers,
-    refreshes: &[&str],
+    params: &Json,
     setup: &Config,
 ) -> Result<(), String> {
+    let refreshes = refreshes(params);
+    let say = |m: Message| drop(client.out.send(m.into()));
     // The open documents' text, to find the name under a hover here.
     let mut texts: HashMap<Uri, String> = HashMap::default();
     let mut prompts: HashMap<lsp_server::RequestId, Json> = HashMap::default();
@@ -288,21 +341,40 @@ fn main_loop(
     let mut refreshed = 0u64;
     loop {
         select! {
-            recv(connection.receiver) -> msg => {
+            recv(client.incoming) -> msg => {
+                let msg = match msg {
+                    Ok(In::Message(msg)) => msg,
+                    Ok(In::Refused(error)) => {
+                        let _ = client.out.send(Out::Refused(error));
+                        continue;
+                    }
+                    Ok(In::End(why)) => return why.map_or(Ok(()), Err),
+                    Err(_) => return Ok(()),
+                };
                 match msg {
-                    Ok(Message::Request(req)) => {
-                        if connection.handle_shutdown(&req).map_err(|e| e.to_string())? {
-                            return Ok(());
+                    Message::Request(req) => {
+                        match req.method.as_str() {
+                            "shutdown" => {
+                                say(Message::Response(Response::new_ok(req.id, ())));
+                                // nothing asks for the run under way any more
+                                crate::analysis::probe::stop_all();
+                                return await_exit(client);
+                            }
+                            "initialize" => {
+                                let _ = client.out.send(refused(req, ErrorCode::InvalidRequest, "came twice"));
+                                continue;
+                            }
+                            _ => {}
                         }
                         let cards = rule_cards(&req, &findings);
                         if let Some(hover) = kept_hover(&req, &texts, hovers).or_else(|| linked(&req, |uri| texts.get(uri))) {
-                            let _ = connection.sender.send(Message::Response(with_cards(Response::new_ok(req.id, hover), cards)));
+                            say(Message::Response(with_cards(Response::new_ok(req.id, hover), cards)));
                             continue;
                         }
                         // Each request waits for its answer on a thread of its own: one the engine holds
                         // until its run ends (a code action) never holds the requests behind it.
                         let (handed, reached) = crossbeam_channel::bounded::<()>(1);
-                        let (engine, out) = (engine_tx.clone(), connection.sender.clone());
+                        let (engine, out) = (engine_tx.clone(), client.out.clone());
                         std::thread::spawn(move || {
                             let mut handed = Some(handed);
                             let mut send = |m| {
@@ -311,12 +383,18 @@ fn main_loop(
                                 sent
                             };
                             let response = respond(&mut send, req);
-                            let _ = out.send(Message::Response(with_cards(response, cards)));
+                            let _ = out.send(Message::Response(with_cards(response, cards)).into());
                         });
                         // The request reaches the engine before the next edit does: it is of the text it saw.
                         let _ = reached.recv();
                     }
-                    Ok(Message::Notification(not)) => {
+                    Message::Notification(not) if not.method == "exit" => return Err(NO_SHUTDOWN.into()),
+                    Message::Notification(not) if not.method == "initialized" => {
+                        if watches(params) {
+                            say(Message::Request(watch_files()));
+                        }
+                    }
+                    Message::Notification(not) => {
                         if let Some(m) = notification(not, |uri| texts.get(uri).map(String::as_str)) {
                             match &m {
                                 EngineMsg::Open(uri, _, text, _) | EngineMsg::Change(uri, text, _) => {
@@ -331,10 +409,10 @@ fn main_loop(
                             to_engine(engine_tx, m);
                         }
                     }
-                    Ok(Message::Response(answer)) if answer.id == SETUP_ID.to_string().into() => {
+                    Message::Response(answer) if answer.id == SETUP_ID.to_string().into() => {
                         setup_answered(setup, answer_title(&answer));
                     }
-                    Ok(Message::Response(answer)) => {
+                    Message::Response(answer) => {
                         if let Some(candidate) = prompts.remove(&answer.id) {
                             if answer_title(&answer) == Some(SHOW_FIRST) {
                                 let first = &candidate["first"];
@@ -343,9 +421,9 @@ fn main_loop(
                                 let uri = handlers::path_uri(first["path"].as_str().unwrap_or_default());
                                 let params = serde_json::json!({ "uri": uri, "takeFocus": true, "selection": { "start": pos, "end": pos } });
                                 let id = lsp_server::RequestId::from(format!("satex-show-{}", prompts.len()));
-                                let _ = connection.sender.send(Message::Request(Request::new(id, "window/showDocument".into(), params)));
+                                say(Message::Request(Request::new(id, "window/showDocument".into(), params)));
                                 let id = lsp_server::RequestId::from(format!("satex-style-{}-again", answer.id));
-                                let _ = connection.sender.send(Message::Request(style_prompt(id.clone(), &candidate)));
+                                say(Message::Request(style_prompt(id.clone(), &candidate)));
                                 prompts.insert(id, candidate);
                             } else if let Some(choice) = style_choice(&answer) {
                                 let code = candidate["code"].as_str().unwrap_or_default().to_string();
@@ -353,22 +431,21 @@ fn main_loop(
                             }
                         }
                     }
-                    Err(_) => return Ok(()),
                 }
             }
             recv(outbox) -> note => match note {
                 Ok(note) if note.method == REFRESH => {
-                    for method in refreshes {
+                    for method in &refreshes {
                         refreshed += 1;
                         let id = lsp_server::RequestId::from(format!("satex-refresh-{refreshed}"));
-                        let _ = connection.sender.send(Message::Request(Request::new(id, method.to_string(), Json::Null)));
+                        say(Message::Request(Request::new(id, method.to_string(), Json::Null)));
                     }
                 }
                 Ok(note) if note.method == STYLE_NOTIFICATION => {
                     for candidate in note.params["candidates"].as_array().into_iter().flatten() {
                         let id = lsp_server::RequestId::from(format!("satex-style-{}", prompts.len()));
                         prompts.insert(id.clone(), candidate.clone());
-                        let _ = connection.sender.send(Message::Request(style_prompt(id, candidate)));
+                        say(Message::Request(style_prompt(id, candidate)));
                     }
                 }
                 Ok(note) => {
@@ -378,7 +455,7 @@ fn main_loop(
                         let rules = params.diagnostics.iter().filter_map(|d| Some((d.range, d.data.as_ref()?.get("rule")?.as_str()?.to_string())));
                         findings.insert(params.uri.clone(), rules.collect());
                     }
-                    let _ = connection.sender.send(Message::Notification(note));
+                    say(Message::Notification(note));
                 }
                 Err(_) => {}
             }
@@ -448,6 +525,21 @@ fn refreshes(params: &Json) -> Vec<&'static str> {
         .into_iter()
         .filter_map(|(feature, method)| takes(feature).then_some(method))
         .collect()
+}
+
+/// Whether the client tells of changed files once asked to (`client/registerCapability`).
+fn watches(params: &Json) -> bool {
+    params["capabilities"]["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"] == true
+}
+
+/// Asks the client to tell of every changed file: a run may read any. The server looks itself too
+/// ([`Engine::look`]), this only makes it look at once.
+fn watch_files() -> Request {
+    let method = "workspace/didChangeWatchedFiles";
+    let options = serde_json::json!({ "watchers": [{ "globPattern": "**/*" }] });
+    let params =
+        serde_json::json!({ "registrations": [{ "id": "satex-files", "method": method, "registerOptions": options }] });
+    Request::new("satex-files".to_string().into(), "client/registerCapability".into(), params)
 }
 
 /// The findings of a build's unfinished run that no later run changes: `{uri, diagnostics, version}`.
@@ -601,8 +693,19 @@ fn to_engine(engine_tx: &Sender<EngineMsg>, msg: EngineMsg) -> bool {
     engine_tx.send(msg).is_ok()
 }
 
-/// What `dispatch` says of a method it does not know: answered with the protocol's own code.
-const NO_METHOD: &str = "method not found";
+/// Why a request has no result: the protocol's code for it, and the reason.
+struct Failure(ErrorCode, String);
+
+impl From<String> for Failure {
+    fn from(why: String) -> Failure {
+        Failure(ErrorCode::InternalError, why)
+    }
+}
+
+/// A request's parameters, read as `T`.
+fn params_of<T: serde::de::DeserializeOwned>(params: Json) -> Result<T, Failure> {
+    serde_json::from_value(params).map_err(|e| Failure(ErrorCode::InvalidParams, format!("wrong parameters: {e}")))
+}
 
 /// `req` answered through `send`, which hands a message to the engine.
 fn respond(send: Send<'_>, req: Request) -> Response {
@@ -611,11 +714,7 @@ fn respond(send: Send<'_>, req: Request) -> Response {
     match dispatch(send, req) {
         // the answer moves in: `new_ok` would build a second tree of it
         Ok(value) => Response { id, response_result: Ok(value) },
-        Err(message) => {
-            let code =
-                if message.starts_with(NO_METHOD) { ErrorCode::MethodNotFound } else { ErrorCode::InternalError };
-            Response::new_err(id, code as i32, format!("{method}: {message}"))
-        }
+        Err(Failure(code, why)) => Response::new_err(id, code as i32, format!("{method}: {why}")),
     }
 }
 
@@ -634,54 +733,55 @@ fn ask<T>(engine_tx: Send<'_>, build: impl FnOnce(Sender<T>) -> EngineMsg) -> Re
     reply_rx.recv().map_err(|_| stopped())
 }
 
-fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, String> {
+fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
     let params = req.params;
+    let wrong = |why: &str| Failure(ErrorCode::InvalidParams, why.to_string());
     match req.method.as_str() {
         // What the document's paragraphs set, as `satex query typeset` has it.
         "satex/typeset" => {
-            let uri: Uri = serde_json::from_value(params["textDocument"]["uri"].clone()).map_err(|e| e.to_string())?;
+            let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
             Ok(Json::Array(ask(engine_tx, |reply| EngineMsg::Typeset(uri, reply))?))
         }
         // The typesetting plugins (`crate::plugins::typeset`), from the last finished run: never wait for a run.
         "satex/hyphenate" | "satex/break" | "satex/mathwidths" | "satex/commandText" | "satex/fontAt" => {
-            let uri: Uri = serde_json::from_value(params["textDocument"]["uri"].clone()).map_err(|e| e.to_string())?;
+            let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
             let method = req.method.clone();
             Ok(ask(engine_tx, |reply| EngineMsg::Typesetting(uri, method, params, reply))?)
         }
         // The cache report of the last analysis: which kernel, class and package caches it reused or rebuilt.
         // What the build wrote to each file, `null` where not known.
         "satex/written" => {
-            let uri: Uri = serde_json::from_value(params["textDocument"]["uri"].clone()).map_err(|e| e.to_string())?;
+            let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
             Ok(Json::Array(ask(engine_tx, |reply| EngineMsg::Written(uri, reply))?))
         }
         // Whether a build of the document as it was built (`built`, its text now `now`) gives what a build of
         // its text now gives: the incremental plugin that proves it, `null` where none does.
         // `file`, not `textDocument`: asked as the keys come, it sends no text ahead of it.
         "satex/holds" => {
-            let uri: Uri = serde_json::from_value(params["file"].clone()).map_err(|e| e.to_string())?;
-            let texts = serde_json::from_value(params.clone()).map_err(|e| e.to_string())?;
+            let uri: Uri = params_of(params["file"].clone())?;
+            let texts = params_of(params.clone())?;
             Ok(ask(engine_tx, |reply| EngineMsg::Holds(uri, texts, reply))?)
         }
         "satex/caches" => {
-            let uri: Uri = serde_json::from_value(params["textDocument"]["uri"].clone()).map_err(|e| e.to_string())?;
+            let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
             Ok(serde_json::to_value(ask(engine_tx, |reply| EngineMsg::Caches(uri, reply))?).unwrap())
         }
         "textDocument/hover" => {
-            let p: HoverParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: HoverParams = params_of(params)?;
             let uri = p.text_document_position_params.text_document.uri;
             let pos = p.text_document_position_params.position;
             let hover = ask(engine_tx, |reply| EngineMsg::Hover(uri, pos, reply))?;
             Ok(serde_json::to_value(hover).unwrap())
         }
         "textDocument/definition" => {
-            let p: GotoDefinitionParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: GotoDefinitionParams = params_of(params)?;
             let uri = p.text_document_position_params.text_document.uri;
             let pos = p.text_document_position_params.position;
             let def = ask(engine_tx, |reply| EngineMsg::Definition(uri, pos, reply))?;
             Ok(serde_json::to_value(def).unwrap())
         }
         "textDocument/references" => {
-            let p: ReferenceParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: ReferenceParams = params_of(params)?;
             let uri = p.text_document_position.text_document.uri;
             let pos = p.text_document_position.position;
             let declarations = p.context.include_declaration;
@@ -689,58 +789,58 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, String> {
             Ok(serde_json::to_value(refs).unwrap())
         }
         "textDocument/signatureHelp" => {
-            let p: lsp_types::SignatureHelpParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: lsp_types::SignatureHelpParams = params_of(params)?;
             let uri = p.text_document_position_params.text_document.uri;
             let pos = p.text_document_position_params.position;
             let help = ask(engine_tx, |reply| EngineMsg::SignatureHelp(uri, pos, reply))?;
             Ok(serde_json::to_value(help).unwrap())
         }
         "textDocument/completion" => {
-            let p: CompletionParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: CompletionParams = params_of(params)?;
             let uri = p.text_document_position.text_document.uri;
             let pos = p.text_document_position.position;
             let items = ask(engine_tx, |reply| EngineMsg::Completion(uri, pos, reply))?;
             Ok(serde_json::to_value(items).unwrap())
         }
         "completionItem/resolve" => {
-            let item: lsp_types::CompletionItem = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let item: lsp_types::CompletionItem = params_of(params)?;
             let item = ask(engine_tx, |reply| EngineMsg::Resolve(Box::new(item), reply))?;
             Ok(serde_json::to_value(item).unwrap())
         }
         "textDocument/documentSymbol" => {
-            let p: DocumentSymbolParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: DocumentSymbolParams = params_of(params)?;
             let symbols = ask(engine_tx, |reply| EngineMsg::DocumentSymbol(p.text_document.uri, reply))?;
             Ok(serde_json::to_value(symbols).unwrap())
         }
         "textDocument/documentHighlight" => {
-            let p: DocumentHighlightParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: DocumentHighlightParams = params_of(params)?;
             let uri = p.text_document_position_params.text_document.uri;
             let pos = p.text_document_position_params.position;
             let out = ask(engine_tx, |reply| EngineMsg::Highlight(uri, pos, reply))?;
             Ok(serde_json::to_value(out).unwrap())
         }
         "textDocument/documentColor" => {
-            let p: lsp_types::DocumentColorParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: lsp_types::DocumentColorParams = params_of(params)?;
             let out = ask(engine_tx, |reply| EngineMsg::Colors(p.text_document.uri, reply))?;
             Ok(serde_json::to_value(out).unwrap())
         }
         "textDocument/documentLink" => {
-            let p: lsp_types::DocumentLinkParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: lsp_types::DocumentLinkParams = params_of(params)?;
             let out = ask(engine_tx, |reply| EngineMsg::Links(p.text_document.uri, reply))?;
             Ok(serde_json::to_value(out).unwrap())
         }
         "textDocument/colorPresentation" => {
-            let p: lsp_types::ColorPresentationParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: lsp_types::ColorPresentationParams = params_of(params)?;
             let out = ask(engine_tx, |reply| EngineMsg::Presentation(p.text_document.uri, p.range, p.color, reply))?;
             Ok(serde_json::to_value(out).unwrap())
         }
         "textDocument/inlayHint" => {
-            let p: lsp_types::InlayHintParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: lsp_types::InlayHintParams = params_of(params)?;
             let out = ask(engine_tx, |reply| EngineMsg::Inlays(p.text_document.uri, reply))?;
             Ok(serde_json::to_value(out).unwrap())
         }
         "textDocument/codeLens" => {
-            let p: lsp_types::CodeLensParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: lsp_types::CodeLensParams = params_of(params)?;
             let out = ask(engine_tx, |reply| EngineMsg::Lenses(p.text_document.uri, reply))?;
             Ok(serde_json::to_value(out).unwrap())
         }
@@ -756,28 +856,28 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, String> {
                 #[serde(default)]
                 plugin: Option<String>,
             }
-            let p: ViewParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: ViewParams = params_of(params)?;
             Ok(Json::Array(ask(engine_tx, |reply| EngineMsg::View(p.doc.uri, p.position, p.plugin, reply))?))
         }
         "textDocument/prepareRename" => {
-            let p: lsp_types::TextDocumentPositionParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: lsp_types::TextDocumentPositionParams = params_of(params)?;
             let out = ask(engine_tx, |reply| EngineMsg::PrepareRename(p.text_document.uri, p.position, reply))?;
             Ok(serde_json::to_value(out).unwrap())
         }
         "textDocument/rename" => {
-            let p: RenameParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: RenameParams = params_of(params)?;
             let uri = p.text_document_position.text_document.uri;
             let pos = p.text_document_position.position;
             let edit = ask(engine_tx, |reply| EngineMsg::Rename(uri, pos, p.new_name, reply))??;
             Ok(serde_json::to_value(edit).unwrap())
         }
         "workspace/symbol" => {
-            let p: lsp_types::WorkspaceSymbolParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: lsp_types::WorkspaceSymbolParams = params_of(params)?;
             let symbols = ask(engine_tx, |reply| EngineMsg::WorkspaceSymbol(p.query, reply))?;
             Ok(serde_json::to_value(symbols).unwrap())
         }
         "textDocument/codeAction" => {
-            let p: CodeActionParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: CodeActionParams = params_of(params)?;
             let uri = p.text_document.uri;
             let mut actions = ask(engine_tx, |reply| EngineMsg::CodeAction(uri.clone(), p.range.start, reply))?;
             let dialogs = ask(engine_tx, |reply| EngineMsg::Dialog(Ask::Actions(uri, p.range), reply))??;
@@ -786,39 +886,40 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, String> {
         }
         // The table and image dialogs (`dialogs.rs`): their state, the text they write.
         "satex/dialog" => {
-            let uri: Uri = serde_json::from_value(params["textDocument"]["uri"].clone()).map_err(|e| e.to_string())?;
-            let pos: Position = serde_json::from_value(params["position"].clone()).map_err(|e| e.to_string())?;
-            ask(engine_tx, |reply| EngineMsg::Dialog(Ask::Open(uri, pos), reply))?
+            let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
+            let pos: Position = params_of(params["position"].clone())?;
+            Ok(ask(engine_tx, |reply| EngineMsg::Dialog(Ask::Open(uri, pos), reply))??)
         }
         "satex/dialogApply" => {
-            let uri: Uri = serde_json::from_value(params["textDocument"]["uri"].clone()).map_err(|e| e.to_string())?;
-            ask(engine_tx, |reply| EngineMsg::Dialog(Ask::Apply(uri, params), reply))?
+            let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
+            Ok(ask(engine_tx, |reply| EngineMsg::Dialog(Ask::Apply(uri, params), reply))??)
         }
         "satex/templates" => Ok(crate::lsp::templates::listing()),
-        NEW_COMMAND => ask(engine_tx, |reply| EngineMsg::NewDocument(params, reply))?,
+        NEW_COMMAND => Ok(ask(engine_tx, |reply| EngineMsg::NewDocument(params, reply))??),
         "workspace/executeCommand" => {
-            let p: ExecuteCommandParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let p: ExecuteCommandParams = params_of(params)?;
             if p.command == NEW_COMMAND {
                 let arg = p.arguments.into_iter().next().unwrap_or_default();
-                return ask(engine_tx, |reply| EngineMsg::NewDocument(arg, reply))?;
+                return Ok(ask(engine_tx, |reply| EngineMsg::NewDocument(arg, reply))??);
             }
             if p.command == STYLE_COMMAND {
                 let arg = p.arguments.first().cloned().unwrap_or_default();
-                let code = arg["code"].as_str().ok_or("expected `{code, answer}`")?.to_string();
+                let code = arg["code"].as_str().ok_or_else(|| wrong("expected `{code, answer}`"))?.to_string();
                 let choice = match arg["answer"].as_str() {
                     Some("off") => crate::project::config::StyleChoice::Off,
                     Some("keep") => crate::project::config::StyleChoice::Keep,
-                    _ => return Err("`answer` is `off` or `keep`".into()),
+                    _ => return Err(wrong("`answer` is `off` or `keep`")),
                 };
-                return ask(engine_tx, |reply| EngineMsg::Style(code, choice, reply))?;
+                return Ok(ask(engine_tx, |reply| EngineMsg::Style(code, choice, reply))??);
             }
             if p.command != EXECUTE_COMMAND {
-                return Err(format!("unknown command `{}`. This server only runs `{EXECUTE_COMMAND}`", p.command));
+                return Err(wrong(&format!("unknown command `{}`", p.command)));
             }
-            let body = p.arguments.into_iter().next().ok_or("expected one argument: a `satex query --request` body")?;
-            ask(engine_tx, |reply| EngineMsg::ExecuteCommand(body, reply))?.map(Json::Array)
+            let body = p.arguments.into_iter().next();
+            let body = body.ok_or_else(|| wrong("expected one argument: a `satex query --request` body"))?;
+            Ok(Json::Array(ask(engine_tx, |reply| EngineMsg::ExecuteCommand(body, reply))??))
         }
-        other => Err(format!("{NO_METHOD}: {other}")),
+        _ => Err(Failure(ErrorCode::MethodNotFound, "this server has no such method".into())),
     }
 }
 
@@ -849,6 +950,7 @@ fn notification<'a>(not: Notification, text_of: impl Fn(&Uri) -> Option<&'a str>
         "textDocument/didSave" => serde_json::from_value::<DidSaveTextDocumentParams>(not.params)
             .ok()
             .and_then(|p| p.text.map(|text| EngineMsg::Change(p.text_document.uri, text, None))),
+        "workspace/didChangeWatchedFiles" => Some(EngineMsg::Files),
         "textDocument/didClose" => serde_json::from_value::<DidCloseTextDocumentParams>(not.params)
             .ok()
             .map(|p| EngineMsg::Close(p.text_document.uri)),
@@ -885,6 +987,8 @@ enum EngineMsg {
     /// A document's new text, with the version an edit gives it (a save gives none).
     Change(Uri, String, Option<i32>),
     Close(Uri),
+    /// The client saw files change on disk.
+    Files,
     Hover(Uri, Position, Sender<Option<Hover>>),
     Definition(Uri, Position, Sender<Option<lsp_types::GotoDefinitionResponse>>),
     References(Uri, Position, bool, Sender<Option<Vec<Location>>>),
@@ -1042,6 +1146,7 @@ struct Run {
     /// What it read outside the open texts ([`crate::caches::document::reads_of`]),
     /// `None` when unlogged: it stands only while each still holds.
     outside: Option<Vec<crate::project::overlay::Read>>,
+    cfg: &'static Config,
 }
 
 /// The workspace folders the client named, else its root.
@@ -1072,8 +1177,19 @@ struct Engine {
     dirty: Vec<Uri>,
     /// When the last analysis began: an edit after a quiet spell runs at once.
     flushed: Option<std::time::Instant>,
-    /// Leaked once per server: the checkpoints of a run hold it.
+    /// The server's own settings. A root runs under its own ([`Engine::settings_of`]).
     cfg: &'static Config,
+    configure: Configure,
+    /// What [`Self::cfg`] stands on.
+    own: disk::Settings,
+    /// Each root's settings, by its [`canonical`] path.
+    settings: HashMap<PathBuf, disk::Settings>,
+    /// Every settings in use so far, by their text. Leaked: the checkpoints of a run hold them.
+    configs: HashMap<String, &'static Config>,
+    /// What the folders of the open documents hold.
+    around: HashMap<PathBuf, disk::Around>,
+    /// Files changed, as the client says: [`Engine::look`] is due.
+    unlooked: bool,
     root: PathBuf,
     /// The folders the client opened, none when it named none: a file of another repository than
     /// theirs is taken as given.
@@ -1086,6 +1202,8 @@ struct Engine {
     owners: HashMap<PathBuf, PathBuf>,
     /// The inputs no root's run was seen to read.
     orphans: HashSet<PathBuf>,
+    /// Those of them a root names, though its run never came to them: that root.
+    unreached: HashMap<PathBuf, PathBuf>,
     /// Where the engine's notifications go: diagnostics, style candidates.
     outbox: Sender<Notification>,
     /// The rules a style prompt was sent for, asked once per session.
@@ -1095,6 +1213,8 @@ struct Engine {
     hovers: Hovers,
     /// The names whose hover the engine computes while it is idle.
     prefill: std::collections::VecDeque<(Uri, String)>,
+    /// The time the hovers computed ahead since the last run took (`lsp.ahead_ms`).
+    ahead: Duration,
     /// Each document's loads, when its hovers were last kept: the kernel's
     /// and the packages' names mean the same while these do.
     preambles: HashMap<Uri, Vec<String>>,
@@ -1164,9 +1284,13 @@ impl EngineMsg {
 }
 
 impl Engine {
-    fn new(mut cfg: Config, root: PathBuf, main: Option<PathBuf>, outbox: Sender<Notification>) -> Self {
-        // Completion reads the key family an argument feeds off the calls.
-        cfg.record_arguments = true;
+    fn new(
+        cfg: Config,
+        configure: Configure,
+        root: PathBuf,
+        main: Option<PathBuf>,
+        outbox: Sender<Notification>,
+    ) -> Self {
         crate::util::progress::pause_every(cfg.lsp.pause_ms);
         let part = cfg.lsp.rows_per_message;
         // One spelling per file: a run cached under a canonical key keeps the
@@ -1174,23 +1298,32 @@ impl Engine {
         // document's own file unmatched by every per-file feature.
         let absolute = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
         let (root, main) = (absolute(root), main.map(absolute));
-        Engine {
+        let cfg: &'static Config = Box::leak(Box::new(cfg));
+        let mut engine = Engine {
             docs: HashMap::default(),
             actions: HashMap::default(),
             dirty: Vec::new(),
             flushed: None,
-            cfg: Box::leak(Box::new(cfg)),
+            cfg,
+            configure,
+            own: disk::Settings::unread(cfg),
+            settings: HashMap::default(),
+            configs: HashMap::default(),
+            around: HashMap::default(),
+            unlooked: false,
             folders: vec![root.clone()],
             root,
             main,
             runs: HashMap::default(),
             owners: HashMap::default(),
             orphans: HashSet::new(),
+            unreached: HashMap::default(),
             outbox,
             asked: HashSet::new(),
             silenced: Vec::new(),
             hovers: Hovers::default(),
             prefill: Default::default(),
+            ahead: Duration::ZERO,
             preambles: HashMap::default(),
             preamble_texts: HashMap::default(),
             stores: HashMap::default(),
@@ -1210,7 +1343,9 @@ impl Engine {
             placed: None,
             settle: None,
             lints: HashMap::default(),
-        }
+        };
+        engine.cfg = engine.settled_on(cfg.clone());
+        engine
     }
 
     /// Keeps the hovers in `hovers`, which another thread reads.
@@ -1240,6 +1375,7 @@ impl Engine {
         let Some(doc) = self.docs.get(uri) else { return };
         let (path, text) = (doc.path.clone(), doc.text.clone());
         // the versions the run reads: what its diagnostics are of
+        self.survey(self.searched(&path));
         let versions: Vec<(PathBuf, i32)> = self.docs.values().map(|d| (d.path.clone(), d.version)).collect();
         // Every open buffer is read for its file, so an `\input` of one sees
         // its unsaved text too (`crate::project::overlay`).
@@ -1443,6 +1579,8 @@ impl Engine {
         let open: Vec<&Path> = open.iter().map(PathBuf::as_path).collect();
         // the lint of the run this one may be apart from an edit: its findings stand where the edit left them
         let root = canonical(Path::new(analysis.file_name(analysis.main_file)));
+        // what the rules read of the disk, the findings stand on too
+        let recorder = crate::project::overlay::Recorder::start();
         let (mut published, candidates) = self.serving(|engine| {
             let mut laps = crate::util::progress::Laps::new(engine.cfg.verbose >= 2, "findings");
             let last = engine.lints.get(&root).map(|(run, kept)| (&**run, kept));
@@ -1459,14 +1597,32 @@ impl Engine {
             laps.lap("diagnostics");
             (published, candidates)
         });
+        let read = recorder.map(crate::project::overlay::Recorder::reads).unwrap_or_default();
+        if let Some(outside) =
+            self.runs.get_mut(&root).filter(|r| Rc::ptr_eq(&r.analysis, analysis)).and_then(|r| r.outside.as_mut())
+        {
+            outside.extend(read);
+            crate::caches::document::distinct(outside);
+        }
         let own = handlers::path_uri(&path.display().to_string());
         // Which files a document reads, and what it does, is not known without its kernel (ConTeXt).
         let unread = analysis.facts.diagnostics.iter().find(|d| d.code == "context-kernel");
         let note = match unread {
             Some(d) => Some((d.code, d.message.to_string())),
-            None => orphan.then(|| ("unreachable-file", "No root document reads this file.".to_string())),
+            None => orphan.then(|| match self.unreached.get(&canonical(path)) {
+                Some(root) => {
+                    let root = root.file_name().unwrap_or_default().to_string_lossy();
+                    ("unread-document", format!("{root} names this file, but its analysis never came to it."))
+                }
+                None => ("unreachable-file", "No root document reads this file.".to_string()),
+            }),
         };
         if let Some((own, (code, message))) = published.iter_mut().find(|p| p.uri == own).zip(note) {
+            // read apart from its root, it lacks what comes before it there: nothing found so is said
+            if code == "unread-document" {
+                own.diagnostics.clear();
+                self.actions.remove(&own.uri);
+            }
             own.diagnostics.push(lsp_types::Diagnostic {
                 severity: Some(lsp_types::DiagnosticSeverity::INFORMATION),
                 code: Some(lsp_types::NumberOrString::String(code.into())),
@@ -1475,6 +1631,8 @@ impl Engine {
                 ..Default::default()
             });
         }
+        // one closed while the rules ran shows nothing any more
+        published.retain(|p| self.docs.values().any(|d| handlers::path_uri(&d.path.display().to_string()) == p.uri));
         for p in &mut published {
             if let Some(shift) = shift.filter(|_| p.uri == own) {
                 let mut moved = serde_json::to_value(&p.diagnostics).unwrap_or_default();
@@ -1508,6 +1666,10 @@ impl Engine {
         let Some(doc) = self.docs.get(uri) else { return false };
         let (Some(analysis), Some(old)) = (doc.analysis.clone(), doc.analyzed.clone()) else { return false };
         let (path, new) = (doc.path.clone(), doc.text.clone());
+        // a file it stands on changed ([`Engine::look`])
+        if self.runs.values().any(|r| Rc::ptr_eq(&r.analysis, &analysis) && r.outside.is_none()) {
+            return false;
+        }
         if route(&path, &old) != route(&path, &new) {
             return false;
         }
@@ -1578,11 +1740,11 @@ impl Engine {
     /// all of them, `run` and `runs` said. Every finding of a rule that reads more than the text
     /// is marked provisional: this run read build files the next one reads changed (else no run
     /// follows), and a rule's facts are of the whole run, so none of them is known to stand.
-    fn between_runs(&self, root: &Path, shows: stream::Shows) -> crate::analysis::machine::BetweenRuns {
+    fn between_runs(&self, root: &Path, cfg: &Config, shows: stream::Shows) -> crate::analysis::machine::BetweenRuns {
         let (outbox, silenced, root) = (self.outbox.clone(), self.silenced.clone(), root.to_path_buf());
         let open: Vec<PathBuf> = self.docs.values().map(|d| d.path.clone()).collect();
         let versions: Vec<(PathBuf, i32)> = self.docs.values().map(|d| (d.path.clone(), d.version)).collect();
-        let (lsp, runs) = (&self.cfg.lsp, self.cfg.limits.build_runs);
+        let (lsp, runs) = (&self.cfg.lsp, cfg.limits.build_runs);
         let (wanted, after) = (lsp.provisional, std::time::Duration::from_millis(lsp.provisional_after_ms));
         let since = std::cell::Cell::new(std::time::Instant::now());
         Box::new(move |analysis| {
@@ -1623,10 +1785,16 @@ impl Engine {
     /// before its run. A file with nothing published yet gets them as its diagnostics too, each
     /// marked provisional: the run's own replace them.
     fn send_early(&mut self, path: &Path, text: &str) {
-        if !self.cfg.lints.early.enabled {
+        // the settings of the document that reads the file, where one is known
+        let root = self.owners.get(&canonical(path)).cloned();
+        let cfg = match root.and_then(|r| Some((crate::project::overlay::peek(&r)?, r))) {
+            Some((source, root)) => self.settings_of(&root, &source),
+            None => self.settings_of(path, text),
+        };
+        if !cfg.lints.early.enabled {
             return;
         }
-        let (sketch, records) = handlers::early_findings(text, path, self.cfg);
+        let (sketch, records) = handlers::early_findings(text, path, cfg);
         let records = unsilenced(&self.silenced, records);
         let open: Vec<&Path> = self.docs.values().map(|d| d.path.as_path()).collect();
         for params in publish(&mut HashMap::default(), &sketch, &records, path, &open) {
@@ -1720,11 +1888,9 @@ impl Engine {
         // The first root whose run began the document: an input no root
         // reads is read after its preamble, as that root would read it.
         let mut preamble: Option<PathBuf> = None;
-        let dir = if crate::project::paths::within(&self.root, path) {
-            self.root.clone()
-        } else {
-            crate::project::paths::dir_of(path)
-        };
+        // The first that names the file all the same.
+        let mut named: Option<PathBuf> = None;
+        let dir = self.searched(path);
         let searched = move || discovery::scan(&dir).candidate_roots(path);
         let candidates = known.into_iter().chain(input.then(searched).into_iter().flatten());
         for root in candidates {
@@ -1748,12 +1914,19 @@ impl Engine {
             if preamble.is_none() && crate::linter::shared::document_start(&run.0).is_some() {
                 preamble = Some(root.clone());
             }
+            if named.is_none() && run.0.facts.unread.contains(&key) {
+                named = Some(root.clone());
+            }
             // A root that does not read the file is dropped.
             drop(run);
             self.runs.retain(|_, run| Rc::strong_count(&run.analysis) > 1);
             tried.push(root_key);
         }
         if input {
+            match named {
+                Some(root) => self.unreached.insert(key.clone(), root),
+                None => self.unreached.remove(&key),
+            };
             self.orphans.insert(key);
         }
         // A part of a package the project provides is read where the
@@ -1804,8 +1977,10 @@ impl Engine {
             hasher.finish()
         };
         let key = canonical(root);
+        let cfg = self.settings_of(root, &crate::project::overlay::peek(root).unwrap_or_default());
         let stands = |run: &&Run| {
             run.texts == texts
+                && std::ptr::eq(run.cfg, cfg)
                 && run.outside.as_ref().is_some_and(|o| o.iter().all(crate::project::overlay::Read::holds))
         };
         if let Some(run) = self.runs.get(&key).filter(stands) {
@@ -1813,14 +1988,20 @@ impl Engine {
         }
         let mut phases = crate::util::progress::Laps::new(self.cfg.verbose >= 2, "served");
         // The files not open are read from disk: logged, as the document cache does.
-        let recording = crate::project::overlay::record();
+        let recorder = crate::project::overlay::Recorder::start();
         let source = crate::project::overlay::read_to_string(root).unwrap_or_default();
         let stale = self.newer_text();
         let shows = self.shows();
-        let (between_runs, stream) = (self.between_runs(root, shows.clone()), self.stream(root, shows));
+        let (between_runs, stream) = (self.between_runs(root, cfg, shows.clone()), self.stream(root, cfg, shows));
+        // other settings: nothing made under the last ones stands
+        if self.checkpoints.get(&key).is_some_and(|c| !std::ptr::eq(c.cfg(), cfg)) {
+            self.checkpoints.remove(&key);
+        }
+        if self.runs.get(&key).is_some_and(|r| !std::ptr::eq(r.cfg, cfg)) {
+            self.lints.remove(&key);
+        }
         let (analysis, cancelled) = crate::analysis::probe::cancellable(stale, || {
             self.serving(|engine| {
-                let cfg = engine.cfg;
                 match discovery::is_document(&source) {
                     // The build's files (`.aux`, the `.bbl`) stay for the next run.
                     true => {
@@ -1839,8 +2020,7 @@ impl Engine {
             })
         });
         phases.lap("build");
-        let outside =
-            recording.then(|| crate::caches::document::reads_of(&analysis, crate::project::overlay::recorded()));
+        let outside = recorder.map(|r| crate::caches::document::reads_of(&analysis, r.reads()));
         phases.lap("reads");
         let analysis = Rc::new(analysis);
         if cancelled {
@@ -1859,10 +2039,11 @@ impl Engine {
             }
         }
         phases.lap("owners");
-        self.runs.insert(key, Run { texts, analysis: analysis.clone(), reads, outside });
+        self.runs.insert(key, Run { texts, analysis: analysis.clone(), reads, outside, cfg });
         let runs = &self.runs;
         self.checkpoints.retain(|root, _| runs.contains_key(root));
         self.lints.retain(|root, _| runs.contains_key(root));
+        self.settings.retain(|root, _| runs.contains_key(root));
         (analysis, true)
     }
 
@@ -2000,6 +2181,7 @@ impl Engine {
             None => self.stores.remove(uri),
         };
         self.prefill.retain(|(u, _)| u != uri);
+        self.ahead = Duration::ZERO;
         for (_, n) in used.into_iter().take(PREFILL) {
             if !hovers.contains_key(&(uri.clone(), n.clone())) {
                 self.prefill.push_back((uri.clone(), n));
@@ -2100,13 +2282,21 @@ impl Engine {
     }
 
     fn prefill_next(&mut self) {
+        // The names used most came first: the rest is computed when asked for.
+        if self.ahead >= Duration::from_millis(self.cfg.lsp.ahead_ms) {
+            let left: std::collections::HashSet<Uri> = self.prefill.drain(..).map(|(uri, _)| uri).collect();
+            left.iter().for_each(|uri| self.store_hovers(uri));
+            return;
+        }
         let Some((uri, name)) = self.prefill.pop_front() else { return };
         let last = !self.prefill.iter().any(|(u, _)| *u == uri);
+        let began = std::time::Instant::now();
         let markdown = crate::analysis::probe::background(|| {
             crate::util::progress::because("hover computed ahead", || {
                 with_doc(&self.docs, &uri, |analysis, _| handlers::command_markdown(analysis, &name))
             })
         });
+        self.ahead += began.elapsed();
         let Some(markdown) = markdown else {
             // A request came first: asked again once the engine is idle.
             self.prefill.push_front((uri, name));
@@ -2144,6 +2334,10 @@ impl Engine {
 
     /// [`Self::flush`], at most `most` documents: the rest stays edited.
     fn flush_some(&mut self, most: usize) {
+        // the browser's page says when files changed: asking its file system costs more than a run
+        if self.unlooked || !cfg!(target_os = "emscripten") {
+            self.look();
+        }
         self.flushed = Some(std::time::Instant::now());
         let frozen = crate::linter::Frozen::new(&self.cfg.project, &self.folders);
         let mut dirty = std::mem::take(&mut self.dirty);
@@ -2215,6 +2409,7 @@ impl Engine {
         }
         match msg {
             EngineMsg::Shutdown => {}
+            EngineMsg::Files => self.unlooked = true,
             EngineMsg::Open(uri, path, text, version) => {
                 handlers::VIEW.with_borrow_mut(|view| view.add(&path));
                 if self.blank.is_none() {
@@ -2242,11 +2437,25 @@ impl Engine {
                 }
             }
             EngineMsg::Close(uri) => {
-                self.published.remove(&uri);
+                // findings are shown for open files only: no later run would take these back
+                if self.published.remove(&uri).is_some_and(|(_, last)| !last.diagnostics.is_empty()) {
+                    self.send_diagnostics(vec![PublishDiagnosticsParams {
+                        uri: uri.clone(),
+                        diagnostics: Vec::new(),
+                        version: None,
+                    }]);
+                }
                 self.edited.remove(&uri);
                 self.store_hovers(&uri);
                 self.stores.remove(&uri);
                 let closed = self.docs.remove(&uri).map(|d| d.path);
+                // a file's root is the one an open document showed, not one closed since
+                let docs = &self.docs;
+                let roots: HashSet<PathBuf> = (docs.values())
+                    .filter_map(|d| d.analysis.as_ref())
+                    .map(|a| canonical(Path::new(a.file_name(a.main_file))))
+                    .collect();
+                self.owners.retain(|_, root| roots.contains(&canonical(root)));
                 self.actions.remove(&uri);
                 self.dirty.retain(|d| d != &uri);
                 self.preambles.remove(&uri);
@@ -2381,12 +2590,19 @@ impl Engine {
                 // a trace of lines: from the root's last checkpoint before them
                 let traced = || {
                     let checkpoints = self.checkpoints.get(&canonical(file.as_deref()?))?;
-                    crate::cli::query::answer_traced(&body, self.cfg, checkpoints)
+                    crate::cli::query::answer_traced(&body, checkpoints.cfg(), checkpoints)
                 };
                 let held = held.or_else(traced);
                 let active = self.docs.values().next().map(|d| d.path.clone()).unwrap_or_else(|| self.root.clone());
-                let result =
-                    held.map_or_else(|| crate::cli::query::run_request_value(&body, self.cfg, Some(&active)), Ok);
+                let result = held.map_or_else(
+                    || {
+                        let asked = file.as_deref().unwrap_or(&active);
+                        let text = crate::project::overlay::peek(asked).unwrap_or_default();
+                        let cfg = self.settings_of(asked, &text);
+                        crate::cli::query::run_request_value(&body, cfg, Some(&active))
+                    },
+                    Ok,
+                );
                 let _ = reply.send(result);
             }
         }
@@ -2696,6 +2912,9 @@ fn with_link(markdown: Option<String>, link: Option<String>) -> Option<String> {
 
 fn engine_loop(rx: Receiver<EngineMsg>, mut engine: Engine, debounce: Duration) {
     loop {
+        if engine.unlooked && rx.is_empty() {
+            engine.look();
+        }
         let deferred = engine.deferred.borrow_mut().pop_front();
         let received = if let Some(msg) = deferred {
             Ok(msg)
@@ -2742,7 +2961,15 @@ fn engine_loop(rx: Receiver<EngineMsg>, mut engine: Engine, debounce: Duration) 
                 Err(TryRecvError::Disconnected) => Err(RecvTimeoutError::Disconnected),
             }
         } else {
-            rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            let wait = match (engine.docs.is_empty(), engine.cfg.lsp.files_check_ms) {
+                (true, _) | (_, 0) => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                (false, ms) => rx.recv_timeout(Duration::from_millis(ms)),
+            };
+            if matches!(wait, Err(RecvTimeoutError::Timeout)) {
+                engine.look();
+                continue;
+            }
+            wait
         };
         match received {
             Ok(EngineMsg::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,

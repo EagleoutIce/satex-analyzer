@@ -855,14 +855,21 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     }
     // One section per category, most important first; inside one, errors,
     // then warnings, then the minor notes, each rule's findings in source
-    // order.
+    // order. The rule whose error comes first in the source leads: the others
+    // may follow from it.
     let severity = |r: &Record| r.get("severity").map(plain).unwrap_or_default();
     let weight = |r: &Record| match severity(r).as_str() {
         "error" => 0,
         "warning" => 1,
         _ => 2,
     };
-    let key = |r: &&Record| (weight(r), r.get("code").map(plain).unwrap_or_default(), place_key(r));
+    let code = |r: &Record| r.get("code").map(plain).unwrap_or_default();
+    let mut first = std::collections::HashMap::new();
+    for r in document.iter().filter(|r| weight(r) == 0) {
+        let at = first.entry(code(r)).or_insert_with(|| place_key(r));
+        *at = place_key(r).min(at.clone());
+    }
+    let key = |r: &&Record| (weight(r), first.get(&code(r)).cloned(), code(r), place_key(r));
     document.sort_by_key(key);
     performance.sort_by_key(key);
     let count = |level: &str| document.iter().filter(|r| severity(r) == level).count();
@@ -1532,8 +1539,36 @@ fn code_point_col(sources: &crate::linter::fix::Sources, path: &str, line: u64, 
     sources.get(path).and_then(|text| text.code_point_col(pos)).map_or(col, u64::from)
 }
 
+/// Where a tool outside satex looks for `path`: below the repository satex runs in (below the working
+/// directory outside one), `/` between folders. `None` for a file that is not there.
+fn repository_path(path: &str) -> Option<String> {
+    static ROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    let root = ROOT.get_or_init(|| {
+        let here = std::env::current_dir().and_then(|d| d.canonicalize()).ok()?;
+        Some(crate::linter::repository(&here).unwrap_or(here))
+    });
+    // a file that is gone (an unsaved buffer) has its folder still
+    let path = Path::new(path);
+    let real = path.canonicalize().or_else(|_| {
+        let dir = crate::project::paths::dir_of(path).canonicalize()?;
+        Ok::<_, std::io::Error>(dir.join(path.file_name().unwrap_or_default()))
+    });
+    let real = real.ok()?;
+    let parts = real.strip_prefix(root.as_ref()?).ok()?.components();
+    Some(parts.map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"))
+}
+
+/// `path` as a SARIF `uri`: relative to the repository, else a `file://` URL.
+fn artifact_uri(path: &str) -> String {
+    let encoded = |p: String| percent_encoding::utf8_percent_encode(&p, crate::util::url::URL_PATH).to_string();
+    repository_path(path).map_or_else(|| file_url(path), encoded)
+}
+
 pub fn github(records: &[Record]) -> String {
     let mut out = String::new();
+    // the signs that end a command's text, and those that end one of its properties
+    let data = |t: &str| t.replace('%', "%25").replace('\n', "%0A").replace('\r', "%0D");
+    let property = |t: &str| data(t).replace(':', "%3A").replace(',', "%2C");
     let sources = crate::linter::fix::Sources::default();
     for record in records {
         let level = match record.get("severity").and_then(Json::as_str) {
@@ -1546,11 +1581,8 @@ pub fn github(records: &[Record]) -> String {
         let file = plain(record.get("path").unwrap_or(&Json::Null));
         let line = record.get("line").and_then(Json::as_u64).unwrap_or(1);
         let column = code_point_col(&sources, &file, line, record.get("col").and_then(Json::as_u64).unwrap_or(1));
-        let _ = writeln!(
-            out,
-            "::{level} file={file},line={line},col={column},title={title}::{}",
-            message.replace('%', "%25").replace('\n', "%0A").replace('\r', "%0D")
-        );
+        let (file, title) = (property(&repository_path(&file).unwrap_or(file)), property(&title));
+        let _ = writeln!(out, "::{level} file={file},line={line},col={column},title={title}::{}", data(&message));
     }
     out
 }
@@ -1617,7 +1649,7 @@ pub fn sarif(records: &[Record], version: &str) -> String {
             let path = plain(record.get("path").unwrap_or(&Json::Null));
             let line = record.get("line").and_then(Json::as_u64).unwrap_or(1);
             let column = code_point_col(&sources, &path, line, record.get("col").and_then(Json::as_u64).unwrap_or(1));
-            serde_json::json!({
+            let mut result = serde_json::json!({
                 "ruleId": rule_id(&plain(record.get("code").unwrap_or(&Json::Null))),
                 "level": match record.get("severity").and_then(Json::as_str) {
                     Some("error") => "error",
@@ -1627,13 +1659,16 @@ pub fn sarif(records: &[Record], version: &str) -> String {
                 "message": { "text": plain(record.get("message").unwrap_or(&Json::Null)) },
                 "locations": [{
                     "physicalLocation": {
-                        "artifactLocation": { "uri": path },
+                        "artifactLocation": { "uri": artifact_uri(&path) },
                         "region": { "startLine": line, "startColumn": column }
                     }
                 }],
-                "fixes": sarif_fixes(record, &sources),
                 "properties": { "fix": record.get("fix") },
-            })
+            });
+            if let Some(fixes) = sarif_fixes(record, &sources) {
+                result["fixes"] = fixes;
+            }
+            result
         })
         .collect();
     let report = serde_json::json!({
@@ -1663,7 +1698,7 @@ fn edits_by_file(record: &Record) -> Vec<(String, Vec<crate::text::Edit>)> {
 
 /// SARIF 2.1.0 § 3.55: a fix is the changes it makes, so a finding whose
 /// fix is prose only has none; its prose is under `properties.fix`.
-fn sarif_fixes(record: &Record, sources: &crate::linter::fix::Sources) -> Json {
+fn sarif_fixes(record: &Record, sources: &crate::linter::fix::Sources) -> Option<Json> {
     let changes: Vec<Json> = edits_by_file(record)
         .into_iter()
         .map(|(path, edits)| {
@@ -1682,17 +1717,14 @@ fn sarif_fixes(record: &Record, sources: &crate::linter::fix::Sources) -> Json {
                     })
                 })
                 .collect();
-            serde_json::json!({ "artifactLocation": { "uri": path }, "replacements": replacements })
+            serde_json::json!({ "artifactLocation": { "uri": artifact_uri(&path) }, "replacements": replacements })
         })
         .collect();
-    if changes.is_empty() {
-        return Json::Null;
-    }
-    serde_json::json!([{
-        "description": { "text": record.get("fix").map(plain).unwrap_or_default() },
-        "artifactChanges": changes,
-        "properties": { "applicability": record.get("applicability") },
-    }])
+    let description = serde_json::json!({ "text": record.get("fix").map(plain).unwrap_or_default() });
+    let applicability = serde_json::json!({ "applicability": record.get("applicability") });
+    (!changes.is_empty()).then(
+        || serde_json::json!([{ "description": description, "artifactChanges": changes, "properties": applicability }]),
+    )
 }
 
 /// The id a finding's rule has outside satex: its number, else its code.

@@ -58,8 +58,13 @@ pub(super) fn cancelled() -> bool {
     unsafe { satex_cancelled() != 0 }
 }
 
-pub fn serve(cfg: crate::project::config::Config, root: std::path::PathBuf, main: Option<std::path::PathBuf>) -> ! {
-    let batch = Batch::new(cfg, root, main);
+pub fn serve(
+    cfg: crate::project::config::Config,
+    configure: super::Configure,
+    root: std::path::PathBuf,
+    main: Option<std::path::PathBuf>,
+) -> ! {
+    let batch = Batch::new(cfg, configure, root, main);
     crate::util::progress::listen(Some(Box::new(|now: &crate::util::progress::Status| {
         if let Some(json) = serde_json::to_string(now).ok().and_then(|j| CString::new(j).ok()) {
             unsafe { satex_status(json.as_ptr()) }

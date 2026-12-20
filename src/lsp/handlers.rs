@@ -486,7 +486,7 @@ pub(super) fn counted(n: usize, noun: &str) -> String {
 
 /// The database entry of the citation key `key`: what it names and every field.
 pub(super) fn cite_hover(analysis: &Analysis, key: &str) -> Option<String> {
-    let e = bib_entries(analysis).iter().find(|e| e.key == key.trim())?;
+    let e = crate::plugins::bib::known(analysis).iter().find(|e| e.key == key.trim())?;
     let field = |names: &[&str]| e.fields.iter().find(|(n, _)| names.contains(&n.as_str())).map(|(_, v)| v.as_str());
     let venue = field(&["journal", "journaltitle", "booktitle", "publisher", "school", "institution", "howpublished"]);
     let mut markdown = format!("{}{}\n\n", heading("citation", &e.key), prose(&e.kind));
@@ -1400,7 +1400,7 @@ pub fn definition(analysis: &Analysis, doc: &Text, path: &str, position: Positio
                         .is_some_and(|k| matches!(k, "label" | "bibitem" | "entry" | "key"))
             })
             // A citation key is defined by its database entry.
-            .chain(bib_entries(analysis).iter().filter(|e| e.key == name).map(|e| {
+            .chain(crate::plugins::bib::known(analysis).iter().filter(|e| e.key == name).map(|e| {
                 Record::from_iter([("path".into(), Json::from(e.file.as_str())), ("line".into(), Json::from(e.line))])
             }))
             .collect();
@@ -1887,28 +1887,6 @@ fn before_word(doc: &Text, pos: Pos) -> u32 {
     before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '*').count() as u32
 }
 
-/// The entries of every database the document names, once per analysis.
-fn bib_entries(analysis: &Analysis) -> &[crate::plugins::bib::Entry] {
-    analysis.bib.get_or_init(|| {
-        let mut seen = BTreeSet::new();
-        analysis
-            .facts
-            .occurrences
-            .iter()
-            .filter(|o| o.kind == crate::engine::builtins::OccKind::Bibliography)
-            .filter_map(|o| crate::plugins::bib::resolve(analysis, &o.key))
-            .filter(|path| seen.insert(path.clone()))
-            .filter_map(|path| Some((crate::project::overlay::read_to_string(&path).ok()?, path)))
-            .flat_map(|(text, path)| {
-                let file = path.to_string_lossy().into_owned();
-                crate::plugins::bib::entries(&text)
-                    .into_iter()
-                    .map(move |e| crate::plugins::bib::Entry { file: file.clone(), ..e })
-            })
-            .collect()
-    })
-}
-
 fn item(label: String, kind: CompletionItemKind, detail: Option<String>, rank: usize) -> CompletionItem {
     CompletionItem {
         sort_text: Some(format!("{rank:05}{label}")),
@@ -2092,7 +2070,7 @@ pub(super) fn bracket_keys(analysis: &Analysis, doc: &Text, arg: &Arg) -> Vec<Co
 /// another citation gave.
 fn cite_items(analysis: &Analysis, typed: &str) -> Vec<CompletionItem> {
     use crate::engine::builtins::OccKind;
-    let entries = bib_entries(analysis);
+    let entries = crate::plugins::bib::known(analysis);
     let mut out: Vec<CompletionItem> = entries
         .iter()
         .map(|e| {
@@ -3752,7 +3730,7 @@ pub fn document_symbols(analysis: &Analysis, path: &str, doc: &Text) -> Option<V
 /// `lint`'s findings in the document's own files. Precision notes are the
 /// analysis's, not the document's: an editor hides them.
 pub fn findings(analysis: &Analysis) -> Vec<Record> {
-    of_document(crate::linter::lint_document(analysis))
+    shown(analysis, crate::linter::lint_document(analysis))
 }
 
 /// [`findings`], keeping what the lint of the run before found where it stands
@@ -3762,7 +3740,7 @@ pub fn findings_keeping(
     prior: Option<(&Analysis, &crate::linter::Kept)>,
 ) -> (Vec<Record>, crate::linter::Kept) {
     let (records, kept) = crate::linter::lint_document_keeping(analysis, prior);
-    (of_document(records), kept)
+    (shown(analysis, records), kept)
 }
 
 /// [`findings`] of a run's prefix, on the lines it read ([`crate::linter::lint_prefix`]), and
@@ -3786,6 +3764,17 @@ pub fn early_findings(
 ) -> (Analysis, Vec<Record>) {
     let (sketch, records) = crate::linter::early::lint(text, path, cfg);
     (sketch, of_document(records))
+}
+
+/// [`of_document`] for a whole run, and the parts one that missed the document's end never read:
+/// without them the findings there are would pass for all.
+fn shown(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
+    let lost = !analysis.facts.unread.is_empty();
+    let gap = |r: &Record| lost && r.get("code").and_then(Json::as_str) == Some("unread-document");
+    let (gaps, rest): (Vec<Record>, Vec<Record>) = records.into_iter().partition(gap);
+    let mut records = of_document(rest);
+    records.extend(gaps);
+    records
 }
 
 fn of_document(records: Vec<Record>) -> Vec<Record> {

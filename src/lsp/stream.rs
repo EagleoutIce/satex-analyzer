@@ -44,11 +44,11 @@ impl Engine {
     }
 
     /// What gets the prefixes of a run of `root`, whose files show `last`.
-    pub(super) fn stream(&self, root: &Path, last: Shows) -> Stream {
+    pub(super) fn stream(&self, root: &Path, cfg: &crate::project::config::Config, last: Shows) -> Stream {
         let (outbox, silenced, root) = (self.outbox.clone(), self.silenced.clone(), root.to_path_buf());
         let open: Vec<PathBuf> = self.docs.values().map(|d| d.path.clone()).collect();
         let versions: Vec<(PathBuf, i32)> = self.docs.values().map(|d| (d.path.clone(), d.version)).collect();
-        let (sent, runs) = (self.streamed.clone(), self.cfg.limits.build_runs);
+        let (sent, runs) = (self.streamed.clone(), cfg.limits.build_runs);
         sent.borrow_mut().clear();
         // What it reads is not the run's ([`crate::linter::lint_prefix`]).
         Box::new(move |prefix: Analysis| {

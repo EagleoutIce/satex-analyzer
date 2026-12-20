@@ -155,7 +155,7 @@ async function compile(): Promise<void> {
         child.stderr.on('data', (data: Buffer) => build.append(data.toString()));
         child.on('error', error => { build.appendLine(String(error)); resolve(undefined); });
         child.on('close', () => resolve(parseBuild(stdout)));
-    })).finally(() => { compiling = false; });
+    })).catch((error: unknown) => { build.appendLine(String(error)); return undefined; }).finally(() => { compiling = false; });
     if (!files) { void vscode.window.showErrorMessage('satex: the build gave no findings, see the output "satex build".'); return; }
     // The server's own conversion: the same ranges, severities and codes as its findings.
     const convert = client?.protocol2CodeConverter;
