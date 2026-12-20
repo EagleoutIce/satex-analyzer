@@ -1959,7 +1959,7 @@
         const changes = edits.map((e) => { const [from, to] = span(e.range); return { from, to, insert: e.newText }; });
         // typing from the pages moves the editor's caret along: to the page caret's offset in the new text (`how.caret`,
         // inside what was written: `\\(|\\)`), else after the last written text
-        const typed = how.userEvent === 'input.type' && changes.length && !ev.hasFocus;
+        const typed = /^input\.(type|paste)$/.test(how.userEvent) && changes.length && !ev.hasFocus;
         const at = typed ? how.caret ?? ev.state.changes(changes).mapPos(changes[changes.length - 1].to, 1) : null;
         ev.dispatch({ changes, ...(typed ? { selection: { anchor: at }, scrollIntoView: true } : {}), ...(how.history === false || how.held ? { annotations: [st.Transaction.addToHistory.of(false), ...(how.held ? [mine.of(how.held)] : [])] } : {}), ...(how.userEvent ? { userEvent: how.userEvent } : {}) });
       },
@@ -2172,6 +2172,8 @@
     // a failed ask (a worker restarting, a run stopped) is asked again, a few times with a growing pause
     if (!rs) { if (outlineFails < 3) setTimeout(() => { if (ask === outlineAsk) outline(target, of); }, 1000 * 2 ** outlineFails++); return; }
     outlineFails = 0;
+    // nothing known yet of a text whose run goes on: the last outline stays, asked again
+    if (!rs.length && occurrences.length && (running > 0 || act.phase)) { setTimeout(() => { if (ask === outlineAsk) outline(target, of); }, 1000); return; }
     // sections in the run's order; labels, citations and the rest come after them, each placed by its source position
     const own = rs.filter((r) => !r.origin || r.origin === 'document'), file = (r) => r.path ?? r.file;
     occurrences = own;
@@ -2708,7 +2710,7 @@
       return;
     }
     if (e.target.closest('.ts-page-label')) return;
-    if (tsTyping && e.target.closest('p.ts[data-line] .ts-text')) return tsCaretAt(e);
+    if (tsTyping && e.target.closest('p.ts[data-line] .ts-text')) return e.shiftKey && caretFrom?.view === 'ts' ? caretShiftTo(caretFrom, caretSpot(tsSpotAt(e), true)) : tsCaretAt(e);
     tsOpen(e.target.closest('.ts, .ts-envmark'));
   });
   /** The editor at the source place of paragraph or environment mark `p` of the Typeset view. */
@@ -2801,13 +2803,15 @@
     return pageNumbersAt(all.slice(0, k).findLast((q) => q.dataset.path)?.dataset.path ?? null, +sep.dataset.line);
   };
   /** The caret at a click in the Typeset view: the word under it, its characters' sites and origins from the run. */
-  function tsCaretAt(e) {
+  const tsCaretAt = (e) => { const s = tsSpotAt(e); return s.act ? s.act() : caretPut(...s.put); };
+  /** What is at a point of the Typeset view, nothing done yet: pdfSpotAt's for a page. */
+  function tsSpotAt(e) {
     // an unknown value (⟨?⟩) is explained, never typed into; a click on it moves the editor to its paragraph's source
     const unknown = e.target.closest('.ts-note[title]');
-    if (unknown) {
+    if (unknown) return { act: () => {
       if (e.type === 'click') { if (pdfCaret?.view === 'ts') pdfCaretOff(); tsOpen(unknown.closest('p.ts[data-line]')); }
-      return toast(unknown.title, 6000);
-    }
+      toast(unknown.title, 6000);
+    } };
     const p = e.target.closest('p.ts[data-line]'), box = p?.querySelector('.ts-text'), row = p && tsRowOf(p);
     const pos = document.caretPositionFromPoint?.(e.clientX, e.clientY) ?? (() => { const r = document.caretRangeFromPoint?.(e.clientX, e.clientY); return r && { offsetNode: r.startContainer, offset: r.startOffset }; })();
     // a picture's node text: its own word, at its place among the row's characters (the texts set one after another)
@@ -2817,16 +2821,16 @@
       let ci = 0;
       try { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; ci = Math.max(0, st.getCharNumAtPosition(pt.matrixTransform(st.getScreenCTM().inverse()))); } catch {}
       const ws = tsWords(parts[k] ?? ''), m = ws.find((x) => x.index <= ci && ci <= x.index + x[0].length) ?? ws.at(-1);
-      if (base < 0 || !m) return toast('This picture text has no source place in the run');
+      if (base < 0 || !m) return { act: () => toast('This picture text has no source place in the run') };
       const at = base + parts.slice(0, k).join('').length + m.index, ch = chars[at], file = ch && Object.keys(state.texts).find((n) => ch.path.endsWith(n));
-      if (!file) return toast(`Not typed here: “${m[0]}” is set from ${ch?.path.split('/').pop() || 'code'} outside your files`);
-      if (ch.made) return madeOpen(file, ch);
+      if (!file) return { act: () => toast(`Not typed here: “${m[0]}” is set from ${ch?.path.split('/').pop() || 'code'} outside your files`) };
+      if (ch.made) return { act: () => madeOpen(file, ch) };
       const r = document.createRange();
       r.setStart(box, 0); r.setEnd(st.firstChild ?? st, 0);
       const vi = r.toString().length + m.index;
-      return caretPut({ view: 'ts', p: { path: p.dataset.path, line: p.dataset.line, col: p.dataset.col }, idx: vi }, file, ch.line, m[0], Math.min(ci, m.index + m[0].length) - m.index, () => 0, () => readIn(chars, at, m[0].length), !!ch.from);
+      return { put: [{ view: 'ts', p: { path: p.dataset.path, line: p.dataset.line, col: p.dataset.col }, idx: vi }, file, ch.line, m[0], Math.min(ci, m.index + m[0].length) - m.index, () => 0, () => readIn(chars, at, m[0].length), !!ch.from] };
     }
-    if (!row || !pos || !box.contains(pos.offsetNode) || pos.offsetNode.nodeType !== Node.TEXT_NODE) return typeHint();
+    if (!row || !pos || !box.contains(pos.offsetNode) || pos.offsetNode.nodeType !== Node.TEXT_NODE) return { act: typeHint };
     const range = document.createRange();
     range.setStart(box, 0);
     range.setEnd(pos.offsetNode, pos.offset);
@@ -2837,30 +2841,30 @@
     // where its body set the punctuation)
     const punct = !w && words.findLast((m) => m.index + m[0].length < idx && /^[^\p{L}\p{N}\s]+$/u.test(all.slice(m.index + m[0].length, idx)));
     if (punct) w = Object.assign([all.slice(punct.index, idx)], { index: punct.index });
-    if (!w) return typeHint();
+    if (!w) return { act: typeHint };
     const where = { view: 'ts', p: { path: p.dataset.path, line: p.dataset.line, col: p.dataset.col }, idx: w.index };
     // text typed since the run (tsTyped's pending mark): its place in the source is known, the run's row has it not yet
     const pend = pos.offsetNode.parentElement?.closest('.ts-pending[data-at]');
     if (pend && !punct) {
       range.setEnd(pend, 0);
       const s0 = +pend.dataset.at + w.index - range.toString().length;
-      return caretPut(where, state.file, pdfPos(editor.text(), s0).line + 1, w[0], idx - w.index, () => 0, () => null, false, [s0, s0 + w[0].length]);
+      return { put: [where, state.file, pdfPos(editor.text(), s0).line + 1, w[0], idx - w.index, () => 0, () => null, false, [s0, s0 + w[0].length]] };
     }
     // the same word's occurrences before it in the view and in the run's row: the j-th is the one clicked
     const chars = rowOrigins(row), whole = (ws) => ws.filter((m) => m[0] === (punct || w)[0]).map((m) => m.index);
     const j = whole(words).indexOf(w.index), seen = whole(tsViewWords(chars.map((ch) => ch.c).join(''), row, chars));
     const at = seen[Math.min(j, seen.length - 1)];
-    if (at == null) return toast(`“${w[0]}” has no source place in the run`);
+    if (at == null) return { act: () => toast(`“${w[0]}” has no source place in the run`) };
     const ch = chars[at], file = Object.keys(state.texts).find((n) => ch.path.endsWith(n));
     // a contents line: its title is written at the heading (the PDF's entry, by the .toc line)
     const list = ch.lib?.source === 'build' && /\.(toc|lof|lot)$/.test(ch.lib.file) && ch.lib, entry = list && pdfEntry(list, [0, 0, 0, 0, 0, w[0]]);
-    if (entry) return caretPut(where, entry.file, entry.line, w[0], idx - w.index, () => 0, () => null, false, entry.span);
-    if (!file) return toast(`Not typed here: “${w[0]}” is set from ${ch.path.split('/').pop() || 'code'} outside your files`);
-    if (ch.made) return madeOpen(file, ch, { view: 'ts', pt: { left: e.clientX, bottom: e.clientY + 8 } });
+    if (entry) return { put: [where, entry.file, entry.line, w[0], idx - w.index, () => 0, () => null, false, entry.span] };
+    if (!file) return { act: () => toast(`Not typed here: “${w[0]}” is set from ${ch.path.split('/').pop() || 'code'} outside your files`) };
+    if (ch.made) return { act: () => madeOpen(file, ch, { view: 'ts', pt: { left: e.clientX, bottom: e.clientY + 8 } }) };
     // on a line, the occurrences before it read there
     const nth = (n) => seen.filter((a) => a < at && chars[a].line === n && !chars[a].from).length;
     const read = () => readIn(chars, at, (punct || w)[0].length);
-    caretPut(where, file, ch.line, w[0], idx - w.index, nth, read, !!ch.from);
+    return { put: [where, file, ch.line, w[0], idx - w.index, nth, read, !!ch.from] };
   }
   // the tints and the caret are placed from the view's layout: one drawn while its tab was hidden (a run the PDF's
   // typing started) has none, so each is drawn again once the view is shown or resized
@@ -2875,7 +2879,7 @@
   };
   const tsLayoutSoon = () => { tsLayoutFrame ||= requestAnimationFrame(() => { tsLayoutFrame = 0; if (!typesetBody.checkVisibility()) return; tsOriginsSoon(); if (pdfCaret?.view === 'ts') pdfCaretDraw(); }); };
   new ResizeObserver(tsLayoutSoon).observe(typesetBody);
-  const tsDrawn = (n) => n.nodeType === 1 && n.matches('.ts-orig, .pdf-caret, .pdf-echo');
+  const tsDrawn = (n) => n.nodeType === 1 && n.matches('.ts-orig, .pdf-caret, .pdf-echo, .pdf-sel');
   new MutationObserver((rs) => { if (rs.some((r) => r.type === 'attributes' ? !tsDrawn(r.target) : ![...r.addedNodes, ...r.removedNodes].every(tsDrawn))) tsLayoutSoon(); })
     .observe(typesetBody, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
   document.fonts?.ready.then(tsLayoutSoon);
@@ -2947,7 +2951,11 @@
     // the caret in a paragraph after the clicked one (Enter typed): its own row, never the clicked row's words
     if (c.p0 != null && state.file === c.file && tsParaDraw(c)) return;
     // a paragraph's column is where it ends: typing in it moves that, the nearest on its line is it
-    const p = [...typesetBody.querySelectorAll(`p.ts[data-path="${q(c.p.path)}"][data-line="${q(c.p.line)}"]`)].sort((a, b) => Math.abs(a.dataset.col - c.p.col) - Math.abs(b.dataset.col - c.p.col))[0], box = p?.querySelector('.ts-text');
+    const rowNow = () => [...typesetBody.querySelectorAll(`p.ts[data-path="${q(c.p.path)}"][data-line="${q(c.p.line)}"]`)].sort((a, b) => Math.abs(a.dataset.col - c.p.col) - Math.abs(b.dataset.col - c.p.col))[0];
+    let p = rowNow();
+    // its row gone from that line (a run moved or dropped it): the row of the caret's own paragraph, else one of its own
+    if (!p && c.p0 != null && state.file === c.file) { c.p0 = -1; if (tsParaDraw(c)) return; p = rowNow(); }
+    const box = p?.querySelector('.ts-text');
     if (!box || state.file !== c.file) return;
     c.p.col = p.dataset.col;
     const g = pdfSeen();
@@ -3010,8 +3018,9 @@
     const [a] = PE.changed(run, g.text), cut = nl(run.slice(0, a)) + 1, shift = nl(g.text) - nl(run);
     const lineOf = (p) => +p.dataset.line > cut ? +p.dataset.line + shift : +p.dataset.line, L0 = nl(g.text.slice(0, q0)) + 1, L1 = nl(g.text.slice(0, q1)) + 1;
     const rows = [...typesetBody.querySelectorAll(`p.ts[data-line][data-path="${CSS.escape(c.p.path)}"]`)];
-    // a row the run set from the caret's paragraph: the caret takes it, as if clicked there
-    const own = rows.find((p) => lineOf(p) >= L0 && lineOf(p) <= L1 + 1);
+    // a row the run set from the caret's paragraph: the caret takes it, as if clicked there (an empty paragraph has none:
+    // the next one's was taken, and the caret went with it)
+    const own = g.text.slice(q0, q1).trim() && rows.find((p) => lineOf(p) >= L0 && lineOf(p) <= L1 + 1);
     if (own) { Object.assign(c, { p: { path: own.dataset.path, line: own.dataset.line, col: own.dataset.col }, p0: q0, idx: 0, typed: null }); return false; }
     // else a row of its own after the last row before the paragraph, holding what is typed in it
     const prev = rows.filter((p) => lineOf(p) < L0).at(-1);
@@ -3029,12 +3038,24 @@
   }
   /** The caret at character `i` of `box`'s text; off the text as set (`set` false) it carries the word as written. */
   function tsCaretPut(box, i, set, word) {
+    if (pdfCaret) pdfCaret.tsSpot = [box, i];
     const spot = tsNodeAt(box, i);
     if (!spot) return;
     const r = document.createRange();
     r.setStart(...spot);
     const rect = r.getClientRects()[0] ?? spot[0].parentElement.getBoundingClientRect(), base = typesetBody.getBoundingClientRect();
     typesetBody.insertAdjacentHTML('beforeend', `<span class="pdf-caret${set ? '' : ' pdf-caret-stale'}" style="left:${rect.left - base.left + typesetBody.scrollLeft}px;top:${rect.top - base.top + typesetBody.scrollTop}px;height:${rect.height}px">${word ? `<b>${escape(word)}</b>` : ''}</span>`);
+  }
+  /** A selection's bands between two carets' spots (`tsCaretPut`'s box and index): one per line the browser set. */
+  function tsSelBands([boxA, i], [boxB, j]) {
+    const all = [...typesetBody.querySelectorAll('.ts-text')], base = typesetBody.getBoundingClientRect(), rects = [];
+    for (const box of all.slice(all.indexOf(boxA), all.indexOf(boxB) + 1)) {
+      const from = tsNodeAt(box, box === boxA ? i : 0), to = tsNodeAt(box, box === boxB ? j : box.textContent.length), r = document.createRange();
+      if (!from || !to) continue;
+      r.setStart(...from); r.setEnd(...to);
+      for (const q of r.getClientRects()) { const o = rects.at(-1); if (o && Math.abs(o.top - q.top) < 2 && q.left <= o.right + 1) o.right = Math.max(o.right, q.right); else if (q.width) rects.push({ left: q.left, right: q.right, top: q.top, height: q.height }); }
+    }
+    typesetBody.insertAdjacentHTML('beforeend', rects.map((q) => `<span class="pdf-sel" style="left:${q.left - base.left + typesetBody.scrollLeft}px;top:${q.top - base.top + typesetBody.scrollTop}px;width:${q.right - q.left}px;height:${q.height}px"></span>`).join(''));
   }
   /** `len` characters at index `at` of `box`'s text become `text`, when they lie in one text node. */
   function tsSplice(box, at, len, text) {
@@ -7581,7 +7602,8 @@
   }
   /** Scroll place per root, restored after slice/merge/reload. */
   var pdfSpots = (() => { try { return new Map(JSON.parse(sessionStorage.getItem('satex-pdf-spots') ?? '[]')); } catch { return new Map(); } })();
-  var pdfSpotWant = null, pdfSpotTimer = 0;
+  // `pdfStood`: the cursor's place when the pages were put back ('' until it is known): they follow it once it moves
+  var pdfSpotWant = null, pdfSpotTimer = 0, pdfStood = null;
   const pdfSpotKey = (b) => `${b.dir}\n${b.root}`;
   pdfBody.addEventListener('scroll', (e) => {
     const pages = /** @type {HTMLElement} */ (e.target);
@@ -7820,7 +7842,7 @@
   }
   function pdfSettle() {
     clearTimeout(pdfLoadTimer);
-    pdfLoadTimer = setTimeout(() => { if (pdfZoom.fit === 'page') pdfZoomTo(0, 'page'); if (pdfKeep) { const p = pdfBody.querySelector('.pdf-pages'); [p.scrollLeft, p.scrollTop] = pdfKeep; pdfKeep = null; } else if (pdfSpotWant) { const at = pdfSpotWant; pdfSpotWant = null; pdfScroll(at.page, at.y); } else if (pdfFollowOn && !pdfTyping && !pdfDrag && !pdfHeld()) pdfFollow(true); if (pdfLocating) pdfLocate(); pdfOverlay(); pdfWroteDraw(); tikzLandingDraw(); }, 50);
+    pdfLoadTimer = setTimeout(() => { if (pdfZoom.fit === 'page') pdfZoomTo(0, 'page'); if (pdfKeep) { const p = pdfBody.querySelector('.pdf-pages'); [p.scrollLeft, p.scrollTop] = pdfKeep; pdfKeep = null; } else if (pdfSpotWant) { const at = pdfSpotWant; pdfSpotWant = null; pdfScroll(at.page, at.y); pdfStood = ''; } else if (pdfFollowOn && !pdfTyping && !pdfDrag && !pdfHeld()) pdfFollow(true); if (pdfLocating) pdfLocate(); pdfOverlay(); pdfWroteDraw(); tikzLandingDraw(); }, 50);
   }
   /** The commands of the build: the server's, the engine runs `satex compile` names on its console (`$ …`) after it. */
   const pdfRuns = () => (pdf.commands ?? []).flatMap((r) => [r, ...(/ compile( |$)/.test(r.command) ? String(pdf.stderr ?? '').split('\n').filter((l) => l.startsWith('$ ')).map((l) => ({ command: l.slice(2), inner: true })) : [])]);
@@ -8150,7 +8172,9 @@
     // the build's lines, not the editor's: an Enter typed since moves every line below (line 5 was `\end{document}`, its
     // page number); a line the build has not seen yet scrolls nothing
     const now = editor.text(), built = (pdf.of ?? pdf.texts)?.[state.file], map = built != null && built !== now ? self.satexLayers.lineMap(now, built) : null;
-    const line = map ? map(pos.line + 1) : pos.line + 1, fresh = !!map?.changed(pos.line + 1), key = `${state.file}:${line}`, moved = key !== pdfLine && !fresh;
+    const line = map ? map(pos.line + 1) : pos.line + 1, fresh = !!map?.changed(pos.line + 1), key = `${state.file}:${line}`, here = `${state.file}:${pos.line}:${pos.character}`;
+    pdfStood = pdfStood === '' || pdfStood === here ? here : null;
+    const moved = !pdfStood && key !== pdfLine && !fresh;
     pdfLine = key;
     // a line that sets nothing (a blank line, a comment) is marked by the nearest line above that does
     let rects = [];
@@ -8222,7 +8246,7 @@
   pdfBody.addEventListener('dblclick', (e) => {
     const img = e.target.closest('.pdf-page img') ?? (e.target.closest('.pdf-ov:not(.pdf-keys), .pdf-caret, .pdf-echo') && e.target.closest('.pdf-page')?.querySelector('img'));
     if (!img?.naturalWidth || pdf?.slice || $('play-pdf').classList.contains('pdf-other')) return;
-    const [w, h] = pageSize(img), r = img.getBoundingClientRect(), { page, x, y } = pdfBuiltAt(+img.parentElement.dataset.page, (e.clientX + PX - r.left) / r.width * w, (e.clientY + PX - r.top) / r.height * h);
+    const [w, h] = pageSize(img), { page, x, y } = pdfBuiltAt(+img.parentElement.dataset.page, ...pdfPoint(img, e));
     // outside the text zone: the Page layout widget on the matching tab (a page number: its numbering; the header or
     // footer band without the document's own text: that field; a side margin: the margins)
     const zone = pdfZone(page, x, y, w, h);
@@ -8236,7 +8260,7 @@
       }
     }
     // a picture node's text: Type mode on, the caret in it (text a macro sets says where it is defined)
-    const node = tikzHit([page, x, y, w / r.width, img]);
+    const node = tikzHit([page, x, y, w / img.getBoundingClientRect().width, img]);
     if (node) { e.preventDefault(); if (!pdfTyping) pdfTypeButton.click(); pdfCaretAt(page, x, y); return; }
     const site = pdfSiteAt(page, x, y);
     if (!site) return pdfWordSelect(page, x, y);
@@ -8271,14 +8295,32 @@
     if (span) editor.select(span);
     pdfTypeIn.focus({ preventScroll: true });
   }
+  // a page image replaced between press and release (a late page drawn as it scrolls in, a build landing) takes the
+  // browser's click with it: the click goes to what stands there now
+  let pdfPress = null;
+  pdfBody.addEventListener('mousedown', (e) => { pdfPress = e.button === 0 && e.target.closest('.pdf-page') ? { el: e.target, x: e.clientX, y: e.clientY } : null; }, true);
+  addEventListener('mouseup', (e) => {
+    const at = pdfPress;
+    pdfPress = null;
+    if (!at || e.button !== 0 || at.el.isConnected || Math.hypot(e.clientX - at.x, e.clientY - at.y) >= 5 || !(e.target instanceof Element) || !e.target.closest('#pdf-body .pdf-page')) return;
+    const { clientX, clientY, detail, shiftKey, altKey, ctrlKey, metaKey } = e, o = { bubbles: true, cancelable: true, view: window, clientX, clientY, detail, shiftKey, altKey, ctrlKey, metaKey };
+    e.target.dispatchEvent(new MouseEvent('click', o));
+    if (detail === 2) e.target.dispatchEvent(new MouseEvent('dblclick', o));
+  }, true);
   pdfBody.addEventListener('click', (e) => {
     // a third click on a word the double click selected: its paragraph (its row where the build is of another text)
-    if (e.detail === 3 && pdfSel?.words.length === 1) {
+    if (e.detail === 3 && !pdfSel?.by && pdfSel?.words.length === 1) {
       const img = e.target.closest('.pdf-page')?.querySelector('img');
       if (img?.naturalWidth) { e.preventDefault(); pdfParaSelect(pdfSel.page, pdfSel.words[0]); return; }
     }
     // the click that ends a drag over the words selected them: no caret, no jump
     if (performance.now() - pdfSelEnd < 400) { e.preventDefault(); return; }
+    const on = e.shiftKey && caretFrom?.view === 'pdf' && e.target.closest('.pdf-page')?.querySelector('img');
+    if (on?.naturalWidth) {
+      e.preventDefault();
+      const page = +on.parentElement.dataset.page, [x, y] = pdfPoint(on, e), line = pdfLineOf(pdfLines(page), { x, t: y, d: y });
+      return caretShiftTo(caretFrom, line && pdfPlaceOn(line, x, true));
+    }
     pdfSelOff();
     if (e.target.closest('.pdf-owner button:not(.pdf-stop)')) { compile(); return; }
     const menu = e.target.closest('.pdf-col-more');
@@ -8304,8 +8346,7 @@
     // an overlay (a finding, an environment, a link) over the page lets the click through to the page under it
     const img = e.target.closest('.pdf-page img') ?? ((link || e.target.closest('.pdf-ov:not(.pdf-keys)')) && e.target.closest('.pdf-page')?.querySelector('img'));
     if (!img || pdf.slice) return;
-    const [w, h] = pageSize(img), r = img.getBoundingClientRect();
-    const { page, x, y, at } = pdfBuiltAt(+img.parentElement.dataset.page, (e.clientX + PX - r.left) / r.width * w, (e.clientY + PX - r.top) / r.height * h);
+    const [w, h] = pageSize(img), { page, x, y, at } = pdfBuiltAt(+img.parentElement.dataset.page, ...pdfPoint(img, e));
     // on a word typed since the build: the caret there, no page word to look for
     if (at != null && pdfTyping) {
       if (pdfTypeIn.parentElement !== $('play-pdf')) $('play-pdf').append(pdfTypeIn);
@@ -8355,8 +8396,9 @@
     if (lines.length < 2) return null;
     // a line parted by a gap is a band only in the page's margin: a title page's lines (\\maketitle, a beamer title frame)
     // stand far apart in the middle of the page and type as text
-    const gap = 24, top = lines[0], next = lines[1], last = lines.at(-1), prev = lines.at(-2), im = pdfImg(page), h = im?.naturalWidth ? pageSize(im)[1] : top + last, edge = 0.16;
-    if (y < top - 12 || next - top > gap && y < (top + next) / 2 && top < h * edge) return 'head';
+    const gap = 24, top = lines[0], next = lines[1], last = lines.at(-1), prev = lines.at(-2), im = pdfImg(page), [w, h] = im?.naturalWidth ? pageSize(im) : [0, top + last], edge = 0.16;
+    // (a slide, wider than high, has no running head: its frame title stands there)
+    if (y < top - 12 || w <= h && next - top > gap && y < (top + next) / 2 && top < h * edge) return 'head';
     if (y > last + 6 || last - prev > gap && y > (prev + last) / 2 && last > h * (1 - edge)) return 'foot';
     return null;
   }
@@ -8399,81 +8441,118 @@
     if (span) editor.select(span);
     pdfTypeIn.focus({ preventScroll: true });
   }
-  /** Shift with an arrow, Home or End: the selection grown from the caret as a drag there would set it, with Ctrl (Alt on a
-   * Mac) by words; back where it began, the caret again. False while the pages show another text than the editor's. */
-  function pdfSelKey(e) {
-    if (!e.shiftKey || e.isComposing || !/^(Arrow(Left|Right|Up|Down)|Home|End)$/.test(e.key)) return false;
-    const c = pdfCaret, page = pdfSel?.page ?? +c?.page, img = pdfImg(page), words = pdfWordsOn(page);
-    if (!img?.naturalWidth || !words.length || !pdfSel && c?.view !== 'pdf' || pdfBuiltText(pdf) !== editor.text()) return false;
-    const len = (i) => words[i][5].length, near = (i, x) => { const xs = pdfBounds(img, words[i]); return [i, xs.reduce((n, v, k) => Math.abs(v - x) < Math.abs(xs[n] - x) ? k : n, 0)]; };
-    if (!pdfSel?.ends) {
-      const r = img.getBoundingClientRect(), [w] = pageSize(img), m = document.querySelector('#play-pdf .pdf-caret')?.getBoundingClientRect();
-      if (!pdfSel && !m) return false;
-      const x = m && (m.left - r.left) / r.width * w, from = m && near(PE.nearest(words, x, (m.top + m.height / 2 - r.top) / r.width * w), x);
-      const at = pdfSel && words.indexOf(pdfSel.words[0]), last = pdfSel && at + pdfSel.words.length - 1;
-      pdfSel = { ...pdfSel, page, ends: pdfSel ? [[at, pdfSel.cut?.[0] ?? 0], [last, pdfSel.cut?.[1] ?? len(last)]] : [from, from], caret: c };
-    }
-    const { ends: [a, b], caret } = pdfSel, [i, k] = b, right = e.key === 'ArrowRight', row = (j) => Math.abs(words[j][4] - words[i][4]) < 3, far = e.ctrlKey || e.altKey;
-    let to = b;
-    if (right) to = k < len(i) ? [i, far ? len(i) : k + 1] : i + 1 < words.length ? [i + 1, far ? len(i + 1) : 1] : b;
-    else if (e.key === 'ArrowLeft') to = k > 0 ? [i, far ? 0 : k - 1] : i > 0 ? [i - 1, far ? 0 : len(i - 1) - 1] : b;
-    else if (e.key === 'Home' || e.key === 'End') { const js = words.keys().filter(row).toArray(); to = e.key === 'Home' ? [js[0], 0] : [js.at(-1), len(js.at(-1))]; }
-    else {
-      const d = e.key === 'ArrowDown' ? 1 : -1, x = pdfBounds(img, words[i])[k];
-      let j = i; while (words[j] && row(j)) j += d;
-      to = words[j] ? near(PE.nearest(words, x, (words[j][2] + words[j][4]) / 2), x) : d > 0 ? [words.length - 1, len(words.length - 1)] : [0, 0];
-    }
-    let [lo, hi] = a[0] < to[0] || a[0] === to[0] && a[1] <= to[1] ? [a, to] : [to, a];
-    if (lo[0] === hi[0] && lo[1] === hi[1]) {
-      pdfSelOff();
-      if (caret) { pdfCaret = caret; pdfCaretDraw(); }
-      return true;
-    }
-    // a word's end is the next one's start, and the other way round: no word of none of its letters
-    if (lo[1] === len(lo[0]) && lo[0] < hi[0]) lo = [lo[0] + 1, 0];
-    if (hi[1] === 0 && hi[0] > lo[0]) hi = [hi[0] - 1, len(hi[0] - 1)];
-    pdfCaretOff();
-    pdfSel = { page, words: words.slice(lo[0], hi[0] + 1), of: pdf.wordList, cut: lo[1] > 0 || hi[1] < len(hi[0]) ? [lo[1], hi[1]] : null, ends: [a, to], caret };
-    pdfSelDraw();
-    return true;
+  /** The selection from caret `from` to the caret, in the source: what it holds (`span` of `text`) is what is drawn (pdfSelBands),
+   * copied and taken, whatever the pages show yet. None where both stand at one place. */
+  function pdfSelTo(from) {
+    const to = pdfCaret, span = [Math.min(from.at, to.at), Math.max(from.at, to.at)];
+    pdfSelOff();
+    if (span[0] < span[1]) pdfSel = { by: from, to, span, text: editor.text(), file: state.file, page: to.page, words: [], of: pdf?.wordList };
   }
-  const pdfSelOff = () => { pdfSel = null; pdfBody.querySelectorAll('.pdf-sel').forEach((b) => b.remove()); };
+  /** The selection's anchor and its moving end as carets, true behind them where the end is drawn; null where its source is not found. */
+  function pdfSelEnds() {
+    const s = pdfSel, span = pdfSelNow(s);
+    if (!span) return null;
+    if (s.by) { const on = s.to === pdfCaret; Object.assign(s.to, { v: version }); return [s.by, s.to, on]; }
+    const mk = (w, at) => /** @type {PdfCaret} */ ({ view: 'pdf', page: w[0], word: w, build: pdfImg(w[0])?.__build ?? pdf, file: state.file, target: uri(), anchor: null, at, v: version });
+    const ends = [mk(s.words[0], span[0]), mk(s.words.at(-1), span[1])];
+    return [...(s.back ? ends.reverse() : ends), false];
+  }
+  /** Everything selected, title to last word, its markup inside to copy; a key over it replaces the body whole (`all`). */
+  function pdfSelAll() {
+    const c = pdfCaret ?? pdfSelEnds()?.[1], [a, b] = PE.bodyEnds(editor.text(), pdfKeySpans(state.file, editor.text()));
+    if (!c || a >= b) return;
+    const at = (n) => ({ ...c, at: n, anchor: null, x: null, clicked: null, entry: false, foot: null, blind: false, ghost: null, pending: null, goal: null, v: version });
+    pdfCaret = at(b);
+    pdfSelTo(at(a));
+    pdfSel.all = true;
+    caretHome();
+    pdfCaretDraw();
+  }
+  /** A selection made by keys (`pdfSel.by`) drawn: both ends where the caret draws them, the lines between. */
+  function pdfSelBands() {
+    const { by, to } = pdfSel, live = pdfCaret, was = pdfCaretWas, text = editor.text();
+    // the text under the caret's own layout: a page not drawn yet has its word's box (pdfParaWords)
+    const box = (c) => {
+      const t = pdfBuiltText(pdf) === text && c.view === 'pdf' && pdfParaWords(pdf, c.at).find((u) => u.w && u.s <= c.at && c.at <= u.e);
+      if (t && !pdfImg(t.w[0])?.naturalWidth) return { page: t.w[0], x: c.at - t.s > (t.e - t.s) / 2 ? t.w[3] : t.w[1], t: t.w[2], d: t.w[4] };
+      pdfCaret = c;
+      pdfCaretPaint();
+      return c.view === 'ts' ? c.tsSpot : pdfCaretBox();
+    };
+    const a = box(by);
+    pdfCaretWas = was;
+    const b = box(to);
+    pdfCaret = live;
+    if (!live) document.querySelectorAll('.pdf-caret, .pdf-caret-ghost').forEach((x) => x.remove());
+    document.querySelectorAll('.pdf-sel').forEach((x) => x.remove());
+    if (!a || !b) return;
+    const [lo, hi] = by.at < to.at ? [a, b] : [b, a];
+    if (to.view === 'ts') return tsSelBands(lo, hi);
+    const all = new Map(), lines = (p) => all.get(p) ?? all.set(p, pdfLines(p)).get(p), first = pdfLineOf(lines(lo.page), lo), last = pdfLineOf(lines(hi.page), hi), row = (l, x0 = Infinity, x1 = -Infinity) => {
+      const l0 = Math.min(...l.items.map((q) => q.l)), r0 = Math.max(...l.items.map((q) => q.r));
+      return [l.page, Number.isFinite(x0) ? x0 : l0, l.t, Number.isFinite(x1) ? x1 : r0, l.d, ''];
+    };
+    const words = [];
+    if (!first || !last) return;
+    if (first === last) words.push(row(first, lo.x, hi.x));
+    else {
+      words.push(row(first, lo.x));
+      const walk = (l, dir) => { const got = []; for (let q = pdfLineStep(lines(l.page), l, dir), n = 0; q && q.page === l.page && n < 400; q = pdfLineStep(lines(l.page), q, dir), n++) { if (q.y === last.y && q.page === last.page && q.l === last.l) return { got, met: true }; got.push(row(q)); } return { got, met: false }; };
+      const { got: down, met } = walk(first, 1);
+      if (met || lo.page < hi.page) words.push(...down);
+      if (lo.page < hi.page) { for (let p = lo.page + 1; p < hi.page; p++) if (pdfImg(p)?.naturalWidth) words.push(...lines(p).map((l) => row(l))); words.push(...walk(last, -1).got); }
+      words.push(row(last, undefined, hi.x));
+    }
+    Object.assign(pdfSel, { words: words.filter((w) => w[3] > w[1] - 0.5), page: to.page });
+    pdfSelDraw();
+  }
+  const pdfSelOff = () => { pdfSel = null; document.querySelectorAll('.pdf-sel').forEach((b) => b.remove()); };
   function pdfSelDraw() {
     pdfBody.querySelectorAll('.pdf-sel').forEach((b) => b.remove());
-    const el = pdfSel && pdfBody.querySelector(`.pdf-page[data-page="${pdfSel.page}"]`), img = el?.querySelector('img');
-    if (!img?.naturalWidth) return;
-    const [w, h] = pageSize(img);
-    el.insertAdjacentHTML('beforeend', PE.bands(pdfSelShown(img)).map((b) => `<span class="pdf-sel" style="${pdfPlace((b.l - 0.5) / w, (b.t - 0.5) / h, (b.r - b.l + 1) / w, (b.d - b.t + 2) / h)}"></span>`).join(''));
+    for (const [page, words] of Map.groupBy(pdfSel ? pdfSelShown() : [], (w) => w[0])) {
+      const img = pdfImg(page);
+      if (!img?.naturalWidth) continue;
+      const [w, h] = pageSize(img);
+      img.parentElement.insertAdjacentHTML('beforeend', PE.bands(words).map((b) => `<span class="pdf-sel" style="${pdfPlace((b.l - 0.5) / w, (b.t - 0.5) / h, (b.r - b.l + 1) / w, (b.d - b.t + 2) / h)}"></span>`).join(''));
+    }
   }
   /** The selection's words as drawn: the first from its cut's first character, the last to its cut's end. */
-  function pdfSelShown(img) {
-    const ws = pdfSel.words, cut = pdfSel.cut;
-    if (!cut) return ws;
-    const out = ws.map((w) => [...w]), first = pdfBounds(img, ws[0]), last = pdfBounds(img, ws.at(-1));
+  function pdfSelShown() {
+    const ws = pdfSel.words, cut = pdfSel.cut, img = (w) => pdfImg(w[0]);
+    if (!cut || !img(ws[0])?.naturalWidth || !img(ws.at(-1))?.naturalWidth) return ws;
+    const out = ws.map((w) => [...w]), first = pdfBounds(img(ws[0]), ws[0]), last = pdfBounds(img(ws.at(-1)), ws.at(-1));
     out[0][1] = first[cut[0]] ?? out[0][1];
     out[out.length - 1][3] = last[cut[1]] ?? out[out.length - 1][3];
     return out;
   }
+  // where a Shift+click selects from, read before the press takes the focus and with it the caret
+  var caretFrom = null;
+  addEventListener('pointerdown', (e) => { const from = e.shiftKey && (pdfSel ? pdfSelEnds()?.[0] : pdfCaret); caretFrom = from && !from.blind && !from.foot && from.file === state.file ? { ...from } : null; }, true);
   pdfBody.addEventListener('pointerdown', (e) => {
     const img = e.button === 0 && !pdf?.slice && (e.target.closest('.pdf-page img') ?? (e.target.closest('.pdf-ov:not(.pdf-keys)') && e.target.closest('.pdf-page')?.querySelector('img')));
     if (!img?.naturalWidth || !pdf?.wordList) return;
-    const page = +img.parentElement.dataset.page, words = pdfWordsOn(page), id = e.pointerId, [x0, y0] = [e.clientX, e.clientY];
-    const at = (m) => { const [w, h] = pageSize(img), r = img.getBoundingClientRect(); return PE.nearest(words, (m.clientX + PX - r.left) / r.width * w, (m.clientY + PX - r.top) / r.height * h); };
-    if (pdfSelHit(img, page, e)) return pdfMoveDrag(e, img);
-    // the character boundary of word `k` nearest the pointer (pdfBounds): a drag may start or end inside a word
-    const col = (k, m) => { const [w] = pageSize(img), r = img.getBoundingClientRect(), x = (m.clientX + PX - r.left) / r.width * w, xs = pdfBounds(img, words[k]);
-      let best = 0; xs.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(xs[best] - x)) best = i; }); return best; };
-    const a = at(e), ca = a >= 0 ? col(a, e) : 0;
+    const page0 = +img.parentElement.dataset.page, id = e.pointerId, [x0, y0] = [e.clientX, e.clientY];
+    if (pdfSelHit(img, page0, e)) return pdfMoveDrag(e, img);
+    // a page's words; a drag that starts in the text leaves its head and foot lines out (a folio is no text to take)
+    const start = pdfWordsOn(page0)[PE.nearest(pdfWordsOn(page0), ...pdfPoint(img, e))], text = !!start && !pdfOutside(start), wordsOf = (p) => (text ? pdfWordsOn(p).filter((w) => !pdfOutside(w)) : pdfWordsOn(p));
+    /** The word and its character boundary (pdfGap) at the pointer, on the page under it: `[page, word's index, boundary]`. */
+    const at = (m) => {
+      const on = text && document.elementsFromPoint(m.clientX, m.clientY).map((el) => el.closest?.('.pdf-page')?.querySelector('img')).find(Boolean), im = on && on.naturalWidth ? on : img;
+      const p = +im.parentElement.dataset.page, [x, y] = pdfPoint(im, m), ws = wordsOf(p), k = PE.nearest(ws, x, y);
+      return k < 0 ? null : [p, k, pdfGap(im, ws[k], x)];
+    };
+    const a = at(e);
     let on = false;
     const move = (m) => {
       if (m.pointerId !== id || !on && Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return;
-      if (!on) { on = true; pdfCaretOff(); }
+      if (!on) { on = true; pdfCaretOff(); pdfSelOff(); }
       const b = at(m);
-      if (a < 0 || b < 0) return;
-      const cb = col(b, m), [c0, c1] = a < b ? [ca, cb] : a > b ? [cb, ca] : [Math.min(ca, cb), Math.max(ca, cb)];
-      if (a === b && c0 === c1) return;
-      const n = words[Math.max(a, b)][5].length;
-      pdfSel = { page, words: words.slice(Math.min(a, b), Math.max(a, b) + 1), of: pdf.wordList, cut: c0 > 0 || c1 < n ? [c0, c1] : null };
+      if (!a || !b) return;
+      const d = a.map((v, i) => b[i] - v).find(Boolean) ?? 0, [lo, hi] = d < 0 ? [b, a] : [a, b];
+      if (!d) return;
+      const words = [];
+      for (let p = lo[0]; p <= hi[0]; p++) words.push(...wordsOf(p).slice(p === lo[0] ? lo[1] : 0, p === hi[0] ? hi[1] + 1 : undefined));
+      pdfSel = { page: lo[0], words, of: pdf.wordList, cut: lo[2] > 0 || hi[2] < words.at(-1)[5].length ? [lo[2], hi[2]] : null, back: d < 0 };
       pdfSelDraw();
     };
     const end = (u) => {
@@ -8488,20 +8567,19 @@
     };
     for (const [t, f] of /** @type {[string, EventListener][]} */ ([['pointermove', move], ['pointerup', end], ['pointercancel', end]])) addEventListener(t, f);
   });
+  /** The point of pointer event `e` on page image `img`, in bp. */
+  // (whole pixels, as a click has them: a pointer event may come with fractions, and a drag must start where a click would)
+  const pdfPoint = (img, e) => { const [w, h] = pageSize(img), r = img.getBoundingClientRect(); return [(Math.floor(e.clientX) + PX - r.left) / r.width * w, (Math.floor(e.clientY) + PX - r.top) / r.height * h]; };
   /** Whether pointer event `e` is on the selection's words on `page`. */
   function pdfSelHit(img, page, e) {
-    if (pdfSel?.page !== page) return false;
-    const [w, h] = pageSize(img), r = img.getBoundingClientRect(), x = (e.clientX + PX - r.left) / r.width * w, y = (e.clientY + PX - r.top) / r.height * h;
-    return pdfSelShown(img).some((q) => x >= q[1] - 1 && x <= q[3] + 1 && y >= q[2] - 1 && y <= q[4] + 2);
+    const [x, y] = pdfPoint(img, e);
+    return !!pdfSel && !e.shiftKey && pdfSelShown().some((q) => q[0] === page && x >= q[1] - 1 && x <= q[3] + 1 && y >= q[2] - 1 && y <= q[4] + 2);
   }
   /** The source offset at pointer event `m` on page image `img`: the nearest word's character boundary, null off the open file. */
   function pdfOffsetAt(img, m) {
-    const page = +img.parentElement.dataset.page, words = pdfWordsOn(page), [w, h] = pageSize(img), r = img.getBoundingClientRect();
-    const x = (m.clientX + PX - r.left) / r.width * w, y = (m.clientY + PX - r.top) / r.height * h, k = PE.nearest(words, x, y);
+    const page = +img.parentElement.dataset.page, words = pdfWordsOn(page), [x, y] = pdfPoint(img, m), k = PE.nearest(words, x, y);
     if (k < 0) return null;
-    const xs = pdfBounds(img, words[k]);
-    let c = 0;
-    xs.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(xs[c] - x)) c = i; });
+    const xs = pdfBounds(img, words[k]), c = pdfGap(img, words[k], x);
     const src = pdfWordSrc(words[k]), lead = /^[^\p{L}\p{N}]*/u.exec(words[k][5])[0].length;
     if (!src) return null;
     return { at: Math.max(src[0], Math.min(src[1], src[0] + c - lead)), word: words[k], x: xs[c] ?? words[k][1], page };
@@ -8564,8 +8642,10 @@
       if (t && t.s >= min) return own ? [t.s + own[0], t.s + own[1]] : [t.s, t.e];
     }
     // the line SyncTeX names, its neighbours, then the paragraph before it
-    const near = [hit.line, hit.line + 1, hit.line - 1];
+    // (a blank line ends the paragraph before it: that one first)
+    const ended = !text.slice(st[hit.line - 1], st[hit.line]).trim(), near = [hit.line, ...ended ? [] : [hit.line + 1], hit.line - 1];
     for (let n = hit.line - 2; n > 0 && n > hit.line - 40 && text.slice(st[n], st[n + 1]).trim(); n--) near.push(n);
+    if (ended) near.push(hit.line + 1);
     for (const n of near) {
       const a = st[n - 1];
       if (a == null) continue;
@@ -8577,6 +8657,7 @@
   /** The selection's source `[from, to]` in the open text, edge punctuation the source spells there included; null
    * where its ends are not found in order (or lie implausibly far apart). */
   function pdfSelSpan() {
+    if (pdfSel.by) return pdfSel.text === editor.text() && pdfSel.file === state.file ? pdfSel.span : null;
     const ws = pdfSel.words, text = editor.text(), from = pdfWordSrc(ws[0]), to = from && pdfWordSrc(ws.at(-1), from[0]);
     if (!to || to[1] - from[0] > 64 * ws.reduce((n, w) => n + w[5].length + 1, 0)) return null;
     const lead = /^[^\p{L}\p{N}]*/u.exec(ws[0][5])[0], tail = /[^\p{L}\p{N}]*$/u.exec(ws.at(-1)[5])[0];
@@ -8585,7 +8666,9 @@
     const whole = (w, s) => { const [l, t] = edge(w); return text.slice(s[0], s[1]) === w[5].normalize('NFKC').slice(l, w[5].length - t); };
     if (cut && whole(ws[0], from) && whole(ws.at(-1), to)) {
       const [l0] = edge(ws[0]), [, t1] = edge(ws.at(-1)), z = ws.at(-1)[5].length - t1;
-      const a = from[0] + Math.max(0, cut[0] - l0), b = to[1] - Math.max(0, z - cut[1]);
+      // (edge marks the source spells there are characters of the cut as well: the band's `dusk.` is the span's)
+      const lead = ws[0][5].slice(0, l0), tail = ws.at(-1)[5].slice(z), a0 = l0 > cut[0] && text.slice(from[0] - l0, from[0]) === lead ? cut[0] - l0 : Math.max(0, cut[0] - l0);
+      const a = from[0] + a0, b = to[1] + (cut[1] > z && text.startsWith(tail, to[1]) ? cut[1] - z : -Math.max(0, z - cut[1]));
       if (a < b) return [a, b];
     }
     return [text.startsWith(lead, from[0] - lead.length) ? from[0] - lead.length : from[0], text.startsWith(tail, to[1]) ? to[1] + tail.length : to[1]];
@@ -8595,15 +8678,21 @@
     const span = pdfSelSpan();
     return span ? editor.text().slice(...span) : PE.joined(pdfSel.words);
   }
-  /** Backspace, Delete or a character over the selection: one gated edit takes its source span (a character then
-   * goes in at the caret left there). The words vanish at once, painted over until a newer build shows the page. */
-  function pdfSelErase() {
-    const sel = pdfSel, edit = pdfSelTake(sel, (span) => [span[0], span[1], '', 0]);
-    if (!edit) return;
-    pdfErased = { page: sel.page, words: sel.words, build: pdfImg(sel.page)?.__build ?? pdf };
+  /** Backspace, Delete or a paste over the selection: one gated edit takes its source span (`make`'s; a character then goes in
+   * at the caret left there), in its turn behind what is under way (pdfQueue). The words vanish at once, painted over until a
+   * newer build shows the page. False where none was made (said in a toast): nothing goes in then. */
+  function pdfSelWrite(make = (span) => [span[0], span[1], '', 0], how = {}) {
+    const sel = pdfSel;
+    if (sel.all) how = { ...how, all: true };
+    const edit = pdfSelTake(sel, make, how);
+    if (!edit) return false;
+    pdfErased = sel.words.length && sel.to?.view !== 'ts' ? { words: sel.words, build: pdfImg(sel.words[0][0])?.__build ?? pdf } : null;
     pdfSelOff();
-    pdfEdit(pdfOnce(edit));
+    typeUsed();
+    pdfWritten(pdfOnce(edit), how);
+    return true;
   }
+  const pdfSelErase = () => pdfQueue(() => { if (pdfSel) pdfSelWrite(); });
   /** Edit `e` of the selection, made on the text as it is now, as a plan: on that text only. Queued behind a step
    * still under way it never lands on a text changed meanwhile (its offsets are of this one: it took the wrong
    * characters, a source edit made since undone again). */
@@ -8612,34 +8701,43 @@
     return (text) => (text === before ? e : 'the text changed meanwhile: select it again');
   }
 
+  /** Selection `sel`'s source span as now; a build landed since the drag: the same words where it sets them (unmoved). */
+  function pdfSelNow(sel) {
+    if (!sel.by && sel.of !== pdf?.wordList && pdf?.wordList) {
+      const words = sel.words.map((o) => pdfWordsOn(o[0]).find((w) => w[5] === o[5] && Math.abs(w[1] - o[1]) < 2 && Math.abs(w[4] - o[4]) < 2));
+      if (words.every(Boolean)) Object.assign(sel, { words, of: pdf.wordList });
+    }
+    return sel === pdfSel && (sel.by || sel.of === pdf?.wordList) ? pdfSelSpan() : null;
+  }
   /** The edit `make(span, text)` writes over the selection's source span (`[from, to, text, caret]`, checked as typing is),
    * the caret put at the span's start; null (said in a toast) where the selection is not found in the open file or the
    * edit is refused there. A build landed since the drag: the same words where it sets them (unmoved), else none. */
   function pdfSelTake(sel, make, how = {}) {
-    if (sel.of !== pdf?.wordList && pdf?.wordList) {
-      const ws = pdfWordsOn(sel.page), words = sel.words.map((o) => ws.find((w) => w[5] === o[5] && Math.abs(w[1] - o[1]) < 2 && Math.abs(w[4] - o[4]) < 2));
-      if (words.every(Boolean)) Object.assign(sel, { words, of: pdf.wordList });
-    }
-    const span = sel.of === pdf?.wordList && pdfSelSpan(), text = editor.text();
+    const now = pdfSelNow(sel), text = editor.text(), span = now && how.all ? PE.bodyAll(text) : now;
     if (!span) return void toast('Not typed here: the selection is not found in the open file. Edit it in the editor');
-    const edit = make(span, text), why = PE.checked(text, edit, { keys: pdfKeySpans(state.file, text), ...how });
+    const edit = make(span, text), why = typeof edit === 'string' ? edit : PE.checked(text, edit, { keys: pdfKeySpans(state.file, text), ...how });
     if (why) return void toast(`Not typed here: ${why}`);
-    const w = sel.words[0], home = $('play-pdf');
-    if (pdfTypeIn.parentElement !== home) home.append(pdfTypeIn);
-    pdfCaret = { view: 'pdf', page: sel.page, word: w, x: w[1], build: pdfImg(sel.page)?.__build ?? pdf, file: state.file, target: uri(), anchor: span[0], at: span[0], clicked: span[0], v: version };
-    pdfTypeIn.focus({ preventScroll: true });
+    const w = sel.words[0];
+    pdfCaret = sel.by ? { ...(sel.by.at < sel.to.at ? sel.by : sel.to), at: span[0], clicked: null, v: version }
+      : { view: 'pdf', page: w[0], word: w, x: w[1], build: pdfImg(w[0])?.__build ?? pdf, file: state.file, target: uri(), anchor: span[0], at: span[0], clicked: span[0], v: version };
+    caretHome();
     return edit;
   }
-  /** Words a selection took (`pdfErased`: page, words, the build that set them), painted over while that build shows. */
+  /** Words a selection took (`pdfErased`: words, the build that set them), painted over while that build shows. */
   var pdfErased = null;
   function pdfErasedDraw() {
-    const e = pdfErased, img = e && pdfImg(e.page);
-    if (!img?.naturalWidth || (img.__build ?? pdf) !== e.build) { pdfErased = null; return; }
-    const [w, h] = pageSize(img);
-    pdfUnder(img.parentElement, PE.bands(e.words).map((b) => `<span class="pdf-echo pdf-erased" style="${pdfPlace((b.l - 0.5) / w, (b.t - 0.5) / h, (b.r - b.l + 1) / w, (b.d - b.t + 2) / h)};background:${pdfRgb(pdfColours(img, b.l - 12, b.t, b.r + 12, b.d)?.paper)}"></span>`).join(''));
+    const e = pdfErased;
+    if (!e) return;
+    for (const [page, words] of Map.groupBy(e.words, (w) => w[0])) {
+      const img = pdfImg(page);
+      if (img?.naturalWidth && (img.__build ?? pdf) !== e.build) { pdfErased = null; return; }
+      if (!img?.naturalWidth) continue;
+      const [w, h] = pageSize(img);
+      pdfUnder(img.parentElement, PE.bands(words).map((b) => `<span class="pdf-echo pdf-erased" style="${pdfPlace((b.l - 0.5) / w, (b.t - 0.5) / h, (b.r - b.l + 1) / w, (b.d - b.t + 2) / h)};background:${pdfRgb(pdfColours(img, b.l - 12, b.t, b.r + 12, b.d)?.paper)}"></span>`).join(''));
+    }
   }
   for (const type of /** @type {const} */ (['copy', 'cut'])) document.addEventListener(type, (e) => {
-    if (!pdfSel || pdfSel.of !== pdf?.wordList || getSelection()?.toString() || !(document.activeElement === pdfTypeIn || document.activeElement === document.body)) return;
+    if (!pdfSel || !pdfSel.by && pdfSel.of !== pdf?.wordList || getSelection()?.toString() || !(document.activeElement === pdfTypeIn || document.activeElement === document.body)) return;
     e.preventDefault();
     e.clipboardData.setData('text/plain', pdfSelText());
     if (type === 'cut') pdfSelErase(); else toast('Copied the source of the selection');
@@ -9746,7 +9844,7 @@
     if (pdfOverlayOn.origins || pdfOverlayOn.macros) {
       // while the pages lag the text (typing, the echo shows) the tints stay those of the text they were built from,
       // moved with the echo (pdfRelay): the new text's runs found among the old page's words would land astray
-      const lag = pdfBuiltText(pdf) != null && pdfBuiltText(pdf) !== editor.text(), kept = lag && pdfTintsOf?.pdf === pdf;
+      const lag = pdfBuiltText(pdf) != null && pdfBuiltText(pdf) !== editor.text(), kept = lag && pdfTintsOf?.pdf === pdf && !pdfTintsOf.lag;
       // the tints of one build, one run's rows and one set of near pages (each drawn or not: a drawn page gives its
       // glyphs' edges) are found once: the passes between (a caret move, a toggle, a finding) take them as they are
       const drawn = (page) => pdfBody.querySelector(`.pdf-page[data-page="${page}"] img`)?.classList.contains('pdf-drawn') ? 'd' : '';
@@ -9786,7 +9884,8 @@
       // pushes the shown page's rows again (FINDINGS 34: the node's tint a row below the node)
       const hold = !kept && !same && pdfTintsOf?.pdf !== pdf ? pdfTintsOf : null, held = (q) => !!hold && pdfImg(q.page)?.__build === hold.pdf;
       if (hold) tints = [...tints.filter((q) => !held(q)), ...hold.tints.filter(held)];
-      if (!lag && !same && !tints.some(held)) pdfTintsOf = { pdf, tints: [...tints], rows: finalRows, of };
+      // (those found while the pages lag too, for this build alone: with none to hold, a newer build's went on its pages)
+      if (!kept && !same && !tints.some(held)) pdfTintsOf = { pdf, tints: [...tints], rows: lag ? null : finalRows, of, lag };
       // one tint per spot: a word set inside a wider run (an argument in its macro's text) keeps its own
       pdfOriginKinds = tints.map(originKey);
       if (pdfOverlayOn.origins) for (const q of PE.apart(tints)) if (pdfShown('origins', 'kind', originKey(q))) box(q.page, `pdf-orig pdf-orig-${q.kind}${q.key === 'generated' ? ' pdf-orig-generated' : q.made ? ` pdf-orig-made pdf-orig-${q.key}` : ''}`, q.l, q.t, q.r, q.d, q.title);
@@ -10212,8 +10311,7 @@
   function tikzPoint(e) {
     const img = e.target.closest?.('.pdf-page')?.querySelector('img');
     if (!img?.naturalWidth) return null;
-    const [w, h] = pageSize(img), r = img.getBoundingClientRect();
-    return [+img.parentElement.dataset.page, (e.clientX + PX - r.left) / r.width * w, (e.clientY + PX - r.top) / r.height * h, w / r.width, img];
+    return [+img.parentElement.dataset.page, ...pdfPoint(img, e), pageSize(img)[0] / img.getBoundingClientRect().width, img];
   }
   /** The node at a page point and whether the point is on its frame: a band around the outline, its text inside. */
   function tikzHit(pt) {
@@ -10972,7 +11070,7 @@
   }
   pdfBody.addEventListener('contextmenu', (e) => {
     // a selection on the page: its source span takes the menu (Format, Color, Font, Size, Refactor), as the editor's does
-    const span = pdfSel?.words?.length && state.file && pdfSelSpan();
+    const span = pdfSel && state.file && pdfSelSpan();
     // a web link: its target to edit, wherever its \\href or \\url stands
     const uri = !span && e.target.closest('.pdf-link:not([data-link])')?.getAttribute('href');
     const pt = tikzPoint(e), t = (span ? { kind: 'source', at: span[0], end: span[1], sel: span, file: state.file } : null) ?? (uri ? { kind: 'link', uri } : null) ?? pdfTarget(pt) ?? pdfPlaceAt(pt) ?? pdfBlockAt(pt);
@@ -11312,7 +11410,7 @@
       for (const el of pdfBody.querySelectorAll('.pdf-refpick')) el.remove();
       const img = e.target.closest?.('.pdf-page')?.querySelector('img'), page = +(img?.parentElement.dataset.page ?? 0);
       if (!img?.naturalWidth || !pdf?.wordList) return;
-      const [w, h] = pageSize(img), r = img.getBoundingClientRect(), x = (e.clientX + PX - r.left) / r.width * w, y = (e.clientY + PX - r.top) / r.height * h;
+      const [w, h] = pageSize(img), [x, y] = pdfPoint(img, e);
       const word = pdfWordUnder(page, x, y), o = word && refUnder(page, word);
       if (!o) return;
       const el = Object.assign(document.createElement('span'), { className: 'pdf-refpick', title: `${o.kind === 'cite' ? 'Cites' : 'Refers to'} ${o.key}: click to switch it` });
@@ -11353,7 +11451,7 @@
     // the columns as written, asked once a table may be under the pointer
     if (img && pdfCols?.file !== state.file) pdfColsAsk();
     if (img?.naturalWidth && pdfCols?.file === state.file && pdf?.boxes) {
-      const [w, h] = pageSize(img), r = img.getBoundingClientRect(), x = (e.clientX + PX - r.left) / r.width * w, y = (e.clientY + PX - r.top) / r.height * h;
+      const [x, y] = pdfPoint(img, e);
       // the label row above the table, the gutter left of it and the band under it (the controls' places) count as the table
       hit = pdfCols.tables.findIndex((t) => { const b = PE.extent(pdf.boxes, state.file, t); return b && b.page === page && pdfTabReach(b, x, y); });
     }
@@ -11624,8 +11722,23 @@
   const keeps = (el) => el?.closest?.(`.side-tabs [role=tab], ${self.satexPageActions.pops}`);
   pdfTypeIn.addEventListener('blur', (e) => {
     if (pdfCaret && (keeps(e.relatedTarget) || !pdfTypeIn.offsetParent)) { pdfCaret.away = true; return; }
+    pdfLeft = pdfCaret && e.relatedTarget instanceof HTMLButtonElement ? { c: pdfCaret, to: e.relatedTarget, v: version, file: state.file } : null;
     pdfCaretOff();
   });
+  // the caret a button took the focus from: back once the dialog it opened closes, its text as it was
+  let pdfLeft = null;
+  document.addEventListener('close', (e) => {
+    const l = pdfLeft;
+    if (!l || !(e.target instanceof HTMLDialogElement)) return;
+    requestAnimationFrame(() => {
+      if (l !== pdfLeft || document.activeElement !== l.to || document.querySelector('dialog[open]')) return;
+      pdfLeft = null;
+      if (pdfCaret || l.v !== version || l.file !== state.file) return;
+      pdfCaret = l.c;
+      caretHome();
+      pdfCaretDraw();
+    });
+  }, true);
   pdfTypeIn.addEventListener('focus', () => { if (pdfCaret?.away) { pdfCaret.away = false; pdfCaretDraw(); } });
   document.addEventListener('pointerdown', (e) => { if (pdfCaret?.away && !keeps(e.target)) pdfCaretOff(); }, true);
   /** Line starts of the open text, once per text. */
@@ -11658,61 +11771,72 @@
   /** How many words spelled as `word` come before it on `page` (reading order) set from line `line`: a hyphenated
    * word counted once, at its head, as its parts joined (`Sen-` `tence` is a `Sentence`). */
   const pdfNth = (page, word, line) => {
-    const ws = pdfWordsOn(page), at = pdfHyphPair(ws, word)?.[0] ?? word, whole = pdfSpelled(ws, word);
-    return ws.filter((w) => (w[4] < at[2] || Math.abs(w[4] - at[4]) < 1 && w[1] < at[1]) && whole.startsWith(w[5].normalize('NFKC').replace(/-$/, ''))
-      && pdfSame(pdfSpelled(ws, w), whole) && pdfHyphPair(ws, w)?.[1] !== w && pdfSource(page, w[1] + 1, w[4] - 1, w)?.line === line).length;
+    const ws = pdfWordsOn(page), at = pdfHyphPair(ws, word)?.[0] ?? word, whole = pdfSpelled(ws, word), bare = (t) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+    // before it as one reads: a column to the left is, whatever its height, and so is the page before (a paragraph broken there)
+    const lines = pdfKept(ws, 'lineOf', () => new Map(pdfLinesOf(page).flatMap((l) => l.words.map((w) => [w, l])))), L = lines.get(at);
+    const before = (w) => { const l = lines.get(w); return L && l && l.r <= L.l + 1 ? true : L && l && l.l >= L.r - 1 ? false : w[4] < at[2] || Math.abs(w[4] - at[4]) < 1 && w[1] < at[1]; };
+    // (edge punctuation is no part of the word: `13` comes before `13.` as the source's 13)
+    const alike = (p, on) => (w) => bare(whole).startsWith(bare(w[5].normalize('NFKC'))) && pdfSame(bare(pdfSpelled(on, w)), bare(whole)) && pdfHyphPair(on, w)?.[1] !== w && pdfSource(p, w[1] + 1, w[4] - 1, w)?.line === line;
+    const prev = pdfWordsOn(page - 1);
+    return ws.filter((w) => before(w) && alike(page, ws)(w)).length + prev.filter(alike(page - 1, prev)).length;
   };
   /** The words of the build page image `img` shows, which may be an older build's than the pane's newest (`pdf`). */
   function pdfImgWords(img) {
     const b = img?.__build ?? pdf, page = +img?.parentElement?.dataset.page;
     return pdfWordsOn(page, b);
   }
-  /** The caret at a point of a page: the word under it, found in its source line where that is plain text. */
+  /** The caret at a point of a page, as a click puts it: what stands there acts (a menu, a jump, a note), else the place. */
   async function pdfCaretAt(page, x, y) {
     pdfMarksOff();
+    const s = pdfSpotAt(page, x, y);
+    if (s.act) return s.act();
+    await caretPut(...s.put);
+    s.after?.();
+  }
+  /** What is at a point of a page, nothing done yet: the word under it, found in its source line where that is plain text
+   * (`put`: caretPut's and caretFind's arguments, `after` for the caret put there), and what a click does instead (`act`). A key
+   * takes the place alone (caretSpot). */
+  function pdfSpotAt(page, x, y) {
     const word = pdfWordUnder(page, x, y), list = word && pdfListBox(page, word);
     // a margin line number (lineno): no place to type, its row's source opens
     const numbered = pdfLineNumbered(page, word);
-    if (numbered) return pdfGo(page, numbered[1] + 1, y, numbered);
+    if (numbered) return { act: () => pdfGo(page, numbered[1] + 1, y, numbered) };
     // between a contents line's words (its dot leaders draw no word): that list's leader menu
     const line = !word && pdfBoxesOn(page).find((b) => /\.(toc|lof|lot)$/.test(b.file) && y <= b.y + 1 && y >= b.y - 9);
-    if (line) return pdfLeaderMenu(line.file.slice(-3), x, y, page);
+    if (line) return { act: () => pdfLeaderMenu(line.file.slice(-3), x, y, page) };
     // a contents line's dot leaders: what they and the page numbers look like, for the whole list
-    if (list && !/[\p{L}\p{N}]/u.test(word[5])) return pdfLeaderMenu(list.file.slice(-3), x, y, page);
+    if (list && !/[\p{L}\p{N}]/u.test(word[5])) return { act: () => pdfLeaderMenu(list.file.slice(-3), x, y, page) };
     const entry = list && pdfEntry(list, word);
     if (entry) {
       // `entry`: its paragraph's words are the heading's, never this row: the caret follows its own word (pdfCaretDraw)
-      await caretPut({ view: 'pdf', page, word, entry: true }, entry.file, entry.line, word[5].normalize('NFKC'), pdfK(page, x, word), () => 0, () => null, false, entry.span);
       // a heading without a short title: the first key writes one (its contents entry alone changes)
-      if (pdfCaret && entry.file === state.file && PE.shortTitle(editor.text(), entry.head, 0)) pdfCaret.pending = pdfShortTitle(pdfCaret, entry.head);
-      return;
+      return { put: [{ view: 'pdf', page, word, entry: true }, entry.file, entry.line, word[5].normalize('NFKC'), pdfK(page, x, word), () => 0, () => null, false, entry.span],
+        after: () => { if (pdfCaret && entry.file === state.file && PE.shortTitle(editor.text(), entry.head, 0)) pdfCaret.pending = pdfShortTitle(pdfCaret, entry.head); } };
     }
     // a contents line's number or page (`2`, `4`): generated, never the source line SyncTeX names (`\tableofcontents`)
-    if (list) return toast('Not typed here: a contents line\'s number and page are generated. Type on its title');
+    if (list) return { act: () => toast('Not typed here: a contents line\'s number and page are generated. Type on its title') };
     // an index or bibliography row: its text is written at the `\index` calls or in the `.bib` entry
     const gen = word && pdfGenBox(page, word);
-    if (gen) return gen.file.endsWith('.ind') ? pdfIndexAt(page, x, word) : pdfBibAt(page, x, word, gen);
+    if (gen) return { act: () => (gen.file.endsWith('.ind') ? pdfIndexAt(page, x, word) : pdfBibAt(page, x, word, gen)) };
     // a click between lines or in the margin: say why no caret came; an image's own glyphs are the image's
     // an empty table cell: its place in the source
-    if (!word && pdfCellCaret(page, x, y)) return;
-    if (!word || pdfSiteAt(page, x, y)?.kind === 'image') return pdfBlankAt(page, x, y);
+    if (!word || pdfSiteAt(page, x, y)?.kind === 'image') return { act: () => (!word && pdfCellCaret(page, x, y) ? undefined : pdfBlankAt(page, x, y)) };
     const hit = pdfSource(page, x, y, word);
-    if (!hit) return typeHint();
+    if (!hit) return { act: typeHint };
     // the same words before it on the page set from line n
     const nth = (n) => pdfNth(page, word, n);
     // a macro's own text (the TeX logo) is no place to type: its call takes the edit
     // generated text (`Contents`, `Figure` of `Figure 1:`): typing renames it in the preamble
     // a forest node's text (PE.treeNodes): its content between the brackets, the n-th same word the n-th node spelling it
     const src = hit.file === state.file ? editor.text() : state.texts[hit.file] ?? '', nodes = PE.treeNodes(src, pdfLineStarts(src)[hit.line - 1] ?? -1).filter(([a, b]) => PE.spans(src.slice(a, b), word[5]).length);
-    if (nodes.length) return caretPut({ view: 'pdf', page, word, tree: true }, hit.file, hit.line, word[5].normalize('NFKC'), pdfK(page, x, word), () => 0, () => null, false, nodes[Math.min(nth(hit.line), nodes.length - 1)]);
+    if (nodes.length) return { put: [{ view: 'pdf', page, word, tree: true }, hit.file, hit.line, word[5].normalize('NFKC'), pdfK(page, x, word), () => 0, () => null, false, nodes[Math.min(nth(hit.line), nodes.length - 1)]] };
     const math = pdfMathAt(src, hit, page, word, pdfK(page, x, word) + Math.max(0, word[5].normalize('NFKC').search(/[\p{L}\p{N}]/u)));
     const named = () => pdfNamed(page, word, hit, pdfK(page, x, word)), made = !math && madeAt(hit.file, hit.line, word[5]);
-    if (made && await named()) return;
-    if (made) return madeOpen(hit.file, made, { view: 'pdf', page, word, k: pdfK(page, x, word) + Math.max(0, word[5].normalize('NFKC').search(/[\p{L}\p{N}]/u)) });
+    const act = made ? async () => { if (!await named()) return madeOpen(hit.file, made, { view: 'pdf', page, word, k: pdfK(page, x, word) + Math.max(0, word[5].normalize('NFKC').search(/[\p{L}\p{N}]/u)) }); } : null;
     // the boundary between two characters nearest the click
     // the clicked glyph boundary, kept: the caret is drawn there until a key moves it or a new build places its offset
-    const img = pdfImg(page), xs = img?.naturalWidth ? pdfBounds(img, word) : null, at = xs ? xs[xs.mid.filter((m) => m < x).length] : null;
-    caretPut({ view: 'pdf', page, word, x: at, build: img?.__build ?? pdf, math }, hit.file, hit.line, word[5].normalize('NFKC'), pdfK(page, x, word), nth, () => readAt(hit.file, hit.line, word[5]), false, null, named);
+    const img = pdfImg(page), xs = img?.naturalWidth ? pdfBounds(img, word) : null, at = xs ? xs[pdfGap(img, word, x)] : null;
+    return { act, put: [{ view: 'pdf', page, word, x: at, build: img?.__build ?? pdf, math }, hit.file, hit.line, word[5].normalize('NFKC'), pdfK(page, x, word), nth, () => readAt(hit.file, hit.line, word[5]), false, null, named] };
   }
   /** The first of the macro-made characters (rowOrigins' `made`) a word set from about line `line` of `file` spells, null if none. */
   function madeAt(file, line, word) {
@@ -11749,8 +11873,10 @@
     pdfCaretDraw();
     pdfMenuShow();
   }
-  /** The boundary between two characters of `word` nearest `x`: the clicked character's index. */
-  const pdfK = (page, x, word) => { const img = pdfImg(page), lead = word[5].normalize('NFKC').search(/[\p{L}\p{N}]/u); return (img ? pdfBounds(img, word).mid.filter((m) => m < x).length : Math.round((x - word[1]) / Math.max(1, word[3] - word[1]) * word[5].length)) - Math.max(0, lead); };
+  /** The boundary between two characters of `word` at `x`, by the glyphs' middles: the same for a click, a drag and a drop. */
+  const pdfGap = (img, word, x) => pdfBounds(img, word).mid.filter((m) => m < x).length;
+  /** The clicked character's index in `word`, its leading punctuation left out. */
+  const pdfK = (page, x, word) => { const img = pdfImg(page), lead = word[5].normalize('NFKC').search(/[\p{L}\p{N}]/u); return (img ? pdfGap(img, word, x) : Math.round((x - word[1]) / Math.max(1, word[3] - word[1]) * word[5].length)) - Math.max(0, lead); };
   /** A word of a table of contents, list of figures or of tables: SyncTeX sets it from line n of the `.toc`, `.lof`,
    * `.lot` the build wrote, one `\contentsline` a line, so the n-th entry (PE.entries) is where its text is written:
    * the short title if there is one. Typing goes there, never into the build's file. */
@@ -12076,57 +12202,246 @@
       }
     };
   }
-  /** Home, End, Up and Down at the caret: to the start or end of its line as set, or the line above or below, the
-   * column kept. The PDF's lines are its words on one baseline, chained by gaps narrower than a column's (two
-   * columns share baselines); the Typeset view's are the browser's lines. The source cursor follows (caretPut). */
   const LINE_GAP = 12;
-  async function caretLine(key) {
-    const el = document.querySelector('.pdf-caret'), c = pdfCaret;
-    if (!el || !c) return;
-    const r = el.getBoundingClientRect(), mid = r.top + r.height / 2;
-    if (c.view === 'ts') {
-      const box = el.parentElement?.querySelector?.('.ts-text') ?? typesetBody.querySelector('.ts-text'), b = [...typesetBody.querySelectorAll('p.ts[data-line] .ts-text')].find((t) => { const q = t.getBoundingClientRect(); return q.top <= mid && mid <= q.bottom; })?.getBoundingClientRect() ?? box?.getBoundingClientRect();
-      if (!b) return;
-      const [x, y] = key === 'Home' ? [b.left + 1, mid] : key === 'End' ? [b.right - 1, mid] : [r.left, mid + (key === 'ArrowUp' ? -1 : 1) * r.height];
-      const target = document.elementFromPoint(x, y);
-      if (target?.closest('p.ts[data-line] .ts-text')) return tsCaretAt({ target, clientX: x, clientY: y });
-      return;
+  /** A key's caret place at spot `s` (pdfSpotAt's, tsSpotAt's): `{ c, r }` for caretSet, null where a click would open or say
+   * something, the place is in a macro's definition or generated text, or (`only`) in another file than the open one. */
+  function caretSpot(s, only) {
+    const r = s.put && caretFind(...s.put);
+    // (a macro's own text has a place at its call's edges only)
+    if (!r || r.no || r.def || r.weak || s.act && !r.edge || only && r.file !== state.file || !(r.file in state.texts)) return null;
+    const text = r.file === state.file ? editor.text() : state.texts[r.file], why = PE.editable(text, r.at, r.at, pdfKeySpans(r.file, text));
+    return why && !/math/.test(why) ? null : { c: s.put[0], r, after: s.after, text };
+  }
+  /** Place `got` at a line's start (`x` < 0) or end, out of the inline formula it stands in: before its opener, after its closer;
+   * not where the formula goes on at `next`, the line beside. */
+  function pdfFormulaOut(got, x, next = null) {
+    const { r, text } = got, m = PE.mathRuns(text, Math.max(0, r.at - 4000), Math.min(text.length, r.at + 4000)).find((q) => q.kind === 'inline' && q.s < r.at && r.at < q.e);
+    if (m && !(next?.r.file === r.file && next.r.at > m.s && next.r.at < m.e)) got.r = { ...r, at: x < 0 ? m.s : m.e, anchor: null };
+    return got;
+  }
+  /** The place of line `line` (pdfLines') nearest `x`, else of its next word that has one (caretSpot); null for none. At
+   * the line's start or end (an infinite `x`) a formula that starts or ends there stays whole: before its opener, after its closer. */
+  function pdfPlaceOn(line, x, only) {
+    const off = (q) => Math.max(q.l - x, x - q.r, 0), far = !Number.isFinite(x), mid = (q) => (q.t + q.d) / 2;
+    for (const q of [...line.items].sort((a, b) => (far ? (x < 0 ? a.l - b.l : b.r - a.r) : off(a) - off(b)))) {
+      const at = Math.min(Math.max(x, q.l + 0.2), q.r - 0.05);
+      let got = null;
+      if (q.w) got = caretSpot(pdfSpotAt(q.w[0], at - q.dx, mid(q) - q.dy), only);
+      else {
+        const text = editor.text(), to = q.at + Math.round((at - q.l) / Math.max(0.1, q.r - q.l) * q.text.length), why = pdfWhy(text, to, to);
+        if (!why || /math/.test(why)) got = { c: { view: 'pdf', page: line.page, word: pdfWordsOn(line.page)[PE.nearest(pdfWordsOn(line.page), at, mid(q))] }, r: { file: state.file, at: to, anchor: null }, text };
+      }
+      if (!got) continue;
+      const beside = far && pdfLineStep(pdfLines(line.page), line, x < 0 ? -1 : 1);
+      if (far) pdfFormulaOut(got, x, beside && pdfPlaceOn(beside, x < 0 ? beside.r : beside.l, only));
+      return got;
     }
-    const img = pdfImg(c.page), w = c.word;
-    if (!img || !w) return;
-    const [pw] = pageSize(img), ir = img.getBoundingClientRect(), cx = (r.left - ir.left) / ir.width * pw;
-    const lines = pdfLines(c.page), line = lines.find((l) => l.words.includes(w)) ?? { page: c.page, y: w[4], l: w[1], r: w[3], words: [w] };
-    if (key === 'Home' || key === 'End') {
-      const t = key === 'Home' ? line.words[0] : line.words.at(-1);
-      return pdfCaretAt(c.page, key === 'Home' ? t[1] + 0.2 : t[3] - 0.05, (t[2] + t[4]) / 2);
+    return null;
+  }
+  /** The drawn caret's page and box (bp); null where none is drawn. */
+  function pdfCaretBox() {
+    const el = pdfBody.querySelector('.pdf-caret'), page = +(el?.closest('.pdf-page')?.dataset.page ?? 0), img = page && pdfImg(page);
+    if (!img?.naturalWidth) return null;
+    const r = el.getBoundingClientRect(), q = img.getBoundingClientRect(), k = pageSize(img)[0] / q.width;
+    return { page, x: (r.left + r.width / 2 - q.left) * k, t: (r.top - q.top) * k, d: (r.bottom - q.top) * k };
+  }
+  /** The line of `lines` at box `b` of their page: the nearest one down the page, then across. */
+  const pdfLineOf = (lines, b) => lines.reduce((m, l) => {
+    const y = (b.t + b.d) / 2, off = Math.max(l.t - y, y - l.d, 0) * 100 + Math.max(l.l - b.x, b.x - l.r, 0);
+    return !m || off < m[0] ? [off, l] : m;
+  }, null)?.[1] ?? null;
+  /** Page `page` shown and its image there (a page far off is drawn when scrolled to), at most 4 s. */
+  async function pdfPageShown(page) {
+    if (pdfImg(page) && !pdfImg(page).naturalWidth) pdfScroll(page, 0);
+    for (let n = 0; n < 80 && pdfImg(page) && !pdfImg(page).naturalWidth; n++) await new Promise((ok) => setTimeout(ok, 50));
+  }
+  /** The place a move `m` (pdfedit.ts `moveOf`: line, row, view or doc) leads the caret to on the pages. Where a line holds
+   * none (generated text, code), the next one that way; null where the document ends. A row keeps the x the first of them
+   * started from (`goal`), in another column as far from its left edge. */
+  async function pdfFar(m, only) {
+    const b = pdfCaretBox(), c = pdfCaret, { by, dir } = m;
+    if (!b) return null;
+    const lines = pdfLines(b.page), here = pdfLineOf(lines, b);
+    if (!here) return null;
+    if (by === 'line') {
+      const got = pdfPlaceOn(here, dir * Infinity, only);
+      if (got || !c.entry) return got;
+      // a contents line typed in since the build: its words are not the source's any more, its title's ends are
+      const e = PE.entries(pdfTexts(), pdf?.root ?? state.root ?? state.file, pdfListBox(c.page, c.word)?.file.slice(-3) ?? 'toc').find((q) => q[0] === state.file && q[1] <= c.at && c.at <= q[2]);
+      // (the caret's page word goes along: a build finds it again beside that one)
+      const row = pdfWordsOn(c.page).filter((w) => Math.abs(w[4] - c.word[4]) < 1 && /\p{L}/u.test(w[5])), word = row.at(dir < 0 ? 0 : -1) ?? c.word;
+      return e ? { c: { ...c, x: null, word }, r: { file: state.file, at: e[dir < 0 ? 1 : 2], anchor: dir < 0 ? e[1] : e[2] - word[5].length } } : null;
     }
-    // Up and Down keep the x the first of them started from (`goal`, from the column's left edge) while no other key
-    // moved the caret; at a column's top or bottom they go on in the column before or after, then on the page before
-    // or after (pdfLines: a row is its line's box, so two columns' rows on one baseline stay apart)
-    const goal = c.goal?.at === c.at ? c.goal.dx : cx - line.l, to = pdfLineStep(lines, line, key === 'ArrowUp' ? -1 : 1);
-    if (!to) return;
-    const x = to.l + goal, t = to.words.reduce((m, v) => (Math.max(v[1] - x, x - v[3], 0) < Math.max(m[1] - x, x - m[3], 0) ? v : m));
-    await pdfCaretAt(to.page, Math.min(Math.max(x, t[1] + 0.2), t[3] - 0.05), (t[2] + t[4]) / 2);
-    if (pdfCaret && pdfCaret !== c) pdfCaret.goal = { at: pdfCaret.at, dx: goal };
-    // into another column or page: kept in view
-    if (to.page !== line.page || to.l !== line.l) document.querySelector('#play-pdf .pdf-caret')?.scrollIntoView({ block: 'nearest' });
+    const goal = c.goal?.at === c.at ? c.goal.dx : { x: b.x, l: here.l, r: here.r };
+    // (rows of one column may start at different edges: an indented first one, a table's)
+    const across = (l) => (l.l < goal.r - 1 && l.r > goal.l + 1 ? goal.x : l.l + goal.x - goal.l);
+    let to, step = dir;
+    if (by === 'row') to = pdfLineStep(lines, here, dir);
+    else if (by === 'doc') { const all = [...pdfBody.querySelectorAll('.pdf-page')].map((p) => +p.dataset.page); step = -dir; to = pdfPageEdge(dir < 0 ? Math.min(...all) : Math.max(...all), step); }
+    else {
+      // a screen on: the line of this column a view's height (less a tenth) away on screen
+      const sc = pdfBody.querySelector('.pdf-pages'), top = (p) => pdfImg(p)?.getBoundingClientRect().top, k = pdfImg(b.page).getBoundingClientRect().height / pageSize(pdfImg(b.page))[1];
+      const y0 = top(b.page) + here.y * k, y1 = y0 + dir * sc.clientHeight * 0.9;
+      for (let p = b.page; pdfImg(p)?.offsetParent && (p === b.page || (top(p) - y1) * dir < sc.clientHeight); p += dir) for (const l of pdfLines(p)) {
+        const y = top(p) + l.y * k;
+        if (l.l < here.r - 1 && l.r > here.l + 1 && (y - y0) * dir > 1 && (!to || Math.abs(y - y1) < Math.abs(to[1] - y1))) to = [l, y];
+      }
+      to = to?.[0] ?? pdfLineStep(lines, here, dir);
+    }
+    const at = (l) => l.page === here.page && l.y === here.y && l.l === here.l;
+    for (let n = 0, back = to; n < 300; n++) {
+      // no place a screen on (the document ends): the last one before it
+      if (!to && by === 'view' && step === dir) { step = -dir; to = back; }
+      // (the document's first or last line may be the caret's own: its start or end is the place)
+      if (!to || by !== 'doc' && at(to)) return null;
+      await pdfPageShown(to.page);
+      const got = pdfPlaceOn(to, by === 'doc' ? dir * Infinity : across(to), only);
+      // (the document's end is its text's, never a note at the last page's foot)
+      if (got && !(by === 'doc' && PE.noteAt(got.text, got.r.at))) return { ...got, goal: by === 'row' ? goal : null };
+      to = pdfLineStep(pdfLines(to.page), to, step);
+    }
+    return null;
+  }
+  /** pdfFar in the Typeset view: its lines are the browser's, probed across and then on down (up) the view. */
+  function tsFar(m, only) {
+    const el = typesetBody.querySelector('.pdf-caret'), c = pdfCaret, { by, dir } = m;
+    if (!el) return null;
+    const r = el.getBoundingClientRect(), h = Math.max(8, r.height), B = typesetBody.getBoundingClientRect(), top0 = typesetBody.scrollTop, x0 = c.goal?.at === c.at ? c.goal.dx : r.left;
+    const on = (y) => {
+      const p = [...typesetBody.querySelectorAll('p.ts[data-line] .ts-text')].find((t) => { const q = t.getBoundingClientRect(); return q.top <= y && y <= q.bottom; }), b = p?.getBoundingClientRect();
+      if (!b) return null;
+      const x = by === 'line' || by === 'doc' ? (dir < 0 ? b.left + 1 : b.right - 1) : Math.min(Math.max(x0, b.left + 1), b.right - 1), seen = new Set();
+      for (let d = 0; d <= b.width; d += 6) for (const px of d ? [x - d, x + d] : [x]) {
+        const target = px > b.left && px < b.right && document.elementFromPoint(px, y);
+        if (!target || !p.contains(target) && target !== p) continue;
+        const s = tsSpotAt({ target, clientX: px, clientY: y }), key = s.put && `${s.put[0].idx}`;
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const got = caretSpot(s, only);
+        if (got) return { ...got, goal: by === 'row' ? x0 : null };
+      }
+      return null;
+    };
+    let y = r.top + r.height / 2, step = dir;
+    if (by === 'line') { const got = on(y); return got && pdfFormulaOut(got, dir); }
+    if (by === 'view') { typesetBody.scrollTop += dir * B.height * 0.9; y += dir * B.height * 0.9 - (typesetBody.scrollTop - top0); }
+    else if (by === 'doc') { typesetBody.scrollTop = dir < 0 ? 0 : typesetBody.scrollHeight; step = -dir; y = dir < 0 ? B.top + 2 : B.bottom - 2; }
+    else y += dir * h;
+    for (let n = 0; n < 400; n++, y += step * h / 2) {
+      // past the visible part: scrolled on, the same place under the probe
+      if (y < B.top + 1 || y > B.bottom - 1) { const was = typesetBody.scrollTop; typesetBody.scrollTop += step * B.height / 2; if (typesetBody.scrollTop === was) return null; y -= typesetBody.scrollTop - was; }
+      const got = on(y);
+      if (got && (by !== 'row' || got.r.at !== c.at)) return got;
+    }
+    return null;
+  }
+  /** The caret's move by a key (pdfedit.ts `moveOf`), drawn and kept in view; with `shift` a selection from where it began
+   * (pdfSelTo). A move only places the caret: it never opens, says or writes anything a click there would. */
+  function caretMove(m, shift) {
+    const sel = pdfSel, ends = sel && pdfSelEnds();
+    if (sel && !ends) { if (shift) toast('The selection is not found in the open file: click a word first'); return; }
+    if (ends && !(ends[1] === pdfCaret)) { pdfCaret = ends[1]; pdfSel = null; caretHome(); if (!ends[2]) pdfCaretDraw(); }
+    const c = pdfCaretNow();
+    if (!c) return;
+    // a footer's cell and a paragraph not written yet hold no text to select
+    if (shift && (c.foot || c.blind)) return toast('Nothing to select here: click a word first', 1600);
+    const from = ends?.[0] ?? { ...c }, text = editor.text();
+    if (ends && !shift && m.by === 'char') {
+      pdfSelOff();
+      pdfCaret = { ...(from.at < c.at === m.dir < 0 ? from : c), v: version };
+      return caretShown();
+    }
+    if (m.by === 'char' || m.by === 'word') {
+      const arg = c.foot && PE.footArg(text, c.foot.pkg, c.foot.letter), keys = pdfKeySpans(state.file, text);
+      let at = m.by === 'word' ? PE.wordStep(text, c.at, m.dir, (a, b) => PE.editable(text, a, b, keys)) : PE.step(text, c.at, m.dir, keys);
+      if (arg) at = Math.min(Math.max(at, arg[0]), arg[1]);
+      // out of a contents entry's title: a caret of the body from there on
+      if (c.entry && PE.callAround(text, c.at)?.open !== PE.callAround(text, at)?.open) Object.assign(c, { entry: false, pending: null, anchor: null });
+      if (c.blind && at !== c.at) Object.assign(c, { blind: false, ghost: null, pending: null, made: undefined, anchor: null });
+      c.at = at;
+      return caretMoved(from, shift);
+    }
+    if (c.foot) { const arg = PE.footArg(text, c.foot.pkg, c.foot.letter); if (m.by === 'line' && arg) { c.at = arg[m.dir < 0 ? 0 : 1]; caretShown(); } return; }
+    const top = document.querySelector('.pdf-caret')?.getBoundingClientRect().top, put = async (got) => {
+      if (!got || pdfCaret !== c) return;
+      if (!await showFile(got.r.file, { line: (got.r.line ?? 1) - 1, character: 0 })) return;
+      caretSet(got.c, got.r);
+      got.after?.();
+      if (got.goal != null) pdfCaret.goal = { at: pdfCaret.at, dx: got.goal };
+      caretMoved(from, shift);
+      const sc = pdfBody.querySelector('.pdf-pages'), now = m.by === 'view' && got.c.view === 'pdf' && pdfBody.querySelector('.pdf-caret')?.getBoundingClientRect().top;
+      if (now && sc) { sc.scrollTop += now - top; caretSeen(); }
+    };
+    return (async () => put(c.view === 'ts' ? tsFar(m, shift) : await pdfFar(m, shift)))();
+  }
+  /** The hidden input in the caret's view, with the focus. */
+  function caretHome() {
+    const home = pdfCaret?.view === 'ts' ? $('play-typeset') : $('play-pdf'), c = pdfCaret;
+    if (pdfTypeIn.parentElement !== home) { home.append(pdfTypeIn); pdfCaret = c; }
+    pdfTypeIn.focus({ preventScroll: true });
+  }
+  const caretSeen = () => document.querySelector('.pdf-caret')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const caretShown = () => { pdfCaretDraw(); caretSeen(); };
+  /** The caret has moved from `from`: the selection between them with Shift, else none. */
+  function caretMoved(from, shift) {
+    if (shift) pdfSelTo(from); else pdfSelOff();
+    caretShown();
+  }
+  /** Shift+click: the selection from where the caret (or the selection) began (`from`) to the place nearest the click. */
+  function caretShiftTo(from, got) {
+    if (!got) return toast('Nothing to select to here', 1600);
+    caretSet(got.c, got.r);
+    pdfSelTo(from);
+    pdfCaretDraw();
   }
   /** Page `page`'s text lines in reading order: each a run of words on one baseline inside one line box SyncTeX records
    * (`(`, the hbox TeX set the row in: a column's width), else chained by word gaps; with its box's left and right
-   * edges. The page's head and foot lines (pdfBand) are none. */
-  function pdfLines(page) {
-    const boxes = (pdf.boxes ?? []).filter((b) => b.page === page && b.kind === '(' && b.w > 0), out = [], band = new Map();
-    const banded = (y) => band.get(y) ?? band.set(y, !!pdfBand(page, y)).get(y);
+   * edges. The page's head and foot lines (pdfBand) are none. As drawn now: `items` are its words (`w`, moved by `dx`, `dy`)
+   * and what is typed since the build (`at`, `text`: its place in the source). */
+  const pdfLines = (page) => {
+    const rows = [...pdfImg(page)?.parentElement.querySelectorAll('.pdf-echo') ?? []].map((e) => pdfLaid.get(e)).filter(Boolean), P = pdfPushed?.page === page ? pdfPushed : null, out = [];
+    const set = (l) => { l.items.sort((a, b) => a.l - b.l); return { ...l, t: Math.min(...l.items.map((q) => q.t)), d: Math.max(...l.items.map((q) => q.d)) }; };
+    for (const l of pdfLinesOf(page)) {
+      // a word under an echo's row is drawn there anew; one below a pushed block stands lower
+      const dy = P && l.y > P.top + Math.max(0, P.dy) && l.y < P.foot ? P.dy : 0;
+      const items = l.words.filter((w) => !rows.some((r) => { const y = (w[2] + w[4]) / 2; return y >= r.t && y <= r.d && w[3] > r.x0; })).map((w) => ({ l: w[1], t: w[2] + dy, r: w[3], d: w[4] + dy, w, dx: 0, dy }));
+      if (items.length || rows.length) out.push({ ...l, y: l.y + dy, items });
+    }
+    for (const r of rows) {
+      const items = [...r.moved.map(({ from: w, dx, dy }) => ({ l: w[1] + dx, t: w[2] + dy, r: w[3] + dx, d: w[4] + dy, w, dx, dy })), ...r.typed.filter((q) => q.t).map((q) => ({ l: q.x, t: r.t, r: q.x + q.n, d: r.d, at: q.at, text: q.t }))];
+      if (!items.length) continue;
+      const a = Math.min(...items.map((q) => q.l)), z = Math.max(...items.map((q) => q.r)), y = (r.t + r.d) / 2;
+      const col = out.filter((l) => l.l < z && l.r > a), on = col.find((l) => l.y > r.t && l.y - 1 <= r.d && Math.abs(l.y - y) < (r.d - r.t) * 0.7);
+      if (on) on.items.push(...items);
+      else { const by = col.sort((p, q) => Math.abs(p.y - y) - Math.abs(q.y - y))[0]; out.push({ page, y: r.d, l: by?.l ?? a, r: by?.r ?? z, words: [], items }); }
+    }
+    return out.filter((l) => l.items.length).map(set);
+  };
+  /** Whether page word `w` stands outside the text: on a head or foot line (pdfBand), or a page number alone on the foot line. */
+  function pdfOutside(w) {
+    const on = pdfKept(pdfWordsOn(w[0]), 'outside', () => new Map()), y = Math.round(w[4]), foot = () => { const f = pdfFootLine(w[0]); return !!f && Math.abs(f[0] - w[4]) < 1 && pdfWordsOn(w[0]).filter((v) => Math.abs(v[4] - w[4]) < 1).length === 1 && /^(\d+|[ivxlcdm]+)$/i.test(w[5].trim()); };
+    // (both ask the page's size: kept once its image is there)
+    if (!pdfImg(w[0])?.naturalWidth) return !!pdfBand(w[0], y) || foot();
+    return on.get(y) ?? on.set(y, !!pdfBand(w[0], y) || foot()).get(y);
+  }
+  /** The lines as build `pdf` set them. */
+  const pdfLinesOf = (page) => pdfKept(pdfWordsOn(page), pdfImg(page)?.naturalWidth ? 'lines' : 'lines0', () => {
+    const boxes = pdfBoxesOn(page).filter((b) => b.kind === '(' && b.w > 0), out = [];
     for (const w of [...pdfWordsOn(page)].sort((a, b) => a[1] - b[1])) {
-      if (banded(Math.round(w[4]))) continue;
-      // the widest box on the word's baseline around it: the row's, not an \mbox inside it
-      const h = boxes.filter((b) => b.y >= w[2] - 0.5 && b.y <= w[4] + 1 && b.x - 1 <= w[1] && w[3] <= b.x + b.w + 1).reduce((m, b) => (!m || b.w > m.w ? b : m), null);
+      if (pdfOutside(w)) continue;
+      // the widest box on the word's baseline around it: the row's, not an \mbox inside it, nor the box of both columns, which
+      // stands on their last row
+      const h = boxes.filter((b) => (b.h ?? 0) < (w[4] - w[2]) * 4 && b.y >= w[2] - 0.5 && b.y <= w[4] + 1 && b.x - 1 <= w[1] && w[3] <= b.x + b.w + 1).reduce((m, b) => (!m || b.w > m.w ? b : m), null);
       const l = out.find((q) => Math.abs(q.y - w[4]) < 1 && (h ? q.h === h : !q.h && w[1] - q.r < LINE_GAP));
       if (l) { l.words.push(w); l.r = Math.max(l.r, h ? h.x + h.w : w[3]); }
       else out.push({ page, y: w[4], h, l: h ? h.x : w[1], r: h ? h.x + h.w : w[3], words: [w] });
     }
-    return out;
-  }
+    // raised and lowered glyphs (an exponent, a note's mark) stand on the line they are set in, no line of their own
+    const high = (l) => Math.max(...l.words.map((w) => w[4] - w[2])), host = (l) => out.find((q) => q !== l && q.l <= l.l + 1 && q.r >= l.r - 1 && high(q) > high(l) && l.words.every((w) => q.words.some((v) => pdfOnRow(w, v))));
+    const small = out.map((l) => /** @type {[any, any]} */ ([l, host(l)])).filter(([, q]) => q);
+    for (const [l, q] of small) q.words.push(...l.words);
+    return out.filter((l) => !small.some(([x]) => x === l));
+  });
   /** The line after (`dir` 1) or before (-1) `line` for Up and Down: the nearest one of its column (overlapping it
    * across), else the first (last) line of the next (previous) column on the page, else of the next (previous) page. */
   function pdfLineStep(lines, line, dir) {
@@ -12137,9 +12452,14 @@
     // the column beside: wholly left (right) of this one, its last (first) line
     const side = lines.filter((l) => dir < 0 ? l.r <= line.l + 1 : l.l >= line.r - 1);
     if (side.length) { const c = by(side, (l) => -dir * mid(l)), cl = side.filter((l) => l.l < c.r - 1 && l.r > c.l + 1); return by(cl, (l) => dir * l.y); }
-    const next = pdfImg(line.page + dir) ? pdfLines(line.page + dir) : [];
+    return pdfPageEdge(line.page + dir, dir);
+  }
+  /** Page `page`'s first column's first line (`dir` 1), or its last column's last line (-1), of the next page that way with one. */
+  function pdfPageEdge(page, dir) {
+    const mid = (l) => (l.l + l.r) / 2, by = (ls, f) => ls.reduce((m, l) => (!m || f(l) < f(m) ? l : m), null);
+    while (pdfImg(page) && !pdfLines(page).length) page += dir;
+    const next = pdfImg(page) ? pdfLines(page) : [];
     if (!next.length) return null;
-    // the page's first column's first line, or its last column's last line
     const c = by(next, (l) => dir * mid(l)), cl = next.filter((l) => l.l < c.r - 1 && l.r > c.l + 1);
     return by(cl, (l) => dir * l.y);
   }
@@ -12148,23 +12468,68 @@
    * answer), a macro's definition after a note. `k`: the clicked character's index in the word. `read` first if `first`.
    * `miss()`: tried where the word is in no file of the project, true when it took the click. */
   async function caretPut(c, file, line, word, k, nth, read, first = false, within = null, miss = null) {
-    const k0 = k;
     // the click's caret may wait for the analysis (rows not read yet): a selection or caret made meanwhile (the
     // double click's word, typed over at once) is the user's newer act, never replaced by this one when it lands
     const sel0 = pdfSel, caret0 = pdfCaret, stale = () => pdfSel !== sel0 && pdfSel != null || pdfCaret !== caret0;
+    if (!await showFile(file, { line: line - 1, character: 0 })) return;
+    const find = () => caretFind(c, file, line, word, k, nth, read, first, within);
+    let r = find();
+    // rows of an older text or of the file shown before (a click right after an edit or a switch): this text's first
+    // while work goes on (a run, a package load and the run after it) the rows shown may be of a run that lacked a
+    // package: this text's rows once it is done
+    const current = () => tsShown === `${uri()}@${sentVersions.get(uri())}`, working = () => running > 0 || !!act.phase;
+    // the shown rows of this file, though older, place the click at once (their lines moved by rowLine); only without
+    // any (the first run, a file just switched to) the click waits for a run's: it ends within a document's run, then 10 s more
+    const none = () => !typesetRows || !tsShown?.startsWith(`${uri()}@`);
+    for (let n = 0, last = 0; r.unread && none() && (working() || !current()) && n < last + 40 && n < 480; n++) {
+      if (working()) last = n;
+      if (n === 2) toast(READ_WAIT, null);
+      await new Promise((ok) => setTimeout(ok, 250));
+      r = find();
+    }
+    toast.off(READ_WAIT);
+    if (stale()) return;
+    if (r.miss && await miss?.()) return;
+    if (r.no && !r.file) return toast(r.no);
+    if (!await showFile(r.file, { line: r.line - 1, character: r.col - 1 })) return;
+    if (r.no) return toast(r.no);
+    if (stale()) return;
+    // a caret ends a page selection: the keys go to the caret, never to words selected before (in another view)
+    pdfSelOff();
+    caretSet(c, r);
+  }
+  /** The caret of view `c` at the place `r` (caretFind's): the input in its view with the focus, the caret drawn. */
+  function caretSet(c, r) {
+    // the input moves to the view typed in (a hidden panel takes no focus); moving it ends the old caret
+    const home = c.view === 'ts' ? $('play-typeset') : $('play-pdf');
+    if (pdfTypeIn.parentElement !== home) home.append(pdfTypeIn);
+    pdfCaret = { ...c, file: state.file, target: uri(), anchor: c.view === 'pdf' ? r.anchor : null, at: r.at, clicked: r.at, v: version };
+    // the clicked paragraph's start: a blank line typed after it (Enter) starts another (tsCaretDraw)
+    if (c.view === 'ts') Object.assign(pdfCaret, { p0: PE.paragraph(editor.text(), r.at)[0], s0: r.s0 });
+    // after a call the view shows the typed text where it was clicked (after the body's `!`), not in the argument's word
+    if (c.view === 'ts' && r.call != null) pdfCaret.tsAt = { s0: r.call, at: c.idx + r.k };
+    pdfTypeIn.focus({ preventScroll: true });
+    pdfNote(r.def ?? null);
+    pdfCaretDraw();
+  }
+  /** Where the caret of caretPut's arguments goes, nothing opened or said: `{ file, line, col, at, anchor, s0, k, call, def }` in
+   * that file's text as it is now (`def`: in a macro's definition; `weak`: only beside a glyph the source does not spell), or
+   * `no`, why none. `unread`: no row of the run says where the word was read. */
+  function caretFind(c, file, line, word, k, nth, read, first = false, within = null) {
+    const k0 = k, textOf = (f) => (f === state.file ? editor.text() : state.texts[f] ?? '');
     // SyncTeX's line is the build's, a row's the run's: moved to this text's by the edits since (no wait for the next run);
     // `within` is of this text already
     if (!within) line = c.view === 'pdf' ? lineNow(pdfBuiltText(c.build ?? pdf), file, line) : rowLine(file, line);
-    if (!await showFile(file, { line: line - 1, character: 0 })) return;
     // a word TeX hyphenated at a line's end (`car-` / `ries`): the source spells it whole
     const pair = c.view === 'pdf' && Array.isArray(c.word) && pdfHyphPair(pdfWordsOn(c.page), c.word);
     if (pair) { k = pair[0] === c.word ? Math.min(k, word.length - 1) : k + pair[0][5].length - 1; word = pdfSpelled(pdfWordsOn(c.page), c.word); }
     const bare = word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
-    let text = editor.text(), from = 0, span = null, written = false, def = null, edge = null;
+    let text = textOf(file), from = 0, span = null, written = false, def = null, edge = null, keys = null, unread = false, weak = false;
+    const why = (a, b) => PE.editable(text, a, b, keys ??= pdfKeySpans(file, text));
     // a formula's glyph, read (`math`)
     if (c.math?.own) [edge, from, span, first] = [c.math.at, c.math.at, [0, 0], true];
     // `within`: the source span the word is set from (a contents entry's title): its first occurrence there
-    const inside = within && PE.spans(text.slice(within[0], within[1]), word).find(([p, q]) => c.tree || !pdfWhy(text, within[0] + p, within[0] + q));
+    const inside = within && PE.spans(text.slice(within[0], within[1]), word).find(([p, q]) => c.tree || !why(within[0] + p, within[0] + q));
     if (inside) [from, span, first] = [within[0], inside, true];
     const lineAt = (n) => { const st = pdfLineStarts(text), a = st[n - 1] ?? -1, e = st[n] ?? text.length + 1; return a < 0 ? null : [a, text.slice(a, e - 1)]; };
     // SyncTeX names a line of the paragraph the row was set from: that line first, then its neighbours
@@ -12185,7 +12550,7 @@
       const b = envs.findLast((m) => m[1] === 'begin' && m.index < at + lineAt(line)[1].length + 1), e = b && envs.find((m) => m.index > b.index && m[1] === 'end');
       // SyncTeX may name the line after the display's end for some of its rows (unless that line spells the word itself)
       if (b && e && (e.index >= at || e.index >= (lineAt(line - 1)?.[0] ?? at) && !PE.spans(lineAt(line)[1], word).length)) {
-        const occ = PE.spans(text.slice(b.index, e.index), word).filter(([p, q]) => { const why = pdfWhy(text, b.index + p, b.index + q); return !why || /math/.test(why); });
+        const occ = PE.spans(text.slice(b.index, e.index), word).filter(([p, q]) => { const no = why(b.index + p, b.index + q); return !no || /math/.test(no); });
         const lines = [pdfPos(text, b.index).line + 1, pdfPos(text, e.index).line + 1], w0 = c.word;
         const kth = pdfWordsOn(c.page).filter((w) => (w[4] < w0[2] || Math.abs(w[4] - w0[4]) < 1 && w[1] < w0[1]) && (pdfSource(c.page, w[1] + 1, w[4] - 1, w)?.line ?? 0) >= lines[0] && (pdfSource(c.page, w[1] + 1, w[4] - 1, w)?.line ?? 0) <= lines[1])
           .reduce((n, w) => n + PE.spans(w[5].normalize('NFKC'), word).length, 0);
@@ -12198,9 +12563,11 @@
       // paragraph's lines before it, up to a blank line; never across an environment's begin or end (a float's caption
       // is set from its own lines, the text above the float is another paragraph)
       // a display formula is part of the paragraph around it (`costs \begin{equation} … \end{equation} so`): no edge
-      const edge = (n) => /\\(begin|end)\s*\{(?!(equation|align|gather|multline|displaymath|eqnarray|flalign)\*?\})/.test(lineAt(n)?.[1] ?? '');
-      const near = [line, ...edge(line + 1) ? [] : [line + 1], ...edge(line) || edge(line - 1) ? [] : [line - 1]];
+      const edge = (n) => /\\(begin|end)\s*\{(?!(equation|align|gather|multline|displaymath|eqnarray|flalign)\*?\})/.test((lineAt(n)?.[1] ?? '').replace('\\end{document}', ''));
+      // a blank line (or the document's end) ends the paragraph before it: what TeX sets there is that paragraph's, the next one's only at last
+      const ended = /^\s*(\\end\{document\}.*)?$/.test(lineAt(line)?.[1] ?? ''), after = edge(line + 1) ? [] : [line + 1], near = [line, ...ended ? [] : after, ...edge(line) || edge(line - 1) ? [] : [line - 1]];
       for (let n = line - 2; n > 0 && n > line - 40 && (lineAt(n + 1)?.[1] ?? '').trim() && !edge(n + 1) && !edge(n); n--) near.push(n);
+      if (ended) near.push(...after);
       // a short word (math `n`) is spelled on many lines: first the lines that also spell its neighbours on the row
       if (part.length < 3 && c.view === 'pdf' && Array.isArray(c.word)) {
         const row = pdfWordsOn(c.page).filter((v) => Math.abs(v[4] - c.word[4]) < 1).sort((p, q) => p[1] - q[1]), i = row.indexOf(c.word);
@@ -12216,7 +12583,7 @@
         // the line's occurrences the output can show (text or math; not keys, names)
         // a heading's or caption's short title is set in the contents (pdfEntry), never where the body sets the word
         const set = PE.unset(text, a, a + l.length);
-        const spans = all.filter(([p, q]) => { const why = pdfWhy(text, a + p, a + q); return set.slice(a + p, a + q).trim() && (!why || /math/.test(why)); }), before = spans.length > 1 ? nth(n) : 0;
+        const spans = all.filter(([p, q]) => { const no = why(a + p, a + q); return set.slice(a + p, a + q).trim() && (!no || /math/.test(no)); }), before = spans.length > 1 ? nth(n) : 0;
         span = spans[before] ?? (spans.length === 1 ? spans[0] : null);
         if (span) { from = a; break; }
       }
@@ -12230,45 +12597,29 @@
         const f = pdfTextFind(c.page, c.word);
         if (f) got = { file: f.file, line: f.line, col: f.col + 1, end: [f.line, f.col + f.len], guess: true };
       }
-      // rows of an older text or of the file shown before (a click right after an edit or a switch): this text's first
-      // while work goes on (a run, a package load and the run after it) the rows shown may be of a run that lacked a
-      // package: this text's rows once it is done
-      const current = () => tsShown === `${uri()}@${sentVersions.get(uri())}`, working = () => running > 0 || !!act.phase;
-      // the shown rows of this file, though older, place the click at once (their lines moved by rowLine); only without
-      // any (the first run, a file just switched to) the click waits for a run's: it ends within a document's run, then 10 s more
-      const none = () => !typesetRows || !tsShown?.startsWith(`${uri()}@`);
-      for (let n = 0, last = 0; bare && !got && none() && (working() || !current()) && n < last + 40 && n < 480; n++) {
-        if (working()) last = n;
-        if (n === 2) toast(READ_WAIT, null);
-        await new Promise((ok) => setTimeout(ok, 250));
-        got = read();
-      }
-      toast.off(READ_WAIT);
-      if (stale()) return;
       if (got && !got.guess) got = { ...got, line: rowLine(got.file, got.line) };
-      if ((!got || !(got.file in state.texts)) && await miss?.()) return;
-      if (!got && c.math) [edge, from, span] = [c.math.at, c.math.at, [0, 0]];
-      else if (!got) return toast(written ? `Not typed here: “${word}” is not plain text in the source. Edit it in the editor`
-        : `Not typed here: “${bare || word}” comes from code satex cannot place in your files (a package, or unknown). Edit it in the editor`);
+      unread = !!bare && !got;
+      const miss = !got || !(got.file in state.texts);
+      if (!got && c.math) [edge, from, span, weak] = [c.math.at, c.math.at, [0, 0], true];
+      else if (!got || miss) return { unread, miss, no: got ? `${got.file} cannot be opened here` : written ? `Not typed here: “${word}” is not plain text in the source. Edit it in the editor`
+        : `Not typed here: “${bare || word}” comes from code satex cannot place in your files (a package, or unknown). Edit it in the editor` };
       else {
-        if (!await showFile(got.file, { line: got.line - 1, character: got.col - 1 })) return;
-        text = editor.text();
+        if (got.file !== file) [file, text, keys] = [got.file, textOf(got.file), null];
         const a = (lineAt(got.line)?.[0] ?? -1) + got.col - 1;
         // spelled there up to case: a `\\MakeUppercase`d title is typed into its lower-case source
-        const spelled = a >= 0 && text.slice(a, a + bare.length).toLowerCase() === bare.toLowerCase();
+        // (a number inside a longer one or a name is not it: a citation's `[1]` in `r001`)
+        const inner = /^\p{N}+$/u.test(bare) && /[\p{L}\p{N}]/u.test((text[a - 1] ?? '') + (text[a + bare.length] ?? ''));
+        const spelled = a >= 0 && !inner && text.slice(a, a + bare.length).toLowerCase() === bare.toLowerCase();
         // read at a macro's call (an undecided `\\tleapy`): typed into the definition that spells the word
-        const [made] = a < 0 || spelled ? [] : PE.defining(text, a, bare).filter(([, b]) => !pdfWhy(text, b, b + bare.length));
+        const [made] = a < 0 || spelled ? [] : PE.defining(text, a, bare).filter(([, b]) => !why(b, b + bare.length));
         if (made) [from, span, def] = [made[1], [0, bare.length], { file: got.file, def: made[0], defLine: made[2], bare, before: text, call: got.line, callFile: file }];
-        else if (!spelled || !/^(?:|it is math)$/.test(pdfWhy(text, a, a + bare.length) ?? '')) return toast(`Not typed here: “${bare}” is not plain text where it was read. Edit it in the editor`);
+        else if (!spelled || !/^(?:|it is math)$/.test(why(a, a + bare.length) ?? '')) return { file, line: got.line, col: got.col, no: `Not typed here: “${bare}” is not plain text where it was read. Edit it in the editor` };
         else [from, span, def] = [a, [0, bare.length], got.def ? { ...got, bare, before: text, call: line, callFile: file } : null];
         // at the edge of a macro's output the caret is the call's: before it, after it (never the body's `{|` or `|}`)
         edge = got.def ? pdfCallEdge(text, got, word, k) : null;
         if (edge != null) def = null;
       }
     }
-    // the input moves to the view typed in (a hidden panel takes no focus); moving it ends the old caret
-    const home = c.view === 'ts' ? $('play-typeset') : $('play-pdf');
-    if (pdfTypeIn.parentElement !== home) home.append(pdfTypeIn);
     // a click past the word's letters goes past its punctuation too (`first.|`) where the source spells it there
     const tail = /[^\p{L}\p{N}]*$/u.exec(word)[0];
     let past = 0;
@@ -12276,18 +12627,8 @@
     // past a glyph the source does not spell there (`world!` of `\\greet{world}`: the macro's body sets `!` after its
     // argument): the caret after the call, never in the argument
     const call = k > span[1] - span[0] + past && tail.length > past ? PE.afterCall(text, from + span[1] + past) : null;
-    if (stale()) return;
-    // a caret ends a page selection: the keys go to the caret, never to words selected before (in another view)
-    pdfSelOff();
-    pdfCaret = { ...c, file: state.file, target: uri(), anchor: c.view === 'pdf' ? edge ?? from + span[0] : null, at: edge ?? call ?? from + span[0] + Math.min(Math.max(k, 0), span[1] - span[0] + past), v: version };
-    // the clicked paragraph's start: a blank line typed after it (Enter) starts another (tsCaretDraw)
-    if (c.view === 'ts') Object.assign(pdfCaret, { p0: PE.paragraph(text, pdfCaret.at)[0], s0: from + span[0] });
-    // after a call the view shows the typed text where it was clicked (after the body's `!`), not in the argument's word
-    if (c.view === 'ts' && call != null) pdfCaret.tsAt = { s0: call, at: c.idx + k0 };
-    pdfCaret.clicked = pdfCaret.at;
-    pdfTypeIn.focus({ preventScroll: true });
-    pdfNote(def);
-    pdfCaretDraw();
+    const at = edge ?? call ?? from + span[0] + Math.min(Math.max(k, 0), span[1] - span[0] + past), pos = pdfPos(text, at);
+    return { file, line: pos.line + 1, col: pos.character + 1, at, anchor: edge ?? from + span[0], s0: from + span[0], k: k0, call, def, edge: edge != null, unread, miss: weak, weak };
   }
   /** Line `line` of text `was` of `file` (a build's, a run's) as a line of the open text: moved by the lines the edits
    * since added or took before it, the change's first line where the edits took it. As is for another file. */
@@ -12309,13 +12650,13 @@
    * Null where the call is not in `text` (another file's call) or cannot be placed. */
   function pdfCallEdge(text, got, word, k) {
     const { chars, i0 } = got, b = i0 - Math.max(0, word.search(/[\p{L}\p{N}]/u)) + k, site = chars[i0];
-    if (!site || !String(site.path).endsWith(state.file)) return null;
+    if (!site || !String(site.path).endsWith(got.file)) return null;
     const at = (ch) => !!ch && ch.path === site.path && ch.line === site.line && ch.col === site.col, ours = (ch) => at(ch) && !!ch.c.trim();
     // the glyph from `i` on in direction `d` past the output's own spaces (`is |not`: the boundary is inside the output)
     const glyph = (i, d) => { while (at(chars[i]) && !chars[i].c.trim()) i += d; return ours(chars[i]); };
     const L = ours(chars[b - 1]), R = ours(chars[b]);
     if (L && R || glyph(b - 1, -1) && glyph(b, 1)) return null;
-    const end = (pdfLineStarts(text)[rowLine(state.file, site.line) - 1] ?? -1) + site.col, start = end > 0 ? PE.callStart(text, end) : null;
+    const end = (pdfLineStarts(text)[rowLine(got.file, site.line) - 1] ?? -1) + site.col, start = end > 0 ? PE.callStart(text, end) : null;
     if (start == null) return null;
     // a parameterless call's own `{}` (`\\model{}`) belongs to it
     const past = end + (text.startsWith('{}', end) ? 2 : 0);
@@ -13420,6 +13761,8 @@
       const img = pdfImg(pg), [pw, ph] = pageSize(img), c = el.cloneNode(true);
       c.classList.add('pdf-relaid');
       delete c.dataset.ovKey;
+      // (a hovered one's title is lent to the note)
+      if (c.dataset.title) { c.title = c.dataset.title; delete c.dataset.title; }
       Object.assign(c.style, { left: `${l / pw * 100}%`, top: `${t / ph * 100}%`, width: `${Math.max(0.5, r - l) / pw * 100}%`, height: `${(d - t) / ph * 100}%` });
       img.parentElement.append(c);
     };
@@ -13699,6 +14042,12 @@
     Object.assign(ghost.style, { left: `${(right / k + 8) / o.width * 100}%`, transform: 'none' });
   }
   function pdfCaretDraw() {
+    // a selection by keys goes with its two carets: redrawn with them, gone once the text or its end is another
+    const s = pdfSel?.by && pdfSel;
+    if (s && (s.text !== editor.text() || pdfCaret && (pdfCaret !== s.to || s.by.at !== s.to.at && !s.span.includes(s.to.at)))) pdfSelOff();
+    return pdfSel?.by ? pdfSelBands() : pdfCaretPaint();
+  }
+  function pdfCaretPaint() {
     const t0 = performance.now();
     try { const r = pdfCaretDrawNow(); pdfCaretGhost(); return r; } finally {
       performance.measure('pdf-echo', { start: t0 });
@@ -13719,7 +14068,7 @@
     // the keys rest: a selection moved and scrolled each key cost the editor a layout per key (10-30 ms)
     document.body.classList.toggle('type-sync', !!pdfCaret && !pdfCaret.mirror);
     clearTimeout(pdfCursorTimer);
-    if (pdfCaret && !pdfCaret.mirror) pdfCursorTimer = setTimeout(() => { const c = pdfCaret; if (c && state.file === c.file && !pdfGhost && editor.cursor?.()[1] !== c.at) editor.select?.([c.at, c.at]); }, 150);
+    if (pdfCaret && !pdfCaret.mirror) pdfCursorTimer = setTimeout(() => { const c = pdfCaret; const span = pdfSel?.by ? pdfSel.span : [c?.at, c?.at]; if (c && state.file === c.file && !pdfGhost && String(editor.cursor?.()) !== String(span)) editor.select?.(span); }, 150);
     if (pdfCaret?.foot) return pdfFootDraw(pdfCaret);
     if (pdfCaret?.blind) return pdfBlindDraw(pdfCaret);
     if (pdfCaret?.view === 'ts') return tsCaretDraw();
@@ -13743,7 +14092,7 @@
     const cased = (t) => caps ? t.toUpperCase() : t;
     const same = m && fresh ? pdfImgWords(img).filter((w) => (verb ? w[5].normalize('NFKC') : bare(w)) === cased(now) && ahead(w)).sort((a, b) => dist(a) - dist(b)) : [];
     // past a line break (Enter) the word stands far off: the one SyncTeX sets from the caret's line
-    const line = pdfPos(g.text, g.at).line + 1, near = same[0] && dist(same[0]) < 40 ? same[0] : same.find((w) => pdfSource(c.page, w[1] + 1, w[4] - 1, w)?.line === line);
+    const line = pdfPos(g.text, g.at).line + 1, near = same[0] && dist(same[0]) < 40 ? same[0] : same.find((w) => pdfSource(c.page, w[1] + 1, w[4] - 1, w)?.line === line) ?? (m && pdfGathered(g.text, m, same));
     // `anchor`: where the page's word `c.word` starts in the text. The text typed from there on is laid into its row at
     // once (one word or many, spaces too), until a build sets the caret's word on the page.
     const set = !!near;
@@ -13762,6 +14111,16 @@
     if (!set && typed !== bare(w) && pdfBuiltText(built) !== g.text && !(verb && pdf?.text === g.text) && (verb || !/\\begin\s*\{/.test(typed)) && (verb || !/\\[A-Za-z@]*$/.test(g.text.slice(c.anchor, g.at)))) { const e = pdfEcho(img, w, cased(plain(typed)), plain(g.text.slice(c.anchor, g.at)).length, verb, verb ? null : pdfStyleShift(g.text, c.anchor, g.at), PE.centeredAt(g.text, cells?.rows[0]?.[0] ? g.text.lastIndexOf('\\begin', cells.rows[0][0][0]) : g.at)); [cx, cy] = Array.isArray(e) ? e : [e ?? cx, 0]; pdfRelay(); }
     img.parentElement.insertAdjacentHTML('beforeend', `<span class="pdf-caret" style="left:${cx / pw * 100}%;top:${(w[2] + cy) / ph * 100}%;height:${(w[4] - w[2]) / ph * 100}%"></span>`);
     pdfCaretAnchor();
+  }
+  /** The page word of `words` (all spelled as `m`, `[offset, word]` of `text`) that a display sets for it. amsmath collects a
+   * display's rows and sets them at its `\\end` (or the line after): no word stands on the line it was written on, so the
+   * n-th spelling in the source is the n-th of the display's on the page. */
+  function pdfGathered(text, m, words) {
+    const envs = [...text.matchAll(/\\(begin|end)\s*\{(align|gather|multline|flalign|alignat|eqnarray)\*?\}/g)], b = envs.findLast((e) => e.index < m[0]), e = b?.[1] === 'begin' && envs.find((x) => x.index > m[0]);
+    if (!e) return undefined;
+    const [l0, l1] = [pdfPos(text, b.index).line + 1, pdfPos(text, e.index).line + 2];
+    const set = words.filter((w) => { const l = pdfSource(w[0], w[1] + 1, w[4] - 1, w)?.line; return l >= l0 && l <= l1; }).sort((p, q) => (Math.abs(p[4] - q[4]) > 1 ? p[4] - q[4] : p[1] - q[1]));
+    return set[PE.spans(text.slice(b.index, e.index), m[1]).findIndex(([p]) => b.index + p === m[0])];
   }
   /** The source lines of the paragraph around offset `at` of `text` (1-based, blank lines apart). */
   function pdfParaLines(text, at) {
@@ -14113,7 +14472,7 @@
     if (typeof e === 'string') return toast(`Not typed here: ${e}`);
     const [a, b, body, step] = e;
     if (a !== b || body) {
-      editor.apply([{ range: { start: pdfPos(text, a), end: pdfPos(text, b) }, newText: body }], { userEvent: 'input.type', caret: a + step });
+      editor.apply([{ range: { start: pdfPos(text, a), end: pdfPos(text, b) }, newText: body }], { userEvent: how.event ?? 'input.type', caret: a + step });
       pdfLastType = { file: c.file, before: pdfLastType?.file === c.file ? pdfLastType.before : text, after: editor.text() };
     }
     Object.assign(c, { at: a + step, v: version, fresh: PE.grow(c.fresh, a, b, body.length) });
@@ -14139,12 +14498,26 @@
       if (c.view === 'pdf') pdfRebuild(pdfLive());
     }
   });
+  /** Shift keys under way: a selection may stand before the keys after them run. */
+  var pdfSelAsk = 0;
   /** A key at the caret: Backspace and Delete take a character (an escape, an empty pair whole), arrows move over plain text, Enter breaks the line, Escape ends. */
   pdfTypeIn.addEventListener('keydown', (e) => {
     // a selection on the pages: Backspace or Delete takes it, a character replaces it (its input follows)
     const char = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
-    if (pdfSel && !e.isComposing && (char || e.key === 'Backspace' || e.key === 'Delete')) { if (!char) e.preventDefault(); pdfSelErase(); return; }
-    if (pdfSelKey(e)) { e.preventDefault(); return; }
+    // (a Shift key still under way may make one: what the key does is decided in its turn)
+    const del = /^(Backspace|Delete)$/.test(e.key), mac = /Mac|iP(hone|ad)/.test(navigator.platform), move = !e.isComposing && PE.moveOf(e, mac);
+    if ((pdfSel || pdfSelAsk) && !e.isComposing && (char || del || e.key === 'Enter' && !e.ctrlKey && !e.metaKey)) {
+      if (char) return;
+      e.preventDefault();
+      pdfQueue(() => {
+        const had = !!pdfSel;
+        if (had && !pdfSelWrite()) return;
+        if (e.key === 'Enter') pdfEnter(e.shiftKey); else if (!had) pdfWritten((text, at, fresh) => PE.key(text, at, e.key, { fresh }), {});
+      });
+      return;
+    }
+    if (!e.isComposing && e.key === 'Escape' && pdfSel) { e.preventDefault(); pdfSelOff(); pdfCaretDraw(); return; }
+    if (!e.isComposing && e.key.toLowerCase() === 'a' && !e.shiftKey && !e.altKey && (mac ? e.metaKey : e.ctrlKey) && (pdfCaret || pdfSel)) { e.preventDefault(); pdfSelAsk++; pdfQueue(() => { pdfSelAsk--; pdfSelAll(); }); return; }
     // shortcut: action, or text edit on selection/caret
     const spec = !e.isComposing && shortcutOf(e), act = spec && self.satexRefactor.keyAction(spec);
     const keyed = (text, a, b) => { const r = self.satexRefactor.keyEdit(text, a, b, act); return r ? [r.edit.from, r.edit.to, r.edit.now, r.caret - r.edit.from] : [a, a, '', 0]; };
@@ -14156,8 +14529,7 @@
       if (edit) { pdfSelOff(); pdfEdit(pdfOnce(edit)); }
       return;
     }
-    if (!pdfCaret || e.isComposing) return;
-    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!pdfCaret && !(pdfSel && move) || e.isComposing) return;
     // the completion list: Up and Down choose, Enter or Tab takes, Escape closes
     // Tab or Enter right after `\\name` while its list is on the way: the pick takes its first item, the keys after it wait
     // for that only (a run under way answers from the kept items at once, a free worker within 2 s)
@@ -14209,19 +14581,15 @@
       else { pdfMenu.sel = (pdfMenu.sel + (e.key === 'ArrowUp' ? -1 : 1) + pdfMenu.items.length) % pdfMenu.items.length; pdfMenuDraw(); }
       return;
     }
-    if (/^(Home|End|ArrowUp|ArrowDown)$/.test(e.key)) { e.preventDefault(); pdfQueue(() => caretLine(e.key)); return; }
-    if (act) { e.preventDefault(); pdfEdit((text, at) => keyed(text, at, at)); return; }
-    // Right just before a formula's closer (`\)`, `\]`, `$`, `$$`): out of the formula, past it
-    const closerAt = (text, at) => /^(?:\\\)|\\\]|\$\$?)/.exec(text.slice(at));
-    if (e.key === 'ArrowRight' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-      const g = pdfSeen();
-      if (closerAt(g.text, g.at) && /math/.test(pdfWhy(g.text, g.at, g.at) ?? '')) {
-        e.preventDefault();
-        pdfEdit((text, at) => { const k = closerAt(text, at); return [at, at, '', k ? k[0].length : 0]; });
-        return;
-      }
+    if (move) {
+      e.preventDefault();
+      if (e.shiftKey) pdfSelAsk++;
+      pdfQueue(() => { if (e.shiftKey) pdfSelAsk--; return caretMove(move, e.shiftKey); });
+      setTimeout(() => pdfMenu && pdfMenuShow());
+      return;
     }
-    if (step || e.key === 'Backspace' || e.key === 'Delete') setTimeout(() => pdfMenu && pdfMenuShow());
+    if (act) { e.preventDefault(); pdfEdit((text, at) => keyed(text, at, at)); return; }
+    if (del) setTimeout(() => pdfMenu && pdfMenuShow());
     // Escape in math leaves the formula: the caret goes past its closer; else typing ends
     const closer = (text, at) => /\$\$?|\\\)|\\\]|\\end\{[^}]*\}/.exec(text.slice(at)), g = pdfSeen();
     if (e.key === 'Escape' && /math/.test(pdfWhy(g.text, g.at, g.at) ?? '') && closer(g.text, g.at)) { e.preventDefault(); pdfEdit((text, at) => { const m = closer(text, at); return [at, at, '', m ? m.index + m[0].length : 0]; }); }
@@ -14236,28 +14604,7 @@
     // (refused there with Enter, which would end the paragraph: Shift+Enter), else a paragraph (PE.broken)
     else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); pdfEdit((text, at) => [at, at, '\\\\\n', 3]); pdfRebuild(true); }
     else if (e.key === 'Enter') { e.preventDefault(); pdfEnter(e.shiftKey); }
-    else if (step) {
-      e.preventDefault();
-      pdfQueue(() => {
-        const c = pdfCaretNow(), text = editor.text();
-        if (!c) return;
-        // Ctrl (Alt on a Mac): a word, as an editor steps (pdfedit.ts wordStep), never into a command's name or a key
-        if (e.ctrlKey || e.altKey) { c.at = PE.wordStep(text, c.at, step, (a, b) => pdfWhy(text, a, b)); pdfCaretDraw(); return; }
-        // in math the slots of `_{…}` and `^{…}` are stops (pdfedit.ts slotStep): `^{}|` Left is `^{|}`
-        const slot = PE.slotStep(text, c.at, step);
-        if (slot != null) { c.at = slot; pdfCaretDraw(); return; }
-        // one character as the reader sees it (pdfedit.ts charStep): never into an emoji's surrogate pair or a `\%`
-        const to = PE.charStep(text, c.at, step < 0), [a, b] = step < 0 ? [to, c.at] : [c.at, to];
-        // the caret stays where typing may go: text or math, not a key, a name or markup
-        const why = pdfWhy(text, a, b) ?? pdfWhy(text, to, to);
-        // at a command argument's end Right leaves the command, at its start Left leaves before it
-        const out = why && !/math/.test(why) ? PE.leave(text, c.at, step) : null;
-        if (out != null && !pdfWhy(text, out, out)) { c.at = out; pdfCaretDraw(); return; }
-        if (why && !/math/.test(why)) return;
-        c.at = to;
-        pdfCaretDraw();
-      });
-    } else if ((e.key === 'Backspace' || e.key === 'Delete') && pdfCaret.foot && !e.ctrlKey && !e.altKey) {
+    else if ((e.key === 'Backspace' || e.key === 'Delete') && pdfCaret.foot && !e.ctrlKey && !e.altKey) {
       // a footer cell: its page number's command goes whole
       e.preventDefault();
       // the check lets that command go (`fresh`: read after the plan ran)
@@ -14269,10 +14616,10 @@
   const pdfTaken = () => {
     const typed = pdfTypeIn.value;
     pdfTypeIn.value = '';
-    if (!pdfCaret || !typed) return;
+    if (!pdfCaret && !pdfSel || !typed) return;
     // one character at a time: each one's escape or closer depends on where the one before left the caret;
     // `\` starts a command's name, raw, and the completion list the source editor shows opens at the caret
-    for (const ch of typed) pdfEdit((text, at, fresh) => {
+    const plan = (ch) => (text, at, fresh) => {
       const o = { fresh, inline: pdfInline(), smart: configSet['playground.smart_scripts'] ?? true }, h = pdfCaret?.hint;
       // a field's hint at the caret: the key typed on the text without it, the hint taken with the key's span
       if (h && at === h.at && text.startsWith(h.text, at)) {
@@ -14280,7 +14627,10 @@
         if (typeof e !== 'string' && e[0] === at) return [e[0], e[1] + n, e[2], e[3]];
       }
       return PE.key(text, at, ch, o);
-    });
+    };
+    // over a selection: it goes first, and where it may not go nothing is typed
+    if (pdfSel || pdfSelAsk) pdfQueue(() => { if (!pdfSel || pdfSelWrite()) for (const ch of typed) pdfWritten(plan(ch), {}); });
+    else for (const ch of typed) pdfEdit(plan(ch));
     // a name typed on (its list may have closed while none matched, or come empty): the list again, asked once the keys
     // before are written (the server reads the editor's text: a position of keys still queued would be outside it)
     if (typed.includes('\\') || pdfMenu || /\\[A-Za-z@]*$/.test(pdfSeen().text.slice(Math.max(0, pdfSeen().at - 64), pdfSeen().at))) pdfQueue(() => { pdfMenuShow(); });
@@ -14493,15 +14843,15 @@
     if (c?.made) pdfQueue(() => { if (pdfCaret === c) { pdfCaretOff(); pdfTypeIn.blur(); } if (c.view === 'pdf') pdfRebuild(true); });
   }
   pdfTypeIn.addEventListener('input', (e) => { if (!e.isComposing) pdfTaken(); });
-  // a paste: over a page selection it replaces the selection (no key took it), else it types at the caret
+  // a paste: one edit and one undo step, LaTeX as it is and prose escaped (pdfedit.ts `pasted`), at the caret or over the selection
   pdfTypeIn.addEventListener('paste', (e) => {
     const t = e.clipboardData?.getData('text/plain')?.replace(/\r\n?/g, '\n');
     if (!t) return;
     e.preventDefault();
-    if (pdfSel) pdfSelErase();
-    if (!pdfCaret) return;
-    pdfTypeIn.value = t;
-    pdfTaken();
+    const how = { source: true, event: 'input.paste' };
+    if (pdfSel || pdfSelAsk) return pdfQueue(() => { if (pdfSel) pdfSelWrite((span, text) => PE.pasted(text, span[0], span[1], t), how); else pdfWritten((text, at) => PE.pasted(text, at, at, t), how); });
+    // (a field's hint at the caret goes as with a typed key)
+    pdfEdit((text, at) => { const h = pdfCaret?.hint; return PE.pasted(text, at, h && at === h.at && text.startsWith(h.text, at) ? at + h.text.length : at, t); }, how);
   });
   /** Math at the Type caret: inline (the convention's delimiters), display or align* (with amsmath); in math already it does nothing. */
   function typeMath(kind) {

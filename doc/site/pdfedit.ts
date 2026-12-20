@@ -80,6 +80,7 @@ declare global {
       grow(f: [number, number] | null | undefined, a: number, b: number, n: number): [number, number] | null;
       key(text: string, at: number, k: string, o?: object): [number, number, string, number] | string;
       broken(text: string, at: number, shift: boolean): [number, number, string, number] | string;
+      readTo(text: string, at: number): { math: string; groups: [number, string][] };
       scan(text: string, from: number, to: number, st: object, out?: { s: number; e: number; t: string }[]): { math: string; groups: [number, string][] };
       start(): object;
       mathAt(text: string, at: number, kind: string, inline?: string): [number, number, string, number];
@@ -88,6 +89,10 @@ declare global {
       styleAt(text: string, at: number): { it: boolean | null; bf: boolean | null; tt: boolean | null; size: number | null };
       leave(text: string, at: number, step: number): number | null;
       wordStep(text: string, at: number, step: number, why: (from: number, to: number) => string | null): number;
+      step(text: string, at: number, dir: number, keys: [number, number][]): number;
+      bodyEnds(text: string, keys: [number, number][]): [number, number];
+      moveOf(e: { key: string; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean }, mac?: boolean): { by: string; dir: number } | null;
+      pasted(text: string, from: number, to: number, clip: string): [number, number, string, number];
       toggle(text: string, at: number, cmd: string): [number, number, string, number];
       displayEnd(text: string, at: number): boolean;
       onRow(v: Word, r: Word): boolean;
@@ -693,6 +698,29 @@ declare global {
     }
     return st;
   }
+  /** `scan` from the text's start to `at`. A key asks it many times, each near the caret: where the reading stood is kept
+   * every few thousand characters, and what stands before an edit stays. */
+  const HEAD_STEP = 4096, LOOK_AHEAD = 512; // the latter past what any token looks at after its end
+  let heads: { of: string; skip: Verb[]; at: [number, Scan][] } = { of: '', skip: [], at: [] };
+  function readTo(text: string, at: number): Scan {
+    if (heads.of !== text) {
+      const { of, skip: was } = heads, skip = verbatim(text);
+      // up to the first verbatim body that is not the same: one closed or opened later changes what it begins at
+      const k = skip.findIndex((v, i) => v.from !== was[i]?.from || v.to !== was[i]?.to), d = k < 0 ? skip.length : k;
+      const same = Math.min(skip[d]?.from ?? Infinity, was[d]?.from ?? Infinity);
+      let read = 0;
+      const n = heads.at.findIndex(([i]) => { const from = read; read = i + LOOK_AHEAD; return i > same || of.slice(from, read) !== text.slice(from, read); });
+      heads = { of: text, skip, at: n < 0 ? heads.at : heads.at.slice(0, n) };
+    }
+    let [i, st] = heads.at.findLast(([p]) => p <= at) ?? [0, start()];
+    while (i + HEAD_STEP < at) {
+      st = scan(text, i, i + HEAD_STEP, copy(st));
+      i = Math.max(i + HEAD_STEP, st.last?.e ?? 0);
+      if (i <= at) heads.at.push([i, st]);
+    }
+    // a token over the end of the last step ends past `at`: read whole, as `scan` does
+    return i < at ? scan(text, i, at, copy(st)) : copy(st);
+  }
   /** Commands whose argument may hold paragraphs (LaTeX reads it `\long`: \@footnotetext, \@xmpar): Enter there
    * starts a paragraph inside the argument. */
   const LONG = /^(footnote|footnotetext|marginpar)$/;
@@ -700,15 +728,16 @@ declare global {
   const KEYS = /^(label|ref|eqref|pageref|autoref|[cC]ref|nameref|cite\w*|nocite|input|include|includegraphics|usepackage|documentclass|bibliography(style)?|url)$/;
   /** Why `text`'s characters `from..to` may not be edited as plain text, null when they may. The file is read up to
    * them: math (`$`, `$$`, `\(`, `\[`, a math environment), a command's name or option, an environment's name, a
-   * comment, a key (`keys`: the run's label, reference and citation spans; else a `\label`, `\ref`, `\cite`… argument). */
-  function editable(text: string, from: number, to: number, keys: [number, number][]): string | null {
+   * comment, a key (`keys`: the run's label, reference and citation spans; else a `\label`, `\ref`, `\cite`… argument).
+   * `read`: the scan up to `from`, where the caller has it. */
+  function editable(text: string, from: number, to: number, keys: [number, number][], read?: Scan): string | null {
     if (from < 0 || to > text.length || from > to) return 'it is outside the text';
     // verbatim: every character is text; an inline body holds one line and not its closer
     const v = verbatimAt(text, from);
     if (v && to <= v.to) return v.block || !/[\n]/.test(text.slice(from, to)) && !text.slice(from, to).includes(v.close) ? null : 'it ends the verbatim text';
     if (!plain(text.slice(from, to))) return 'the text there holds markup';
     if (keys.some(([a, b]) => a < to && from < b || a === from && b === to)) return 'it is a key (a label, a reference, a citation)';
-    const st = scan(text, 0, from, start()), l = st.last;
+    const st = read ?? readTo(text, from), l = st.last;
     if (l && l.s < from && (l.t === '%' ? l.e >= from : l.e > from)) return l.t === '%' ? 'it is a comment' : /^\\(begin|end)\{/.test(l.t) ? "it is an environment's name" : "it is a command's name";
     if (st.math) return 'it is math';
     const g = st.groups.at(-1)?.[1] ?? '';
@@ -742,9 +771,10 @@ declare global {
     return !br && !dl && !dd && !p && !q && !o && !env.length;
   }
   /** What a caret edit may know: the text typed since the caret was put (`fresh`, `[from, to)`: commands typed there
-   * may still change), the run's key spans, whether it adds a table row (`row`) or is a snippet (`free`), the command
-   * a format toggle takes off with its braces (`drop`: `\\textbf` of Ctrl+B on bold text). */
-  type Opts = { fresh?: [number, number] | null; keys?: [number, number][]; row?: boolean; free?: boolean; inline?: string; smart?: boolean; drop?: string };
+   * may still change), the run's key spans, whether it adds a table row (`row`), is a snippet (`free`) or pasted LaTeX (`source`), the command
+   * a format toggle takes off with its braces (`drop`: `\\textbf` of Ctrl+B on bold text), whether it replaces the whole
+   * body (`all`: what stands in it goes, commands too). */
+  type Opts = { fresh?: [number, number] | null; keys?: [number, number][]; row?: boolean; free?: boolean; source?: boolean; inline?: string; smart?: boolean; drop?: string; all?: boolean };
   /** Why edit `[from, to, body]` of `text` would change its structure, null when it keeps it. Kept: every brace,
    * command name, environment, math delimiter, comment and verbatim body around it, each argument with its command;
    * what it removes or adds is balanced, removes only escapes and text, adds no comment, no table cell outside a row
@@ -760,13 +790,13 @@ declare global {
       const ok = b <= v.to && verbatim(now).length === verbatim(text).length && verbatimAt(now, a)?.to === v.to + d && (v.block || !/\n/.test(body));
       return ok ? null : 'it ends the verbatim text';
     }
-    if (o.keys?.some(([p, q]) => p < b && a < q || p < a && a < q)) return 'it is a key (a label, a reference, a citation)';
+    if (!o.all && o.keys?.some(([p, q]) => p < b && a < q || p < a && a < q)) return 'it is a key (a label, a reference, a citation)';
     // the lines around the edit, blank lines beside it too (a blank line, a comment's end may join it)
     let p0 = a, q0 = b;
     while (p0 > 0 && /\s/.test(text[p0 - 1]!)) p0--;
     while (q0 < text.length && /\s/.test(text[q0]!)) q0++;
     const L = text.lastIndexOf('\n', p0 - 1) + 1, nl = text.indexOf('\n', q0), R = nl < 0 ? text.length : nl;
-    const head = scan(text, 0, L, start()), ctx = scan(text, L, a, copy(head)), l = ctx.last;
+    const head = readTo(text, L), ctx = scan(text, L, a, copy(head)), l = ctx.last;
     if (l && l.t === '%' && l.s < a && l.e >= a) return 'it is a comment';
     const g = ctx.groups.at(-1)?.[1] ?? '', gAt = ctx.groups.at(-1)?.[0] ?? -1;
     // a name being typed (its group's `{` typed since the caret was put) takes a name's characters: an environment's
@@ -794,6 +824,7 @@ declare global {
     if (!balanced(added) && !balanced(added.filter((m) => !typing(m, ownNow)))) return 'it would unbalance the braces or the math';
     for (const m of gone) {
       if (m.t === 'par' || freshWas(m)) continue;
+      if (o.all && ownWas(m)) continue;
       if (!ownWas(m)) return m.t[0] === '\\' ? `it would change the command ${m.t}` : 'it would change the markup around it';
       // a formula's delimiters go only in pairs (balanced above): a whole formula may go
       if (m.t[0] === '\\' && m.t !== o.drop && !ESC.test(m.t) && !/^\\[()[\]]$/.test(m.t)) return `it would delete the command ${m.t}`;
@@ -808,11 +839,11 @@ declare global {
       if (m.t === 'par' && !o.free && (short || ctx.math)) return ctx.math ? 'a paragraph cannot end in math' : `a paragraph cannot end inside ${short![1] ? `\\${short![1]}{…}` : 'a group'}: Shift+Enter breaks the line`;
       if (m.t === 'par') continue;
       if (!ownNow(m)) return m.t[0] === '\\' ? `it would change a command's name (${m.t})` : 'it would change the markup around it';
-      if (m.t === '%') return 'it would start a comment';
-      if (m.t === 'verb') return 'it would start verbatim text';
-      if ((m.t === '&' || m.t === '\\\\' && cells(now, m.s)) && !o.row && !o.free) return 'it would add a table cell or row: Tab and Enter do';
-      if (m.t === '#' && !o.free) return 'a # is a macro parameter';
-      if ((m.t === '_' || m.t === '^') && !ctx.math && !o.free) return 'a script belongs in math';
+      if (m.t === '%' && !(o.source && m.e < a + n)) return 'it would start a comment';
+      if (m.t === 'verb' && !o.source) return 'it would start verbatim text';
+      if ((m.t === '&' || m.t === '\\\\' && cells(now, m.s)) && !o.row && !o.free && !o.source) return 'it would add a table cell or row: Tab and Enter do';
+      if (m.t === '#' && !o.free && !o.source) return 'a # is a macro parameter';
+      if ((m.t === '_' || m.t === '^') && !ctx.math && !o.free && !o.source) return 'a script belongs in math';
       if (ctx.math && /^(\\[([]|\$\$?)$/.test(m.t)) return 'math cannot open inside math';
     }
     // a brace kept stays an argument of what it followed; one added after a command already there is its `{}` end
@@ -877,9 +908,9 @@ declare global {
     const fr = (p: number) => !!fresh && fresh[0] <= p && p < fresh[1], letter = /^[A-Za-z@]$/.test(c);
     // the space typed after a `\` (to keep it off the next word) goes once the name is a control symbol
     // `\[` or `\(` outside math opens a formula: its closer comes with it, the caret inside (never a lone opener)
-    if (lone(text, at) && (c === '[' || c === '(') && !scan(text, 0, at - 1, start()).math) return [at, at + (text[at] === ' ' && fr(at) ? 1 : 0), c === '[' ? '[\\]' : '(\\)', 1];
+    if (lone(text, at) && (c === '[' || c === '(') && !readTo(text, at - 1).math) return [at, at + (text[at] === ' ' && fr(at) ? 1 : 0), c === '[' ? '[\\]' : '(\\)', 1];
     // a formula's own closer typed by hand (`\)`): past the one that came with its opener, the typed `\` gone
-    if (lone(text, at) && (c === ')' || c === ']') && scan(text, 0, at - 1, start()).math === (c === ')' ? '\\(' : '\\[')) {
+    if (lone(text, at) && (c === ')' || c === ']') && readTo(text, at - 1).math === (c === ')' ? '\\(' : '\\[')) {
       const to = at + (text[at] === ' ' && fr(at) ? 1 : 0), end = text.indexOf(`\\${c}`, to);
       if (end >= 0) return [at - 1, to, '', end - to + 2];
     }
@@ -895,7 +926,7 @@ declare global {
     // past the commands' own spaces too (`\\to\\infty  }`): they go, the group closes after the name
     const blanks = (/^( +)\}/.exec(text.slice(at, at + 64))?.[1].length ?? 0);
     if (c === '}' && blanks && fr(at) && fr(at + blanks)) return [at, at + blanks, '', 1];
-    const st = scan(text, 0, at, start());
+    const st = readTo(text, at);
     if (!st.math) {
       // a further argument of a command typed here: `\href{…}{`, `\includegraphics[…]{`
       const call = c === '{' ? /\\[A-Za-z@]+\*?(?:\[[^[\]{}\n]*\]|\{(?:[^{}\n]|\{[^{}\n]*\})*\})+$/.exec(text.slice(Math.max(0, at - 400), at)) : null;
@@ -946,10 +977,26 @@ declare global {
     const body = c === '{' ? '{}' : /[%#&}]/.test(c) ? `\\${c}` : c;
     return [at, at + (empty ? 1 : 0), body, c === '{' ? 1 : body.length];
   }
+  /** The clipboard's `clip` over `from..to` of `text`, one edit like typed's (the gate with `source` follows): LaTeX source as it
+   * is, also in math, verbatim and a key; prose (no command, no formula) with its special characters printed, as typed
+   * prose has them, in an argument that takes no paragraph on one line. */
+  function pasted(text: string, from: number, to: number, clip: string): [number, number, string, number] {
+    const put = (body: string, end = to): [number, number, string, number] => [from, end, body, body.length];
+    if (verbatimAt(text, from)) return put(clip);
+    const st = readTo(text, from);
+    // the placeholder of an empty `$ $` goes with the first text in it
+    if (st.math) return put(clip, from === to && st.math === '$' && text[from - 1] === '$' && text.startsWith(' $', from) ? to + 1 : to);
+    if (st.groups.length && KEYS.test(st.groups.at(-1)![1])) return put(clip);
+    // a `$` pair is a formula where its ends touch what is inside and no digit follows (`$5 and $6` are two prices)
+    const tex = /\\/.test(clip) || /\$(?![\s$])[^$\n]*[^\s$]\$(?!\d)|\$\$[^$]+\$\$/.test(clip);
+    const prose = st.groups.some(([, c]) => !LONG.test(c)) ? clip.replace(/\s*\n\s*/g, ' ') : clip;
+    const body = tex ? clip : [...prose].map((c) => c === '$' ? '\\$' : escaped(c)).join('');
+    return put(nameEnd(text, from) >= 0 && /^[A-Za-z@ ]/.test(body) ? `{}${body}` : body);
+  }
   /** The math control at `at`: `[from, to, body, caret]` like typed's. Inline math in the `inline` convention's
    * delimiters, display `\[…\]` or an `align*`, the caret inside; in math already nothing. */
   function mathAt(text: string, at: number, kind: string, inline = '\\('): [number, number, string, number] {
-    if (scan(text, 0, at, start()).math) return [at, at, '', 0];
+    if (readTo(text, at).math) return [at, at, '', 0];
     if (kind === 'inline') return typed(text, at, '$', inline);
     if (kind !== 'align') return [at, at, '\\[\\]', 2];
     // an environment on lines of its own; never an empty line in it (a blank line is \par: "Paragraph ended before \align* was complete")
@@ -988,9 +1035,25 @@ declare global {
     WRITTEN_HERE.lastIndex = at;
     return at + (WRITTEN_HERE.exec(text)?.[0].length ?? cluster(text, at, false) - at);
   }
+  /** The call around or before `at` whose arguments are all empty (`\\textbf{}`, `\\frac{}{}`, a script's `^{}`, a bare
+   * `{}`), `[from, to]` and its command; null where one holds something. */
+  function emptyCall(text: string, at: number): [number, number, string] | null {
+    const inside = text[at - 1] === '{' && text[at] === '}', m = /(?:\\([A-Za-z@]+)\*?(?:\[[^[\]{}]*\])?|[_^])?(?:\{\})+$/.exec(text.slice(Math.max(0, at - 200), inside ? at + 1 : at));
+    if (!m || /^(begin|end)$/.test(m[1] ?? '') || lone(text, (inside ? at + 1 : at) - m[0].length)) return null;
+    let to = inside ? at + 1 : at;
+    // a later argument of a call whose earlier one holds something
+    if (m[0][0] === '{' && /[}\]]/.test(text[to - m[0].length - 1] ?? '')) return null;
+    if (m[1]) while (text.startsWith('{}', to)) to += 2;
+    return [(inside ? at + 1 : at) - m[0].length, to, m[1] ? `\\${m[1]}` : ''];
+  }
   function erased(text: string, at: number, back: boolean, fresh: [number, number] | null = null): [number, number] {
     const v = verbatimAt(text, at);
     if (v) return back ? (at > v.from ? [Math.max(v.from, cluster(text, at, true)), at] : [at, at]) : (at < v.to ? [at, Math.min(v.to, cluster(text, at, false))] : [at, at]);
+    // an empty call goes whole, behind it or in it
+    const call = back || text[at - 1] === '{' ? emptyCall(text, at) : null;
+    if (call && !WRITTEN_BEFORE.test(text.slice(Math.max(0, at - 24), at))) return [call[0], call[1]];
+    // in an empty argument behind another one (`\\frac{a}{|}`): on into that one
+    if (back && text.slice(at - 2, at + 1) === '}{}') return erased(text, at - 1, true, fresh);
     for (const pair of ['{}', '\\(\\)', '\\[\\]']) {
       const h = pair.length / 2;
       if (text.slice(at - h, at + h) === pair) return [at - h, at + h];
@@ -998,11 +1061,13 @@ declare global {
     for (const k of [1, 2]) if (text.slice(at - k, at - k + 3) === '$ $') return [at - k, at - k + 3];
     // next to a formula's delimiter (`\)` before, `\(` after): its character inside goes, never a lone delimiter
     const odd = (i: number) => { let n = 0; while (text[i - n] === '\\') n++; return n % 2 === 1; };
+    // the same behind a group's `}`: its last character inside, of the last argument that holds one
+    if (back && text[at - 1] === '}' && !odd(at - 2) && !WRITTEN_BEFORE.test(text.slice(Math.max(0, at - 24), at))) return erased(text, text.slice(at - 2, at) === '{}' ? at - 2 : at - 1, true, fresh);
     if (back && /^\\[)\]]$/.test(text.slice(at - 2, at)) && odd(at - 2)) return /^\\[(\[]$/.test(text.slice(at - 4, at - 2)) ? [at - 4, at] : erased(text, at - 2, true, fresh);
     if (!back && /^\\[(\[]$/.test(text.slice(at, at + 2)) && odd(at)) return /^\\[)\]]$/.test(text.slice(at + 2, at + 4)) ? [at, at + 4] : erased(text, at + 2, false, fresh);
     // the same at an inline `$`: its closer before the caret (Backspace), its opener after it (Delete)
-    if (back && text[at - 1] === '$' && text[at - 2] !== '$' && !odd(at - 2) && scan(text, 0, at - 1, start()).math === '$') return erased(text, at - 1, true, fresh);
-    if (!back && text[at] === '$' && text[at + 1] !== '$' && !odd(at - 1) && !scan(text, 0, at, start()).math) return erased(text, at + 1, false, fresh);
+    if (back && text[at - 1] === '$' && text[at - 2] !== '$' && !odd(at - 2) && readTo(text, at - 1).math === '$') return erased(text, at - 1, true, fresh);
+    if (!back && text[at] === '$' && text[at + 1] !== '$' && !odd(at - 1) && !readTo(text, at).math) return erased(text, at + 1, false, fresh);
     let p = back ? cluster(text, at, true) : at, q = back ? at : cluster(text, at, false);
     const one = (a: number, b: number) => b > a && cluster(text, b, true) === a;
     const esc = /(?:\\(?:textbackslash|textasciitilde|textasciicircum)\{\}|\\[^A-Za-z@\\])/y;
@@ -1010,6 +1075,9 @@ declare global {
       const m = /(?:\\(?:textbackslash|textasciitilde|textasciicircum)\{\}|(?:^|[^\\])(?:\\\\)*\\[^A-Za-z@\\])$/.exec(text.slice(Math.max(0, at - 20), at));
       if (m) p = at - (m[0].includes('\\text') ? m[0].length : 2);
       else if (lone(text, at) && text[at] === ' ' && fresh && fresh[0] <= at && at < fresh[1]) q = at + 1;
+      // a name's one letter left before text of the page: its `\\` goes too (alone it would take the next character;
+      // a space typed with it goes along, above)
+      else if (/[A-Za-z@]/.test(text[at - 1] ?? '') && lone(text, at - 1) && at < text.length && !/[A-Za-z@]/.test(text[at]!) && fresh && fresh[0] <= at - 2 && at <= fresh[1] && !(text[at] === ' ' && at < fresh[1])) p = at - 2;
     } else {
       esc.lastIndex = at;
       const m = !lone(text, at) && esc.exec(text);
@@ -1017,7 +1085,7 @@ declare global {
     }
     // the only character of a formula takes the formula with it
     if (one(p, q)) {
-      if (text[p - 1] === '$' && text[q] === '$' && text[p - 2] !== '\\' && scan(text, 0, p, start()).math === '$') return [p - 1, q + 1];
+      if (text[p - 1] === '$' && text[q] === '$' && text[p - 2] !== '\\' && readTo(text, p).math === '$') return [p - 1, q + 1];
       for (const [o, c] of [['\\(', '\\)'], ['\\[', '\\]']]) if (text.slice(p - 2, p) === o && text.startsWith(c, q)) return [p - 2, q + 2];
     }
     return [Math.max(0, p), Math.min(text.length, q)];
@@ -1032,7 +1100,7 @@ declare global {
     const v = verbatimAt(text, at);
     if (v) return v.block ? [at, at, '\n', 1] : 'inline verbatim holds one line';
     if (!shift && cells(text, at)) return rowAfter(text, at) ?? 'no row here';
-    const st = scan(text, 0, at, start()), br = shift || st.math ? '\n' : '\n\n';
+    const st = readTo(text, at), br = shift || st.math ? '\n' : '\n\n';
     // an inline formula stays on one source line: Enter at its end steps out past its closer, inside it does nothing
     if (st.math === '$' || st.math === '\\(') { const m = /^[ \t]*(?:\\\)|\$)/.exec(text.slice(at)); return m ? [at, at, '', m[0].length] : 'an inline formula holds one line: Enter at its end leaves it'; }
     if (shift || st.math) return [at, at, br, br.length];
@@ -1084,7 +1152,9 @@ declare global {
       : k === 'Enter' || k === 'Shift+Enter' ? broken(text, at, k === 'Shift+Enter', o.fresh ?? null)
         : typed(text, at, k, o.inline, o.smart, o.fresh ?? null);
     if (typeof e === 'string') return e;
-    return checked(text, e, { ...o, row: k === 'Enter' }) ?? e;
+    // a call with nothing in it may go with its command
+    const call = k.endsWith('Backspace') || k.endsWith('Delete') ? emptyCall(text, at) : null, drop = call && call[0] === e[0] && call[1] === e[1] ? call[2] : undefined;
+    return checked(text, e, { ...o, row: k === 'Enter', ...(drop ? { drop } : {}) }) ?? e;
   }
   /** The entries of a table of contents (`toc`), list of figures (`lof`) or of tables (`lot`), in the order the
    * document sets them from `root` (`\input`, `\include` followed in `texts`): where each entry's text is written,
@@ -2083,20 +2153,11 @@ declare global {
   /** The command whose braced argument holds `at` innermost (`\\textbf{wo|rld}`): its name, start, the `{` and the `}`
    * offsets; null in no argument. Options (`\\textcolor[rgb]{…}`) and earlier arguments are not looked through. */
   function callAround(text: string, at: number) {
-    let d = 0;
-    for (let i = at - 1; i >= 0; i--) {
-      const c = text[i];
-      if (text[i - 1] === '\\' && (c === '{' || c === '}')) continue;
-      if (c === '}') d++;
-      else if (c === '{' && d-- === 0) {
-        const m = /\\([A-Za-z@]+)\*?$/.exec(text.slice(Math.max(0, i - 64), i));
-        if (!m) return null;
-        let e = 0, close = -1;
-        for (let j = i; j < text.length && close < 0; j++) { if (text[j] === '\\') { j++; continue; } if (text[j] === '{') e++; else if (text[j] === '}' && --e === 0) close = j; }
-        return close < at ? null : { name: m[1]!, from: i - m[0].length, open: i, close };
-      }
-    }
-    return null;
+    const i = readTo(text, at).groups.at(-1)?.[0], m = i == null ? null : /\\([A-Za-z@]+)\*?$/.exec(text.slice(Math.max(0, i - 64), i));
+    if (i == null || !m) return null;
+    let e = 0, close = -1;
+    for (let j = i; j < text.length && close < 0; j++) { if (text[j] === '\\') { j++; continue; } if (text[j] === '{') e++; else if (text[j] === '}' && --e === 0) close = j; }
+    return close < at ? null : { name: m[1]!, from: i - m[0].length, open: i, close };
   }
   /** The text style at `at` as the source sets it: the calls around it (`\textit{`, `\emph{`, `\section{` …) and the
    * switches before it in its group (`\itshape`, `\small`, `\fontsize{14pt}`), the nearest of each kind winning.
@@ -2165,7 +2226,7 @@ declare global {
    * alone, a script's `_` or `^` together with its `{`, so the caret stops inside each group, an empty one too
    * (`^{|}`). Null outside math or where no brace or script is next. */
   function slotStep(text: string, at: number, step: number): number | null {
-    if (!scan(text, 0, at, start()).math) return null;
+    if (!readTo(text, at).math) return null;
     const script = (i: number) => text[i] === '_' || text[i] === '^';
     if (step < 0) {
       const c = text[at - 1];
@@ -2175,6 +2236,80 @@ declare global {
     const c = text[at];
     if (script(at) && text[at + 1] === '{') return at + 2;
     return c === '{' || c === '}' || script(at) ? at + 1 : null;
+  }
+  /** The move key event `e` asks for: `by` a char, word, line (its ends), row, view (a screen) or doc (its ends), `dir` -1 or
+   * 1; null for another key. On a Mac Cmd takes an arrow to the line's or the document's end. */
+  function moveOf(e: { key: string; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean }, mac = false): { by: string; dir: number } | null {
+    const m = /^(?:Arrow(Left|Right|Up|Down)|(Home|End)|Page(Up|Down))$/.exec(e.key), k = m && (m[1] ?? m[2] ?? m[3])!;
+    if (!m) return null;
+    const cmd = mac && !!e.metaKey, dir = /^(Left|Up|Home)$/.test(k!) ? -1 : 1;
+    const by = m[3] ? 'view' : m[2] ? (e.ctrlKey || cmd ? 'doc' : 'line') : /Up|Down/.test(k!) ? (cmd ? 'doc' : 'row') : cmd ? 'line' : e.ctrlKey || e.altKey ? 'word' : 'char';
+    return { by, dir };
+  }
+  /** Left (`dir` -1) or Right (1) at `at`: the caret's next place. In math its slots (slotStep), out past its closer; a line
+   * break with its blanks is the one space TeX reads; else one character as the reader sees it (charStep); out of an argument
+   * at its end (leave). Where markup, a key or a comment stands there, on past it to the next place text is seen at
+   * (onward). `at` where there is none. */
+  function step(text: string, at: number, dir: number, keys: [number, number][]): number {
+    const slot = slotStep(text, at, dir);
+    if (slot != null) return slot;
+    const closer = dir > 0 && readTo(text, at).math ? /^(?:\\[)\]]|\$\$?)/.exec(text.slice(at, at + 2)) : null;
+    if (closer) return at + closer[0].length;
+    const blanks = verbatimAt(text, at) ? '' : dir > 0 ? /^\s*/.exec(text.slice(at, at + 400))![0] : /\s*$/.exec(text.slice(Math.max(0, at - 400), at))![0];
+    const to = blanks.includes('\n') ? at + dir * blanks.length : charStep(text, at, dir < 0), [a, b] = dir < 0 ? [to, at] : [at, to];
+    const why = (blanks.includes('\n') ? null : editable(text, a, b, keys)) ?? editable(text, to, to, keys);
+    if (!why || /math/.test(why)) return to;
+    const out = leave(text, at, dir);
+    return out != null && !editable(text, out, out, keys) ? out : onward(text, at, dir, keys);
+  }
+  /** The nearest place past the markup beside `at` in direction `dir` where the reader sees text: before (Left: after) an
+   * editable character, at a line's end behind text. Never in a note the caret is not in (its mark stands for it), never
+   * from the document's body into its preamble or past its end. The text is read once, token by token. */
+  function onward(text: string, at: number, dir: number, keys: [number, number][]): number {
+    const begin = /\\begin\s*\{document\}/.exec(text), lo = begin && begin.index + begin[0].length <= at ? begin.index + begin[0].length : 0;
+    const end = text.indexOf('\\end{document}', at), hi = end < 0 ? text.length : end, note = noteAt(text, at);
+    const row = (p: number) => { const [a, b] = p < at ? [p, at] : [at, p]; return !text.slice(a, b).includes('\n') && /\S/.test(text.slice(text.lastIndexOf('\n', a - 1) + 1, a)); };
+    const seen = (p: number, st: Scan, text0: boolean) => {
+      const c = dir > 0 ? text[p] : text[p - 1];
+      if (c == null || p >= hi && dir > 0 && !row(p)) return false;
+      const why = editable(text, p, p, keys, st);
+      if (why === 'it is math') return c !== (dir > 0 ? '{' : '}');
+      if (why) return false;
+      if (c === '\n' || /\s/.test(c) && /^\s*\n/.test(text.slice(p))) return dir > 0 && row(p);
+      return /\s/.test(c) ? /\S/.test(text.slice(text.lastIndexOf('\n', p - 1) + 1, p)) : (dir > 0 ? !editable(text, p, p + 1, keys, st) : text0 || !!verbatimAt(text, p));
+    };
+    const mine = (p: number) => (noteAt(text, p)?.[0] ?? -1) === (note?.[0] ?? -1);
+    for (let room = 2000; ; room *= 8) {
+      const from = dir > 0 ? at : Math.max(lo, at - room), to = dir > 0 ? hi : at - 1, st = readTo(text, from);
+      // `text0`: the character before `p` is text (Left stands behind it)
+      const got: number[] = [];
+      let text0 = false;
+      for (let p = from; p <= to;) {
+        if (p !== at && p >= (st.last?.e ?? 0) && seen(p, st, text0)) { if (dir < 0) got.push(p); else if (mine(p)) return p; }
+        text0 = dir < 0 && !editable(text, p, p + 1, keys, st);
+        scan(text, p, p + 1, st);
+        p = Math.max(p + 1, st.last?.e ?? 0);
+      }
+      const p = got.findLast(mine);
+      if (p != null || dir > 0 || from === lo) return p ?? at;
+    }
+  }
+  /** The body's contents between the blanks at its ends (the whole file without one): what a key over everything replaces. */
+  function bodyAll(text: string): [number, number] {
+    const m = /\\begin\s*\{document\}\s*/.exec(text), end = text.indexOf('\\end{document}'), lo = m ? m.index + m[0].length : 0;
+    return [lo, Math.max(lo, text.slice(0, end < 0 ? text.length : end).trimEnd().length)];
+  }
+  /** The first and the last place of the document in `text` that text is seen at: from the title on where the body sets
+   * it, though written before `\\begin{document}`, to the body's last one (the whole file's without a body). */
+  function bodyEnds(text: string, keys: [number, number][]): [number, number] {
+    const m = /\\begin\s*\{document\}/.exec(text), end = text.indexOf('\\end{document}'), lo = m ? m.index + m[0].length : 0, hi = end < 0 ? text.length : end;
+    const own = (p: number, c: number) => p >= lo && p <= hi && /\S/.test(text[c] ?? ' ') && !editable(text, c, c + 1, keys);
+    const a = own(lo, lo) ? lo : onward(text, lo, 1, keys), b = own(hi, hi - 1) ? hi : onward(text, hi, -1, keys);
+    // no place in it: `onward` stayed at an end
+    if (a === lo && !own(lo, lo) || b === hi && !own(hi, hi - 1)) return [lo, lo];
+    const title = m && /\\(maketitle|titlepage)(?![A-Za-z@])/.test(text.slice(lo, hi)) ? /^[^%\n]*?\\title\s*(?:\[[^\]]*\]\s*)?\{/m.exec(text.slice(0, m.index)) : null;
+    const t = title ? title.index + title[0].length : -1;
+    return [t >= 0 && text[t] !== '}' && !editable(text, t, t + 1, keys) ? t : a, b];
   }
   /** Ctrl+B (`textbf`) or Ctrl+I (`textit`) without a selection, as [from, to, text, caret] (the caret from `from`): in such
    * a command's argument at its end the caret leaves after it, at its start before it, in its middle the argument splits
@@ -2188,7 +2323,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, erased, cluster, charStep, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
+  self.satexPdfEdit = { readTo, listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

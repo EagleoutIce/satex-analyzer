@@ -98,6 +98,11 @@ raw { text % here
         f = E.grow(f, a, b, body.length);
         at = a + step;
         edits++;
+        // (an empty call erased whole, the one command a key may take: nothing but it goes, and the run ends there)
+        if (/Backspace|Delete/.test(k) && /^\\[A-Za-z@]+\*?(?:\[[^[\]{}]*\])?(?:\{\})+$/.test(was.slice(a, b))) {
+          const r0 = read(was), r1 = read(t);
+          if (r1.depth === r0.depth && r1.env.join() === r0.env.join() && r1.com.join() === r0.com.join() && r1.cs.length === r0.cs.length - 1) break;
+        }
         const r = read(t), why = [];
         if (r.depth !== base.depth || r.low < base.low) why.push('braces');
         const own = (cs) => cs.filter(([i, nm]) => !ESCW.test(nm) && !fresh.slice(i, i + nm.length + 1).every(Boolean)).map(([, nm]) => nm).join(' ');

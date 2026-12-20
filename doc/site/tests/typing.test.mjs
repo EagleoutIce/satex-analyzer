@@ -73,14 +73,24 @@ test('Backspace and Delete at math delimiters', () => table([
   ['a $ $ b', 3, 'Backspace', 'a | b'],
 ]));
 
-// Intuition: braces go only in pairs and only when they are no command's argument; an empty group goes whole.
+// Intuition: braces go only in pairs; an empty group goes whole, with the command it is the argument of. Behind a `}`
+// Backspace takes the last character inside, never nothing (tester a3, 2026-12-20).
 test('Backspace and Delete at braces', () => table([
   ['a {} b', 3, 'Backspace', 'a | b'],
   ['a {} b', 3, 'Delete', 'a | b'],
   ['a {x} b', 3, 'Backspace', /unbalance/],
-  ['a {x} b', 5, 'Backspace', /unbalance/],
+  ['a {x} b', 5, 'Backspace', 'a {|} b'],
   ['\\emph{x} b', 6, 'Backspace', /unbalance/],
-  ['\\emph{} b', 6, 'Backspace', /argument of \\emph/],
+  ['\\emph{} b', 6, 'Backspace', '| b'],
+  ['\\emph{} b', 7, 'Backspace', '| b'],
+  ['\\emph{xy} b', 9, 'Backspace', '\\emph{x|} b'],
+  ['\\frac{a}{} b', 10, 'Backspace', '\\frac{|}{} b'],
+  ['\\frac{a}{} b', 9, 'Backspace', '\\frac{|}{} b'],
+  ['\\frac{}{} b', 7, 'Backspace', '| b'],
+  ['\\(x^{2}\\) b', 7, 'Backspace', '\\(x^{|}\\) b'],
+  ['\\(x^{}\\) b', 6, 'Backspace', '\\(x|\\) b'],
+  ['\\label{sec:a} b', 13, 'Backspace', /key/],
+  ['\\begin{center}\n\\end{center}', 14, 'Backspace', /unbalance/],
 ]));
 
 // Intuition: an escape is one character on the page, so one key takes it whole; a control word that is no escape stays.
@@ -227,4 +237,88 @@ test('inline math: one line, slots as caret stops', () => {
   assert.equal(E.slotStep(t, t.indexOf('^'), 1), t.indexOf('^') + 2, 'Right over ^{ into its slot');
   assert.equal(E.slotStep(t, t.indexOf('42') + 1, -1), null, 'a digit: the plain step');
   assert.equal(E.slotStep('a_{b}', 4, -1), null, 'outside math: none');
+});
+
+// Intuition: an arrow key always gets on, and only to places a reader sees text at: markup is crossed whole, a line break
+// with its indent is one space, a note's text (set at the page's foot) is passed by its mark. Pins Right before `\textbf{`,
+// `\ref{…}` or a formula staying put for good (hunt 2026-12-20).
+test('arrows: a step never sticks at markup', () => {
+  const walk = (t, dir, from = dir > 0 ? 0 : t.length) => { const out = []; for (let at = from, n = 0; n < 60; n++) { const to = E.step(t, at, dir, []); if (to === at) break; at = to; out.push(`${t.slice(0, at)}|${t.slice(at)}`); } return out; };
+  assert.deepEqual(walk('a \\textbf{b} c', 1), ['a| \\textbf{b} c', 'a |\\textbf{b} c', 'a \\textbf{|b} c', 'a \\textbf{b|} c', 'a \\textbf{b}| c', 'a \\textbf{b} |c', 'a \\textbf{b} c|']);
+  assert.deepEqual(walk('a \\textbf{b} c', -1), ['a \\textbf{b} |c', 'a \\textbf{b}| c', 'a \\textbf{b|} c', 'a \\textbf{|b} c', 'a |\\textbf{b} c', 'a| \\textbf{b} c', '|a \\textbf{b} c']);
+  assert.equal(E.step('see \\ref{sec:a} now', 4, 1, []), 15, 'over a key whole');
+  assert.equal(E.step('see \\ref{sec:a} now', 15, -1, []), 4, 'and back');
+  assert.equal(E.step('a \\(x\\) b', 2, 1, []), 4, 'into a formula');
+  assert.equal(E.step('a \\(x\\) b', 5, 1, []), 7, 'out of it');
+  assert.equal(E.step('a $x$ b', 2, 1, []), 3);
+  assert.equal(E.step('$a+\\alpha b$', 3, 1, []), 9, 'a control word in math whole');
+  const l = 'one\n  two', p = 'end.\n\\begin{itemize}\n  \\item Foo\n\\end{itemize}\nNext';
+  assert.equal(E.step(l, 3, 1, []), 6, 'a line break and its indent: one space');
+  assert.equal(E.step(l, 6, -1, []), 3);
+  assert.equal(E.step(p, 4, 1, []), 5, 'to the next line');
+  assert.equal(E.step(p, 5, 1, []), p.indexOf('Foo') - 1, 'over the list\'s markup');
+  const n = 'body\\footnote{A note} on', d = '\\newcommand{\\m}{Tin}\n\\begin{document}\nOne\n\\end{document}';
+  assert.equal(E.step(n, 4, 1, []), n.indexOf(' on'), 'a note is its mark');
+  assert.equal(E.step(n, n.indexOf(' on'), -1, []), 4);
+  assert.equal(E.step(n, n.indexOf('note}'), 1, []), n.indexOf('note}') + 1, 'in the note: its text');
+  assert.equal(E.step(d, d.indexOf('One'), -1, []), d.indexOf('\nOne'), 'the body\'s start');
+  assert.equal(E.step(d, d.indexOf('\nOne'), -1, []), d.indexOf('\nOne'), 'never into the preamble');
+  assert.equal(E.step(d, d.indexOf('One') + 4, 1, []), d.indexOf('One') + 4, 'nor past the document');
+});
+
+// Intuition: four steps from `cob|alt works` are `alt` and its space, one by one; a word's end and the next one's start are
+// two places. Pins Shift+Right taking the space and a letter at once, so Backspace took a character too many (hunt 2026-12-20).
+test('arrows: a word\'s end and the next one\'s start are two places', () => {
+  let at = 3;
+  for (let i = 0; i < 4; i++) at = E.step('cobalt works', at, 1, []);
+  assert.equal('cobalt works'.slice(3, at), 'alt ');
+  for (let i = 0; i < 4; i++) at = E.step('cobalt works', at, -1, []);
+  assert.equal(at, 3);
+});
+
+// Intuition: which move a key asks for, with the modifiers of the system: Ctrl+Home is the document's start, on a Mac
+// Cmd+Up is, Cmd+Left a line's. Pins Ctrl+Home doing Home, and the page keys doing nothing (hunt 2026-12-20).
+test('caret keys: the move each one asks for', () => {
+  const k = (key, m = '', mac = false) => { const r = E.moveOf({ key, ctrlKey: m.includes('c'), altKey: m.includes('a'), metaKey: m.includes('m') }, mac); return r && `${r.by}${r.dir > 0 ? '+' : '-'}`; };
+  for (const [key, m, want] of [['ArrowLeft', '', 'char-'], ['ArrowRight', 'c', 'word+'], ['ArrowUp', '', 'row-'], ['Home', '', 'line-'], ['End', 'c', 'doc+'], ['PageDown', '', 'view+'], ['a', '', null], ['Enter', '', null]]) assert.equal(k(key, m), want, `${m} ${key}`);
+  for (const [key, m, want] of [['ArrowLeft', 'm', 'line-'], ['ArrowRight', 'a', 'word+'], ['ArrowUp', 'm', 'doc-'], ['ArrowDown', 'm', 'doc+'], ['End', '', 'line+']]) assert.equal(k(key, m, true), want, `Mac ${m} ${key}`);
+});
+
+// Intuition: a paste is one piece of text: LaTeX source goes in as it is, prose with its special characters printed (as
+// typed prose is). Pins pasted `$x^2$` coming out as `\(x^{2}\)`, typed key by key (hunt 2026-12-20).
+test('paste: source as it is, prose escaped, one edit', () => {
+  const put = (t, at, clip, to = at) => { const e = E.pasted(t, at, to, clip); if (typeof e === 'string') return e; const why = E.checked(t, e, { source: true }); return why ?? apply(t, e); };
+  for (const s of ['$x^2$', '$x^2$ and \\emph{y}', '\\(a_1\\) 50\\% \\& more', '\\begin{tabular}{ll}\na & b \\\\\n\\end{tabular}', 'a\n\nb \\textbf{c}', 'x % note\ny \\emph{z}', '\\verb|a_b|']) assert.equal(put('One two.', 3, s), `One${s} two.`, s);
+  assert.equal(put('One two.', 3, ' 50% & more_than #1'), 'One 50\\% \\& more\\_than \\#1 two.');
+  assert.equal(put('One two.', 3, ' costs $5 and $6'), 'One costs \\$5 and \\$6 two.', 'two prices are no formula');
+  assert.equal(put('One two.', 3, 'a\n\nb'), 'Onea\n\nb two.', 'paragraphs of prose stay');
+  assert.equal(put('\\section{One}', 12, ' a\n\nb'), '\\section{One a b}', 'a title holds one');
+  assert.equal(put('a $x$ b', 4, '^2+\\alpha'), 'a $x^2+\\alpha$ b', 'in math as it is');
+  assert.equal(put('\\begin{verbatim}\nx\n\\end{verbatim}', 18, 'a_b %'), '\\begin{verbatim}\nxa_b %\n\\end{verbatim}');
+  assert.equal(put('One two.', 4, '$y$', 7), 'One $y$.', 'over a selection: one edit');
+  assert.equal(put('a \\foo b', 6, 'xy'), 'a \\foo{}xy b', 'a name before it stays');
+  for (const bad of ['\\emph{x', 'x $y', 'a } b \\x', 'x \\emph{y} % end']) assert.equal(typeof put('One two.', 3, bad === 'x $y' ? 'x \\(y' : bad), 'string', `${bad}: refused whole`);
+});
+
+// Intuition: select all takes the document's text: from the body's first place to its last, never the preamble or
+// `\end{document}`, and a chapter file without them whole. Pins Ctrl+A on the pages doing nothing (hunt 2026-12-20).
+test('select all: the body, from its first place to its last', () => {
+  const all = (t) => t.slice(...E.bodyEnds(t, []));
+  assert.equal(all('\\newcommand{\\m}{Tin}\n\\begin{document}\n\\section{One} two.\n\\end{document}\n'), 'One} two.');
+  assert.equal(all('Chapter \\emph{three} here.\n'), 'Chapter \\emph{three} here.');
+  assert.equal(all('\\begin{document}\n\\end{document}'), '', 'nothing written: nothing selected');
+});
+
+// Intuition: the page starts with its title, written before `\begin{document}`: select all starts there as Ctrl+Shift+Home
+// does; a key over it replaces the body whole. Pins Ctrl+A leaving title and author out, and Delete after it refused since
+// the selection starts inside `\section{` (tester d11, 2026-12-20).
+test('select all: from the title on, and the body goes whole', () => {
+  const t = '\\title{Ab Cd}\n\\begin{document}\n\\maketitle\n\\section{One} two.\n\\end{document}\n';
+  assert.ok(t.slice(...E.bodyEnds(t, [])).startsWith('Ab Cd}\n'));
+  assert.ok(!t.replace('\\maketitle\n', '').slice(...E.bodyEnds(t.replace('\\maketitle\n', ''), [])).includes('Ab'), 'a title the body never sets is not on the pages');
+  const [a, b] = E.bodyAll(t);
+  assert.equal(t.slice(0, a) + t.slice(b), '\\title{Ab Cd}\n\\begin{document}\n\n\\end{document}\n');
+  assert.equal(E.checked(t, [a, b, ''], { all: true }), null);
+  assert.equal(typeof E.checked(t, [a, b, ''], {}), 'string', 'any other selection keeps its commands');
+  assert.equal(typeof E.checked(t, [a, b - 3, '}'], { all: true }), 'string', 'what goes in stays balanced');
 });
