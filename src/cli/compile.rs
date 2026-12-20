@@ -2636,6 +2636,31 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
         }
         track_files(line, dir, &mut files);
     }
+    fold_stop(out)
+}
+
+/// How TeX stops (tex.web § 93) is no fault of its own: `Emergency stop.` takes the reason the log
+/// gives below it, and goes with the error before it where TeX asked for the file that one misses.
+/// `==> Fatal error occurred` only says that there is no PDF.
+fn fold_stop(logged: Vec<Logged>) -> Vec<Logged> {
+    let mut out: Vec<Logged> = Vec::new();
+    for l in logged {
+        let said = out.iter().rfind(|l| l.error);
+        let asked = l.message.starts_with("cannot \\read from terminal") || l.message.contains("file error in nonstop");
+        if l.error && said.is_some() && l.message.trim_start().starts_with("==> Fatal error occurred") {
+            continue;
+        }
+        if l.error && l.line.is_none() && said.is_some_and(|s| s.message == "Emergency stop.") {
+            let Some(mut stop) = out.pop() else { continue };
+            let file = |m: &str| m.contains("not found") || m.contains("can't find file");
+            if !(asked && out.iter().rfind(|l| l.error).is_some_and(|s| file(&s.message))) {
+                stop.message = format!("Emergency stop: {}", l.message);
+                out.push(stop);
+            }
+            continue;
+        }
+        out.push(l);
+    }
     out
 }
 
@@ -3044,5 +3069,27 @@ mod tests {
         assert!(why("Reference `sec:other' on page 1 undefined").is_some_and(|w| !w.contains("sec:nope")));
         // a citation: no finding of its rule there, so none of the others either
         assert!(why("Citation `knuth84' on page 1 undefined").is_some_and(|w| !w.contains("TeX")));
+    }
+
+    /// One missing package is one error: TeX's stop at the prompt for another name is its consequence.
+    /// Pins four errors for one fault. A stop for a reason of its own still counts, with the reason.
+    #[test]
+    fn how_tex_stops_is_no_second_error() {
+        let said = |log: &str| -> Vec<String> {
+            parse_log(log, Path::new("/d")).into_iter().filter(|l| l.error).map(|l| l.message).collect()
+        };
+        let stop = |why: &str| {
+            let end = "./a.tex:3:  ==> Fatal error occurred, no output PDF file produced!\n";
+            format!(
+                "./a.tex:3: Emergency stop.\n<read *> \n         \nl.3 \\begin\n          {{document}}^^M\n*** ({why})\n\n{end}"
+            )
+        };
+        let missing = "./a.tex:2: LaTeX Error: File `gone.sty' not found.\n\n";
+        let asked = stop("cannot \\read from terminal in nonstop modes");
+        assert_eq!(said(&format!("{missing}{asked}")), ["LaTeX Error: File `gone.sty' not found."]);
+        assert_eq!(said(&asked), ["Emergency stop: cannot \\read from terminal in nonstop modes"]);
+        let unended = stop("job aborted, no legal \\end found");
+        let both = said(&format!("./a.tex:2: Undefined control sequence.\nl.2 \\foo\n\n{unended}"));
+        assert_eq!(both, ["Undefined control sequence.", "Emergency stop: job aborted, no legal \\end found"]);
     }
 }
