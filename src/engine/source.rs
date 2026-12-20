@@ -100,7 +100,8 @@ pub fn recode(text: &str) -> Cow<'_, str> {
 /// [`recode`] of the text read from `path`. A file that is no UTF-8 was read one character per byte
 /// (`overlay::read_to_string`): those characters are its bytes, and recoding them again would split each one.
 pub fn recode_read<'t>(text: &'t str, path: Option<&std::path::Path>) -> Cow<'t, str> {
-    let bytes = |p| crate::project::overlay::read_bytes(p).ok().filter(|b| std::str::from_utf8(b).is_err());
+    // the disk's bytes, read past the overlay: this look is no read of the run's, so it records nothing
+    let bytes = |p| std::fs::read(p).ok().filter(|b| std::str::from_utf8(b).is_err());
     let read =
         path.and_then(bytes).and_then(|_| text.chars().map(|c| u8::try_from(c).ok()).collect::<Option<Vec<u8>>>());
     read.map_or_else(|| recode(text), |b| Cow::Owned(decode(&b)))

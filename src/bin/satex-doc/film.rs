@@ -803,7 +803,7 @@ mod tests {
     #[test]
     fn a_film_takes_no_class_of_the_page() {
         let film = "source doc/src/wiki/how/size.tex\nalt a\nshow 1 4-5\nframe 4 3,5\nmark 1-5 old\n\
-                    set E \\x | 1 | open\nin t\ndef a 4 \\x\nuse b 5 | open\nedge b a if\nedge a b\n";
+                    set E \\x | 1 | open\nin t\ndef a 4 \\x\nuse b 5 \\x | open\nedge b a if\nedge a b\n";
         let svg = super::svg(film, "t").expect("a picture");
         let classes = regex::Regex::new(r#" class="([^"]*)""#).expect("valid regex");
         for c in classes.captures_iter(&svg).flat_map(|c| c.get(1).expect("a group").as_str().split(' ')) {
