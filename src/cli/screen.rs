@@ -75,7 +75,7 @@ pub fn wanted() -> bool {
 }
 
 /// A terminal that can take the screen: stderr is one and `TERM` is not `dumb`.
-fn capable() -> bool {
+pub(super) fn capable() -> bool {
     crate::util::progress::terminal(std::io::stderr())
         && std::env::var("TERM").is_ok_and(|t| !t.is_empty() && t != "dumb")
 }
@@ -89,18 +89,18 @@ fn wipe<B: ratatui::backend::Backend>(term: &mut Terminal<B>) {
 }
 
 /// The glyphs of one look.
-struct Glyphs {
-    ok: &'static str,
-    bad: &'static str,
-    warn: &'static str,
+pub(super) struct Glyphs {
+    pub(super) ok: &'static str,
+    pub(super) bad: &'static str,
+    pub(super) warn: &'static str,
     spin: &'static [&'static str],
-    full: &'static str,
-    empty: &'static str,
-    dot: &'static str,
-    border: border::Set<'static>,
+    pub(super) full: &'static str,
+    pub(super) empty: &'static str,
+    pub(super) dot: &'static str,
+    pub(super) border: border::Set<'static>,
     track: &'static str,
     thumb: &'static str,
-    arrow: &'static str,
+    pub(super) arrow: &'static str,
     /// Eighths of a cell, for a bar that ends inside one; none in ASCII.
     eighths: &'static [&'static str],
 }
@@ -144,14 +144,19 @@ const ASCII: Glyphs = Glyphs {
     eighths: &[],
 };
 
+/// The glyphs and styles `caps` can show.
+pub(super) fn look(caps: Caps) -> (&'static Glyphs, Theme) {
+    (if caps.unicode { &UNICODE } else { &ASCII }, Theme::new(caps.color))
+}
+
 /// The styles of one colour level. Without colour, bold and dim carry the emphasis.
-struct Theme {
-    dim: Style,
-    ok: Style,
-    bad: Style,
-    warn: Style,
-    accent: Style,
-    bold: Style,
+pub(super) struct Theme {
+    pub(super) dim: Style,
+    pub(super) ok: Style,
+    pub(super) bad: Style,
+    pub(super) warn: Style,
+    pub(super) accent: Style,
+    pub(super) bold: Style,
 }
 
 impl Theme {
@@ -652,7 +657,7 @@ fn bare(f: &mut Frame, area: Rect, rows: Vec<Row>, links: &mut Vec<Link>) {
 
 /// The whole screen for `v`. Returns the links to lay over what was drawn ([`overlay`]).
 pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
-    let (g, th) = (if caps.unicode { &UNICODE } else { &ASCII }, Theme::new(caps.color));
+    let (g, th) = look(caps);
     let area = f.area();
     let mut links = Vec::new();
     // any size shows something: the info line, the keys and the margins go first as rows run out
@@ -843,7 +848,7 @@ fn catch_signals() {
 /// `q` (between builds: the watch sees [`QUIT`]) and Ctrl+C.
 pub struct Screen(Option<std::thread::JoinHandle<()>>);
 
-type Term = Terminal<CrosstermBackend<std::io::Stderr>>;
+pub(super) type Term = Terminal<CrosstermBackend<std::io::Stderr>>;
 
 fn enter() -> std::io::Result<()> {
     enable_raw_mode()?;
@@ -855,6 +860,26 @@ fn leave() {
     let _ = disable_raw_mode();
 }
 
+/// Takes the terminal: raw mode, the alternate screen, and given back on a signal, a panic or [`restore`].
+pub(super) fn take() -> Option<Term> {
+    #[cfg(unix)]
+    catch_signals();
+    // a terminal that reports no size (a bare pty) gets the classic 80x24
+    let sized = ratatui::crossterm::terminal::size().is_ok_and(|(w, h)| w > 0 && h > 0);
+    let viewport = if sized { Viewport::Fullscreen } else { Viewport::Fixed(Rect::new(0, 0, 80, 24)) };
+    let mut term: Term =
+        Terminal::with_options(CrosstermBackend::new(std::io::stderr()), TerminalOptions { viewport }).ok()?;
+    enter().ok()?;
+    SCREEN.store(true, std::sync::atomic::Ordering::SeqCst);
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore();
+        hook(info);
+    }));
+    wipe(&mut term);
+    Some(term)
+}
+
 impl Screen {
     /// Takes the terminal. None (the lines stay): stderr is no terminal that can take it.
     /// Unless `explicit`, a terminal that is [`wanted`] only.
@@ -862,21 +887,7 @@ impl Screen {
         if !capable() || !(explicit || wanted()) {
             return None;
         }
-        #[cfg(unix)]
-        catch_signals();
-        // a terminal that reports no size (a bare pty) gets the classic 80x24
-        let sized = ratatui::crossterm::terminal::size().is_ok_and(|(w, h)| w > 0 && h > 0);
-        let viewport = if sized { Viewport::Fullscreen } else { Viewport::Fixed(Rect::new(0, 0, 80, 24)) };
-        let mut term: Term =
-            Terminal::with_options(CrosstermBackend::new(std::io::stderr()), TerminalOptions { viewport }).ok()?;
-        enter().ok()?;
-        SCREEN.store(true, std::sync::atomic::Ordering::SeqCst);
-        let hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            restore();
-            hook(info);
-        }));
-        wipe(&mut term);
+        let mut term = take()?;
         Some(Screen(std::thread::Builder::new().name("screen".into()).spawn(move || run(&mut term)).ok()))
     }
 }

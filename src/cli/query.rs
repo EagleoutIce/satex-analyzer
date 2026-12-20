@@ -44,6 +44,7 @@ pub fn run(
         let names = Query::ALL.iter().map(|(name, query)| {
             Record::from_iter([
                 ("name".to_string(), json!(*name)),
+                ("group".to_string(), json!(query.group())),
                 ("about".to_string(), json!(query.about())),
                 ("since".to_string(), json!(query.since())),
             ])
@@ -104,6 +105,19 @@ pub fn trace(
     file: Option<&str>,
     out: &mut impl Write,
 ) -> Result<Output, String> {
+    #[cfg(not(target_os = "emscripten"))]
+    if interactive && crate::cli::stepper::wanted() {
+        let mut steps = query::run(context.analysis, Query::Trace, &parse_filter(filter)?);
+        if !internal {
+            steps.retain(|r| of_document(context.analysis, r));
+        }
+        if steps.is_empty() {
+            return Err("no step to show: the range holds none of the document's commands".into());
+        }
+        if crate::cli::stepper::run(steps) {
+            return Ok(Output::Done);
+        }
+    }
     if interactive {
         step_through(context.analysis, file, internal, context.links, out);
         return Ok(Output::Done);
@@ -111,10 +125,7 @@ pub fn trace(
     let analysis = context.analysis;
     let mut records = query::run(analysis, Query::Trace, &parse_filter(filter)?);
     if !internal {
-        records.retain(|r| {
-            let event = r.get("index").and_then(Json::as_u64).and_then(|i| analysis.trace.get(i as usize));
-            event.is_some_and(|e| user_code(analysis, e))
-        });
+        records.retain(|r| of_document(analysis, r));
     }
     // A table has no room for a call's definition; `--interactive` and JSON show it.
     // A dev-mode state goes to JSON and CSV (one JSON cell), not to a table.
@@ -127,6 +138,11 @@ pub fn trace(
         }
     }
     Ok(Output::Records(records))
+}
+
+fn of_document(analysis: &crate::analysis::machine::Analysis, record: &Record) -> bool {
+    let event = record.get("index").and_then(Json::as_u64).and_then(|i| analysis.trace.get(i as usize));
+    event.is_some_and(|e| user_code(analysis, e))
 }
 
 /// Whether a trace event belongs to the document's own files, and is no

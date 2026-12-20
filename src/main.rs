@@ -288,8 +288,29 @@ fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
     let shells = clap_complete::env::Shells::builtins();
     #[cfg(not(target_os = "emscripten"))]
     let sh = shells.completer(shell).ok_or_else(|| format!("unknown shell `{shell}`"))?;
+    // A person at a terminal wants the setup, a shell reading the output wants the script.
+    #[cfg(not(target_os = "emscripten"))]
+    if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        return write!(out, "{}", completion_setup(shell)).map_err(|e| e.to_string());
+    }
     #[cfg(not(target_os = "emscripten"))]
     sh.write_registration("COMPLETE", "satex", "satex", "satex", &mut out).map_err(|e| e.to_string())
+}
+
+/// What to do with `satex completions <shell>`: the line that loads the script, and where it belongs.
+#[cfg(not(target_os = "emscripten"))]
+fn completion_setup(shell: &str) -> String {
+    let line = match shell {
+        "fish" => "satex completions fish > ~/.config/fish/completions/satex.fish".into(),
+        "elvish" => "eval (satex completions elvish | slurp)".into(),
+        "powershell" => "satex completions powershell | Out-String | Invoke-Expression".into(),
+        _ => format!("source <(satex completions {shell})"),
+    };
+    match completion_file(std::path::Path::new("~"), shell) {
+        Some(_) if shell == "fish" => format!("run once:\n  {line}\nor: satex completions install fish\n"),
+        Some((file, _)) => format!("add to {}:\n  {line}\nor: satex completions install {shell}\n", file.display()),
+        None => format!("add to the startup file of {shell}:\n  {line}\n"),
+    }
 }
 
 /// The startup file of `shell` under `home` and the completion hook line.
@@ -1127,8 +1148,13 @@ fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<
     cfg.verbose = cli.verbose;
     cfg.trace |= cli.command.as_ref().is_some_and(Command::wants_trace);
     if let Some(Command::Trace { lines, steps, from, to, include_internal, interactive, state, .. }) = &cli.command {
-        cfg.trace_document_only = !include_internal && !interactive;
-        cfg.trace_state |= state;
+        // the stepper's screen shows the state, its line mode counts the steps it hides
+        #[cfg(not(target_os = "emscripten"))]
+        let screen = *interactive && satex::cli::stepper::wanted();
+        #[cfg(target_os = "emscripten")]
+        let screen = false;
+        cfg.trace_document_only = !include_internal && (!interactive || screen);
+        cfg.trace_state |= *state || screen;
         cfg.trace_file = satex::cli::trace_file(&[from.as_deref(), to.as_deref(), lines.as_deref()])?;
         if let Some(from) = from {
             let (_, from) = satex::cli::split_file(from);
@@ -1587,6 +1613,15 @@ fn range(text: &str) -> Result<(u64, u64), String> {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
+
+    /// Someone who types `satex completions bash` wants the one line to add, not the script for the shell.
+    #[cfg(not(target_os = "emscripten"))]
+    #[test]
+    fn a_terminal_gets_the_setup_line() {
+        let said = super::completion_setup("bash");
+        assert_eq!(said, "add to ~/.bashrc:\n  source <(satex completions bash)\nor: satex completions install bash\n");
+        assert!(super::completion_setup("powershell").contains("Invoke-Expression"));
+    }
 
     /// A missing file is reported as "No such file or directory", the way real tools say it.
     /// Bug pinned: every I/O error ended in the noise `(os error 2)`.

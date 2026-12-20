@@ -21,6 +21,8 @@ pub mod render;
 pub mod screen;
 #[cfg(target_os = "linux")]
 pub mod snap;
+#[cfg(not(target_os = "emscripten"))]
+pub mod stepper;
 mod summary;
 mod tokens;
 pub mod updates;
