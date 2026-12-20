@@ -593,7 +593,12 @@ pub fn providing_package(analysis: &Analysis, name: &str) -> Option<String> {
     let tries = analysis.settings.limits.provider_probes as usize;
     // the index's own pick is checked too: a `\def\foo` inside a macro body (pdfpages) is no definition a load makes
     let proposed = index.proposed(name, pick.as_deref());
-    proposed.into_iter().take(tries).chain(pick).find(|p| own_names(analysis, p).contains(name))
+    // and loads clean under the document's class: beamer's `beamerbasetheorems` defines `theorem`, but
+    // an article cannot load it
+    proposed.into_iter().take(tries).chain(pick).find(|p| {
+        let run = probe(analysis, &[], p, "");
+        run.clean && run.own.contains(name)
+    })
 }
 
 /// The installed packages that define `name` and all that `package` defines ([`Exports::wider`]).
@@ -601,12 +606,6 @@ pub fn providing_package(analysis: &Analysis, name: &str) -> Option<String> {
 /// [`Exports::wider`]: crate::caches::exports::Exports::wider
 pub fn wider_packages(analysis: &Analysis, package: &str, name: &str) -> Vec<String> {
     exports(analysis).map_or(Vec::new(), |e| e.wider(package, name))
-}
-
-/// The names `package` defines in its own files and holds at the end of a run that loads it
-/// ([`probe`]).
-fn own_names(analysis: &Analysis, package: &str) -> std::sync::Arc<HashSet<String>> {
-    probe(analysis, &[], package, "").own
 }
 
 /// What one probe run said: whether its call ran clean, and the names the probed package's own
