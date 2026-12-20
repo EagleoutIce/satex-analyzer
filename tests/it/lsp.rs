@@ -6000,6 +6000,7 @@ fn tikz_plugin_new_drawing_and_off() {
             "type_plugins.font.enabled=false",
             "type_plugins.class.enabled=false",
             "type_plugins.history.enabled=false",
+            "type_plugins.information.enabled=false",
         ],
     );
     let _ = at(&mut server, &uri, "textDocument/hover", 4, 3);

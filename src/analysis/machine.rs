@@ -4238,7 +4238,8 @@ pub(crate) const BREAKING: [&str; 6] =
 
 /// Errors and stops of the engine that satex reports as warnings of its
 /// own, not through [`TEX_ERRORS`].
-const ENGINE_WARNINGS: [&str; 8] = [
+const ENGINE_WARNINGS: [&str; 9] = [
+    "bad-direction",
     "mismatched-group",
     "file-ended",
     "wrong-mode",

@@ -29,7 +29,7 @@ fn num(r: &Value, key: &str) -> usize {
 /// On one line of a film: a digit after `#` would read as an escape of Mermaid's.
 fn flat(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    text.replace('#', "#35;")
+    text.replace('#', "#35;") // not prose
 }
 
 /// A meaning as `\meaning` words it, without the words all macros have. What the run knows only as one of several
