@@ -1657,6 +1657,22 @@ fn an_unused_package_among_others_is_still_found() {
     assert_eq!((of("idle"), of("below"), of("busy")), (1, 1, 0), "{found:?}");
 }
 
+/// A package that defines its commands in a file it inputs is used where the document calls them.
+/// Bug pinned: pgfplots defines `axis` in `pgfplots.code.tex`, which its `.sty` inputs, and the rule
+/// counted only the `.sty`'s names, so a document drawing an axis was told to delete the package.
+#[test]
+fn a_package_used_through_a_file_it_inputs_is_used() {
+    let files = [
+        ("outer.sty", "\\ProvidesPackage{outer}\n\\input{outer-code.tex}\n\\newcommand\\outeridle{i}\n"),
+        ("outer-code.tex", "\\input{outer-more.tex}\n"),
+        ("outer-more.tex", "\\newcommand\\outermacro{o}\n"),
+    ];
+    let source = "\\documentclass{article}\n\\usepackage{outer}\n\\begin{document}\n\\outermacro\n\\end{document}\n";
+    let Some(doc) = with_files("unused-nested", source, &files) else { return };
+    let found = findings(&doc.analysis, "unused-package");
+    assert!(found.is_empty(), "{found:?}");
+}
+
 /// An ISBN or an ISO date keeps its hyphens: only a lone `digits-digits`
 /// word is a range that wants an en-dash.
 #[test]

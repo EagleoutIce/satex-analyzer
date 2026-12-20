@@ -989,3 +989,26 @@ fn a_switch_tested_inside_its_own_arm_is_redundant() {
     assert_eq!(found("test-macro", "\\newcommand\\final{\\draftfalse}", "\\ifdraft a\\final\\ifdraft b\\fi\\fi"), 0);
     assert_eq!(found("test-let", "", "\\ifdraft a\\let\\ifdraft\\iffalse\\ifdraft b\\fi\\fi"), 0);
 }
+
+/// Intuition: in a recursion the inner test runs once per round. A switch set only after some rounds, directly,
+/// through a macro redefined on the way or by `\let`, makes the inner test go both ways over the run, so it is not
+/// redundant. The rounds may be counted or unknown, where the recursion is summarized.
+#[test]
+fn a_switch_a_recursion_sets_after_some_rounds_is_tested_again_rightly() {
+    let found = |name: &str, count: &str, setter: &str, body: &str| {
+        let source = format!(
+            "\\documentclass{{article}}\n\\newif\\ifgo \\gotrue\n\\newcount\\n \\n={count}\n\\def\\hook{{}}\n\\def\\rec{{{body}\n  \\advance\\n -1 \\ifnum\\n=2 {setter}\\fi\n  \\ifnum\\n>0 \\expandafter\\rec\\fi \\fi}}\n\\begin{{document}}\n\\rec\n\\end{{document}}\n"
+        );
+        findings(&analyze_in(name, &source, &[]), "repeated-test").len()
+    };
+    let hooked = "\\ifgo \\hook \\ifgo [\\the\\n]\\else stop\\fi";
+    for count in ["6", "\\pdfuniformdeviate 40"] {
+        assert_eq!(found("rec-def", count, "\\def\\hook{\\gofalse}", hooked), 0, "{count}");
+        assert_eq!(found("rec-let", count, "\\let\\hook\\gofalse", hooked), 0, "{count}");
+        assert_eq!(
+            found("rec-set", count, "", "\\ifgo \\ifnum\\n=3 \\gofalse\\fi \\ifgo [\\the\\n]\\else stop\\fi"),
+            0
+        );
+        assert_eq!(found("rec-nested", count, "", "\\ifgo \\ifgo [\\the\\n]\\else stop\\fi"), 1, "{count}");
+    }
+}

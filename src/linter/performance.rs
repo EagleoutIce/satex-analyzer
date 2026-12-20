@@ -396,9 +396,30 @@ fn within_command(span: &Span, at: &Span, text: &str) -> bool {
 /// The files each package's load read: its own and those it requested.
 fn package_files(analysis: &crate::analysis::machine::Analysis) -> BTreeMap<Sym, BTreeSet<crate::engine::tex::FileId>> {
     let mut files: BTreeMap<Sym, BTreeSet<crate::engine::tex::FileId>> = BTreeMap::new();
+    // who loaded each name first: a file counts for every load above it (`pgfplots.sty` inputs the
+    // code that defines `axis` through files of its own)
+    let mut parent: BTreeMap<Sym, Sym> = BTreeMap::new();
+    // a load names its loader by file (`pgfplots.sty`), the package's own load by name (`pgfplots`)
+    let mut named: BTreeMap<Sym, Sym> = BTreeMap::new();
+    for load in &analysis.facts.loads {
+        let Some(name) = analysis.interner.lookup(&load.name) else { continue };
+        if let Some(by) = load.by {
+            parent.entry(name).or_insert(by);
+        }
+        let base = load.path.as_deref().and_then(|p| std::path::Path::new(p).file_name()?.to_str());
+        if let Some(file) = base.and_then(|b| analysis.interner.lookup(b)).filter(|f| *f != name) {
+            named.entry(file).or_insert(name);
+        }
+    }
     for load in &analysis.facts.loads {
         let (Some(file), Some(name)) = (load.file, analysis.interner.lookup(&load.name)) else { continue };
-        files.entry(name).or_default().insert(file);
+        let mut at = Some(name);
+        // a cycle of names stops at the first repeat
+        let mut seen = BTreeSet::new();
+        while let Some(n) = at.filter(|n| seen.insert(*n)) {
+            files.entry(n).or_default().insert(file);
+            at = parent.get(&n).map(|p| *named.get(p).unwrap_or(p));
+        }
         if let Some(by) = load.by {
             files.entry(by).or_default().insert(file);
         }
