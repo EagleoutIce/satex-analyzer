@@ -5486,7 +5486,7 @@ fn probed(
     mac: Option<&crate::engine::tex::MacroDef>,
     view: Option<crate::analysis::probe::State>,
 ) -> Option<crate::analysis::probe::Probed> {
-    if let Some((inner, m)) = mac.and_then(|m| robust_inner(analysis, m)) {
+    if let Some((inner, m)) = mac.and_then(|m| robust_inner(analysis, m)).filter(|(inner, _)| *inner != sym) {
         return probed(analysis, inner, Some(&m), view);
     }
     if let Some(spec) = mac.and_then(|m| m.arg_spec.as_ref()) {

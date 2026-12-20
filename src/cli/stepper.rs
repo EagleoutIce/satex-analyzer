@@ -282,7 +282,7 @@ impl<'a> Stepper<'a> {
         row("so far", self.str(self.at, "set_so_far"), 2);
         match self.skipped() {
             0 => {}
-            n => row("skipped", &format!("{n} steps of the kernel and the packages, i steps inside"), 2),
+            n => row("skipped", &format!("{n} steps in the kernel and packages, press i to step inside"), 2),
         }
         out
     }
