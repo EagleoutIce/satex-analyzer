@@ -1044,6 +1044,17 @@ fn files_are_read_line_by_line_as_tex_reads_them() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// tex.web § 1227: a token parameter is copied as a register is. Pins "Missing { inserted" on
+/// `\toks0\everyvbox`, which every `tabular` under arydshln runs. As pdfTeX: `A|B||`.
+#[test]
+fn a_token_parameter_is_copied_without_braces() {
+    let copy = r"\everyvbox{A}\toks0\everyvbox \everyhbox=\everyvbox \everyhbox{B}\toks2=\everyhbox \toks4=\everycr";
+    let analysis = analyze(&format!(r"{copy}\edef\R{{\the\toks0 |\the\toks2 |\the\toks4 |}}"));
+    let faults: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "missing-left-brace").collect();
+    assert!(faults.is_empty(), "{:?}", faults.iter().map(|d| &d.message).collect::<Vec<_>>());
+    assert_eq!(bodies(&analysis, "R").pop().expect("a text").0, "A|B||");
+}
+
 /// tex.web § 403: a text without its `{` is an error, and TeX takes tokens up to an unmatched `}`.
 /// SaTeX reports the error and does not claim the text is empty. pdfTeX gives `-y` here.
 #[test]

@@ -555,6 +555,11 @@ impl Machine<'_> {
                         let storage = self.storage(sym);
                         return self.toks_of(storage, token.span);
                     }
+                    // a parameter is copied alike (§ 1227): `\toks0=\everypar`, `\XeTeXinterchartoks 0 1`
+                    Meaning::Primitive(p) if Self::extra_level(p) == Some(RegKind::Toks) => {
+                        let value = self.extra_quantity(p, sym).unwrap_or(Value::Unknown);
+                        return self.toks_in(value, self.env.identity(sym), token.span);
+                    }
                     meaning if self.expandable_meaning(&meaning) || self.undefined_name(sym) => {
                         self.fast.many = true;
                         if !self.step_read(token) {
@@ -608,6 +613,11 @@ impl Machine<'_> {
             Some(_) => self.env.value(sym),
             None => self.unseen_register(RegKind::Toks, sym),
         };
+        self.toks_in(value, sym, span)
+    }
+
+    /// The tokens of `value`, which `sym` holds.
+    fn toks_in(&mut self, value: Value, sym: Sym, span: Span) -> Vec<Token> {
         match value {
             Value::Toks(toks) => toks.to_vec(),
             Value::OneOf(set) => self.toks_member(sym, set, span),
