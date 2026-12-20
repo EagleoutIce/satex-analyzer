@@ -91,6 +91,9 @@ fn finish(root: &Path, site: &Path, profile: &str, _lock: &std::fs::File) {
     let examples = root.join("doc/site/examples");
     compile::warm(&compile::root(site), &examples);
     say("built without the slow steps. Reload the page to load it. The rest follows");
+    if let Err(message) = docs(root, profile) {
+        eprintln!("playground: {message}. The pages satex-doc could not write stay as they are");
+    }
     match site_build(root, site, profile, false).and_then(|()| swap(site)) {
         Ok(()) => {
             compile::warm(&compile::root(site), &examples);
@@ -105,9 +108,37 @@ fn finish(root: &Path, site: &Path, profile: &str, _lock: &std::fs::File) {
 /// left alone it would build into the same work directory as the newer one.
 static BUILD: AtomicU32 = AtomicU32::new(0);
 
+/// Runs `command`, stopped too when a newer server takes the port.
+fn tracked(command: &mut Command) -> Result<(), String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    let mut child = command.spawn().map_err(|e| format!("cannot run {name}: {e}"))?;
+    BUILD.store(child.id(), Ordering::SeqCst);
+    let status = child.wait().map_err(|e| e.to_string());
+    BUILD.store(0, Ordering::SeqCst);
+    let status = status?;
+    status.success().then_some(()).ok_or_else(|| format!("{name} failed ({status})"))
+}
+
+/// The README and the wiki pages from their templates (`satex-doc`), with the satex this build made.
+fn docs(root: &Path, profile: &str) -> Result<(), String> {
+    say("README and wiki pages from doc/src");
+    let built = target(root).join(profile);
+    tracked(
+        Command::new(built.join("satex-doc"))
+            .env("SATEX_DOC_BIN", built.join("satex"))
+            .env("SATEX_NO_SETUP", "1")
+            .current_dir(root),
+    )
+}
+
+/// Where cargo puts its builds: `$CARGO_TARGET_DIR`, else `target`.
+fn target(root: &Path) -> PathBuf {
+    std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from)
+}
+
 /// `doc/site/build.py` into `site.next`: `fast` leaves the slow steps to the next run.
 fn site_build(root: &Path, site: &Path, profile: &str, fast: bool) -> Result<(), String> {
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    let target = target(root);
     let mut python = Command::new("python3");
     python
         .arg("doc/site/build.py")
@@ -124,12 +155,7 @@ fn site_build(root: &Path, site: &Path, profile: &str, fast: bool) -> Result<(),
         .current_dir(root);
     // the fast one serves for minutes only: no .gz beside each file
     python.arg(if fast { "--fast" } else { "--precompress" });
-    let mut child = python.spawn().map_err(|e| format!("cannot run python3: {e}"))?;
-    BUILD.store(child.id(), Ordering::SeqCst);
-    let status = child.wait().map_err(|e| e.to_string());
-    BUILD.store(0, Ordering::SeqCst);
-    let status = status?;
-    status.success().then_some(()).ok_or_else(|| format!("doc/site/build.py failed ({status})"))
+    tracked(&mut python).map_err(|e| format!("doc/site/build.py: {e}"))
 }
 
 /// `site.next` in place of `site`.
@@ -155,8 +181,7 @@ fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::Fil
         c
     };
     let path = emscripten_path(root)?;
-    // Where cargo puts its builds: `$CARGO_TARGET_DIR`, else `target`.
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    let target = target(root);
     // One build at a time: two would share the site's work directory and its caches.
     std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
     let lock = std::fs::File::create(target.join("playground.lock")).map_err(|e| e.to_string())?;
@@ -170,7 +195,7 @@ fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::Fil
     say("[2/4] satex, native");
     step(
         Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-            .args(["build", "--profile", profile, "--features", "tools", "--bin", "satex"])
+            .args(["build", "--profile", profile, "--features", "tools,doc", "--bin", "satex", "--bin", "satex-doc"])
             .current_dir(root),
     )?;
     // The site's runs need only the native build; it reads the wasm last,
