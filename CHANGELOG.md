@@ -41,6 +41,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Column loops.** A loop in an output routine that tries one unknown height after the other ended only at the step limit.
 - `fix` **Unclosed formulas.** A forgotten `$` is shown where the formula starts instead of at the paragraph's end.
 - `fix` **Missing images.** The message says the image was not found and what to do.
+- `fix` **Half-typed names.** A name being typed no longer counts as a use of itself, so `\t` offers `\textbf` first.
 - `fix` **Closed files.** The editor kept the findings of a file after it was closed.
 - `fix` **Broken settings.** A fault in `satex.yaml` is told in the editor, not only in the server's log.
 - `fix` **Two columns.** Every document with `multicols` got false "Missing number" errors and took half a minute.

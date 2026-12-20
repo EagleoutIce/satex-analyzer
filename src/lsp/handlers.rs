@@ -3163,7 +3163,11 @@ fn command_items(
     let mut document: crate::fixed::HashMap<crate::engine::tex::FileId, bool> = crate::fixed::HashMap::default();
     for e in &analysis.facts.expansions {
         let own = *document.entry(e.span.file).or_insert_with(|| query::origin(analysis, e.span.file) == "document");
-        if own && e.within.is_none() {
+        // the name being typed is no use: a half-typed `\t` would beat `\textbf`
+        let typing = (e.span.file, e.span.line) == (file, pos.line)
+            && (1..=analysis.interner.name(e.name).chars().count() as u32 + 1)
+                .contains(&pos.col.wrapping_sub(e.span.col));
+        if own && e.within.is_none() && !typing {
             *used.entry(e.name).or_default() += 1;
         }
     }

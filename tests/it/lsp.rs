@@ -3574,6 +3574,26 @@ fn a_tikz_color_key_completes_colors() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The name being typed is no use of itself: `\\t` in `\\t|` made the tie accent the document's
+/// own favourite, and it beat `\\textbf`. A use elsewhere still counts.
+#[test]
+fn a_half_typed_name_does_not_rank_itself() {
+    if !crate::support::installed() {
+        return;
+    }
+    let before = |name: &str, body: &str| {
+        let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\t\n\\end{{document}}\n");
+        let (mut server, uri, _, dir) = open_loaded(name, &text);
+        let items = complete(&mut server, &uri, 3, 2);
+        server.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+        let at = |label: &str| items.iter().position(|i| i["label"] == label).expect(label);
+        at("textbf") < at("t")
+    };
+    assert!(before("rank-typing", "Hello."));
+    assert!(!before("rank-used", "Hello \\t oo."));
+}
+
 /// Go to definition answers every place that defines a name (a
 /// redefinition, the kernel's and the document's), a primitive with its
 /// documentation, an environment name with its command's places; an
