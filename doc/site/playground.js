@@ -1687,7 +1687,7 @@
         const kind = c.command === 'satex.openView' ? c.arguments[2] : /table/i.test(c.title) ? 'table' : /placement/i.test(c.title) ? 'float' : 'image';
         add(from, { kind, title: c.title.replace('…', ''), key: `${kind}:${c.title}`, open: () => c.command === 'satex.openView' ? openViews(c.arguments[1], c.arguments[2]) : openDialog(c.arguments?.[0]?.position ?? { line, character: 0 }) });
       });
-      s.field(swatchField).between(0, s.doc.length, (from, _, d) => d.spec.widget && add(from, { kind: 'color', css: d.spec.widget.css, from, to: from + colorAt(s.doc, from).length, title: `Edit colour ${colorAt(s.doc, from)}`, key: `color:${from}`, open: (v) => openViews(position(v.state.doc, from), 'color') }));
+      s.field(swatchField).between(0, s.doc.length, (from, _, d) => d.spec.widget && add(from, { kind: 'color', css: d.spec.widget.css, from, to: from + colorAt(s.doc, from).length, title: `Edit color ${colorAt(s.doc, from)}`, key: `color:${from}`, open: (v) => openViews(position(v.state.doc, from), 'color') }));
       const set = st.RangeSet.of([...lines].sort((a, b) => a[0] - b[0]).map(([n, items]) => new WidgetMark(items).range(s.doc.line(n).from)));
       widgetMemo = [s.field(lensField), s.field(swatchField), set];
       return set;
@@ -4124,7 +4124,7 @@
       `<span class="lib-pkg"${r.tag === 'documented' ? ' title="from the package\'s manual: nothing in this run defines it"' : ''}>${escape(libSource(r))}</span></li>`; }).join('') +
       (hits.length > 200 ? `<li class="muted">${num(hits.length - 200)} more: narrow the search</li>` : '') ||
       `<li class="muted">${!libNames.length ? (libLoading > 0 ? 'Reading the names in force from the last check…' : 'Names in force, after each check.') : from && !libNames.some((r) => libSource(r) === from)
-        ? `${escape(from)} is not loaded in this document: <code>\\usepackage{${escape(from)}}</code> loads it.` : 'No name matches.'}</li>`;
+        ? `${escape(from)} is not loaded in this document: <code>\\usepackage{${escape(from)}}</code> loads it.` : 'Nothing found.'}</li>`;
   }
   // the package filter: a search over the sources of the names in force with their counts, then the packages the playground knows
   /** The packages whose manuals the build mined, for hover descriptions. */
@@ -4143,7 +4143,7 @@
     const row = (p, label = p) => `<li role="option" data-pick="${escape(p)}" aria-selected="${p === libPick}">${escape(label)}${manual.has(p) ? ' <span class="manual" title="its manual is mined for descriptions">docs</span>' : ''}${counts.has(p) ? ` <b class="count" title="${num(counts.get(p))} names">${short(counts.get(p))}</b>` : ''}</li>`;
     const rest = known.filter(hit);
     libFromList.innerHTML = [...(all || !q ? [row('', 'every package')] : []), ...[...first, ...loaded].filter(hit).map((p) => row(p)),
-      ...(rest.length ? [`<li class="muted" role="presentation">not loaded</li>`, ...rest.map((p) => row(p))] : [])].join('') || '<li class="muted">No package matches.</li>';
+      ...(rest.length ? [`<li class="muted" role="presentation">not loaded</li>`, ...rest.map((p) => row(p))] : [])].join('') || '<li class="muted">Nothing found.</li>';
     libFromList.hidden = false;
     libFrom.setAttribute('aria-expanded', 'true');
   }
@@ -4963,6 +4963,11 @@
     root: $('play-draw'), base, symbols: manifest.symbols,
     inForce: async () => (await namesInForce(true)).map((r) => [r.name, libSource(r)]),
     usepackage: true,
+    // `\newcommand{\eps}{\varepsilon}`: where the document has its own name for a symbol, a drawn formula uses it
+    names: () => {
+      const text = Object.entries(state.texts).filter(([f]) => state.files.includes(f) && !data(f)).map(([, t]) => t).join('\n');
+      return { used: new Set(text.match(/\\[A-Za-z]+/g)), own: new Map([...text.matchAll(/^[^%\n]*?\\(?:(?:re)?newcommand\*?\s*\{?|def)\s*(\\[A-Za-z]+)\s*\}?\s*\{\s*(?:\\ensuremath\s*\{\s*(\\[A-Za-z]+)\s*\}|(\\[A-Za-z]+))\s*\}/gm)].map((m) => [m[2] ?? m[3], m[1]])) };
+    },
     // the name at the cursor; with its package, the \usepackage line too, before \begin{document} when it is not there yet
     pick: (name, pkg, use) => {
       const at = editor.position();
@@ -6343,7 +6348,7 @@
     if (finderMode === 'files') {
       const hits = F.fuzzy(q, [...new Set([...state.files, ...Object.keys(state.bins), ...localOthers.keys()])].sort((a, b) => a.localeCompare(b))).slice(0, 200);
       rows = hits.map((h) => `<li role="option" data-name="${escape(h.name)}">${fileIcon(h.name)}<span class="fd-name">${mark(h.name.split('/').pop(), h.at.map((i) => i - h.name.lastIndexOf('/') - 1))}</span><span class="fd-dir">${mark(h.name.replace(/[^/]*$/, ''), h.at)}</span></li>`);
-      note = q && !hits.length ? 'No file' : '';
+      note = q && !hits.length ? 'Nothing found.' : '';
     } else if (q) {
       sync();
       const { files, more } = F.grep(q, state.files.filter((n) => n in state.texts).map((n) => [n, state.texts[n]]));
@@ -6355,7 +6360,7 @@
           rows.push(`<li role="option" data-name="${escape(f.file)}" data-line="${h.line}" data-col="${h.col}"><span class="fd-line">${h.line + 1}</span><code>${from ? '…' : ''}${escape(lead)}<mark>${escape(h.text.slice(h.col, h.col + q.length))}</mark>${escape(h.text.slice(h.col + q.length, h.col + q.length + 120))}</code></li>`);
         }
       }
-      note = total ? `${plural(total, 'result')} in ${plural(files.length, 'file')}${more ? `, first ${total - more} shown` : ''}` : 'No results';
+      note = total ? `${plural(total, 'result')} in ${plural(files.length, 'file')}${more ? `, first ${total - more} shown` : ''}` : 'Nothing found.';
     }
     finderList.innerHTML = rows.join('');
     $('finder-note').textContent = note;
@@ -8098,8 +8103,8 @@
   /** The pages' colours (PDF_MODES), remembered per viewer and site theme: unset, Dark paper in a dark theme, else
    * Original (an older viewer's dark switch as Invert or Original). Each page's paper then reads as light or dark. */
   const PDF_MODES = [['original', 'Original'], ['invert', 'Invert'], ['dark', 'Dark paper'], ['dim', 'Dim'], ['sepia', 'Sepia']];
-  const pdfModeLabel = Object.assign(document.createElement('label'), { className: 'pdf-mode', title: 'How the pages are coloured: Dark paper keeps the hues and the images, Invert flips them, Dim and Sepia soften them' });
-  pdfModeLabel.innerHTML = `<span class="muted">Colours</span> <select id="pdf-mode" class="small">${PDF_MODES.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>`;
+  const pdfModeLabel = Object.assign(document.createElement('label'), { className: 'pdf-mode', title: 'How the pages are colored: Dark paper keeps the hues and the images, Invert flips them, Dim and Sepia soften them' });
+  pdfModeLabel.innerHTML = `<span class="muted">Colors</span> <select id="pdf-mode" class="small">${PDF_MODES.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>`;
   pdfFollowButton.before(pdfModeLabel);
   const pdfModeSelect = $('pdf-mode');
   const siteDark = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; };

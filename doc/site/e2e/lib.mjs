@@ -185,7 +185,9 @@ async function siteFrom(cdp, s, sessionId, dir) {
       // the analyzer's worker is inlined in the page's manifest
       const { body, base64Encoded } = await s('Fetch.getResponseBody', { requestId }), html = Buffer.from(body, base64Encoded ? 'base64' : 'utf8').toString();
       const own = html.replace(/(<script id="satex-play" type="application\/json">)([^]*?)(?=<\/script>)/, (_, tag, json) =>
-        tag + JSON.stringify({ ...JSON.parse(json), worker: local('http://x/worker.js').toString() }).replaceAll('</', '<\\/'));
+        tag + JSON.stringify({ ...JSON.parse(json), worker: local('http://x/worker.js').toString() }).replaceAll('</', '<\\/'))
+        // a script the running build's page does not load yet
+        .replace('<script id="satex-play"', (tag) => [...readFileSync(join(dir, 'play.html'), 'utf8').matchAll(/<script src="\{\{root\}\}\{\{(\w+)js\}\}" defer>/g)].filter(([, n]) => n !== 'play' && !new RegExp(`/${n}[-.]`).test(html)).map(([, n]) => `<script src="../${n}.js" defer></script>`).join('') + tag);
       return s('Fetch.fulfillRequest', { requestId, responseCode: responseStatusCode, responseHeaders: responseHeaders.filter((h) => !/^content-(length|encoding)$/i.test(h.name)), body: Buffer.from(own).toString('base64') }).catch(() => {});
     }
     const body = local(request.url);

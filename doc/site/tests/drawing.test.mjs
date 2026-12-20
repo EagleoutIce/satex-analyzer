@@ -18,7 +18,7 @@ const body = `
 `;
 const state = parse(body);
 assert.equal(emit(state), body, 'untouched, the text comes back as it was');
-assert.deepEqual(state.items.map((i) => i.type), ['node', 'node', 'edge', 'code', 'code']);
+assert.deepEqual(state.items.map((i) => i.type), ['node', 'node', 'edge', 'code', 'path']);
 const [a, b, edge, loop] = state.items;
 assert.deepEqual([a.name, a.x, a.y, a.label, b.opts], ['a', 0, 0, 'Start', ['draw', 'circle']]);
 assert.deepEqual([edge.from, edge.to, edge.arrow], ['a', 'b', '->']);
@@ -39,7 +39,7 @@ assert.equal(out, `
 // the edited state reads back as itself
 const again = parse(out);
 assert.equal(emit(again), out);
-assert.deepEqual(again.items.map((i) => i.type), ['node', 'node', 'edge', 'code', 'code', 'edge']);
+assert.deepEqual(again.items.map((i) => i.type), ['node', 'node', 'edge', 'code', 'path', 'edge']);
 // a deleted node goes with its arrows
 const del = parse(body);
 del.items[0].deleted = true;
@@ -244,7 +244,7 @@ test("the canvas's model beyond nodes and arrows (views.js `drawing`)", async ()
   // import replaces, or merges by name
   const rep = D.parse('\n  \\node (s) at (0,0) {Old};\n  \\draw (0,0) -- (1,1);\n');
   D.importMermaid(rep, 'graph TD\n  s[New] --> t[T]', 2, true);
-  assert.deepEqual(D.parse(D.emit(rep)).items.map((i) => i.type), ['code', 'node', 'node', 'edge'], 'the path stays, the old node goes');
+  assert.deepEqual(D.parse(D.emit(rep)).items.map((i) => i.type), ['path', 'node', 'node', 'edge'], 'the path stays, the old node goes');
   // boxes of one row clear each other, whatever their labels (tester, 2026-12-19: two boxes overlapped)
   for (const dir of ['TD', 'LR']) {
     const far = { items: [], tail: '\n' };
@@ -411,4 +411,62 @@ test('drawing: a tiny grid step draws few lines', () => {
   }
   assert.equal(gridGap(0.5, 20), 0.5, 'a usual step as typed');
   assert.equal(gridGap(0, 20), 0, 'off');
+});
+
+// A plain path is a statement of the canvas (selected, moved, its points dragged): read, kept as written, written again the
+// same. Anything the canvas cannot place (relative points, a shift, a node on the path) stays code.
+test('paths of the canvas: read and written back', () => {
+  const D = self.satexViews.drawing;
+  const paths = ['\\draw (0,0) -- (2,0);', '\\draw[->, thick] (a) -- (1,2) -- (b.north);', '\\draw (0,0) -- (1,0) -- (1,1) -- cycle;', '\\draw[dashed] (0,0) rectangle (2,1);', '\\draw (1,1) circle (0.5);',
+    '\\draw (1,1) ellipse (0.5 and 1);', '\\draw (a) .. controls (1,1) and (2,2) .. (3,0);', '\\draw plot[smooth] coordinates {(0,0) (1,1) (2,0)};', '\\draw[red] plot[smooth cycle] coordinates {(0,0) (1,1) (2,0)};'];
+  for (const p of paths) {
+    const st = D.parse(`\n  ${p}\n`);
+    assert.equal(st.items[0].type, 'path', p);
+    st.items[0].dirty = true;
+    assert.equal(D.emit(st), `\n  ${p}\n`);
+  }
+  for (const p of ['\\draw (0,0) -- ++(1,0);', '\\draw[xshift=1cm] (0,0) -- (1,0);', '\\draw[rotate around={30:(0,0)}] (0,0) -- (1,0);', '\\draw (0,0) -- node {x} (1,0);', '\\draw (0,0) -- (30:2);', '\\draw (0,0) -- (a |- b);', '\\draw (0,0) -- (1,0) (2,0) -- (3,0);', '\\draw (0,0);'])
+    assert.equal(D.parse(`\n  ${p}\n`).items[0].type, 'code', p);
+  assert.equal(D.parse('\n  \\begin{scope}[xshift=1cm]\n  \\draw (0,0) -- (1,0);\n  \\end{scope}\n').items[1].type, 'code', 'in a scope: not where its text says');
+  // a scaled picture: the canvas's place, the text's numbers
+  const st = D.parse('\n  \\draw (0,0) rectangle (2,1);\n');
+  Object.assign(st.items[0], { dirty: true, pts: [{ p: [0, 0] }, { p: [4, 4] }] });
+  assert.equal(D.emit(st, [2, 0, 0, 2]), '\n  \\draw (0,0) rectangle (2,2);\n');
+});
+// A drawn shape is written as the picture writes its own: the style its boxes share, their name pattern, its arrows' tip.
+test('a drawn shape as the picture would write it', () => {
+  const D = self.satexViews.drawing, kv = (o) => o.split('=');
+  const draw = (body, shape, more = {}) => {
+    const st = D.parse(body), all = (n) => [...(more.every ?? []), ...n.opts.flatMap((o) => [o, ...(more.styles?.[o] ?? [])])], has = (n, o) => all(n).includes(o), nodes = st.items.filter((i) => i.type === 'node');
+    const size = (n) => { const o = new Map(all(n).map(kv)), min = parseFloat(o.get('minimum size') ?? 0); return [Math.max(1, min, parseFloat(o.get('minimum width') ?? 0)), Math.max(0.6, min, parseFloat(o.get('minimum height') ?? 0))]; };
+    const it = D.written({ tips: [false, false], err: 0, ...shape }, { snap: (v) => Math.round(v * 2) / 2, nodes, lines: st.items.filter((i) => i.type === 'edge' || i.type === 'path'), size, round: (n) => has(n, 'circle') || has(n, 'ellipse'), framed: (n) => has(n, 'draw'),
+      shape: (n) => ['circle', 'ellipse', 'diamond'].find((x) => has(n, x)) ?? 'rectangle', tipped: (e) => /[>h]/.test(e.arrow) || e.opts.some((o) => more.styles?.[o]?.includes('->')), tip: '>', forced: false, taken: (n) => nodes.some((x) => x.name === n), len: (v) => `${+v.toFixed(2)}cm`, turned: false, ...more.hand });
+    return D.emit({ items: [...st.items, { dirty: true, lead: '', layer: 'main', ...it }], tail: st.tail }).slice(body.trimEnd().length).trim();
+  };
+  const box = { kind: 'rectangle', pts: [[0.1, 0.1], [1.9, 1.1]] }, round = { kind: 'ellipse', pts: [[0.1, 0.1], [1.1, 1]] };
+  assert.equal(draw('\n', box), '\\node[draw, minimum width=2cm, minimum height=1cm] (n1) at (1,0.5) {};');
+  assert.equal(draw('\n', round), '\\node[draw, circle, minimum size=1cm] (n1) at (0.5,0.5) {};');
+  // the boxes' own style, name pattern and size; what only one of them has stays with it
+  const styled = '\n  \\node[box] (s1) at (5,0) {A};\n  \\node[box, fill=red] (s2) at (5,2) {B};\n  \\node[box, right=of s1] (s3) {C};\n', styles = { box: ['draw', 'minimum width=2cm'] };
+  assert.equal(draw(styled, box, { styles }), '\\node[box] (s4) at (1,0.5) {};');
+  assert.equal(draw(styled, { ...box, pts: [[0, 0], [2, 3]] }, { styles }), '\\node[box, minimum width=2cm, minimum height=3cm] (s4) at (1,1.5) {};', 'far larger than its like ones: as drawn');
+  assert.equal(draw('\n  \\node[draw] (a) at (5,0) {};\n  \\node[draw] (b) at (5,2) {};\n', box), '\\node[draw, minimum width=2cm, minimum height=1cm] (c) at (1,0.5) {};');
+  assert.equal(draw('\n  \\node (a) at (5,0) {};\n', round, { every: ['draw', 'circle'] }), '\\node (b) at (0.5,0.5) {};', '`every node` already makes it a circle');
+  assert.equal(draw('\n  \\draw[thick] (5,0) rectangle (6,1);\n', box), '\\draw[thick] (0,0) rectangle (2,1);', 'a picture of paths gets a path');
+  // ends near a node are on it; two nodes make an edge, in the picture's arrow style
+  const two = '\n  \\node[draw] (a) at (0,0) {};\n  \\node[draw] (b) at (4,0) {};\n', way = [[0.6, 0.1], [3.4, 0.1]], tips = [false, true];
+  assert.equal(draw(two, { kind: 'line', pts: way }), '\\draw (a) -- (b);');
+  assert.equal(draw(two, { kind: 'line', pts: way, tips }), '\\draw[->] (a) -- (b);');
+  assert.equal(draw(two, { kind: 'line', pts: way, tips: [true, false] }), '\\draw[->] (b) -- (a);', 'drawn from its head');
+  assert.equal(draw(two, { kind: 'line', pts: way, tips: [true, true] }), '\\draw[<->] (a) -- (b);');
+  const flow = `${two}  \\draw[flow] (a) -- (b);\n`;
+  assert.equal(draw(flow, { kind: 'line', pts: way, tips }, { styles: { flow: ['->', 'thick'] } }), '\\draw[flow] (a) -- (b);');
+  assert.equal(draw(flow, { kind: 'line', pts: way }, { styles: { flow: ['->', 'thick'] } }), '\\draw (a) -- (b);', 'a plain line takes no arrow style');
+  assert.equal(draw(flow, { kind: 'line', pts: way, tips }, { styles: { flow: ['->'] }, hand: { forced: true, tip: 'Stealth' } }), '\\draw[-Stealth] (a) -- (b);', 'the tip chosen in the tool bar wins');
+  assert.equal(draw(two, { kind: 'curve', pts: [[0.6, 0], [1.5, 1], [2.5, 1], [3.4, 0]], tips }), '\\draw[->, bend left=60] (a) to (b);');
+  assert.equal(draw(two, { kind: 'curve', pts: [[0.6, 0], [1.5, -0.6], [2.5, -0.6], [3.4, 0]] }), '\\draw[bend right] (a) to (b);');
+  // one end on a node: level with it; none: on the grid
+  assert.equal(draw(two, { kind: 'line', pts: [[0.6, 0.2], [2.6, 0.2]] }), '\\draw (a) -- (2.5,0);');
+  assert.equal(draw('\n', { kind: 'polygon', pts: [[0, 0], [2.1, 0], [1, 1.4]] }), '\\draw (0,0) -- (2,0) -- (1,1.5) -- cycle;');
+  assert.equal(draw('\n', { kind: 'curve', pts: [[0.1, 0], [1.111, 1], [2, 1.234], [3, 0]] }), '\\draw (0,0) .. controls (1.11,1) and (2,1.23) .. (3,0);');
 });

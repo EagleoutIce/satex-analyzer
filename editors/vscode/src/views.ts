@@ -102,7 +102,7 @@ export async function openView(context: vscode.ExtensionContext, client: Languag
     }
     if (!view) { void vscode.window.showInformationMessage('satex: no view here'); return; }
     const p = panel(context, 'view', view.title);
-    p.webview.html = page(context, p.webview, ['lengths.js', 'snapshot.js', 'sketch.js', 'views.js', 'dialogs.js', 'bib.js'], `
+    p.webview.html = page(context, p.webview, ['lengths.js', 'snapshot.js', 'sketch.js', 'strokes.js', 'views.js', 'dialogs.js', 'bib.js'], `
 const view = ${inlineJson(view)}, md = ${inlineJson(await rendered(view))}, text = ${inlineJson(doc.getText())}, lines = ${inlineJson(await lines(doc.uri, view))};
 const title = Object.assign(document.createElement('h3'), { textContent: view.title }), box = document.createElement('div');
 document.body.append(title, box);

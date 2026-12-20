@@ -38,6 +38,8 @@ interface DrawOptions {
   label?: string; usepackage?: boolean; document?: boolean;
   /** Writes a formula of the formula bar (clean LaTeX) with the `\\usepackage` lines its symbols need; without it the bar copies. */
   formula?: (latex: string, uses: string[]) => void;
+  /** What the document calls its symbols: `own`, its macros that only stand for one, by that symbol's command; `used`, the commands in its text. */
+  names?: () => { own: Map<string, string>; used: Set<string> };
 }
 declare global { interface Window { satexDraw: (o: DrawOptions) => Rec } }
 self.satexDraw = (
@@ -51,6 +53,7 @@ self.satexDraw = (
     usepackage = false,
     document: doc = true,
     formula,
+    names = () => ({ own: new Map(), used: new Set() }),
   }: DrawOptions,
 ) => {
   const esc = (s: unknown) =>
@@ -139,6 +142,7 @@ self.satexDraw = (
     '∂': ['ebkaqgqnkthsbnejkiqm'],
     '∏': ['aata cbct qbqt'],
     '√': ['ajdihtmata'],
+    1: ['fgkakt', 'fgkakt ftpt'],
   };
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>(`#${id}`)!;
   const pad = $<HTMLCanvasElement>('draw-pad'), pen = pad.getContext('2d', { willReadFrequently: true })!;
@@ -642,6 +646,28 @@ self.satexDraw = (
     };
     return { on, features, apart, bitmapCanvas, sample };
   };
+  /** `h` for a key while the pad shows, with whether a text field has it. On the document: after a click beside the fields
+   * the keys go to no element of the dialog. */
+  const onKey = (h: (e: KeyboardEvent, field: boolean) => void) =>
+    document.addEventListener('keydown', (e) => {
+      const modal = document.querySelector('dialog[open]:modal');
+      if (e.defaultPrevented || !pad.getClientRects().length || modal && !modal.contains(pad)) return;
+      h(e, !!(e.target as HTMLElement).matches?.('input:not([type=range]):not([type=checkbox]), textarea, [contenteditable]:not([contenteditable=false])'));
+    });
+  /** Stroke `st` drawn with the context's pen. */
+  const inkStroke = (c: CanvasRenderingContext2D, st: Pt[]) => {
+    c.beginPath();
+    if (st.length === 1) {
+      c.arc(st[0]![0]!, st[0]![1]!, DRAW.pen / 2, 0, 2 * Math.PI);
+      c.fillStyle = c.strokeStyle;
+      c.fill();
+      return;
+    }
+    st.forEach((p, k) => (k ? c.lineTo(p[0]!, p[1]!) : c.moveTo(p[0]!, p[1]!)));
+    c.stroke();
+  };
+  /** The pad's repaint, the formula mode's answer to a change of its ink, and the pad emptied, where they are set up. */
+  let paintPad = () => {}, inkRead: ((ink: Pt[][]) => void) | null = null, inkClear = () => {};
   const mkDoc = (w: number, h: number) => Object.assign(document.createElement('canvas'), { width: w, height: h });
   const idle = () =>
     new Promise<void>((
@@ -944,8 +970,9 @@ self.satexDraw = (
   /** The candidates for the drawing and the search: what the filters and the words leave is sent to the matcher,
    * which answers best first now and again as more glyphs are measured. */
   async function drawMatch(fresh = true) {
-    const mine = fresh ? ++matching : matching, list = $('draw-list'), f = features(pad);
-    const flips = f ? [mirrored(pad, -1, 1), mirrored(pad, 1, -1)] : [];
+    // in a formula, the list is for the symbol chosen in it
+    const from = formulaSign?.() ?? pad, mine = fresh ? ++matching : matching, list = $('draw-list'), f = features(from);
+    const flips = f ? [mirrored(from, -1, 1), mirrored(from, 1, -1)] : [];
     const { words, tests } = searchParse($<HTMLInputElement>('draw-search').value);
     if (fresh) {
       started = performance.now();
@@ -1280,7 +1307,7 @@ self.satexDraw = (
       };
       const rest = alike.length - DRAW.few;
       const more = rest > 0
-        ? `<button type="button" class="draw-alike-glyph draw-alike-rest" data-alike-rest="1" title="${rest} more">…</button>`
+        ? `<button type="button" class="draw-alike-glyph draw-alike-rest" data-alike-rest="1" title="${rest} more" aria-label="${rest} more">…</button>`
         : '';
       const info = alike.map((xs, k) => variant(xs, true).replace('<li', `<li data-k="${k}"`)).join('');
       return { strip: `<span class="draw-alike">${alike.map(button).join('')}${more}</span>`, info: `<ul class="draw-more draw-alike-info">${info}</ul>` };
@@ -1357,7 +1384,7 @@ self.satexDraw = (
       `<li class="muted">${
         drawFilter.from === 'loaded'
           ? 'No symbol of this document matches: try every package.'
-          : 'No symbol or package matches.'
+          : 'Nothing found.'
       }</li>`;
     // how long the drawing took to rank: first results, then the full ranking once every font is measured
     const ms = Math.round(performance.now() - started), pending = f && result!.pending;
@@ -1426,7 +1453,7 @@ self.satexDraw = (
     // the strokes are kept: a change of theme draws them again in its ink
     // or a symbol's glyph, set large on the pad by its "similar" button: the drawing that finds its look-alikes
     type Stamp = { ch: string; bitmap?: Bitmap; family: string } | null;
-    let ink: number[][][] = [], stamp: Stamp = null;
+    let ink: Pt[][] = [], stamp: Stamp = null;
     const paint = () => {
       pen.clearRect(0, 0, pad.width, pad.height);
       const w = pad.width, color = getComputedStyle(pad).color;
@@ -1459,95 +1486,55 @@ self.satexDraw = (
       });
       // a tap is a stroke of one point, inked as a dot of the pen's width (`\cdot`, the dots of `÷`): a zero-length
       // segment's round cap is drawn by some canvas backends only (none on an accelerated canvas)
-      for (const st of ink) {
-        pen.beginPath();
-        if (st.length === 1) {
-          pen.arc(st[0]![0]!, st[0]![1]!, DRAW.pen / 2, 0, 2 * Math.PI);
-          pen.fillStyle = pen.strokeStyle;
-          pen.fill();
-          continue;
-        }
-        st.forEach((p, k) => (k ? pen.lineTo(p[0]!, p[1]!) : pen.moveTo(p[0]!, p[1]!)));
-        pen.stroke();
-      }
+      for (const st of ink) inkStroke(pen, st);
     };
+    paintPad = paint;
     // undo and redo: every stroke, clear and stamp is a step (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y on the pad's dialog)
-    type PadState = { ink: number[][][]; stamp: Stamp };
-    const back: PadState[] = [], ahead: PadState[] = [];
-    const step = () => { back.push({ ink: [...ink], stamp }); ahead.length = 0; };
-    const restore = (from: PadState[], to: PadState[]) => {
-      const st = from.pop();
-      if (!st) return;
-      to.push({ ink: [...ink], stamp });
+    const { step, undo, redo } = self.satexStrokes.steps(() => ({ ink: [...ink], stamp }), (st) => {
       ({ ink, stamp } = st);
-      last = null;
       paint();
       drawn = ink.length > 0 || !!stamp;
       drawMatch();
-    };
-    const clear = () => {
+      inkRead?.(ink);
+    });
+    const clear = inkClear = () => {
       if (ink.length || stamp) step();
       ink = [];
       stamp = null;
       paint();
       drawn = false;
       drawMatch();
+      inkRead?.(ink);
     };
     new MutationObserver(paint).observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['data-theme'],
     });
     matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', paint);
-    // one pen at a time: a second finger or a right button draws nothing
-    let last: number[] | null = null, pointer = -1;
-    const at = (e: PointerEvent) => {
-      const b = pad.getBoundingClientRect();
-      return [(e.clientX - b.left) * pad.width / b.width, (e.clientY - b.top) * pad.height / b.height];
-    };
-    pad.addEventListener('pointerdown', (e) => {
-      if (last || e.button !== 0) return;
-      pad.setPointerCapture(e.pointerId);
-      pointer = e.pointerId;
-      last = at(e);
-      drawn = true;
-      step();
-      ink.push([last]);
-      paint();
+    self.satexStrokes.pen(pad, {
+      at: (e) => {
+        const b = pad.getBoundingClientRect();
+        return [(e.clientX - b.left) * pad.width / b.width, (e.clientY - b.top) * pad.height / b.height];
+      },
+      start: (st) => {
+        drawn = true;
+        step();
+        ink.push(st);
+        paint();
+      },
+      move: paint,
+      end: () => { if (drawn) drawMatch(); inkRead?.(ink); },
     });
-    pad.addEventListener('pointermove', (e) => {
-      if (!last || e.pointerId !== pointer) return;
-      const p = at(e);
-      Object.assign(pen, {
-        lineWidth: DRAW.pen,
-        lineCap: 'round',
-        lineJoin: 'round',
-        strokeStyle: getComputedStyle(pad).color,
-      });
-      pen.beginPath();
-      pen.moveTo(last[0]!, last[1]!);
-      pen.lineTo(p[0]!, p[1]!);
-      pen.stroke();
-      ink.at(-1)!.push(p);
-      last = p;
-    });
-    // a cancelled stroke (the browser took the touch) ends as drawn so far
-    const lift = (e: PointerEvent) => {
-      if (!last || e.pointerId !== pointer) return;
-      last = null;
-      if (drawn) drawMatch();
-    };
-    pad.addEventListener('pointerup', lift);
-    pad.addEventListener('pointercancel', lift);
     $('draw-clear').onclick = clear;
     $('draw-clear').insertAdjacentHTML('afterend', '<button type="button" class="pill" id="draw-undo" title="Undo the last stroke (Ctrl+Z)" aria-label="Undo the last stroke"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5L2.5 6.5l3 3"/><path d="M2.5 6.5h7a3.5 3.5 0 0 1 0 7H7"/></svg></button>');
-    $('draw-undo').onclick = () => restore(back, ahead);
+    $('draw-undo').onclick = undo;
     // the keys outside a text field: the search box keeps its own undo
-    root.addEventListener('keydown', (e) => {
+    onKey((e, field) => {
       const k = e.key.toLowerCase();
       if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'z' && k !== 'y')) return;
-      if ((e.target as HTMLElement).matches?.('input, textarea, select, [contenteditable]:not([contenteditable=false])')) return;
+      if (field) return;
       e.preventDefault();
-      if (k === 'y' || e.shiftKey) restore(ahead, back); else restore(back, ahead);
+      if (k === 'y' || e.shiftKey) redo(); else undo();
     });
     $('draw-search').closest('.draw-top')!.insertAdjacentHTML('afterend', '<div id="draw-hints" class="lib-kinds draw-filters" role="group" aria-label="search filters" hidden></div>');
     $('draw-search').addEventListener('input', () => {
@@ -1756,30 +1743,146 @@ self.satexDraw = (
   // the formula bar (mathlayout.ts `satexMath.formula`): templates with slots, Tab to the next, a drawn symbol put in
   // at the caret, the formula drawn as TeX sets it; Insert writes its clean LaTeX
   let formulaPut: ((name: string, use: string | null) => boolean) | null = null;
+  // ---- a formula drawn: each symbol of the ink (strokes.ts `formula`) matched on its own against the symbols a formula
+  // is made of, with the matcher's measure
+  interface Reading { s: Sym; name: string; cost: number }
+  /** What a symbol of a formula may be: characters one types, and the math commands of LaTeX and amssymb. */
+  const inFormula = (s: Sym) => s.pkg === 'kernel' && /^(?:[A-Za-z0-9()[\]|=+<>/.,:;!-]|\\[{}])$/.test(s.name) ||
+    !s.bitmap && (s.pkg === 'kernel' || s.pkg === 'amssymb') && /^\\[A-Za-z]+$/.test(s.name) && /^(?:alpha|bin|rel|ord|op)$/.test(s.cls);
+  // told apart from their twins by size or use, not by shape: less likely than those
+  const TWINS = /^(?:[CIKOPSUVWXZcloquvwzJj|;:!.,/[\]]|\\(?:mid|vert|chi|circ|ast|prime|smallsetminus|setminus|backslash|diagdown|diagup|surd|coprod|triangle.*|big.*|short.*|thick.*|var.*|bullet|centerdot|upsilon|nu|iota|kappa|omicron|rho|dot.*|less.*|gtr.*|l?r?times|[lr]?vert))$/;
+  let formulaGlyphs: Promise<[Sym, Feat][]> | null = null, glyphTable: SymTable | null = null;
+  const glyphsMeasured = () => formulaGlyphs ??= (async () => {
+    const table = glyphTable = await symbolsLoad(), out: [Sym, Feat][] = [], seen = new Set<string>();
+    for (const s of table.rows.filter(inFormula)) {
+      if (seen.has(s.name)) continue;
+      seen.add(s.name);
+      await faceReady(table, s.font).catch(() => {});
+      // a letter in math is set in italics: its sign there, else its own
+      for (const ch of [s.ch, ...(/^[A-Za-z]$/.test(s.ch) ? [s.ch === 'h' ? 'ℎ' : String.fromCodePoint((s.ch < 'a' ? 0x1d434 - 65 : 0x1d44e - 97) + s.ch.charCodeAt(0))] : [])]) {
+        const g = sample(table.fonts[s.font]!.family, ch, s.bitmap);
+        if (g) out.push([s, g]);
+      }
+      if (out.length % 60 === 0) await idle();
+    }
+    return out;
+  })();
+  /** The strokes as the pad would show them alone. */
+  const signCanvas = ({ strokes, box: [x0, y0, x1, y1] }: Sign): Canvas => {
+    const c = mkDoc(256, 256), g = c.getContext('2d', { willReadFrequently: true })!, size = Math.max(x1 - x0, y1 - y0), k = size > 12 ? 170 / size : 1;
+    Object.assign(g, { lineWidth: DRAW.pen, lineCap: 'round', lineJoin: 'round' });
+    for (const st of strokes) inkStroke(g, st.map(([x, y]): Pt => [128 + k * (x - (x0 + x1) / 2), 128 + k * (y - (y0 + y1) / 2)]));
+    return c;
+  };
+  /** The symbols the strokes may be, the likeliest first, one reading a name. */
+  async function readings(sign: Sign): Promise<Reading[]> {
+    const f = features(signCanvas(sign));
+    if (!f) return [];
+    const best = new Map<string, Reading>(), hands = new Map(handsMeasured().map(([ch, forms]) => [ch, Math.min(...forms.map((h) => apart(f, h)))])), { own, used } = names();
+    for (const [s, g] of await glyphsMeasured()) {
+      const d = Math.min(apart(f, g), hands.get(s.ch) ?? hands.get(s.ch.normalize('NFKC')) ?? Infinity), cost = (d + (TWINS.test(s.name) ? 4 : 0)) * (used.has(s.name) || own.has(s.name) ? 0.8 : s.pkg === 'kernel' ? 1 : 1.6);
+      if (cost < (best.get(s.name)?.cost ?? Infinity)) best.set(s.name, { s, name: own.get(s.name) ?? s.name, cost });
+    }
+    return [...best.values()].sort((a, b) => a.cost - b.cost).slice(0, 8);
+  }
+  let formulaSign: (() => Canvas | null) | null = null;
   const F = self.satexMath?.formula, tools = root.querySelector('.draw-tools'), box = root.querySelector('.draw-box');
   if (F && tools && box) {
     const KINDS: [string, string][] = [['frac', 'Fraction'], ['sup', 'Superscript'], ['sub', 'Subscript'], ['sqrt', 'Root'], ['sum', 'Sum with limits'], ['int', 'Integral with limits'], ['paren', 'Parentheses'], ['matrix', 'Matrix 2×2']];
-    tools.insertAdjacentHTML('beforeend', '<button type="button" class="pill" id="draw-formula" aria-pressed="false" title="Build a formula: templates, and drawn symbols put in" aria-label="Build a formula">∑</button>');
+    tools.insertAdjacentHTML('beforeend', '<button type="button" class="pill" id="draw-formula" aria-pressed="false" title="Build an equation: drawn or from templates (F)" aria-label="Build an equation">∑</button>');
     box.insertAdjacentHTML('beforebegin', `<div class="draw-formula" id="draw-f" hidden role="group" aria-label="formula">
       <div class="draw-f-view" id="draw-f-view" aria-live="polite"></div>
-      <div class="draw-f-row"><input id="draw-f-src" class="draw-f-src" spellcheck="false" autocomplete="off" aria-label="the formula's LaTeX; Tab goes to the next empty slot" placeholder="draw a symbol, or pick a template">
+      <div class="draw-f-row"><input id="draw-f-src" class="draw-f-src" spellcheck="false" autocomplete="off" aria-label="the formula's LaTeX; Tab goes to the next empty slot" placeholder="draw a formula, or pick a template">
         <button type="button" class="pill primary" id="draw-f-insert">${formula ? 'Insert' : 'Copy'}</button></div>
       <div class="draw-f-kinds">${KINDS.map(([k, t]) => `<button type="button" class="pill" data-t="${k}" title="${t}" aria-label="${t}">${F.svg(`${k === 'sup' || k === 'sub' ? '{}' : ''}${F.TEMPLATES[k]!.replace('#', '')}`)}</button>`).join('')}</div></div>`);
+    // the readings stand beside the pad (below it on a phone): above it they would move it under the pen
+    $('draw-list').insertAdjacentHTML('beforebegin', '<div class="draw-f-ink" id="draw-f-ink" role="group" aria-label="the drawn formula" hidden></div>');
     const bar = $('draw-f'), src = $<HTMLInputElement>('draw-f-src'), uses = new Set<string>();
     const now = () => ({ src: src.value, at: src.selectionStart ?? src.value.length, to: src.selectionEnd ?? src.value.length });
     const show = (f = now()) => {
       if (src.value !== f.src) src.value = f.src;
       src.setSelectionRange(f.at, f.to);
       $('draw-f-view').innerHTML = F.svg(f.src);
+      $('draw-f-view').hidden = !f.src;
     };
     const set = (f: { src: string; at: number; to: number }) => { show(f); src.focus(); };
-    $('draw-formula').onclick = () => {
-      bar.hidden = !bar.hidden;
-      $('draw-formula').setAttribute('aria-pressed', String(!bar.hidden));
-      if (!bar.hidden) set(now());
+    // the ink as read: each symbol with its readings, kept by its strokes while others are added
+    interface Part { sign: Sign; list: Reading[]; pick: number; other?: { name: string; use: string | null } }
+    const inkRow = $('draw-f-ink'), known = new Map<string, Part>(), ids = new Map<Pt[], number>(), idOf = (st: Pt[]) => ids.get(st) ?? ids.set(st, ids.size).get(st)!;
+    let parts: Part[] = [], tree: Ink | null = null, chosen = -1, round = 0, strokesNow: Pt[][] = [];
+    const nameOf = (p?: Part) => p?.other?.name ?? p?.list[p.pick]?.name ?? '';
+    const partOf = (s: Sign) => known.get(s.strokes.map(idOf).sort((a, b) => a - b).join());
+    const inkTex = (name = nameOf) => F.clean(self.satexStrokes.tex(tree, (s) => name(partOf(s))));
+    const symbolHtml = (r: Reading) => (r.s.name[0] === '\\' && glyphTable ? glyph(r.s, glyphTable) : F.svg(r.s.name));
+    /** Whether a symbol's second reading is about as near as its first. */
+    const unsure = (p: Part) => !p.other && p.pick === 0 && p.list.length > 1 && p.list[1]!.cost < p.list[0]!.cost * 1.15 + 1;
+    const inkShow = () => {
+      inkRow.hidden = !parts.length;
+      if (!parts.length) return inkRow.replaceChildren();
+      const p = parts[chosen];
+      inkRow.innerHTML = `<div class="draw-f-row"><span class="draw-f-read">${F.svg(inkTex((p) => p?.other?.name ?? p?.list[p.pick]?.s.name ?? ''))}</span><code>${esc(inkTex())}</code><button type="button" class="pill primary" id="draw-f-take" title="Add the drawn formula at the caret (Enter)">Add</button></div>
+        <div class="draw-f-kinds" role="group" aria-label="symbols drawn">${parts.map((x, i) => `<button type="button" class="pill${unsure(x) ? ' unsure' : ''}" data-part="${i}" aria-pressed="${i === chosen}" title="${esc(nameOf(x))}${unsure(x) ? ': not sure' : ''}">${x.other ? `<code>${esc(x.other.name)}</code>` : x.list[x.pick] ? symbolHtml(x.list[x.pick]!) : '?'}</button>`).join('')}</div>
+        ${p ? `<div class="draw-f-kinds draw-f-alts" role="group" aria-label="other readings"><span class="muted">or</span>${p.list.map((r, i) => i === p.pick && !p.other ? '' : `<button type="button" class="pill" data-read="${i}" title="${esc(r.name)}" aria-label="${esc(r.name)}">${symbolHtml(r)}</button>`).join('')}</div>` : ''}`;
     };
+    const inkLook = async (ink: Pt[][]) => {
+      strokesNow = ink;
+      const mine = ++round;
+      if (bar.hidden) return;
+      const t = self.satexStrokes.formula(ink), signs = self.satexStrokes.signs(t);
+      for (const sign of signs) if (!partOf(sign)) {
+        const list = await readings(sign);
+        if (mine !== round) return;
+        known.set(sign.strokes.map(idOf).sort((a, b) => a - b).join(), { sign, list, pick: 0 });
+      }
+      tree = t;
+      const was = parts[chosen];
+      parts = signs.map((s) => partOf(s)!);
+      // the symbol chosen, else the first unsure one, else the last drawn
+      chosen = was && parts.includes(was) ? parts.indexOf(was) : parts.findIndex(unsure);
+      if (chosen < 0) chosen = parts.length - 1;
+      inkShow();
+      drawMatch();
+    };
+    inkRead = inkLook;
+    formulaSign = () => (bar.hidden || parts.length < 2 || !parts[chosen] ? null : signCanvas(parts[chosen]!.sign));
+    /** The drawn formula put in at the caret; its ink goes. */
+    const inkTake = () => {
+      const latex = inkTex();
+      if (!latex) return;
+      for (const p of parts) if (p.other?.use) uses.add(p.other.use); else if (p.list[p.pick]?.s.pkg === 'amssymb') uses.add('\\usepackage{amssymb}');
+      const f = F.put(now(), latex);
+      known.clear();
+      [parts, chosen, tree] = [[], -1, null];
+      inkClear();
+      set(f);
+    };
+    inkRow.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button'), p = parts[chosen];
+      if (!b) return;
+      if (b.id === 'draw-f-take') return inkTake();
+      if (b.dataset.part) { chosen = +b.dataset.part; drawMatch(); }
+      else if (b.dataset.read && p) { p.pick = +b.dataset.read; p.other = undefined; }
+      inkShow();
+      inkRow.querySelector<HTMLElement>(`[data-part="${chosen}"]`)?.focus();
+    });
+    // a pad as wide as a formula while one is written
+    const formulaMode = (open: boolean) => {
+      bar.hidden = !open;
+      $('draw-formula').setAttribute('aria-pressed', String(open));
+      root.classList.toggle('draw-wide', open);
+      pad.width = open ? 512 : 256;
+      paintPad();
+      if (open) { glyphsMeasured(); set(now()); inkLook(strokesNow); } else { [parts, chosen, tree] = [[], -1, null]; inkShow(); drawMatch(); }
+    };
+    $('draw-formula').onclick = () => formulaMode(bar.hidden);
+    onKey((e, field) => {
+      if (e.key === 'Escape' && !bar.hidden) { e.preventDefault(); e.stopPropagation(); formulaMode(false); }
+      else if (!field && !(e.target as HTMLElement).matches?.('select') && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); formulaMode(bar.hidden); }
+    });
     formulaPut = (name, use) => {
       if (bar.hidden) return false;
+      // a row of the list for the symbol chosen in the ink
+      if (parts[chosen]) { parts[chosen]!.other = { name, use }; inkShow(); return true; }
       if (use) uses.add(use);
       set(F.put(now(), name));
       return true;
@@ -1791,6 +1894,9 @@ self.satexDraw = (
     src.addEventListener('input', () => show());
     // Tab: the next empty slot, out of a group; at the end it leaves the field as Tab does
     src.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && parts.length) { e.preventDefault(); return inkTake(); }
+      // the ink is undone first, as on the pad
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z' && strokesNow.length) { e.preventDefault(); return $('draw-undo').click(); }
       if (e.key !== 'Tab' || e.shiftKey) return;
       const f = now(), g = F.next(f);
       if (g.at === f.at && f.at === f.to) return;
@@ -1798,6 +1904,7 @@ self.satexDraw = (
       set(g);
     });
     $('draw-f-insert').onclick = async () => {
+      inkTake();
       const latex = F.clean(src.value);
       if (!latex) return;
       if (formula) {

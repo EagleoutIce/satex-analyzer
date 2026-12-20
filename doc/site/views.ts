@@ -12,10 +12,16 @@ interface Item {
   coordinate: boolean; opts: string[]; name: string; label: string; at: boolean | string; x: number; y: number; place: Place | null;
   matrix?: boolean; cells: Item[]; cell?: boolean; row: number; col: number; named?: boolean; parent?: Item; orig?: string;
   geometry?: string; lost?: boolean; fixed?: boolean; path?: number[][];
+  /** which of the run's drawn statements it is (undo copies items) */
+  inked?: number;
   /** a fixed node's turn in degrees, from the run */
   rot?: number;
   arrow: string; from: string; fromAt: string; to: string; toAt: string; via?: string;
+  /** a path: how its points are joined (a curve's are end, control, control, end; a rectangle's and an ellipse's opposite corners) */
+  form: 'line' | 'curve' | 'smooth' | 'rectangle' | 'ellipse'; pts: PathPoint[]; closed?: boolean;
 }
+/** A path's point: where it is, and the node (with its anchor) it is written as. */
+interface PathPoint { p: number[]; of?: string; at?: string }
 /** A flowchart's node (Mermaid, or a picture's node), edge and graph. */
 interface MNode { name: string; label: string; x: number; y: number; shape?: string; opts?: string[]; place?: Place | null; layer?: string }
 interface MEdge { from: string; to: string; arrow: string; label: string; fromAt?: string; toAt?: string; opts?: string[]; layer?: string }
@@ -218,12 +224,12 @@ const satexViews = (() => {
       const body = el('tbody');
       for (const r of rows.slice(0, 500)) {
         const d = o.row(r), tr = el('tr', r === sel ? 'on' : '');
-        tr.innerHTML = `${kinds ? `<td class="k">${d.kind ? `<span class="tv-type" style="--h:${hue(d.kind)}" title="${esc(d.kind)}">${esc(d.kind)}</span>` : ''}</td>` : ''}<td class="m" title="${esc([d.title, d.sub].filter(Boolean).join(': '))}"><b>${esc(d.title)}</b>${d.flags ?? ''}${d.sub ? `<small>${esc(d.sub)}</small>` : ''}</td>`;
+        tr.innerHTML = `${kinds ? `<td class="k">${d.kind ? `<span class="tv-type" style="--h:${hue(d.kind)}" title="${esc(d.kind)}">${esc(d.kind)}</span>` : ''}</td>` : ''}<td class="m" title="${esc([d.title, d.sub].filter(Boolean).join(': '))}"><b>${self.satexMark(d.title, search.value)}</b>${d.flags ?? ''}${d.sub ? `<small>${esc(d.sub)}</small>` : ''}</td>`;
         tr.onclick = () => pick(r);
         body.append(tr);
       }
       table.append(body);
-      scroll.replaceChildren(rows.length ? table : el('div', 'tv-md-empty', 'Nothing matches.'));
+      scroll.replaceChildren(rows.length ? table : el('div', 'tv-md-empty', 'Nothing found.'));
     };
     const show = () => sel === NEW ? o.add.show(right) : sel ? o.show(sel, right) : right.replaceChildren(el('div', 'tv-md-empty', o.none ?? 'Select an entry.'));
     const pick = async (r: Rec) => {
@@ -236,7 +242,7 @@ const satexViews = (() => {
     };
     scroll.onkeydown = (e) => {
       const i = rows.indexOf(sel!);
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const r = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]; if (r) pick(r); }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const r = rows[i < 0 ? (e.key === 'ArrowDown' ? 0 : rows.length - 1) : (i + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length]; if (r) pick(r); }
       if (e.key === 'Enter') { e.preventDefault(); right.querySelector('input, textarea')?.focus(); }
     };
     search.oninput = by.onchange = draw;
@@ -324,6 +330,7 @@ const satexViews = (() => {
       const box = el('div', 'tv-choices');
       const input = Object.assign(el('input', 'tv-input'), { placeholder: s.placeholder ?? 'filter', spellcheck: false, ariaLabel: s.placeholder ?? 'filter' });
       const list = el('div', 'tv-list');
+      let at = 0;
       const draw = () => {
         const q = input.value.trim().toLowerCase();
         list.replaceChildren(...s.items.filter((c: Rec) => c.title.toLowerCase().includes(q)).slice(0, 200).map((c: Rec) => {
@@ -332,9 +339,16 @@ const satexViews = (() => {
           b.onclick = () => ctx.apply(c.edits);
           return b;
         }));
+        mark();
       };
-      input.oninput = draw;
-      input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); list.querySelector('button')?.click(); } };
+      // the highlighted row is the one Enter takes
+      const mark = () => { const bs = [...list.children] as HTMLElement[]; at = Math.min(at, bs.length - 1); bs.forEach((b, i) => b.classList.toggle('on', i === at)); (bs[at] as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' }); };
+      input.oninput = () => { at = 0; draw(); };
+      input.onkeydown = (e) => {
+        const n = list.children.length;
+        if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n) { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; mark(); }
+        else if (e.key === 'Enter') { e.preventDefault(); (list.children[at] as HTMLElement | undefined)?.click(); }
+      };
       draw();
       box.append(input, list);
       // a list beside other sections (`focus: false`) leaves the keys where they are
@@ -363,6 +377,12 @@ const satexViews = (() => {
       });
       grid.append(...boxes.map(([, l]) => l));
       const more = Object.assign(el('input', 'tv-input'), { placeholder: 'other options: key=value, …', spellcheck: false, ariaLabel: 'other options' });
+      // the last key of the list completes from the declared ones, the rest of the line kept
+      const names = el('datalist', '') as HTMLDataListElement, nid = `tv-opts-${Math.random().toString(36).slice(2, 8)}`;
+      names.id = nid; more.setAttribute('list', nid); more.autocomplete = 'off';
+      const suggest = () => { const i = more.value.lastIndexOf(','), head = more.value.slice(0, i + 1), q = more.value.slice(i + 1).trim().toLowerCase(), had = new Set(pairs(more.value).map(([k]) => k));
+        names.replaceChildren(...(q ? s.offered.filter((o: Rec) => o.name.toLowerCase().startsWith(q) && !had.has(o.name)) : []).map((o: Rec) => Object.assign(document.createElement('option'), { value: `${head}${head ? ' ' : ''}${o.name}` }))); };
+      more.addEventListener('input', suggest);
       more.value = (snap.list(s.node) ?? []).filter((k) => !known.has(k.key)).map((k) => k.value == null ? k.key : `${k.key}=${k.value}`).join(', ');
       const line = el('pre', 'tv-headline'), said = el('span', 'tv-muted');
       line.textContent = s.node.text;
@@ -372,7 +392,7 @@ const satexViews = (() => {
         return snap.setKeys(n, (snap.list(n) ?? []).map((k) => k.key), keys);
       };
       let ask = 0;
-      const show = () => { const k = ++ask; ctx.print([node()]).then((r) => { if (k === ask) { line.textContent = r?.texts?.[0] ?? s.node.text; said.textContent = r?.error ?? ''; } }).catch((e) => { said.textContent = String(e?.message ?? e); }); };
+      const show = () => { const k = ++ask; ctx.print([node()]).then((r) => { if (k === ask) { line.textContent = r?.texts?.[0] ?? s.node.text; said.textContent = r?.error ?? ''; } }).catch((e) => { said.textContent = `Could not print the header: ${e?.message ?? e}`; }); };
       filter.oninput = () => { const q = filter.value.trim().toLowerCase(); for (const [n, l] of boxes) l.hidden = !!q && !n.toLowerCase().includes(q); };
       grid.onchange = show;
       more.oninput = show;
@@ -383,7 +403,7 @@ const satexViews = (() => {
       write.onclick = () => snap.write(ctx, [node()], (m) => { said.textContent = m; });
       const acts = el('div', 'tv-actions');
       acts.append(write, copy, said);
-      box.append(filter, grid, more, el('div', 'tv-h', 'Header line'), line, acts);
+      box.append(filter, grid, more, names, el('div', 'tv-h', 'Header line'), line, acts);
       return box;
     },
     // a manager (bibliography, glossary, index, theorems): the shared master/detail list; each record opens to
@@ -420,7 +440,7 @@ const satexViews = (() => {
         hay: (r: Rec) => (r.search ?? r.title).toLowerCase(),
         sorts: (s.sorts ?? []).map((k: string) => ({ id: k, label: k, key: (r: Rec) => String(r.sort?.[k] ?? r.title) })),
         row: (r: Rec) => ({ kind: first(r), title: r.title, sub: r.detail, flags: pills(r, 1) + (r.badge ? `<span class="tv-flag">${esc(r.badge)}</span>` : '') }),
-        selected: s.items.find((r: Rec) => r.title === s.focus) ?? s.items[0] ?? null, none: s.empty ?? 'nothing found',
+        selected: s.items.find((r: Rec) => r.title === s.focus) ?? s.items[0] ?? null, none: s.empty ?? 'Nothing found.',
         show: (r: Rec, pane: Rec) => pane.replaceChildren(record(r)),
         add: kinds.length ? { title: s.add.title, show: (pane: Rec) => pane.replaceChildren(newRecord()) } : null,
       });
@@ -516,30 +536,31 @@ const satexViews = (() => {
     converter: (s, view, ctx) => {
       const box = el('div', 'tv-converter');
       const per = Object.fromEntries(s.units.map((u: Rec) => [u.name, u.sp]));
-      const show = (sp: number, u: string) => { const v = sp / per[u]; return Number.isFinite(v) ? String(+v.toFixed(5)) : '–'; };
+      const L = self.satexLengths, opt = () => ({ dflt: unit.value, per });
+      const show = (sp: number, u: string) => Number.isFinite(sp) ? L.show(sp, u, { per, decimals: 5 }).slice(0, -u.length) : '–';
       const head = el('div', 'tv-row');
-      const input = Object.assign(el('input', 'tv-input'), { type: 'number', step: 'any', value: show(s.lo, s.unit), ariaLabel: 'length' });
+      const field = L.field({ value: show(s.lo, s.unit), label: 'length', bare: true, onvalue: () => draw() });
+      const input = field.input;
       const unit = el('select', 'tv-input', s.units.map((u: Rec) => `<option${u.name === s.unit ? ' selected' : ''}>${esc(u.name)}</option>`).join(''));
       unit.ariaLabel = 'unit';
-      head.append(input, unit);
+      head.append(field, unit);
       const grid = el('div', 'tv-units');
-      const sp = () => Math.round(Number(input.value) * per[unit.value]);
+      const sp = () => L.sp(input.value, opt()) ?? NaN;
       const draw = () => {
         grid.innerHTML = '';
-        const range = s.lo !== s.hi && Number(input.value) === Number(show(s.lo, s.unit));
+        const range = s.lo !== s.hi && Math.abs(sp() - s.lo) <= 1;
         for (const u of s.units) {
           // the value written: rounded to `decimals`; exact when TeX reads it back as the same sp
           const v = +(sp() / per[u.name]).toFixed(s.decimals ?? 2), exact = !range && Math.round(v * per[u.name]) === sp();
           const cell = el('button', 'tv-unit' + (exact ? ' exact' : ''), `<b>${range ? `${show(s.lo, u.name)} … ${show(s.hi, u.name)}` : show(sp(), u.name)}</b><span>${esc(u.name)}${exact ? ' · exact' : ''}</span>`);
           cell.type = 'button';
-          cell.disabled = !s.range || range || u.name === 'em' || u.name === 'ex';
-          cell.title = cell.disabled ? u.name : `write as ${v}${u.name}${exact ? ' (exact)' : ' (rounded)'}`;
+          cell.disabled = !s.range || range || u.name === 'em' || u.name === 'ex' || !Number.isFinite(sp());
+          cell.title = u.name === 'em' || u.name === 'ex' ? L.CANNOT : cell.disabled ? u.name : `write as ${v}${u.name}${exact ? ' (exact)' : ' (rounded)'}`;
           cell.onclick = () => ctx.apply([{ range: s.range, newText: `${v}${u.name}` }]);
           grid.append(cell);
         }
       };
-      input.oninput = draw;
-      unit.onchange = () => { input.value = show(sp(), unit.value); draw(); };
+      unit.onchange = () => { if (L.parts(input.value)?.unit) input.value = L.show(sp(), unit.value, { per, decimals: 5 }); draw(); };
       draw();
       box.append(head, grid);
       return box;
@@ -602,7 +623,7 @@ const satexViews = (() => {
       spec.onblur = () => { if (!parse(model, spec.value)) { spec.value = specOf(model, rgb()); spec.classList.remove('tv-bad'); spec.title = ''; } };
       // a color from anywhere on the screen (EyeDropper), else the system's picker
       const pickers = el('div', 'tv-pickers');
-      const native = Object.assign(el('input', 'tv-native'), { type: 'color', title: "the system's color picker" });
+      const native = Object.assign(el('input', 'tv-native'), { type: 'color', title: "The system's color picker", ariaLabel: "the system's color picker" });
       native.oninput = () => { const c = PARSE.HTML(native.value); if (c) { hsb = toHsb(c); draw(); } };
       native.onchange = settle;
       pickers.append(native);
@@ -844,6 +865,27 @@ const satexViews = (() => {
     for (const c of cells) c.parent = out;
     return { ...out, matrix: true, cells };
   }
+  /** Options that move a path: where its points land is not the text's coordinates. */
+  const MOVES = /^(?:[xy]?shift|[xy]?scale|[xy]?slant|rotate.*|cm|[xyz]|transform.*|turn.*)$/;
+  /** A plain `\\draw` through points and nodes: lines (closed too), one Bézier curve, a smooth plot, a rectangle, a circle or an ellipse. */
+  function pathOf(code: string): Partial<Item> | null {
+    const m = code.match(/^\\draw(?![A-Za-z@])\s*(?:\[((?:[^[\]]|\[[^\]]*\])*)\])?\s*([^;%]*?)\s*;$/), o = opts(m?.[1]);
+    if (!m || o.some((x) => MOVES.test(kv(x)[0]))) return null;
+    const bits = (m[2]!.match(/\([^()]*\)|[^()]+/g) ?? []).map((b) => b.trim().replace(/\s+/g, ' ')).filter(Boolean);
+    const pts = bits.filter((b) => b[0] === '(').map((b): PathPoint | null => {
+      const n = b.slice(1, -1).match(POINT), e = !n && b.match(new RegExp(`^${END}$`));
+      return n ? { p: [+n[1]!, +n[2]!] } : e ? { p: [0, 0], of: e[1]!.trim(), at: e[2]?.trim() ?? '' } : null;
+    });
+    const joins = bits.map((b) => (b[0] === '(' ? 'P' : b)).join(''), plot = /^plot ?\[smooth( cycle)?\] ?coordinates ?\{P+\}$/.exec(joins), closed = joins.endsWith('-- cycle');
+    const it = { type: 'path', arrow: o.find(tipsOf) ?? '-', opts: o.filter((x) => !tipsOf(x)), label: '', closed: closed || !!plot?.[1] }, [a, b] = pts;
+    if (/^P(?:circle|ellipse)P$/.test(joins)) {
+      const r = bits[2]!.match(/^\( ?(\d*\.?\d+)(?: and (\d*\.?\d+))? ?\)$/);
+      return r && a && !a.of ? { ...it, form: 'ellipse', pts: [-1, 1].map((d) => ({ p: [a.p[0]! + d * +r[1]!, a.p[1]! + d * +(r[2] ?? r[1]!)] })) } : null;
+    }
+    if (pts.length < 2 || !pts.every((p) => p)) return null;
+    const form = plot ? 'smooth' : /^(?:P--)+(?:P| cycle)$/.test(joins) ? 'line' : joins === 'P.. controlsPandP..P' ? 'curve' : joins === 'PrectangleP' && !a!.of && !b!.of ? 'rectangle' : null;
+    return form && { ...it, form, pts: pts as PathPoint[] };
+  }
   const LAYER_OPEN = /^\\(?:begin\s*\{pgfonlayer\}|pgfonlayer)\s*\{([^{}]*)\}/;
   const LAYER_CLOSE = /^\\(?:end\s*\{pgfonlayer\}|endpgfonlayer\b)/;
   const STATEMENT = /^\\(node|coordinate|matrix|pic|draw|path|fill|filldraw|shade|clip)(?![A-Za-z@])/;
@@ -874,7 +916,7 @@ const satexViews = (() => {
         Object.assign(it, { type: 'edge', arrow: o.find(tipsOf) ?? '-', opts: o.filter((x) => !tipsOf(x)), from: e[2].trim(), fromAt: e[3]?.trim() ?? '', at: e[6] ?? '', label: e[7] ?? '', to: e[8].trim(), toAt: e[9]?.trim() ?? '' });
         // `to[bend left]`: a curve; its own options kept with the operation
         if (e[4] !== '--') it.via = e[5] ?? '';
-      }
+      } else if (!glued && blocks.every((b) => b.open.layer)) Object.assign(it, pathOf(it.code));
       if (it.cells) for (const c of it.cells) c.parent = it;
       items.push(it);
       from = i;
@@ -974,13 +1016,21 @@ const satexViews = (() => {
     const op = e.via != null || bends(e.opts) ? `to${e.via ? `[${e.via}]` : ''}` : '--';
     return `\\draw${o.length ? `[${o.join(', ')}]` : ''} ${end(e.from, e.fromAt)} ${op} ${e.label ? `node[${e.at || 'above'}] {${e.label}} ` : ''}${end(e.to, e.toAt)};`;
   };
+  const pathText = (i: Item, k: Xf = ID) => {
+    const at = (p: number[]) => back(k, p[0]!, p[1]!), pt = (q: PathPoint) => q.of ? end(q.of, q.at) : `(${at(q.p).map(fmt).join(',')})`, P = i.pts.map(pt);
+    const [[x0, y0], [x1, y1]] = [at(i.pts[0]!.p), at(i.pts[1]!.p)], rx = fmt(Math.abs(x1 - x0) / 2), ry = fmt(Math.abs(y1 - y0) / 2);
+    const o = [...(i.arrow === '-' ? [] : [i.arrow]), ...i.opts];
+    const body = i.form === 'curve' ? `${P[0]} .. controls ${P[1]} and ${P[2]} .. ${P[3]}` : i.form === 'smooth' ? `plot[smooth${i.closed ? ' cycle' : ''}] coordinates {${P.join(' ')}}`
+      : i.form === 'rectangle' ? P.join(' rectangle ') : i.form === 'ellipse' ? `(${fmt((x0 + x1) / 2)},${fmt((y0 + y1) / 2)}) ${rx === ry ? `circle (${rx})` : `ellipse (${rx} and ${ry})`}` : P.join(' -- ') + (i.closed ? ' -- cycle' : '');
+    return `\\draw${o.length ? `[${o.join(', ')}]` : ''} ${body};`;
+  };
   /**
    * The body again: untouched statements as they were, edited and new ones written out. One
    * moved to another layer is written where it stood, out of its block and into one of its own.
    */
   function emit({ items, tail }: Parsed, k: Xf = ID) {
     const indent = items.find((i) => i.lead.includes('\n'))?.lead.split('\n').pop() ?? '  ';
-    const stmt = (i: Item) => i.type === 'matrix' ? matrixText(i, k, indent) : i.type === 'node' ? nodeText(i, k) : edgeText(i);
+    const stmt = (i: Item) => i.type === 'matrix' ? matrixText(i, k, indent) : i.type === 'node' ? nodeText(i, k) : i.type === 'path' ? pathText(i, k) : edgeText(i);
     const text = (i: Item) => {
       // a statement of the text keeps its own lead, none too (`\node…;` first in `\begin{tikzpicture}\node…;`)
       const nl = `\n${i.lead.includes('\n') ? i.lead.split('\n').pop() : indent}`, first = i.lead || (i.text != null ? '' : nl);
@@ -1261,6 +1311,79 @@ const satexViews = (() => {
     return d <= reach ? name : String(((Math.round((Math.atan2(y! - n.y, x! - n.x) * 180) / Math.PI / 15 - turn / 15) * 15) + 360) % 360);
   }
 
+  /** What most of `lists` have, in the last one's order: the options like statements share. */
+  const shared = (lists: string[][]): string[] => (lists.at(-1) ?? []).filter((o) => lists.filter((l) => l.includes(o)).length * 2 > lists.length);
+  /** A name for one more node beside those named `like`: their stem with the next number, the next letter, else `n1`. */
+  function nextName(like: string[], taken: (n: string) => boolean): string {
+    const letter = like.length > 0 && like.every((n) => /^[A-Za-z]$/.test(n)) && 'abcdefghijklmnopqrstuvwxyz'.split('').map((c) => (/[A-Z]/.test(like[0]!) ? c.toUpperCase() : c)).find((c) => !taken(c));
+    if (letter) return letter;
+    const stems = like.map((n) => n.match(/^(.*\D)\d+$/)?.[1]).filter((b): b is string => !!b), base = stems.sort((a, b) => stems.filter((x) => x === b).length - stems.filter((x) => x === a).length)[0] ?? 'n';
+    for (let i = 1; ; i++) if (!taken(`${base}${i}`)) return `${base}${i}`;
+  }
+  /** What a drawn shape is written by: the picture's nodes, its options in use and the grid. */
+  interface Hand {
+    snap(v: number): number; nodes: Item[]; lines: Item[]; size(n: Item): number[]; round(n: Item): boolean; framed(n: Item): boolean; shape(n: Item): string; tipped(e: Item): boolean;
+    /** the tip of new arrows, `forced` when the viewer chose it */
+    tip: string; forced: boolean; taken(n: string): boolean; len(v: number): string; turned: boolean;
+  }
+  /** An end this near a node (cm) is on it. */
+  const REACH = 0.3;
+  const onNode = (nodes: Item[], size: Hand['size'], [x, y]: number[], reach = REACH): Item | null =>
+    nodes.map((n): [Item, number] => { const [w, h] = size(n); return [n, Math.max(Math.abs(n.x - x!) - w! / 2, Math.abs(n.y - y!) - h! / 2)]; }).filter(([, d]) => d < reach).sort((a, b) => a[1] - b[1])[0]?.[0] ?? null;
+  /** A drawn shape (strokes.ts) as a statement in the picture's own way: a box or a circle as a node like its like ones, a
+   * line between two nodes as an edge, anything else as a path. */
+  function written(s: Shape, h: Hand): Partial<Item> {
+    const sn = (p: number[]) => p.map(h.snap), cents = (p: number[]) => p.map((v) => +v.toFixed(2));
+    if (s.kind === 'rectangle' || s.kind === 'ellipse') {
+      let [x0, y0, x1, y1] = [...sn(s.pts[0]!), ...sn(s.pts[1]!)] as [number, number, number, number];
+      if (x0 === x1) [x0, x1] = [s.pts[0]![0], s.pts[1]![0]];
+      if (y0 === y1) [y0, y1] = [s.pts[0]![1], s.pts[1]![1]];
+      const isRound = s.kind === 'ellipse', even = isRound && Math.abs(Math.log((s.pts[1]![0] - s.pts[0]![0]) / (s.pts[1]![1] - s.pts[0]![1]))) < 0.25;
+      if (even) { const d = ((x1 - x0) + (y1 - y0)) / 2; [x1, y1] = [x0 + d, y0 + d]; }
+      const w = x1 - x0, t = y1 - y0, forms = h.lines.filter((l) => l.form === s.kind);
+      // a picture that draws its boxes as paths, none as a node
+      if (forms.length && !h.turned && !h.nodes.some(h.framed)) return { type: 'path', form: s.kind, pts: [{ p: [x0, y0] }, { p: [x1, y1] }], arrow: '-', opts: shared(forms.map((l) => l.opts)) };
+      const like = h.nodes.filter((n) => !n.coordinate && !n.fixed && h.framed(n) && (isRound ? h.round(n) : h.shape(n) === 'rectangle'));
+      const list = shared(like.map((n) => n.opts.filter((o) => !placement(o) && !/^(?:[xy]?shift|node distance|rotate|minimum (?:width|height|size))$/.test(kv(o)[0]))));
+      const n = { type: 'node', opts: list, label: '', name: '', at: true, place: null, x: (x0 + x1) / 2, y: (y0 + y1) / 2 } as unknown as Item;
+      if (!h.framed(n)) n.opts = ['draw', ...n.opts];
+      if (isRound ? !h.round(n) : h.shape(n) !== 'rectangle') n.opts = [...n.opts, isRound ? (even ? 'circle' : 'ellipse') : 'rectangle'];
+      // as large as drawn, unless about as large as its like ones
+      const mid = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1]!, usual = like.length ? [0, 1].map((i) => mid(like.map((l) => h.size(l)[i]!))) : null;
+      if (!usual || [w / usual[0]!, t / usual[1]!].some((q) => q > 1.8 || q < 1 / 1.8)) n.opts = [...n.opts, ...(even ? [`minimum size=${h.len(w)}`] : [`minimum width=${h.len(w)}`, `minimum height=${h.len(t)}`])];
+      n.name = nextName(like.length ? like.map((l) => l.name) : h.nodes.filter((l) => !l.coordinate && !l.fixed).map((l) => l.name), h.taken);
+      return n;
+    }
+    // one tip is at the end: a line drawn from its head is turned round
+    const turn = s.tips[0] && !s.tips[1], raw = turn ? [...s.pts].reverse() : s.pts, closed = s.kind === 'polygon' || s.kind === 'loop', tip = s.tips[0] || s.tips[1];
+    const like = h.lines.filter((l) => !closed && !l.closed && l.form !== 'rectangle' && l.form !== 'ellipse' && h.tipped(l) === tip), looks = shared(like.map((l) => [l.arrow, ...l.opts].filter((o) => !/^(?:bend|loop|in=|out=|looseness)/.test(o))));
+    const own = h.forced || !like.length, arrow = !tip ? '-' : s.tips[0] && s.tips[1] ? `${h.tip === '>' ? '<' : h.tip}-${h.tip}` : own ? `-${h.tip}` : looks.find(tipsOf) ?? '-', list = own && tip ? [] : looks.filter((o) => !tipsOf(o));
+    const line = { arrow: tip && arrow === '-' && own ? '->' : arrow, opts: list, label: '' };
+    const form = s.kind === 'curve' ? 'curve' : s.kind === 'smooth' || s.kind === 'loop' ? 'smooth' : 'line';
+    const pts: PathPoint[] = raw.map((p, i) => ({ p: form === 'curve' && (i === 1 || i === 2) ? cents(p) : sn(p) })), last = pts.length - 1;
+    if (!closed && form !== 'smooth') {
+      const [a, b] = [onNode(h.nodes, h.size, raw[0]!), onNode(h.nodes, h.size, raw[last]!)];
+      if (a && b && a !== b && (last === 1 || form === 'curve')) {
+        // TikZ's `bend left=a` rises 0.2936 sin(a) of its chord
+        const [c, d] = [raw[last]![0] - raw[0]![0], raw[last]![1] - raw[0]![1]], l = Math.hypot(c, d), rise = [1, 2].map((i) => (form === 'curve' ? (c * (raw[i]![1] - raw[0]![1]) - d * (raw[i]![0] - raw[0]![0])) / l / l : 0)) as [number, number];
+        const deg = Math.max(15, Math.min(75, Math.round((Math.asin(Math.min(1, (0.75 * Math.abs(rise[0] + rise[1])) / 2 / 0.2936)) * 12) / Math.PI) * 15));
+        if (form !== 'curve' || rise[0] * rise[1] > 0) return { type: 'edge', from: a.name, to: b.name, fromAt: '', toAt: '', at: '', ...line, opts: [...list, ...(form === 'curve' ? [`bend ${rise[0] > 0 ? 'left' : 'right'}${deg === 30 ? '' : `=${deg}`}`] : [])] };
+      }
+      for (const [n, i, j] of a === b ? [] : [[a, 0, 1], [b, last, last - 1]] as [Item | null, number, number][]) if (n) {
+        pts[i] = { p: [n.x, n.y], of: n.name, at: '' };
+        // level or upright towards the node: in line with its middle
+        if (form === 'line' && !pts[j]!.of) for (const c of [0, 1]) if (raw[i]![c] === raw[j]![c]) pts[j]!.p[c] = [n.x, n.y][c]!;
+      }
+    }
+    // snapped onto each other: one point
+    const kept = form === 'curve' ? pts : pts.filter((q, i) => !i || q.p.some((v, c) => v !== pts[i - 1]!.p[c]));
+    return { type: 'path', form, pts: kept.length > 1 ? kept : raw.map((p) => ({ p: cents(p) })), closed, ...line };
+  }
+  /** What a reading is called. */
+  const readingName = (s: Shape) => {
+    const [w, h] = [0, 1].map((i) => s.pts[1]![i]! - s.pts[0]![i]!) as [number, number], tip = s.tips.some(Boolean);
+    return s.kind === 'ellipse' ? (Math.abs(Math.log(w / h)) < 0.25 ? 'Circle' : 'Ellipse') : { rectangle: 'Rectangle', polygon: 'Polygon', loop: 'Outline', line: tip ? 'Arrow' : 'Line', polyline: tip ? 'Bent arrow' : 'Corners', curve: tip ? 'Curved arrow' : 'Curve', smooth: tip ? 'Wavy arrow' : 'Wavy line' }[s.kind];
+  };
   // the dialog: an SVG canvas in cm (y up), a tool bar, the selection's inspector, layers, the
   // picture's options, code kept, Mermaid
   const NS = 'http://www.w3.org/2000/svg';
@@ -1368,7 +1491,10 @@ const satexViews = (() => {
       distance = apart(pic.get('node distance'));
       const k1 = picXf(pic.list);
       // the text's coordinates stay; where they land changes with the transform
-      if (k && k1.some((v, i) => v !== k![i])) for (const it of state.items) if (it.at && (it.type === 'node' || it.type === 'matrix')) [it.x, it.y] = fwd(k1, ...back(k, it.x, it.y));
+      if (k && k1.some((v, i) => v !== k![i])) for (const it of state.items) {
+        if (it.at && (it.type === 'node' || it.type === 'matrix')) [it.x, it.y] = fwd(k1, ...back(k, it.x, it.y));
+        if (it.type === 'path') it.pts = it.pts.map((q) => ({ ...q, p: fwd(k1, ...back(k!, q.p[0]!, q.p[1]!)) }));
+      }
       k = k1;
       font = pic.get('font') ?? '';
       tipDefault = pic.get('>') || '';
@@ -1376,6 +1502,11 @@ const satexViews = (() => {
     };
     applyPic();
     for (const it of state.items) if (it.at && (it.type === 'node' || it.type === 'matrix')) [it.x, it.y] = fwd(k!, it.x, it.y);
+    for (const it of state.items) if (it.type === 'path') {
+      it.pts = it.pts.map((q) => ({ ...q, p: fwd(k!, q.p[0]!, q.p[1]!) }));
+      // a box in a turned picture is no box on the canvas
+      if ((it.form === 'rectangle' || it.form === 'ellipse') && (k![1] || k![2])) it.type = 'code';
+    }
     // the keys that change a node's size: not where it stands
     const lookKey = (list?: string[]) => list?.filter((o) => !placement(o) && !['xshift', 'yshift', 'node distance'].includes(kv(o)[0])).join();
     for (const it of state.items) for (const n of it.cells ?? [it]) n.orig = lookKey(n.opts);
@@ -1397,7 +1528,7 @@ const satexViews = (() => {
     const order = R.layers?.order?.length ? R.layers.order : ['main'];
     const layers = [...new Set([...order, ...(R.layers?.declared ?? []), ...state.items.map((i) => i.layer).filter(Boolean)])];
     const hidden = new Set<string>();
-    let tool = 'select', arrow = '->', sel: Item | null = null, pending: string | null = null, box: number[] | null = null, hint = '', anchorsOf: Item | null = null;
+    let tool = 'select', arrow = '->', tipChosen = false, sel: Item | null = null, pending: string | null = null, box: number[] | null = null, hint = '', anchorsOf: Item | null = null;
     const live = () => state.items.filter((i) => !i.deleted);
     const own = () => live().flatMap((i) => (i.type === 'node' ? [i] : i.type === 'matrix' ? i.cells!.filter((c) => !c.deleted) : []));
     const said = new Map<string, string>(state.items.flatMap((i) => i.cells ?? [i]).filter((i) => i.name).map((i): [string, string] => [i.name, i.label]));
@@ -1407,7 +1538,7 @@ const satexViews = (() => {
     // the nodes the run made that no statement here edits: read-only where the run placed them
     const fixed = () => [...run.values()].filter((n) => n.x != null && !gone().has(n.name) && !mats().has(n.name) && !own().some((o) => o.name === n.name)) as Item[];
     const nodes = (): Item[] => [...own(), ...fixed().map((n) => ({ ...n, fixed: true, label: said.get(n.name) ?? n.name }))];
-    const touch = (n: Item) => { n.dirty = true; if (n.parent) n.parent.dirty = true; };
+    const touch = (n: Item) => { drawn = []; n.dirty = true; if (n.parent) n.parent.dirty = true; };
     const lookOf = (n: Item) => [...style, ...expand(n.opts ?? [])];
     const shapeName = (n: Item) => { const e = lookOf(n).map(kv).findLast(([key, v]) => key === 'shape' || (!v && shapes.includes(key))); return e ? e[1] || e[0] : run.get(n.name)?.shape ?? 'rectangle'; };
     const round = (n: Item) => ['circle', 'ellipse'].includes(shapeName(n));
@@ -1468,6 +1599,7 @@ const satexViews = (() => {
       picDirty = v.picDirty;
       docStyles = v.docStyles;
       sel = null;
+      drawn = [];
       applyPic();
       draw();
       fields();
@@ -1479,18 +1611,20 @@ const satexViews = (() => {
     const root = el('div', 'tv-draw');
     const bar = el('div', 'tv-tools');
     const modes = el('div', 'tv-tabs tv-modes');
-    for (const [key, label] of [['select', 'Move'], ['rectangle', 'Rectangle'], ['circle', 'Circle'], ['text', 'Text'], ['connect', 'Connect']]) {
+    for (const [key, label] of [['select', 'Move'], ['rectangle', 'Rectangle'], ['circle', 'Circle'], ['text', 'Text'], ['connect', 'Connect'], ['draw', 'Draw']]) {
       const b = el('button', 'tv-tab', esc(label));
       b.type = 'button';
       b.dataset.tool = key;
-      b.onclick = () => { tool = key; pending = null; draw(); };
+      if (key === 'draw') b.title = 'Draw by hand (D): boxes, circles, lines, arrows';
+      b.onclick = () => useTool(key);
       modes.append(b);
     }
+    const useTool = (key: string) => { tool = key; pending = null; drawn = []; draw(); fields(); };
     const tipOptions = (chosen: string) => ['', ...new Set([...(tips.includes('>') ? [] : ['>']), ...tips])].map((t) => `<option value="${esc(t)}"${t === chosen ? ' selected' : ''}>${esc(t || 'none')}</option>`).join('');
     const arrows = el('select', 'tv-input', tipOptions('>'));
     arrows.ariaLabel = 'arrow tip of new arrows';
     arrows.title = 'The tip new arrows end in';
-    arrows.onchange = () => { arrow = `-${arrows.value}`; };
+    arrows.onchange = () => { arrow = `-${arrows.value}`; tipChosen = true; };
     // the grid: presets, a custom step, snapping; each viewer's own
     const grid = el('span', 'tv-row tv-grid-pick');
     const L = self.satexLengths, gsnap = Object.assign(el('label', 'tv-muted', '<input type="checkbox"> snap'), { title: 'Snap drags to the grid' }), gtick = gsnap.firstChild as HTMLInputElement;
@@ -1550,17 +1684,23 @@ const satexViews = (() => {
       if (it.fixed) return;
       it.deleted = true;
       if (it.parent) it.parent.dirty = true;
-      if (it.type === 'node') for (const e of live()) if (e.type === 'edge' && (e.from === it.name || e.to === it.name)) e.deleted = true;
+      if (it.type === 'node') for (const e of live()) if (e.type === 'edge' ? e.from === it.name || e.to === it.name : e.type === 'path' && e.pts.some((q) => q.of === it.name)) e.deleted = true;
       sel = null;
       draw(true);
       fields();
       done();
     };
-    root.onkeydown = (e) => { if ((e.key === 'Delete' || e.key === 'Backspace') && sel && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target as Element).tagName)) { e.preventDefault(); remove(sel); } };
+    root.onkeydown = (e) => {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test((e.target as Element).tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { e.preventDefault(); remove(sel); }
+      else if (e.key === 'd' || e.key === 'D') { e.preventDefault(); useTool(tool === 'draw' ? 'select' : 'draw'); svg.focus({ preventScroll: true }); }
+      // a tool first, then the dialog
+      else if (e.key === 'Escape' && tool !== 'select') { e.preventDefault(); e.stopPropagation(); useTool('select'); }
+    };
     // Tab walks the nodes and arrows in the text's order, then leaves the canvas
     svg.onkeydown = (e) => {
       if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
-      const list = live().flatMap((i) => (i.type === 'matrix' ? i.cells.filter((c) => !c.deleted) : i.type === 'node' || i.type === 'edge' ? [i] : [])).filter((i) => !i.coordinate && !hidden.has(layerOf(i)));
+      const list = live().flatMap((i) => (i.type === 'matrix' ? i.cells.filter((c) => !c.deleted) : ['node', 'edge', 'path'].includes(i.type) ? [i] : [])).filter((i) => !i.coordinate && !hidden.has(layerOf(i)));
       const next = cycle(list, sel, e.shiftKey);
       if (!next) return;
       e.preventDefault();
@@ -1581,6 +1721,47 @@ const satexViews = (() => {
       side.querySelector('input')?.select();
       done();
     };
+    // drawing by hand: a stroke is at once the statement it looks like, and the last few wait for strokes that belong to
+    // them (a head, the sides of a box); the ink stays until the next one, its other readings one click away
+    let drawn: { strokes: Pt[][]; item: Item; shapes: Shape[]; pick: number }[] = [], wet: SVGElement | null = null;
+    const inkLine = (st: Pt[]) => svgEl('polyline', { class: 'tv-ink', points: st.map(([x, y]) => `${x},${-y}`).join(' ') });
+    const framed = (look: string[]) => (look.map(kv).findLast(([key]) => key === 'draw')?.[1] ?? 'none') !== 'none';
+    const tipIn = (e: Item) => tipsOf(e.arrow !== '-' ? e.arrow : expand(e.opts).findLast(tipsOf) ?? '-') ?? ['', ''];
+    const hand = (): Hand => ({
+      snap, nodes: nodes().filter((n) => !hidden.has(layerOf(n))), lines: live().filter((i) => i.type === 'edge' || i.type === 'path'), size, round, shape: shapeName, framed: (n) => framed(lookOf(n)),
+      tipped: (e) => tipIn(e).some(Boolean), tip: arrow.slice(1) || '>', forced: tipChosen, taken: (n) => nodes().some((o) => o.name === n) || mats().has(n), len: (v) => lenIn(v, lenConv(s.body ?? '')), turned: !!(k![1] || k![2]),
+    });
+    /** The last drawing read as its `pick`ed shape, written in place of what it was. */
+    const read = (d: typeof drawn[number], pick = 0) => {
+      state.items = state.items.filter((i) => i !== d.item);
+      d.pick = pick;
+      add(written(d.shapes[pick]!, hand()));
+      sel = d.item = state.items.at(-1)!;
+      const all = drawn;
+      hint = sel.type === 'node' && relMode() ? relate(sel).hint : '';
+      drawn = all;
+      draw();
+      fields();
+      done();
+    };
+    self.satexStrokes?.pen(svg, {
+      at: (e) => at(e) as Pt, on: () => tool === 'draw',
+      start: (st) => { svg.focus({ preventScroll: true }); svg.append(wet = inkLine(st)); },
+      move: (st) => wet!.setAttribute('points', st.map(([x, y]) => `${x},${-y}`).join(' ')),
+      end: (st) => {
+        wet?.remove();
+        const [x0, y0, x1, y1] = self.satexStrokes.box(st);
+        // a tap selects what it is on
+        if (Math.hypot(x1 - x0, y1 - y0) < 0.12) { sel = onNode(nodes(), size, st[0]!, 0); drawn = []; draw(); return fields(); }
+        for (let n = Math.min(3, drawn.length); n >= 0; n--) {
+          const parts = n ? drawn.slice(-n) : [], strokes = [...parts.flatMap((d) => d.strokes), st], shapes = self.satexStrokes.shapes(strokes);
+          if (!shapes.length) continue;
+          state.items = state.items.filter((i) => !parts.some((d) => d.item === i));
+          drawn = [...drawn.slice(0, drawn.length - n), { strokes, item: null as unknown as Item, shapes, pick: 0 }];
+          return read(drawn.at(-1)!);
+        }
+      },
+    });
     // a pointer gesture on the canvas: `move([x, y])` while it lasts, `up()` at its end
     const gesture = (e: PointerEvent, move: (p: number[]) => void, up: () => void) => {
       try { svg.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
@@ -1686,11 +1867,13 @@ const satexViews = (() => {
     function draw(refit: boolean | 'all' = false) {
       settle();
       for (const b of modes.querySelectorAll('[data-tool]')) { b.classList.toggle('on', b.dataset.tool === tool); b.ariaPressed = String(b.dataset.tool === tool); }
+      svg.dataset.tool = tool;
       trash.disabled = !sel || !!sel.fixed;
       const all = nodes(), by = new Map(all.map((n) => [n.name, n]));
       if (refit || !box) {
         const xs = all.flatMap((n) => [n.x - size(n)[0] / 2, n.x + size(n)[0] / 2]), ys = all.flatMap((n) => [n.y - size(n)[1] / 2, n.y + size(n)[1] / 2]);
         for (const it of live()) for (const [x, y] of it.path ?? []) { const [px, py] = fwd(k!, x, y); xs.push(px); ys.push(py); }
+        for (const it of live()) if (it.type === 'path') for (const { p } of it.pts) { xs.push(p[0]!); ys.push(p[1]!); }
         if (ink) { xs.push(ink.box[0]!, ink.box[2]!); ys.push(ink.box[1]!, ink.box[3]!); }
         const lo = [Math.min(0, ...xs) - 1, Math.min(0, ...ys) - 1], hi = [Math.max(4, ...xs) + 1, Math.max(2, ...ys) + 1];
         let b = [Math.floor(lo[0]), Math.floor(lo[1]), Math.ceil(hi[0]) - Math.floor(lo[0]), Math.ceil(hi[1]) - Math.floor(lo[1])];
@@ -1710,24 +1893,31 @@ const satexViews = (() => {
       const defs = svgEl('defs'), out = [svgEl('path', { class: 'tv-grid', d: lines.join('') || 'M0 0' }), defs];
       const base = stroke(pathStyle), lw = cm(pic.get('line width'));
       // what the run drew of the statements kept as code, else (no run yet) their plain paths
-      if (ink) out.push(ink.el);
-      for (const it of live()) if (it.path && !ink?.of.has(it)) out.push(svgEl('polyline', { class: 'tv-path', points: it.path.map(([x, y]) => { const [px, py] = fwd(k!, x, y); return `${px},${-py}`; }).join(' ') }));
+      if (ink) out.push(ink.el());
+      for (const it of live()) if (it.path && !it.inked) out.push(svgEl('polyline', { class: 'tv-path', points: it.path.map(([x, y]) => { const [px, py] = fwd(k!, x, y); return `${px},${-py}`; }).join(' ') }));
       const shown = (i: Item) => !hidden.has(layerOf(i));
       // in layer order, each layer in the text's order
-      const items = [...live().filter((i) => i.type === 'edge'), ...all].map((i, n): [Item, number] => [i, n]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([i]) => i);
+      const items = [...live().filter((i) => i.type === 'edge' || i.type === 'path'), ...all].map((i, n): [Item, number] => [i, n]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([i]) => i);
       handles.length = 0;
-      for (const it of items.filter(shown)) out.push(it.type === 'edge' ? edgeG(it, by, defs, base, lw) : nodeG(it));
+      for (const it of items.filter(shown)) out.push(it.type === 'edge' ? edgeG(it, by, defs, base, lw) : it.type === 'path' ? pathG(it, by, defs, base, lw) : nodeG(it));
       // the selected arrow's end handles over the nodes they sit on
       out.push(...handles);
       if (anchorsOf) for (const a of Object.keys(COMPASS)) { const [x, y] = anchorAt(anchorsOf, size(anchorsOf), round(anchorsOf), a, rot(anchorsOf)); out.push(svgEl('circle', { class: 'tv-anchor', cx: x, cy: -y, r: 0.06 })); }
-      if (hint && sel && !sel.type?.startsWith('edge')) out.push(Object.assign(svgEl('text', { class: 'tv-hint', x: sel.x, y: -sel.y - size(sel)[1] / 2 - 0.25 }), { textContent: hint }));
+      if (drawn.length && drawn.at(-1)!.item === sel) out.push(...drawn.at(-1)!.strokes.map(inkLine));
+      if (hint && sel && sel.type !== 'edge' && sel.type !== 'path') out.push(Object.assign(svgEl('text', { class: 'tv-hint', x: sel.x, y: -sel.y - size(sel)[1] / 2 - 0.25 }), { textContent: hint }));
       svg.replaceChildren(...out);
       const changed = state.items.filter((i) => i.dirty || i.deleted || i.moved).length + (picDirty ? 1 : 0) + docStyles.filter((d: Rec) => d.isNew || d.deleted || d.body !== d.orig).length;
-      status.textContent = hint || (changed ? `${changed} change${changed > 1 ? 's' : ''} to apply` : tool === 'connect' ? (pending ? `from (${pending}): click the target node` : 'Click the node an arrow starts at') : tool === 'select' ? 'Drag a node to move it. Click one to edit it.' : 'Click the canvas to place a node');
+      status.textContent = hint || (changed ? `${changed} change${changed > 1 ? 's' : ''} to apply` : tool === 'connect' ? (pending ? `from (${pending}): click the target node` : 'Click the node an arrow starts at') : tool === 'select' ? 'Drag a node to move it. Click one to edit it.' : tool === 'draw' ? 'Draw a box, a circle, a line or an arrow' : 'Click the canvas to place a node');
       write.disabled = !changed && !s.wrap;
       layersRow();
       mermaid();
     }
+    /** Where the way from node `p` to `q` leaves its box, at most the share `most` along; a turned node's box is met in its own frame. */
+    const border = (p: Item, q: number[], most = 1) => {
+      const [w, h] = size(p), dx = q[0] - p.x, dy = q[1] - p.y, r = rot(p) * Math.PI / 180, lx = dx * Math.cos(r) + dy * Math.sin(r), ly = dy * Math.cos(r) - dx * Math.sin(r);
+      const t = Math.min(Math.abs(w / 2 / (lx || 1e-9)), Math.abs(h / 2 / (ly || 1e-9)), most);
+      return [p.x + dx * t, p.y + dy * t];
+    };
     function edgeG(e: Item, by: Map<string, Item>, defs: Element, base: Stroke, lw: number | null) {
       const a = by.get(e.from), b = by.get(e.to), g = svgEl('g', { class: `tv-edge${sel === e ? ' on' : ''}` });
       if (!a || !b) return g;
@@ -1737,55 +1927,104 @@ const satexViews = (() => {
       const turn = (look.bend ?? 0) * Math.PI / 180, chord = Math.atan2(b.y - a.y, b.x - a.x);
       const away = (n: Item, ang: number) => [n.x + Math.cos(ang), n.y + Math.sin(ang)];
       // from border to border, or from the anchors the text names
-      // a turned node's box is met in its own frame
-      const cut = (p: Item, q: number[]) => {
-        const [w, h] = size(p), dx = q[0] - p.x, dy = q[1] - p.y, r = rot(p) * Math.PI / 180, lx = dx * Math.cos(r) + dy * Math.sin(r), ly = dy * Math.cos(r) - dx * Math.sin(r);
-        const t = Math.min(Math.abs(w / 2 / (lx || 1e-9)), Math.abs(h / 2 / (ly || 1e-9)), turn ? Infinity : 0.5);
-        return [p.x + dx * t, p.y + dy * t];
-      };
+      const cut = (p: Item, q: number[]) => border(p, q, turn ? Infinity : 0.5);
       const fa = e.fromAt ? anchorAt(a, size(a), round(a), e.fromAt, rot(a)) : null, ta = e.toAt ? anchorAt(b, size(b), round(b), e.toAt, rot(b)) : null;
       const p = fa || cut(a, turn ? away(a, chord + turn) : ta || [b.x, b.y]), q = ta || cut(b, turn ? away(b, chord + Math.PI - turn) : fa || [a.x, a.y]);
       const d = Math.hypot(q[0] - p[0], q[1] - p[1]) * 0.3915;
       const c1 = [p[0] + d * Math.cos(chord + turn), p[1] + d * Math.sin(chord + turn)], c2 = [q[0] + d * Math.cos(chord + Math.PI - turn), q[1] + d * Math.sin(chord + Math.PI - turn)];
-      const color = sel === e ? 'var(--tv-accent)' : look.color ?? 'currentColor';
-      // tips written in the arrow's options, else those a style of it brings (`flow/.style={-Stealth}`)
-      const [st, en] = tipsOf(e.arrow !== '-' ? e.arrow : expand(e.opts).findLast(tipsOf) ?? '-') ?? ['', ''];
-      const tipUrl = en ? marker(defs, en, color, false) : '', tipUrl0 = st ? marker(defs, st, color, true) : '';
-      // the line stops where a concave tip's notch begins, along the line's direction there
-      const back = (u: string, at: number[], ang: number) => { const k = insets.get(u.slice(5, -1)) ?? 0; return [at[0] + k * Math.cos(ang), at[1] + k * Math.sin(ang)]; };
-      const dir = turn ? chord : Math.atan2(q[1] - p[1], q[0] - p[0]), p1 = back(tipUrl0, p, dir + turn), q1 = back(tipUrl, q, dir + Math.PI - turn);
+      const T = tipsOn(e, defs, look), { back } = T;
+      const dir = turn ? chord : Math.atan2(q[1] - p[1], q[0] - p[0]), p1 = back(0, p, dir + turn), q1 = back(1, q, dir + Math.PI - turn);
       const path = turn ? `M${p1[0]} ${-p1[1]}C${c1[0]} ${-c1[1]} ${c2[0]} ${-c2[1]} ${q1[0]} ${-q1[1]}` : `M${p1[0]} ${-p1[1]}L${q1[0]} ${-q1[1]}`;
       const mid = turn ? [0, 1].map((i) => (p[i] + 3 * c1[i] + 3 * c2[i] + q[i]) / 8) : [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-      const line = svgEl('path', { d: path });
-      if (look.color) line.style.stroke = look.color;
-      if (look.width ?? lw) line.style.strokeWidth = String(Math.max(look.width ?? lw!, 0.012));
-      if (look.dash) line.style.strokeDasharray = look.dash;
-      if (look.opacity != null) line.style.opacity = String(look.opacity);
-      if (en) line.setAttribute('marker-end', tipUrl);
-      if (st) line.setAttribute('marker-start', tipUrl0);
-      // a band of HIT_PX screen pixels, however far the view is zoomed out
-      const hit = svgEl('path', { d: path, class: 'tv-hit' });
-      hit.style.strokeWidth = String(HIT_PX / (svg.getScreenCTM()?.a || 60));
-      g.append(hit, line);
+      T.lay(g, path, lw);
       if (e.label) {
         // `sloped`: along the line, never upside down
         const deg = chord * 180 / Math.PI, slope = /\bsloped\b/.test(String(e.at)) ? deg > 90 ? deg - 180 : deg <= -90 ? deg + 180 : deg : 0;
         g.append(Object.assign(svgEl('text', { x: mid[0], y: -mid[1] + (slope && /\bbelow\b/.test(String(e.at)) ? 0.2 : -0.15), ...(slope ? { transform: `rotate(${-slope} ${mid[0]} ${-mid[1]})` } : {}) }), { textContent: plain(e.label) }));
       }
-      g.onpointerdown = (ev) => { ev.stopPropagation(); ev.preventDefault(); svg.focus({ preventScroll: true }); sel = e; draw(); fields(); };
-      if (sel === e) for (const [which, [x, y]] of [['from', p], ['to', q]] as ['from' | 'to', number[]][]) {
-        const h = svgEl('circle', { class: 'tv-handle', cx: x, cy: -y, r: 0.09 });
-        h.append(Object.assign(svgEl('title'), { textContent: `Drag onto an anchor of a node` }));
-        endDrag(h, e, which);
-        handles.push(h);
-      }
+      g.onpointerdown = (ev) => press(ev, e);
+      if (sel === e) for (const [which, [x, y]] of [['from', p], ['to', q]] as ['from' | 'to', number[]][]) endDrag(handle(x!, y!, 'Drag onto an anchor of a node'), e, which);
+      return g;
+    }
+    const press = (ev: Event, e: Item) => { ev.stopPropagation(); ev.preventDefault(); svg.focus({ preventScroll: true }); sel = e; draw(); fields(); };
+    const handle = (x: number, y: number, title: string) => {
+      const h = svgEl('circle', { class: 'tv-handle', cx: x, cy: -y, r: 0.09 });
+      h.append(Object.assign(svgEl('title'), { textContent: title }));
+      handles.push(h);
+      return h;
+    };
+    /** The tips of arrow `e` as markers: `back` where the line stops for one (a concave tip's notch), `lay` its line and the band that takes its clicks. */
+    function tipsOn(e: Item, defs: Element, look: Stroke) {
+      const color = sel === e ? 'var(--tv-accent)' : look.color ?? 'currentColor';
+      // tips written in the arrow's options, else those a style of it brings (`flow/.style={-Stealth}`)
+      const urls = tipIn(e).map((t, i) => (t ? marker(defs, t, color, !i) : ''));
+      return {
+        back: (which: 0 | 1, at: number[], ang: number) => { const k = insets.get(urls[which]!.slice(5, -1)) ?? 0; return [at[0]! + k * Math.cos(ang), at[1]! + k * Math.sin(ang)]; },
+        lay(g: SVGElement, d: string, lw: number | null, seen = true) {
+          const line = svgEl('path', { d }), hit = svgEl('path', { d, class: 'tv-hit' });
+          if (look.color) line.style.stroke = look.color;
+          if (look.width ?? lw) line.style.strokeWidth = String(Math.max(look.width ?? lw!, 0.012));
+          if (look.dash) line.style.strokeDasharray = look.dash;
+          if (look.opacity != null) line.style.opacity = String(look.opacity);
+          if (urls[1]) line.setAttribute('marker-end', urls[1]);
+          if (urls[0]) line.setAttribute('marker-start', urls[0]);
+          // a band of HIT_PX screen pixels, however far the view is zoomed out
+          hit.style.strokeWidth = String(HIT_PX / (svg.getScreenCTM()?.a || 60));
+          g.append(hit);
+          if (seen) g.append(line);
+        },
+      };
+    }
+    /** A path's points where the canvas has them: an end on a node at its border, or at the anchor the text names. */
+    const pointsOf = (e: Item, by: Map<string, Item>): number[][] => {
+      const raw = e.pts.map((q) => { const n = q.of && by.get(q.of); return n ? q.at ? anchorAt(n, size(n), round(n), q.at, rot(n)) : [n.x, n.y] : q.p; });
+      return raw.map((p, i) => { const { of, at } = e.pts[i]!, n = of && !at && e.form !== 'smooth' ? by.get(of) : null; return n && !n.coordinate ? border(n, raw[i ? i - 1 : 1]!) : p; });
+    };
+    function pathG(e: Item, by: Map<string, Item>, defs: Element, base: Stroke, lw: number | null) {
+      const g = svgEl('g', { class: `tv-edge${sel === e ? ' on' : ''}` }), P = pointsOf(e, by), xy = (p: number[]) => `${+p[0]!.toFixed(4)} ${+(-p[1]!).toFixed(4)}`, n = P.length - 1;
+      const T = tipsOn(e, defs, { ...base, ...Object.fromEntries(Object.entries(stroke(e.opts)).filter(([, v]) => v != null)) } as Stroke);
+      const [a, b] = [P[0]!, P[1]!], [rx, ry] = [Math.abs(b[0]! - a[0]!) / 2, Math.abs(b[1]! - a[1]!) / 2], to = (p: number[], q: number[]) => Math.atan2(q[1]! - p[1]!, q[0]! - p[0]!);
+      const Q = e.closed ? P : P.map((p, i) => (i === 0 ? T.back(0, p, to(p, P[1]!)) : i === n ? T.back(1, p, to(p, P[n - 1]!)) : p));
+      // TikZ's `smooth` (tension 0.55): each control point 0.1526 of the way between its neighbours
+      const bend = (i: number, j: number, sign: number) => { const m = P.length, q = (l: number) => Q[e.closed ? (l + m) % m : Math.max(0, Math.min(n, l))]!, p = q(i); return i === j ? p : [0, 1].map((c) => p[c]! + sign * 0.1526 * (q(i + 1)[c]! - q(i - 1)[c]!)); };
+      const d = e.form === 'rectangle' ? `M${xy(a)}H${b[0]}V${-b[1]!}H${a[0]}Z` : e.form === 'ellipse' ? `M${xy([a[0]!, (a[1]! + b[1]!) / 2])}a${rx} ${ry} 0 1 0 ${b[0]! - a[0]!} 0a${rx} ${ry} 0 1 0 ${a[0]! - b[0]!} 0Z`
+        : e.form === 'curve' ? `M${xy(Q[0]!)}C${Q.slice(1).map(xy).join(' ')}`
+        : e.form === 'smooth' ? `M${xy(Q[0]!)}${(e.closed ? [...Q, Q[0]!] : Q).slice(1).map((p, i) => `C${xy(!e.closed && !i ? Q[0]! : bend(i, -1, 1))} ${xy(!e.closed && i + 1 === n ? p : bend(i + 1, -1, -1))} ${xy(p)}`).join('')}`
+        : `M${Q.map(xy).join('L')}${e.closed ? 'Z' : ''}`;
+      // one the text has is as the run drew it until it is edited
+      T.lay(g, d, lw, !e.inked || !!e.dirty || sel === e);
+      g.onpointerdown = (ev) => {
+        press(ev, e);
+        const [x0, y0] = at(ev), from = e.pts;
+        let moved = false;
+        gesture(ev, ([x, y]) => {
+          if (!moved && Math.hypot(x! - x0!, y! - y0!) < 0.05 || from.every((q) => q.of)) return;
+          moved = true;
+          e.pts = from.map((q) => (q.of ? q : { p: [q.p[0]! + snap(x! - x0!), q.p[1]! + snap(y! - y0!)] }));
+          touch(e);
+          draw();
+        }, () => { if (moved) done(); });
+      };
+      if (sel === e) P.forEach((p, i) => {
+        const h = handle(p[0]!, p[1]!, 'Drag to move this point'), joins = !e.closed && (e.form === 'line' || e.form === 'curve') && (i === 0 || i === n);
+        h.onpointerdown = (ev) => {
+          ev.stopPropagation();
+          gesture(ev, (q) => {
+            const on = joins ? onNode(nodes(), size, q) : null;
+            e.pts = e.pts.map((o, j) => (j !== i ? o : on ? { p: [on.x, on.y], of: on.name, at: '' } : { p: q.map(snap) }));
+            hint = on ? `on (${on.name})` : `(${back(k!, e.pts[i]!.p[0]!, e.pts[i]!.p[1]!).map(fmt).join(', ')})`;
+            touch(e);
+            draw();
+          }, done);
+        };
+      });
       return g;
     }
     const handles: SVGElement[] = [];
     function nodeG(n: Item) {
       const look = lookOf(n), [w, h] = size(n), shape = shapeName(n), o = new Map(look.map(kv));
-      const drawn = (look.map(kv).findLast(([key]) => key === 'draw')?.[1] ?? 'none') !== 'none' || n.fixed;
-      const g = svgEl('g', { class: `tv-node${n.fixed ? ' fixed' : ''}${drawn ? '' : ' bare'}${sel === n ? ' on' : ''}${pending === n.name ? ' pending' : ''}` });
+      const outlined = framed(look) || n.fixed;
+      const g = svgEl('g', { class: `tv-node${n.fixed ? ' fixed' : ''}${outlined ? '' : ' bare'}${sel === n ? ' on' : ''}${pending === n.name ? ' pending' : ''}` });
       const rc = o.has('rounded corners') ? cm(o.get('rounded corners')) ?? 4 * PT : 0;
       // a shape but the rectangle (rounded corners its own) is TeX's sample, stretched to the node's box
       const smp = shape !== 'rectangle' && shapeInfo.get(shape)?.sample;
@@ -1817,7 +2056,7 @@ const satexViews = (() => {
       else if (bg) t.style.fill = 0.3 * bg[0] + 0.59 * bg[1] + 0.11 * bg[2] > 0.45 ? '#000' : '#fff';
       ink.append(t);
       if (n.fixed) g.append(Object.assign(svgEl('title'), { textContent: `${n.name}: made by code, kept as it is` }));
-      else if (!drawn) g.append(Object.assign(svgEl('title'), { textContent: `${n.name}: no outline drawn (no draw key), the faint frame shows its size` }));
+      else if (!outlined) g.append(Object.assign(svgEl('title'), { textContent: `${n.name}: no outline drawn (no draw key), the faint frame shows its size` }));
       drag(g, n);
       return g;
     }
@@ -1865,12 +2104,12 @@ const satexViews = (() => {
         return i;
       };
       const isShape = (o: string) => { const [key, v] = kv(o); return key === 'shape' || (!v && shapes.includes(key)); };
-      const shapeKeys = new Set<string>(shapeInfo.get(it.type === 'edge' ? '' : shapeName(it))?.keys.map((x: Rec) => x.name));
+      const shapeKeys = new Set<string>(shapeInfo.get(it.type === 'node' ? shapeName(it) : '')?.keys.map((x: Rec) => x.name));
       const handled = (o: string) => isShape(o) || o === it.place?.opt || tipsOf(o) || SHIFTS.includes(kv(o)[0]) || shapeKeys.has(kv(o)[0]);
       const head = el('div', 'tv-row');
-      head.append(el('b', 'tv-muted', esc(it.type === 'edge' ? `${it.from} ${it.arrow === '-' ? '--' : it.arrow} ${it.to}` : `(${it.name})${it.parent ? ` in matrix (${it.parent.name})` : ''}`)));
+      head.append(el('b', 'tv-muted', esc(it.type === 'path' ? 'path' : it.type === 'edge' ? `${it.from} ${it.arrow === '-' ? '--' : it.arrow} ${it.to}` : `(${it.name})${it.parent ? ` in matrix (${it.parent.name})` : ''}`)));
       if (it.place) head.append(el('span', 'tv-muted', esc(`placed ${it.place.opt ?? `at (${it.place.of}) shifted`}: drag to change`)));
-      if (it.type !== 'edge' && !it.parent && !it.cell) {
+      if (it.type === 'node' && !it.parent && !it.cell) {
         // the lock: this node stays relative to a neighbour, whatever the global toggle says
         const lock = Object.assign(el('label', 'tv-muted', '<input type="checkbox"> keep relative'), { title: 'Drags write this node relative to a neighbour, never at (x,y)' });
         (lock.firstChild as HTMLInputElement).checked = keep(it);
@@ -1884,13 +2123,20 @@ const satexViews = (() => {
         };
         head.append(lock);
       }
-      side.append(head, grid);
-      if (it.type === 'edge') {
-        row('label', input(it.label, 'label on the arrow', (v: string) => { it.label = v; }));
-        const lat = row('label at', input((it.label ? it.at || 'above' : it.at) as string, 'above, below left, sloped, near end', (v: string) => { it.at = v.trim(); }));
-        lat.setAttribute('list', 'tv-label-at');
-        grid.append(el('datalist', '', ['above', 'below', 'left', 'right', 'above left', 'above right', 'below left', 'below right', 'midway', 'near start', 'near end', 'sloped, above', 'swap'].map((w) => `<option value="${w}">`).join('')));
-        (grid.lastChild as Element).id = 'tv-label-at';
+      side.append(head);
+      // the other shapes the last drawing may be
+      const d = drawn.at(-1);
+      if (d?.item === it) {
+        const chips = el('div', 'tv-row tv-readings', '<span class="tv-muted">Drawn as</span>'), names = new Map<string, number>();
+        d.shapes.forEach((x, i) => { const name = readingName(x); if (!names.has(name) && (i === d.pick || x.err < d.shapes[0]!.err + 0.1) && names.size < 5) names.set(name, i); });
+        for (const [name, i] of names) {
+          const b = Object.assign(el('button', 'tv-chip', esc(name)), { type: 'button', ariaPressed: String(name === readingName(d.shapes[d.pick]!)), onclick: () => read(d, i) });
+          chips.append(b);
+        }
+        side.append(chips);
+      }
+      side.append(grid);
+      const tipRows = () => {
         const [st, en] = tipsOf(it.arrow) ?? ['', ''];
         const tip = (which: 0 | 1, value: string) => {
           const wrap = el('span', 'tv-row');
@@ -1903,6 +2149,14 @@ const satexViews = (() => {
         };
         row('start tip', tip(0, st));
         row('end tip', tip(1, en));
+      };
+      if (it.type === 'path') { if (!it.closed && it.form !== 'rectangle' && it.form !== 'ellipse') tipRows(); } else if (it.type === 'edge') {
+        row('label', input(it.label, 'label on the arrow', (v: string) => { it.label = v; }));
+        const lat = row('label at', input((it.label ? it.at || 'above' : it.at) as string, 'above, below left, sloped, near end', (v: string) => { it.at = v.trim(); }));
+        lat.setAttribute('list', 'tv-label-at');
+        grid.append(el('datalist', '', ['above', 'below', 'left', 'right', 'above left', 'above right', 'below left', 'below right', 'midway', 'near start', 'near end', 'sloped, above', 'swap'].map((w) => `<option value="${w}">`).join('')));
+        (grid.lastChild as Element).id = 'tv-label-at';
+        tipRows();
         row('anchors', el('span', 'tv-muted', esc(`${it.fromAt || 'border'} → ${it.toAt || 'border'}: drag an end onto a node's anchor`)));
       } else {
         row('text', input(it.label, 'text', (v: string) => { it.label = v; }));
@@ -1965,23 +2219,46 @@ const satexViews = (() => {
     };
     /** The run's drawing (`s.sketch`) of what the canvas does not draw itself: the statements kept as code, the arrows
      * between nodes it does not know. Each path and text names the place of its call; `box` in cm, y up. */
-    const ink = ((): { el: SVGElement; box: number[]; of: Set<Item> } | null => {
+    const ink = ((): { el(): SVGElement; box: number[] } | null => {
       if (!s.sketch || !s.body_at) return null;
       const starts = [0, ...[...s.body.matchAll(/\n/g)].map((m) => m.index! + 1)], [line, col] = s.body_at, of = new Set<Item>();
       let end = 0;
       const ends = state.items.map((i) => (end += i.text?.length ?? 0)), known = new Set(nodes().map((n) => n.name));
-      const own = ({ at }: Rec) => {
-        const from = !at ? -1 : at[0] === line ? at[1] - col : (starts[at[0] - line] ?? NaN) + at[1] - 1, it = from >= 0 ? state.items[ends.findIndex((e) => from < e)] : undefined;
+      const whose = new Map<Rec, Item>();
+      const own = (what: Rec) => {
+        const at = what.at, from = !at ? -1 : at[0] === line ? at[1] - col : (starts[at[0] - line] ?? NaN) + at[1] - 1, it = from >= 0 ? state.items[ends.findIndex((e) => from < e)] : undefined;
         if (it && (it.type === 'node' || it.type === 'matrix' || it.type === 'edge' && known.has(it.from) && known.has(it.to))) return false;
-        if (it) of.add(it);
+        if (it) { of.add(it); whose.set(what, it); it.inked ??= of.size; }
         return true;
       };
       const paths = s.sketch.paths.filter(own), texts = s.sketch.texts.filter(own);
       if (!paths.length && !texts.length) return null;
-      const host = el('div', '', self.satexSketch.svg({ ...s.sketch, box: null, paths, texts }, 1)).firstElementChild as SVGElement;
-      const [x, y, w, h] = ['x', 'y', 'w', 'h'].map((a) => +host.dataset[a]! * PT) as [number, number, number, number];
-      for (const [a, v] of Object.entries({ x, y, width: w, height: h, overflow: 'visible' })) host.setAttribute(a, String(v));
-      return { el: host, box: [x, -y - h, x + w, -y], of };
+      const make = (paths: Rec[], texts: Rec[]): [SVGElement, number[]] => {
+        const host = el('div', '', self.satexSketch.svg({ ...s.sketch, box: null, paths, texts }, 1)).firstElementChild as SVGElement;
+        const [x, y, w, h] = ['x', 'y', 'w', 'h'].map((a) => +host.dataset[a]! * PT) as [number, number, number, number];
+        for (const [a, v] of Object.entries({ x, y, width: w, height: h, overflow: 'visible' })) host.setAttribute(a, String(v));
+        return [host, [x, -y - h, x + w, -y]];
+      };
+      // a path stands where the run drew it, else (a style moves it) it is code
+      const by = new Map(nodes().map((n) => [n.name, n]));
+      for (const it of of) if (it.type === 'path') {
+        const xs = paths.filter((p: Rec) => whose.get(p) === it).flatMap((p: Rec) => (p.d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number)), at = pointsOf(it, by).filter((_, i) => it.form !== 'curve' || i % 3 === 0);
+        if (at.some(([x, y]) => !xs.some((v: number, i: number) => i % 2 === 0 && (it.form === 'ellipse' || Math.hypot(v * PT - x!, -xs[i + 1]! * PT - y!) < 0.4)))) it.type = 'code';
+      }
+      // what an edited path was drawn as goes
+      const left = (p: Rec) => { const it = whose.get(p); return it?.type !== 'path' || state.items.some((i) => i.inked === it.inked && !i.dirty && !i.deleted && sel !== i); };
+      let last = '', shown = make(paths, texts);
+      const box = shown[1];
+      return {
+        box,
+        el() {
+          const [p, t] = [paths.filter(left), texts.filter(left)], key = [...p, ...t].map((x: Rec) => [...paths, ...texts].indexOf(x)).join();
+          if (key !== last && (p.length || t.length)) shown = make(p, t);
+          else if (!p.length && !t.length) shown = [svgEl('g'), box];
+          last = key;
+          return shown[0];
+        },
+      };
     })();
     // what stays code: listed read-only, never dropped
     const code = state.items.filter((i) => i.type === 'code' && i.code.trim());
@@ -2012,7 +2289,7 @@ const satexViews = (() => {
     relRow.append(relBox, relAll);
     const picture = () => {
       settings.replaceChildren(settings.firstChild!, relRow);
-      settings.append(props({ get: () => pic.list.map((e) => e[2]), set: picSet, skip: (o: string) => STYLE_DEF.test(kv(o)[0]), label: 'Add a picture option' }));
+      settings.append(props({ get: () => pic.list.map((e) => e[2]), set: picSet, skip: (o: string) => STYLE_DEF.test(kv(o)[0]), label: 'Add a picture key' }));
     };
     picture();
     // named styles: the picture's (`box/.style={…}` in its options) and the document's (`\tikzset`), each
@@ -2102,7 +2379,7 @@ const satexViews = (() => {
     function mermaid() {
       const edges = live().filter((i) => i.type === 'edge');
       if (!typed) text.value = mermaidOut(nodes(), edges);
-      const lost = mermaidLoss(own(), edges, code.length);
+      const lost = mermaidLoss(own(), edges, code.length + live().filter((i) => i.type === 'path').length);
       loss.textContent = lost.length ? `Not in the flowchart: ${lost.join(', ')}.` : '';
     }
     mer.append(text, loss, mrow);
@@ -2325,9 +2602,10 @@ const satexViews = (() => {
       b.onclick = () => { tool = key!; draw(); };
       modes.append(b);
     }
-    const trash = el('button', 'tv-button tv-danger sd-icon', 'Delete');
+    const trash = el('button', 'tv-button tv-danger sd-icon', TRASH);
     trash.type = 'button';
     trash.title = 'Delete the selected part (Del)';
+    trash.ariaLabel = 'Delete the selected part';
     const remove = () => {
       if (!sel) return;
       // wires at a gate's anchors stay where they end: its name is gone
@@ -3447,7 +3725,7 @@ const satexViews = (() => {
       const kept = typed[key] && Math.abs(L.sp(typed[key]!, opt())! - now) <= 1 ? typed[key] : null;
       const w = L.field({
         value: kept ?? L.show(now, unit, { per, decimals: s.decimals ?? 2 }), label, bare: true,
-        ok: (t: string) => t.trim() && L.sp(t, opt()) == null ? 'the page cannot measure that here: a number with a unit (2cm, 1.5in, 12pt)' : '',
+        ok: (t: string) => t.trim() && L.sp(t, opt()) == null ? L.CANNOT : '',
         onvalue: (t: string) => { const v = L.sp(t, opt()); if (t === '' || v == null) return; typed[key] = t; (f ?? ((sp: number) => { st[key] = sp; }))(v); paint(); },
         oncommit: touch,
       });
@@ -3900,7 +4178,7 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
 .tv-md-add { align-self: flex-start; } .tv-md-add[aria-pressed=true] { border-color: var(--tv-accent); }
 @media (max-width: 560px) { .tv-field { grid-template-columns: 1fr; gap: .15rem; } .tv-field > .sd-err { grid-column: auto; } }
 @media (max-width: 560px) { .tv-color { grid-template-columns: 1fr; } .tv-pick { max-width: 16rem; } }
-.tv-draw { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: .5rem; min-width: min(40rem, 100%); height: min(calc(90vh - 6rem), 48rem); } .tv-tools { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+.tv-draw { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: .5rem; min-width: min(40rem, 100%); height: min(calc(90vh - 6rem), 48rem); } .tv-tools { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
 .tv-circuit .tv-modes { flex-wrap: wrap; } .tv-draw-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(17rem, 24rem); gap: .7rem; min-height: 0; }
 .tv-draw-main > .tv-canvas { height: 100%; max-height: none; min-height: 16rem; }
 .tv-draw-side { display: flex; flex-direction: column; gap: .5rem; overflow: auto; min-height: 0; padding-right: .2rem; } .tv-draw-side .tv-inspector { grid-template-columns: 1fr; }
@@ -3936,6 +4214,8 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
 .tv-tip-preview { height: 1rem; width: 2.2rem; object-fit: cover; object-position: right; flex: none; border-radius: 4px; }
 .tv-inspector .tv-row { display: flex; gap: .3rem; align-items: center; min-width: 0; } .tv-inspector .tv-row select { flex: 1; min-width: 0; }
 .tv-layers { flex-wrap: wrap; gap: .3rem; align-items: center; } .tv-off { opacity: .55; }
+.tv-ink { fill: none; stroke: var(--tv-accent); stroke-width: .04; stroke-linecap: round; stroke-linejoin: round; opacity: .45; pointer-events: none; } .tv-readings { flex-wrap: wrap; }
+.tv-canvas[data-tool=draw] { cursor: crosshair; } .tv-canvas[data-tool=draw] * { cursor: inherit; }
 .tv-path { fill: none; stroke: var(--tv-muted); stroke-width: .03; stroke-dasharray: .1 .07; }
 .tv-kept pre { margin: .15rem 0; padding: .3rem .5rem; border-radius: 6px; background: var(--tv-sunk); font-size: .75rem; white-space: pre-wrap; color: var(--tv-muted); }
 .tv-mermaid summary { cursor: pointer; font-size: .82rem; color: var(--tv-muted); } .tv-mermaid textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; margin: .4rem 0; }
@@ -4449,6 +4729,6 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     }
     return out;
   };
-  return { followRows, rowsWin, rowsOf, complete: { rank, scattered, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
+  return { followRows, rowsWin, rowsOf, complete: { rank, scattered, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, written, readingName, nextName, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
 })();
 self.satexViews = satexViews;

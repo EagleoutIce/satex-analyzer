@@ -2,6 +2,8 @@
 // size and theme. Scenario fields: `check` (what is drawn and asserted), `size` ([w, h], default the suite's), `theme`.
 import { readFileSync } from 'node:fs';
 import { sleep } from '../lib.mjs';
+import { setText } from '../engine.mjs';
+import { open } from './tikz.mjs';
 
 const J = JSON.stringify;
 /** The pad's inked pixels. */
@@ -33,6 +35,7 @@ export async function draw(p, sc) {
     await p.s('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 });
     await p.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: sc.theme ?? 'light' }] });
   }
+  if (sc.text) { await open(p, 'hello.tex'); await setText(p, sc.text.replace('|', '')); await p.key('ArrowLeft'); for (let k = sc.text.split('|')[1].length; k > 1; k--) await p.key('ArrowLeft'); }
   await p.eval(`document.getElementById('draw-open').click()`);
   if (!await p.until(`document.getElementById('play-draw').open && document.getElementById('draw-pad').getBoundingClientRect().width > 50`, 10000)) throw new Error('the Draw dialog did not open');
   const text0 = await p.eval('satexHealth().text');
@@ -78,6 +81,71 @@ export async function draw(p, sc) {
       (r.info.ranks ??= {})[name] = k < 0 ? null : k + 1;
       if (k < 0 || k >= sc.top) fail(`${name}: want a place in the first ${sc.top}, got ${k < 0 ? `none of ${rows.length}` : k + 1} (top: ${rows.slice(0, 3).join(' | ').slice(0, 120)})`);
     }
+  } else if (sc.check === 'ink') {
+    // formulas drawn as a whole, each symbol read: in pixels of the wide pad (512 x 256), put in and inserted as one
+    await p.click('#draw-search');
+    await p.eval(`document.activeElement.blur()`);
+    await p.key('f');
+    if (!await p.until(`!document.getElementById('draw-f').hidden && document.getElementById('draw-pad').width === 512`, 5000)) throw new Error('F opens no formula pad');
+    const px = (...pts) => stroke(p, pts.map(([x, y]) => [x / 512, y / 256]));
+    const circle = (cx, cy, rx, ry, from, to, n = 16) => Array.from({ length: n + 1 }, (_, i) => { const t = from + (to - from) * i / n; return [cx + rx * Math.cos(t), cy + ry * Math.sin(t)]; });
+    const read = async (want, name) => {
+      const src = () => p.eval(`document.querySelector('#draw-f-ink code')?.textContent ?? ''`);
+      if (!await p.until(`document.querySelector('#draw-f-ink code')?.textContent === ${J(want)}`, 20000)) fail(`${name}: want ${want}, read ${await src()}`);
+      (r.info.parts ??= {})[name] = await p.eval(`[...document.querySelectorAll('#draw-f-ink [data-part]')].map((b) => b.title)`);
+      await p.shot(`${sc.name}-${name}.png`);
+      const fit = await p.eval(`(() => { const d = document.getElementById('play-draw').getBoundingClientRect(), list = document.getElementById('draw-list').getBoundingClientRect(); return { out: [...document.querySelectorAll('#draw-f button, #draw-f input, #draw-pad')].filter((e) => { const b = e.getBoundingClientRect(); return b.width && (b.left < d.left - 0.5 || b.right > d.right + 0.5); }).map((e) => e.id || e.title), over: document.documentElement.scrollWidth > innerWidth, pad: document.getElementById('draw-pad').getBoundingClientRect().width, list: list.height }; })()`);
+      (r.info.fit ??= {})[name] = fit;
+      if (fit.out.length || fit.over) fail(`${name}: does not fit: ${J(fit)}`);
+    };
+    // the pad stays where it is while the readings appear, or the next stroke misses it
+    const top = () => p.eval(`document.getElementById('draw-pad').getBoundingClientRect().top`), top0 = await top();
+    // x^2 + 1/2
+    await px([40, 100], [58, 125], [80, 155]);
+    await px([82, 100], [60, 128], [38, 156]);
+    await px([100, 72], [106, 62], [116, 60], [123, 68], [120, 80], [108, 94], [98, 104], [112, 103], [128, 104]);
+    await px([165, 128], [190, 129], [215, 128]);
+    await px([190, 102], [191, 128], [190, 154]);
+    await px([275, 128], [320, 127], [365, 128]);
+    await px([308, 70], [321, 56], [321, 85], [322, 112]);
+    await px([300, 160], [308, 146], [322, 144], [332, 154], [326, 170], [312, 186], [299, 200], [318, 199], [338, 200]);
+    if (Math.abs(await top() - top0) > 1) fail(`the pad moved by ${await top() - top0} px while drawing`);
+    await read('x^2+\\frac{1}{2}', 'sum');
+    // another reading, then the first one again; Ctrl+Z takes the last stroke back, not the field's text
+    await p.eval(`document.querySelector('#draw-f-ink [data-part="0"]').click()`);
+    const was = await p.eval(`document.querySelector('#draw-f-ink code').textContent`);
+    await p.eval(`document.querySelector('#draw-f-ink [data-read]').click()`);
+    if (await p.eval(`document.querySelector('#draw-f-ink code').textContent`) === was) fail('another reading does not take');
+    await p.eval(`document.querySelector('#draw-f-ink [data-read="0"]').click()`);
+    if (await p.eval(`document.querySelector('#draw-f-ink code').textContent`) !== was) fail('the first reading does not come back');
+    await chord(p, 'z');
+    // the fraction loses its denominator
+    if (!await p.until(`!document.querySelector('#draw-f-ink code').textContent.includes('2}')`, 5000)) fail(`Ctrl+Z does not take the last symbol back: ${await p.eval(`document.querySelector('#draw-f-ink code').textContent`)}`);
+    await chord(p, 'z', true);
+    if (!await p.until(`document.querySelector('#draw-f-ink code').textContent === ${J(was)}`, 5000)) fail('Ctrl+Shift+Z does not bring it back');
+    await p.click('#draw-f-take');
+    if (!await p.until(`document.getElementById('draw-f-src').value === 'x^2+\\\\frac{1}{2}' && document.getElementById('draw-f-ink').hidden`, 5000)) fail(`not put in: ${await p.eval(`document.getElementById('draw-f-src').value`)}`);
+    if (await p.eval(INK)) fail('the ink stays after it was put in');
+    // + sqrt(alpha), by the document's own name for it, inserted straight from the ink
+    await px([30, 128], [55, 129], [80, 128]);
+    await px([55, 102], [56, 128], [55, 154]);
+    await px([120, 140], [135, 130], [158, 200], [190, 60], [270, 59], [360, 60]);
+    await px([300, 98], [285, 125], [268, 150], [248, 152], [238, 136], [244, 114], [260, 106], [276, 120], [290, 146], [304, 152]);
+    await read('+\\sqrt{\\al}', 'root');
+    r.shot = await p.shot(`${sc.name}.png`);
+    await p.key('Escape');
+    if (!await p.eval(`document.getElementById('play-draw').open && document.getElementById('draw-f').hidden`)) fail('Escape closes more than the formula');
+    if (await p.eval(INK) === 0) fail('Escape drops the ink');
+    await p.key('f');
+    await p.until(`!!document.querySelector('#draw-f-ink code')`, 5000);
+    const t0 = Date.now();
+    await p.click('#draw-f-insert');
+    const want = 'x^2+\\frac{1}{2}+\\sqrt{\\al}';
+    if (!await p.until(`satexHealth().text.includes(${J(want)})`, 15000)) fail(`not inserted: ${J((await p.eval('satexHealth().text')).slice(0, 400))}`);
+    r.info.insertMs = Date.now() - t0;
+    r.info.text = await p.eval('satexHealth().text');
+    if (!/^Text .*al\}.*\n\\end\{document\}/m.test(r.info.text)) fail(`not at the caret: ${J(r.info.text)}`);
+    return r;
   } else if (sc.check === 'formula') {
     // the formula bar: a fraction's slots filled by typing and Tab, a superscript, then Insert
     await p.click('#draw-formula');

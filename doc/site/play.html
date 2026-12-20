@@ -45,7 +45,7 @@
       <div id="play-termbody">
       <div id="play-out" class="term-out" hidden>
         <div class="grip term-grip" id="play-termgrip" role="separator" aria-orientation="horizontal" aria-label="resize the output" title="drag to resize"></div>
-        <div class="term-head"><span>Output</span> <code id="play-cmd">satex lint</code><button id="play-outclose" class="small ghost close" type="button" title="close the output">×</button></div>
+        <div class="term-head"><span>Output</span> <code id="play-cmd">satex lint</code><button id="play-outclose" class="small ghost close" type="button" title="close the output" aria-label="close the output">×</button></div>
         <div id="play-output" class="output"></div>
       </div>
       <label class="ask cmd"><span>$ satex</span><input id="play-args" value="lint" spellcheck="false" autocomplete="off" aria-label="satex command" aria-controls="play-complete"
@@ -145,7 +145,7 @@
       <footer><span id="cfg-total" class="muted"></span><label class="ts-toggle" title="hide each setting's description and example until its row is clicked"><span>compact</span><input type="checkbox" id="cfg-compact" role="switch"></label><label class="ts-toggle" title="dev mode: a trace shows the abstract domains at each step (paths, stacks, bindings), and the editor menu offers “Inspect state here”"><span>dev mode</span><input type="checkbox" id="cfg-dev" role="switch"></label><button type="button" class="small ghost" id="cfg-reset">Reset all</button><button type="button" class="small ghost" id="cfg-reset-view" title="Forget the kept view: panels, tabs, cursor places, zoom, PDF toggles, dialog places. Edits, the theme and satex.yaml stay.">Reset view</button></footer></dialog>
     <dialog id="play-finder" class="finder" aria-label="search the project">
       <div class="finder-head"><span class="finder-modes" role="group"><button type="button" class="small ghost" data-mode="files" title="Ctrl+P">Files</button><button type="button" class="small ghost" data-mode="text" title="Ctrl+Shift+F">Text</button></span>
-        <input id="finder-q" type="search" spellcheck="false" autocomplete="off" aria-controls="finder-list" aria-autocomplete="list"></div>
+        <input id="finder-q" type="search" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="finder-list" aria-autocomplete="list" aria-label="search the project"></div>
       <ul id="finder-list" role="listbox" aria-label="results"></ul><p id="finder-note" class="muted"></p></dialog>
     <dialog id="play-replace" class="cache-dialog ask-dialog" aria-labelledby="replace-title">
       <header><h3 id="replace-title">Replace the open project?</h3></header>
@@ -202,6 +202,7 @@
 <div id="play-toast" class="toast" role="status"></div>
 <div id="play-drop" class="drop" hidden>Drop files, a folder or a .zip</div>
 <script id="satex-play" type="application/json">{{manifest}}</script>
+<script src="{{root}}{{strokesjs}}" defer></script>
 <script src="{{root}}{{drawjs}}" defer></script>
 <script src="{{root}}{{lengthsjs}}" defer></script>
 <script src="{{root}}{{snapshotjs}}" defer></script>
