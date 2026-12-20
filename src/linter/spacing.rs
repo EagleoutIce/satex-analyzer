@@ -286,6 +286,11 @@ fn command_end(line: &[char], col: u32) -> u32 {
     end as u32 + 1
 }
 
+/// Whether `name` is a macro with parameters: what follows its space is its argument.
+fn takes_arguments(analysis: &crate::analysis::machine::Analysis, name: crate::engine::tex::Sym) -> bool {
+    analysis.env.meaning(name).as_macro().is_some_and(|m| m.parameter_text.arity > 0)
+}
+
 fn command_terminated_space(report: &mut Report) {
     let analysis = report.analysis;
     let view = report.text();
@@ -293,7 +298,12 @@ fn command_terminated_space(report: &mut Report) {
     let mut findings = Vec::new();
     for expansion in &analysis.facts.expansions {
         let span = expansion.span;
-        if expansion.package.is_some() || span.col == 0 || !view.document(span.file) {
+        // a macro that took arguments read the letters after the space as one: `\two abc` is `\two{a}bc`
+        if expansion.package.is_some()
+            || span.col == 0
+            || !view.document(span.file)
+            || takes_arguments(analysis, expansion.name)
+        {
             continue;
         }
         let Some((path, source)) = edits.text(span.file) else { continue };

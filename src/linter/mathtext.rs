@@ -754,7 +754,7 @@ fn math_operator_name(report: &mut Report) {
 fn operator(analysis: &Analysis, view: &View, edits: &Edits, range: std::ops::Range<usize>) -> Option<Rewrite> {
     let word = view.slice(range.clone());
     let (first, _) = view.literal(range.clone())?;
-    if source_char_before(edits, first) == Some('{') || !sets_letters(analysis, word) {
+    if in_argument(edits, first) || !sets_letters(analysis, word) {
         return None;
     }
     let name = format!("\\{word}");
@@ -766,9 +766,27 @@ fn operator(analysis: &Analysis, view: &View, edits: &Edits, range: std::ops::Ra
 }
 
 /// The character standing right before a span in its own source line.
-fn source_char_before(edits: &Edits, span: Span) -> Option<char> {
-    let (_, text) = edits.text(span.file)?;
-    text.columns(span.line).get(span.col.checked_sub(2)? as usize).copied()
+/// Whether the letters at `span` stand in a command's argument on their line (`\DeclareMathOperator{\argmin}{arg\,min}`,
+/// `\frac{ab}{c}`): the innermost brace open before them follows a name or another argument. The command decides
+/// how they are set, so they are no product the document typed.
+fn in_argument(edits: &Edits, span: Span) -> bool {
+    let Some((_, text)) = edits.text(span.file) else { return false };
+    let line = text.columns(span.line);
+    let mut depth = 0usize;
+    for i in (0..(span.col as usize).saturating_sub(1).min(line.len())).rev() {
+        match line[i] {
+            '}' => depth += 1,
+            '{' if depth > 0 => depth -= 1,
+            // a brace right before the letters is handed on as it was
+            '{' => {
+                return i + 2 == span.col as usize
+                    || i > 0 && (line[i - 1].is_alphabetic() || matches!(line[i - 1], '}' | ']' | '*'));
+            }
+            '$' if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Whether `\word` is defined here and its body sets exactly those letters,

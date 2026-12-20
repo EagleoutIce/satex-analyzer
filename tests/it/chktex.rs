@@ -811,6 +811,24 @@ fn a_command_that_sets_nothing_where_the_space_stood_is_not_reported() {
     assert!(findings(&doc.analysis, "command-terminated-space").is_empty());
 }
 
+/// Intuition: a macro with a parameter reads the letters after the space as its argument (`\two abc` is
+/// `\two{a}bc`). The space is no mistake, and `\two{}` would hand it an empty argument instead.
+#[test]
+fn a_macro_that_takes_the_letters_as_its_argument_is_not_reported() {
+    let source = "\\documentclass{article}\n\\def\\two#1{<#1>}\n\\begin{document}\nQ \\two abc.\n\\end{document}\n";
+    let Some(doc) = on_disk("argument-space", source, true) else { return };
+    assert!(findings(&doc.analysis, "command-terminated-space").is_empty());
+}
+
+/// Intuition: `\DeclareMathOperator` sets its letters upright, so `arg\,min` in its argument is no product of
+/// variables, and `\min` in its place would change the operator.
+#[test]
+fn letters_in_an_operator_definition_are_not_reported() {
+    let source = "\\documentclass{article}\n\\usepackage{amsmath}\n\\DeclareMathOperator{\\argmin}{arg\\,min}\n\\begin{document}\n$\\argmin_x f$ and $\\operatorname{arg\\,max} g$\n\\end{document}\n";
+    let Some(doc) = on_disk("operator-def", source, true) else { return };
+    assert!(findings(&doc.analysis, "math-operator-name").is_empty());
+}
+
 // chktex warning 2: `Non-breaking space ('~') should have been used.`
 #[test]
 fn a_space_in_front_of_a_reference_is_reported() {
