@@ -402,7 +402,8 @@ fn compare(
         capped.extend((b.len() > most).then_some(here[0].0));
     }
     let stream = both.units.as_slice();
-    let search = Search { u: stream, names, cfg: &reader.pairs, toks: std::mem::take(&mut both.toks) };
+    let in_option = super::in_options(stream, names);
+    let search = Search { u: stream, names, cfg: &reader.pairs, toks: std::mem::take(&mut both.toks), in_option };
     seeds.sort_unstable();
     let mut found = Matches::default();
     seeds.iter().for_each(|&(p, q)| search.extend(&mut found, p, q));

@@ -340,6 +340,39 @@ struct Search<'a> {
     cfg: &'a Clones,
     /// Tokens before each unit, for a block's size.
     toks: Vec<u32>,
+    /// Whether each unit stands inside a command's option, where no block starts.
+    in_option: Vec<bool>,
+}
+
+/// Whether a group or an option at `x` is an argument: right after a command or an option.
+fn argument(u: &[Unit], names: &Names, x: usize) -> bool {
+    x > 0 && (u[x - 1].kind == Kind::Cs || u[x - 1].kind == Kind::Mark && names.text(u[x - 1].exact) == "]")
+}
+
+/// [`Search::in_option`] of every unit, in one pass.
+fn in_options(u: &[Unit], names: &Names) -> Vec<bool> {
+    // per open group, whether an option is open in it
+    let mut open = vec![false];
+    let inside = |(x, unit): (usize, &Unit)| {
+        let inside = open.last().copied().unwrap_or_default();
+        match (unit.kind, unit.delta) {
+            (Kind::Cut, _) => open = vec![false],
+            (_, 1..) => open.push(false),
+            (_, ..=-1) => _ = open.pop(),
+            (Kind::Mark, _) => {
+                if let Some(option) = open.last_mut() {
+                    *option = match names.text(unit.exact) {
+                        "]" => false,
+                        "[" => argument(u, names, x),
+                        _ => inside,
+                    };
+                }
+            }
+            _ => {}
+        }
+        inside
+    };
+    u.iter().enumerate().map(inside).collect()
 }
 
 impl Search<'_> {
@@ -461,17 +494,16 @@ impl Search<'_> {
     }
 
     fn start_ok(&self, x: u32) -> bool {
-        let unit = self.u[x as usize];
-        match unit.kind {
+        if self.in_option[x as usize] {
+            return false;
+        }
+        match self.u[x as usize].kind {
             Kind::Close | Kind::Cut => false,
-            Kind::Mark => !matches!(self.text(x), "]" | "=" | ","),
-            // A group right after a command or an option is its argument.
-            Kind::Open => {
-                x == 0 || {
-                    let before = self.u[x as usize - 1];
-                    !(before.kind == Kind::Cs || (before.kind == Kind::Mark && self.text(x - 1) == "]"))
-                }
+            Kind::Mark => {
+                !matches!(self.text(x), "]" | "=" | ",")
+                    && !(self.text(x) == "[" && argument(self.u, self.names, x as usize))
             }
+            Kind::Open => !argument(self.u, self.names, x as usize),
             _ => true,
         }
     }
@@ -756,7 +788,7 @@ impl<'a> Search<'a> {
         for unit in u {
             toks.push(toks[toks.len() - 1] + unit.toks);
         }
-        Search { u, names, cfg, toks }
+        Search { u, names, cfg, toks, in_option: in_options(u, names) }
     }
 }
 

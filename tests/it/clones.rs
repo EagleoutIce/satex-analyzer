@@ -357,3 +357,30 @@ fn a_file_of_definitions_is_one_finding_and_no_clones() {
     assert!(unused.len() == 1 && unused[0].starts_with("24 names stats.tex defines"), "{unused:?}");
     assert!(!rows.iter().any(|r| r["code"] == "clones"), "{rows:?}");
 }
+
+/// A block never begins inside the arguments of what stands before it: alike content of a `figure`,
+/// a `table` and a `figure*` begins after their `[t]`. Pins a macro that began with `[t]`: the PDF
+/// showed it as text, and the floats lost their placement.
+#[test]
+fn a_block_does_not_begin_with_an_option_of_the_environment_before_it() {
+    if !installed() {
+        return;
+    }
+    let float = |env: &str, n: &str| {
+        format!(
+            "\\begin{{{env}}}[t]\n\\centering\n\\begin{{tabular}}{{lrr}}\n\\toprule\nName & Count & Mean \\\\\n\\midrule\nalpha & 1 & 2 \\\\\nbeta & 3 & 4 \\\\\n\\bottomrule\n\\end{{tabular}}\n\\caption{{Results of {n}}}\\label{{fl:{n}}}\n\\end{{{env}}}\n"
+        )
+    };
+    let source = document("", &[float("figure", "one"), float("table", "two"), float("figure*", "three")].concat());
+    let cfg = config(Clones::default());
+    let (_project, analysis) = analyze("option", &source, &cfg);
+    assert!(!clones(&analysis).is_empty());
+    let main = analysis.file_name(analysis.main_file).to_string();
+    let outcome = apply::fixpoint(&main, &cfg, clones(&analysis), &|r: &Record| r["code"] == "clones", true);
+    apply::write(&outcome).unwrap();
+    let fixed = std::fs::read_to_string(&main).unwrap();
+    assert!(fixed.contains("\\newcommand{\\centeringblock}"), "{fixed}");
+    for env in ["figure", "table", "figure*"] {
+        assert!(fixed.contains(&format!("\\begin{{{env}}}[t]\n\\centeringblock")), "{env}: {fixed}");
+    }
+}
