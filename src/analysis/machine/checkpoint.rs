@@ -2474,7 +2474,7 @@ fn reread(
         let now = fresh.entry(file).or_insert_with(|| {
             let path = &paths[usize::from(file)];
             let text = match file == main {
-                true => crate::engine::source::recode(source).into_owned(),
+                true => crate::engine::source::recode_read(source, Some(path)).into_owned(),
                 // A literate source is read through docstrip's view.
                 false if crate::project::literate::Literate::of(path).is_some() => return None,
                 false => crate::engine::source::decode_counted(&crate::project::overlay::read_bytes(path).ok()?).0,

@@ -453,6 +453,14 @@ fn the_kernel_reads_utf8_under_pdftex() {
         let said = String::from_utf8_lossy(&out.stdout);
         assert_eq!(said.contains("Invalid UTF-8 byte"), invalid, "{file}: {said}");
     }
+    // the root's bytes are read once: inputenc's latin1 sees `ü` as one byte, not as the two of its UTF-8
+    let said =
+        crate::support::satex().args(["lint", "--format", "compact", "-f", "said.tex"]).current_dir(&dir).output();
+    let said = String::from_utf8_lossy(&said.unwrap().stdout).into_owned();
+    assert!(!said.contains("error"), "{said}");
+    let set = crate::support::satex().args(["query", "typeset", "-f", "said.tex"]).current_dir(&dir).output();
+    let set = String::from_utf8_lossy(&set.unwrap().stdout).into_owned();
+    assert!(set.contains("Müller"), "{set}");
 }
 
 /// Intuition: the text a document typesets is the text a reader sees, not the bytes the engine read. Pins `satex query

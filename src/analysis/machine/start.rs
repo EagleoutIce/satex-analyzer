@@ -1285,7 +1285,7 @@ impl<'a> Machine<'a> {
         // The engine is settled: every source read from here on, the kernel
         // and the document included, is decoded the way it reads a file.
         crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
-        let code = crate::engine::source::recode(code);
+        let code = crate::engine::source::recode_read(code, path);
         let code = code.as_ref();
         if m.cfg.plugins.preload {
             let project = m.out.project.clone();
