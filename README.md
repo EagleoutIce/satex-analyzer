@@ -183,7 +183,7 @@ $ satex explain -f samples/paper.tex '\usepackage'
   error          LaTeX Error: Can be used only in preamble.
   roles          #1 package
   types          #1 package (.sty)
-  takes          0
+  takes          0+
   uses           0 times, in this run
   package        kernel
   by             \let

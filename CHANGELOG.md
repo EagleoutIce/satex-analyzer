@@ -7,16 +7,19 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Site and docs
 
-- `docs` **How SaTeX works.** The page steps through a document line by line, with the state and the graph at each step, and gives the dataflow and the formal rule of each stage.
-- `docs` **Types.** A page lists the types SaTeX infers and what an editor does with each.
+- `docs` **Step debugger.** How SaTeX works and the examples step through a run like a debugger: each step shows its tokens, the state and the graph. Every part has a card that says why the step needs it, and a step such as `\begin{document}` opens the kernel's steps inside it.
+- `docs` **How SaTeX works.** The page gives the dataflow and the formal rule of each stage.
+- `docs` **Types.** A page lists the types SaTeX infers, draws their lattice and says what an editor does with each.
 - `docs` **Query groups.** The queries are grouped by what they are asked for.
+- `docs` **Exact verdicts.** Examples compare SaTeX's texts with pdflatex runs under other random numbers and show the typeset page.
+- `feat` **Docs search.** The search button, `/` or Ctrl+K finds text in every page, suggests queries and marks the found words.
 - `fix` **Wide tables.** One long cell pushed the other columns of a table off the page. Long cells now wrap.
 
 ### Playground
 
+- `feat` **Document information.** One dialog edits the title, author and date, the PDF's title, author, subject and keywords, and its language.
 - `feat` **Figures by hand.** The TikZ editor's new Draw tool (D) turns a pen stroke into a line, arrow, box, circle or curve in the picture's own style.
 - `feat` **Formulas by hand.** In Draw a symbol, ∑ (F) reads a whole drawn formula, with scripts, fractions and roots, and offers other readings of each symbol.
-- `feat` **Docs search.** The search button, `/` or Ctrl+K finds text in every page of the documentation.
 - `fix` **Caret keys.** In the PDF, Home, End, the arrows and the Page keys could open a menu or leave a heading, and Shift or Ctrl+A selected the wrong text.
 - `fix` **Lost clicks.** A click in the PDF was lost when its page was redrawn under the pointer.
 - `fix` **Backspace after groups.** Backspace did nothing after a typed `\textbf{x}`.
@@ -49,7 +52,11 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
-- `feat` **Trace stepper.** `satex trace -i` is now a full screen with the document, each step and its state, and it also steps back.
+- `perf` **Edits in arguments.** After an edit inside a macro's argument, the rest of the last run is reused once the run meets it again.
+- `feat` **LuaTeX math.** The `\Umath` parameters are read, set and used for the size of formulas.
+- `feat` **LuaTeX primitives.** All of them are modeled: attributes, directions, `\U…` math, `\toksapp`, `\luadef`, saved boxes and the rest.
+- `fix` **LuaTeX and XeTeX formulas.** A formula with a plain letter had no known size.
+- `feat` **Trace stepper.** `satex trace -i` is now a full screen with the document, each step and its state, and it also steps back. `i` opens the kernel's steps behind a step such as `\begin{document}`.
 - `fix` **LuaTeX files.** `\input` under LuaTeX did not find a file the document itself wrote.
 - `fix` **Accents and spaces.** The typeset text shows accented letters and drops spaces that `\unskip` removed.
 - `fix` **Explained arguments.** `satex explain` listed keywords such as `plus` as arguments of a macro.
@@ -75,13 +82,13 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Shared folders.** `satex compile` ran BibTeX on another document's `.aux` in the same folder.
 - `fix` **Umlauts in names.** Files, packages and job names with non-ASCII letters were not found under pdfTeX.
 - `fix` **UTF-8 errors.** Characters LaTeX does not know and invalid bytes in included files gave no finding under pdfTeX.
-- `fix` **Lost output.** A full disk or closed output still exited 0, and `--output` refused devices and pipes.
+- `fix` **Lost output.** A full disk or a closed pipe still exited 0, and `--output` refused devices and pipes.
 - `fix` **Skipped files.** An `\input` in skipped text was reported as never read.
 - `fix` **Repeated labels.** Of a label set twice the first one named what a reference points to, and two labels in one `align` could be mixed up.
 - `fix` **Error order.** The error that comes first in the document is listed first, and one error is no longer listed twice.
-- `fix` **Missing chapters.** The advice for a missing project file was to install it.
+- `fix` **Missing project files.** The advice for a missing project file was to install it.
 - `fix` **Lua errors.** `satex compile` did not list errors of Lua code in a LuaLaTeX build. [`412bdcf`](https://github.com/EagleoutIce/satex-analyzer/commit/412bdcf)
-- `fix` **Settings.** Values outside their documented range, such as `unit: furlong`, were accepted without a warning. [`7ea03cf`](https://github.com/EagleoutIce/satex-analyzer/commit/7ea03cf)
+- `fix` **Settings.** Values outside their documented range, such as `conventions.lengths.unit: furlong`, were accepted without a warning. [`7ea03cf`](https://github.com/EagleoutIce/satex-analyzer/commit/7ea03cf)
 - `fix` **Formats after an update.** A prepared format of another TeX Live version made `satex compile` end without a PDF. [`1bdd38b`](https://github.com/EagleoutIce/satex-analyzer/commit/1bdd38b)
 - `fix` **Piped documents.** `satex lint -f -` missed errors that the same text gave as a file. [`5d8aff4`](https://github.com/EagleoutIce/satex-analyzer/commit/5d8aff4)
 - `fix` **Number errors.** Register numbers, category codes and character codes out of their range were not reported. [`5bfff68`](https://github.com/EagleoutIce/satex-analyzer/commit/5bfff68)
@@ -98,7 +105,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Wrong branch.** A macro called again with another letter could be given the result of its earlier calls. [`ced230f`](https://github.com/EagleoutIce/satex-analyzer/commit/ced230f)
 - `fix` **Early stops.** Text cut at `limits.expansion_tokens` counted as complete, and an undefined command inside a number or a test ended the reading too early. [`97d7903`](https://github.com/EagleoutIce/satex-analyzer/commit/97d7903)
 - `feat` **Option typos.** An unknown `--set` option names the nearest one. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
-- `feat` **Shorter output.** The output no longer explains which `satex` command to run next. [`b9643b5`](https://github.com/EagleoutIce/satex-analyzer/commit/b9643b5)
+- `feat` **Shorter output.** Findings no longer end with a hint which `satex` command to run next. [`b9643b5`](https://github.com/EagleoutIce/satex-analyzer/commit/b9643b5)
 - `feat` **Summary environment.** `satex summary --format json` contains the environment. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
 - `perf` **Macro calls.** A macro called in the document text takes 19 to 38 % less work, and a `\csname` inside another 27 % less. [`9d8ccda`](https://github.com/EagleoutIce/satex-analyzer/commit/9d8ccda) [`e073a5d`](https://github.com/EagleoutIce/satex-analyzer/commit/e073a5d)
 - `feat` **Costly images.** A new rule reports large transparent PNGs, which pdfTeX and LuaTeX compress again in every build.
@@ -114,6 +121,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **TeX errors.** Many rare errors went unreported, such as `\def 1`, an extra `\right`, a bad font size or an unbalanced `\write`.
 - `fix` **Unclosed align.** An `align` without its `\end` gave three findings, one telling you to delete `\end{document}` and one to append it.
 - `fix` **Hyphens in choices.** `satex query typeset` marked a hyphen inside `odd` where an undecided test sets one of two words.
+- `fix` **Unknown arguments.** `satex explain` said that `\part` and `\sqrt` take no argument. It now gives the range it can tell, such as `0+`.
 
 ### Editors
 
