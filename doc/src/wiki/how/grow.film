@@ -1,5 +1,5 @@
 source doc/src/wiki/how/grow.tex
-alt A counter without an upper bound: three rounds are followed exactly, the next ones are joined to a range that grows, and then the range is widened to every number.
+alt A counter without an upper bound: three rounds are followed exactly, the next ones are joined, then the moving upper end is widened away, and TeX's wrap-around past 2147483647 moves the lower end too.
 show 3-4 6-7
 
 frame 6:1-4 3,7
@@ -7,43 +7,44 @@ why 3 \try is a macro that can call itself.
 why 7 The first rounds are followed one by one.
 in \try
 to \ifnum\hits<0 \relax\fi \ifnum\pdfuniformdeviate 2>0 \advance\hits1 \expandafter\try\fi
-set E round 1: \hits | {{pick: branch +\\ifnum +(0) < 0: false :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
+set E round 1: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){0})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
 
 frame 4:3-16 4,7
 why 4 \advance adds one.
 why 7 The count is still exact.
 in \advance\hits1 \expandafter\try\fi
 to \try
-set E round 2: \hits | {{pick: branch +\\ifnum +(1) < 0: false :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
+set E round 2: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){1})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
 
 frame 4:3-16 4,7
 why 4 \advance adds one.
 why 7 The count is still exact.
 in \advance\hits1 \expandafter\try\fi
 to \try
-set E round 3: \hits | {{pick: branch +\\ifnum +(2) < 0: false :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
+set E round 3: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){2})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
 
 frame 4:3-16 7
-why 7 From here on the rounds are joined. The count becomes a range.
-in round 3: \hits 2, round 4: \hits 3
-to 2 ⊔ 3 = 2..3
-set E round 4: \hits | {{pick: branch +\\ifnum +(2\.\.3) < 0: false :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
+why 7 From here on a round starts from the join of the rounds before it: each value they had, still exact.
+in round 3: \hits {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){2})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}, round 4: \hits one more
+to the values of both
+set E round 4: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){3})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
 
 frame 4:3-16 7
-why 7 The range still grows.
-in round 4: \hits 2..3, round 5: \hits 3..4
-to 2..3 ⊔ 3..4 = 2..4
-set E round 5: \hits | {{pick: branch +\\ifnum +(2\.\.4) < 0: false :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
+why 7 The upper end moved again. Joining alone would never end.
+in round 4: \hits {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){3})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}, round 5: \hits one more
+to the values of both
+set E round 5: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){4})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
 
-frame 4:3-16 7
-why 7 Joining alone would never end. The upper end keeps moving, so it is dropped.
-in round 5: \hits 2..4, round 6: \hits 2..5
-to 2..4 ∇ 2..5 = every number
-set E round 6: \hits | every number | open
+frame 4:3-16 4,7
+why 7 Widening keeps the lower end, which stayed, and drops the upper end, which kept moving: 2147483647, TeX's largest count.
+why 4 \advance past 2147483647 wraps to -2147483648: TeX checks no overflow there (tex.web § 1238). So the lower end moves as well.
+in round 5: \hits {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){4})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}, widened, then \advance\hits1
+to {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){5})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
+set E round 6: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){5})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
 
 frame 7:7-15 3,8
 why 3 \the gives the number as text.
-why 8 The number is unknown, and the text says so.
+why 8 The text says which numbers it may be.
 in Hits: \the\hits.
 to {{pick: paragraph +(Hits: .*)$ :: satex query typeset -f doc/src/wiki/how/grow.tex}}
 set M {{pick: paragraph +(Hits: .*)$ :: satex query typeset -f doc/src/wiki/how/grow.tex}}

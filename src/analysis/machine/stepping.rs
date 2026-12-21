@@ -295,7 +295,14 @@ impl<'a> Machine<'a> {
                     self.unread(Token::new(Tok::Chr(c, Catcode::Active), token.span));
                 } else if !self.horizontal_material(token) {
                     if let Some(c) = self.typeset_code(token) {
+                        let at = self.out.facts.text.at.len() as u32;
                         self.note_char(c, token.span);
+                        // the values a spelled number stands for, when not one
+                        let num = token.cs().and_then(|s| self.typed_digits_of(s)).filter(|n| n.lo < n.hi);
+                        let text = &mut self.out.facts.text;
+                        if let Some(num) = num.filter(|_| text.at.len() as u32 > at) {
+                            text.numbers.push((at, num));
+                        }
                     }
                     match (self.digit_chars(token), self.typeset_code(token)) {
                         (Some((c, count)), _) => self.append_chars(c, count),

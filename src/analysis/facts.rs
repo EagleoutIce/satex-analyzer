@@ -487,6 +487,10 @@ pub struct Text {
     pub arms: Vec<(u32, crate::engine::env::NodeId, bool)>,
     /// Characters a loop set again, so any number of times, ascending.
     pub repeats: Vec<u32>,
+    /// For a character that stands for a number `\the` spelled whose value is
+    /// not one: its index and the values, ascending.
+    #[serde(default)]
+    pub numbers: Vec<(u32, crate::engine::value::Num)>,
     /// Characters a discretionary hyphen may precede (tex.web § 923), ascending.
     pub hyphens: Vec<u32>,
     /// How many characters [`crate::engine::hyph`] has looked at.
@@ -700,6 +704,19 @@ pub struct Run<'a> {
 }
 
 impl Text {
+    /// What unknown character `i` stands for: the values of a number (`⟨2 or more⟩`), else `⟨?⟩`.
+    pub fn unknown_at(&self, i: u32) -> String {
+        use crate::engine::value::{WORD_MAX, WORD_MIN};
+        let Some(&(_, n)) = self.numbers.iter().find(|(at, _)| *at == i) else { return "⟨?⟩".into() };
+        match (n.lo, n.hi) {
+            (WORD_MIN, WORD_MAX) => "⟨any number⟩".into(),
+            (lo, WORD_MAX) => format!("⟨{lo} or more⟩"),
+            (WORD_MIN, hi) => format!("⟨{hi} or less⟩"),
+            (lo, hi) if hi == lo + 1 => format!("⟨{lo} or {hi}⟩"),
+            (lo, hi) => format!("⟨{lo} to {hi}⟩"),
+        }
+    }
+
     /// The text in runs of one font state, in order. A page of prose is a few runs, so what only
     /// depends on the font or the color is asked once per run.
     pub fn runs(&self) -> impl Iterator<Item = Run<'_>> {

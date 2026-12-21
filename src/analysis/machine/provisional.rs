@@ -424,7 +424,8 @@ offset_first!(
     (u32, bool, u32),
     (u32, Rule, Span, u32),
     (u32, crate::engine::linebreak::Params),
-    (u32, crate::analysis::facts::LineEnd)
+    (u32, crate::analysis::facts::LineEnd),
+    (u32, crate::engine::value::Num)
 );
 
 /// `end` becomes `new`'s list and the rest's additions, moved by `by` (a
@@ -476,6 +477,7 @@ fn splice_text(
         open,
         arms,
         repeats,
+        numbers,
         hyphens,
         hyphenated,
         placed,
@@ -518,6 +520,7 @@ fn splice_text(
         (offsets(&new.closed, &at.closed, closed, lens), "text closed"), (offsets(&new.pars, &at.pars, pars, lens), "text pars"),
         (offsets(&new.par_starts, &at.par_starts, par_starts, lens), "text par starts"), (offsets(&new.kept, &at.kept, kept, lens), "text kept"),
         (offsets(&new.arms, &at.arms, arms, lens), "text arms"), (offsets(&new.repeats, &at.repeats, repeats, lens), "text repeats"),
+        (offsets(&new.numbers, &at.numbers, numbers, lens), "text numbers"),
         (offsets(&new.hyphens, &at.hyphens, hyphens, lens), "text hyphens"), (offsets(&new.placed, &at.placed, placed, lens), "text placed"),
         (offsets(&new.dropped, &at.dropped, dropped, lens), "text dropped"), (offsets(&new.inserts, &at.inserts, inserts, lens), "text inserts"),
         (offsets(&new.boxed, &at.boxed, boxed, lens), "text boxed"),

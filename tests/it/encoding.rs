@@ -559,3 +559,17 @@ fn a_byte_that_is_no_utf8_is_named_in_its_own_file() {
         assert!(said.contains("main.tex:5:"), "the error after it keeps its place: {said}");
     }
 }
+
+/// Intuition: `\the` of a number that may be several values sets one of their spellings, so the typeset text names
+/// the values, not a bare `⟨?⟩`, and still covers what pdflatex sets. A count a loop keeps advancing may wrap past
+/// 2147483647 (tex.web § 1238), so it may be any number. Pins `⟨0 or 1⟩`, `⟨0 to 1999⟩` and `⟨any number⟩`.
+#[test]
+fn a_number_of_several_values_types_them() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\newcount\\a \\newcount\\hits\n\\def\\try{\\ifnum\\pdfuniformdeviate 2>0 \\advance\\hits1 \\expandafter\\try\\fi}\n";
+    let body = "\\a=\\pdfuniformdeviate 2 A: \\the\\a.\n\n\\a=\\pdfuniformdeviate 2000 B: \\number\\a.\n\n\\try H: \\the\\hits.";
+    assert_eq!(typeset("edge-number", pre, body), ["A: ⟨0 or 1⟩.", "B: ⟨0 to 1999⟩.", "H: ⟨any number⟩."]);
+    assert_eq!(satex::queries::query::typeset_verdict("A: ⟨0 or 1⟩.", "A: 1."), "covers");
+}
