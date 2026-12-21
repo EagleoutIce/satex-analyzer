@@ -767,7 +767,7 @@ impl<'a> Machine<'a> {
         let (line, kind) = self.scratch.skipping.filter(|_| self.scanner == Scanner::Skipping)?;
         let name =
             kind.and_then(|k| IFS.split(' ').nth(usize::from(k.unsigned_abs()).checked_sub(1)?)).unwrap_or("if...");
-        Some(format!("Incomplete \\{name}; all text was ignored after line {line}"))
+        Some(format!("Incomplete \\{name}; all text was ignored after line {line}")) // not prose: TeX's own words, tex.web § 336
     }
 
     /// How many frames the input stack holds.
