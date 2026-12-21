@@ -1,7 +1,8 @@
-//! Index terms: every term a written index line carried in the run (`\index{graph!directed}`
-//! writes `\indexentry`), one record per entry path (a term, a subentry below it), sorted as
-//! makeindex sorts. Each edits its level's text and sort key in every call below it, the page
-//! format or cross reference of its own calls, deletes them; a new call goes at the cursor.
+//! Index terms: each term a written index line carried in the run (`\index{graph!directed}`
+//! writes `\indexentry`), one record per entry path, sorted as makeindex sorts.
+//! Each edit changes its level's text and sort key in every call below it, and
+//! the page format or cross reference of its own calls, or deletes them. A new
+//! call goes at the cursor.
 
 use super::{Cx, Hit, TypePlugin, call_at, edit_of, put};
 use crate::analysis::roles::{KeyKind, Ty};

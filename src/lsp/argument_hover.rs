@@ -1,5 +1,5 @@
-//! Hover over typed text: the type [`super::type_at::type_at`] finds says
-//! what the text names, one small helper per kind says what the run knows of it.
+//! Hover over typed text: the type [`super::type_at::type_at`] finds says what
+//! the text names; one helper per kind says what the run knows of it.
 
 use super::handlers::{cite_hover, command_hover, load_hover};
 use crate::analysis::facts::Occurrence;

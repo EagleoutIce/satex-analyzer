@@ -1,26 +1,21 @@
-//! The background builder (`cache.background`): asked once, satex prepares
-//! the kernels and the installed packages in a detached, low-priority
-//! `satex cache build --background`, so later runs start from caches.
+//! The background builder (`cache.background`): asked once, satex prepares the kernels
+//! and installed packages in a detached, low-priority `satex cache build --background`.
 //!
-//! One builder per cache directory, and one per user on the machine for the
-//! default directories: such a builder takes [`machine_lock`] too, so runs
-//! under other `XDG_CACHE_HOME`s never start a builder each. A `cache.dir`
-//! or `SATEX_CACHE` keeps its builder to itself. It holds no build lock, so a foreground
-//! run never waits on it: a run missing a cache builds it itself, and of two
-//! writers one stores (`StoreLock`). Its files in the cache directory, none
-//! named `.lock` or `.postcard` so pruning and `cache clear` leave them:
-//! - `background.run`: locked while it runs; keeps it single.
+//! One builder per cache directory, and one per user for the default directories. That
+//! builder also takes [`machine_lock`], so runs under other `XDG_CACHE_HOME`s start none.
+//! A `cache.dir` or `SATEX_CACHE` keeps its builder to itself. It holds no build lock: a
+//! foreground run never waits on it, a run missing a cache builds it, and of two writers
+//! one stores (`StoreLock`). Its files, none named `.lock` or `.postcard` so pruning and
+//! `cache clear` leave them:
+//! - `background.run`: locked while it runs, keeps it single.
 //! - `background.start`: locked while a run decides to start one.
-//! - `background.state`: `started|done|full|stopped|failed <cache key>`.
-//!   `started` left by a builder that is gone means it crashed.
-//! - `background.stop`: left by `satex cache stop`; only a builder run by
-//!   hand clears it.
-//! - `background.answer`: the setup answer where the global config could
-//!   not take it.
+//! - `background.state`: `started|done|full|stopped|failed <cache key>`. A `started` left
+//!   by a builder that is gone means it crashed.
+//! - `background.stop`: left by `satex cache stop`. Only a builder run by hand clears it.
+//! - `background.answer`: the setup answer, when the global config could not take it.
 //! - `background.log`: what the last one did.
 //!
-//! A state for this satex build other than `stopped` keeps it from being
-//! started again; a new satex build starts it again.
+//! A state for this satex build other than `stopped` prevents a restart. A new build restarts.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -33,12 +28,10 @@ pub const NO_SETUP: &str = "SATEX_NO_SETUP";
 /// Set for a builder a run started: it never clears `background.stop`.
 pub const STARTED_BY_RUN: &str = "SATEX_BACKGROUND_STARTED";
 
-/// Where `nice` may be: absolute paths only, never a `PATH` entry, which may
-/// be relative or the current directory and run a planted `./nice`.
+/// Where `nice` may be: absolute paths only. A `PATH` entry may be relative and run a planted `./nice`.
 const NICE: [&str; 2] = ["/usr/bin/nice", "/bin/nice"];
 
-/// How long a start waits for the builder to take its lock, so two runs
-/// starting at once never both spawn one.
+/// How long a start waits for the builder to take its lock, so two starts never spawn two.
 const START_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The question, with what it costs and where it goes.
@@ -53,17 +46,14 @@ pub fn question(cfg: &Config, dir: &Path, global: Option<&Path>) -> String {
     )
 }
 
-/// Whether `var` (the environment) says never to ask nor build:
-/// `SATEX_NO_SETUP` or `CI` set, or the browser.
+/// Whether the environment says never to ask nor build: `SATEX_NO_SETUP` or `CI` set, or the browser.
 pub fn opted_out(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
     let set = |name: &str| var(name).is_some_and(|v| !v.is_empty());
     cfg!(target_os = "emscripten") || set(NO_SETUP) || set("CI")
 }
 
-/// [`offer`] at a command-line start. Asks only when stdin, stdout and
-/// stderr are terminals, so a run with piped output never waits for an
-/// answer, and only when `may_ask` (the command reads no terminal input of
-/// its own).
+/// [`offer`] at a command-line start. Asks only when stdin, stdout and stderr are terminals,
+/// so piped output never waits, and only when `may_ask` (the command reads no terminal input).
 pub fn at_start(cfg: &Config, may_ask: bool) {
     use crate::util::progress::terminal;
     if opted_out(|name| std::env::var_os(name)) {
@@ -85,11 +75,10 @@ fn answer_of(line: &str) -> Option<Background> {
     }
 }
 
-/// At a foreground start: with `cache.background: yes` start the builder if
-/// it has work; with `ask` and an `interactive` terminal ask once, record
-/// the answer in `global` and start it on yes. An answer that is none of
-/// [`answer_of`]'s is asked once more, then left for next time. Returns
-/// what holds now.
+/// At a foreground start: with `cache.background: yes` start the builder if it has work.
+/// With `ask` on an interactive terminal, ask once and record the answer in `global`.
+/// An answer [`answer_of`] does not know is asked once more, then left for next time.
+/// Returns what holds now.
 pub fn offer(
     cfg: &Config,
     interactive: bool,
@@ -164,8 +153,8 @@ fn file(dir: &Path, ext: &str) -> PathBuf {
     dir.join("background").with_extension(ext)
 }
 
-/// An exclusive lock on `path`, held while the file lives. `Ok(None)` when
-/// another process holds it; `Err` when it cannot be opened at all.
+/// An exclusive lock on `path`, held while the file lives. `Ok(None)` when another process
+/// holds it; `Err` when it cannot be opened.
 pub(crate) fn try_lock(path: &Path) -> std::io::Result<Option<std::fs::File>> {
     let file = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(path)?;
     match file.try_lock() {
@@ -175,10 +164,8 @@ pub(crate) fn try_lock(path: &Path) -> std::io::Result<Option<std::fs::File>> {
     }
 }
 
-/// Whether a builder holds `dir`'s `background.run`.
 /// The lock every builder of this user holds while it runs, whatever its cache directory:
-/// in the runtime directory (`XDG_RUNTIME_DIR`), else the system's temporary one.
-/// `SATEX_BACKGROUND_LOCK` names another (a test's own).
+/// in `XDG_RUNTIME_DIR`, else the temporary directory. `SATEX_BACKGROUND_LOCK` names another (a test's).
 pub(crate) fn machine_lock() -> PathBuf {
     if let Some(path) = std::env::var_os("SATEX_BACKGROUND_LOCK").filter(|p| !p.is_empty()) {
         return PathBuf::from(path);
@@ -191,9 +178,8 @@ pub(crate) fn machine_lock() -> PathBuf {
     dir.join(format!("satex-background-{user}.run"))
 }
 
-/// Waits until no other satex of this user explains a build aside, and holds the place while the file
-/// lives: many documents compiled at once have their explanations made one after another. `None` where
-/// the lock cannot be had: then nothing waits.
+/// Waits until no other satex of this user explains a build aside, and holds the place while
+/// the file lives: concurrent documents explain one after another. `None` where the lock cannot be had.
 pub fn aside_turn() -> Option<std::fs::File> {
     let path = machine_lock().with_extension("aside");
     let file = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(path).ok()?;
@@ -210,6 +196,7 @@ fn machine_busy() -> bool {
     matches!(try_lock(&machine_lock()), Ok(None))
 }
 
+/// Whether a builder holds `dir`'s `background.run`.
 pub fn running(dir: &Path) -> bool {
     file(dir, "run").exists() && matches!(try_lock(&file(dir, "run")), Ok(None))
 }
@@ -225,10 +212,9 @@ fn set_state(dir: &Path, state: &str) {
     let _ = std::fs::write(file(dir, "state"), format!("{state} {}\n", crate::caches::format::cache_key()));
 }
 
-/// Starts the builder for `dir` unless it runs, was stopped, or has a state
-/// for this satex build (done, full, failed). Decided under
-/// `background.start`, and waits until the builder holds its lock, so two
-/// runs never both start one. `Ok(Some(pid))` when it was started.
+/// Starts the builder for `dir` unless it runs, was stopped, or has a state for this satex
+/// build (done, full, failed). Decided under `background.start`, and waits until the builder
+/// holds its lock. `Ok(Some(pid))` when it was started.
 pub fn start(cfg: &Config, dir: &Path, exe: &Path) -> Result<Option<u32>, String> {
     let dir = &std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let shared = default_dir(cfg);
@@ -290,8 +276,8 @@ pub fn start(cfg: &Config, dir: &Path, exe: &Path) -> Result<Option<u32>, String
     Ok(Some(pid))
 }
 
-/// Where the builder runs: the file system's root above `dir`, which holds
-/// no project's `satex.yaml`, so the global config is the one it reads.
+/// Where the builder runs: the file system's root above `dir`, which holds no project's
+/// `satex.yaml`, so it reads the global config.
 fn home(dir: &Path) -> &Path {
     dir.ancestors().last().unwrap_or(dir)
 }
@@ -306,10 +292,8 @@ fn nice_of(candidates: &[&str]) -> Option<PathBuf> {
     candidates.iter().map(PathBuf::from).find(|p| p.is_absolute() && p.is_file())
 }
 
-/// Windows' creation flags for the builder: the idle priority class, no
-/// console (`DETACHED_PROCESS`), out of the terminal's Ctrl+C
-/// (`CREATE_NEW_PROCESS_GROUP`), and, where the job allows it, out of the
-/// starting process's job, so closing the editor does not end it.
+/// Windows' creation flags for the builder: idle priority, no console (`DETACHED_PROCESS`),
+/// its own process group, and out of the starting process's job, so closing the editor keeps it.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn creation_flags(breakaway: bool) -> u32 {
     const IDLE_PRIORITY_CLASS: u32 = 0x40;
@@ -321,8 +305,7 @@ fn creation_flags(breakaway: bool) -> u32 {
 }
 
 /// `exe`, detached from the terminal's signals, at the lowest priority:
-/// under `nice -n 19` where there is one, Windows' idle class.
-// Unix reads `nice`, Windows `breakaway`.
+/// under `nice -n 19` where there is one, else Windows' idle class.
 #[allow(unused_variables)]
 pub(crate) fn detached(exe: &Path, nice: Option<&Path>, breakaway: bool) -> std::process::Command {
     #[cfg(unix)]
@@ -360,9 +343,9 @@ pub(crate) fn should_stop(cfg: &Config, dir: &Path) -> bool {
     file(dir, "stop").exists() || full(cfg, dir)
 }
 
-/// `satex cache build --background`: the builder itself. Ends at once when
-/// another one runs. Started by a run it honors `satex cache stop`, even one
-/// given while it started; run `by_hand` it clears the stop and resumes.
+/// `satex cache build --background`: the builder itself. Ends at once when another runs.
+/// Started by a run it honors `satex cache stop`, even one given while it started.
+/// Run `by_hand`, it clears the stop and resumes.
 pub fn run(
     cfg: &Config,
     engines: &[crate::project::config::Engine],
@@ -428,18 +411,16 @@ pub fn run(
     Ok(())
 }
 
-/// `satex cache stop`: the builder ends after the item it is on and is not
-/// started again until `satex cache build --background`. Returns whether
-/// one was running.
+/// `satex cache stop`: the builder ends after its current item and is not restarted
+/// until `satex cache build --background`. Returns whether one was running.
 pub fn stop(dir: &Path) -> Result<bool, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     std::fs::write(file(dir, "stop"), "").map_err(|e| e.to_string())?;
     Ok(running(dir))
 }
 
-/// The builder's state for `satex cache`: `running`, `stopped`, `done`,
-/// `full`, `failed`, `not started`, said at normal priority where it ran
-/// without `nice`, and its log's last line.
+/// The builder's state for `satex cache`: `running`, `stopped`, `done`, `full`, `failed`,
+/// `not started`, and its log's last line.
 pub fn status(dir: &Path) -> (String, Option<String>) {
     let mut state = match (running(dir), file(dir, "stop").exists(), state(dir).as_deref()) {
         (true, ..) => "running",
@@ -483,10 +464,8 @@ mod tests {
         dir.join("missing-satex")
     }
 
-    /// The question is asked once, on a terminal only, and its answer lands
-    /// in the global config so the next start does not ask again. Enter
-    /// alone means yes, as `[Y/n]` says. A start that cannot spawn says so
-    /// and does not fail the run.
+    /// The question is asked once, on a terminal only, and its answer lands in the global config.
+    /// Enter alone means yes, as `[Y/n]` says. A start that cannot spawn says so and does not fail the run.
     #[test]
     fn the_answer_is_recorded_and_enter_means_yes() {
         let dir = scratch("answer");
@@ -509,8 +488,7 @@ mod tests {
         assert_eq!(parsed.cache.background, Background::No);
     }
 
-    /// A typo is no answer: asked once more, and two typos leave the
-    /// question for next time instead of recording a permanent no.
+    /// A typo is no answer. Two typos leave the question for next time instead of recording a no.
     #[test]
     fn an_unknown_answer_is_asked_again_and_never_recorded() {
         let dir = scratch("typo");
@@ -525,9 +503,8 @@ mod tests {
         assert!(!global.exists(), "nothing recorded");
     }
 
-    /// A global config the answer cannot go into (an inline `cache:` with
-    /// nested values): the answer is kept beside the caches, the line to add
-    /// is printed, and the next start does not ask again.
+    /// A global config the answer cannot go into (an inline `cache:` with nested values):
+    /// the answer is kept beside the caches, the line to add is printed, and nothing is asked again.
     #[test]
     fn an_answer_the_config_cannot_take_is_kept_and_not_asked_again() {
         let dir = scratch("unkept");
@@ -549,9 +526,8 @@ mod tests {
         assert!(out.is_empty(), "not asked again");
     }
 
-    /// Never asked without a terminal (pipes, editors, CI): the choice stays
-    /// `ask` and nothing is written or started. A recorded `no` is never
-    /// asked again, even on a terminal. A closed input is no answer.
+    /// Never asked without a terminal (pipes, editors, CI): the choice stays `ask` and nothing
+    /// is written or started. A recorded `no` is never asked again. A closed input is no answer.
     #[test]
     fn no_terminal_no_question_and_no_stays_no() {
         let dir = scratch("quiet");
@@ -594,9 +570,8 @@ mod tests {
         assert!(out.is_empty());
     }
 
-    /// `nice` is never looked up in `PATH`: a relative entry would run a
-    /// planted program of that name. A relative candidate that exists (this
-    /// crate's `Cargo.toml`, relative to the test's directory) is refused.
+    /// `nice` is never looked up in `PATH`: a relative entry would run a planted program.
+    /// A relative candidate that exists (this crate's `Cargo.toml`) is refused.
     #[test]
     fn nice_is_only_taken_from_an_absolute_path() {
         assert_eq!(nice_of(&["Cargo.toml"]), None);
@@ -605,9 +580,8 @@ mod tests {
         assert_eq!(nice_of(&["Cargo.toml", here]), Some(PathBuf::from(here)));
     }
 
-    /// Windows: idle priority, no console, out of the terminal's Ctrl+C,
-    /// and the breakaway flag only on the first try. `CREATE_NO_WINDOW` is
-    /// not among them: it does nothing beside `DETACHED_PROCESS`.
+    /// Windows: idle priority, no console, and the breakaway flag only on the first try.
+    /// `CREATE_NO_WINDOW` is absent: it does nothing beside `DETACHED_PROCESS`.
     #[test]
     fn the_windows_flags_detach_and_break_away_once() {
         assert_eq!(creation_flags(false), 0x40 | 0x8 | 0x200);
@@ -615,11 +589,8 @@ mod tests {
         assert_eq!(creation_flags(true) & 0x0800_0000, 0, "no CREATE_NO_WINDOW");
     }
 
-    /// The lock says whether a builder runs; `stop` leaves the marker that
-    /// keeps `start` from spawning, and a finished build for this satex
-    /// leaves nothing to start either. Neither path spawns `exe` here. A
-    /// directory that does not exist has no builder (the lock cannot even
-    /// be opened).
+    /// The lock says whether a builder runs. `stop` leaves the marker that keeps `start` from
+    /// spawning, and a finished build leaves nothing to start. A missing directory has no builder.
     #[test]
     fn stop_and_done_keep_the_builder_from_starting() {
         let dir = scratch("stop").join("cache");
@@ -646,8 +617,8 @@ mod tests {
         assert!(start(&cfg, &dir, &dir.join("missing")).is_err());
     }
 
-    /// The log is the last builder's. Every start appended to it, the log counts towards
-    /// `limits.cache_size`, and one of 887 MB left the directory full and no cache prepared.
+    /// The log is the last builder's. It counts towards `limits.cache_size`: an 887 MB log once
+    /// left the directory full and no cache prepared.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_start_begins_the_log_anew() {
@@ -659,9 +630,8 @@ mod tests {
         assert!(log.starts_with("priority: ") && !log.contains("earlier"), "{} bytes", log.len());
     }
 
-    /// The size bound ends the builder: a directory already at
-    /// `limits.cache_size` gets nothing more. Files below the directory
-    /// (the builder's `index/` scratch) count too.
+    /// The size bound ends the builder: a directory at `limits.cache_size` gets nothing more.
+    /// Files below it (the builder's `index/` scratch) count too.
     #[test]
     fn a_full_cache_directory_stops_the_builder() {
         let dir = scratch("full");
@@ -677,8 +647,8 @@ mod tests {
         assert!(!should_stop(&cfg, &dir), "0 is no bound");
     }
 
-    /// The builder's files are not caches: pruning, which sweeps stale
-    /// `.lock` files and unusable `.postcard` files, leaves every one.
+    /// The builder's files are not caches: pruning, which sweeps stale `.lock` and unusable
+    /// `.postcard` files, leaves every one.
     #[test]
     fn pruning_leaves_the_builders_files() {
         let dir = scratch("prune");
@@ -694,8 +664,7 @@ mod tests {
         assert_eq!(crate::caches::format::clear(&dir).unwrap(), 0, "and `cache clear` too");
     }
 
-    /// A fake builder: a script that counts its starts in the cache
-    /// directory it was given, then runs `then` (Linux, `flock(1)`).
+    /// A fake builder: a script that counts its starts in the cache directory, then runs `then` (Linux, `flock(1)`).
     #[cfg(target_os = "linux")]
     fn fake(dir: &Path, then: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -711,10 +680,8 @@ mod tests {
         std::fs::read_to_string(dir.join("starts")).unwrap_or_default().lines().map(str::to_string).collect()
     }
 
-    /// Two runs starting at once start one builder: the decision is taken
-    /// under `background.start`, and a start returns only once its builder
-    /// holds `background.run`. The builder is reaped when it ends, so the
-    /// language server, which lives on, keeps no zombie.
+    /// Two runs starting at once start one builder: the decision is taken under `background.start`,
+    /// and a start returns once its builder holds `background.run`. The builder is reaped when it ends.
     #[cfg(target_os = "linux")]
     #[test]
     fn two_starts_spawn_one_builder_and_it_is_reaped() {
@@ -745,9 +712,7 @@ mod tests {
         }
     }
 
-    /// A relative cache directory reaches the builder as an absolute one:
-    /// it runs at the file system's root, where the relative path would name
-    /// another directory.
+    /// A relative cache directory reaches the builder as an absolute one, since it runs at the root.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_relative_cache_directory_is_made_absolute() {
@@ -762,9 +727,8 @@ mod tests {
         assert_eq!(starts(&cache), vec![cache.display().to_string()]);
     }
 
-    /// A builder that fails is not started again by every run: its state is
-    /// `failed` for this satex build, and only a new build (or one by hand)
-    /// tries again.
+    /// A failed builder is not restarted by every run: its state is `failed` for this satex build,
+    /// and only a new build or one by hand tries again.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_failing_builder_is_not_started_again() {

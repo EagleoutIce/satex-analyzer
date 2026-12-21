@@ -1,7 +1,6 @@
-//! Font and size: the document's base size (a class option, KOMA-Script's `fontsize=`) and its
-//! main font (a package on pdfLaTeX, `\setmainfont` with fontspec on LuaLaTeX and XeLaTeX), as
-//! the run set them. A lens on `\documentclass` opens a view of both. Each choice is a set of
-//! snapshots the printer writes, also offered as code actions.
+//! Base size (a class option or KOMA-Script's `fontsize=`) and main font (a package on pdfLaTeX,
+//! `\setmainfont` with fontspec on LuaLaTeX and XeLaTeX), as the run set them. A lens on
+//! `\documentclass` opens a view of both. Each choice is a set of printer snapshots, also offered as code actions.
 
 use super::super::snapshot::{self, Arg, Key, Node, Package};
 use super::page::{Parts, calls, loads};
@@ -119,14 +118,14 @@ struct Choice {
     svg: Option<String>,
 }
 
-/// The letters and digits of a font's name, lower case: `LibertinusSerif(0)` and `Libertinus Serif` agree.
+/// The letters and digits of a font's name in lower case: `LibertinusSerif(0)` and `Libertinus Serif` agree.
 fn plain(name: &str) -> String {
     let name = name.split('(').next().unwrap_or(name);
     name.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
 }
 
-/// The offered font the run set: the last one whose package it loaded, else the one whose name
-/// is the default family's. A family the run set without an offered package names no offer.
+/// The offered font the run set: the last one whose package it loaded, else the one named like
+/// the default family. A family set without an offered package names no offer.
 fn current(a: &Analysis, fonts: &[(String, Vec<String>)], family: Option<&str>) -> Option<String> {
     let load = |p: &str| a.facts.loads.iter().rposition(|l| l.name == p);
     let by_load = fonts.iter().filter_map(|(n, v)| Some((load(v.first()?)?, n))).max();
@@ -137,8 +136,8 @@ fn current(a: &Analysis, fonts: &[(String, Vec<String>)], family: Option<&str>) 
     fonts.iter().find(|(_, v)| v.get(1).is_some_and(|f| plain(f) == plain(family))).map(|(n, _)| n.clone())
 }
 
-/// The families fontconfig knows (what fontspec finds by name beyond the TeX tree), sorted, once
-/// per process; none where `fc-list` cannot be run (the browser).
+/// The families fontconfig knows (what fontspec finds beyond the TeX tree), sorted, once per process;
+/// none where `fc-list` cannot run (the browser).
 fn system_families() -> &'static [String] {
     static FAMILIES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     FAMILIES.get_or_init(|| {
@@ -155,7 +154,7 @@ fn system_families() -> &'static [String] {
     })
 }
 
-/// The state and choices on the class's line, none elsewhere. Without `all` the machine's
+/// The state and choices on the class's line, none elsewhere. Without `all`, the machine's
 /// and the math fonts (hundreds, each with edits and a sample) are left out.
 fn here(cx: &Cx, all: bool) -> Option<(State, Vec<Choice>)> {
     let parts = Parts::of(cx.analysis, cx.doc, cx.path)?;
@@ -229,7 +228,7 @@ fn here(cx: &Cx, all: bool) -> Option<(State, Vec<Choice>)> {
         let Some(file) = files.first() else { continue };
         let (detail, on, nodes) = match (state.unicode, file.strip_suffix(".sty")) {
             (false, Some(package)) => {
-                // added, the loads kept: many of these packages set the text font too (lmodern, kpfonts)
+                // Added, the loads kept: many of these packages set the text font too (lmodern, kpfonts).
                 let nodes = font_nodes(cx, &parts, &state, &[], &[package.to_string()], Set::Math);
                 (format!("\\usepackage{{{package}}}"), loaded(a, package), nodes)
             }
@@ -264,8 +263,8 @@ fn pt(option: &str) -> Option<f64> {
     option.strip_suffix("pt")?.parse().ok()
 }
 
-/// The class's options with `size` as its size: a written size option in its place and form,
-/// else KOMA-Script's `fontsize=` where the class is one, else the bare option.
+/// The class's options with `size` as its size: a written size option in place and form, else
+/// KOMA-Script's `fontsize=` where the class is one, else the bare option.
 fn sized(a: &Analysis, class: &Node, size: &str) -> Node {
     let mut n = class.clone();
     let Some(keys) = n.args.first_mut().and_then(|g| g.keys.as_mut()) else { return n };
@@ -283,9 +282,8 @@ fn sized(a: &Analysis, class: &Node, size: &str) -> Node {
     n
 }
 
-/// The snapshots that make `spec` the main or math font: the loads of `others` dropped, then
-/// its package (pdfLaTeX) or `\setmainfont` (fontspec, `\setmathfont` with unicode-math), and
-/// the sans default where it is sans.
+/// The snapshots that make `spec` the main or math font: the loads of `others` dropped, then its
+/// package (pdfLaTeX) or `\setmainfont` (fontspec, `\setmathfont` with unicode-math), and the sans default if sans.
 fn font_nodes(cx: &Cx, parts: &Parts, state: &State, others: &[&str], spec: &[String], set: Set) -> Vec<Node> {
     let (a, doc) = (cx.analysis, cx.doc);
     let text = doc.body();
@@ -297,8 +295,8 @@ fn font_nodes(cx: &Cx, parts: &Parts, state: &State, others: &[&str], spec: &[St
         spec.get(2).is_some_and(|s| s == "sans"),
     );
     let mut out = Vec::new();
-    // each call loading another offered font: that name out, the call dropped when it loads nothing else,
-    // on pdfLaTeX the first such call loads the new package in its place
+    // Each call loading another offered font loses that name, and is dropped when it loads nothing else.
+    // On pdfLaTeX the first such call loads the new package in its place.
     let mut calls_seen: Vec<usize> = Vec::new();
     let mut placed = state.unicode || loaded(a, package) || !loads(text, parts.begin, package).is_empty();
     for p in others {

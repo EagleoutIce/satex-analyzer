@@ -1,9 +1,8 @@
-//! The server inside the browser playground (`doc/site/worker.js`): no
-//! threads, no stdio. `satex lsp` sets up the engine and returns with the
-//! runtime alive. The page then hands each JSON-RPC message to `satex_lsp`,
-//! which answers with the JSON array of messages to send back ([`Batch`]). While a
-//! message runs, `satex_status` (src/lsp/wasm-status.js) hands the page what
-//! the engine is doing, as `satex/status` does for an editor.
+//! The server in the browser playground (`doc/site/worker.js`): no threads, no stdio.
+//! `satex lsp` sets up the engine and returns with the runtime alive. The page hands
+//! each JSON-RPC message to `satex_lsp`, which answers with the JSON array to send
+//! back ([`Batch`]). While a message runs, `satex_status` (src/lsp/wasm-status.js)
+//! tells the page the engine's state, as `satex/status` does for an editor.
 
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char};

@@ -1,9 +1,7 @@
-//! Colors: a color's name or an xcolor expression (`red!40!blue`) where a
-//! color command reads one. Swatches (`textDocument/documentColor`), the
-//! colors defined at the position as completion items, a hover with the color
-//! in every model, actions that convert a `\definecolor`'s model, and a picker
-//! view that writes what works at the position: `\color[HTML]{…}` where an
-//! xcolor command takes a model, else a `\definecolor` it adds.
+//! Colors where a color command reads a name or an xcolor expression (`red!40!blue`). Features: swatches
+//! (`textDocument/documentColor`), completion of defined colors, hovers in every model, actions converting a
+//! `\definecolor`'s model, and a picker writing what works at the position (`\color[HTML]{…}` where xcolor
+//! takes a model, else a new `\definecolor`).
 
 use super::{Cx, Hit, TypePlugin};
 use crate::analysis::facts::ColorDef;
@@ -152,12 +150,11 @@ fn slot(cx: &Cx, hit: &Hit) -> Option<Range> {
         .then(|| super::range(cx.doc, cx.pos.line, from, to))
 }
 
-/// What writing a color into `slot` takes, as snapshots the view fills and the printer writes:
-/// `name`, the slot's text; with xcolor, `own`, the xcolor command whose first argument the slot
-/// is (its `[model]` and `{spec}`); else `define`, a `\definecolor{name}{model}{spec}` before
-/// `\begin{document}` (xcolor loaded when the run defines none) and `name`, the fresh name. On the
-/// name a `\definecolor` defines, `def`, that command: its `{model}{spec}` are rewritten. `None`
-/// on a name another command defines (`\colorlet`), whose value is no model and spec.
+/// What writing a color into `slot` takes, as snapshots the view fills and the printer writes: `name`, the slot's text.
+/// With xcolor, `own` is the command whose first argument the slot is (its `[model]` and `{spec}`).
+/// Else `define`, a `\definecolor{name}{model}{spec}` before `\begin{document}` (xcolor loaded when none is defined),
+/// with the fresh `name`. On a name a `\definecolor` defines, `def` is that command, whose `{model}{spec}` are rewritten.
+/// `None` for a name another command defines (`\colorlet`): its value is no model and spec.
 fn writes(cx: &Cx, slot: Range) -> Option<Json> {
     let doc = cx.doc;
     let (from, to) = (doc.offset(to_pos(doc, slot.start)), doc.offset(to_pos(doc, slot.end)));
@@ -193,8 +190,8 @@ fn writes(cx: &Cx, slot: Range) -> Option<Json> {
     Some(json!({ "title": format!("Define {fresh}"), "name": fresh, "nodes": { "name": name, "define": define } }))
 }
 
-/// Whether the cursor is on the name a color command defines: the run made a color of that name at this call, or, for a
-/// call that has not run yet, the command is one of xcolor's.
+/// Whether the cursor is on the name a color command defines: the run made that color at this call,
+/// or, for a call that has not run, the command is xcolor's.
 fn at_definition(cx: &Cx) -> bool {
     cx.at.place.as_ref().is_some_and(|p| {
         let ours = matches!(p.cmd.as_str(), "definecolor" | "providecolor" | "xdefinecolor" | "colorlet");

@@ -1,12 +1,10 @@
-//! What a label points at, as its completion shows it: the kind of thing
-//! (the environment it stands in, `§` for a sectioning unit), its number
-//! and its title (a caption, the unit's heading, hyperref's name).
+//! What a label points at, as its completion shows it: the kind of thing (the
+//! environment it stands in, `§` for a sectioning unit), its number and its title
+//! (a caption, the unit's heading, hyperref's name).
 //!
-//! All of it comes from the lines the build wrote to its `.aux` files
-//! (`\newlabel{key}{{number}{page}{title}{anchor}{}}`, and a float's
-//! `\contentsline{figure}{\numberline{1}{caption}}` for the list of figures),
-//! the environments the run saw open and close, and the unit the label
-//! stands in.
+//! All of it comes from the `.aux` files the build wrote (`\newlabel{key}{{number}{page}{title}{anchor}{}}`,
+//! and a float's `\contentsline{figure}{\numberline{1}{caption}}` for the list of
+//! figures), the environments the run saw open and close, and the unit the label stands in.
 
 use std::collections::HashMap;
 

@@ -1,7 +1,6 @@
-//! The little HTTP the playground's local servers speak: `satex gui` and
-//! `cargo playground` (`src/bin/satex-playground.rs`). One request per
-//! connection, served on 127.0.0.1 the way a static host such as GitHub
-//! Pages serves the site.
+//! The HTTP of the playground's local servers: `satex gui` and `cargo playground`
+//! (`src/bin/satex-playground.rs`). One request per connection, on 127.0.0.1,
+//! served as a static host such as GitHub Pages serves the site.
 
 use std::io::{BufRead, Read, Write};
 use std::net::TcpStream;
@@ -16,14 +15,14 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
-/// A `Location` header line to `base` and the decoded `path`, encoded again: a decoded line break would end the header.
+/// A `Location` header to `base` and the decoded `path`, encoded again: a decoded line break would end the header.
 pub fn location(base: &str, path: &str) -> String {
     format!("Location: {base}{}\r\n", percent_encoding::utf8_percent_encode(path, crate::util::url::URL_PATH))
 }
 
-/// The next request on `stream`, which a server on `port` may answer: its own page's, or a
-/// program's on this machine. Any other is answered here and gives `None`: one that another
-/// site's page sent (`Origin`), one to another host name (DNS rebinding), one over `limit` bytes.
+/// The next request on `stream` that a server on `port` may answer: its own page's, or a
+/// program's on this machine. Others are answered here and give `None`: those sent by another
+/// site's page (`Origin`), those for another host name (DNS rebinding), and those over `limit` bytes.
 pub fn accept(stream: &mut TcpStream, port: u16, limit: u64) -> std::io::Result<Option<Request>> {
     let Some(request) = Request::read(stream, limit)? else {
         status(stream, "413 Content Too Large", "")?;
@@ -33,7 +32,7 @@ pub fn accept(stream: &mut TcpStream, port: u16, limit: u64) -> std::io::Result<
         status(stream, "403 Forbidden", "")?;
         return Ok(None);
     }
-    // a chunked body read as none would save an empty file
+    // A chunked body read as none would save an empty file.
     if request.header("transfer-encoding").is_some() {
         status(stream, "411 Length Required", "")?;
         return Ok(None);
@@ -42,7 +41,7 @@ pub fn accept(stream: &mut TcpStream, port: u16, limit: u64) -> std::io::Result<
 }
 
 impl Request {
-    /// `None` when its head or its body is over `limit` bytes. The body's memory grows with
+    /// `None` when its head or body is over `limit` bytes. Body memory grows with
     /// what arrives, not with what the head announces.
     fn read(stream: &TcpStream, limit: u64) -> std::io::Result<Option<Request>> {
         let mut reader = std::io::BufReader::new(stream.try_clone()?).take(limit);
@@ -67,7 +66,7 @@ impl Request {
             }
         }
         let mut request = Request { method, path, query, headers, body: Vec::new() };
-        // a length that is no number (or past `u64`) is no length to trust
+        // A length that is no number (or past `u64`) is not to be trusted.
         let length = request.header("content-length").map_or(Ok(0), str::parse::<u64>).unwrap_or(u64::MAX);
         if length > limit {
             return Ok(None);
@@ -80,7 +79,7 @@ impl Request {
     }
 
     /// Whether it is addressed to the server on `port`, and sent by its page or by no page.
-    /// A browser names the page behind every POST, and no page can leave the name out.
+    /// A browser names the page behind every POST, so a page cannot leave it out.
     fn own(&self, port: u16) -> bool {
         let ours = |host: &str| ["127.0.0.1", "localhost"].iter().any(|h| host == format!("{h}:{port}"));
         self.header("host").is_some_and(ours)
@@ -150,9 +149,9 @@ pub fn status(stream: &mut TcpStream, status: &str, extra: &str) -> std::io::Res
     stream.write_all(head.as_bytes())
 }
 
-/// A file of `site`, or `site/index.html` for a directory; `fill` may
-/// change a page. A `.gz` beside a file goes to a client that takes gzip
-/// (`build.py --precompress`). Nothing outside `site`, whatever the path spells.
+/// A file of `site`, or `site/index.html` for a directory; `fill` may change a page.
+/// A `.gz` beside a file goes to a client that takes gzip (`build.py --precompress`).
+/// Nothing outside `site`, whatever the path spells.
 pub fn file(
     stream: &mut TcpStream,
     req: &Request,
@@ -171,16 +170,16 @@ pub fn file(
     };
     let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
     let zipped = file.with_file_name(format!("{name}.gz"));
-    // a page `fill` changes goes out as it is
+    // A page `fill` changes goes out as it is.
     let encoded = req.gzip() && zipped.is_file() && !name.ends_with(".html");
     let body = std::fs::read(if encoded { &zipped } else { &file })?;
     let body = if encoded { body } else { fill(&name, body) };
     send(stream, &req.method, &name, cache_control(&name), encoded, body)
 }
 
-/// How long a browser may keep a file: for good when its name carries its
-/// content's hash (`site-d8283f8c8028.js`, as `build.py` names assets), else
-/// asking again each time, so a rebuilt page shows at once.
+/// How long a browser may keep a file: for good when its name carries the
+/// content hash (`site-d8283f8c8028.js`, as `build.py` names assets), else
+/// asking again each time so a rebuilt page shows at once.
 pub fn cache_control(name: &str) -> &'static str {
     if hashed(name.split('.').next().unwrap_or_default()).is_some() {
         "public, max-age=31536000, immutable"
@@ -232,7 +231,7 @@ pub fn page(site: &Path, src: Option<&Path>, patch: impl FnOnce(&mut serde_json:
     let mut manifest: serde_json::Value = serde_json::from_str(&built[m..end].replace("<\\/", "</")).ok()?;
     if let Some(src) = src {
         manifest["worker"] = String::from_utf8(source("worker.js", src)?.1).ok()?.into();
-        // the playground's defaults from the source schema, as build.py takes them (a map's: its keys' defaults)
+        // The playground's defaults from the source schema, as build.py takes them (a map's: its keys' defaults).
         let schema: serde_json::Value =
             serde_json::from_slice(&std::fs::read(src.join("../../satex.schema.json")).ok()?).ok()?;
         let defaults = schema["properties"]["playground"]["properties"].as_object()?.iter().map(|(k, p)| {
@@ -248,7 +247,7 @@ pub fn page(site: &Path, src: Option<&Path>, patch: impl FnOnce(&mut serde_json:
     };
     let (lo, hi) = (built.find("<main>")? + 6, built.find("</main>")?);
     let body = std::fs::read_to_string(src.join("play.html")).ok()?;
-    // `{{viewsjs}}` is `views.js`, as build.py names the scripts it emits
+    // `{{viewsjs}}` is `views.js`, as build.py names the scripts it emits.
     let mut filled = String::new();
     let mut rest = body.as_str();
     while let Some((before, after)) = rest.split_once("{{") {
@@ -268,11 +267,10 @@ pub fn page(site: &Path, src: Option<&Path>, patch: impl FnOnce(&mut serde_json:
     Some(format!("{}{filled}{}", &built[..lo], &built[hi..]).into_bytes())
 }
 
-/// With `src` (doc/site): a hashed asset (`style-0123456789ab.css`) read
-/// from its source (`src/style.css`), a script's `.ts` source transpiled
-/// by esbuild as `build.py` does.
-/// A page's source with its `{{…}}` filled as `--dev` serves it: `{{root}}` the site's root one folder up, a script
-/// `{{viewsjs}}` its `views.js` (made from `views.ts` by [`source`]), `{{css}}` the source style sheet.
+/// With `src` (doc/site): a hashed asset (`style-0123456789ab.css`) is read
+/// from its source (`src/style.css`), and a script's `.ts` is transpiled by
+/// esbuild as `build.py` does. A page's `{{…}}` placeholders are filled as `--dev` serves them:
+/// `{{root}}` is the site root one folder up, `{{viewsjs}}` is `views.js` (made from `views.ts` by [`source`]), `{{css}}` the source style sheet.
 pub fn filled(page: &str) -> String {
     let mut out = String::new();
     let mut rest = page;

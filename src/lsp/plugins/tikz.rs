@@ -1,8 +1,8 @@
-//! Drawings: in a `tikzpicture` the run met, "Edit drawing…" opens a canvas (`views.js`
-//! `drawing`). The run gives the nodes it made, with the shape, center and size pgf stored for
-//! each (`pgf@sh@ns@`, `pgf@sh@np@`, `pgf@sh@nt@`); the dialog parses the picture's text, edits
-//! nodes and arrows and writes back the text it did not touch as it was. In a picture, "Strut every
-//! node"; on a blank line of the document body, "New drawing…" and "Insert tikzpicture".
+//! Drawings: "Edit drawing…" opens a canvas for a `tikzpicture` (`views.js` `drawing`).
+//! The run gives each node's shape, center and size (`pgf@sh@ns@`, `pgf@sh@np@`,
+//! `pgf@sh@nt@`). The dialog edits nodes and arrows and writes back the rest of the text
+//! as it was. In a picture: "Strut every node". On a blank body line: "New drawing…" and
+//! "Insert tikzpicture".
 
 use super::{Cx, Hit, TypePlugin, rewrite_rooted};
 use crate::analysis::machine::Analysis;
@@ -58,14 +58,14 @@ impl TypePlugin for Tikz {
 
     fn view(&self, cx: &Cx, _hit: &Hit) -> Option<Json> {
         let cfg = &cx.cfg().tikz;
-        // the picture as a snapshot (`node`) the view sets the options and body of; the printer writes it
+        // The picture as a snapshot (`node`), whose options and body the canvas sets.
         let (title, mut section, own) = match super::body(cx.analysis, cx.doc, cx.path, cx.pos.line, ENV, true) {
             Some(p) => {
                 let doc = cx.doc;
                 let body = doc.offset(to_pos(doc, p.range.start))?..doc.offset(to_pos(doc, p.range.end))?;
                 let at = doc.body()[..body.start].rfind(&format!("\\begin{{{ENV}}}"))?;
                 let node = snapshot::env(doc, at, body.clone(), true);
-                // what the run drew, behind what the canvas does not edit, each thing with the call that drew it
+                // What the run drew, with the call that drew each thing.
                 let (from, to) = (to_pos(doc, p.range.start), to_pos(doc, p.range.end));
                 let sketch = super::super::type_at::file_of(cx.analysis, cx.path).and_then(|file| {
                     let span = |p: crate::text::Pos| crate::engine::tex::Span { file, line: p.line, col: p.col };
@@ -97,8 +97,8 @@ impl TypePlugin for Tikz {
     }
 }
 
-/// TikZ's key setting `\strut` first in a node's text, so every node of a line has its height and
-/// depth: offered when the run defines both the key and `\strut`.
+/// The TikZ key that sets `\strut` first in every node's text, so its height and depth match.
+/// Offered when the run defines both the key and `\strut`.
 pub(super) fn strut_key(a: &Analysis) -> Option<&'static str> {
     let key = "execute at begin node";
     (a.defined("strut") && a.defined(&format!("pgfk@/tikz/{key}/.@cmd"))).then_some("execute at begin node=\\strut")
@@ -119,10 +119,10 @@ fn strut(cx: &Cx, p: &super::Body) -> Option<CodeAction> {
     Some(super::rewrite(cx, "Strut every node".into(), snapshot::lsp_edits(doc, edits)))
 }
 
-/// What the run declared that a canvas offers: arrow tips (each with TeX's picture once drawn),
-/// colors, node shapes, layers in their order, the keys that put a scope on a layer, the TikZ
-/// libraries loaded and where `\usetikzlibrary` goes for one more, the document's text macros.
-/// `own`: the picture's bytes.
+/// What the run declared for the canvas: arrow tips (each with TeX's picture once drawn), colors,
+/// shapes, layers in their order and the keys
+/// that put a scope on one, loaded libraries (and where `\usetikzlibrary` goes), and text
+/// macros. `own`: the picture's bytes.
 fn facts(cx: &Cx, own: std::ops::Range<usize>) -> Json {
     let a = cx.analysis;
     use crate::queries::preview::{Stroke, arrow_specs, drawn};
@@ -171,15 +171,14 @@ fn facts(cx: &Cx, own: std::ops::Range<usize>) -> Json {
         .map(|s| lsp_types::Position::new(s.line.saturating_sub(1), 0));
     let (keys_of, defs) = tikz_keys(cx, file, own);
     let sample = [crate::queries::preview::SAMPLE_W, crate::queries::preview::SAMPLE_H];
-    // the document's text macros (`\net` for `Größe-Net`): the canvas shows a label `{\net}` as TeX sets it
+    // The document's text macros (`\net` for `Größe-Net`), as TeX sets them.
     let macros: serde_json::Map<String, Json> =
         super::super::writing::own_macros(a).into_iter().map(|(name, body, _)| (name, json!(body))).collect();
     json!({ "tips": tips, "colors": colors, "shapes": shapes, "sample": sample, "libraries": libraries, "load_at": load_at, "layers": { "declared": declared, "order": order }, "layer_keys": keys, "keys": keys_of, "defs": defs, "macros": macros })
 }
 
-/// Every node shape: the run's (`pgf@sh@s@⟨name⟩`) with the `/pgf/` keys its code reads that
-/// `rectangle`'s does not (`regular polygon sides`) and their values, then those the
-/// installation's libraries declare with the `load` that brings each. Each with TeX's `svg` sample.
+/// Node shapes: the run's own, with the `/pgf/` keys they read beyond `rectangle`'s, then
+/// those the installed libraries declare, with the `load` that brings each. Each with TeX's `svg` sample.
 fn shapes(a: &Analysis, text: &dyn Fn(&str) -> Option<String>) -> Vec<Json> {
     use crate::queries::preview::{Stroke, drawn, library_shapes, shape_names};
     // the keys a shape's saved macros and background path read
@@ -200,11 +199,11 @@ fn shapes(a: &Analysis, text: &dyn Fn(&str) -> Option<String>) -> Vec<Json> {
     own.chain(more).collect()
 }
 
-/// The `/tikz/` keys the run stored, as the property editor offers them: `name`, the value's
-/// `type` read off the key's handler and the setters its code reaches (`color`, `length`,
-/// `choice` with its `choices`, `bool`, `node`, `flag` for none, else `text`), its `default`. A
-/// style has its `body`; one this file defines outside the picture (`\tikzset{name/.style={…}}`)
-/// its `style`: the defining call's index in the snapshots returned, and its `key` as written.
+/// The `/tikz/` keys the run stored, for the property editor: `name`, `type` (from the
+/// handler and the setters its code reaches: `color`, `length`, `choice` with `choices`,
+/// `bool`, `node`, `flag` if none, else `text`), `default`. A style has its `body`. One
+/// defined outside the picture (`\tikzset{name/.style={…}}`) also has its `style`: the index
+/// of the defining call in the returned snapshots, and its `key`.
 fn tikz_keys(cx: &Cx, file: Option<crate::engine::tex::FileId>, own: std::ops::Range<usize>) -> (Vec<Json>, Vec<Node>) {
     use crate::queries::preview::{Stroke, sets};
     let a = cx.analysis;
@@ -217,7 +216,7 @@ fn tikz_keys(cx: &Cx, file: Option<crate::engine::tex::FileId>, own: std::ops::R
     let (mut out, mut defs) = (Vec::new(), Vec::<Node>::new());
     for r in &records {
         let (name, kind, code) = (path_of(r), str_of(r, "kind"), str_of(r, "value"));
-        // pgf's own internals, handlers and subkeys (a choice's, a family's) are no properties
+        // pgf internals, handlers and subkeys are no properties.
         if name.is_empty()
             || name.contains(['@', '/'])
             || name.starts_with('.')
@@ -258,7 +257,7 @@ fn tikz_keys(cx: &Cx, file: Option<crate::engine::tex::FileId>, own: std::ops::R
             });
             key["body"] = json!(body.unwrap_or_default());
         }
-        // the document's own: made by a call in this file that writes `name/.style={…}` there
+        // Defined by a call in this file that writes `name/.style={…}`.
         let line = r.get("line").and_then(Json::as_u64).unwrap_or(1) as u32;
         let found = (kind == "style" && here.as_deref() == r.get("path").and_then(Json::as_str))
             .then(|| style_def(cx.doc, &name, line))
@@ -284,7 +283,7 @@ fn style_def(doc: &Text, name: &str, line: u32) -> Option<(usize, Node, String)>
     let from = doc.offset(crate::text::Pos::new(line, 1))?;
     let to = doc.offset(crate::text::Pos::new(line + 1, 1)).unwrap_or(text.len());
     let defines = |k: &&snapshot::Key| k.key.strip_suffix("/.style").is_some_and(|n| n.trim() == name);
-    // the places the name is written from the line on, then before its end; at each the innermost call holding it
+    // Places the name is written: from the line on, then before its end. At each, the innermost call holding it.
     let after = text[from..].match_indices(name).map(|(i, _)| from + i);
     after.chain(text[..to].rmatch_indices(name).map(|(i, _)| i)).find_map(|at| {
         let c = text[..at]
@@ -335,9 +334,9 @@ fn nodes(cx: &Cx, p: &super::Body) -> Vec<Json> {
         .collect()
 }
 
-/// A node's center and size in pt: the shift of its transformation (`nt`) plus its center
-/// anchor, else the middle of its `southwest` and `northeast` (`np`), turned and scaled as `nt` does. The fifth
-/// value is its rotation in degrees.
+/// A node's center and size in pt: its transformation's shift (`nt`) plus its center anchor,
+/// or the middle of `southwest` and `northeast` (`np`), turned and scaled as `nt` does. The
+/// fifth value is the rotation in degrees.
 fn place(np: &str, nt: &str) -> Option<[f64; 5]> {
     let pt = |s: &str| s.trim().strip_suffix("pt")?.trim().parse::<f64>().ok();
     let shift = braced_groups(nt);
@@ -366,8 +365,8 @@ fn place(np: &str, nt: &str) -> Option<[f64; 5]> {
 mod place_tests {
     use super::place;
 
-    /// A node turned by `rotate=90` has its anchors in its own frame: its size stays w x h, the turn is
-    /// reported, and a centre off the origin turns with it. Pins a rotated node drawn upright (Typeset).
+    /// A node turned by `rotate=90` keeps its w x h size, reports the turn, and moves a centre
+    /// off the origin with it. Pins a rotated node drawn upright (Typeset).
     #[test]
     fn a_turned_node_reports_its_rotation() {
         let np = "\\southwest {\\pgfqpoint {-10.0pt}{-5.0pt}}\\northeast {\\pgfqpoint {10.0pt}{5.0pt}}";

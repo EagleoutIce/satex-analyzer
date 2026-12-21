@@ -1,14 +1,11 @@
-//! The image plugin's model: an `\includegraphics`'s options as the crop,
-//! rotation and size its dialog edits, and the options written back.
-//! graphicx applies the keys in order: `angle` before `width` sizes the
-//! rotated figure, `width` before `angle` the upright one.
+//! The image plugin's model: `\includegraphics` options as its dialog edits them.
+//! graphicx applies keys in order: `angle` before `width` sizes the rotated figure.
 
 use serde::{Deserialize, Serialize};
 
 use super::tabular::group_end;
 
-/// The dialog's state. Lengths stay as written (`0.8\linewidth`); a crop is
-/// in bp, as `trim` reads a bare number.
+/// The dialog's state. Lengths stay as written (`0.8\linewidth`). A crop is in bp.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Image {
     pub file: String,
@@ -44,7 +41,7 @@ pub struct Image {
     /// The figure's natural size in bp, `[w, h]`, as the engine reads the file.
     #[serde(default)]
     pub natural: Option<[f64; 2]>,
-    /// The crop or size as written when the dialog cannot read it (`trim=\fboxsep 0 0 0`).
+    /// The crop or size as written when the dialog cannot read it.
     #[serde(default)]
     pub unread: Vec<String>,
     /// `alt`: the text a tagged PDF gives screen readers in place of the figure (latex-lab).
@@ -79,8 +76,7 @@ pub fn num(x: f64) -> String {
     decimals(x, 2)
 }
 
-/// A factor or an angle as written: the five decimals a TeX length keeps (tex.web § 103), so
-/// `scale=0.004` is not written as 0.
+/// A factor or angle as written, with the five decimals a TeX length keeps (tex.web § 103).
 fn real(x: f64) -> String {
     decimals(x, 5)
 }
@@ -201,9 +197,9 @@ fn wanted(img: &Image, key: &str) -> Option<Option<String>> {
     })
 }
 
-/// The options the dialog's state writes. A key whose value is not edited stays as written and where
-/// it is, so a state as read gives the text as read; new keys stand in graphicx's order (crop, then
-/// rotation and size as `size_first` says).
+/// The options the dialog's state writes. Unedited keys stay where they are, so a state
+/// as read gives the text as read. New keys follow graphicx's order (crop, then the
+/// angle and sizes as `size_first` says).
 pub fn options(img: &Image) -> Vec<(String, String)> {
     let mut was = Image { keys: img.keys.clone(), natural: img.natural, ..Image::default() };
     read(&mut was);
@@ -256,7 +252,7 @@ mod tests {
     use super::*;
     use crate::lsp::snapshot::{Arg, Key, Node, canonical};
 
-    /// The command as the printer writes it new.
+    /// The command as the printer writes it.
     fn emit(img: &Image) -> String {
         let keys = options(img).into_iter().map(|(key, v)| Key { key, value: (!v.is_empty()).then_some(v) }).collect();
         let args = vec![Arg::keys('[', keys), Arg::text('{', &img.file)];
@@ -319,8 +315,7 @@ mod tests {
         assert_eq!(emit(&fresh), "\\includegraphics[decodearray=0.2 1 0 0.8 0 1]{a.png}");
     }
 
-    /// A typed factor reaches the document as typed. Before, two decimals were kept: 0.004 became
-    /// `scale=0`, a figure of no size, and 0.333 to 0.334 was no change at all.
+    /// A typed factor reaches the document as typed. Two decimals once turned 0.004 into `scale=0`.
     #[test]
     fn a_small_scale_and_angle_keep_their_decimals() {
         let mut img = round("\\includegraphics[angle=0.004, scale=0.333]{a}", None);
@@ -347,8 +342,8 @@ mod tests {
         assert_eq!(emit(&img), "\\includegraphics[trim=\\fboxsep{} 0 0 0, clip]{a}");
     }
 
-    /// Apply with no edit writes what stands there: defaults, flags with a value, a key twice and sizes
-    /// on both sides of the angle (each scales what is built so far). Before, the keys were normalized.
+    /// With no edit, Apply writes what stands there: defaults, flags with a value, a key
+    /// twice, and sizes on both sides of the angle. The keys were once normalized.
     #[test]
     fn a_state_as_read_changes_nothing() {
         for keys in [
@@ -364,8 +359,8 @@ mod tests {
         }
     }
 
-    /// New keys stand on the side of the angle the dialog says, also where one is written already, and
-    /// a flag written off is switched on. Before, `height` went after the angle and sized the rotated figure.
+    /// New keys stand on the side of the angle the dialog says, and a flag written off is
+    /// switched on. `height` once went after the angle and sized the rotated figure.
     #[test]
     fn new_keys_stand_on_the_chosen_side_of_the_angle() {
         let edit = |s: &str, f: &dyn Fn(&mut Image)| {
@@ -389,9 +384,8 @@ mod tests {
         assert_eq!(edit("\\includegraphics[clip=false]{a}", &crop), "\\includegraphics[clip=true, trim=1 0 0 0]{a}");
     }
 
-    /// The alternative text a tagged PDF reads out is the dialog's to edit: read from `alt`,
-    /// changed in place, added after the size keys, and dropped when emptied. Before, the
-    /// dialog kept `alt` as an opaque key it could not write.
+    /// `alt` is read, edited in place, added after the size keys and dropped when emptied.
+    /// The dialog once kept it as an opaque key.
     #[test]
     fn alternative_text_reads_writes_and_drops() {
         let mut img = round("\\includegraphics[alt={A duck, swimming}, width=3cm]{a}", None);

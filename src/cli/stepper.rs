@@ -1,5 +1,5 @@
-//! `satex trace --interactive` on a terminal: the document with the step's token lit, what the step does, and the
-//! state it ran in. It reads the trace's records and nothing else, so it shows what `--state --format json` prints.
+//! `satex trace --interactive` on a terminal: the document with the step's token lit, what the step
+//! does, and its state. It reads only the trace's records, as `--state --format json` prints them.
 use super::screen::{self, Caps, Glyphs, Theme};
 use crate::queries::query::Record;
 use ratatui::Frame;
@@ -19,7 +19,7 @@ enum Ask {
     Name,
 }
 
-/// The steps of the run from one number up to another, the kernel's and the packages' with them.
+/// The steps of the run from one number up to another, including the kernel's and packages'.
 type Inner<'a> = &'a dyn Fn(u64, u64) -> Vec<Record>;
 
 pub struct Stepper<'a> {
@@ -58,7 +58,7 @@ impl<'a> Stepper<'a> {
         }
     }
 
-    /// How many steps of the kernel and the packages the run made between this step and the next one listed.
+    /// How many kernel and package steps the run made between this step and the next listed one.
     fn skipped(&self) -> u64 {
         let next = self.steps.get(self.at + 1).and_then(|r| r.get("index")?.as_u64());
         next.map_or(0, |n| n.saturating_sub(self.num(self.at, "index") + 1))
@@ -68,7 +68,7 @@ impl<'a> Stepper<'a> {
         self.steps.get(i).is_some_and(|r| r.contains_key("inner"))
     }
 
-    /// Lists the steps skipped here and goes to the first; inside them, puts them away and goes back to their call.
+    /// Lists the steps skipped here and goes to the first. Inside them, puts them away and returns to their call.
     fn inside(&mut self) {
         if self.is_inner(self.at) {
             let from = (0..self.at).rev().find(|&i| !self.is_inner(i)).map_or(0, |i| i + 1);
@@ -101,7 +101,7 @@ impl<'a> Stepper<'a> {
         self.steps[i].get(key).and_then(Json::as_u64).unwrap_or_default()
     }
 
-    /// Goes to the next (`by` 1) or an earlier (-1) step that `is`, or says there is none.
+    /// Goes to the next (`by` 1) or earlier (-1) step that `is`, or says there is none.
     fn seek(&mut self, by: isize, none: &'static str, is: impl Fn(&Stepper, usize) -> bool) {
         let mut i = self.at;
         while let Some(next) = i.checked_add_signed(by).filter(|&n| n < self.steps.len()) {
@@ -273,7 +273,7 @@ impl<'a> Stepper<'a> {
         row("sets", self.str(self.at, "sets"), 2);
         row("next", self.str(self.at, "ahead"), 2);
         let mut calls: Vec<&str> = self.calls().into_iter().map(|i| self.str(i, "name")).collect();
-        // a call that ends its caller's text takes its place: the body being read says which
+        // A call ending its caller's text takes its place: the body being read says which.
         let reading = r.get("state").and_then(|s| list(s, "input").first()).map_or("", |i| text(i, "expanding"));
         if !reading.is_empty() && !calls.contains(&reading) {
             calls.push(reading);
@@ -369,7 +369,7 @@ fn cut(s: &str, from: usize, n: usize) -> String {
     s.chars().skip(from).take(n).map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
-/// TeX text: control sequences stand out. In a `file`'s text a comment steps back, elsewhere a `%` is a character.
+/// TeX text: control sequences stand out. In a file's text a comment steps back, elsewhere `%` is a character.
 fn tex(s: &str, file: bool, th: &Theme) -> Vec<Span<'static>> {
     let chars: Vec<char> = s.chars().collect();
     let (mut out, mut i) = (Vec::new(), 0);
@@ -414,7 +414,7 @@ fn choice(chars: &[char]) -> Option<usize> {
     (chars[end] == '}' && chars[..end].contains(&'|')).then_some(end + 1)
 }
 
-/// `label  text`, the text broken at blanks under itself and cut after `max` lines. Nothing for no text.
+/// `label  text`, the text broken at blanks under itself and cut after `max` lines. Nothing if no text.
 fn rows(label: &str, text: &str, width: usize, max: usize, th: &Theme) -> Vec<Line<'static>> {
     let text = cut(text.trim(), 0, usize::MAX);
     if text.is_empty() {
@@ -623,8 +623,7 @@ mod tests {
         })
     }
 
-    /// Over, out, back, the next line, a line and a name: each key lands on the step it names, and one that finds
-    /// none stays where it is and says so.
+    /// Over, out, back, next line, a line and a name: each key lands on the step it names. One that finds none stays put and says so.
     #[test]
     fn each_key_lands_on_the_step_it_names() {
         for (keys, at) in
@@ -642,8 +641,8 @@ mod tests {
         assert!(!press(&mut stepper(), "q"));
     }
 
-    /// A command such as `\begin{document}` runs thousands of the kernel's steps: the step says how many it passed over,
-    /// `i` lists them and the same key puts them away again.
+    /// A command such as `\begin{document}` runs thousands of kernel steps. The step says how many it passed over.
+    /// `i` lists them, and the same key puts them away again.
     #[test]
     fn the_steps_passed_over_are_counted_and_open() {
         let mut s = stepper();
@@ -667,8 +666,8 @@ mod tests {
         assert_eq!(parts("{even|odd}", true), ["{even|odd}"]);
     }
 
-    /// The screen shows the token's line, the argument, what the call becomes, the calls around a step and what
-    /// changed since the step before, in ASCII where the terminal has no more, at any size.
+    /// The screen shows the token's line, its argument, what the call becomes, the surrounding calls, and what
+    /// changed since the previous step, in ASCII where the terminal lacks more, at any size.
     #[test]
     fn the_screen_shows_the_step_and_what_changed() {
         let mut s = stepper();

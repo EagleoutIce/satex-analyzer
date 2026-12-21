@@ -1,28 +1,12 @@
-//! `satex lsp`: a thin, synchronous Language Server Protocol facade over the
-//! queries and lints [`crate::cli`] already exposes on the command line —
-//! no analysis logic of its own.
+//! `satex lsp`: a synchronous LSP facade over the queries and lints of [`crate::cli`]. It has no analysis logic of its own.
 //!
-//! One "engine" thread owns the interpreter state and every [`Analysis`] it
-//! builds.  [`crate::analysis::machine::Machine`] uses `Rc` internally (the
-//! interpreter is one machine, run on one thread — see [`crate::project::overlay`]),
-//! so an `Analysis` cannot cross threads; instead the engine thread answers
-//! every request itself and only ever sends back plain, `Send` values
-//! (`lsp_types` responses, JSON).  The connection thread (stdio or TCP) only
-//! frames JSON-RPC messages and forwards them to the engine.
+//! One engine thread owns the interpreter and every [`Analysis`]. `Machine` uses `Rc` (see [`crate::project::overlay`]), so an `Analysis` cannot cross threads. The engine answers every request and sends back only `Send` values. The connection thread (stdio or TCP) frames JSON-RPC and forwards it.
 //!
-//! `didOpen`/`didChange`/`didSave` mark a document dirty; the engine
-//! re-analyzes it after `lsp.debounce_ms` of quiet (so fast typing
-//! coalesces into one run) rather than on every keystroke.  An edit that
-//! lands while a document is still waiting out its debounce replaces the
-//! pending text, which is this facade's form of "cancelling" a stale run:
-//! nothing has started yet, so there is nothing to interrupt.
+//! `didOpen`/`didChange`/`didSave` mark a document dirty. The engine re-analyzes it after `lsp.debounce_ms` of quiet. An edit during the debounce replaces the pending text, so a stale run never starts.
 //!
-//! An input file is analyzed through its root: the one its `% !TeX root`
-//! line names, else the first candidate root (`Discovery::candidate_roots`)
-//! whose run reads it. A root's run is reused while the open buffers' texts
-//! are those it read, so the same text sent again runs nothing.
+//! An input file is analyzed through its root: the `% !TeX root` line, else the first candidate root (`Discovery::candidate_roots`) whose run reads it. A root's run is reused while the open buffers' texts are those it read.
 
-// lsp_types::Uri's interior mutability is a cache with no bearing on Eq/Hash; safe as a map key.
+// Uri's interior mutability is a cache, not part of Eq/Hash: safe as a map key.
 #![allow(clippy::mutable_key_type)]
 
 mod argument_hover;
@@ -78,17 +62,16 @@ use crate::analysis::machine::{Analysis, Machine, RunHooks};
 use crate::project::config::Config;
 use crate::text::Text;
 
-/// The one `workspace/executeCommand` this server answers: its single
-/// argument is a `satex query --request` body (`doc/wiki/queries.md`),
-/// minus `file` when the request means the document that sent it.
+/// The `workspace/executeCommand` for queries: one argument, a `satex query --request` body (`doc/wiki/queries.md`),
+/// without `file` when it means the sending document.
 const EXECUTE_COMMAND: &str = "satex/query";
 
 /// The answer to a style prompt, `{code, answer}` with `answer` `off` or
 /// `keep`, recorded in the project's `satex.yaml`.
 const STYLE_COMMAND: &str = "satex/style";
 
-/// A new project (`src/lsp/templates.rs` `request`): `{template, options}` or `{from}`, written
-/// into `dir` when given, else answered with its files. `satex/templates` lists the templates.
+/// A new project (`src/lsp/templates.rs` `request`): `{template, options}` or `{from}`, written into `dir` when given,
+/// else answered with its files. `satex/templates` lists the templates.
 const NEW_COMMAND: &str = "satex/newDocument";
 
 /// The prompt's answers, as `window/showMessageRequest` offers them.
@@ -99,20 +82,17 @@ const STYLE_ANSWERS: [(&str, Option<crate::project::config::StyleChoice>); 4] = 
     ("Never ask", Some(crate::project::config::StyleChoice::Keep)),
 ];
 
-/// The hovers of control sequences by document and name, `None` where there
-/// is none: shared with the connection thread, which answers from them while
-/// the engine analyzes. Filled on demand, and while the engine is idle for
-/// the names the document uses most.
+/// Hovers of control sequences by document and name (`None` if none). Shared with the connection thread, which answers
+/// from them while the engine analyzes. Filled on demand, and while idle for the most used names.
 type Hovers = std::sync::Arc<Kept>;
 
 #[derive(Default)]
 struct Kept {
     hovers: std::sync::Mutex<HashMap<(Uri, String), Option<String>>>,
-    /// Whether the engine is analyzing: only then does the connection thread
-    /// answer from what was kept, without the part placed at the cursor.
+    /// Set while the engine analyzes: the connection thread then answers from kept hovers, without the cursor's part.
     analyzing: std::sync::atomic::AtomicBool,
-    /// Texts opened or changed: counted by the connection thread as they come, by the
-    /// engine as it takes them. A run that began with fewer taken is stale once more came.
+    /// Texts opened or changed, counted as they arrive and as the engine takes them. A run that started with fewer
+    /// taken is stale.
     edits: std::sync::atomic::AtomicU64,
 }
 
@@ -123,12 +103,11 @@ impl std::ops::Deref for Kept {
     }
 }
 
-/// How many of the names a document uses most get their hover while the
-/// engine is idle.
+/// Names per document whose hovers are filled while the engine is idle.
 const PREFILL: usize = 400;
 
-/// Exits once the editor is gone: the `processId` of `initialize`, else the process that
-/// started the server (an editor killed hard closes no pipe, and its servers lived on).
+/// Exits once the editor is gone: the `processId` from `initialize`, else the starting parent. A hard-killed editor
+/// closes no pipe, so its servers would live on.
 fn watch_client(params: &serde_json::Value, every_ms: u64) {
     #[cfg(unix)]
     {
@@ -179,17 +158,14 @@ pub fn serve(cfg: Config, configure: Configure, root: PathBuf, main: Option<Path
             return Err(why);
         }
     };
-    // The folder the client opened, in its own spelling: the working
-    // directory is the resolved one, and a folder opened through a symlink
-    // must be answered under the symlink (#17).
+    // Answer under the folder's spelling as the client opened it, so a symlinked folder keeps its symlink (#17).
     watch_client(&params, cfg.lsp.client_check_ms);
     let named = client_roots(&params);
     let root = named.first().cloned().unwrap_or(root);
     let (engine_tx, engine_rx) = crossbeam_channel::unbounded::<EngineMsg>();
     let (outbox, outbox_rx) = crossbeam_channel::unbounded::<Notification>();
-    // What the engine is doing (`caching pdftex kernel`), for the editor's status bar:
-    // `satex/status` with a `progress::Status`, `text` empty when idle. In line with the
-    // diagnostics, so a run's end is heard after its findings.
+    // Status for the editor's status bar (`satex/status`, empty `text` when idle). Sent in order with the diagnostics,
+    // so a run's end follows its findings.
     let status = outbox.clone();
     let hearing = crate::util::progress::listen(Box::new(move |now: &crate::util::progress::Status| {
         let _ = status.send(Notification::new("satex/status".into(), now));
@@ -203,11 +179,11 @@ pub fn serve(cfg: Config, configure: Configure, root: PathBuf, main: Option<Path
     let debounce = Duration::from_millis(cfg.lsp.debounce_ms.max(1));
     let hovers = Hovers::default();
     let engine_hovers = hovers.clone();
-    // A package's manual mined: its names' hovers are asked again.
+    // Mined package docs: their names' hovers are asked again.
     let weak = std::sync::Arc::downgrade(&hovers);
     crate::plugins::docs::index(&cfg.docs).subscribe(Box::new(move |names| {
         let names: std::collections::HashSet<&String> = names.iter().collect();
-        // also a hover that took or tried a mined name's documentation (an alias: "of `\\xspace`")
+        // Also hovers citing a mined name, e.g. aliases ("of `\\xspace`").
         let names_one =
             |m: &Option<String>| m.as_ref().is_some_and(|m| names.iter().any(|n| m.contains(&format!("`\\{n}`"))));
         if let Some(Ok(mut hovers)) = weak.upgrade().as_ref().map(|h| h.lock()) {
@@ -371,8 +347,8 @@ fn main_loop(
                             say(Message::Response(with_cards(Response::new_ok(req.id, hover), cards)));
                             continue;
                         }
-                        // Each request waits for its answer on a thread of its own: one the engine holds
-                        // until its run ends (a code action) never holds the requests behind it.
+                        // Each request is answered on its own thread: one the engine holds until its run ends (a code
+                        // action) must not block the requests behind it.
                         let (handed, reached) = crossbeam_channel::bounded::<()>(1);
                         let (engine, out) = (engine_tx.clone(), client.out.clone());
                         std::thread::spawn(move || {
@@ -466,8 +442,8 @@ fn main_loop(
 /// The id of the background build question.
 const SETUP_ID: &str = "satex-setup";
 
-/// The background build question as `window/showMessageRequest`, when
-/// `cache.background` is `ask`; with `yes` the builder starts instead.
+/// The build question as `window/showMessageRequest`, asked when `cache.background` is `ask`. `yes` starts the builder
+/// instead.
 fn setup_prompt(cfg: &Config) -> Option<Request> {
     use crate::cli::cache::background;
     use crate::project::config::Background;
@@ -489,8 +465,8 @@ fn setup_prompt(cfg: &Config) -> Option<Request> {
     }
 }
 
-/// Records the answer to [`setup_prompt`] and starts the builder on yes.
-/// A dismissed question records nothing and is asked next time.
+/// Records the answer to [`setup_prompt`] and starts the builder on yes. A dismissed question records nothing and is
+/// asked again.
 fn setup_answered(cfg: &Config, title: Option<&str>) {
     use crate::project::config::Background;
     let choice = match title {
@@ -514,8 +490,7 @@ fn setup_answered(cfg: &Config, title: Option<&str>) {
 /// The answer that opens the rule's first finding and asks again.
 const SHOW_FIRST: &str = "Show first";
 
-/// The engine's notification that a document has a new analysis: what the client asked
-/// before it (lenses, inlay hints) is asked again.
+/// The engine's notification of a new analysis: the client re-asks what it asked before (lenses, inlay hints).
 const REFRESH: &str = "satex/refresh";
 
 /// The refresh requests the client takes (`workspace/{codeLens,inlayHint}/refresh`).
@@ -532,8 +507,8 @@ fn watches(params: &Json) -> bool {
     params["capabilities"]["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"] == true
 }
 
-/// Asks the client to tell of every changed file: a run may read any. The server looks itself too
-/// ([`Engine::look`]), this only makes it look at once.
+/// Asks the client to report every changed file, since a run may read any. The server also looks itself
+/// ([`Engine::look`]). This makes it look at once.
 fn watch_files() -> Request {
     let method = "workspace/didChangeWatchedFiles";
     let options = serde_json::json!({ "watchers": [{ "globPattern": "**/*" }] });
@@ -542,29 +517,27 @@ fn watch_files() -> Request {
     Request::new("satex-files".to_string().into(), "client/registerCapability".into(), params)
 }
 
-/// The findings of a build's unfinished run that no later run changes: `{uri, diagnostics, version}`.
-/// `publishDiagnostics` stays for complete results, so a client that does not know this keeps those.
+/// Findings of an unfinished run that no later run changes: `{uri, diagnostics, version}`. `publishDiagnostics` stays
+/// for complete results, so old clients keep those.
 const SETTLED_NOTIFICATION: &str = "satex/settled";
 
 /// The engine's notification naming the rules that may be the project's style.
 const STYLE_NOTIFICATION: &str = "satex/styleCandidates";
 
-/// One style candidate asked as `window/showMessageRequest`, which any
-/// client can answer.
+/// One style candidate, asked as `window/showMessageRequest`.
 fn style_prompt(id: lsp_server::RequestId, candidate: &Json) -> Request {
     let actions: Vec<Json> = STYLE_ANSWERS.iter().map(|(title, _)| serde_json::json!({ "title": title })).collect();
     let params = serde_json::json!({ "type": 3, "message": candidate["question"], "actions": actions });
     Request::new(id, "window/showMessageRequest".into(), params)
 }
 
-/// The two ways out of every finding: "ignore here" writes the magic comment
-/// `% satex-disable-next-line CODE` above its line, "ignore rule" turns the
-/// rule off in the project's `satex.yaml` ([`STYLE_COMMAND`], `off`).
+/// The two exits from a finding: "ignore here" writes `% satex-disable-next-line CODE` above its line, "ignore rule"
+/// turns the rule off in `satex.yaml` ([`STYLE_COMMAND`], `off`).
 fn ignore_actions(uri: &Uri, diagnostics: &[lsp_types::Diagnostic]) -> Vec<Json> {
     let mut seen = Vec::new();
     let mut out = Vec::new();
     for d in diagnostics {
-        // the rule's name, which reads in a comment (`hand-set-quantity`), else its number
+        // The rule name reads in a comment (`hand-set-quantity`), else the number.
         let rule = d.data.as_ref().and_then(|x| x["rule"].as_str()).map(str::to_string);
         let Some(code) = rule.or_else(|| match &d.code {
             Some(lsp_types::NumberOrString::String(c)) => Some(c.clone()),
@@ -599,7 +572,7 @@ fn ignore_actions(uri: &Uri, diagnostics: &[lsp_types::Diagnostic]) -> Vec<Json>
     out
 }
 
-/// What a client's answer to [`style_prompt`] records, `None` for no.
+/// What the answer to [`style_prompt`] records. `None` for no.
 fn style_choice(answer: &Response) -> Option<crate::project::config::StyleChoice> {
     let title = answer_title(answer)?;
     STYLE_ANSWERS.iter().find(|(t, _)| *t == title)?.1
@@ -610,10 +583,8 @@ fn answer_title(answer: &Response) -> Option<&str> {
     answer.response_result.as_ref().ok()?.get("title")?.as_str()
 }
 
-/// Where the hovers of a document whose run read these files are kept
-/// between sessions: one file per satex build and set of the installation's
-/// files the run read (each by its path, size and time), so a hover of
-/// another meaning is never read back.
+/// Where a document's hovers are kept between sessions: one file per satex build and set of read installation files
+/// (path, size, time). A hover of another meaning is never read back.
 fn hover_store(cfg: &Config, analysis: &Analysis, own: &Path) -> Option<std::path::PathBuf> {
     let dir = crate::caches::format::enabled_cache_dir(cfg)?;
     let mut hash = crate::caches::format::Digest::new();
@@ -636,8 +607,7 @@ fn kept_hover(req: &Request, texts: &HashMap<Uri, String>, hovers: &Hovers) -> O
     let text = Text::new(texts.get(&uri)?.clone());
     let pos = handlers::to_pos(&text, p.text_document_position_params.position);
     let (name, true) = handlers::word_at(text.line(pos.line), pos.col)? else { return None };
-    // A primitive's name shows its syntax where it still means it: the
-    // engine adds that to what it kept.
+    // Primitives: the engine adds the syntax the name still means, so it answers.
     if crate::knowledge::primitives::positional(&name) {
         return None;
     }
@@ -712,7 +682,7 @@ fn respond(send: Send<'_>, req: Request) -> Response {
     let id = req.id.clone();
     let method = req.method.clone();
     match dispatch(send, req) {
-        // the answer moves in: `new_ok` would build a second tree of it
+        // Moves the value in: `new_ok` would build a second copy.
         Ok(value) => Response { id, response_result: Ok(value) },
         Err(Failure(code, why)) => Response::new_err(id, code as i32, format!("{method}: {why}")),
     }
@@ -721,9 +691,8 @@ fn respond(send: Send<'_>, req: Request) -> Response {
 /// Hands one message to the engine: a channel to its thread, or the engine itself.
 type Send<'a> = &'a mut dyn FnMut(EngineMsg) -> bool;
 
-/// Sends `msg` to the engine and blocks on its one-shot reply — the engine
-/// answers every read from its own thread rather than handing out its
-/// `Analysis`, so this is the only way to ask it anything.
+/// Sends `msg` to the engine and waits for its one-shot reply. The engine answers from its own thread, so this is the
+/// only way to read its `Analysis`.
 fn ask<T>(engine_tx: Send<'_>, build: impl FnOnce(Sender<T>) -> EngineMsg) -> Result<T, String> {
     let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
     let stopped = || "the analysis engine has stopped".to_string();
@@ -742,21 +711,20 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
             let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
             Ok(Json::Array(ask(engine_tx, |reply| EngineMsg::Typeset(uri, reply))?))
         }
-        // The typesetting plugins (`crate::plugins::typeset`), from the last finished run: never wait for a run.
+        // Typesetting plugins (`crate::plugins::typeset`), from the last finished run; never waits for a run.
         "satex/hyphenate" | "satex/break" | "satex/mathwidths" | "satex/commandText" | "satex/fontAt" => {
             let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
             let method = req.method.clone();
             Ok(ask(engine_tx, |reply| EngineMsg::Typesetting(uri, method, params, reply))?)
         }
-        // The cache report of the last analysis: which kernel, class and package caches it reused or rebuilt.
-        // What the build wrote to each file, `null` where not known.
+        // Written files (`null` where not known) and the caches the last analysis reused or rebuilt.
         "satex/written" => {
             let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
             Ok(Json::Array(ask(engine_tx, |reply| EngineMsg::Written(uri, reply))?))
         }
-        // Whether a build of the document as it was built (`built`, its text now `now`) gives what a build of
-        // its text now gives: the incremental plugin that proves it, `null` where none does.
-        // `file`, not `textDocument`: asked as the keys come, it sends no text ahead of it.
+        // Whether a build of the document as it was (`built`) gives what a build of its current text (`now`) gives.
+        // `null` where no incremental plugin proves it. `file`, not `textDocument`: it is asked as keys come, so it
+        // sends no text ahead.
         "satex/holds" => {
             let uri: Uri = params_of(params["file"].clone())?;
             let texts = params_of(params.clone())?;
@@ -923,9 +891,8 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
     }
 }
 
-/// The engine's message for a notification, `None` for one it ignores.
-/// An edit arrives as ranges (incremental sync) applied to `text_of` the
-/// document, and leaves as its whole new text.
+/// The engine message for a notification, `None` if ignored. Edits arrive as ranges (incremental sync), applied to
+/// `text_of`, and leave as the whole new text.
 fn notification<'a>(not: Notification, text_of: impl Fn(&Uri) -> Option<&'a str>) -> Option<EngineMsg> {
     match not.method.as_str() {
         "textDocument/didOpen" => serde_json::from_value::<DidOpenTextDocumentParams>(not.params).ok().and_then(|p| {
@@ -958,8 +925,7 @@ fn notification<'a>(not: Notification, text_of: impl Fn(&Uri) -> Option<&'a str>
     }
 }
 
-/// The byte offset of an LSP position in `text`: lines split at `\n`,
-/// columns in UTF-16 code units, clamped to the line's end.
+/// Byte offset of an LSP position: lines split at `\n`, columns in UTF-16 units, clamped to the line end.
 fn offset(text: &str, at: Position) -> usize {
     let mut start = 0;
     for _ in 0..at.line {
@@ -1036,14 +1002,14 @@ enum Ask {
 #[derive(Clone)]
 struct Doc {
     text: String,
-    /// The client's version of `text`: published diagnostics name the version they are of.
+    /// The client's version of `text`, named by published diagnostics.
     version: i32,
     path: PathBuf,
     analysis: Option<Rc<Analysis>>,
     /// The text `analysis` read: an incremental plugin judges an edit against it.
     analyzed: Option<String>,
-    /// How an edit the run was kept for moved the edited line: whole-document
-    /// results are made from `analyzed` and moved by it.
+    /// How an edit moved the line the run was kept for. Whole-document results are made from `analyzed` and moved by
+    /// it.
     shift: Option<plugins::incremental::Shift>,
 }
 
@@ -1062,16 +1028,15 @@ fn route(path: &Path, text: &str) -> String {
     format!("{:?}", (discovery::is_document(text), discovery::declared_root(path, text), profile))
 }
 
-/// The incremental plugin by which a build of `texts.built` gives the output a build of `texts.now`
-/// gives, `uri`'s two texts, every other file as the client sent it (alike in both builds). Judged
-/// by the last finished run (a run under way answers it at its pauses): both must be edits that run
-/// holds for ([`Reuse::Fresh`] or [`Reuse::Shifted`]), so no read of it tokenized what they change
-/// (tex.web § 347) and pdfTeX runs alike on both. The project files it read must be the client's.
+/// Incremental plugin: a build of `texts.built` gives the output a build of `texts.now` gives, for `uri`'s two texts,
+/// every other file as sent. Judged by the last finished run (a run under way answers at its pauses): both texts must
+/// be edits it holds for ([`Reuse::Fresh`] or [`Reuse::Shifted`]), so no read tokenized what they change (tex.web §
+/// 347). The project files it read must be the client's.
 fn holds(docs: &HashMap<Uri, Doc>, uri: &Uri, texts: &Holds) -> Option<&'static str> {
     let doc = docs.get(uri)?;
     let (analysis, read) = (doc.analysis.as_deref()?, doc.analyzed.as_deref()?);
-    // Every other project file the run read, as it read it, is the client's (the same in both builds,
-    // which the client checks). Matched by base name: two files of one name must both be alike.
+    // Every other project file the run read must be the client's, as read (the client checks it alike in both builds).
+    // Matched by base name: two files of one name must both be alike.
     let base = |p: &str| Path::new(p).file_name().map(|n| n.to_os_string());
     for file in analysis.files.iter().filter(|f| Path::new(&f.path) != doc.path) {
         let sent: Vec<&String> =
@@ -1090,27 +1055,25 @@ fn holds(docs: &HashMap<Uri, Doc>, uri: &Uri, texts: &Holds) -> Option<&'static 
     output_holds(analysis, &doc.path, read, &[&texts.built, &texts.now])
 }
 
-/// The incremental plugin by which pdfTeX runs alike on each of `texts` of the file `path` as on
-/// `read`, the text `analysis` read of it (every other file alike): each must be an edit that run
-/// holds for ([`Reuse::Fresh`] or [`Reuse::Shifted`]), so no read of it tokenized what it changes
-/// (tex.web § 347). `satex/holds` and `satex compile`'s skip ask it.
+/// Incremental plugin: pdfTeX runs alike on each of `texts` of `path` as on `read`, the text `analysis` read (every
+/// other file alike). Each must be an edit the run holds for ([`Reuse::Fresh`] or [`Reuse::Shifted`]), so no read
+/// tokenized what it changes (tex.web § 347). `satex/holds` and `satex compile`'s skip ask it.
 pub fn output_holds(analysis: &Analysis, path: &Path, read: &str, texts: &[&str]) -> Option<&'static str> {
     output_reuse(analysis, path, read, texts, false)
 }
 
-/// Whether `analysis` stands for `text` of `path` as for `read`, the rules reading `text` ([`Reuse::Fresh`]):
-/// no read of the run tokenized what differs. `satex lint`'s document cache asks it.
+/// Whether `analysis` stands for `text` of `path` as for `read`, the rules reading `text` ([`Reuse::Fresh`]): no read
+/// tokenized what differs. `satex lint`'s document cache asks it.
 pub fn output_fresh(analysis: &Analysis, path: &Path, read: &str, text: &str) -> bool {
     output_reuse(analysis, path, read, &[text], true).is_some()
 }
 
 fn output_reuse(analysis: &Analysis, path: &Path, read: &str, texts: &[&str], fresh: bool) -> Option<&'static str> {
     use plugins::incremental::{Edit, Reuse, decide};
-    // A file read past the mouth (`\openin`, `\pdfmdfivesum file`: `Facts::found`, every one noted while
-    // under the limit) may show any byte of it in the PDF, comments too. LaTeX's `\IfFileExists` opens
-    // each `\input` file so: coarse, only the main file's edits skip then.
-    // A report holds what the run read, not what it shows: a file only opened is no read of its text.
-    // Lua reads any file by its own means.
+    // A file read past the mouth (`\openin`, `\pdfmdfivesum file`, noted in `Facts::found`) may show any byte in the
+    // PDF, comments too. `\IfFileExists` opens each `\input` file so: coarse, only the main file's edits then skip. A
+    // report holds what the run read, not what it shows: an opened file is no read of its text. Lua reads any file by
+    // its own means.
     let raw = if fresh { &analysis.facts.raw_read } else { &analysis.facts.found };
     if (fresh && analysis.plugins.engine.has_luatex())
         || analysis.facts.found.len() >= analysis.settings.limits.facts
@@ -1137,14 +1100,13 @@ fn output_reuse(analysis: &Analysis, path: &Path, read: &str, texts: &[&str], fr
     Some(by)
 }
 
-/// One run of a root: the open buffers' texts it read, by hash, and the
-/// files it read.
+/// One run of a root: the open buffers' texts it read (by hash) and its files.
 struct Run {
     texts: u64,
     analysis: Rc<Analysis>,
     reads: HashSet<PathBuf>,
-    /// What it read outside the open texts ([`crate::caches::document::reads_of`]),
-    /// `None` when unlogged: it stands only while each still holds.
+    /// What it read outside the open texts ([`crate::caches::document::reads_of`]). `None` when unlogged: it stands
+    /// only while each still holds.
     outside: Option<Vec<crate::project::overlay::Read>>,
     cfg: &'static Config,
 }
@@ -1191,8 +1153,7 @@ struct Engine {
     /// Files changed, as the client says: [`Engine::look`] is due.
     unlooked: bool,
     root: PathBuf,
-    /// The folders the client opened, none when it named none: a file of another repository than
-    /// theirs is taken as given.
+    /// The folders the client opened (none if it named none). A file of another repository is taken as given.
     folders: Vec<PathBuf>,
     /// The root `satex lsp -f` names, tried first for an input file.
     main: Option<PathBuf>,
@@ -1215,20 +1176,19 @@ struct Engine {
     prefill: std::collections::VecDeque<(Uri, String)>,
     /// The time the hovers computed ahead since the last run took (`lsp.ahead_ms`).
     ahead: Duration,
-    /// Each document's loads, when its hovers were last kept: the kernel's
-    /// and the packages' names mean the same while these do.
+    /// Each document's loads when its hovers were last kept. The kernel's and packages' names mean the same while these
+    /// hold.
     preambles: HashMap<Uri, Vec<String>>,
     /// Each document's text before `\begin{document}` at its last run.
     preamble_texts: HashMap<Uri, String>,
-    /// Where each document's hovers are kept between sessions, and the
-    /// names it defines itself, which are never kept there.
+    /// Where each document's hovers are kept between sessions. Names it defines itself are never kept there.
     stores: HashMap<Uri, (std::path::PathBuf, std::collections::HashSet<String>)>,
     /// Each document root's checkpoints, from which its next run resumes.
     checkpoints: HashMap<PathBuf, crate::analysis::machine::Checkpoints<'static>>,
     /// Where messages arrive while a run goes on, and those that wait for its end.
     inbox: Option<Receiver<EngineMsg>>,
-    /// Runs replaced by newer ones, dropped once the newer one's results went out ([`Engine::rest`]):
-    /// freeing a whole analysis took a twentieth of an edit in the browser.
+    /// Replaced runs, dropped once the newer one's results went out ([`Engine::rest`]). Freeing one took a twentieth of
+    /// an edit in the browser.
     buried: Vec<Rc<Analysis>>,
     deferred: Rc<std::cell::RefCell<std::collections::VecDeque<EngineMsg>>>,
     /// Texts opened or changed that the engine took ([`Kept::edits`]).
@@ -1237,11 +1197,10 @@ struct Engine {
     cancelled: bool,
     /// The Typeset view's rows, sent while a run goes on and once it ends.
     typeset: typeset_stream::TypesetStream,
-    /// A run of no document: what a completion answers from before a
-    /// document's first run ends, the installation's classes and packages.
+    /// A run of no document: what completions answer before a document's first run ends (classes and packages).
     blank: Option<Rc<Analysis>>,
-    /// The diagnostics last published per file, with the run they came from: a run reused for a
-    /// newer version of the same texts publishes them again under that version.
+    /// Diagnostics last published per file, with their run. A run reused for a newer version of the same texts
+    /// publishes them again under it.
     published: HashMap<Uri, (std::rc::Weak<Analysis>, PublishDiagnosticsParams)>,
     /// What the prefixes of the run going on sent ([`stream`]).
     streamed: stream::Sent,
@@ -1249,14 +1208,12 @@ struct Engine {
     edited: HashMap<Uri, std::time::Instant>,
     /// When the engine last took a message: the hovers computed ahead wait for a pause after it.
     heard: Option<std::time::Instant>,
-    /// The line the editor's caret was last asked about (a code action, a highlight, a
-    /// completion): the next edit is likely there, so its checkpoints are placed while the
-    /// engine is idle ([`Engine::place_ahead`]).
+    /// The caret line last asked about (action, highlight, completion). The next edit is likely there, so its
+    /// checkpoints are placed while idle ([`Engine::place_ahead`]).
     caret: Option<(Uri, u32)>,
     /// The caret line last placed for, and the run it was placed in.
     placed: Option<(Uri, u32, std::rc::Weak<Analysis>)>,
-    /// The run whose findings went out last: what requests read of the whole of it is built
-    /// while the engine is idle ([`Engine::settle`]).
+    /// The run whose findings went out last. What requests read of it is built while idle ([`Engine::settle`]).
     settle: Option<Rc<Analysis>>,
     /// Per root, the run linted last and what its lint leaves for the next ([`crate::linter::Kept`]).
     lints: HashMap<PathBuf, (Rc<Analysis>, crate::linter::Kept)>,
@@ -1293,9 +1250,8 @@ impl Engine {
     ) -> Self {
         crate::util::progress::pause_every(cfg.lsp.pause_ms);
         let part = cfg.lsp.rows_per_message;
-        // One spelling per file: a run cached under a canonical key keeps the
-        // name it was started with, so a relative `-f` would leave the open
-        // document's own file unmatched by every per-file feature.
+        // One spelling per file: a run cached under a canonical key keeps its start name, so a relative `-f` would
+        // leave the open document unmatched.
         let absolute = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
         let (root, main) = (absolute(root), main.map(absolute));
         let cfg: &'static Config = Box::leak(Box::new(cfg));
@@ -1357,9 +1313,8 @@ impl Engine {
         Engine { folders, ..self }
     }
 
-    /// Analyzes `uri` through its root, then publishes the diagnostics of a
-    /// new run once its hovers are the run's: a hover asked after them
-    /// never gets an older one. A run of the same texts is reused.
+    /// Analyzes `uri` through its root, then publishes the new run's diagnostics once its hovers are the run's, so a
+    /// later hover never gets an older one. A run of the same texts is reused.
     fn analyze(&mut self, uri: &Uri) {
         struct Analyzing(Hovers);
         impl Drop for Analyzing {
@@ -1374,11 +1329,10 @@ impl Engine {
         let _analyzing = Analyzing(self.hovers.clone());
         let Some(doc) = self.docs.get(uri) else { return };
         let (path, text) = (doc.path.clone(), doc.text.clone());
-        // the versions the run reads: what its diagnostics are of
+        // Versions the run reads. Its diagnostics name these.
         self.survey(self.searched(&path));
         let versions: Vec<(PathBuf, i32)> = self.docs.values().map(|d| (d.path.clone(), d.version)).collect();
-        // Every open buffer is read for its file, so an `\input` of one sees
-        // its unsaved text too (`crate::project::overlay`).
+        // Every open buffer is read for its file, so an `\input` sees its unsaved text too (`crate::project::overlay`).
         for doc in self.docs.values() {
             crate::project::overlay::set(&doc.path, doc.text.clone());
         }
@@ -1400,7 +1354,7 @@ impl Engine {
             });
             self.notify_now(Notification::new("satex/runInfo".into(), info));
         }
-        // A newer text came while it ran: it stopped, and says nothing. The newer text's run follows.
+        // A newer text came while it ran: it stopped silently. Its run follows.
         if self.cancelled {
             crate::util::progress::note!("satex: a run stopped for a newer text");
             if !self.dirty.contains(uri) {
@@ -1421,23 +1375,22 @@ impl Engine {
             carry_probes(old, &analysis);
         }
         let prior = changed.then(|| doc.analysis.clone()).flatten();
-        // The rows `satex/typeset` answers from this run, out before the rules run.
+        // The `satex/typeset` rows of this run, sent before the rules run.
         let kept = !(analysis.stopped() && doc.analysis.as_ref().is_some_and(|a| !a.stopped()));
         if fresh && kept {
             self.typeset.finished(uri, version_of(&versions, uri), &analysis, &self.outbox);
         }
         phases.lap("rows");
         if fresh {
-            // Findings first: they are what the user waits for. What a completion and a hover
-            // read of the whole run ([`handlers::warm`]) is built once the engine is idle
-            // ([`Engine::settle`]), or by the first request that reads it.
-            // the run whose findings `uri` showed until now
+            // Findings first: the user waits for them. What completions and hovers read of the whole run
+            // ([`handlers::warm`]) is built once idle ([`Engine::settle`]) or by the first request reading it. the run
+            // whose findings `uri` showed until now
             let before = self.published.get(uri).and_then(|(run, _)| run.upgrade());
             self.install(uri, &analysis, &text, changed);
             self.install_beside(uri, &analysis);
             phases.lap("install");
-            // A newer text ends the rules at the next one: its run never waits for findings no
-            // editor shows any more. The run stays installed, its findings follow with the newer text's.
+            // A newer text ends the rules at the next one, so no run waits for findings no editor shows. The run stays
+            // installed; the newer text's findings follow.
             let stale = self.newer_text();
             let published = crate::analysis::probe::abandonable(stale, || {
                 self.publish_run(&analysis, &path, &versions, None);
@@ -1461,9 +1414,8 @@ impl Engine {
                     .collect();
                 crate::util::progress::note!("satex: slowest rules: {}", slow.join(", "));
             }
-            // An open file that run read and this one no longer does keeps its findings:
-            // it runs again, through another root or as no root's.
-            // A run cut short read only part of the document: what it did not read says nothing.
+            // An open file this run no longer reads keeps its findings until it runs again, through another root or
+            // none. A run cut short read only part of the document, so it says nothing of the rest.
             if let Some(before) = before.filter(|b| !Rc::ptr_eq(b, &analysis) && !analysis.stopped()) {
                 let unread: Vec<Uri> = (self.published.iter())
                     .filter(|(u, (run, _))| *u != uri && run.upgrade().is_some_and(|r| Rc::ptr_eq(&r, &before)))
@@ -1472,7 +1424,7 @@ impl Engine {
                     .collect();
                 self.dirty.extend(unread);
             }
-            // The playground's server builds a completion's rows with the first one: from the last run's where it can.
+            // The playground server builds completion rows from the last run where it can.
             if cfg!(target_os = "emscripten")
                 && let Some(prior) = &prior
             {
@@ -1487,8 +1439,8 @@ impl Engine {
             .get(uri)
             .is_some_and(|(run, _)| run.upgrade().is_some_and(|r| Rc::ptr_eq(&r, &analysis)))
         {
-            // a kept run the document has no diagnostics of (it was closed and opened again): lint it,
-            // unless a run cut short gave way to the last whole one
+            // A kept run without diagnostics for the document (closed, then reopened) is linted, unless a cut-short run
+            // gave way to the last whole one.
             self.install(uri, &analysis, &text, changed);
             if self.docs.get(uri).and_then(|d| d.analysis.as_ref()).is_some_and(|a| Rc::ptr_eq(a, &analysis)) {
                 self.publish_run(&analysis, &path, &versions, None);
@@ -1511,10 +1463,9 @@ impl Engine {
         crate::util::progress::idle();
     }
 
-    /// Publishes `uri`'s installed run where its findings never went out: a run installed and then
-    /// stopped before its rules ended (the page's shared counter moved for a widget's question
-    /// while the rules ran) left the page waiting for findings no later run sends, as the
-    /// texts it would run for are that run's (slides.tex in the playground, user 2026-11-21).
+    /// Publishes `uri`'s installed run where its findings never went out. A run stopped before its rules ended (the
+    /// page's counter moved while they ran) left the page waiting for findings no later run sends. Its texts are that
+    /// run's (slides.tex in the playground, user 2026-11-21).
     pub(super) fn publish_installed(&mut self, uri: &Uri) {
         let Some(doc) = self.docs.get(uri) else { return };
         let Some(analysis) = doc.analysis.clone() else { return };
@@ -1528,8 +1479,8 @@ impl Engine {
         self.publish_run(&analysis, &path, &versions, None);
     }
 
-    /// `analysis` of `text`, the one `uri`'s requests are answered from.
-    /// A run a budget stopped read part of the document: the last whole run keeps answering.
+    /// The `analysis` of `text` that answers `uri`'s requests. A run a budget stopped read only part of the document,
+    /// so the last whole run keeps answering.
     fn install(&mut self, uri: &Uri, analysis: &Rc<Analysis>, text: &str, changed: bool) {
         let Some(doc) = self.docs.get_mut(uri) else { return };
         if analysis.stopped() && doc.analysis.as_ref().is_some_and(|a| !a.stopped()) {
@@ -1544,8 +1495,8 @@ impl Engine {
         }
     }
 
-    /// `analysis`, run for an edit in `uri`, answers the other open files of its root too: they hold
-    /// the run before the edit, whose places in `uri` are gone. One edited since has its own run coming.
+    /// `analysis`, run for an edit in `uri`, also answers the other open files of its root. They hold the run before
+    /// the edit, whose places in `uri` are gone. A file edited since has its own run coming.
     fn install_beside(&mut self, uri: &Uri, analysis: &Rc<Analysis>) {
         let root = analysis.file_name(analysis.main_file);
         let beside: Vec<(Uri, String)> = (self.docs.iter())
@@ -1562,8 +1513,8 @@ impl Engine {
         }
     }
 
-    /// Lints `analysis` and publishes its diagnostics under `versions`, moved by `shift`
-    /// in `path` when the run was kept across an edit there.
+    /// Lints `analysis`, publishing its diagnostics under `versions`, moved by `shift` in `path` when a kept run
+    /// crossed an edit there.
     fn publish_run(
         &mut self,
         analysis: &Rc<Analysis>,
@@ -1573,8 +1524,8 @@ impl Engine {
     ) {
         // Requests that only read are answered while the rules run.
         let orphan = self.orphans.contains(&canonical(path));
-        // A file no root reads runs inside a root's preamble: the other open files it reads
-        // there are context, their findings are their own root's run's.
+        // A file no root reads runs in a root's preamble. The other open files it reads are context; their findings
+        // belong to their own root's run.
         let open: Vec<PathBuf> = self.docs.values().map(|d| d.path.clone()).filter(|_| !orphan).collect();
         let open: Vec<&Path> = open.iter().map(PathBuf::as_path).collect();
         // the lint of the run this one may be apart from an edit: its findings stand where the edit left them
@@ -1654,9 +1605,8 @@ impl Engine {
         }
     }
 
-    /// Keeps `uri`'s last run across the edits since, when an incremental plugin
-    /// ([`plugins::incremental`]) takes them, and publishes its results for the new
-    /// text; `false` when a run must follow.
+    /// Keeps `uri`'s last run across the edits since, when an incremental plugin ([`plugins::incremental`]) takes them,
+    /// and publishes its results for the new text. `false` when a run must follow.
     fn reuse(&mut self, uri: &Uri) -> bool {
         use plugins::incremental::{Edit, Reuse};
         // Another document's edit may change the same run.
@@ -1716,15 +1666,15 @@ impl Engine {
         true
     }
 
-    /// Drops the runs replaced since the last rest ([`Engine::buried`], [`Checkpoints::rest`]): between
-    /// messages, once the results they were replaced by went out.
+    /// Drops the runs replaced since the last rest ([`Engine::buried`], [`Checkpoints::rest`]), between messages, once
+    /// their replacements went out.
     fn rest_buried(&mut self) {
         self.buried.clear();
         self.checkpoints.values_mut().for_each(crate::analysis::machine::Checkpoints::rest);
     }
 
-    /// Whether a newer text, of any open file, came since the one taken last: it makes a run or a
-    /// question about the older one stale.
+    /// Whether a newer text, of any open file, came since the one taken last. It makes a run or a question about the
+    /// older one stale.
     fn newer_text(&self) -> Box<dyn Fn() -> bool> {
         #[cfg(not(target_os = "emscripten"))]
         {
@@ -1735,11 +1685,10 @@ impl Engine {
         Box::new(wasm::cancelled)
     }
 
-    /// What a build tells the editor between its runs ([`SETTLED_NOTIFICATION`]): the findings no
-    /// later run changes, and with `lsp.provisional`, after a run of `lsp.provisional_after_ms`,
-    /// all of them, `run` and `runs` said. Every finding of a rule that reads more than the text
-    /// is marked provisional: this run read build files the next one reads changed (else no run
-    /// follows), and a rule's facts are of the whole run, so none of them is known to stand.
+    /// What a build tells the editor between its runs ([`SETTLED_NOTIFICATION`]): the findings no later run changes.
+    /// With `lsp.provisional`, after `lsp.provisional_after_ms` of a run, all of them. A finding of a rule that reads
+    /// more than the text is provisional: this run read build files the next one reads changed, and a rule's facts
+    /// cover the whole run, so none is known to stand.
     fn between_runs(&self, root: &Path, cfg: &Config, shows: stream::Shows) -> crate::analysis::machine::BetweenRuns {
         let (outbox, silenced, root) = (self.outbox.clone(), self.silenced.clone(), root.to_path_buf());
         let open: Vec<PathBuf> = self.docs.values().map(|d| d.path.clone()).collect();
@@ -1781,9 +1730,8 @@ impl Engine {
         })
     }
 
-    /// The early findings of `text` at `path` ([`crate::linter::early`]), sent as settled ones
-    /// before its run. A file with nothing published yet gets them as its diagnostics too, each
-    /// marked provisional: the run's own replace them.
+    /// Early findings of `text` at `path` ([`crate::linter::early`]), sent as settled before its run. A file with
+    /// nothing published yet gets them as provisional diagnostics, which the run's own replace.
     fn send_early(&mut self, path: &Path, text: &str) {
         // the settings of the document that reads the file, where one is known
         let root = self.owners.get(&canonical(path)).cloned();
@@ -1845,8 +1793,8 @@ impl Engine {
         }
     }
 
-    /// Records a style prompt's answer. A rule turned off leaves the open
-    /// documents' diagnostics at once, not only from the next server start.
+    /// Records a style prompt's answer. A rule turned off clears the open documents' diagnostics at once, not at the
+    /// next start.
     fn answer_style(&mut self, code: String, choice: crate::project::config::StyleChoice) -> Result<Json, String> {
         let path = crate::project::config::record_style_choice(&self.root, &code, choice)?;
         if choice == crate::project::config::StyleChoice::Off {
@@ -1869,13 +1817,12 @@ impl Engine {
         Ok(serde_json::json!(path.display().to_string()))
     }
 
-    /// The analysis answering for `path`: that of the root its `% !TeX root`
-    /// line names, else, for an input file, of the first candidate root a
-    /// run sees reading it, else its own. Whether it is a new run is the second.
+    /// The analysis answering for `path`: that of the root its `% !TeX root` line names, else for an input file the
+    /// first candidate root whose run reads it, else its own. The second item says whether it is a new run.
     fn run_for(&mut self, path: &Path, text: &str, hooks: &mut RunHooks) -> (Rc<Analysis>, bool) {
         let key = canonical(path);
-        // Any file that is no document (an input, a package's part) is read
-        // through the document that reads it; literate sources are their own.
+        // A file that is no document (an input, a package part) is read through the document that reads it. Literate
+        // sources are their own.
         let literate = path.extension().is_some_and(|e| matches!(e.to_str(), Some("dtx" | "ins" | "fdd")));
         let input = !literate && !discovery::is_document(text);
         let declared = discovery::declared_root(path, text);
@@ -1885,10 +1832,10 @@ impl Engine {
             (None, false) => Vec::new(),
         };
         let mut tried = Vec::new();
-        // The first root whose run began the document: an input no root
-        // reads is read after its preamble, as that root would read it.
+        // The first root whose run began the document. An input no root reads is read after its preamble, as that root
+        // would read it.
         let mut preamble: Option<PathBuf> = None;
-        // The first that names the file all the same.
+        // Else the first root that names the file.
         let mut named: Option<PathBuf> = None;
         let dir = self.searched(path);
         let searched = move || discovery::scan(&dir).candidate_roots(path);
@@ -1902,8 +1849,8 @@ impl Engine {
             if self.cancelled {
                 return run;
             }
-            // A root that read the file before and stopped at a budget this time
-            // stays its owner: run alone, the file's references are all undefined.
+            // A root that read the file before, and stopped at a budget this time, stays its owner: run alone, the
+            // file's references are all undefined.
             let stopped = |a: &Analysis| a.exhausted || a.limits.iter().any(|h| matches!(h.key, "seconds" | "memory"));
             let owner = self.owners.get(&key).is_some_and(|o| canonical(o) == root_key);
             if self.runs.get(&root_key).is_some_and(|r| r.reads.contains(&key) || owner && stopped(&r.analysis)) {
@@ -1929,8 +1876,8 @@ impl Engine {
             };
             self.orphans.insert(key);
         }
-        // A part of a package the project provides is read where the
-        // package puts it: after loading it, as its own code.
+        // A part of a package the project provides is read where the package puts it: after loading it, as its own
+        // code.
         if input && let Some(owner) = discovery::scan(&crate::project::paths::dir_of(path)).package_owners(path).first()
         {
             let stem = owner.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
@@ -1946,8 +1893,8 @@ impl Engine {
             crate::project::overlay::set(&root, text);
             return self.run(&root, hooks);
         }
-        // A package or class no root reads is analyzed as itself, as `-f` does:
-        // read into a document's body its `@` names and preamble commands fail.
+        // A package or class no root reads is analyzed as itself, as with `-f`: read into a body, its `@` names and
+        // preamble commands would fail.
         use crate::project::config::Profile;
         if matches!(Profile::of_name(Some(path), text), Some(Profile::Package | Profile::Class)) {
             return self.run(path, hooks);
@@ -1966,8 +1913,7 @@ impl Engine {
         self.run(path, hooks)
     }
 
-    /// `root` analyzed for the open buffers' texts, reused while they are
-    /// those of its last run.
+    /// `root` analyzed for the open buffers' texts, reused while they match its last run.
     fn run(&mut self, root: &Path, hooks: &mut RunHooks) -> (Rc<Analysis>, bool) {
         let texts = {
             let mut docs: Vec<(&PathBuf, &String)> = self.docs.values().map(|d| (&d.path, &d.text)).collect();
@@ -2047,9 +1993,8 @@ impl Engine {
         (analysis, true)
     }
 
-    /// `f`'s run, while which the requests that only read are answered
-    /// from the analyses there are (nothing yet before a document's first one,
-    /// never a wait), and the others wait for its end.
+    /// `f`'s run. Requests that only read are answered from the analyses there are (none before a document's first run,
+    /// never a wait). Others wait for the run's end.
     fn serving<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         #[cfg(target_os = "emscripten")]
         if self.inbox.is_none() {
@@ -2115,17 +2060,16 @@ impl Engine {
         crate::util::progress::pausing(pause, || f(self))
     }
 
-    /// After `uri` was analyzed: its hovers of names the document defines
-    /// go, and all of them when its loads changed; the names it uses most
-    /// are queued for the idle engine.
+    /// After `uri` was analyzed: drop its hovers of names it defines, or all of them when its loads changed. The names
+    /// it uses most are queued for the idle engine.
     fn refresh_hovers(&mut self, uri: &Uri) {
         let Some(analysis) = self.docs.get(uri).and_then(|d| d.analysis.as_ref()) else { return };
         let name = |sym| analysis.interner.name(sym).to_string();
         let loads: Vec<String> = analysis.facts.loads.iter().map(|l| l.name.clone()).collect();
         let same = self.preambles.insert(uri.clone(), loads.clone()).is_some_and(|before| before == loads);
         let dir = crate::project::paths::dir_of(Path::new(analysis.file_name(analysis.main_file)));
-        // The project's own names: defined by the document or in a file of the project, a
-        // written `.aux` among them, whatever package's code read it there.
+        // The project's own names: defined in the document or a project file (a written `.aux` among them), whatever
+        // package read it.
         let own: std::collections::HashSet<String> = analysis
             .facts
             .defs
@@ -2189,8 +2133,7 @@ impl Engine {
         }
     }
 
-    /// Writes `uri`'s hovers of the kernel's and the packages' names where
-    /// the next session reads them.
+    /// Writes `uri`'s hovers of kernel and package names where the next session reads them.
     fn store_hovers(&self, uri: &Uri) {
         let Some((path, own)) = self.stores.get(uri) else { return };
         let Ok(hovers) = self.hovers.lock() else { return };
@@ -2208,18 +2151,17 @@ impl Engine {
         }
     }
 
-    /// How long the queued hovers still wait: until the editor was quiet for the typing pause.
-    /// One in progress stops only at its probes, so a request asked meanwhile would wait for it.
+    /// How long queued hovers wait: until the editor is quiet for the typing pause. One in progress stops only at its
+    /// probes, so a request asked meanwhile would wait for it.
     fn prefill_waits(&self) -> Option<Duration> {
         let pause = Duration::from_millis(self.cfg.type_plugins.typing.pause_ms);
         let rest = pause.checked_sub(self.heard?.elapsed())?;
         (!self.prefill.is_empty() && !rest.is_zero()).then_some(rest)
     }
 
-    /// Idle work after a run's findings went out: what a completion and a hover read of the
-    /// whole run ([`handlers::warm`]). Stops at its next pause for a message the engine must
-    /// take itself (one that only reads is answered in the pause), and is then tried again; a
-    /// part it finished stays. A run replaced meanwhile is not built for.
+    /// Idle work after a run's findings went out: what completions and hovers read of the whole run
+    /// ([`handlers::warm`]). Stops at its next pause for a message the engine must take itself, and is tried again; a
+    /// finished part stays. A run replaced meanwhile is not built for.
     fn settle(&mut self) {
         let Some(analysis) = self.settle.take() else { return };
         if !self.docs.values().any(|d| d.analysis.as_ref().is_some_and(|a| Rc::ptr_eq(a, &analysis))) {
@@ -2235,10 +2177,9 @@ impl Engine {
         }
     }
 
-    /// Idle work for the next edit: places the checkpoints an edit on the caret's line resumes
-    /// from and meets the last run at ([`crate::analysis::machine::Checkpoints::place_at`]),
-    /// so the first word typed at a place runs its paragraph, not the text from the last
-    /// checkpoint before it. Stops for any message, and is then tried again.
+    /// Idle work for the next edit: places the checkpoints an edit on the caret's line resumes from
+    /// ([`crate::analysis::machine::Checkpoints::place_at`]), so the first word typed there runs its paragraph, not the
+    /// text from the last checkpoint before it. Stops for any message and is tried again.
     fn place_ahead(&mut self) {
         let Some((uri, line)) = self.caret.take() else { return };
         let Some(doc) = self.docs.get(&uri) else { return };
@@ -2275,8 +2216,8 @@ impl Engine {
         }
     }
 
-    /// One queued hover, computed and kept; once the queue of a document is
-    /// done, its hovers are stored for the next session.
+    /// One queued hover, computed and kept. When a document's queue is done, its hovers are stored for the next
+    /// session.
     fn prefill_one(&mut self) {
         self.serving(Self::prefill_next);
     }
@@ -2325,9 +2266,8 @@ impl Engine {
         self.dirty.push(uri.clone());
     }
 
-    /// Analyzes every document edited since the last call, the latest
-    /// first ([`Self::first`]). One the project takes as given (a submodule's, another
-    /// repository's, `project.frozen`) waits until a request asks for it.
+    /// Analyzes every document edited since the last call, latest first ([`Self::first`]). One the project takes as
+    /// given (a submodule's, another repository's, `project.frozen`) waits until a request asks for it.
     fn flush(&mut self) {
         self.flush_some(usize::MAX);
     }
@@ -2359,8 +2299,8 @@ impl Engine {
         }
     }
 
-    /// Files outside the documents changed (a package bundle landed): every
-    /// analyzed document runs again at the next [`Self::flush`].
+    /// Files outside the documents changed (a package bundle landed): every analyzed document runs again at the next
+    /// [`Self::flush`].
     fn outside_changed(&mut self) {
         // a finished run is keyed on the documents' texts alone: it runs again, from the last
         // checkpoint whose lookups the new files leave as they were
@@ -2373,8 +2313,8 @@ impl Engine {
         }
     }
 
-    /// Analyzes `uri` right away when it has no [`Analysis`] yet, so the first
-    /// request after `didOpen` does not have to wait out the debounce.
+    /// Analyzes `uri` at once if it has no [`Analysis`] yet, so the first request after `didOpen` need not wait out the
+    /// debounce.
     fn ensure(&mut self, uri: &Uri) {
         if self.docs.get(uri).is_some_and(|d| d.analysis.is_some()) {
             return;
@@ -2382,9 +2322,8 @@ impl Engine {
         self.analyze(uri);
     }
 
-    /// One message. A panic in it ends that message, not the server: it is
-    /// reported, the asker gets an error (its reply channel is dropped), and
-    /// the next message is served from the state the engine has.
+    /// One message. A panic ends that message, not the server: it is reported, the asker gets an error (its reply
+    /// channel is dropped), and the next message is served from the engine's state.
     fn step(&mut self, msg: EngineMsg) {
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.serve(msg)));
         if let Err(payload) = run {
@@ -2421,13 +2360,11 @@ impl Engine {
                 self.first(&uri);
             }
             EngineMsg::Change(uri, text, version) => {
-                // The last analysis answers until the next one replaces it,
-                // so a request never waits out a whole run.
+                // The last analysis answers until the next replaces it, so a request never waits out a run.
                 if let Some(doc) = self.docs.get_mut(&uri) {
                     self.edited.insert(uri.clone(), std::time::Instant::now());
-                    // A document is its own root: one that was no document a while (emptied, then
-                    // written or pasted again) is no orphan any more, whichever way its findings
-                    // come next (a run, or the last run reused for the edit).
+                    // A document is its own root: one emptied, then written again, is no orphan, whichever way its
+                    // findings come next (a run, or the last run reused for the edit).
                     if discovery::is_document(&text) {
                         self.orphans.remove(&canonical(&doc.path));
                     }
@@ -2437,7 +2374,7 @@ impl Engine {
                 }
             }
             EngineMsg::Close(uri) => {
-                // findings are shown for open files only: no later run would take these back
+                // Findings show for open files only: no later run would take these back.
                 if self.published.remove(&uri).is_some_and(|(_, last)| !last.diagnostics.is_empty()) {
                     self.send_diagnostics(vec![PublishDiagnosticsParams {
                         uri: uri.clone(),
@@ -2464,8 +2401,8 @@ impl Engine {
                 if let Ok(mut hovers) = self.hovers.lock() {
                     hovers.retain(|(u, _), _| u != &uri);
                 }
-                // A closed buffer is read from disk again: discarded unsaved text
-                // changes what the other documents' runs read.
+                // A closed buffer is read from disk again: discarded unsaved text changes what other documents' runs
+                // read.
                 if let Some(path) = closed {
                     let unsaved = crate::project::overlay::text(&path)
                         .is_some_and(|text| std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()));
@@ -2495,8 +2432,8 @@ impl Engine {
             | EngineMsg::Links(..)
             | EngineMsg::Presentation(..)
             | EngineMsg::WorkspaceSymbol(..)) => {
-                // A completion never waits for a run: it answers from the last one. Nor do the
-                // views and decorations, which had none before a first run either.
+                // Completions never wait for a run: they answer from the last one. Nor do views and decorations, which
+                // had none before a first run either.
                 if !matches!(
                     msg,
                     EngineMsg::Completion(..)
@@ -2609,8 +2546,8 @@ impl Engine {
     }
 }
 
-/// A `satex/query` about an open document, from the analysis it has: the last finished run's
-/// while another goes on. `None` where no open document's analysis answers it.
+/// A `satex/query` about an open document, from its analysis: the last finished run's while another goes on. `None` if
+/// no open document's analysis answers it.
 #[cfg(target_os = "emscripten")]
 fn held_query(docs: &HashMap<Uri, Doc>, body: &Json) -> Option<Vec<Json>> {
     let file = body.get("file").and_then(Json::as_str).map(PathBuf::from);
@@ -2618,8 +2555,7 @@ fn held_query(docs: &HashMap<Uri, Doc>, body: &Json) -> Option<Vec<Json>> {
     with_doc(docs, uri, |a, text| crate::cli::query::answer_request(body, a, text.body()))?
 }
 
-/// Answers `msg` from the analyses in `docs` when it only reads one; any
-/// other message comes back.
+/// Answers `msg` from the analyses in `docs` if it only reads; any other message comes back.
 fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, msg: EngineMsg) -> Option<EngineMsg> {
     match msg {
         EngineMsg::Hover(uri, pos, reply) => {
@@ -2634,8 +2570,7 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                 }
                 // the formula the cursor stands in, as the run set it, above the rest
                 let formula = handlers::formula_hover(analysis, text, &path, at);
-                // A control sequence's hover is kept for the next time,
-                // and placed where it is asked.
+                // A control sequence's hover is kept for next time, and placed where asked.
                 if let Some((name, true)) = handlers::word_at(text.line(at.line), at.col) {
                     let key = (uri.clone(), name.clone());
                     let kept = hovers.lock().ok().and_then(|h| h.get(&key).cloned());
@@ -2922,9 +2857,8 @@ fn engine_loop(rx: Receiver<EngineMsg>, mut engine: Engine, debounce: Duration) 
             // Only the rest of the window since the last run: typing after a pause runs at once.
             rx.recv_timeout(debounce.saturating_sub(engine.flushed.map_or(debounce, |t| t.elapsed())))
         } else if engine.caret.is_some() || engine.settle.is_some() {
-            // Idle: the last run's data for requests, then the caret's checkpoints, unless a
-            // message waits. No pause first: both stop for the next message, and the first key
-            // may come soon.
+            // Idle: the last run's data for requests, then the caret's checkpoints, unless a message waits. Both stop
+            // for the next message; the first key may come soon.
             crate::analysis::probe::WANTED.store(false, std::sync::atomic::Ordering::Relaxed);
             match rx.try_recv() {
                 Ok(msg) => Ok(msg),
@@ -3011,8 +2945,8 @@ fn unsilenced(
 /// The source of findings a budget-stopped run stands behind: they may still change.
 const UNFINISHED: &str = "satex · unfinished run";
 
-/// What a budget-stopped run publishes: its findings and those `last` showed, which the part it
-/// did not read may still hold. Only a whole run replaces them.
+/// What a budget-stopped run publishes: its findings and those `last` showed, which the unread part may still hold.
+/// Only a whole run replaces them.
 fn keep_unfinished(new: &mut PublishDiagnosticsParams, last: Option<&PublishDiagnosticsParams>) {
     let same = |a: &lsp_types::Diagnostic, b: &lsp_types::Diagnostic| {
         (a.range, &a.code, &a.message) == (b.range, &b.code, &b.message)
@@ -3025,10 +2959,8 @@ fn keep_unfinished(new: &mut PublishDiagnosticsParams, last: Option<&PublishDiag
     new.diagnostics.iter_mut().for_each(|d| d.source = Some(UNFINISHED.into()));
 }
 
-/// The diagnostics of `analysis` to publish, by file, with an empty list
-/// for `own` and each open file it reads that has none, clearing what an
-/// earlier run found there; stashes their quick fixes for
-/// `textDocument/codeAction`.
+/// The diagnostics of `analysis` by file, with an empty list for `own` and each open file it reads that has none,
+/// clearing what an earlier run found there. Stashes their quick fixes for `textDocument/codeAction`.
 fn publish(
     actions: &mut HashMap<Uri, Vec<Json>>,
     analysis: &Analysis,
@@ -3038,8 +2970,7 @@ fn publish(
 ) -> Vec<PublishDiagnosticsParams> {
     let names = analysis.file_names();
     let read = |p: &&Path| names.iter().any(|f| crate::project::paths::same_file(Path::new(f), p));
-    // The findings of the file worked on and of the other open files it
-    // reads: the rest of the run is context.
+    // Findings of the file worked on and of the other open files it reads. The rest of the run is context.
     let shown: Vec<String> = std::iter::once(own)
         .chain(open.iter().copied().filter(read))
         .map(|p| handlers::path_uri(&p.display().to_string()).to_string())
@@ -3144,15 +3075,14 @@ fn with_doc_or<T>(
     let doc = docs.get(uri)?;
     let analysis = doc.analysis.as_deref().or(blank)?;
     let text = Text::new(doc.text.clone());
-    // Columns count what this document's engine reads, whatever was
-    // analyzed last on this thread (`crate::engine::source`).
+    // Columns count what this document's engine reads, not what was analyzed last on this thread
+    // (`crate::engine::source`).
     Some(crate::engine::source::with(analysis.plugins.engine.encoding(), || f(analysis, &text)))
 }
 
-/// What `old` probed of names the package code defines, by name, in
-/// `new`, made of the same preamble and loads: such a name means at the
-/// preamble's end and at the start what it meant there. Probes at the end,
-/// and of names the document defines, stay as `new` has them.
+/// What `old` probed of names the package code defines, carried into `new` (same preamble and loads). Such a name means
+/// at the preamble's end and at the start what it meant there. Probes at the end, and of names the document defines,
+/// stay as `new` has them.
 fn carry_probes(old: &Analysis, new: &Analysis) {
     let loads = |a: &Analysis| a.facts.loads.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
     if loads(old) != loads(new) {

@@ -1,8 +1,7 @@
 //! Incremental plugins: whether the last run still holds after an edit, so
-//! `satex lsp` answers from it instead of running again. Each decides from
-//! what the run read (`Facts::lines`, its expansions and definitions), never
-//! from the text alone; the text only says where the edit is. Whatever none
-//! of them takes is analyzed again.
+//! `satex lsp` answers from it. Each decides from what the run read (`Facts::lines`,
+//! its expansions and definitions), never from the text alone. The text only says
+//! where the edit is. Whatever none takes is analyzed again.
 
 use super::TypePlugin;
 use crate::analysis::machine::Analysis;
@@ -39,9 +38,8 @@ pub(in crate::lsp) enum Reuse {
 }
 
 impl<'a> Edit<'a> {
-    /// The edit from `old` to `new` in the file of `path`, the stretch put as
-    /// far left as the texts allow. `None` when the texts are the same or the
-    /// run did not read the file.
+    /// The edit from `old` to `new` in `path`, the stretch as far left as the texts
+    /// allow. `None` if the texts are equal or the run did not read the file.
     pub fn new(analysis: &'a Analysis, path: &str, old: &'a str, new: &'a str) -> Option<Self> {
         if old == new {
             return None;
@@ -163,9 +161,8 @@ impl TypePlugin for CommentEdit {
     }
     /// Sound because the mouth drops a comment's characters unread (tex.web
     /// § 347). The edit lies after the comment character of every read of its
-    /// line, in one line, so no read tokenized it. The two readers of a
-    /// comment's text that change a run, `%\satex@` directives and magic
-    /// comments, must be the same before and after.
+    /// line, so no read tokenized it. Comment readers that change a run
+    /// (`%\satex@` directives, magic comments) must read the same before and after.
     fn reuse(&self, e: &Edit) -> Option<Reuse> {
         let comment = e.read(e.line)?.comment?;
         if !e.in_line() || e.col <= comment {
@@ -208,13 +205,11 @@ impl TypePlugin for WhitespaceEdit {
     fn enabled(&self, cfg: &TypePlugins) -> bool {
         cfg.whitespace_edit.enabled
     }
-    /// Two cases. Copies of a space character put into a run of it where
-    /// every read skipped one of the run in state N or S (tex.web § 347). The
-    /// copies are read at the moment that one was, under the same categories,
-    /// so they are skipped too and the state stays. No `\par` can come of it:
-    /// no line end is added. Or white space where no read got to: the line
-    /// before the edit was never read to its end, the run did not stop at a
-    /// limit, so nothing at or after the edit was ever read.
+    /// Two cases. Space copies put into a run where every read skipped one of its
+    /// spaces in state N or S (tex.web § 347): read under the same categories, they
+    /// are skipped too and the state stays. No `\par` comes of it, no line end is added.
+    /// Or white space no read reached: the line before the edit was never read to
+    /// its end, and the run stopped at no limit, so nothing at or after it was read.
     fn reuse(&self, e: &Edit) -> Option<Reuse> {
         if !e.removed().is_empty() || !e.inserted().chars().all(char::is_whitespace) {
             return None;
@@ -261,9 +256,8 @@ impl TypePlugin for Typing {
     fn enabled(&self, cfg: &TypePlugins) -> bool {
         cfg.typing.enabled
     }
-    /// Provisional, never claimed sound: the run met the old name undefined
-    /// at this place on every path and nothing defines the new one. The
-    /// results most likely stand. The run follows once typing pauses.
+    /// Provisional, never claimed sound: the run met the old name undefined on
+    /// every path, and nothing defines the new one. Results most likely stand. The run follows once typing pauses.
     fn reuse(&self, e: &Edit) -> Option<Reuse> {
         let letters = |s: &str| s.chars().all(|c| c.is_ascii_alphabetic());
         if !e.in_line() || !letters(e.removed()) || !letters(e.inserted()) {

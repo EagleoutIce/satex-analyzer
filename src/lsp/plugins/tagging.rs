@@ -1,9 +1,8 @@
 //! Tagging and accessibility: a manager of what a tagged PDF needs, read from the run
-//! ([`crate::analysis::tagging`]). The document's record writes `\DocumentMetadata`'s
-//! `tagging`, `pdfstandard` and `lang` keys and the title the PDF gets; a figure's record its
-//! `alt` text; a table's record its header rows (`\tagpdfsetup{table/header-rows=…}` before it).
-//! Every edit goes through the snapshot printer. Where the source is not plain enough to
-//! rewrite (options from a macro), a record says so and offers nothing.
+//! ([`crate::analysis::tagging`]). The document record writes `\DocumentMetadata`'s `tagging`, `pdfstandard`
+//! and `lang` keys and the PDF title; a figure's record its `alt` text; a table's its header rows (via
+//! `\tagpdfsetup{table/header-rows=…}` before it). Every edit goes through the snapshot printer. Where the
+//! source is too dynamic to rewrite (options from a macro), a record says so and offers nothing.
 
 use super::super::snapshot::{self, Arg, Key, Node};
 use super::{Cx, TypePlugin, page, span};
@@ -277,8 +276,8 @@ fn description(cx: &Cx, described: &[(Span, Span, Span)], at: usize) -> Option<S
     plain(inner).then(|| squeeze(inner))
 }
 
-/// A table: its header rows, as `\tagpdfsetup{table/header-rows=…}` on the line before it (one
-/// already there is read and rewritten).
+/// A table: its header rows, as `\tagpdfsetup{table/header-rows=…}` on the line before it (one already
+/// there is read and rewritten).
 fn table(cx: &Cx, (at, name): (usize, String)) -> Json {
     let text = cx.doc.body();
     let line = cx.doc.pos(at).line;

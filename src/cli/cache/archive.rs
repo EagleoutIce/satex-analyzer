@@ -1,6 +1,5 @@
-//! `satex cache export` and `import`: the valid caches of a cache directory
-//! in one file, so a machine without the time or the TeX installation to
-//! build them can use them.
+//! `satex cache export` and `import`: the valid caches of a directory in one file, so a machine
+//! without the time or the TeX installation to build them can use them.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

@@ -1,6 +1,7 @@
-//! Overlay specifications (`<2->`): on which slides of its frame the material after one shows,
-//! from the pages the run shipped and the text it set visibly on them; completion of the steps
-//! the frame has. A frame is the innermost environment whose lines the run shipped pages at.
+//! Overlay specifications (`<2->`): on which slides of its frame the material
+//! after one shows, from the pages the run shipped and the text set visibly on
+//! them. Completion of the steps the frame has. A frame is the innermost
+//! environment whose lines the run shipped pages at.
 
 use super::{Cx, Hit, TypePlugin, closing};
 use crate::analysis::facts::Occurrence;

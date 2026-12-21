@@ -1,6 +1,6 @@
-//! "Document information": the title page's fields and the PDF's properties in one dialog. What a field writes is the
-//! call the document has, or a new one before `\begin{document}`. Language, standard and tagging are the record of
-//! [`super::tagging`], which writes `\DocumentMetadata`.
+//! "Document information": the title page's fields and the PDF's properties in one dialog.
+//! A field writes the call the document has, or a new one before `\begin{document}`. Language,
+//! standard and tagging are recorded by [`super::tagging`], which writes `\DocumentMetadata`.
 
 use super::super::snapshot::{self, Arg, Node, Package};
 use super::{Cx, TypePlugin, page, span, tagging};

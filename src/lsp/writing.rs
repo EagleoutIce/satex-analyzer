@@ -1,16 +1,13 @@
-//! The document's own LaTeX in what a widget writes, for the one printer ([`super::snapshot`]) and
-//! the code actions ([`super::plugins::rewrite`]). Inserted text that is the whole body of a
-//! document command without arguments, standing where the run typeset prose, is written as that
-//! command (`\model` for `TinyNet`). A written call that then stands twice gets a note that
-//! offers to extract it. Only the inserted text changes: the bytes around it stay.
+//! Writes the document's own commands into a widget's inserted text: a body that
+//! stands as prose becomes its command (`\model` for `TinyNet`). Only inserted
+//! text changes. A call written twice gets a note to extract it.
 //!
-//! Where TeX typesets text is a run fact, not a guess from the source's shape: an occurrence is
-//! rewritten only when plain characters lead from it back to a character the run typeset as the
-//! document's word prose (no math, code, verbatim, typewriter) on every path, and the command's
-//! one definition ran before that place. A comment, a verbatim body, an argument the run never
-//! typeset (`\label`, `\href`'s URL, an unknown role) has no such character, so nothing changes
-//! there. Named assumption: a call that typesets its argument's characters unchanged typesets a
-//! command expanding to them the same way (`conventions.writing.macros`, off by default).
+//! An occurrence is rewritten only when plain characters lead back from it to a
+//! character the run typeset as word prose on every path (not math, code, verbatim),
+//! and the command's one definition ran before it. Arguments the run never typesets
+//! (`\label`, `\href`'s URL) therefore stay as they are.
+//! Named assumption: a call that typesets its argument unchanged typesets a command
+//! expanding to it the same way (`conventions.writing.macros`, off by default).
 
 use super::snapshot::Edit;
 use crate::analysis::facts::Definition;
@@ -18,10 +15,9 @@ use crate::analysis::machine::Analysis;
 use crate::engine::tex::{FileId, Span};
 use crate::text::Text;
 
-/// The document's commands without arguments whose body is plain enough to stand for: name,
-/// body as written and its definition, the longest body first. Only a name with this one
-/// definition in the whole run, made on every path in a document file's own text (no group, no
-/// environment, no macro body that runs it later), and still its meaning when the run ended.
+/// Argument-less document commands whose body can stand for them, longest body first.
+/// Only names with one definition, made on every path in the document's own text
+/// and still in force at the run's end.
 pub(super) fn own_macros(a: &Analysis) -> Vec<(String, String, &Definition)> {
     let mut count: crate::fixed::HashMap<_, u32> = Default::default();
     for d in &a.facts.defs {
@@ -29,7 +25,7 @@ pub(super) fn own_macros(a: &Analysis) -> Vec<(String, String, &Definition)> {
     }
     let mut out: Vec<(String, String, &Definition)> = Vec::new();
     for d in &a.facts.defs {
-        // cheap tests first: a grouped definition is never one in force for the document
+        // cheap tests first
         let Some(m) = d.mac.as_ref().filter(|m| m.arity() == 0 && d.depth == 0) else { continue };
         let name = a.interner.name(d.name);
         let in_force = a.env.meaning(d.name).as_macro().is_some_and(|f| f.replacement_text == m.replacement_text);
@@ -39,7 +35,7 @@ pub(super) fn own_macros(a: &Analysis) -> Vec<(String, String, &Definition)> {
             continue;
         }
         let body = written(&crate::engine::tex::detokenize(&m.replacement_text, &a.interner));
-        // a body of one command is an alias, not text the document names
+        // a body of one command is an alias, not text
         let alias = body.starts_with('\\') && body[1..].bytes().all(|c| c.is_ascii_alphabetic());
         if body.chars().count() < 2 || body != body.trim() || body.contains(['#', '%']) || alias || !balanced(&body) {
             continue;
@@ -50,8 +46,7 @@ pub(super) fn own_macros(a: &Analysis) -> Vec<(String, String, &Definition)> {
     out
 }
 
-/// A detokenized body as a source writes it: the space TeX shows after a control word dropped
-/// before anything but a letter (`\mathbb {R}` is `\mathbb{R}`).
+/// A detokenized body as a source writes it: `\mathbb {R}` becomes `\mathbb{R}`.
 fn written(body: &str) -> String {
     let mut out = String::new();
     let mut word = false;
@@ -88,8 +83,7 @@ pub(super) fn balanced(t: &str) -> bool {
     depth == 0
 }
 
-/// A character that changes no state in running text: a letter or other character that is no
-/// shorthand under standard catcodes, or a space.
+/// A character that changes no state in running text under standard catcodes.
 fn plain(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, ' ' | '\n' | '.' | ',' | '-')
 }
@@ -99,8 +93,7 @@ struct Site<'a> {
     a: &'a Analysis,
     text: &'a Text,
     file: FileId,
-    /// Per source position of `file`: the character every run typeset there as word prose, `None`
-    /// where some run set something else or not as prose.
+    /// Per position of `file`: the prose character every run typeset there, else `None`.
     prose: crate::fixed::HashMap<Span, Option<char>>,
 }
 
@@ -124,9 +117,8 @@ impl<'a> Site<'a> {
         Span { file: self.file, line: p.line, col: p.col }
     }
 
-    /// The place of the character before `chars` (inserted, read backwards) and then before byte
-    /// `old` of the file, when only plain characters lead back to one the run typeset as the
-    /// character written there in word prose.
+    /// The place of the prose character that plain text leads back to from `chars`
+    /// (inserted, read backwards) and then byte `old`.
     fn anchor(&self, chars: impl Iterator<Item = char>, old: usize) -> Option<Span> {
         if !chars.into_iter().all(plain) {
             return None;
@@ -143,8 +135,7 @@ impl<'a> Site<'a> {
         None
     }
 
-    /// Whether the definition at `def` ran before `site`: both read straight from their files,
-    /// compared where their chains of `\input`s from the main file part.
+    /// Whether the definition at `def` ran before `site`, compared along their `\input` chains.
     fn before(&self, def: Span, site: Span) -> bool {
         let (Some(d), Some(s)) = (self.chain(def), self.chain(site)) else { return false };
         for (x, y) in d.iter().zip(&s) {
@@ -158,7 +149,7 @@ impl<'a> Site<'a> {
         false
     }
 
-    /// The places from the main file down to `at`: each file's one load site, then `at`.
+    /// The load sites from the main file down to `at`, then `at`.
     fn chain(&self, at: Span) -> Option<Vec<Span>> {
         let mut out = vec![at];
         while out[0].file != self.a.main_file {
@@ -173,7 +164,7 @@ impl<'a> Site<'a> {
     }
 }
 
-/// The bytes of `t` that replace `old`: what is left between their common prefix and suffix.
+/// The bytes of `t` that replace `old`, between their common prefix and suffix.
 fn inserted(old: &str, t: &str) -> (usize, usize) {
     let pre = old.chars().zip(t.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum::<usize>();
     let room = old.len().min(t.len()) - pre;
@@ -185,8 +176,8 @@ fn inserted(old: &str, t: &str) -> (usize, usize) {
     (pre, t.len() - suf.last().unwrap_or(0))
 }
 
-/// `t`, replacing bytes `from..to` of the file, with each document command's body that the
-/// edit inserts as a whole word where the run typeset prose written as that command.
+/// `t`, replacing bytes `from..to`, with each body the edit inserts as a whole word
+/// rewritten to its command where it stands as prose.
 fn with_macros(site: &Site, macros: &[(String, String, &Definition)], from: usize, to: usize, t: &str) -> String {
     let text = site.text.body();
     let (lo, hi) = inserted(&text[from..to], t);
@@ -206,7 +197,7 @@ fn with_macros(site: &Site, macros: &[(String, String, &Definition)], from: usiz
             if letter(prev) || letter(next) {
                 continue;
             }
-            // the old text the edit keeps before `lo` counts as the file's
+            // the kept old text before `lo` counts as the file's
             let Some(anchor) = site.anchor(t[lo..k].chars().rev(), from + lo) else { continue };
             if site.before(def.span, anchor) {
                 chosen.push((k, end, name));
@@ -248,8 +239,8 @@ fn pieces(t: &str, min: usize) -> Vec<String> {
     out
 }
 
-/// `edits` over `doc`, the run's file `file`, with the document's own commands written in, and
-/// notes for a written call that now stands twice. Without the file no command is written in.
+/// `edits` with the document's own commands written in, plus notes for calls that
+/// now stand twice. Without `file` nothing is written in.
 pub(super) fn clean(a: &Analysis, doc: &Text, file: Option<FileId>, edits: Vec<Edit>) -> (Vec<Edit>, Vec<String>) {
     let cfg = &a.settings.conventions.writing;
     let text = doc.body();
@@ -280,7 +271,7 @@ pub(super) fn clean(a: &Analysis, doc: &Text, file: Option<FileId>, edits: Vec<E
     (edits, notes)
 }
 
-/// [`clean`] of LSP edits: a code action's. Edits that overlap stay as they are.
+/// [`clean`] for LSP edits. Overlapping edits stay as they are.
 pub(super) fn clean_lsp(
     a: &Analysis,
     doc: &Text,

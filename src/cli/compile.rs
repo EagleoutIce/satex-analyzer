@@ -1,12 +1,12 @@
-//! `satex compile`: build the document with the tools this machine has —
-//! latexmk where it is installed, else the engine the analysis found — and
-//! explain each error and warning the build log reports: by the finding
-//! satex made at that place, else by the rule that describes that message.
+//! `satex compile`: builds with the tools this machine has (latexmk if
+//! installed, else the analysed engine) and explains each logged error and
+//! warning: by the finding satex made at that place, else by the rule for
+//! that message.
 //!
-//! The build reads the project's own latexmkrc; satex only adds what keeps
-//! the log readable (`-file-line-error`, long lines) and never opens a
-//! viewer (`-pv-`). It asks for SyncTeX data, which editors and the
-//! playground's PDF view link the source by.
+//! The build reads the project's latexmkrc. satex adds only what keeps the
+//! log readable (`-file-line-error`, long lines) and never opens a viewer
+//! (`-pv-`). It asks for SyncTeX data, which editors and the playground's
+//! PDF view link source by.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -43,16 +43,14 @@ pub struct Built {
     explaining: Option<std::fs::File>,
 }
 
-/// Set for the `satex compile` a build starts aside to explain it ([`Built::aside`]): no build
-/// runs there, the analysis does, and what it explains is stored for the next `satex compile`.
+/// Set for the `satex compile` a build starts aside to explain it ([`Built::aside`]). No build
+/// runs there; the analysis does, and the explanation is stored for the next `satex compile`.
 pub const ASIDE: &str = "SATEX_COMPILE_ASIDE";
 
 impl Built {
-    /// Whether explaining the build needs the analysis: only findings at the logged messages
-    /// explain them, and a stored explanation whose inputs did not change is the one it would give.
-    /// Only a message with a source line can be explained ([`explain`] matches a finding by its
-    /// line): bad boxes the output routine reports with none never start an analysis.
-    /// `lint`: the analysis's own findings are listed too, so even a clean log needs it.
+    /// Whether explaining needs the analysis: a finding at a logged line explains it, unless a
+    /// stored explanation with unchanged inputs already does. Messages without a line never
+    /// start one ([`explain`] matches by line). `lint`: the analysis's findings are listed too.
     pub fn needs_analysis(&self, lint: bool) -> bool {
         self.stored.is_none() && (lint || self.logged.iter().any(|l| l.line.is_some()))
     }
@@ -71,9 +69,9 @@ impl Built {
         self.explaining.is_some()
     }
 
-    /// Starts a satex of its own, detached and at the lowest priority, that analyzes the document
-    /// and stores the explanation of this build's messages ([`Built::resumed`]). The build's caller
-    /// has the PDF and returns; the next `satex compile` of the same text gives the stored records.
+    /// Starts a detached, lowest-priority satex that analyzes the document and stores the
+    /// explanation of this build's messages ([`Built::resumed`]). The caller returns with the
+    /// PDF; the next `satex compile` of the same text reads the stored records.
     pub fn aside(&self) -> bool {
         let record = json!({ "logged": self.logged, "failed": self.failed, "main": self.main });
         let Ok(satex) = std::env::current_exe() else { return false };
@@ -92,8 +90,7 @@ impl Built {
     }
 
     /// In a satex started aside ([`ASIDE`]): the build to explain, as its starter recorded it.
-    /// `None`: this is no such satex. `Some(None)`: nothing to explain, since another satex is at
-    /// it or the record is gone.
+    /// `None`: not such a satex. `Some(None)`: nothing to explain (another satex has it, or the record is gone).
     pub fn resumed(context: &Context) -> Option<Option<Built>> {
         std::env::var_os(ASIDE)?;
         let place = Place::of(context.analysis);
@@ -122,8 +119,8 @@ impl Built {
     }
 }
 
-/// Stops the satex that explains an earlier build of `job` aside: its text is no longer the
-/// document's. Its lock says it runs, its file names it.
+/// Stops the satex explaining an earlier build of `job` aside: its text is no longer current.
+/// Its lock says it runs; its file names its pid.
 fn supersede(keep: &Path, job: &str) {
     let file = keep.join(format!("{job}.explaining"));
     if !file.is_file() || !matches!(super::cache::background::try_lock(&file), Ok(None)) {
@@ -160,13 +157,12 @@ impl Place {
     }
 }
 
-/// `satex compile --watch`: after each build, wait until a file the build read changes its
-/// contents (an editor's touch or a save of the same text rebuilds nothing), then build again
-/// and show the findings, with what came and went since the last build. Saves in a burst are one
-/// change, a change during a build is seen at its end, and the build's own files are not watched.
-/// `first`: build before the first wait. `auto`: rebuild on changes (else only on the screen's
-/// `r`). On the full screen ([`super::board::Screen`]) the findings go to the screen, and to
-/// `show` once it quits.
+/// `satex compile --watch`: after each build, wait until a file the build read changes contents
+/// (a touch or a save of the same text rebuilds nothing), then build and show the findings with
+/// what came and went. A burst of saves is one change; a change during a build is seen at its
+/// end; the build's own files are not watched. `first`: build before the first wait. `auto`:
+/// rebuild on changes, else only on the screen's `r`. On the full screen ([`super::board::Screen`])
+/// findings go to the screen, and to `show` once it quits.
 pub fn watch(
     context: &Context,
     system: Option<&str>,
@@ -184,8 +180,7 @@ pub fn watch(
     let mut shown: Vec<Record> = Vec::new();
     let (mut builds, mut files) = (0u32, Vec::new());
     let mut pending = first;
-    // the main file's text the PDF is of, and the run an edit of it is judged by ([`skips`])
-    // without `first` the caller built the file as it is now
+    // the main text the PDF is of, and the run an edit is judged by ([`skips`]); without `first` the caller built it
     let mut built: Option<String> = if first { None } else { std::fs::read_to_string(&place.main).ok() };
     let mut judge: Option<Judge> = None;
     // seconds of the last build: a run is made again only while it is the cheaper
@@ -194,8 +189,7 @@ pub fn watch(
     let skip = context.analysis.settings.compile.skip;
     loop {
         if !pending {
-            // an edit is judged by a run of the built text: the one given, else one made aside,
-            // again for a new text while the last one took less than a build
+            // an edit is judged by a run of the built text, made again for a new text while the last run was cheaper than a build
             let stale = judge.as_ref().is_none_or(|j| Some(&j.text) != built.as_ref() && j.cheaper(building));
             if skip
                 && ours.is_none()
@@ -228,7 +222,7 @@ pub fn watch(
                 };
             let names: Vec<String> =
                 changed.iter().map(|f| f.strip_prefix(&place.dir).unwrap_or(f).display().to_string()).collect();
-            // a main file moved away or mid-save builds nothing: the watch waits for it to be back
+            // a main file that is gone or mid-save builds nothing: wait for it
             if !place.main.is_file() {
                 let name = place.main.strip_prefix(&place.dir).unwrap_or(&place.main).display().to_string();
                 board.say("waiting", &format!("{name} is gone, the watch waits for it"));
@@ -263,7 +257,7 @@ pub fn watch(
         builds += 1;
         super::board::build_started();
         super::board::set(|v| v.watch = format!("building, build {builds}"));
-        // a build that cannot run says why and the watch goes on: the next edit may fix it
+        // a build that cannot run says why; the next edit may fix it
         let done = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build_only(context, system, false))) {
             Ok(Ok(done)) => done,
             Ok(Err(e)) => {
@@ -314,9 +308,9 @@ fn whole(run: &crate::analysis::machine::Analysis) -> bool {
 /// The question to a [`Judge`]: the built text, the text now, where to answer.
 type Asked = (String, String, std::sync::mpsc::Sender<Option<&'static str>>);
 
-/// A run of the main file's `text` made on a thread of its own, which then answers by which plugin
-/// a build of an edit gives the PDF the build of another gave (`lsp::output_holds`). The watch
-/// never waits for the run: until it is there, no edit is skipped.
+/// A run of the main file's `text`, made on a thread. It answers which plugin a build of an edit
+/// gives the PDF another build gave (`lsp::output_holds`). The watch never waits for it; until it
+/// is there, no edit is skipped.
 struct Judge {
     text: String,
     /// The run's seconds, once it is there and whole.
@@ -402,8 +396,8 @@ fn by_file(records: &[Record]) -> Vec<(String, usize, usize)> {
     files
 }
 
-/// What a watch waits on: the files the last build's engine read (its `.fls`) and the analysis
-/// read, inside the project, without the build's own files.
+/// What a watch waits on: the files the build's engine read (`.fls`) and the analysis read,
+/// inside the project, minus the build's own files.
 fn watched(place: &Place, analysis: &crate::analysis::machine::Analysis) -> Vec<PathBuf> {
     let at = place.out_dir.clone().unwrap_or_else(|| place.dir.clone());
     let fls = std::fs::read_to_string(at.join(format!("{}.fls", place.job))).unwrap_or_default();
@@ -431,7 +425,7 @@ fn watched(place: &Place, analysis: &crate::analysis::machine::Analysis) -> Vec<
 /// The key of a build's explanation: the logged messages, the source, satex and its settings.
 fn head(logged: &[Logged], failed: &Option<String>, main: &Path, context: &Context) -> String {
     let settings = serde_json::to_vec(&context.analysis.settings).unwrap_or_default();
-    // the records are of the logged messages, not of the log (its first line holds the time)
+    // keyed by the logged messages, not the log, whose first line holds the time
     let said = [format!("{logged:?}{failed:?}{main:?}").as_bytes(), context.source.as_bytes(), &settings].map(hash);
     format!("{}\t{said:016x?}\n", env!("SATEX_SOURCE_ID"))
 }
@@ -442,9 +436,9 @@ pub fn run(context: &Context, system: Option<&str>, view: bool) -> Result<Output
     Ok(explained(built, context.analysis, true))
 }
 
-/// Each logged message explained: by the stored records where they hold, else by satex's finding
-/// there where `analysis` is the document's (`analyzed`; a sketch has none), else by the finding
-/// the last analysis made of the same message, else by its rule. Stores what an analysis gave.
+/// Each logged message explained: by the stored records where they hold; else by satex's finding
+/// there, if `analysis` is the document's (`analyzed`; a sketch has none); else by the last
+/// analysis's finding of the same message; else by its rule. Stores what an analysis gave.
 pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, analyzed: bool) -> Output {
     if let Some(records) = built.stored {
         Board::new().note("satex: explained as the last build was, nothing the analysis read changed");
@@ -472,7 +466,7 @@ pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, an
             record
         })
         .collect();
-    // satex's own findings in the document's files no log message carries, as `satex lint` lists them
+    // satex's own document findings that no log message carries, as `satex lint` lists them
     if analysis.settings.compile.lint {
         let own = |f: &Record| f.get("origin").and_then(|o| o.as_str()) == Some("document");
         records.extend(findings.iter().zip(&used).filter(|(f, u)| !**u && own(f)).map(|(f, _)| f.clone()));
@@ -489,8 +483,8 @@ pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, an
     Output::Lint(records)
 }
 
-/// The explanation's key: its head, then a stamp of every file the analysis read and of the
-/// project tree (a file it looked for and did not find appears there); its records beside it.
+/// Key: the head, then stamps of the files read and of the project tree (a looked-for file that
+/// is missing shows there). The records go beside it.
 #[cfg(unix)]
 fn store(built: &Built, analysis: &crate::analysis::machine::Analysis, records: &[Record]) {
     let (key, json) = (built.file("explained"), built.file("explained.json"));
@@ -516,8 +510,8 @@ fn stored(keep: &Path, job: &str, head: &str) -> Option<Vec<Record>> {
     holds(key.strip_prefix(head)?, written).then_some(())?;
     serde_json::from_slice(&std::fs::read(keep.join(format!("{job}.explained.json"))).ok()?).ok()
 }
-/// The stamps of where kpathsea finds a file the project does not hold: its file databases
-/// (`ls-R`) and the TeX search path's directories it reads from disk (no `!!`), to every level.
+/// Stamps of where kpathsea finds files the project lacks: its `ls-R` databases and the search
+/// path's disk directories (no `!!`), to every level.
 #[cfg(unix)]
 fn kpathsea(dir: &Path) -> String {
     let ask = |args: &[&str]| {
@@ -555,7 +549,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let project = &analysis.project;
     // one build at a time per output directory: a second (a watch, the gui, another shell) waits
     let _lock = exclusive(&place.keep(), &job)?;
-    // an explanation of an earlier text, still in the making, is of no use to this build
+    // an explanation of an earlier text is of no use now
     supersede(&place.keep(), &job);
     if recover(&place.keep(), &dir, &job) {
         Board::new().say("recovered", "the last build was cut off: the files it was writing are made anew");
@@ -574,8 +568,8 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let context_program = context_run.then(|| at_home(crate::project::paths::which("context").ok()));
     let program = context_program.as_deref().unwrap_or(program);
     let out_dir = out_dir.filter(|_| !context_run);
-    // Knuth's `tex` writes DVI only: pdfTeX runs the same plain format and writes PDF.
-    // A document that ends in `\bye` is plain TeX's, whatever LaTeX the engine's name stands for.
+    // Knuth's `tex` writes DVI only, so pdfTeX runs the same plain format. A document ending
+    // in `\bye` is plain TeX, whatever the engine's name.
     let program = match program {
         "tex" => "pdftex",
         "pdflatex" if plain => "pdftex",
@@ -619,16 +613,14 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
         }
     });
     let status = match chosen {
-        // each reads its own configuration and reruns as the document needs
-        // never `--verbose`: arara then leaves each tool's input open, and TeX waits at its `?` for ever
+        // each reads its own config. Never `--verbose`: arara leaves each tool's input open, and TeX waits at `?` forever
         "arara" => build("arara", &[], file, &dir)?,
         "tectonic" => {
             build("tectonic", &["-X", "compile", "--synctex", "--keep-logs", "--keep-intermediates"], file, &dir)?
         }
         "make" => build("make", &[], "", &dir)?,
         "l3build" => build("l3build", &["doc"], "", &dir)?,
-        // latexmk reruns as often as the document needs and reads the
-        // latexmkrc; the engine is ours only where that names none.
+        // latexmk reruns as needed and reads the latexmkrc; the engine is ours only where that names none.
         "latexmk" => {
             // `-f`: past an error, so the references the later runs resolve are not reported.
             let mut args = vec!["-interaction=nonstopmode", "-file-line-error", "-synctex=1", "-f", "-pv-", "-pvc-"];
@@ -639,8 +631,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                     _ => "-pdf",
                 });
             }
-            // the preamble from a format of ours: latexmk's own engine command (the latexmkrc's, a
-            // `flock` or `-shell-escape` kept) gets `-fmt` before its options
+            // the preamble from our format: latexmk's engine command (its rc's, with any `flock` or `-shell-escape`) gets `-fmt` first
             let command = project.setting("pdflatex").unwrap_or("pdflatex %O %S");
             let shell = command.contains("-shell-escape") || command.contains("--shell-escape");
             let now = std::fs::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
@@ -660,8 +651,8 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                 d.env = latexmk_env(&dir);
             }
             let state = dump.as_ref().map_or_else(|| "none".to_string(), Dump::state);
-            // each pass asks for the format as it starts (unix: a shell runs the command), so one
-            // dumped while latexmk runs serves its next pass; elsewhere the build's start decides
+            // each pass asks for the format as it starts (unix: a shell runs the command), so a format
+            // dumped mid-run serves the next pass. Elsewhere the build's start decides.
             let fmt = match cfg!(unix) {
                 true => dump.as_ref().and_then(|_| {
                     let satex = std::env::current_exe().ok()?.display().to_string();
@@ -682,10 +673,10 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                     .filter(|f| !f.contains(['{', '}', '"', '%']))
                     .map(|f| format!("{PROGNAME} -fmt=\"{f}\"")),
             };
-            // the option a Perl string of its own: a `/` or `$` in it is never read as the substitution's
+            // a Perl string of its own: a `/` or `$` in it is not read as the substitution's
             let rule = fmt.map(|f| [format!("$satex_fmt = q{{{f}}}"), "$pdflatex =~ s/%O/$satex_fmt %O/".to_string()]);
-            // each engine pass latexmk starts goes through snapshots (cli::snap), where its command is
-            // one plain command (a `$(…)` asking for the format is one: the shell runs it first)
+            // each engine pass latexmk starts goes through snapshots (cli::snap) if its command is one
+            // plain command (a `$(…)` for the format is one: the shell runs it first)
             let c = &analysis.settings.compile;
             let satex = std::env::current_exe().ok().map(|e| e.display().to_string());
             let keep_at = keep.canonicalize().map(|k| k.display().to_string()).ok();
@@ -734,7 +725,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             super::board::Stats::store(&counted, &ran);
             if let Some(d) = dump.filter(|_| rule.is_some()) {
                 let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-                // the format broke a pass where the preamble does not: never again, the next build reads the preamble
+                // the format broke a pass the preamble does not: never again, the next build reads the preamble
                 if log.contains(BROKEN) {
                     d.refuse();
                 } else if log.contains(READ_FORMAT) {
@@ -755,8 +746,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             status
         }
         "engine" if context_run => build(program, &["--nonstopmode"], file, &dir)?,
-        // The engine alone: again while the log asks for a rerun, as
-        // LaTeX's cross-references need.
+        // The engine alone: rerun while the log asks, as cross-references need.
         _ => {
             let output = out_dir.as_ref().map(|d| format!("-output-directory={}", d.display()));
             let mut args = vec!["-interaction=nonstopmode", "-file-line-error"];
@@ -805,10 +795,9 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     Ok(Built { main, keep, job, logged, failed, head, stored, explaining: None })
 }
 
-/// Before a build: one that left its mark (`.building`) was cut off, and an output it was writing
-/// may end mid-line (an `.aux` the next pass reads). The outputs the last whole build wrote
-/// (`.outputs`, from its recorder) that changed since are removed: the passes make them anew.
-/// Only TeX's own outputs: never a file the user writes. Whether one was cut off.
+/// Before a build: a surviving `.building` mark means the last build was cut off, and an output
+/// it wrote may end mid-line. The outputs of the last whole build (`.outputs`) changed since are
+/// removed; the passes make them anew. Only TeX's own outputs. Returns whether one was cut off.
 fn recover(keep: &Path, dir: &Path, job: &str) -> bool {
     let mark = keep.join(format!("{job}.building"));
     let since = std::fs::metadata(&mark).and_then(|m| m.modified()).ok();
@@ -843,10 +832,8 @@ fn format_root(analysis: &crate::analysis::machine::Analysis, place: &Place) -> 
 /// The build files a run reads back: equal before and after a pass, the references rest.
 const OWN: [&str; 16] =
     ["aux", "toc", "lof", "lot", "out", "bbl", "ind", "nav", "snm", "vrb", "gls", "acr", "nls", "loa", "lol", "thm"];
-/// A build file as the next pass reads it: an `.aux` without its `\@writefile` lines of lists in
-/// [`OWN`]. The pass writes those into the list itself, as it reads its own `.aux` at its end; the
-/// next pass's read at `\begin{document}` writes nothing (no list is open then), and the list
-/// is compared on its own.
+/// A build file as the next pass reads it: an `.aux` without its `\@writefile` lines for lists in
+/// [`OWN`]. Those lists are compared on their own, as the pass writes them itself.
 fn unread(ext: &str, text: Vec<u8>) -> Vec<u8> {
     if ext != "aux" {
         return text;
@@ -859,8 +846,7 @@ fn unread(ext: &str, text: Vec<u8>) -> Vec<u8> {
     text.split_inclusive(|&b| b == b'\n').filter(|l| !listed(l)).flatten().copied().collect()
 }
 
-/// What latexmk's `-e` adds to its `.aux` hash: lines read only by the pass that wrote them
-/// ([`unread`]), whose lists latexmk compares on their own, joined to the rc's own pattern.
+/// Adds to latexmk's `.aux` hash ignore pattern the lines [`unread`] drops, on top of the rc's own.
 const HASH_IGNORE: &str = r"$hash_calc_ignore_pattern{aux} = join q!|!, grep { length } ($hash_calc_ignore_pattern{aux} // q!!), q!^\\\@writefile[{]!";
 
 /// The environment latexmk runs its passes in, where it differs from satex's: its rc files run
@@ -884,9 +870,8 @@ pub fn rests(ext: &str) -> bool {
 /// Where satex's build keeps its formats and the stamps of its tools' inputs.
 pub const KEEP: &str = ".satex-build";
 
-/// What LaTeX writes into the `.aux` of a one-page document without references, and what latexmk
-/// puts there before a first pass: a pass that reads it and writes it again is at rest. A kernel
-/// before 2020-10 (TeX Live 2019) writes no `\@abspage@last`.
+/// What a one-page document's `.aux` holds without references, as latexmk seeds it: a pass that
+/// reads and rewrites it is at rest. Kernels before 2020-10 (TeX Live 2019) write no `\@abspage@last`.
 fn seed() -> &'static str {
     static SEED: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
     SEED.get_or_init(|| {
@@ -900,15 +885,13 @@ fn seed() -> &'static str {
     })
 }
 
-/// satex's own build in `at`: the engine until the build files rest (at most `passes`), BibTeX,
-/// Biber and makeindex where their inputs changed, a LaTeX preamble read from a format dumped once
-/// per preamble, beside the first pass that needs it. A build without an `.aux` starts from
-/// [`seed`]. SyncTeX data is compressed beside the pass ([`follow`]). With `warm`, a pass is fed to the engine
-/// the last build left waiting where it runs that pass's command (`warm.rs`), and the build leaves
-/// one for the next. A build whose inputs are as the last rested one left them runs no pass
-/// (`current`). With `memoize`, the build extracts memoize's externs itself where the document may
-/// load it (`plugins::memoize`).
-/// Gives the status and the dump's log.
+/// satex's own build in `at`: engine passes until the build files rest (at most `passes`), with
+/// BibTeX, Biber and makeindex where their inputs changed. The preamble is read from a format
+/// dumped once per preamble. An `.aux`-less build starts from [`seed`]. SyncTeX is compressed
+/// beside the pass ([`follow`]). With `warm`, a pass goes to the warm engine the last build left
+/// waiting (`warm.rs`), and this build leaves one for the next. Inputs as the last rested build
+/// left them run no pass (`current`). With `memoize`, the externs are extracted here where the
+/// document may load it (`plugins::memoize`). Gives the status and the dump's log.
 #[allow(clippy::too_many_arguments)]
 fn own(
     program: &str,
@@ -929,9 +912,8 @@ fn own(
     let mut args = vec!["-interaction=nonstopmode".to_string(), "-file-line-error".into(), SYNCTEX.into()];
     // the .fls names every file a pass reads and writes, for `current`
     args.push("-recorder".into());
-    // XeTeX hands its pages to xdvipdfmx, which waits for none while the pass runs (a third to
-    // a half of a pass): the passes keep the pages, and the driver runs once after the last, as
-    // latexmk has it.
+    // XeTeX hands pages to xdvipdfmx, which waits for none while a pass runs (a third to half of
+    // it). Passes keep the pages; the driver runs once after the last, as latexmk does.
     let paged = matches!(program, "xelatex" | "xetex");
     if paged {
         args.push("-no-pdf".into());
@@ -939,13 +921,12 @@ fn own(
     if at != dir {
         args.push(format!("-output-directory={}", at.display()));
     }
-    // memoize's option goes before the file, as latexmk's -usepretex puts it; a dumped preamble
-    // would not read it, so the passes read the preamble themselves.
-    // pdfTeX reads a `%&format` line only from the file it is given: no code before it then
+    // memoize's option goes before the file, as latexmk's -usepretex does. A dumped preamble
+    // would not read it, so passes read the preamble themselves. pdfTeX reads a `%&format` line
+    // only from the file it is given.
     let fls = at.join(format!("{job}.fls"));
     let memoize = memoize && !source.starts_with("%&");
-    // the document's own memoize, else memoize loaded by the build where its pictures gain (`auto`):
-    // the last pass read memoize then because the build loaded it (the mark)
+    // the document's own memoize, or memoize the build loads where pictures gain (`auto`), marked in the mark file
     let mark = keep.join(format!("{job}.memoize"));
     let log = at.join(format!("{job}.log"));
     let own = crate::plugins::memoize::may_load(source, &log) && !(mark.is_file() && !source.contains("memoize"));
@@ -953,8 +934,8 @@ fn own(
         true => crate::plugins::memoize::auto(source, &dir.join(file), &fls, dir, c.memoize_pictures),
         false => None,
     };
-    // memoize gains only where its pictures cost more than its own work: a settled one-pass build's
-    // time with and without it (the mark) decides, without it first
+    // memoize gains only if its pictures cost less than its own work: the mark's timings with and
+    // without it decide; without it first
     let timed = |with: bool| -> Option<u64> {
         let text = std::fs::read_to_string(&mark).ok()?;
         text.lines().find_map(|l| l.strip_prefix(if with { "with " } else { "without " })?.parse().ok())
@@ -973,8 +954,7 @@ fn own(
         && c.snapshots != "off"
         && snap_fits(source, file, c.snapshot_lines);
     let warm = warm && !snaps;
-    // a warm engine reads a pipe in the main file's stead: its name stands where the file's would
-    // only Linux has warm engines (cli::warm): elsewhere the pass reads the file itself
+    // a warm engine reads a pipe in the main file's stead (Linux only, cli::warm); elsewhere the pass reads the file
     #[cfg(target_os = "linux")]
     let (main, piped) = (file, super::warm::pipe(&keep, file).display().to_string());
     #[cfg(not(target_os = "linux"))]
@@ -1010,13 +990,13 @@ fn own(
         None => std::fs::remove_file(&pointer),
     };
     let formats = |args: &[String]| args.iter().any(|a| a.starts_with("-fmt="));
-    // the program's name only under an output directory: without one the recorder's first file
-    // lands beside the format, in the keep, where a warm engine's stays out of the stamped directories
+    // the program's name only under an output directory: without one, the recorder's first file
+    // lands beside the format, where a warm engine's stays out of the stamped directories
     let named = (at != dir).then_some(PROGNAME);
     let read = |ext: &str| std::fs::read(at.join(format!("{job}.{ext}"))).unwrap_or_default();
     let rested = || -> Vec<Vec<u8>> { OWN.iter().map(|e| unread(e, read(e))).collect() };
-    // The build files the last pass read (its `.fls`): latexmk reruns for a change of those
-    // only, so a `.toc` no `\tableofcontents` reads lets the build rest.
+    // Build files the last pass read (`.fls`). latexmk reruns only for changes to those, so an
+    // unread `.toc` lets the build rest.
     let read_back = || -> Vec<bool> {
         let fls = String::from_utf8_lossy(&read("fls")).into_owned();
         let inputs: Vec<&str> = fls.lines().filter_map(|l| l.strip_prefix("INPUT ")).collect();
@@ -1088,9 +1068,8 @@ fn own(
     super::board::previous(last_stats.clone());
     let (mut status, mut ran, mut rest) = (None, 0, false);
     let command = |args: &[String]| -> Vec<String> {
-        // web2c opens its input once before TeX does, to look for a `%&format` line: that open
-        // would take the pipe's text and TeX's own would wait for more. A document with a format
-        // of ours has no such line (`Dump::of`), so the look is told off.
+        // web2c opens its input once to look for a `%&format` line; that open would take the pipe's
+        // text and TeX would wait for more. Our documents have no such line (`Dump::of`), so the look is told off.
         let last = ["-no-parse-first-line", piped_arg.as_str()];
         let words = [program].into_iter().chain(args.iter().map(String::as_str)).chain(last);
         words.map(str::to_string).collect()
@@ -1116,9 +1095,8 @@ fn own(
             .then(|| warmed(warm && formatted, &keep, dir, &command(&args), main, &at.join(format!("{job}.log"))))
             .flatten();
         if ran_warm.is_some() {
-            // what the engine wrote of its input's name is the main file's, as a fresh pass writes it
-            // (the log's command line is the name as given, without the `./` of an opened file,
-            // under the line of the look for a `%&` line that a fresh engine takes)
+            // the engine's name for its input is the main file's, as a fresh pass writes it: the log's
+            // command line has the name as given, without the `./` of an opened file
             let given = (format!("**{piped}"), format!(" %&-line parsing enabled.\n**{main}"));
             for (ext, name) in [("log", format!("./{main}")), ("fls", main.to_string())] {
                 let path = at.join(format!("{job}.{ext}"));
@@ -1145,11 +1123,11 @@ fn own(
         }
         let now = rested();
         let log = String::from_utf8_lossy(&read("log")).into_owned();
-        // mylatexformat replays the preamble's \openout at \begin{document} and can break there (an
-        // \openout under \if, glossaries' \makeglossaries): an error a plain run has not. The format
-        // is unusable then, and the pass runs again on the preamble itself.
-        // the proof's case in a pass, should a body ever break what an empty one does not.
-        // A pass that wrote no log ended as the engine read the format: the same holds.
+        // mylatexformat replays the preamble's \openout at \begin{document}, which can break there
+        // (an \openout under \if, glossaries' \makeglossaries) where a plain run does not. The format
+        // is then unusable and the pass runs again on the preamble. A body that breaks where an
+        // empty pass does not also refuses the format. A pass that wrote no log ended as the engine
+        // read the format: the same holds.
         let silent = file_stamp(&at.join(format!("{job}.log"))) == log_before;
         if let Some(d) = dump.take_if(|_| formatted && (silent || log.contains(BROKEN))) {
             d.refuse();
@@ -1259,8 +1237,8 @@ fn own(
     Ok((status, said_by_tools(dumped, &tool_failures)))
 }
 
-/// The build's own messages with each tool failure as an error of TeX's form (`! …`): a missing
-/// Biber or a broken `.bib` is a finding of the build, in every output format.
+/// Appends each tool failure as a TeX-style error (`! …`), so a missing Biber or broken `.bib`
+/// is a build finding in every output format.
 fn said_by_tools(mut said: String, failures: &[String]) -> String {
     for f in failures {
         said.push_str(&format!("\n! {f}.\n"));
@@ -1329,15 +1307,15 @@ fn snapped(
     None
 }
 
-/// Whether the engine or kpathsea may read the environment variable `key`: TeX's own, and every
-/// lowercase one (a `texmf.cnf` setting is overridden by a variable of its name).
+/// Whether the engine or kpathsea reads the variable `key`: TeX's own, and every lowercase one
+/// (it overrides a `texmf.cnf` setting of its name).
 pub(super) fn read_by_tex(key: &str) -> bool {
     ["TEX", "BIB", "BST", "KPSE", "MF", "SOURCE_DATE"].iter().any(|p| key.contains(p))
         || key.starts_with(|c: char| c.is_ascii_lowercase())
 }
 
-/// What may part this build from the last one besides files: the environment the engine and
-/// kpathsea read, and the clock at `clock`'s grain (`compile.clock`), unless it is fixed.
+/// What tells this build from the last besides files: the environment TeX reads, and the clock
+/// at `clock`'s grain (`compile.clock`), unless fixed.
 fn clock_key(clock: &str) -> String {
     let mut env: Vec<String> =
         std::env::vars().filter(|(k, _)| read_by_tex(k)).map(|(k, v)| format!("{k}={v}")).collect();
@@ -1353,9 +1331,8 @@ fn clock_key(clock: &str) -> String {
     format!("{grain} {}", env.join(" "))
 }
 
-/// A file's line of the key: its path, content hash and metadata ([`meta`]). A directory's: its path with a slash (two
-/// when `deep`) and the hash of the names in it, `deep` to every level (a file the build looked for and did not
-/// find appears there).
+/// A file's key line: path, content hash and metadata ([`meta`]). A directory's: path with a slash
+/// (two when `deep`) and the hash of its names, to every level if `deep` (so a looked-for missing file shows).
 #[cfg(unix)]
 fn stamp(path: &Path, deep: bool) -> String {
     let meta = std::fs::metadata(path);
@@ -1387,10 +1364,10 @@ fn stamp(path: &Path, deep: bool) -> String {
     format!("{}{}\t{:016x}\n", path.display(), if deep { "//" } else { "/" }, hash(out.join("\n").as_bytes()))
 }
 
-/// The key of the build just run: every file its last pass and, when that read the format (`fmt`), the format's dump read or wrote
-/// (`-recorder`), the directories outside `dir` they are in, `dir` and the TeX search path's disk
-/// directories to every level, and kpathsea's file databases (`ls-R`): where a file found nowhere
-/// would appear.
+/// The key of the build just run: every file its last pass read or wrote (`-recorder`), the
+/// format's dump when that pass read the format (`fmt`), the directories outside `dir` they lie in,
+/// `dir` and the search path's disk directories to every level, and kpathsea's `ls-R` databases.
+/// A file found nowhere would show there.
 #[cfg(unix)]
 fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, fmt: Option<&Path>, databases: &str, path: &str) -> String {
     // the dump's only when the pass read the format: one dumped aside is still being written
@@ -1423,8 +1400,7 @@ fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, fmt: Option<&Path>, data
     key
 }
 
-/// The status of the build the key in `done` was written by, when the key holds now: its head is
-/// `head` and every file and directory in it stamps as it did.
+/// The status of the build whose key in `done` still holds: head `head`, every stamp unchanged.
 #[cfg(unix)]
 fn current(done: &Path, head: &str) -> Option<i32> {
     let key = std::fs::read_to_string(done).ok()?;
@@ -1448,8 +1424,8 @@ fn holds(key: &str, written: Option<std::time::SystemTime>) -> bool {
     !key.is_empty()
         && key.lines().all(|l| {
             let path = l.split('\t').next().unwrap_or_default();
-            // a file whose metadata is as stamped holds unread, unless it may have changed within
-            // the clock's grain after the stamp was taken (git's racy rule): then its hash decides
+            // unchanged metadata holds, unless the file may have changed within the clock's grain
+            // after the stamp (git's racy rule): then its hash decides
             if let [_, sum, was] = l.split('\t').collect::<Vec<_>>()[..] {
                 let now = std::fs::metadata(path);
                 let racy = |m: &std::fs::Metadata| {
@@ -1533,11 +1509,10 @@ struct Tool {
     output: String,
 }
 
-/// The tools the last pass asked for: BibTeX for each `.aux` that names databases (multibib and
-/// bibunits write one each) or Biber, makeindex for each index (imakeidx and index write one each),
-/// nomencl's makeindex, makeglossaries and bib2gls. Each runs where its input changed since it last
-/// ran or its output is missing. They read different files and write different ones, so the ones
-/// due run at once; their output is shown after, in this order.
+/// The tools the last pass asked for: BibTeX per `.aux` naming databases (multibib, bibunits) or
+/// Biber, makeindex per index (imakeidx, index), nomencl's makeindex, makeglossaries and bib2gls.
+/// Each runs where its input changed or its output is missing. Due tools run at once; their output
+/// is shown after, in this order.
 /// What ran, and each tool's failure (missing, or a non-zero exit) as a message of the build: the
 /// failed tool's stamp is not written, so it runs again next build.
 fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, Vec<String>), String> {
@@ -1667,11 +1642,11 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
     Ok((did, failed))
 }
 
-/// `program args` in `dir` with its output kept, not shown: for tools that run side by side. With
-/// it, why the tool failed when it exited non-zero: its first line that says error, else its last.
 /// What a tool printed, and why it failed if it did.
 type Ran = (Vec<u8>, Option<String>);
 
+/// `program args` in `dir`, output kept and not shown, for tools that run side by side. A failure
+/// names its first error line, else the last line.
 fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Ran, String> {
     let out = Command::new(program)
         .args(args)
@@ -1704,10 +1679,9 @@ pub fn hash(bytes: &[u8]) -> u64 {
     hasher.finish()
 }
 
-/// The format of a LaTeX preamble (mylatexformat) under the build's keep. No build waits for it:
-/// a build that finds it stale has a `satex` of its own dump it aside ([`Dump::aside`]) and reads
-/// the preamble itself until the format is there and proven. A dump that fails, reports an error or
-/// breaks at `\begin{document}` leaves it unusable: then every pass reads the preamble.
+/// A LaTeX preamble's format (mylatexformat) under the build's keep. No build waits for it: a stale
+/// one is dumped aside ([`Dump::aside`]), and passes read the preamble until the format is there and
+/// proven. A dump that fails, reports an error or breaks at `\begin{document}` is unusable.
 #[derive(Clone)]
 pub struct Dump {
     /// The format file, without its extension.
@@ -1733,8 +1707,8 @@ pub struct Dump {
 
 /// How a build tells its aside dump `compile.format_timeout`.
 const TIMEOUT_VAR: &str = "SATEX_FORMAT_TIMEOUT";
-/// Dumps of one preamble started before it counts as failing: a dump killed or stopped as hung
-/// is started again by the next build until then.
+/// Starts of one preamble's dump before it counts as failing: a hung dump is started again by the
+/// next build until then.
 const TRIES: u32 = 3;
 
 /// What a proof's pass left: its errors, and the characters and parameters as [`STATE`] lists them.
@@ -1744,17 +1718,15 @@ type Pass = (Vec<String>, Vec<String>);
 pub const DUMP: &str = "--compile-dump";
 /// `satex`'s first argument for [`Dump::ask`], then as [`DUMP`]'s and the build's keep.
 pub const FORMAT: &str = "--compile-format";
-/// The engine's name beside `-fmt`: web2c names the program after the format otherwise, a whole
-/// path then, and the recorder's first file (`out/⟨program⟩⟨pid⟩.fls` under `-output-directory`)
-/// cannot be opened.
+/// The engine's name beside `-fmt`. Without it web2c names the program after the format, as a whole
+/// path, and the recorder's first file (`out/⟨program⟩⟨pid⟩.fls`) cannot be opened.
 const PROGNAME: &str = "-progname=pdflatex";
 /// What a pass's log says when it read a format of mylatexformat's.
 const READ_FORMAT: &str = "(mylatexformat)Info: start reading document";
 
 impl Dump {
-    /// The format of `source`'s preamble, None where it has none to dump.
-    /// It lives in `root`, in a directory of the project and preamble: another project or
-    /// preamble never takes its place, and a preamble switched back to finds its format.
+    /// The format of `source`'s preamble, or None if there is none to dump. It lives in `root`,
+    /// under a directory keyed by project and preamble: another never takes its place.
     fn of(source: &str, file: &str, job: &str, dir: &Path, root: &Path, shell: bool) -> Option<Dump> {
         let preamble = &source[..source.find("\\begin{document}")?];
         // a `%&format` line picks a format of its own
@@ -1807,15 +1779,14 @@ impl Dump {
         PathBuf::from(format!("{}.{ext}", self.fmt.display()))
     }
 
-    /// A file's line of the key: its path as the recorder wrote it (relative for the project's own
-    /// files, so a copy of the project in another place has the same key) and the content hash of
-    /// that path in `dir`.
+    /// A key line: the path as the recorder wrote it (relative for the project's own files, so a
+    /// copy elsewhere keeps the key) and its content hash in `dir`.
     fn stamp(dir: &Path, path: &str) -> String {
         format!("{path}\t{:016x}\n", hash(&std::fs::read(dir.join(path)).unwrap_or_default()))
     }
 
-    /// The key's lines after its head, when it is of this preamble and every file the dump read
-    /// (but the main one) is as it was.
+    /// The key's lines after its head, if it is this preamble's and every file the dump read
+    /// (but the main one) is unchanged.
     fn fresh(&self) -> Option<String> {
         let stored = std::fs::read_to_string(self.key()).ok()?;
         let rest = stored.strip_prefix(&self.head)?;
@@ -1851,9 +1822,9 @@ impl Dump {
         Some(if why.is_empty() { "the dump failed".into() } else { why.to_string() })
     }
 
-    /// The format as passes name it: a link in the keep. pdfTeX's recorder starts its file beside
-    /// the format and renames it into the output directory at the job's start, which fails from
-    /// another file system (a cache on disk, a project in tmpfs): the pass would leave no `.fls`.
+    /// The format as passes name it: a link in the keep. pdfTeX's recorder renames its file into the
+    /// output directory at the job's start, which fails across file systems (a disk cache, a tmpfs
+    /// project): the pass would leave no `.fls`.
     fn linked(&self, keep: &Path) -> PathBuf {
         let name = self.fmt.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let link = keep.join(format!("{name}.fmt"));
@@ -1927,7 +1898,7 @@ impl Dump {
         (pid, since.or(mtime))
     }
 
-    /// Has a detached `satex` dump a stale format ([`Dump::aside`]), unless one is at it. Whether it started one.
+    /// Starts a detached dump of a stale format ([`Dump::aside`]) unless one runs. Returns whether it started one.
     fn start(&self) -> bool {
         let Some(lock) = self.lock().filter(|_| self.done().is_none()) else { return false };
         drop(lock);
@@ -1956,10 +1927,10 @@ impl Dump {
         true
     }
 
-    /// `satex --compile-dump DIR FILE JOB ROOT`: dumps the format of `FILE`'s preamble and proves it,
-    /// then writes its key. One at a time per job (the lock). A preamble that does not dump whole
-    /// dumps its longest prefix that does (a bisection over its lines, the first error's line
-    /// first): the passes read the rest. The first failure's log stays beside the format.
+    /// `satex --compile-dump DIR FILE JOB ROOT`: dumps and proves the format of `FILE`'s preamble,
+    /// then writes its key. One at a time per job. A preamble that does not dump whole dumps its
+    /// longest prefix that does (bisecting its lines, the first error's line first); passes read
+    /// the rest. The first failure's log stays beside the format.
     pub fn aside(dir: &Path, file: &str, job: &str, keep: &Path, shell: bool) {
         let Ok(source) = std::fs::read(dir.join(file)) else { return };
         let Some(dump) = Dump::of(&String::from_utf8_lossy(&source), file, job, dir, keep, shell) else { return };
@@ -1996,7 +1967,7 @@ impl Dump {
         if let Some(why) = &whole {
             let _ = std::fs::copy(dump.at("log"), dump.at("failed.log"));
             let lines = cuts(&dump.preamble);
-            // the cut before the first error's line, else the bisection: prefixes that dump are downward closed
+            // try the cut before the first error's line, else bisect: prefixes that dump are downward closed
             let hint = dump.erred_at().and_then(|l| lines.iter().rposition(|&c| c as u64 <= l));
             let mut good = hint.filter(|&i| dump.attempt(Some(lines[i]), &run).is_none());
             if good.is_none() {
@@ -2032,8 +2003,8 @@ impl Dump {
         let _ = std::fs::remove_file(dump.at("tries"));
     }
 
-    /// Dumps the preamble, or its lines before `cut` (a copy that ends in [`SKIP`]), and proves the
-    /// format. None when it is usable, else why not: the log's first error, terse.
+    /// Dumps the preamble, or its lines before `cut` (a copy ending in [`SKIP`]), and proves it.
+    /// None if usable, else the log's first error.
     fn attempt(&self, cut: Option<usize>, run: &dyn Fn(&str, &[&str]) -> bool) -> Option<String> {
         let _ = std::fs::remove_file(self.at("fmt"));
         let input = match cut {
@@ -2077,12 +2048,12 @@ impl Dump {
         (first.path?.canonicalize().ok() == self.main).then_some(first.line).flatten()
     }
 
-    /// Whether the format reads on into a document: mylatexformat replays the preamble's `\openout`
+    /// Whether the format reads on into a document. mylatexformat replays the preamble's `\openout`
     /// at `\begin{document}` and can break there (an `\openout` under `\if`, glossaries'
-    /// `\makeglossaries`), which a pass on the preamble does not. The proof is a draft pass of the
-    /// preamble with an empty body on the format, in a directory of its own with an `.aux` of its own.
-    /// The body lists what the preamble set ([`STATE`]), which a pass on the preamble itself must
-    /// list alike: a format that sets the text differently typesets another document.
+    /// `\makeglossaries`), which a pass on the preamble does not. The proof: a draft pass with an
+    /// empty body on the format, in its own directory. The body lists what the preamble set
+    /// ([`STATE`]), which must match the preamble's own pass: a format that sets text differently
+    /// typesets another document.
     fn proven(&self, cut: bool, run: &dyn Fn(&str, &[&str]) -> bool) -> Result<(), String> {
         let at = self.at("proof");
         let probe = at.join(&self.file);
@@ -2199,10 +2170,9 @@ fn prune(root: &Path, most: usize, current: Option<&Path>) {
 const UNUSABLE: &str = "unusable";
 /// The key's line of a format of a prefix of the preamble: where the passes read on, and why.
 const CUT: &str = "cut";
-/// The end of a prefix's copy, the skip of `LINES` lines in its stead: the format's job starts by
-/// reading that many lines of the main file as characters of their own (no brace or `%` makes two
-/// lines one), then reads on from the next line as TeX does, where mylatexformat would look for
-/// an `\endofdump` the main file does not have.
+/// A prefix's copy ends in this skip of `LINES` lines: the format's job reads that many lines as
+/// plain characters (no brace or `%` joins two lines), then continues as TeX does, where
+/// mylatexformat would look for an `\endofdump` the main file lacks.
 const SKIP: &str = r"\edef\SATEXat{\the\catcode`\@}\catcode`\@=11 %
 \begingroup\catcode`\^^M=13 %
 \gdef\MYLATEX@scanpreamble{\begingroup\count@=0 %
@@ -2216,9 +2186,9 @@ const SKIP: &str = r"\edef\SATEXat{\the\catcode`\@}\catcode`\@=11 %
 \endofdump
 ";
 
-/// How formats are made: another way makes the old ones, and what was built from them, stale.
-/// The engine is part of it: a format is the image of one executable, and any other (another TeX
-/// Live in `PATH`, an update in place) stops on it before it opens a log.
+/// How formats are made: another way makes old ones, and what was built from them, stale. The
+/// engine is part of it: a format is one executable's image, and another (another TeX Live in
+/// `PATH`, an in-place update) stops on it before it opens a log.
 fn format_way() -> u64 {
     let engine = crate::project::paths::which("pdftex").ok().and_then(|p| p.canonicalize().ok());
     let engine = engine.map(|p| format!("{} {}", p.display(), file_stamp(&p))).unwrap_or_default();
@@ -2231,13 +2201,12 @@ pub(super) fn file_stamp(path: &Path) -> String {
 }
 
 /// Read between mylatexformat and the preamble: the dump keeps what the preamble left.
-/// - mylatexformat ends with `\makeatother`, so a text that says `\@title` after a preamble's
-///   `\makeatletter` would read `\@` and `title`: `@` is put back.
-/// - It sets a sample text in each font size to preload fonts, whose boxes, math sizes and font
-///   substitutions move what the text sets: left out.
-/// - TeX ends a page that holds anything (a preamble's `\color`) before it dumps, with an empty
-///   line and a `\vfill` that LaTeX's output routine keeps for the first page: an output routine
-///   of ours holds the page without them, and the job starts with it and its `\prevdepth`.
+/// - mylatexformat ends with `\makeatother`, so a `\@title` after a preamble's `\makeatletter`
+///   would read `\@` and `title`: `@` is put back.
+/// - Its sample text in each font size preloads fonts, whose boxes and substitutions move the text: left out.
+/// - TeX ends a page holding anything (a preamble's `\color`) before it dumps, with an empty line
+///   and a `\vfill` that LaTeX's output routine keeps for the first page. Ours holds the page
+///   without them, and the job starts with it and its `\prevdepth`.
 ///
 /// The last line reads the file named next, as mylatexformat's does.
 const CARRY: &str = r"\makeatletter
@@ -2304,8 +2273,8 @@ fn cuts(preamble: &str) -> Vec<usize> {
 /// What a log names when the format's replay of the preamble broke.
 const BROKEN: &str = "\\MYLATEX@";
 
-/// The engine's SyncTeX option: uncompressed. pdfTeX's own gzip is a quarter of a long pass
-/// (1000 pages: 2.8 s without, 3.8 s with), [`follow`] compresses on another core meanwhile.
+/// SyncTeX uncompressed: pdfTeX's gzip costs a quarter of a long pass (1000 pages: 2.8 s without,
+/// 3.8 s with). [`follow`] compresses on another core.
 const SYNCTEX: &str = "-synctex=-1";
 
 /// `text` with every `from` replaced by `to`.
@@ -2321,10 +2290,9 @@ fn replaced(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Whole lines of SyncTeX data with the input named `from` named `to`, as the engine would have
-/// written them: an `Input:` line gets the name, and each `!⟨bytes⟩` record, which counts the
-/// data's bytes since the record before it, loses the bytes taken out in between (`less`, kept
-/// across calls; a record that got shorter itself counts for the next).
+/// SyncTeX lines with the input `from` renamed `to`, as the engine would have written them. An
+/// `Input:` line gets the name. Each `!⟨bytes⟩` record counts the bytes since the record before;
+/// it loses the bytes taken out (`less`, kept across calls, and a record that got shorter counts for the next).
 fn renamed(lines: &[u8], from: &[u8], to: &[u8], less: &mut i64) -> Vec<u8> {
     let mut out = Vec::with_capacity(lines.len());
     for line in lines.split_inclusive(|&b| b == b'\n') {
@@ -2363,11 +2331,11 @@ impl Followed {
     }
 }
 
-/// Follows the SyncTeX file the pass about to run writes (`job.synctex(busy)`, renamed to
-/// `job.synctex` at its end) and feeds what it reads to `gzip`: `job.synctex.gz` is whole when the
-/// pass is, as the engine itself would have written it. Without gzip the uncompressed file stays,
-/// which viewers read too. A pass that ends without SyncTeX data leaves the files as they were.
-/// `named`: an input's name the data may hold and the name to put in its place (a warm engine's pipe).
+/// Follows the SyncTeX file the pass writes (`job.synctex(busy)`, renamed to `job.synctex` at its
+/// end) and feeds it to `gzip`: `job.synctex.gz` is whole when the pass is. Without gzip the
+/// uncompressed file stays, which viewers read too. A pass ending without SyncTeX data leaves the
+/// files as they were. `named`: an input's name the data may hold, and the name to put in its place
+/// (a warm engine's pipe).
 fn follow(at: &Path, job: &str, named: Option<(String, String)>) -> Followed {
     use std::io::{Read, Write};
     use std::sync::atomic::Ordering;
@@ -2462,9 +2430,9 @@ fn open_viewer(viewer: &str, pdf: &Path) {
     }
 }
 
-/// Holds `keep/job.lock` for as long as the returned file lives: builds of one job in one output
-/// directory run one after the other, as two engines writing the same `.aux` and `.synctex` would
-/// break each other's. The lock goes with the process, so a killed build never leaves one behind.
+/// Holds `keep/job.lock` while the returned file lives: builds of one job in one output directory
+/// run in turn, as two engines writing one `.aux` would break each other. The lock dies with the
+/// process, so a killed build leaves none.
 fn exclusive(keep: &Path, job: &str) -> Result<std::fs::File, String> {
     std::fs::create_dir_all(keep).map_err(|e| format!("cannot create {}: {e}", keep.display()))?;
     let path = keep.join(format!("{job}.lock"));
@@ -2481,10 +2449,7 @@ fn exclusive(keep: &Path, job: &str) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
-/// One run of `program` on `file` in `dir`. Its output feeds the board's progress. It goes on
-/// to stderr off a terminal and, on one, for the systems without a line per step (arara, make):
-/// satex's own build, latexmk and the full screen hide it.
-/// Says the command of a pass, where the board is not the screen; whether it is quiet.
+/// Says the command of a pass, unless the board is the full screen. Returns whether it is quiet.
 fn say_command(board: &Board, program: &str, args: &[&str], file: &str) -> bool {
     let quiet = board.tty && (QUIET.get() || super::board::screen());
     if !quiet {
@@ -2493,6 +2458,9 @@ fn say_command(board: &Board, program: &str, args: &[&str], file: &str) -> bool 
     quiet
 }
 
+/// One run of `program` on `file` in `dir`, its output feeding the board's progress. Output goes on
+/// to stderr off a terminal and, on one, for the systems without a line per step (arara, make):
+/// satex's own build, latexmk and the full screen hide it.
 fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::process::ExitStatus, String> {
     let board = Board::new();
     let quiet = say_command(&board, program, args, file);
@@ -2540,8 +2508,8 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
     status
 }
 
-/// `context` in the distribution's own folder, where the one `found` on the `PATH` is a link to it:
-/// LuaMetaTeX looks for its files beside the path it was called by and does not follow a link there.
+/// The `context` found on the `PATH`, resolved through its links to the distribution's own folder:
+/// LuaMetaTeX looks for its files beside the path it was called by, and does not follow a link there.
 pub fn at_home(found: Option<PathBuf>) -> String {
     let mut path = found.unwrap_or_else(|| "context".into());
     // the last link names the engine (`context -> luametatex`), which then runs without `context`
@@ -2553,9 +2521,8 @@ pub fn at_home(found: Option<PathBuf>) -> String {
     path.display().to_string()
 }
 
-/// The errors (`file:line: message`, as `-file-line-error` writes them) and
-/// the LaTeX, class and package warnings of a log, each with the file TeX
-/// was reading: the innermost `(file` the log opened and has not closed.
+/// A log's errors (`file:line: message`) and LaTeX, class and package warnings, each with the
+/// innermost `(file` TeX was reading.
 fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
     let mut out = Vec::new();
     let mut files: Vec<PathBuf> = Vec::new();
@@ -2623,9 +2590,8 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
             out.push(Logged { path: files.last().cloned(), line: number, col: None, error: false, message });
             continue;
         }
-        // TeX's fatal ends without a file and line: `*** (job aborted, no legal \end found)`
-        // (tex.web § 360) and `! Emergency stop.` (§ 93)
-        // (an error with its place said so already: `! Emergency stop.` follows it)
+        // TeX's fatal ends without a place: `*** (job aborted, no legal \end found)` (tex.web § 360)
+        // and `! Emergency stop.` (§ 93), unless an error with its place came before
         let unplaced = line.strip_prefix("! ").filter(|_| !out.iter().any(|l: &Logged| l.error));
         if let Some(message) = line.strip_prefix("*** (").and_then(|m| m.strip_suffix(')')).or(unplaced) {
             out.push(Logged {
@@ -2657,9 +2623,9 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
     fold_stop(out)
 }
 
-/// How TeX stops (tex.web § 93) is no fault of its own: `Emergency stop.` takes the reason the log
-/// gives below it, and goes with the error before it where TeX asked for the file that one misses.
-/// `==> Fatal error occurred` only says that there is no PDF.
+/// TeX's stop (tex.web § 93) is no fault of its own: `Emergency stop.` takes the reason the log
+/// gives below it, and goes with the error before it where TeX asked for a missing file.
+/// `==> Fatal error occurred` only says there is no PDF.
 fn fold_stop(logged: Vec<Logged>) -> Vec<Logged> {
     let mut out: Vec<Logged> = Vec::new();
     for l in logged {
@@ -2717,8 +2683,8 @@ fn context_error(line: &str) -> Option<(&str, u64, &str)> {
     (kind.chars().all(|c| c.is_ascii_alphabetic())).then_some((path, number.parse().ok()?, message.trim()))
 }
 
-/// What ConTeXt says without a line: a module it did not find, MetaPost's error, and the references
-/// it lists as `missing` at its end. Whether it is an error, and the message.
+/// What ConTeXt says without a line: a missing module, MetaPost's error, and the references listed
+/// as `missing`. Returns whether it is an error, and the message.
 fn context_unplaced(line: &str, missing: &mut bool) -> Option<(bool, String)> {
     let (kind, said) = line.split_once("> ")?;
     let said = said.trim();
@@ -2800,10 +2766,9 @@ fn worded(message: &str) -> String {
 /// What follows an explanation taken from the analysis of an earlier text.
 const EARLIER: &str = " (said by the analysis of an earlier text)";
 
-/// The record for one logged message, with satex's finding at that place, else what the last
-/// analysis said of the same message at that file (`earlier`, marked as such), else the summary
-/// of the rule the message is named by, else what TeX means by it ([`SAID`]).
-/// The record of `logged` and the index of the finding that explains it.
+/// The record for one logged message: satex's finding there, else what the last analysis said of
+/// the same message in that file (`earlier`, marked), else the rule's summary, else what TeX means
+/// by it ([`SAID`]). Also returns the index of the explaining finding.
 fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path) -> (Record, Option<usize>) {
     let path = logged.path.clone().filter(|p| p.is_file()).unwrap_or_else(|| main.to_path_buf());
     let same = |p: &str| Path::new(p).canonicalize().ok() == path.canonicalize().ok();
@@ -2815,8 +2780,7 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
             }
     };
     let code = code_of(&logged.message);
-    // A finding explains the message only when it is about the same thing:
-    // the same rule, and the key the message quotes (`` `knuth84' ``).
+    // A finding explains a message only if it is about the same thing: same rule, and the key it quotes (`` `knuth84' ``).
     let key = logged.message.split_once('`').and_then(|(_, rest)| rest.split_once('\'')).map(|(key, _)| key);
     let about = |r: &&Record| {
         let text = r.get("message").and_then(|m| m.as_str()).unwrap_or_default();
@@ -2925,8 +2889,8 @@ fn record(path: &Path, line: Option<u64>, error: bool, code: &str, message: Stri
 mod tests {
     use super::*;
 
-    /// Intuition: Lua code fails with no `!` in the log: its reason stands above, TeX's line below. Pins a LuaLaTeX build
-    /// that "failed without a TeX error in the log", and a traceback read as errors of their own.
+    /// A Lua error has no `!` in the log: its reason stands above, TeX's line below. Pins a LuaLaTeX
+    /// build that "failed without a TeX error", and a traceback read as errors of its own.
     #[test]
     fn a_lua_error_is_one_error_at_the_line_tex_read() {
         let end = "The lua interpreter ran into a problem, so the\nremainder of this lua chunk will be ignored.\n";
@@ -2964,8 +2928,8 @@ mod tests {
         assert_eq!(code_of(&got[1].message), Some("undefined-reference"));
     }
 
-    /// Intuition: TeX's context line `l.N text` ends where TeX stopped, on the control sequence it is
-    /// at: the column is that sequence's start, never a fixed 1 (J22: compile said 2:1, lint 2:34).
+    /// The column of TeX's context line is where it stopped: the control sequence's start, never a
+    /// fixed 1 (J22: compile said 2:1, lint 2:34).
     #[test]
     fn an_error_is_at_the_column_tex_stopped() {
         let log = "./c.tex:2: Undefined control sequence.\nl.2 Hello world, see \\cite{k}. \\undefinedmacro\n\n";
@@ -2975,8 +2939,8 @@ mod tests {
         assert_eq!(stopped_at("l.7 ...long \\x", 7), None);
     }
 
-    /// Intuition: one mistake is one finding. Pins ConTeXt of TeX Live 2025, whose message stands on
-    /// the line above the place: it was an error without a line, and the place one without a message.
+    /// One mistake is one finding. Pins ConTeXt of TeX Live 2025, whose message stands on the line
+    /// above its place: it was an error without a line, and the place one without a message.
     #[test]
     fn a_context_error_said_above_its_place_is_one() {
         let log = "! Undefined control sequence\ntex error       > tex error on line 3 in file ./a.tex: \n\n<line 3.3> \n    \\no\n\n1     \\starttext\n3 >>  \\no\n";
@@ -2985,8 +2949,8 @@ mod tests {
         assert_eq!(said, [(Some(3), Some(1), "Undefined control sequence")]);
     }
 
-    /// ConTeXt words its errors its own way, and Lua's reason stands a line below. The two logs are
-    /// LuaMetaTeX's (TeX Live 2026). Pins: a failed ConTeXt build had no error with a place.
+    /// ConTeXt words errors its own way, and Lua's reason stands a line below (LuaMetaTeX logs, TeX
+    /// Live 2026). Pins: a failed ConTeXt build had no error with a place.
     #[test]
     fn a_context_error_is_where_context_stopped() {
         let log = "tex error       > tex error on line 2 in file ./mid.tex: Undefined control sequence\n<line 3.2> \n    \
@@ -3002,8 +2966,8 @@ mod tests {
         assert!(got[0].message.contains("attempt to index a nil value"), "{got:?}");
     }
 
-    /// ConTeXt ends with success though a module or a reference is missing, and gives MetaPost's
-    /// error no line. Pins: a build that missed its module was said to have no problem.
+    /// ConTeXt ends with success though a module or reference is missing, and gives MetaPost's error
+    /// no line. Pins: a build missing its module was said to have no problem.
     #[test]
     fn what_context_says_without_a_line_is_said() {
         let log = "modules         > 'nosuch' is not found\nmetafun         > log > error: Improper 'addto'\n\
@@ -3021,8 +2985,8 @@ mod tests {
         );
     }
 
-    /// `/usr/local/bin/context` is often a link into TeX Live, where `context` is a link to its
-    /// engine: called by the first, ConTeXt finds no files, called as the engine it is no `context`.
+    /// `context` is often a link into TeX Live, itself linking to the engine. Called by the first,
+    /// ConTeXt finds no files; called as the engine, it is no `context`.
     #[cfg(unix)]
     #[test]
     fn context_is_called_in_its_own_folder() {
@@ -3047,10 +3011,10 @@ mod tests {
         assert!(got[0].message.contains("12.3pt too wide"), "{got:?}");
     }
 
-    /// SyncTeX data names each input once and counts, in every `!` record, the bytes since the
-    /// record before. A warm engine wrote the pipe's name: with the main file's name in its place
-    /// the next record counts the difference less, and a record that lost a digit by that passes
-    /// one byte on to the record after it. Pins: data that viewers read with counts that are off.
+    /// SyncTeX counts, in each `!` record, the bytes since the record before. A warm engine writes
+    /// the pipe's name; swapping in the main file's name shortens it, and the next record must count
+    /// that difference less. A record that loses a digit passes one byte on. Pins: counts viewers
+    /// read stay right.
     #[test]
     fn synctex_data_renamed_counts_as_if_written_so() {
         let data = |name: &str, counts: [usize; 3]| {
@@ -3089,8 +3053,8 @@ mod tests {
         assert!(why("Citation `knuth84' on page 1 undefined").is_some_and(|w| !w.contains("TeX")));
     }
 
-    /// One missing package is one error: TeX's stop at the prompt for another name is its consequence.
-    /// Pins four errors for one fault. A stop for a reason of its own still counts, with the reason.
+    /// One missing package is one error: TeX's stop at the prompt for another name follows from it.
+    /// Pins four errors for one fault. A stop for its own reason still counts.
     #[test]
     fn how_tex_stops_is_no_second_error() {
         let said = |log: &str| -> Vec<String> {

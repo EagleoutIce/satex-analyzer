@@ -1,9 +1,10 @@
-//! "Store in a box": an environment of the document's body moves to the preamble as a saved box
-//! (`\newsavebox`, then `\sbox`, or `lrbox` when its `\begin` changed the catcode of a
-//! character TeX's initial catcodes make a command, a minipage around a body read in vertical
-//! mode), and its place gets `\usebox`. Identical copies share one box. Refused where the
-//! content reads its position: a label, reference or citation the run met in it, or a command
-//! whose code reads a counter or a reference (`\c@…`, `\r@…`).
+//! "Store in a box": an environment of the body moves to the preamble as a saved
+//! box (`\newsavebox`, then `\sbox`, or `lrbox` when its `\begin` changed the
+//! catcode of a character TeX's initial catcodes make a command; or a minipage
+//! around a body read in vertical mode), and its place gets `\usebox`. Identical
+//! copies share one box. Refused where the content reads its position: a label,
+//! reference or citation the run met in it, or a command whose code reads a
+//! counter or a reference (`\c@…`, `\r@…`).
 
 use super::environment::pair;
 use super::{Cx, Hit, TypePlugin, rewrite, span};

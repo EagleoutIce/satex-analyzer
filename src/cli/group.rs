@@ -1,19 +1,19 @@
-//! A build's processes as one group, so that none outlives the build: `satex compile` runs
-//! latexmk, which runs the engine, BibTeX, makeindex and what the document's shell escape starts.
-//! Ending only the process one started leaves the rest running without a parent.
+//! A build's processes as one group, so none outlives the build: `satex compile` runs latexmk,
+//! which runs the engine, BibTeX, makeindex and the document's shell escape. Ending only the
+//! process one started leaves the rest running without a parent.
 //!
-//! Who starts a build ([`lead`]) makes it the leader of a new process group and ends that
-//! group whole ([`end`]). The kernel tells the leader when its starter ends, however it ends
-//! (`PR_SET_PDEATHSIG`, Linux), and a `satex compile` that leads a group ends the group with
-//! itself ([`die_together`]). Unix only: elsewhere a build ends as a single process.
+//! Whoever starts a build ([`lead`]) leads a new process group and ends it whole ([`end`]). The
+//! kernel tells the leader when its starter ends, however it ends (`PR_SET_PDEATHSIG`, Linux), and
+//! a `satex compile` leading a group ends it with itself ([`die_together`]). Unix only: elsewhere a
+//! build ends as a single process.
 use std::process::Command;
 
 pub use crate::util::process::{end, lead, output_unless};
 
-/// `command` without the descriptors this process was handed, but its standard three: a helper
-/// that outlives who started it (a format dump, an analysis aside, a warm engine and its reaper)
-/// must not keep open what the starter's own caller holds, such as the lock file of a wrapping
-/// `flock` or a pipe someone reads to its end. They are closed as the command starts (Linux).
+/// `command` without the descriptors this process was handed, only its standard three. A helper that
+/// outlives its starter (a format dump, an analysis aside, a warm engine and its reaper) must not keep
+/// what the starter's caller holds, such as a wrapping `flock` lock file or a pipe someone reads to its
+/// end. They are closed as the command starts (Linux).
 pub fn alone(command: &mut Command) {
     #[cfg(target_os = "linux")]
     // SAFETY: runs between fork and exec, where only async-signal-safe calls are allowed:
@@ -30,9 +30,9 @@ pub fn alone(command: &mut Command) {
     let _ = command;
 }
 
-/// For a build (`satex compile`): when this process leads its group (started by [`lead`], or a
-/// shell's job), SIGTERM and SIGHUP end the whole group, so every tool the build started ends
-/// with it. In another's group the signals stay as they are: the group is not this build's.
+/// For a build (`satex compile`): if this process leads its group (started by [`lead`], or a shell's
+/// job), SIGTERM and SIGHUP end the whole group, so every tool the build started ends too. In another's
+/// group the signals stay as they are.
 pub fn die_together() {
     #[cfg(unix)]
     {
@@ -59,9 +59,9 @@ pub fn die_together() {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    /// A helper started [`super::alone`] has none of the descriptors its starter was handed, a
-    /// plain child has them. Pins: `flock lock satex compile` held `lock` for as long as the
-    /// build's warm engine, format dump or analysis aside lived (seen as a build slot kept busy).
+    /// A helper started by [`super::alone`] lacks the descriptors its starter was handed, unlike a plain
+    /// child. Pins: `flock lock satex compile` held `lock` for as long as the build's warm engine, format
+    /// dump or analysis aside lived (seen as a build slot kept busy).
     #[test]
     fn a_helper_started_alone_holds_no_descriptor_of_its_starter() {
         use std::os::fd::AsRawFd;

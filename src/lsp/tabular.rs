@@ -178,11 +178,11 @@ impl Calls {
 
 type Sym = crate::engine::tex::Sym;
 
-/// Whether the code the run expanded from `\name` on holds an alignment tab `&` as data: a table that
-/// splits its body into cells at `&` itself (tabularray's `\seq_set_split`) instead of reaching `\@array`.
-/// The walk follows the calls the run recorded (`within`), not the names a body spells (an environment
-/// that collects its body, as ltcmd's `+b`, runs it by a built name), and only calls made by library
-/// code: a tabular in a frame's body is the frame's content, not the frame's own split.
+/// Whether the code the run expanded from `\name` on holds an alignment tab `&` as data: a
+/// table splitting its body into cells at `&` itself (tabularray's `\seq_set_split`) instead
+/// of reaching `\@array`. Walks the calls the run recorded (`within`), not the names a body
+/// spells (ltcmd's `+b` runs its body by a built name), and only library code's calls: a
+/// tabular in a frame's body is the frame's content, not its split.
 fn splits_at_tabs(analysis: &crate::analysis::machine::Analysis, name: &str, calls: &Calls) -> bool {
     use crate::engine::tex::{Catcode, Tok};
     let Some(start) = analysis.interner.lookup(name) else { return false };
@@ -709,8 +709,8 @@ fn body_rows(b: &str, t: &mut Table) {
                 line_has_row = true;
                 i = e;
             }
-            // a nested environment (a tabular in a cell) holds its own `&` and `\\`, as a group does: its
-            // own alignment takes them (tex.web § 789, an entry ends at an `&` of its own alignment only)
+            // A nested environment (a tabular in a cell) holds its own `&` and `\\`, as a group does:
+            // its own alignment takes them (tex.web § 789: an entry ends at its own `&` only).
             '\\' if nested.is_some() => {
                 let e = nested.map_or(i + 1, |(_, e)| e);
                 cur.push_str(&b[i..e]);

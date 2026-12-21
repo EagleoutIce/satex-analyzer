@@ -1,5 +1,5 @@
-//! What `satex compile` shows while it builds. Off a terminal: `satex: label: text` lines, which
-//! scripts and tests read. On a terminal: the full screen (`cli/screen.rs`, ratatui), or with
+//! What `satex compile` shows while it builds. Off a terminal: `satex: label: text` lines,
+//! which scripts read. On a terminal: the full screen (`cli/screen.rs`, ratatui), or with
 //! `--no-tui` labelled lines and one progress line per pass, redrawn in place.
 //! All three read one state ([`View`]): the screen is a pure function of its snapshot and size.
 use std::io::Write;
@@ -7,9 +7,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-/// What a pass's engine printed so far: files it opened (`(./file.tex`), pages it shipped
-/// (`[12`), bytes. TeX flushes its terminal at both (tex.web § 537, § 638), so a pipe sees them
-/// as they happen.
+/// What a pass's engine printed so far: files opened (`(./file.tex`), pages shipped (`[12`),
+/// bytes. TeX flushes at both (tex.web § 537, § 638), so a pipe sees them as they happen.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Meter {
     pub bytes: u64,
@@ -69,7 +68,7 @@ impl Meter {
     }
 }
 
-/// What one pass of the last build printed, for the next build's estimate (`JOB.stats` in the keep).
+/// What one pass of the last build printed, for the next build's estimate (`JOB.stats`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Stats {
     pub pages: u32,
@@ -96,7 +95,7 @@ impl Stats {
         let _ = std::fs::write(path, all.iter().map(line).collect::<String>());
     }
 
-    /// The last build's pass to compare pass `n` (from 1) with: the nearest one read the same way,
+    /// The last build's pass like pass `n` (from 1) compares with: the nearest one read the same way,
     /// else the same pass, else the last.
     pub fn like(all: &[Stats], n: usize, format: bool) -> Option<Stats> {
         let at = n.saturating_sub(1);
@@ -104,8 +103,8 @@ impl Stats {
         same.map(|(_, s)| s).or(all.get(at)).or(all.last()).copied()
     }
 
-    /// How far the build is in pass `pass` (from 1) at share `f` of it, against the last build's
-    /// passes, each weighing what its time was. Never 1: a pass beyond the last build's is unknown.
+    /// How far the build is in pass `pass` (from 1) at share `f`, against the last build's passes,
+    /// each weighted by its time. Never 1: a pass beyond the last build's is unknown.
     pub fn overall(prev: &[Stats], pass: u32, f: Option<f64>) -> Option<f64> {
         let w = |s: &Stats| s.millis.max(1) as f64;
         let k = pass.checked_sub(1)? as usize;
@@ -115,8 +114,8 @@ impl Stats {
         (!prev.is_empty()).then(|| ((done + this) / total).min(0.99))
     }
 
-    /// How far a pass is that printed `now`, against a like pass of the last build: the mean of
-    /// its pages', files' and bytes' shares, below 1 until it ends. None: nothing to go by.
+    /// How far a pass that printed `now` is, against a like pass of the last build: the mean of
+    /// its pages', files' and bytes' shares, below 1 until it ends. None without a last build.
     pub fn fraction(last: Option<&Stats>, now: &Meter) -> Option<f64> {
         let last = last?;
         let share = |a: u64, b: u64| (b > 0).then(|| a as f64 / b as f64);
@@ -159,7 +158,7 @@ pub struct Now {
     pub of: Option<u32>,
     pub overall: Option<f64>,
     pub eta: Option<f64>,
-    /// Seconds without output and what the pass waits on then (a lock, a shell-escape tool).
+    /// Seconds without output, and what the pass waits on then (a lock, a shell-escape tool).
     pub stall: Option<(f64, String)>,
 }
 
@@ -274,14 +273,14 @@ pub static ECHO: AtomicBool = AtomicBool::new(false);
 /// The engine or driver a pass runs now (0: none), for a stop to end it with its children.
 pub static ENGINE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// Interrupts the running pass's process and every process below it, deepest first: raw mode
-/// keeps Ctrl-C from the terminal's process group, and latexmk's engine runs below latexmk.
+/// Interrupts the running pass and every process below it, deepest first. Raw mode keeps
+/// Ctrl-C from the terminal's group, and latexmk's engine runs below latexmk.
 pub fn stop_engine() {
     stop_tree(ENGINE.swap(0, Ordering::SeqCst));
 }
 
-/// Interrupts `root` and every process below it, deepest first (0: none). One that ignores an
-/// interrupt, as all a script starts in its background do, is told to end.
+/// Interrupts `root` and every process below it, deepest first (0: none). A process that ignores
+/// the interrupt, as background jobs of a script do, is told to end.
 fn stop_tree(root: u32) {
     if root == 0 {
         return;
@@ -320,9 +319,8 @@ fn stderr_tty() -> bool {
     crate::util::progress::terminal(std::io::stderr())
 }
 
-/// The build's state on stderr, one labelled line per step: the plan and its estimate, the
-/// format, each pass with why the next runs, the tools run or skipped. Off a terminal each line
-/// is `satex: label: text`.
+/// The build's state on stderr, one labelled line per step: the plan and estimate, the format,
+/// each pass with why the next runs, the tools run or skipped. Off a terminal: `satex: label: text`.
 pub struct Board {
     pub tty: bool,
 }
@@ -361,7 +359,7 @@ impl Board {
             false => eprintln!("{}", plain_line(label, text)),
         }
     }
-    /// A line said only where it differs from the last of its label (a watch's next build).
+    /// A line is said only where it differs from the last of its label (a watch's next build).
     pub fn fresh(&self, label: &str, text: &str) {
         static SAID: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
         let mut said = SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -478,8 +476,8 @@ enum Step {
     Rule(String, String),
 }
 
-/// One line of latexmk's: the run of a rule starts (`Run number 2 of rule 'pdflatex'`), with the
-/// reasons it listed before (`Changed files or newly in use/created:` and the files).
+/// One line of latexmk's: a rule's run starts (`Run number 2 of rule 'pdflatex'`), with the
+/// reasons listed before (`Changed files or newly in use/created:` and the files).
 fn latexmk_line(live: &mut Live, line: &str) -> Option<Step> {
     let t = line.trim();
     if live.reading {
@@ -640,8 +638,7 @@ fn output_written(line: &str) -> Option<(String, u32, u64)> {
     Some((name.to_string(), n.next()? as u32, n.next().unwrap_or(0)))
 }
 
-/// The pass ended: what it printed, for the next build's estimate, and it as a row (its how and
-/// why set later).
+/// The pass ended: what it printed, for the next build's estimate, and it as a row (how and why set later).
 pub fn pass_ended(format: bool) -> Stats {
     let mut live = live();
     let millis = live.started.take().map_or(0, |s| s.elapsed().as_millis() as u64);
@@ -685,8 +682,8 @@ pub fn snapshot() -> View {
 /// Seconds without output after which the board says what the pass waits on.
 const STALL: f64 = 3.0;
 
-/// What the running pass waits on: the newest process of it that is not the engine, by its
-/// command (`flock` names its lock). Empty where nothing below it is known (no /proc).
+/// What the running pass waits on: its newest process that is not the engine, by command
+/// (`flock` names its lock). Empty where nothing below it is known (no /proc).
 fn waiting_on() -> String {
     waiting_under(ENGINE.load(Ordering::SeqCst))
 }
@@ -777,8 +774,8 @@ pub fn pass_of(now: &Now) -> String {
     now.of.map_or(format!("pass {}", now.pass), |n| format!("pass {}/{n}", now.pass))
 }
 
-/// The progress of the running pass in one line: pass k/n, bar and share (`?` before a build
-/// to go by: then counts), the whole build's share, page, time, file.
+/// The running pass's progress in one line: pass k/n, bar and share (`?` before a build to go by:
+/// then counts), the whole build's share, page, time, file.
 pub fn progress_line(now: &Now, width: usize, tick: usize) -> String {
     let share = now.fraction.map_or("  ?%".to_string(), |f| format!("{:>3}%", (f * 100.0) as u32));
     let all = now.overall.map_or(String::new(), |o| format!(" ({}% of all)", (o * 100.0) as u32));
@@ -933,9 +930,8 @@ mod tests {
         assert_eq!(bar(Some(0.5), 12, 0), "[#####-----]");
     }
 
-    /// Intuition: latexmk runs the engine and the tools itself; its `Run number` lines are the
-    /// passes and tools of the board, its reasons why the next pass runs. Pins a latexmk build
-    /// whose board showed no pass and no tool.
+    /// latexmk runs the engine and tools itself, so its `Run number` lines are the board's passes
+    /// and tools. Pins a latexmk build whose board showed no pass and no tool.
     #[test]
     fn latexmk_runs_are_passes_and_tools() {
         build_started();
@@ -959,10 +955,9 @@ mod tests {
         assert!(v.output.iter().any(|l| l == "Run number 2 of rule 'pdflatex'"));
     }
 
-    /// The estimate is the mean share of the last build's like pass, so it moves with the output,
-    /// never decreases through the bar's peak, stays below 1 whatever the pass prints, and is
-    /// unknown (a spinner and counts) without a last build. The whole build weighs each pass by
-    /// its time. Pins a bar that jumps back, reaches 100% early, or invents a percentage.
+    /// The estimate is the mean share of the last build's like pass: it moves with the output,
+    /// never falls back, stays below 1, and is unknown (spinner and counts) without a last build.
+    /// Pins a bar that jumps back, reaches 100% early, or invents a percentage.
     #[test]
     fn the_estimate_is_monotone_bounded_and_falls_back() {
         let last = Stats { pages: 10, files: 10, bytes: 1000, millis: 3000, format: false };
@@ -1015,9 +1010,8 @@ mod tests {
         );
     }
 
-    /// Off a terminal the lines are `satex: label: text`, byte for byte, with no escape code:
-    /// scripts and tests read them. Links exist only where asked for, and only for files that
-    /// exist. Pins a line a script cannot parse any more.
+    /// Off a terminal the lines are `satex: label: text`, byte for byte, with no escape code.
+    /// Links appear only where asked for, and only for existing files. Pins a line a script cannot parse.
     #[test]
     fn off_a_terminal_the_lines_are_plain_and_links_need_a_real_file() {
         assert_eq!(

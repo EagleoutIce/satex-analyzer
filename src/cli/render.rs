@@ -133,9 +133,7 @@ fn reference(record: &Record) -> &str {
     record.get("reference").and_then(Json::as_str).unwrap_or_default()
 }
 
-/// The link target of a record's place: the file, as a `file://` URL. A
-/// `file:` URL has no standard way to name a line, so the line stays in the
-/// link's text instead of a fragment.
+/// The link target of a record's place: its file as a `file://` URL. The line stays in the link text, as a `file:` URL cannot name one.
 fn location(record: &Record) -> String {
     let Some(Json::String(path)) = record.get("path") else { return String::new() };
     file_url(path)
@@ -163,8 +161,7 @@ fn cell(column: &str, record: &Record, links: Links) -> (String, String) {
     };
     let shown = match column {
         "file" => hyperlink(&text, &location(record), links),
-        // The documentation cell carries the link, so the reference it points
-        // at does not need a column of its own.
+        // The documentation cell carries the link, so the reference needs no column of its own.
         "documentation" => hyperlink(&text, reference(record), links),
         _ => text.clone(),
     };
@@ -269,8 +266,7 @@ fn present_columns(records: &[Record]) -> Vec<&'static str> {
     COLUMNS.iter().copied().filter(|c| records.iter().any(|r| shows(r, c))).collect()
 }
 
-/// The same, for a terminal that follows links: the reference then rides on
-/// the `documentation` cell instead of taking a column.
+/// For a terminal that follows links, the reference rides on the `documentation` cell instead of a column.
 fn shown_columns(records: &[Record], links: Links) -> Vec<&'static str> {
     let mut present = present_columns(records);
     if links.0 {
@@ -279,10 +275,8 @@ fn shown_columns(records: &[Record], links: Links) -> Vec<&'static str> {
     present
 }
 
-/// RFC 4180: a field with a comma, a quote or a newline is quoted, and a
-/// quote inside it is doubled.
-/// The columns a CSV or Markdown table carries: the text table's, and the
-/// line and column it shows beside the file as `@ file:line:col`.
+/// RFC 4180: a field with a comma, quote or newline is quoted, and quotes inside are doubled.
+/// The columns a CSV or Markdown table carries: the text table's, and the `@ file:line:col` place.
 fn data_columns(records: &[Record]) -> Vec<&'static str> {
     let mut present = present_columns(records);
     let at = present.iter().position(|c| *c == "file").map_or(present.len(), |i| i + 1);
@@ -325,8 +319,7 @@ pub fn markdown(records: &[Record]) -> String {
 /// A record with the contexts it holds in, each with the error raised there.
 type Grouped = (Record, Vec<(String, Option<String>)>);
 
-/// Records that differ only in the context they hold in and the error they
-/// raise there, as one record and its contexts.
+/// Records that differ only in their contexts and the error raised there merge into one record with its contexts.
 fn by_context(records: &[Record]) -> Vec<Grouped> {
     let shared = |r: &Record| {
         let mut r = r.clone();
@@ -364,8 +357,7 @@ fn by_context(records: &[Record]) -> Vec<Grouped> {
         .collect()
 }
 
-/// One block per record instead of one row, with nothing cut to fit: the
-/// detail views, whose fields are too wide for a table.
+/// One block per record instead of a row, with nothing cut: the detail views, whose fields are too wide for a table.
 pub fn fields(records: &[Record], links: Links) -> String {
     let mut out = String::new();
     for (index, (record, contexts)) in by_context(records).iter().enumerate() {
@@ -438,8 +430,7 @@ pub fn fields(records: &[Record], links: Links) -> String {
     out
 }
 
-/// The full path a record names, with its line, falling back to the short
-/// name for a file that is not on this machine.
+/// The full path a record names, with its line, or the short name for a file not on this machine.
 fn path_of(record: &Record) -> String {
     let path = match record.get("path").and_then(Json::as_str) {
         Some(path) => std::fs::canonicalize(path).map(|p| p.display().to_string()).unwrap_or_else(|_| path.to_string()),
@@ -451,11 +442,9 @@ fn path_of(record: &Record) -> String {
     }
 }
 
-/// Break text into lines of at most `limit` columns, at a space where there
-/// is one and inside a word where there is not.
+/// Breaks text into lines of at most `limit` columns, at a space if any, else inside a word.
 fn wrap(text: &str, limit: usize) -> Vec<String> {
-    // A column narrower than one character still has to make progress, so the
-    // narrowest line holds one character.
+    // Even a column narrower than one character must make progress: one character per line.
     let limit = limit.max(1);
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
@@ -467,8 +456,7 @@ fn wrap(text: &str, limit: usize) -> Vec<String> {
                 let used = width(&line) + usize::from(!line.is_empty());
                 match split_at_width(word, limit.saturating_sub(used)) {
                     ("", _) if !line.is_empty() => lines.push(std::mem::take(&mut line)),
-                    // The character itself is wider than the column: it goes
-                    // on a line of its own rather than nowhere.
+                    // A character wider than the column gets a line of its own.
                     ("", _) => {
                         let mut rest = word.chars();
                         let first = rest.next().expect("a word wider than the column");
@@ -613,8 +601,7 @@ fn severity_symbol(severity: &str) -> &'static str {
     }
 }
 
-/// The files findings point into, read once each: the line a finding
-/// stands on is shown under it.
+/// The files findings point into, each read once, to show the line under a finding.
 #[derive(Default)]
 struct Sources {
     files: std::collections::HashMap<String, Option<Vec<Vec<u8>>>>,
@@ -653,10 +640,8 @@ fn marked(line: &[char], col: usize, name: &str) -> usize {
     }
 }
 
-/// The source line under a finding, the marked part in the severity's
-/// color, with its number in a gutter: `  8 │ \foo`, then `    │ ^^^^`.
-/// A long line shows the part around the mark. The gutter's width, where
-/// the line could be read.
+/// The source line under a finding, the marked part in the severity's color, with its number in a gutter:
+/// `  8 │ \foo`, then `    │ ^^^^`. A long line shows the part around the mark.
 fn snippet(out: &mut String, sources: &mut Sources, record: &Record, style: Style) -> Option<usize> {
     let path = record.get("path").and_then(Json::as_str)?;
     let number = record.get("line").and_then(Json::as_u64).filter(|n| *n > 0)?;
@@ -721,9 +706,8 @@ fn finding(out: &mut String, sources: &mut Sources, record: &Record, links: Link
     }
 }
 
-/// How many findings one rule shows before the rest become a count.  A rule
-/// that fires on every quantity in a document says the same thing each time,
-/// and the places are what `--filter` is for.
+/// How many findings one rule shows before the rest become a count. A rule firing on every quantity says the same
+/// thing each time; the places are for `--filter`.
 const SHOWN_PER_RULE: usize = 3;
 
 /// A section of findings, one heading per rule: its severity's shape, its
@@ -766,10 +750,8 @@ fn findings_section(
     out.push('\n');
 }
 
-/// What the analysis could not fully resolve, collapsed to one count per
-/// rule rather than one line per site. It is a widened recursion, a reached
-/// budget, or a finding the analysis may cause (an error on an approximated
-/// path, an absence in a part it never read), never a defect in the document.
+/// What the analysis could not resolve, one count per rule rather than per site: a widened recursion, a reached budget,
+/// or a finding the analysis may cause (an error on an approximated path, an absence in an unread part). Never a defect.
 fn precision_line(records: &[&Record]) -> String {
     let mut codes: Vec<String> = records.iter().map(|r| r.get("code").map(plain).unwrap_or_default()).collect();
     codes.sort();
@@ -835,9 +817,7 @@ pub fn report(line: &str) -> String {
     })
 }
 
-/// `satex lint`'s text output: findings grouped by category, with build-cost
-/// observations and unresolved cases kept apart rather than mixed into one
-/// flat, truncated table.
+/// `satex lint`'s text output: findings grouped by category, with build costs and unresolved cases kept apart.
 pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     let records = &shown(records);
     let mut document: Vec<&Record> = Vec::new();
@@ -850,10 +830,8 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
             _ => document.push(record),
         }
     }
-    // One section per category, most important first; inside one, errors,
-    // then warnings, then the minor notes, each rule's findings in source
-    // order. The rule whose error comes first in the source leads: the others
-    // may follow from it.
+    // One section per category, most important first. Inside one: errors, then warnings, then notes, each rule in source
+    // order. The rule whose error comes first leads: the others may follow from it.
     let severity = |r: &Record| r.get("severity").map(plain).unwrap_or_default();
     let weight = |r: &Record| match severity(r).as_str() {
         "error" => 0,
@@ -1522,18 +1500,14 @@ fn linked_file(path: &str, links: Links) -> String {
 }
 
 pub(crate) fn file_url(path: &str) -> String {
-    // Absolute, not canonical: resolving symlinks would name `/private/var`
-    // for the `/var` an editor opened on macOS. The URL must match what the
-    // client knows.
+    // Absolute, not canonical: a resolved symlink names `/private/var` where the editor opened `/var` on macOS.
     let absolute = std::path::absolute(path).unwrap_or_else(|_| Path::new(path).to_path_buf());
     crate::project::paths::file_url(&absolute)
 }
 
-/// `records` as every format but LSP shows them: findings in source order (files in the order
-/// first named), and every place's column in code points. Satex counts a column as its engine
-/// does (bytes under pdfTeX), LSP converts those to UTF-16 itself, so this is the only place a
-/// shown column is made. A place is an object with `line` and `col`; its file is its own `path`
-/// or the nearest enclosing one's.
+/// `records` as every format but LSP shows them: findings in source order (files in first-named order), columns in code points.
+/// Satex counts columns in bytes, as pdfTeX does; LSP converts them to UTF-16 itself. A place is an object with `line` and `col`;
+/// its file is its own `path` or the nearest enclosing one's.
 pub fn shown(records: &[Record]) -> Vec<Record> {
     fn walk(value: &mut Json, path: Option<&str>, sources: &crate::linter::fix::Sources) {
         match value {

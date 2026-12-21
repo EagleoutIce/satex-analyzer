@@ -84,10 +84,8 @@ pub(super) struct At {
     pub item: Item,
 }
 
-/// The types of the text at `pos` of `path`: what the argument's command
-/// takes, then what the run read there. Nothing in a
-/// comment, in a control sequence's name or where the run set the
-/// command as text (verbatim).
+/// The types of the text at `pos` of `path`: what the argument's command takes, then what the run read
+/// there. Nothing in a comment, a control sequence's name, or text the run set verbatim.
 pub(super) fn type_at(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> At {
     let line = doc.line(pos.line);
     let cut = crate::engine::source::byte_of_col(line, pos.col).min(line.len());
@@ -300,8 +298,8 @@ fn set_at(analysis: &Analysis, span: Span, is: impl Fn(char) -> bool) -> bool {
     text.chars.chars().zip(&text.at).any(|(c, s)| s.span == span && is(c))
 }
 
-/// The bytes of `doc`, the file `file`, at which a command the file itself calls ran: not one in an arm TeX skipped,
-/// in a comment, in a listing or in a macro's body.
+/// The bytes of `doc`, the file `file`, at which a command the file itself calls ran: not one in an arm
+/// TeX skipped, in a comment, in a listing or in a macro's body.
 pub(super) fn ran(analysis: &Analysis, doc: &Text, file: FileId) -> HashSet<usize> {
     (analysis.facts.expansions.iter().filter(|e| e.span.file == file && e.within.is_none()))
         .filter_map(|e| doc.offset(Pos::new(e.span.line, e.span.col)))
@@ -316,8 +314,8 @@ pub(super) fn read_as_text(analysis: &Analysis, span: Span) -> bool {
         || analysis.facts.expansions.iter().any(|e| e.span == span && analysis.interner.name(e.name) == backslash)
 }
 
-/// Whether a number with a unit's first letters stands at the cursor (`2.5c`) where a
-/// quantity goes: an argument's or a key's value, or after a control word (`\\vskip 2c`). Returns how far back it starts.
+/// Whether a number with a unit's first letters stands at the cursor (`2.5c`) where a quantity goes:
+/// an argument's or a key's value, or after a control word (`\\vskip 2c`). Returns how far back it starts.
 fn dimension(before: &str, after: &str) -> Option<usize> {
     let letters = before.chars().rev().take_while(char::is_ascii_alphabetic).count();
     let head = &before[..before.len() - letters];

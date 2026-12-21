@@ -1,7 +1,6 @@
-//! What the results stand on besides the open buffers' texts: the files the runs and their rules
-//! read or looked for, the `satex.yaml` in effect, and what the project's folders hold. Each is
-//! recorded as it was found. [`Engine::look`] asks the disk again: what it finds otherwise makes the
-//! results stale, whoever changed it and whether or not the client told.
+//! What results stand on besides the open texts: the files runs and rules read or looked for,
+//! the `satex.yaml` in effect, and what the project's folders hold, each recorded as found.
+//! [`Engine::look`] asks the disk again. A change makes results stale, whoever made it.
 
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
@@ -12,8 +11,8 @@ use crate::plugins::discovery;
 use crate::project::config::{Config, Profile};
 use crate::project::overlay::{self, Read};
 
-/// The settings for a file and its text, as `satex lint -f` makes them (`None`: the server's own),
-/// with the files they came from.
+/// Settings for a file and its text, as `satex lint -f` makes them (`None`: the server's own),
+/// and the files they came from.
 pub type Configure = Box<dyn Fn(Option<(&Path, &str)>) -> Result<(Config, Vec<PathBuf>), String> + Send>;
 
 /// The settings a root runs under, and what they stand on.
@@ -22,7 +21,7 @@ pub(super) struct Settings {
     /// What the text says the file is: it picks the `profiles` block.
     profile: Option<Profile>,
     reads: Vec<Read>,
-    /// What of the files does not apply, as it was told.
+    /// Faults in the files, as they were reported.
     faults: Vec<String>,
 }
 
@@ -45,7 +44,7 @@ fn stamp(path: &Path) -> Stamp {
 
 /// What a project folder holds, as discovery and the rules that list folders see it.
 pub(super) struct Around {
-    /// The folders and the files whose text discovery reads: one that moved has [`Self::key`] made again.
+    /// The folders and files discovery reads. A moved one gets a new [`Self::key`].
     stamps: Vec<(PathBuf, Stamp)>,
     key: u64,
 }
@@ -53,7 +52,7 @@ pub(super) struct Around {
 impl Around {
     fn of(dir: &Path, cfg: &Config) -> Around {
         let (watched, names) = discovery::surroundings(dir, cfg);
-        // stamped before they are read: a change in between is seen by the next look
+        // Stamped before reading, so a change in between shows at the next look.
         let stamps = watched.into_iter().map(|p| (stamp(&p), p)).map(|(s, p)| (p, s)).collect();
         let mut hasher = std::hash::DefaultHasher::new();
         names.hash(&mut hasher);
@@ -128,7 +127,7 @@ impl Engine {
         }
     }
 
-    /// Notes what `dir` holds, before a run reads it.
+    /// Records what `dir` holds, before a run reads it.
     pub(super) fn survey(&mut self, dir: PathBuf) {
         if !self.around.contains_key(&dir) {
             let around = Around::of(&dir, self.cfg);
@@ -136,8 +135,7 @@ impl Engine {
         }
     }
 
-    /// Compares what the results stand on with the disk: the documents whose results no longer
-    /// stand are run next.
+    /// Compares what results stand on with the disk. Documents whose results no longer stand run next.
     pub(super) fn look(&mut self) {
         self.unlooked = false;
         if !self.own.holds() {
@@ -152,7 +150,7 @@ impl Engine {
         for (key, root, cfg) in runs {
             let source = overlay::peek(&root).unwrap_or_default();
             let run = &self.runs[&key];
-            // one marked stale before waits for its run already
+            // Already marked stale: waits for its run.
             let holds = run.outside.as_ref().is_none_or(|o| o.iter().all(Read::holds));
             if !holds || !std::ptr::eq(self.settings_of(&root, &source), cfg) {
                 stale.insert(key);
@@ -167,7 +165,7 @@ impl Engine {
             })
             .collect();
         self.around.retain(|dir, _| places.iter().any(|(_, dirs, ..)| dirs.contains(dir)));
-        // the folders that hold something else, and those where only a file's text moved
+        // Folders whose contents changed, and those where only a file's text moved.
         let (mut moved, mut touched) = (HashSet::new(), HashSet::new());
         for dir in places.iter().flat_map(|(_, dirs, ..)| dirs).collect::<HashSet<_>>() {
             let Some(around) = self.around.get(dir) else {
@@ -178,7 +176,7 @@ impl Engine {
             if moves.is_empty() {
                 continue;
             }
-            // a folder's own stamp says only that a name came or went: the key has those
+            // A folder's stamp says only that a name came or went, which the key covers.
             if moves.iter().any(|p| !p.is_dir()) {
                 touched.insert(dir.clone());
             }
@@ -193,7 +191,7 @@ impl Engine {
             if has(&moved) {
                 stale.extend(root.clone());
             }
-            // which document reads an input file is asked again wherever one's text moved
+            // A document reading an input is asked again where that input's text moved.
             let again = root.is_some_and(|r| stale.contains(&r)) || input && has(&touched);
             if again && !self.dirty.contains(&uri) {
                 self.dirty.push(uri);

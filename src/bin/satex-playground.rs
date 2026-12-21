@@ -1,24 +1,19 @@
-//! satex-playground: builds the site and its playground from this tree and
-//! serves it on localhost, as `doc/developing.md` describes step by step.
+//! satex-playground: builds the site and its playground from this tree and serves it on localhost (`doc/developing.md`).
 //!
 //!   cargo playground [--port 8000] [--out target/site] [--dev]
 //!
-//! `--dev` serves `doc/site`'s CSS, JS and the playground page straight from
-//! the sources and reloads the open page when they change (CSS without a
-//! reload). It reuses an existing build in `--out` and builds only when none
-//! exists. The other pages and the wasm still need a rebuild.
+//! `--dev` serves the site's CSS, JS and playground page from the sources and reloads the open page on change
+//! (CSS without a reload). It reuses an existing build in `--out`, and builds only when none exists.
+//! The other pages and the wasm need a rebuild.
 //!
-//! Without `--dev`, a last build in `--out` serves at once while the new one
-//! builds beside it (`--out` with `.next`). It replaces the last one twice:
-//! first with the slow steps' last results (`build.py --fast`), then whole.
+//! Without `--dev`, the last build serves at once while the new one builds beside it (`.next`).
+//! It replaces the last one twice: first with the slow steps' last results (`build.py --fast`), then whole.
 //!
-//! The playground's Compile button posts to this server, which builds the
-//! project with the machine's TeX (`src/cli/gui/compile.rs`). `satex gui`
-//! serves the same pages on a project of this machine.
+//! The Compile button posts to this server, which builds the project with the machine's TeX
+//! (`src/cli/gui/compile.rs`). `satex gui` serves the same pages on a project.
 //!
-//! It needs what the site's workflow has: Python 3, pandoc and pdftocairo,
-//! git, and `rustup`. The Rust target `wasm32-unknown-emscripten` is added
-//! when missing, and the Emscripten SDK the workflow pins is installed under
+//! Needs what the site's workflow needs: Python 3, pandoc, pdftocairo, git, `rustup`. The Rust target
+//! `wasm32-unknown-emscripten` is added when missing, and the Emscripten SDK the workflow pins goes to
 //! `target/emsdk` unless `emcc` is on the `PATH` or `EMSDK` names one.
 
 use std::path::{Path, PathBuf};
@@ -104,8 +99,7 @@ fn finish(root: &Path, site: &Path, profile: &str, _lock: &std::fs::File) {
     }
 }
 
-/// The running `doc/site/build.py`, stopped when a newer server takes the port:
-/// left alone it would build into the same work directory as the newer one.
+/// The running `doc/site/build.py`, stopped when a newer server takes the port (both would share one work directory).
 static BUILD: AtomicU32 = AtomicU32::new(0);
 
 /// Runs `command`, stopped too when a newer server takes the port.
@@ -189,9 +183,8 @@ fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::Fil
         say("another playground build is running. Waiting for it to finish");
         lock.lock().map_err(|e| e.to_string())?;
     }
-    // Both builds from one source and profile: a cache is keyed on the source digest. The native
-    // one by the `cargo` running this, whose library build it reuses (rustup's `rustc` would redo it),
-    // with its features: other features are another build of the library.
+    // Both builds share one source and profile, since a cache is keyed on the source digest. The native
+    // one uses the `cargo` running this, whose library build it reuses (rustup's `rustc` would redo it).
     say("[2/4] satex, native");
     step(
         Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
@@ -220,10 +213,8 @@ fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::Fil
     Ok(lock)
 }
 
-/// Serves `site` on 127.0.0.1 the way a static host such as GitHub Pages
-/// does: the type by extension, the `.gz` beside a file to a client that
-/// takes gzip (`build.py --precompress`), and pages revalidated while
-/// assets, whose names carry their content's hash, are kept for good.
+/// Serves `site` on 127.0.0.1 like a static host (GitHub Pages): the type by extension, the `.gz` beside
+/// a file for gzip clients (`build.py --precompress`), pages revalidated, and hashed assets kept for good.
 fn serve(site: &Path, listener: std::net::TcpListener, dev: Option<PathBuf>) -> Result<(), String> {
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let limit = satex::project::config::CompileConfig::default().max_request.as_u64();
@@ -346,10 +337,9 @@ fn take_over(port: &str) {
     }
 }
 
-/// A `cargo` whose `rustc` has Rust's `wasm32-unknown-emscripten` standard
-/// library: the one on the `PATH`, or else rustup's default toolchain's,
-/// with the target added when missing (a distribution's `rustc` may come
-/// first on the `PATH`, and a toolchain's `cargo` calls the first `rustc`).
+/// A `cargo` whose `rustc` has the `wasm32-unknown-emscripten` standard library: the one on the `PATH`,
+/// or else rustup's default toolchain, with the target added when missing. A distribution's `rustc` may
+/// come first on the `PATH`, and a toolchain's `cargo` calls the first `rustc`.
 fn wasm_cargo() -> Result<Command, String> {
     // `cargo run` names the `cargo` it is and the `rustc` it was told to use.
     let var = |name, default| std::env::var_os(name).unwrap_or_else(|| std::ffi::OsString::from(default));
@@ -379,9 +369,8 @@ fn wasm_cargo() -> Result<Command, String> {
     Ok(cargo)
 }
 
-/// The `PATH` with Emscripten's `emcc` on it: as it is, with `$EMSDK`'s
-/// compiler in front, or with the SDK the site's workflow pins, installed
-/// under `target/emsdk` the first time.
+/// The `PATH` with Emscripten's `emcc` on it: as is, with `$EMSDK`'s compiler in front,
+/// or with the SDK the workflow pins (installed under `target/emsdk` the first time).
 fn emscripten_path(root: &Path) -> Result<String, String> {
     let path = std::env::var("PATH").unwrap_or_default();
     if satex::project::paths::which("emcc").is_ok() {

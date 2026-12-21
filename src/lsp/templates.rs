@@ -1,12 +1,10 @@
-//! New projects: from a provider template (`src/data/templates.yaml`) or from an archive (a
-//! GitHub repository, a zip). `satex new`, the LSP's `satex/newDocument` and the playground's
-//! New document dialog all make them here.
+//! New projects from a provider template (`src/data/templates.yaml`) or an archive (a GitHub
+//! repository or a zip). `satex new`, `satex/newDocument` and the playground's dialog use them.
 //!
-//! A template's own class or style comes from the TeX installation when it ships one. Otherwise
-//! it is fetched from the provider over HTTPS into the user cache, at most every
-//! `templates.refresh_days`, never waited on longer than `templates.timeout`: offline, the cached
-//! copy serves. An archive is only read: paths stay inside the project, sizes are capped, links
-//! are skipped, and nothing in it runs.
+//! A template's class or style comes from the TeX installation when it ships one. Otherwise it is
+//! fetched over HTTPS into the user cache, at most every `templates.refresh_days` and waited on for
+//! at most `templates.timeout`; offline, the cached copy serves. An archive is only read: paths stay
+//! inside the project, sizes are capped, links are skipped, and nothing in it runs.
 
 use crate::project::config::TemplatesConfig;
 use serde::{Deserialize, Serialize};
@@ -123,8 +121,8 @@ impl Template {
         }
     }
 
-    /// The main file for `year`, its loaded call's options replaced by `options` when given
-    /// (written by the snapshot printer), and its header line.
+    /// The main file for `year` with its load's options replaced by `options` when given (written by
+    /// the snapshot printer), and its header line.
     pub fn main_file(&self, year: Option<i32>, options: Option<&[String]>) -> Result<(String, String), String> {
         let year = year.map(|y| y.to_string()).unwrap_or_else(|| self.newest_known().unwrap_or_default());
         let fill = |s: &str| s.replace("{year}", &year);
@@ -152,14 +150,14 @@ impl Template {
         self.fetch.as_ref()?.known.keys().filter(|k| !k.is_empty()).max().cloned()
     }
 
-    /// The project of this template: the main file, the template's files, and (native) the
-    /// provider's files the installation lacks. `options` replace the load's when given.
+    /// The project of this template: the main file, its files, and the provider's files the installation
+    /// lacks. `options` replace the load's when given.
     pub fn project(&self, cfg: &TemplatesConfig, options: Option<&[String]>) -> Result<Project, String> {
         let (fetched, year, mut sources) = self.provider_files(cfg)?;
         let (main, header) = self.main_file(year, options)?;
         let mut files: BTreeMap<String, Vec<u8>> =
             self.files.iter().map(|(k, v)| (k.clone(), v.clone().into_bytes())).collect();
-        // the provider's own files are the provider's: read and analyzed, no findings of the project's
+        // provider files are read and analyzed, with no project findings
         let provided: Vec<String> =
             fetched.keys().filter(|f| !files.contains_key(*f)).map(|f| format!("'{f}'")).collect();
         files.extend(fetched);
@@ -176,8 +174,8 @@ impl Template {
         Ok(Project { files, main: "main.tex".into(), header, sources })
     }
 
-    /// The provider's files the project needs: none when the installation ships the load (its
-    /// source says where from), else the fetched or cached ones and the year they are of.
+    /// The provider's files the project needs: none when the installation ships the load (its source
+    /// says so), else the fetched or cached ones with their year.
     fn provider_files(&self, cfg: &TemplatesConfig) -> Result<Provided, String> {
         let (call, name) = self.load();
         let ext = if call == "documentclass" { "cls" } else { "sty" };
@@ -410,9 +408,9 @@ pub fn inside(path: &str) -> Option<String> {
     (!parts.is_empty() && !path.contains(':')).then(|| parts.join("/"))
 }
 
-/// A zip's files (stored or deflated), read from its central directory: directories, links and
-/// `.git`/`__MACOSX` left out, paths kept inside, one top folder all share stripped. Past
-/// `templates.max_files` files or `templates.max_bytes` unpacked it is refused.
+/// A zip's files (stored or deflated), read from its central directory. Directories, links and
+/// `.git`/`__MACOSX` are left out, paths stay inside, and a shared top folder is stripped. Past
+/// `templates.max_files` files or `templates.max_bytes` unpacked, it is refused.
 pub fn unzip(buf: &[u8], cfg: &TemplatesConfig) -> Result<Vec<(String, Vec<u8>)>, String> {
     let u16_at = |p: usize| buf.get(p..p + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
     let u32_at = |p: usize| buf.get(p..p + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
@@ -540,9 +538,8 @@ pub fn main_of(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
         .cloned()
 }
 
-/// The `files` of `dir` without what a build of them wrote: the `.aux`, `.log` and their kin, and the
-/// main document's PDF. A `.bbl` stays (it may be shipped for want of the `.bib`), as does any other
-/// PDF: it may be a figure.
+/// The `files` of `dir` without a build's output: `.aux`, `.log` and kin, and the main document's PDF.
+/// A `.bbl` stays (it may ship without its `.bib`), and so does any other PDF (it may be a figure).
 fn without_build(dir: &Path, files: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
     let mut files: BTreeMap<String, Vec<u8>> = files.into_iter().collect();
     let pdf = main_of(&files).and_then(|m| Some(format!("{}.pdf", m.strip_suffix(".tex")?)));
@@ -624,9 +621,8 @@ fn given(header: &str, call: &str) -> Vec<String> {
     .unwrap_or_default()
 }
 
-/// `satex/newDocument`: `{template, options?}`, `{from}` (a URL or path) or `{files, name}` (an
-/// archive's files the page fetched, path to text), written into `dir` when given (`force`
-/// writes over files). The project, and `written`: the main file's path.
+/// `satex/newDocument`: `{template, options?}`, `{from}` (URL or path) or `{files, name}` (an archive's
+/// files the page fetched). Written into `dir` when given (`force` overwrites). Returns the project and `written`.
 pub fn request(params: &serde_json::Value, cfg: &TemplatesConfig) -> Result<serde_json::Value, String> {
     let options: Option<Vec<String>> = params.get("options").and_then(|o| serde_json::from_value(o.clone()).ok());
     let project = if let Some(id) = params["template"].as_str() {

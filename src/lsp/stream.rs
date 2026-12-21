@@ -1,8 +1,10 @@
-//! Findings while a run goes on (`stream:` in `satex.yaml`): each prefix the run hands on
-//! ([`crate::analysis::machine::streaming`]) is linted, and what it says of the lines it read
-//! goes out on the settled channel, `run` and `partial` said. A finding of a rule that reads the
-//! run is marked provisional. On the lines not read yet the last run's findings stand, marked
-//! alike, and so does one the rest of the document may still change. The run's own publish replaces all of them, and says which it took back.
+//! Findings while a run goes on (`stream:` in `satex.yaml`). Each prefix the run
+//! hands on ([`crate::analysis::machine::streaming`]) is linted; its findings on
+//! the lines read go out on the settled channel, `run` or `partial` said. A
+//! finding of a rule that reads the whole run is provisional. On unread lines
+//! the last run's findings stand, marked alike, as does one the rest of the
+//! document may still change. The run's own publish replaces all of them and
+//! says which it took back.
 
 use super::{Engine, SETTLED_NOTIFICATION, handlers, notify_to, publish, unsilenced, version_of};
 use crate::analysis::machine::{Analysis, Stream};

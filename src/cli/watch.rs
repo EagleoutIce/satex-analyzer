@@ -1,6 +1,6 @@
-//! What `satex compile --watch` and `satex lint --watch` share: waiting for a change of the files
+//! Shared by `satex compile --watch` and `satex lint --watch`: waiting for a change of the files
 //! a run read ([`wait`]). `lint --watch` keeps the run in memory as the language server does
-//! ([`crate::analysis::machine::Checkpoints`]): a round after an edit resumes where it differs.
+//! ([`crate::analysis::machine::Checkpoints`]), so a round resumes where an edit differs.
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -24,14 +24,14 @@ pub enum Wake {
     Changed(Vec<PathBuf>),
 }
 
-/// Each file's contents' hash (`0`: gone), cheap next to a run.
+/// Each file's content hash (`0`: gone), cheap next to a run.
 pub fn contents(files: &[PathBuf]) -> Vec<u64> {
     files.iter().map(|f| std::fs::read(f).map_or(0, |b| super::compile::hash(&b))).collect()
 }
 
-/// Waits until a file's contents differ from `seen` and hold still for `settle_ms`: an editor's
-/// touch, a save of the same text, a file deleted and written again as it was change nothing, a
-/// save in parts or a delete and a write are one change. `interrupt` is asked at every poll.
+/// Waits until a file's contents differ from `seen` and hold still for `settle_ms`. A touch, a save
+/// of the same text, or a delete and rewrite of the same content is no change. Parts of a save, or
+/// a delete and a write, are one change. `interrupt` is asked at every poll.
 /// Without `watching`, only `interrupt` ends the wait.
 pub fn wait(
     files: &[PathBuf],
@@ -98,8 +98,8 @@ pub struct Lint<'a> {
     pub outputs: &'a [(Format, PathBuf)],
 }
 
-/// The document `format` makes of the findings of a round, as it goes to a file or a pipe: JSON
-/// on one line, anything else as is. Colors only on a terminal.
+/// The document `format` makes of a round's findings for a file or pipe: JSON on one
+/// line, anything else as is. Colors only on a terminal.
 pub fn document(format: Format, records: &[Record], analysis: &Analysis, group: bool, links: Links) -> String {
     match format {
         Format::Text => {
@@ -118,9 +118,8 @@ fn one_line(text: &str) -> String {
     }
 }
 
-/// Writes `text` to `path` as a temporary file renamed over it, and only if the content differs.
-/// What is there and no regular file (a device, a pipe) is written to: a read of it may never
-/// end, and a rename would put a file in its place.
+/// Writes `text` to `path` through a temporary file renamed over it, only if the content differs.
+/// A non-regular file (a device, a pipe) is written in place: a rename would replace it, and a read may never end.
 pub fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
     if std::fs::metadata(path).is_ok_and(|there| !there.is_file()) {
         return std::fs::OpenOptions::new().write(true).open(path)?.write_all(text.as_bytes());
@@ -137,9 +136,8 @@ pub fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(&temporary, path).inspect_err(|_| drop(std::fs::remove_file(&temporary)))
 }
 
-/// Each `--output FORMAT=FILE` written with the findings, `-` to standard output. Never over a file
-/// the run read, nor one over another. The error names the last file that failed, the others are
-/// still written.
+/// Each `--output FORMAT=FILE` is written with the findings, `-` for standard output. Never over a file
+/// the run read, nor over another output. The error names the last failed file; the others are still written.
 pub fn write_outputs(
     outputs: &[(Format, PathBuf)],
     records: &[Record],
@@ -151,7 +149,7 @@ pub fn write_outputs(
     for (i, (format, path)) in outputs.iter().enumerate() {
         let text = document(*format, records, analysis, group, Links(false));
         let wrote = if path == Path::new("-") {
-            // an error of standard output is told at the end ([`super::out::written`])
+            // A standard output error is reported at the end ([`super::out::written`]).
             let _ = super::out::stdout().write_all(text.as_bytes());
             Ok(())
         } else if analysis.files.iter().any(|f| same(path, Path::new(&f.path))) {
@@ -177,7 +175,7 @@ fn place(r: &Record) -> String {
     crate::linter::early::line(r).replacen("early ", "", 1)
 }
 
-/// The files a watch waits on: what the run read inside no TeX tree, without the build's own files.
+/// The files a watch waits on: what the run read outside any TeX tree, minus the build's own files.
 fn read_by(analysis: &Analysis, looked: Vec<PathBuf>, dir: &Path) -> Vec<PathBuf> {
     let roots = &analysis.distribution.roots;
     analysis
@@ -237,8 +235,8 @@ fn round<'a>(
 }
 
 /// `satex lint --watch`: lints `root`, writes the extra formats, waits for a change of a file the
-/// run read and lints again, until Ctrl+C. Returns the exit code of the last round: 1 where it could not read the document.
-/// `configure` reads the settings again when a `satex.yaml` changed.
+/// run read, and lints again until Ctrl+C. Returns the last round's exit code: 1 if the document was unreadable.
+/// `configure` rereads the settings when a `satex.yaml` changed.
 pub fn lint(
     root: &Path,
     args: &Lint<'_>,
@@ -249,7 +247,7 @@ pub fn lint(
     catch_interrupt();
     let dir = root.canonicalize().ok().and_then(|r| r.parent().map(Path::to_path_buf)).unwrap_or_default();
     let (mut files, mut seen): (Vec<PathBuf>, Vec<u64>) = (Vec::new(), Vec::new());
-    // every settings file seen, also one that is ignored now: its repair is a change
+    // Every settings file seen, even one now ignored: its repair is a change.
     let mut settings = HashSet::<PathBuf>::new();
     let (mut last, mut rounds, mut code) = (Vec::<Record>::new(), 0u32, 0);
     'settings: loop {
@@ -258,7 +256,7 @@ pub fn lint(
             Err(e) => {
                 anstream::eprintln!("satex: {e}");
                 code = 1;
-                // the settings are read again when a file of them changes: wait on what was watched
+                // Settings are reread when one of their files changes: wait on what was watched.
                 let mut times = WatchConfig::default();
                 times.settle_ms = times.poll_ms;
                 match wait(&files, &mut seen, true, &times, &mut || QUIT.load(SeqCst).then_some(Wake::Quit)) {
@@ -271,7 +269,7 @@ pub fn lint(
         settings.extend(layers.iter().cloned());
         let mut checkpoints = Checkpoints::new(&cfg);
         loop {
-            // what is waited on until the round has said more: the document, the settings, the last round's files
+            // Until the round reports more, wait on the document, the settings and the last round's files.
             let (mut now, mut hashes) = (Vec::<PathBuf>::new(), Vec::<u64>::new());
             let mut keep = |f: PathBuf, h: Option<u64>| {
                 if !now.contains(&f) {
@@ -304,8 +302,8 @@ pub fn lint(
                 flagged.get()
             });
             let result = round(&cfg, &mut checkpoints, root, args, stale);
-            // what the run read joins the watch. A file that is not as the run found it when it
-            // opened it was edited during the round: it counts as changed, a round follows
+            // What the run read joins the watch. A file that differs from what the run saw when it
+            // opened it was edited during the round: it counts as changed, so a round follows.
             if let Round::Done(analysis, _) = &result {
                 let moved: HashSet<PathBuf> = (checkpoints.reads().iter())
                     .filter(|r| !r.probe && !r.own && !r.holds())
@@ -357,7 +355,7 @@ pub fn lint(
                                 _ => one_line(&body),
                             };
                             let _ = write!(out, "{text}");
-                            // one document per round, ended by a line with a form feed (JSON: one line)
+                            // One document per round, ended by a form feed line (JSON: one line).
                             if serde_json::from_str::<serde_json::Value>(&body).is_err() {
                                 let _ = writeln!(out, "\x0c");
                             }

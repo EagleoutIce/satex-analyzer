@@ -1,7 +1,6 @@
-//! Definition sites the analysis never reached. When a run stops early, a
-//! later file's macros have no record. This scans the source instead: it
-//! follows the loads the document's text names and lexes each file for the
-//! definition primitives. It knows no package macros.
+//! Definition sites the analysis never reached: when a run stops early, later files' macros have
+//! no record. This scans the source instead, following the loads the text names and lexing each
+//! file for definition primitives. It knows no package macros.
 
 use crate::fixed::{HashMap, HashSet};
 use std::cell::RefCell;

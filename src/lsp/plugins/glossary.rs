@@ -1,7 +1,7 @@
-//! Declared keys (glossary entries, acronyms, abbreviations): a manager of every key a document
-//! call declared in the run, with the fields its call writes and the values the run stored, its
-//! uses, and edits that write back the call: a field, a new entry made like the document's own,
-//! deleting an unused one or replacing its uses first. The commands are the run's, not a list.
+//! Declared keys (glossary entries, acronyms, abbreviations): every key a document call declared
+//! in the run, with its fields, stored values and uses. Edits write back the call: a field, a new
+//! entry made like the document's own, or deleting an unused one after replacing its uses.
+//! The commands come from the run, not a list.
 
 use super::{Cx, Hit, TypePlugin, call_at, edit_of, field, key_values, lines_of, put, span, unbraced};
 use crate::analysis::roles::{KeyKind, Ty};
@@ -178,7 +178,7 @@ fn key_in(text: &str, at: usize, key: &str) -> Option<std::ops::Range<usize>> {
 
 /// The fields the call writes: a key list's keys, else each group by the field the run stored
 /// its text in (`\glo@⟨key⟩@⟨field⟩`), else its number. Of several fields holding the text,
-/// the one the other entries leave empty most often: the field only this command sets.
+/// the one other entries leave empty most often: the field only this command sets.
 fn fields(cx: &Cx, e: &Entry, all: &[Entry]) -> Vec<(String, std::ops::Range<usize>)> {
     let text = cx.doc.body();
     let others: Vec<Vec<(String, String)>> = all.iter().filter(|o| o.key != e.key).map(|o| stored(cx, o)).collect();
@@ -332,8 +332,7 @@ fn record(cx: &Cx, e: &Entry, all: &[Entry], keys: &[&str], family: &[String]) -
     })
 }
 
-/// A new entry made like the first one of each declaring command in the open file, written
-/// after the last declaration.
+/// A new entry made like the first of each declaring command in the open file, after the last declaration.
 fn add(cx: &Cx, all: &[Entry], family: &[String]) -> Option<Json> {
     let text = cx.doc.body();
     let last = all.iter().filter(|e| e.elsewhere.is_none()).map(|e| lines_of(text, e.at, e.end).1).max()?;
@@ -351,8 +350,8 @@ fn add(cx: &Cx, all: &[Entry], family: &[String]) -> Option<Json> {
             .chain(family.iter().filter(|k| !fs.iter().any(|(f, _)| f == *k)).cloned())
             .filter(|_| list.is_some())
             .collect();
-        // the call as a new node after the last: the key and each field's argument the form's,
-        // its key list written anew: the keys every entry writes, then each other key when filled
+        // The call as a new node after the last: the key and field arguments from the form,
+        // its key list written anew: the keys every entry writes, then each other key when filled.
         let Some(mut n) = snapshot::read(cx.doc, e.at, &[], false) else { continue };
         n = snapshot::Node {
             range: None,

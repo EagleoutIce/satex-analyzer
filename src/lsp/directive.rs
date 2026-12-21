@@ -1,6 +1,5 @@
-//! `%\satex@configure{key=value, …}` in a comment takes the keys of
-//! `satex.yaml`: completion and hover read them from the same schema an
-//! editor reads for `satex.yaml` itself (`satex.schema.json`).
+//! Keys of `%\satex@configure{…}` come from the `satex.yaml` schema that
+//! editors read too (`satex.schema.json`).
 
 use std::sync::OnceLock;
 
@@ -52,8 +51,7 @@ fn about(key: &str, node: &Value) -> String {
     out
 }
 
-/// The setting being written at the end of `before`, a line up to the
-/// cursor: the key typed so far, and the value typed so far after `=`.
+/// The key typed last in the open configure directive of `before`, and its value after `=`.
 fn typing(before: &str) -> Option<(&str, Option<&str>)> {
     let open = before.rfind(OPENER)? + OPENER.len();
     let inside = &before[open..];
@@ -67,9 +65,8 @@ fn typing(before: &str) -> Option<(&str, Option<&str>)> {
     })
 }
 
-/// What a comment allows at the end of `before`, a line up to the cursor:
-/// `None` outside a comment. In a comment no command completes, except the
-/// directive names after `\satex@`, and code inside a directive's braces.
+/// What a comment allows at the end of `before`, or `None` outside a comment.
+/// Only directive names after `\satex@` complete, and code in a directive's braces.
 pub enum InComment {
     /// The directives whose name starts with what is typed.
     Names(Vec<CompletionItem>),
@@ -115,9 +112,8 @@ pub fn in_comment(before: &str) -> Option<InComment> {
 
 use crate::analysis::machine::directive as spec;
 
-/// The relations that fit at the end of `before`: after the first operand of
-/// an `\ifnum` or `\ifdim`, or of a comparison in a directive's condition,
-/// with a space typed and no relation yet.
+/// Relations fitting after the first operand of `\ifnum`/`\ifdim`, or of a
+/// comparison in a directive's condition, once a space is typed.
 pub fn relations(before: &str) -> Option<Vec<CompletionItem>> {
     if !before.ends_with(' ') {
         return None;
@@ -295,8 +291,7 @@ pub fn card(name: &str) -> Option<String> {
     Some(out)
 }
 
-/// The card of the directive whose `\satex@⟨name⟩` is under column `col`
-/// (characters, from 1) of a comment in `line`.
+/// The card of the `\satex@` directive under column `col` (from 1) of a comment.
 pub fn name_hover(line: &str, col: u32) -> Option<String> {
     let code = super::handlers::uncommented(line).len();
     let at = line.char_indices().nth((col as usize).saturating_sub(1))?.0;
@@ -309,7 +304,7 @@ pub fn name_hover(line: &str, col: u32) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    /// A setting without a `type` (`clock` is a `oneOf`) shows its default without a separator before it.
+    /// A setting without `type` (`clock` is a `oneOf`) shows its default with no leading comma.
     #[test]
     fn a_default_without_type_has_no_leading_comma() {
         let line = "%\\satex@configure{clock=now}";

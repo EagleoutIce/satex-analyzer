@@ -1,21 +1,18 @@
-//! Engine snapshots for the passes of a build (`compile.snapshots`, Linux; after tenkana). A pass
-//! runs the unmodified engine and command with a small library preloaded (`snap.c`, built into the
-//! binary by build.rs). Before each `.aux` it opens to write (at `\begin{document}` and
-//! each `\include`), at each project `.tex` it opens to read (`\input`) and every `compile.snapshot_lines`
-//! lines read of those files, the engine flushes its output and forks: the copy (a holder, `satex-snap-K`)
-//! stays frozen, the build copies the files the pass wrote so far, and the pass goes on. The next pass resumes the last holder
-//! whose past still holds: a fork of it reopens every file by name at its position. Holders past
-//! `compile.snapshot_holders` or `compile.snapshot_memory` end, those that save the least CPU first.
+//! Engine snapshots for a build's passes (`compile.snapshots`, Linux). A pass runs the unmodified
+//! engine with a preloaded library (`snap.c`, built in by build.rs). At each `.aux` it writes, each
+//! `\include`, each project `.tex` it reads and every `compile.snapshot_lines` lines read, the engine
+//! forks a frozen holder (`satex-snap-K`). The build copies the files written so far and goes on.
+//! The next pass resumes the last holder whose past still holds: a fork reopens each file by name at
+//! its position. Holders past `compile.snapshot_holders` or `compile.snapshot_memory` end, the least
+//! CPU-saving first.
 //!
 //! Sound because a pass is a function of what it reads, the names it looked for, the command, its
-//! environment and the clock. A holder holds while every file read before its pause reads the same
-//! now: by metadata, by content where the pass wrote it later (its hash before the write, `H`), by
-//! prefix for a file still open there (the main file, an `\input` file: an edit past the pause
-//! re-reads), and every name looked for in vain (`access`, `stat`, a failed open) is still missing. The files written
-//! before the pause are put back as they were there. A shell escape (`runsystem`), another
-//! command, environment, format, engine or clock grain (`day` or `minute`: what a resumed pass keeps of the
-//! pause's clock) part a pass from every holder. Anything off runs the pass plainly. A rename
-//! takes a descriptor's name along (web2c's `.fls`), so a resumed run writes the file of that name.
+//! environment and the clock. A holder holds while every file read before its pause reads the same:
+//! by metadata, by content where the pass wrote it later (hash `H` before the write), or by prefix for
+//! a file still open (an edit past the pause re-reads). Every name looked for in vain must still be
+//! missing. Files written before the pause are restored. A shell escape (`runsystem`), another command,
+//! environment, format, engine or clock grain (`day` or `minute`) parts a pass from every holder.
+//! Anything off runs the pass plainly. A rename takes a descriptor's name along (web2c's `.fls`).
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
@@ -285,9 +282,8 @@ fn keep_pause(recs: &[Rec], ctl: &Path, k: usize, dir: &Path, memo: &mut std::co
     let _ = std::fs::write(snap.join("hashes"), hashes);
 }
 
-/// Ends holders past `max`, or while their proportional memory and copies together pass `budget` bytes, the
-/// least useful first: the one that saves the least CPU past the holder before it. `own`, the holder
-/// this pass resumed, stays: its run would end.
+/// Ends holders past `max`, or while memory and copies together pass `budget` bytes, least useful first
+/// (the one saving the least CPU past the holder before it). `own`, the holder this pass resumed, stays.
 fn thin(recs: &[Rec], ctl: &Path, max: usize, budget: u64, own: u32) {
     let mut live: Vec<(usize, u32, u64)> = recs
         .iter()
@@ -344,9 +340,8 @@ fn library(keep: &Path) -> Option<PathBuf> {
     Some(lib)
 }
 
-/// Runs pass `p`, resumed from the last snapshot that holds, else whole with new snapshots. The
-/// engine's terminal goes to `out`, and `start` is called as it starts. None where snapshots cannot run: the
-/// caller runs the pass.
+/// Runs pass `p`, resumed from the last snapshot that holds, else whole with new snapshots. The engine's
+/// terminal goes to `out`, `start` is called as it starts. None where snapshots cannot run: the caller runs the pass.
 pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<Ran> {
     use std::io::{BufRead, Write};
     if std::env::var_os("LD_PRELOAD").is_some() {

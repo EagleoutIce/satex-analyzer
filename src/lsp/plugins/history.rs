@@ -1,9 +1,11 @@
-//! A control sequence's definition history: every definition event the run recorded for the name
-//! (`\def`, `\let`, `\renewcommand`, `\appto`, `\g@addto@macro`, `\patchcmd`: whatever changed its
-//! meaning), newest first along the path that ends with the meaning in force, each with its place,
-//! its body and what it changed. A `\let` copy links to the definition it copied. Definitions on other
-//! paths (an undecided conditional's other arm, a package loaded on one path) follow, each with the
-//! conditions that make it the one in force. The calls in the final body carry their own histories.
+//! A control sequence's definition history: each definition event the run recorded
+//! for the name (`\def`, `\let`, `\renewcommand`, `\appto`, `\g@addto@macro`,
+//! `\patchcmd`, anything that changed its meaning), newest first along the path
+//! that ends in the meaning in force. Each event carries its place, body and change.
+//! A `\let` copy links to the definition it copied. Definitions on other paths (an
+//! undecided conditional's other arm, a package loaded on one path) follow, each
+//! with the conditions that make it the one in force. The calls in the final body
+//! carry their own histories.
 
 use super::{Cx, Hit, TypePlugin, open_link};
 use crate::analysis::facts::Definition;
@@ -184,7 +186,7 @@ fn insert_body(a: &Analysis, e: &mut Json, mac: Option<&crate::engine::tex::Macr
     }
 }
 
-/// One event: its place, who made it, its body, what it changed against `before`, the copy it
+/// One event: its place, author, body, change against `before`, the copy it
 /// made, the calls in its body and the conditions it stands under.
 fn entry(a: &Analysis, d: &Definition, before: Option<&Definition>) -> Json {
     let mut e = Json::Object(crate::queries::query::place(a, d.span));

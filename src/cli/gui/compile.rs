@@ -1,18 +1,15 @@
-//! The playground's Compile button, on this machine's TeX: `POST
-//! /__satex/compile` takes `{main, files, at?, pages?}`, writes the files into a
-//! fresh directory beside the site and runs the native `satex compile` on
-//! the main file, or on `satex slice --at` of it, with the page's settings
-//! (`sets`: `KEY=VALUE`, each a `--set`). The answer names the
-//! pages (PNG, by `pdftocairo`, none with `pages: false`), the words on them (`pdftotext -bbox`), its
-//! objects with the link annotations (`qpdf --json`, parsed by the page), the
-//! log, the explained messages and every command run. A file is text or `{"b64": ...}` (an
-//! image). The same request again answers from the kept build, and with
-//! `cached` only a kept build answers.
-//! `GET /__satex/compile/ID/FILE` serves what a build wrote, `GET
-//! /__satex/compile` says the server compiles. A static host has none of
-//! this, so the page offers Compile only where the probe answers.
-//! Under `satex gui` a build starts from a copy of the project's directory
-//! (`base`, ignored files too: [`inputs`]), the page's texts laid over it.
+//! The playground's Compile button, on this machine's TeX.
+//! `POST /__satex/compile` takes `{main, files, at?, pages?}` and runs `satex compile`
+//! (or `satex slice --at`) in a fresh directory beside the site, with the page's `sets`
+//! (`KEY=VALUE`, each a `--set`). The answer holds the pages (PNG by `pdftocairo`, none
+//! with `pages: false`), their words (`pdftotext -bbox`), the objects and link annotations
+//! (`qpdf --json`), the log, the explained messages and every command run.
+//! A file is text or `{"b64": ...}` (an image). The same request answers from the kept
+//! build, and with `cached` only a kept build answers.
+//! `GET /__satex/compile/ID/FILE` serves a build's files. `GET /__satex/compile` probes
+//! for the server; a static host has none, so the page offers Compile only where it answers.
+//! Under `satex gui` a build starts from a copy of the project (`base`, ignored files
+//! too: [`inputs`]), with the page's texts laid over it.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::Ordering::Relaxed;
@@ -34,9 +31,8 @@ static WANTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::
 /// Counts requests that supersede the build under way (another root): a build stops once it moved on.
 static SUPERSEDED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Compiles every example once in the background, so the first Compile
-/// finds the native caches of this `satex` built: a stale cache costs a
-/// minute, a warm one a few seconds.
+/// Compiles every example once in the background, so the first Compile finds
+/// the native caches built: a stale cache costs a minute, a warm one seconds.
 pub fn warm(root: &Path, examples: &Path) {
     let (root, examples) = (root.to_path_buf(), examples.to_path_buf());
     WARMING.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -395,8 +391,8 @@ fn no_output(log: &str) -> bool {
     })
 }
 
-/// Why a build has no PDF when no record says (a TeX error does): how `satex compile` ended. A
-/// signal leaves no exit status, so the page had nothing to show but "exit undefined".
+/// Why a build has no PDF when no record says (a TeX error does): how `satex compile` ended.
+/// A signal leaves no exit status, so the page had only "exit undefined" to show.
 fn no_pdf_why(pdf: bool, records: &[Value], out: &std::process::Output) -> Option<String> {
     if pdf || records.iter().any(|r| r["severity"] == "error") {
         return None;
@@ -408,8 +404,8 @@ fn no_pdf_why(pdf: bool, records: &[Value], out: &std::process::Output) -> Optio
     })
 }
 
-/// Where a build of a main file writes, from the project's root: beside the main file, or where
-/// the project's build files say (`$out_dir = 'build'` in a latexmkrc).
+/// Where a build writes, from the project's root: beside the main file, or where the
+/// build files say (`$out_dir = 'build'` in a latexmkrc).
 struct Wrote {
     job: String,
     pdf: PathBuf,
@@ -439,10 +435,10 @@ impl Wrote {
 /// Where a lineage's builds run, beside the builds: `w-` and the lineage.
 const WARM: &str = "w-";
 
-/// The lineage directory `w` made `dir`'s project: its files, the build state kept. The engine
-/// waiting there is stopped unless it waits in its open (src/cli/warm.rs `settle`), and every
-/// file goes in by rename, so the pipe in the main file's place is replaced, never fed. A file
-/// gone from `dir` goes from `w`: the build sees what a fresh one would.
+/// The lineage directory `w` made for `dir`'s project: its files and build state.
+/// A waiting engine there is stopped unless it waits in its open (src/cli/warm.rs `settle`).
+/// Files go in by rename, so the pipe in the main file's place is replaced, never fed.
+/// A file gone from `dir` goes from `w`, so the build sees what a fresh one would.
 #[cfg(target_os = "linux")]
 fn fill(w: &Path, dir: &Path) -> std::io::Result<()> {
     let keep = w.join(crate::cli::compile::KEEP);
@@ -474,7 +470,7 @@ fn fill(_: &Path, _: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// What the build in `w` wrote, into `dir`: its plain files, no build state, no pipe.
+/// What the build in `w` wrote into `dir`: its plain files, no build state, no pipe.
 fn mirror(w: &Path, dir: &Path) -> std::io::Result<()> {
     for from in walkdir(w) {
         let Ok(name) = from.strip_prefix(w) else { continue };
@@ -550,7 +546,7 @@ fn request_key(request: &Value) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// The answer of a kept build with this key. One that failed for no reason TeX gave is built again.
+/// The answer of a kept build with this key. A failure TeX gave no reason for is built again.
 fn kept(root: &Path, key: &str) -> Option<Value> {
     std::fs::read_dir(root).ok()?.find_map(|d| {
         let mut answer: Value =
@@ -606,11 +602,9 @@ fn run(runs: &mut Vec<Value>, stop: &Stop, command: &mut Command) -> Result<std:
     })
 }
 
-/// When a build of the page stops before its end: a request for another root came, the page
-/// that asked is gone (its connection closed: a reload, a newer build of the same project, a
-/// closed tab), or it ran longer than `compile.timeout`. No build outlives who waits for it.
-/// The connection does not wait from here until the answer: set once, as threads side by side ask
-/// ([`gone`]).
+/// When a build stops before its end: another root was requested, the asking page is gone
+/// (reload, newer build, closed tab), or it ran past `compile.timeout`.
+/// No build outlives who waits for it. The connection is only asked, never waited on ([`gone`]).
 struct Stop<'a> {
     since: u64,
     asker: &'a std::net::TcpStream,
@@ -643,8 +637,8 @@ impl Stop<'_> {
     }
 }
 
-/// Whether the other end of `stream`, which does not wait ([`Stop`]), closed it. A request is whole
-/// before its build starts, so nothing more is sent on it: a read that would not wait is its end.
+/// Whether the other end of `stream` closed it. A request is whole before its build starts,
+/// so a read that would not wait means the end.
 fn gone(stream: &std::net::TcpStream) -> bool {
     match stream.peek(&mut [0]) {
         Ok(read) => read == 0,
@@ -672,9 +666,8 @@ fn ours(name: &str) -> bool {
         || name.starts_with(crate::cli::compile::KEEP)
 }
 
-/// The build in `dir` as a zip (stored, not compressed: the PDF and
-/// `.synctex.gz` are compressed already), the page's own files and a slice's
-/// directory left out.
+/// The build in `dir` as a zip. Stored, not deflated: the PDF and `.synctex.gz` are compressed already.
+/// The page's own files and a slice's directory are left out.
 fn zip(dir: &Path) -> std::io::Result<Vec<u8>> {
     let crc = |bytes: &[u8]| {
         !bytes
@@ -725,8 +718,7 @@ fn zip(dir: &Path) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// The files of the project in `dir` with their names in it: hidden and
-/// ignored ones (`.gitignore`) left out, as a build tool sees the sources.
+/// The project's files in `dir`, hidden and ignored ones (`.gitignore`) left out.
 pub fn project(dir: &Path) -> Vec<(PathBuf, String)> {
     ignore::WalkBuilder::new(dir)
         .build()
@@ -739,10 +731,9 @@ pub fn project(dir: &Path) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-/// What a build of the project in `dir` may read: its sources ([`project`]) and the files they
-/// leave out but TeX reads (a style a script generates, a figure a global ignore names), but no
-/// hidden folder (`.git`, satex's build state) and no ignored build file (`.aux`, `.log`): the
-/// build writes those itself.
+/// What a build in `dir` may read: its sources ([`project`]) and the files TeX reads
+/// although ignored (a generated style, a figure a global ignore names). No hidden folder
+/// (`.git`, satex's build state) and no ignored build file (`.aux`, `.log`): the build writes those.
 pub fn inputs(dir: &Path) -> Vec<(PathBuf, String)> {
     let mut all = project(dir);
     let known: std::collections::HashSet<PathBuf> = all.iter().map(|(p, _)| p.clone()).collect();
@@ -803,11 +794,10 @@ fn prune(root: &Path) {
     }
 }
 
-/// Each page's key: a hash of all a renderer draws it from, its dictionary and every object it
-/// reaches (contents, resources, fonts, forms, annotations), not its `/Parent`, the attributes it
-/// inherits from the page tree included (ISO 32000-1 § 7.7.3.4). Two pages with one key draw
-/// alike, so the page keeps its image across builds. A font's new subset changes the key of every
-/// page using it, which only redraws. Empty where qpdf cannot read the PDF.
+/// A page's key: a hash of everything a renderer draws it from, its dictionary and every
+/// object it reaches, not its `/Parent`, but the attributes inherited from the page tree
+/// (ISO 32000-1 § 7.7.3.4). Equal keys draw alike, so images survive builds.
+/// A font's new subset only redraws. Empty where qpdf cannot read the PDF.
 pub fn pagekeys(pdf: &Path) -> Vec<String> {
     let out = Command::new("qpdf")
         .args(["--json=2", "--json-key=qpdf", "--json-key=pages", "--json-stream-data=inline"])
@@ -817,8 +807,8 @@ pub fn pagekeys(pdf: &Path) -> Vec<String> {
     out.ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok()).map_or(Vec::new(), |json| keys_of(&json))
 }
 
-/// The page keys of qpdf's JSON. Every object is read once, however many pages reach it: a book's fonts read again
-/// for each of its pages took a minute.
+/// The page keys of qpdf's JSON. Each object is read once, however many pages reach it:
+/// re-reading a book's fonts per page took a minute.
 fn keys_of(json: &Value) -> Vec<String> {
     use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
     use std::hash::{Hash, Hasher};
@@ -883,7 +873,7 @@ fn keys_of(json: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The PDF's own page labels (beamer gives the overlay steps of a frame one range, so one label).
+/// The PDF's page labels (beamer gives a frame's overlay steps one range, so one label).
 fn pagelabels(pdf: &Path) -> Value {
     Command::new("qpdf")
         .args(["--json=2", "--json-key=pagelabels"])
@@ -896,9 +886,9 @@ fn pagelabels(pdf: &Path) -> Value {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    /// A page's key follows what it draws: its own text, a font, an inherited size, never a page it links to. Every page
-    /// of a book read all its fonts again, so a build of 448 pages stood for a minute after its PDF was done. The
-    /// bound on the time is far above what one read of each object takes and far below one per page.
+    /// A page's key follows what it draws: its text, fonts and inherited size, never a linked page.
+    /// Reading all fonts per page took a minute for 448 pages. The time bound is far above one read
+    /// of each object and far below one per page.
     #[test]
     fn page_keys_read_each_object_once() {
         let font = "QUJD".repeat(50_000);
@@ -930,8 +920,8 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
     }
 
-    /// A `satex compile` killed by a signal has no exit code: the answer names the signal, so the page
-    /// never prints "exit undefined". A finished build, or one a TeX error explains, needs no extra error.
+    /// A `satex compile` killed by a signal has no exit code, so the answer names the signal
+    /// and the page never prints "exit undefined". A TeX error already explains a failed build.
     #[cfg(unix)]
     /// `$out_dir = 'build'` in a latexmkrc: the PDF and its log are read there, a first build
     /// starts from the project's own `.aux` there, and a PDF of that name beside the main file
@@ -1014,9 +1004,8 @@ mod tests {
         stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next()).is_some_and(|s| s != "Z")
     }
 
-    /// A build is a tree of processes (`satex compile`, latexmk, the engine). Ending only the
-    /// one the server started left the engine running without a parent: dozens gathered over a
-    /// day. A stopped build must leave no process, at any depth.
+    /// A build is a process tree (`satex compile`, latexmk, the engine). Ending only the root
+    /// left engines running without a parent, dozens a day. A stopped build leaves no process.
     #[test]
     fn a_stopped_build_leaves_no_process() {
         let dir = std::env::temp_dir().join(format!("satex-stop-{}", std::process::id()));
@@ -1043,8 +1032,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A build whose page reloaded or closed has nobody to answer: before, it ran to its end and
-    /// held the next page's first build behind it. The closed connection is its stop.
+    /// A build whose page reloaded or closed has nobody to answer. It must stop, or it holds
+    /// the next page's first build behind it.
     #[test]
     fn a_build_stops_once_its_page_is_gone() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -1064,9 +1053,9 @@ mod tests {
         assert!(stop.why().unwrap().contains("no longer waits"));
     }
 
-    /// The words, links and page labels of a PDF are read side by side, each asking whether the page
-    /// still waits. Pins: one's question made the connection wait again while another was about to
-    /// look at it, which then waited for the page to hang up and held every later build behind it.
+    /// The words, links and page labels of a PDF are read side by side, each asking whether the
+    /// page still waits. Pins: one reader's question made the connection wait while another
+    /// looked at it, which then held every later build behind it.
     #[test]
     fn asking_for_the_page_side_by_side_never_waits() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -1089,8 +1078,8 @@ mod tests {
         });
     }
 
-    /// A build that never ends (an engine waiting for input) held the one-build-at-a-time lock
-    /// for good. `compile.timeout` ends it, and the answer says so.
+    /// A build that never ends (an engine waiting for input) held the one-build lock for good.
+    /// `compile.timeout` ends it, and the answer says so.
     #[test]
     fn a_build_stops_at_its_time_limit() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();

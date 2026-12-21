@@ -145,16 +145,15 @@ fn of_document(analysis: &crate::analysis::machine::Analysis, record: &Record) -
     event.is_some_and(|e| user_code(analysis, e))
 }
 
-/// Whether a trace event belongs to the document's own files, and is no
-/// bookkeeping on an internal register (`\^^Bcount188`, named by a control
-/// character) the kernel's allocators keep.
+/// Whether a trace event belongs to the document's own files, and is no bookkeeping on an
+/// internal register (`\^^Bcount188`, named by a control character) of the kernel's allocators.
 fn user_code(analysis: &crate::analysis::machine::Analysis, event: &crate::analysis::machine::Event) -> bool {
     query::origin(analysis, event.span.file) == "document"
         && !analysis.interner.name(event.name).starts_with(|c: char| c.is_control())
 }
 
-/// `trace --interactive`: one event at a time, with the macro's definition,
-/// the arguments it took and the tokens the call put back in the stream.
+/// `trace --interactive`: one event at a time, with the macro's definition, its arguments and
+/// the tokens the call put back.
 fn step_through(
     analysis: &crate::analysis::machine::Analysis,
     file: Option<&str>,
@@ -387,9 +386,8 @@ fn window(
     Some((head, tail))
 }
 
-/// `satex query --request`: every query a JSON request names, run against
-/// one analysis, printed as a JSON array of answers in the same order.  See
-/// `doc/wiki/queries.md` for the request shape and examples.
+/// `satex query --request`: every query a JSON request names, run against one analysis, printed
+/// as a JSON array of answers in the same order. See `doc/wiki/queries.md` for the request shape.
 pub fn run_request(
     request: &str,
     cfg: &Config,
@@ -403,10 +401,8 @@ pub fn run_request(
     Ok(Output::Done)
 }
 
-/// [`run_request`]'s body, taking the request already parsed rather than
-/// read from a file: `satex lsp`'s `workspace/executeCommand` runs a
-/// request an editor sent as an object, with no file of its own to read it
-/// from.
+/// [`run_request`]'s body, taking the request already parsed: `satex lsp`'s `workspace/executeCommand`
+/// runs a request an editor sent as an object, with no file to read it from.
 pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> Result<Vec<Json>, String> {
     let mut cfg = cfg.clone();
     if let Some(overrides) = body.get("config").and_then(Json::as_object) {
@@ -454,9 +450,9 @@ pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> 
     Ok(queries.iter().map(|entry| answer(&analysis, &source, entry)).collect())
 }
 
-/// [`run_request_value`] of a request that only sets what a trace of lines keeps (`trace*`),
-/// run from the last checkpoint of `checkpoints` before those lines: the language server's
-/// trace widget, without a run from the start. `None` where that does not apply.
+/// [`run_request_value`] of a request that only sets what a trace of lines keeps (`trace*`), run
+/// from the last checkpoint of `checkpoints` before those lines: the language server's trace widget.
+/// `None` where that does not apply.
 pub fn answer_traced(
     body: &Json,
     cfg: &Config,
@@ -479,9 +475,8 @@ pub fn answer_traced(
     Some(queries.iter().map(|entry| answer(&analysis, &source, entry)).collect())
 }
 
-/// [`run_request_value`] from an analysis already made of `source` with
-/// arguments recorded, as the language server holds one. `None` only when
-/// the request asks for another configuration, which is another analysis.
+/// [`run_request_value`] from an analysis already made of `source` with arguments recorded, as the
+/// language server holds one. `None` only when the request asks for another configuration.
 pub fn answer_request(body: &Json, analysis: &crate::analysis::machine::Analysis, source: &str) -> Option<Vec<Json>> {
     let queries = body.get("queries").and_then(Json::as_array)?;
     (body.get("config").is_none() && body.get("inject").is_none() && !queries.is_empty())
@@ -503,9 +498,8 @@ fn read_request(request: &str) -> Result<String, String> {
     std::fs::read_to_string(request).map_err(|e| format!("{request}: {e}"))
 }
 
-/// A JSON value read the way `--set path=value` reads its own value: a
-/// string used as written (no quotes to strip), anything else its JSON
-/// spelling, which is valid YAML too — `Config::set` parses either.
+/// A JSON value read the way `--set path=value` reads it: a string as written (no quotes to strip),
+/// anything else its JSON spelling, which is valid YAML too. `Config::set` parses either.
 fn scalar(value: &Json) -> String {
     match value {
         Json::String(s) => s.clone(),
@@ -513,9 +507,8 @@ fn scalar(value: &Json) -> String {
     }
 }
 
-/// One request query answered: `{"type": …, "records": […]}`, or
-/// `{"type": …, "error": …}` when it named something wrong — a bad query
-/// keeps the rest of the batch running rather than failing all of it.
+/// One request query answered: `{"type": …, "records": […]}`, or `{"type": …, "error": …}` for a
+/// bad query, which keeps the rest of the batch running.
 fn answer(analysis: &crate::analysis::machine::Analysis, source: &str, entry: &Json) -> Json {
     let kind = entry.get("type").and_then(Json::as_str).unwrap_or_default();
     let error = |message: String| json!({ "type": kind, "error": message });

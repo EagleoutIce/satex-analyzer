@@ -1,6 +1,5 @@
-//! `satex cache build`: interpret the kernel, replacing its cache, and the
-//! configured or named packages once, so that later runs start from their
-//! caches.  `--preamble` builds a format cache from a preamble file instead.
+//! `satex cache build` interprets the kernel and the configured or named packages once, so later runs start from their caches.
+//! `--preamble` builds a format cache from a preamble file instead.
 
 use std::io::Write;
 use std::path::Path;
@@ -24,8 +23,7 @@ pub struct Prepared {
     pub bytes: u64,
 }
 
-/// The preamble a package cache is prepared in: the configured class and
-/// nothing else before the package.
+/// The preamble a package cache is prepared in: the configured class, nothing else.
 fn preamble_of(class: &str, package: &str) -> String {
     format!("\\documentclass{{{class}}}\n\\usepackage{{{package}}}\n\\begin{{document}}\n\\end{{document}}\n")
 }
@@ -69,9 +67,8 @@ fn outcome_of(states: &[&str], exhausted: bool) -> (&'static str, Option<String>
     }
 }
 
-/// How many packages are prepared at once: `limits.threads`, or every
-/// processor when it is 0, but no more than `limits.memory` holds at
-/// [`MEMORY_PER_WORKER`] each, since the budget counts the whole process.
+/// Packages prepared at once: `limits.threads` (every processor at 0), capped so `limits.memory`
+/// holds [`MEMORY_PER_WORKER`] each, since the budget counts the whole process.
 fn workers(cfg: &Config) -> usize {
     let threads = match cfg.limits.threads {
         0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
@@ -82,26 +79,18 @@ fn workers(cfg: &Config) -> usize {
     threads.min(fit).max(1)
 }
 
-/// What one package's analysis is allowed to hold, when several share
-/// `limits.memory`.
+/// What one package's analysis may hold, when several share `limits.memory`.
 const MEMORY_PER_WORKER: u64 = 1 << 30;
 
-/// A package is worth pre-warming once ordinary runs on this machine have
-/// left at least this much cache behind it: what a package's stored
-/// segments weigh tracks what it costs to hold and replay them, and on this
-/// project's own cache directory this cut falls cleanly between routine
-/// packages (graphicx, article: under half a megabyte) and the ones whose
-/// first load noticeably stalls an interactive run (amsmath, hyperref,
-/// xcolor's own load site: several megabytes). Below it, `cache.index.auto`
-/// catching a package on first use is good enough; `cache build` exists for
-/// the packages where that first use is itself the problem.
+/// A package is worth pre-warming once ordinary runs left at least this much cache behind it.
+/// Cache size tracks what a package costs to hold and replay. On this project's cache directory the cut
+/// falls between routine packages (graphicx, article: under half a megabyte) and those whose first load
+/// stalls an interactive run (amsmath, hyperref, xcolor: several megabytes). Below it, `cache.index.auto`
+/// catching a package on first use is good enough; `cache build` is for packages where that use is the problem.
 pub(crate) const EXPENSIVE_BYTES: u64 = 1_000_000;
 
-/// What `cache build` prepares when nothing is configured or named: the
-/// packages whose cache files in `dir` already total at least `threshold`
-/// bytes, most expensive first. A measurement of what ordinary runs
-/// (`cache.index.auto`) already found worth storing on this machine, not a
-/// list of names.
+/// What `cache build` prepares when nothing is configured or named: the packages whose cache files in `dir`
+/// total at least `threshold` bytes, most expensive first. Ordinary runs (`cache.index.auto`) measure these, not a list of names.
 /// How many of the packages installed packages load most `cache build`
 /// prepares when nothing is configured and nothing measured yet.
 const COMMON: usize = 24;
@@ -169,13 +158,11 @@ fn prepare_one(run: &Config, base: &Path, directory: &Path, package: &str) -> Pr
     }
 }
 
-/// Interpret the kernel, replacing its cache, and the given packages — or
-/// `cache.index`'s configured ones when `packages` is empty — for every
-/// given or configured engine.  A package cache is only rebuilt when it is
-/// missing or stale, unless `refresh` rebuilds all of them.  `preamble`
-/// builds a format cache from that file on top of the kernel instead of any
-/// packages, the way `mylatexformat` dumps one.  `progress` hears the plan
-/// and each item as it is done.
+/// Interprets the kernel, replacing its cache, and the given packages (or `cache.index`'s configured ones
+/// when `packages` is empty), for every given or configured engine.
+/// A package cache is rebuilt only when missing or stale, unless `refresh` rebuilds all.
+/// `preamble` builds a format cache from that file on top of the kernel, as `mylatexformat` dumps one.
+/// `progress` hears the plan and each item as it is done.
 /// What building one engine's kernel came to.
 fn kernel_outcome(kernel: &crate::analysis::machine::Analysis, seconds: f64) -> Prepared {
     let (outcome, reason) = match &kernel.format {
@@ -209,11 +196,8 @@ pub fn prepare(
         cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir).ok_or(super::NO_DIRECTORY)?;
     let base = directory.join("index");
     std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
-    // Nothing configured or named: prepare what ordinary runs on this
-    // machine (`cache.index.auto`) already found expensive, discovered from
-    // their caches rather than a list of names. A fresh cache directory has
-    // nothing to discover yet: then the packages installed packages load
-    // most, read off the installation.
+    // Nothing configured or named: prepare what ordinary runs (`cache.index.auto`) found expensive,
+    // read from their caches. A fresh cache directory has none yet: then the packages installed packages load most.
     let discovered: Vec<String>;
     let background = cfg.cache.index.background;
     let packages: &[String] = match preamble {
@@ -329,11 +313,9 @@ pub fn prepare(
             .map(|(run, p)| skipped(run, p))
             .collect());
     }
-    // The kernels first, one thread per engine: they share nothing. Each
-    // replaces its cache, since a run that interprets `latex.ltx` leaves a
-    // state that differs from one that installs its cache, so packages read
-    // in it would be keyed for no later run. Then the class every package
-    // is prepared after, so the workers find it cached.
+    // The kernels first, one thread per engine (they share nothing). Each replaces its cache: a run that
+    // interprets `latex.ltx` leaves a state that differs from an installed one, so packages read in it
+    // would be keyed for no later run. Then the class every package is prepared after, so workers find it cached.
     let class = format!("\\documentclass{{{}}}\n\\begin{{document}}\n\\end{{document}}\n", cfg.cache.index.class);
     let (send, receive) = std::sync::mpsc::channel::<Prepared>();
     std::thread::scope(|scope| {

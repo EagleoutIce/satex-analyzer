@@ -1,7 +1,8 @@
-//! Listing bodies: an environment the run read verbatim and listings set itself up in. Outside its escapes only what the
-//! listing reads applies: the replacement sequences of its `literate=` key. Inside an escape
-//! (`escapeinside`, `escapechar`, `mathescape`) TeX runs, so the usual completion applies. The
-//! sequences and the delimiters are the run's options in effect at the listing.
+//! Listing bodies: an environment the run read verbatim and listings set itself
+//! up in. Outside its escapes only what listings reads applies: the replacement
+//! sequences of its `literate=` key. Inside an escape (`escapeinside`,
+//! `escapechar`, `mathescape`) TeX runs, so the usual completion applies. The
+//! sequences and delimiters are the run's options in effect at the listing.
 
 use super::TypePlugin;
 use crate::analysis::machine::Analysis;

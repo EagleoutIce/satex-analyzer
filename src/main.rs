@@ -42,9 +42,9 @@ struct Cli {
     #[arg(long, global = true, value_name = "NAME", help_heading = "Input")]
     profile: Option<String>,
 
-    /// Overrides an option of `satex.yaml` by its dotted path, the value
-    /// written as there: `--set limits.memory=8GiB --set load.inputs=false`.
-    /// `PATH+` appends to a list: `--set lint_off+=[unused-label]`. Repeatable. The flags below win over it.
+    /// Overrides a `satex.yaml` option by its dotted path, the value written as
+    /// there: `--set limits.memory=8GiB`. `PATH+` appends to a list:
+    /// `--set lint_off+=[unused-label]`. Repeatable. The flags below win over it.
     #[arg(long = "set", global = true, value_name = "PATH=VALUE", help_heading = "Input")]
     #[cfg_attr(not(target_os = "emscripten"), arg(add = clap_complete::ArgValueCandidates::new(|| {
         satex::project::config::keys().into_iter().map(|(k, _)| k).map(|k| clap_complete::CompletionCandidate::new(format!("{k}="))).collect::<Vec<_>>()
@@ -59,9 +59,9 @@ struct Cli {
     #[arg(long, global = true, help_heading = "Input")]
     no_classes: bool,
 
-    /// Text read at `--at` as if it stood there in the file, such as
-    /// `\mymacro{x}`: every command then sees what it does in the state the
-    /// document has there. The file on disk is not changed.
+    /// Text read at `--at` as if it stood in the file, such as `\mymacro{x}`:
+    /// every command sees what it does in the state the document has there.
+    /// The file on disk is not changed.
     #[arg(long, global = true, value_name = "TEXT", requires = "at", help_heading = "Input")]
     inject: Option<String>,
 
@@ -681,9 +681,8 @@ fn run_on(
         cfg.trace_lines = Some((from.0, to.0));
         (cfg.trace_col, cfg.trace_end_col) = (from.1, to.1);
     }
-    // Input decoding follows the engine.  `Machine::analyze` settles it
-    // again once the project and the magic comments are read; commands that
-    // tokenize without an analysis, such as `tokens`, keep this one.
+    // Decoding follows the engine. `Machine::analyze` settles it again once the
+    // magic comments are read; `tokens` keeps this one.
     satex::engine::source::set_encoding(satex::plugins::Plugins::sniff_engine(&cfg, &source).encoding());
     if let Some(Command::Lsp { port, host, lines, .. }) = &cli.command {
         let again = cli.clone();
@@ -998,9 +997,8 @@ fn run_on(
         let project = satex::project::build_files::Project::discover_with(&base_dir(cli.file.as_deref()), &cfg.l3build);
         let _ = write!(out, "{}", environment_text(&cfg, &project));
     }
-    // `lint` already says what the analysis could not follow,
-    // in a form that fits its own findings; the generic footer would only
-    // repeat that in a second, unrelated shape.
+    // `lint` already says what the analysis could not follow, in its own shape;
+    // the generic footer would repeat it.
     let owns_gaps = (cli.format.is_text() && matches!(output, Output::Lint(_)))
         || cli.command().fixes()
         || cli.command().reports_gaps();
@@ -1140,11 +1138,9 @@ fn run_on(
     written
 }
 
-/// The profile in force for this run: `--profile`, then `profile:` already
-/// settled by the discovered `satex.yaml` layers, then
-/// [`satex::project::config::Profile::detect`] on `source` — or, when `configure` is
-/// called before there is one (`--version`, with no `-f` read yet), a light
-/// read of `cli.file` just for the sniff.
+/// The profile in force: `--profile`, else `profile:` from the discovered
+/// `satex.yaml` layers, else [`satex::project::config::Profile::detect`] on
+/// `source`. Before a source is read (`--version`), it sniffs `cli.file`.
 fn resolve_profile(
     cli: &Cli,
     file: Option<&Path>,
@@ -1176,12 +1172,10 @@ fn resolve_profile(
     Ok(Profile::detect(file, text))
 }
 
-/// `cfg`, and the files merged into it, in merge order: built-in defaults,
-/// the global user config, every `satex.yaml` from the filesystem root down
-/// to the document's directory, then the chosen profile's block, then
-/// `--config` on top of all of that. `--no-config` skips every file,
-/// `--set` (applied by the caller) is not a file and so is never in this
-/// list.
+/// `cfg`, and the files merged into it in order: built-in defaults, the global
+/// config, every `satex.yaml` from the filesystem root down to the document's
+/// directory, the profile's block, then `--config`. `--no-config` skips the
+/// files. `--set` is applied by the caller, so it is never listed.
 fn configure(cli: &Cli, source: Option<&str>) -> Result<(Config, Vec<PathBuf>), String> {
     let asked = requested(cli)?;
     configure_at(cli, asked.as_deref().or(cli.file.as_deref()), source)
@@ -1335,9 +1329,8 @@ fn installation_summary(cfg: &Config, project: &satex::project::build_files::Pro
     }
 }
 
-/// What `satex --version` prints: the build, every plugin it can use, and
-/// the configuration this directory gives it.
-/// Where the run looked: the profile, the TeX installation and the search paths.
+/// What `satex --version` prints: the build, the plugins it can use, and the
+/// profile, TeX installation and search paths this directory gives it.
 fn environment_text(cfg: &Config, project: &satex::project::build_files::Project) -> String {
     let mut out = String::new();
     let row = |out: &mut String, name: &str, value: &str| {
@@ -1507,8 +1500,8 @@ fn environment_json(cfg: &Config, project: &satex::project::build_files::Project
 }
 
 /// Append what this run could not follow to the gap log: one JSON object per
-/// cause, with the document it came from, so the limits met across many
-/// documents accumulate in one file.  `gaps.log: false` turns it off.
+/// cause, with its document, so limits met across documents accumulate.
+/// `gaps.log: false` turns it off.
 fn log_gaps(analysis: &Analysis, cfg: &Config) {
     if !cfg.gaps.log {
         return;
@@ -1719,8 +1712,8 @@ mod tests {
         assert!(super::config_flags(&plain).is_empty());
     }
 
-    /// Intuition: `limits.threads` documents 0 as "satex chooses", so the flag must pass it on.
-    /// Bug pinned: `--threads 0` was raised to 1 thread.
+    /// `limits.threads` treats 0 as "satex chooses", so the flag must pass 0 on.
+    /// Bug pinned: `--threads 0` was raised to 1.
     #[test]
     fn threads_zero_stays_zero() {
         let cli = super::Cli::parse_from(["satex", "--no-config", "--threads", "0", "tokens"]);

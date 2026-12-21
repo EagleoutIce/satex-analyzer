@@ -1,9 +1,9 @@
-//! Class options: every option the class declares (`\DeclareOption`, the keys of its own
-//! keyval, l3keys or kvoptions family, as the run read them: [`crate::queries::query::package_options`]),
-//! the ones the document passes checked, a provider template's common choices first
-//! (`src/data/templates.yaml`), and the header line as the printer writes it, to copy. A lens on
-//! `\documentclass`, and on the `\usepackage` of a style the project ships beside it (a
-//! conference style as `acl.sty`). Writes go through the snapshot printer.
+//! Class options: every option the class declares (`\DeclareOption`, or keyval,
+//! l3keys or kvoptions keys as the run read them: [`crate::queries::query::package_options`]),
+//! the ones the document passes checked, a provider template's common choices
+//! first (`src/data/templates.yaml`), and the header line as the printer writes
+//! it. A lens on `\documentclass`, and on the `\usepackage` of a style the project
+//! ships beside it (a conference style as `acl.sty`). Writes go through the snapshot printer.
 
 use super::super::snapshot;
 use super::page::calls;

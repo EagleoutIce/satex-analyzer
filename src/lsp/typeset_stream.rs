@@ -1,9 +1,7 @@
-//! The Typeset view's rows as `satex/typesetRows`, sent while a run goes on and once it ends.
-//! A run's rows go out in parts of `lsp.rows_per_message` (`part`, `more`), each built, sent and
-//! dropped before the next: the server never holds the document's rows. Final rows have a
-//! `serial`. The first rows a run sets as the last one did (the text before an edit) are not sent
-//! again: `keep` says how many of the rows `base` stand. A paragraph preview is a `patch` of the
-//! final rows it names (`base`).
+//! The Typeset view's rows as `satex/typesetRows`, sent during a run and once it ends.
+//! Rows go out in parts of `lsp.rows_per_message`, each dropped before the next, so the server
+//! never holds all rows. Rows equal to the last run's leading rows are not sent again (`keep`).
+//! A paragraph preview is a `patch` of the final rows it names (`base`).
 
 use super::{handlers, notify_to};
 use crate::analysis::machine::{Analysis, RunHooks};
@@ -15,11 +13,11 @@ use std::rc::Rc;
 
 #[derive(Default)]
 pub(super) struct TypesetStream {
-    /// The document whose typeset rows go out as soon as its run ends, before its lints (`satex/analyze` `typeset`).
+    /// Document whose rows go out when its run ends, before its lints.
     pub(super) early: Option<Uri>,
-    /// The final rows last sent, of this document, as a preview's patch needs them: their `serial`, where each stands.
+    /// Last final rows sent, with their `serial` and positions, for a preview's patch.
     sent: Option<(Uri, u64, Rc<Vec<handlers::RowAt>>)>,
-    /// How many final sets went out: each one's `serial`.
+    /// Serial of the last final set.
     serial: u64,
     /// `lsp.rows_per_message`.
     pub(super) part: usize,
@@ -30,10 +28,8 @@ impl TypesetStream {
         TypesetStream { part, ..Default::default() }
     }
 
-    /// The hooks a run of `uri` sends its early rows through. An edit inside a paragraph sends
-    /// its rows first, from a run to the paragraph's end. Every row after the edit follows as
-    /// soon as the run meets the last one apart from the page being built: the last run's rows,
-    /// its page breaks pending until this run ends.
+    /// Hooks sending a run's early rows. After an edit, rows go out from the edit to the paragraph
+    /// end first, then as soon as the run reaches the last run's rows (page breaks wait for the end).
     pub(super) fn hooks(&self, uri: &Uri, version: Option<i32>, out: &Sender<Notification>) -> RunHooks {
         if self.early.as_ref() != Some(uri) {
             return RunHooks::default();
@@ -58,8 +54,7 @@ impl TypesetStream {
         RunHooks { preview, provisional: Some(provisional) }
     }
 
-    /// Sends the rows of `analysis`, a new run of `uri`, and keeps where each stands for the next
-    /// preview and its hash for the next run.
+    /// Sends the rows of a new run of `uri`, and keeps them for the next preview and run.
     pub(super) fn finished(
         &mut self,
         uri: &Uri,
@@ -70,8 +65,7 @@ impl TypesetStream {
         if self.early.as_ref() != Some(uri) {
             return;
         }
-        // A serial no other server's run has: a page that outlives its server (a restart, `satex gui`
-        // reloaded) never takes these rows' base for one it holds.
+        // Unique across server runs: a page outliving its server never mixes up bases.
         let fresh =
             || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64);
         self.serial = if self.serial == 0 { (fresh() & ((1 << 52) - 1)).max(1) } else { self.serial + 1 };
@@ -83,7 +77,7 @@ impl TypesetStream {
     }
 }
 
-/// What every `satex/typesetRows` of `uri`'s text `version` says; `preview` marks rows a later one replaces.
+/// Common fields of a `satex/typesetRows`; `preview` marks rows a later one replaces.
 fn head(uri: &Uri, version: Option<i32>, preview: bool) -> serde_json::Map<String, Json> {
     let mut head = serde_json::Map::new();
     head.insert("uri".into(), serde_json::json!(uri));
@@ -94,9 +88,8 @@ fn head(uri: &Uri, version: Option<i32>, preview: bool) -> serde_json::Map<Strin
     head
 }
 
-/// The rows of `analysis` under `head`, in parts of `part` rows (0: one part); where each stands.
-/// With the rows last sent (`base`: their serial, where each stood), the first rows equal to those
-/// are counted (`keep`, `base`), not sent.
+/// Sends `analysis`'s rows in parts of `part` (0: one part) and returns their positions.
+/// Leading rows equal to `base` (the last sent rows) are counted in `keep`, not sent.
 fn send(
     out: &Sender<Notification>,
     mut head: serde_json::Map<String, Json>,
@@ -105,7 +98,7 @@ fn send(
     base: Option<(u64, &[handlers::RowAt])>,
 ) -> Vec<handlers::RowAt> {
     let (mut rows, mut k, mut at) = (Vec::new(), 0u64, Vec::new());
-    // how many rows stand so far, while every row has
+    // Leading rows matching `base` so far.
     let mut keep = base.map(|_| 0usize);
     let mut flush = |rows: &mut Vec<Json>, keep: &mut Option<usize>, more: bool| {
         if let (Some(keep), Some((serial, _))) = (keep.take(), base) {
@@ -128,7 +121,7 @@ fn send(
             keep = Some(kept + 1);
             return;
         }
-        // the last part says so: a full one waits for the next row
+        // A full part waits for the next row, so `more` is known.
         if part > 0 && rows.len() >= part {
             flush(&mut rows, &mut keep, true);
         }
@@ -138,7 +131,7 @@ fn send(
     at
 }
 
-/// One `satex/typesetRows` notification: its rows move into it, no copy of them is made.
+/// Sends one `satex/typesetRows`, moving the rows into it without copying.
 fn note(out: &Sender<Notification>, params: serde_json::Map<String, Json>) {
     notify_to(out, Notification { method: "satex/typesetRows".into(), params: Json::Object(params) });
 }

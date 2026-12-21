@@ -1,8 +1,7 @@
-//! Conversions between array tables (`tabular`, `tabularx`, `longtable`) and tabularray's (`tblr`,
-//! `longtblr`) on the grid model of [`super::tabular`]. A conversion keeps the cells, the column
-//! alignments, the spans and the rules; where the other form cannot say the same it is refused with
-//! the reason. Rules stay in the body where tabularray takes them as written (`\hline`, `\cline`,
-//! booktabs' through its library); rules on every row and column become `hlines`, `vlines`.
+//! Converts array tables (`tabular`, `tabularx`, `longtable`) to tabularray's (`tblr`, `longtblr`)
+//! and back, on the grid of [`super::tabular`]. Cells, alignments, spans and rules carry over.
+//! Where the other form cannot say the same, the conversion is refused with the reason. Rules on
+//! every row and column become `hlines` and `vlines`.
 
 use super::tabular::{Cell, Col, Inner, Row, Table, group_end, key_value, top_items};
 
@@ -12,10 +11,10 @@ const BOOKTABS: [&str; 7] =
 /// The row commands of longtable that have no tabularray form but a row head.
 const LONG_ROWS: [&str; 3] = ["\\endfirsthead", "\\endfoot", "\\endlastfoot"];
 
-/// A paragraph column's alignment command (`>{\raggedleft\arraybackslash}`) and the letter tabularray says it with.
+/// A paragraph column's alignment command (`>{\raggedleft\arraybackslash}`) and its tabularray letter.
 const RAGGED: [(&str, &str); 3] = [("\\raggedright", "l"), ("\\centering", "c"), ("\\raggedleft", "r")];
 
-/// The braced groups `{…}` at the start of `s` (spaces between allowed), up to `n`, and the bytes they take.
+/// The braced groups `{…}` at the start of `s` (spaces allowed), up to `n`, and their length.
 fn groups(s: &str, n: usize) -> Option<(Vec<String>, usize)> {
     let (mut out, mut i) = (Vec::new(), 0);
     while out.len() < n {
@@ -512,9 +511,9 @@ mod tests {
         emit(&to_tabular(&parse_with(src, &|k| k == "hlines").unwrap()).unwrap())
     }
 
-    /// Intuition: a plain tabular becomes a tblr with its columns as `colspec` and every rule where it
-    /// stood; rules on every row line and column become `hlines` and `vlines`. Pins the conversion's
-    /// text and that converting back gives the original table.
+    /// Intuition: a tabular becomes a tblr with its columns as `colspec` and each rule where it stood,
+    /// and rules on every row and column become `hlines` and `vlines`. Pins the text, and that
+    /// converting back gives the original table.
     #[test]
     fn a_tabular_becomes_a_tblr_and_back() {
         let ruled =
@@ -529,8 +528,8 @@ mod tests {
     }
 
     /// Intuition: spans, paragraph alignments and booktabs rules have tabularray forms: `\SetCell[c=2]{c}`
-    /// with the covered cell left empty, `Q[r,t,wd=…]`, `\cmidrule[lr]` (tabularray's trim), and the
-    /// library they need. Pins each mapping, and the reverse giving back the same table.
+    /// with the covered cell empty, `Q[r,t,wd=…]`, `\cmidrule[lr]`, and the library they need. Pins
+    /// each mapping and the reverse.
     #[test]
     fn spans_paragraphs_and_booktabs_convert() {
         let src = "\\begin{tabular}{l>{\\raggedleft\\arraybackslash}p{2cm}}\n\\toprule\n\\multicolumn{2}{c}{Both} \\\\\n\\cmidrule(lr){1-2}\n\\multirow{2}{*}{x} & 1 \\\\\n & 2 \\\\\n\\bottomrule\n\\end{tabular}";
@@ -544,9 +543,9 @@ mod tests {
         assert_eq!(back(&out), src);
     }
 
-    /// Intuition: in array a `\multicolumn`'s spec replaces the vertical rules around the cells it
-    /// spans, so a span in a `vlines` tblr keeps them by writing them into its spec. Pins the lost rules
-    /// of `\multicolumn{2}{c}{Both}` in a ruled table (seen in the typeset comparison).
+    /// Intuition: a `\multicolumn` spec replaces the vertical rules around the cells it spans, so a
+    /// span in a `vlines` tblr keeps them in its spec. Pins the rules lost from
+    /// `\multicolumn{2}{c}{Both}` in a ruled table.
     #[test]
     fn a_span_keeps_the_rules_around_it() {
         let t = "\\begin{tblr}{colspec={lrc}, vlines}\n\\SetCell[c=2]{c} Both & & x \\\\\na & 1 & \\SetCell{l} y \\\\\n\\end{tblr}";
@@ -556,8 +555,8 @@ mod tests {
         assert_eq!(tblr(&out), t);
     }
 
-    /// Intuition: what one form cannot say is refused with the reason, never written half right: an S
-    /// column, a `\newcolumntype` letter, text in `@{…}`, a tblr key with no tabular form.
+    /// Intuition: what one form cannot say is refused with its reason, never written half right: S
+    /// columns, unknown column letters, text in `@{…}`, keys with no tabular form.
     #[test]
     fn what_has_no_other_form_is_refused() {
         let no = |src: &str| to_tblr(&parse(src).unwrap()).unwrap_err();

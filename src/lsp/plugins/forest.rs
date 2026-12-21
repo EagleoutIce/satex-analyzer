@@ -1,8 +1,9 @@
-//! Trees: in a `forest` environment the run met, "Edit tree…" opens the tree dialog (`views.js`
-//! `forest`). The dialog parses the bracket notation itself; the run adds what forest computed
-//! per node (`\forestOset` stores option `o` of node `n` as `fRsTn/o`): content, name and the
-//! position its packing found, its level, and the anchors of the shapes its nodes have. In a tree,
-//! "Strut every node"; on a blank line of the document body, "Insert forest tree".
+//! Trees: in a `forest` environment, "Edit tree…" opens the tree dialog
+//! (`views.js`, `forest`). The dialog parses the bracket notation itself; the
+//! run adds what forest computed per node (`\forestOset` stores option `o` of
+//! node `n` as `fRsTn/o`): content, name, the position its packing found, its
+//! level and the anchors of its shapes. In a tree, "Strut every node"; on a
+//! blank line of the body, "Insert forest tree".
 
 use super::{Cx, Hit, TypePlugin, rewrite_rooted};
 use crate::analysis::machine::Analysis;
@@ -42,7 +43,7 @@ impl TypePlugin for Forest {
         cfg.forest.enabled
     }
 
-    /// In a tree: its nodes strutted. Outside, on a blank line of the body: a tree to start from.
+    /// In a tree: strut its nodes. Outside, on a blank body line: a tree to start from.
     fn actions(&self, cx: &Cx, _hit: &Hit) -> Vec<CodeAction> {
         if let Some(b) = super::body(cx.analysis, cx.doc, cx.path, cx.pos.line, ENV, false) {
             return strut(cx, &b).into_iter().collect();
@@ -57,7 +58,7 @@ impl TypePlugin for Forest {
     }
 
     fn view(&self, cx: &Cx, _hit: &Hit) -> Option<Json> {
-        // the environment as a snapshot (`node`) the view sets the body of; the printer writes it
+        // The environment as a `node` snapshot, whose body the view sets and the printer writes.
         let (title, mut section) = match super::body(cx.analysis, cx.doc, cx.path, cx.pos.line, ENV, false) {
             Some(b) => {
                 let (doc, begin) = (cx.doc, format!("\\begin{{{ENV}}}"));
@@ -88,9 +89,10 @@ impl TypePlugin for Forest {
     }
 }
 
-/// The nodes forest made from this tree's `\begin` on to the next tree's, by id (creation order,
-/// so the bracket order), with the options of [`SHOWN`] the run knows. Forest defines them in
-/// its own code, so the run's order, not the definition's place, ties them to the tree.
+/// The nodes forest made from this tree's `\begin` to the next tree's, by id
+/// (creation order, which is the bracket order), with the options of [`SHOWN`]
+/// the run knows. Forest defines them in its own code, so the run's order, not
+/// the definition's place, ties them to the tree.
 fn nodes(cx: &Cx, b: &super::Body) -> Vec<Json> {
     let a = cx.analysis;
     let begins: Vec<&crate::analysis::facts::Occurrence> =
@@ -128,8 +130,9 @@ fn nodes(cx: &Cx, b: &super::Body) -> Vec<Json> {
     out.into_values().filter(|n| n.contains_key("content")).map(Json::Object).collect()
 }
 
-/// "Strut every node": TikZ's strut key ([`super::tikz::strut_key`]) in the tree's `for tree={…}`, which
-/// gets one when the preamble has none. None when the run lacks the key or the preamble struts already.
+/// "Strut every node": TikZ's strut key ([`super::tikz::strut_key`]) in the
+/// tree's `for tree={…}`, added when the preamble has none. None when the run
+/// lacks the key or the preamble already struts.
 fn strut(cx: &Cx, b: &super::Body) -> Option<CodeAction> {
     let key = super::tikz::strut_key(cx.analysis)?;
     let doc = cx.doc;
@@ -145,7 +148,7 @@ fn strut(cx: &Cx, b: &super::Body) -> Option<CodeAction> {
             let sep = if pre[open + 1..close].trim().is_empty() { "" } else { ", " };
             format!("{}{sep}{key}{}", pre[..close].trim_end(), &pre[close..])
         }
-        // white space only: the key on a line of its own, the tree after it as before
+        // Only white space: the key on a line of its own, the tree after it as before
         None if pre.trim().is_empty() => format!("{pre}for tree={{{key}}}{pre}"),
         None => {
             let lead = pre.len() - pre.trim_start().len();
@@ -177,9 +180,9 @@ fn tree_start(body: &str) -> Option<usize> {
 /// The roles of a feature model's nodes: what a node is, how its edge binds it, how its children group.
 const ROLES: [&str; 6] = ["abstract", "concrete", "mandatory", "optional", "or", "alternative"];
 
-/// The feature-model styles the run defined under `/forest/`, by role: a style of the document or a
-/// package, not of forest itself, whose name has the role as a word (`fm mandatory`, `optional`), the
-/// convention feature-model trees are written by. The last one defined wins.
+/// Feature-model styles under `/forest/` by role: a style of the document or a
+/// package whose name has the role as a word (`fm mandatory`, `optional`), the
+/// convention feature-model trees use. The last one defined wins.
 fn features(a: &Analysis) -> serde_json::Map<String, Json> {
     let mut out = serde_json::Map::new();
     for r in crate::queries::query::pgfkeys(a, Some("/forest/")) {
@@ -197,9 +200,10 @@ fn features(a: &Analysis) -> serde_json::Map<String, Json> {
     out
 }
 
-/// The anchors of the shapes the run gave the tree's named nodes (`pgf@sh@ns@⟨name⟩`), as pgf
-/// declared them (`pgf@anchor@⟨shape⟩@⟨anchor⟩`); rectangle's, forest's default, when it gave none.
-/// `border` is pgf's own (it computes the angle anchors), never written.
+/// The anchors of the shapes of the tree's named nodes (`pgf@sh@ns@⟨name⟩`), as
+/// pgf declared them (`pgf@anchor@⟨shape⟩@⟨anchor⟩`); rectangle's, forest's
+/// default, when it gave none. `border` is pgf's own (it computes the angle
+/// anchors), never written.
 fn anchors(a: &Analysis, nodes: &[Json]) -> Vec<String> {
     let text = |name: &str| {
         let m = a.env.meaning(a.interner.lookup(name)?).as_macro().cloned()?;

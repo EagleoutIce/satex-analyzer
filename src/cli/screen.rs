@@ -1,8 +1,8 @@
 //! The full-screen view of `satex compile` (ratatui on crossterm): panes for the passes, the
-//! engine's log, the diagnostics and the output files, redrawn ten times a second from the board's
-//! snapshot ([`board::snapshot`]). What the terminal can show is detected once ([`Caps`]): Unicode
-//! or ASCII glyphs, the colour level, OSC 8 links. The drawing is a pure function of the snapshot,
-//! the view's own state ([`Ui`]) and the capabilities, so tests draw it on a `TestBackend`.
+//! engine's log, the diagnostics and the output files, redrawn ten times a second from the
+//! board's snapshot ([`board::snapshot`]). [`Caps`] detects the glyphs, colour level and OSC 8
+//! links once. Drawing is a pure function of the snapshot, the view state ([`Ui`]) and the
+//! capabilities, so tests draw it on a `TestBackend`.
 use super::board::{self, Now, Pass, QUIT, REBUILD, SCREEN, View};
 use crate::util::plural;
 use ratatui::backend::{Backend, CrosstermBackend};
@@ -80,9 +80,9 @@ pub(super) fn capable() -> bool {
         && std::env::var("TERM").is_ok_and(|t| !t.is_empty() && t != "dumb")
 }
 
-/// Clears the screen and forces a full redraw. Not `Terminal::clear`: that asks the terminal for
-/// its cursor (`ESC[6n`) and waits 2 s for an answer a multiplexer or serial console may never
-/// give, once per call. The board is fullscreen and hides the cursor, so none is needed.
+/// Clears and forces a full redraw. Not `Terminal::clear`, which asks for the cursor (`ESC[6n`)
+/// and waits 2 s per call for an answer a multiplexer or serial console never gives. The
+/// board hides the cursor, so none is needed.
 fn wipe<B: ratatui::backend::Backend>(term: &mut Terminal<B>) {
     let area = term.get_frame().area();
     let _ = term.resize(area);
@@ -393,8 +393,8 @@ fn gauge(fraction: Option<f64>, width: usize, tick: usize, g: &Glyphs, th: &Them
     }
 }
 
-/// A pass done: its time, against the longest when there are several, then what it read and set and why it ran.
-/// What a pass read and set: `read 17 files → 3 pages`.
+/// A pass done: its time against the longest, then what it read and set and why it ran.
+/// E.g. `read 17 files → 3 pages`.
 fn read(p: &Pass, g: &Glyphs) -> String {
     format!("read {} {} {}", plural(p.stats.files as usize, "file"), g.arrow, plural(p.stats.pages as usize, "page"))
 }
@@ -1048,9 +1048,9 @@ mod tests {
         }
     }
 
-    /// The full screen clears without the cursor query `ESC[6n`. Bug pinned: `Terminal::clear`
-    /// sent it, and a terminal that never answers (a multiplexer, a serial console, a CI pty)
-    /// held `compile --tui` for 2 s per clear, so the board never showed.
+    /// Clearing sends no cursor query (`ESC[6n`). Bug pinned: `Terminal::clear` sent it, and a
+    /// terminal that never answers (a multiplexer, a serial console, a CI pty) held
+    /// `compile --tui` 2 s per clear, so the board never showed.
     #[test]
     fn wiping_the_screen_never_asks_for_the_cursor() {
         let mut term = Terminal::new(Mute(TestBackend::new(20, 5))).unwrap();
@@ -1128,9 +1128,8 @@ mod tests {
         assert_eq!(text, want.trim_end_matches('\n'), "{text}");
     }
 
-    /// The summary at 120x30 with Unicode, as a build starts: the running pass with its bar, the
-    /// findings with errors first, the newest log line, the keys that open the panes. Pins the
-    /// screen users see first: a change here is a change made on purpose.
+    /// The summary at 120x30 with Unicode, as a build starts. Pins the first screen users see:
+    /// a change here is deliberate.
     #[test]
     fn the_wide_screen_in_unicode() {
         let (text, _) = show(&sample(), &mut Ui::new(), Caps { links: false, ..ALL }, (120, 30));
@@ -1162,9 +1161,9 @@ mod tests {
         golden("screen_done", &short);
     }
 
-    /// Panes open on demand: the summary shows none, `l` opens the log over the whole body, Tab
-    /// the next pane, `l` again or Esc goes back. A tiny terminal still shows the state, the screen of one row the title. Pins a
-    /// pane drawn unasked, a key that opens another pane, and an Esc that quits from a pane.
+    /// Panes open on demand: the summary shows none, `l` opens the log over the body, Tab
+    /// moves to the next pane, `l` again or Esc goes back. A one-row screen still shows the
+    /// title. Pins a pane drawn unasked, a key opening another pane, and Esc quitting from one.
     #[test]
     fn panes_open_on_demand_and_the_tiniest_screen_shows_none() {
         let mut ui = Ui::new();
@@ -1226,9 +1225,9 @@ mod tests {
         assert_eq!(ui.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Act::Stop);
     }
 
-    /// With links on, the names of files that exist are links to their `file://` address and
-    /// lie within the screen, in the summary's findings and in the files pane; without, there are none. Pins links that point at nothing or are
-    /// drawn off a terminal that cannot show them.
+    /// With links on, existing files' names are `file://` links within the screen, in the
+    /// summary's findings and the files pane; without, none. Pins links that point at nothing
+    /// or are drawn on a terminal that cannot show them.
     #[test]
     fn existing_files_are_links_where_the_terminal_has_them() {
         let dir = std::env::current_dir().unwrap().join("target/scratch/tui-links");

@@ -41,22 +41,16 @@ use crate::cli::render::Links;
 pub use crate::plugins::Format;
 use crate::queries::query::Record;
 
-/// What a [`Command`] hands back to the CLI driver to print: a finished list
-/// of [`Record`]s, a partial one with a note about what was left out, or
-/// nothing further to print.
+/// What a [`Command`] returns to the CLI driver: records, records with a note on what was left out, or nothing.
 pub enum Output {
     Records(Vec<Record>),
-    /// One block per record rather than a table: `explain` and the other
-    /// detail views, whose fields are too wide for a row.
+    /// One block per record, for detail views whose fields are too wide for a row.
     Detail(Vec<Record>),
-    /// `lint`'s findings: grouped by severity and kept apart from
-    /// performance and precision notes rather than one flat table.
+    /// `lint` findings, grouped by severity and apart from performance and precision notes.
     Lint(Vec<Record>),
     /// Records plus a line naming what was left out, and the flag that shows it.
     Partial(Vec<Record>, String),
-    /// [`Output::Detail`] plus a footer line, the way [`Output::Partial`] adds
-    /// one to [`Output::Records`]: `explain`, when a name had more
-    /// definitions than the default view shows.
+    /// [`Output::Detail`] plus a footer line, as [`Output::Partial`] adds to [`Output::Records`]: `explain` when a name has more definitions than shown.
     DetailPartial(Vec<Record>, String),
     Done,
 }
@@ -140,20 +134,11 @@ pub enum Command {
         /// Print the fixes as a unified diff instead of writing them.
         #[arg(long, help_heading = "Fixes", group = "fixing", conflicts_with = "listing")]
         diff: bool,
-        /// Lint, then wait for a change of a file the run read (the document, its inputs,
-        /// bibliography, local packages, `satex.yaml`) and lint again, until Ctrl+C. A round after
-        /// an edit resumes from the last run, as the language server does. The exit code is the
-        /// last round's. `--format text` on a terminal replaces the last round's findings with
-        /// the new ones, and lists what is new and what is gone. Any other format puts one
-        /// complete document per round on standard output: JSON, SARIF and LSP as one line each,
-        /// the others ended by a line holding only a form feed (U+000C).
+        /// Lint, then wait for a change to a file the run read (the document, its inputs, bibliography, local packages, `satex.yaml`) and lint again, until Ctrl+C. Each round resumes from the last run, as the language server does. The exit code is the last round's. `--format text` on a terminal replaces the previous findings and lists what is new and what is gone. Any other format prints one complete document per round on standard output: JSON, SARIF and LSP as one line each, the others ended by a line holding only a form feed (U+000C).
         #[arg(short, long, help_heading = "Output",
             conflicts_with_all = ["fix", "diff", "rules", "explain", "chktex", "style"])]
         watch: bool,
-        /// Also write the findings in another format to a file, on each round with `--watch`:
-        /// `--output sarif=lint.sarif --output json=lint.json`. Repeatable. `--format` stays the
-        /// format on standard output. A file is replaced atomically, and only when its content
-        /// changed.
+        /// Also write the findings in another format to a file on each `--watch` round: `--output sarif=lint.sarif --output json=lint.json`. Repeatable. `--format` stays the format on standard output. A file is replaced atomically, and only when its content changed.
         #[arg(long, value_name = "FORMAT=FILE", value_parser = output_spec, help_heading = "Output",
             conflicts_with_all = ["fix", "diff", "rules", "explain", "chktex", "style"])]
         output: Vec<(Format, std::path::PathBuf)>,
@@ -192,10 +177,7 @@ pub enum Command {
         /// Filter expression, for example `tag=switch and package~^my`.
         #[arg(long, value_name = "EXPR")]
         filter: Option<String>,
-        /// Include package and kernel internals, and every register and
-        /// character meaning. They are hidden by default, so a completion sees the
-        /// hundred names worth offering rather than the kernel's own
-        /// bookkeeping.
+        /// Include package and kernel internals, and every register and character meaning. They are hidden by default, so completion offers the hundred names worth offering, not the kernel's bookkeeping.
         #[arg(long)]
         all: bool,
     },
@@ -242,9 +224,7 @@ pub enum Command {
         #[arg(long, value_name = "DIR")]
         out: Option<std::path::PathBuf>,
     },
-    /// Everything a switch, option or conditional governs.  Without a name,
-    /// the switches and options in effect.  Several names answer in one
-    /// table, each row's `for` column saying which one it answers.
+    /// Everything a switch, option or conditional governs. Without a name, the switches and options in effect. Several names answer in one table, with a `for` column per row.
     #[command(alias = "options")]
     Controls {
         /// A switch (`\ifdraft`), a package option, or any conditional.
@@ -298,11 +278,7 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<CacheAction>,
     },
-    /// Build the document with its build system (arara directives, a
-    /// Tectonic.toml, latexmk, or the engine) and explain each error and
-    /// warning the log reports by what the analysis found there.  The build
-    /// runs the project's own code and build files, so build only projects
-    /// you trust.
+    /// Build with the document's build system (arara directives, a Tectonic.toml, latexmk or the engine) and explain each log error and warning by what the analysis found there. The build runs the project's own code and build files: build only projects you trust.
     Compile {
         /// The document to build, as `-f` names it.
         #[arg(value_name = "DOCUMENT")]
@@ -610,13 +586,8 @@ impl Command {
         matches!(self, Command::Trace { .. })
     }
 
-    /// Whether the run needs to keep what it read for each argument: the
-    /// `options` query reads a key family's name out of the argument a
-    /// `\setkeys`-family call was made with, which is only recorded when
-    /// this is on (`record_arguments` in `satex.yaml`, off by default —
-    /// keeping every argument costs real memory on a large document).
-    /// Whether the command stays up and idles between requests (the editor's server, the
-    /// playground): such a process hands freed memory back instead of keeping it.
+    /// Whether to keep each argument a call read: the `options` query needs a key family's name from a `\setkeys`-family argument (`record_arguments` in `satex.yaml`, off by default: keeping every argument costs memory on large documents).
+    /// Whether the command idles between requests (editor server, playground), so it hands freed memory back.
     pub fn idles(&self) -> bool {
         matches!(self, Command::Lsp { .. } | Command::Gui { .. })
     }
@@ -626,9 +597,7 @@ impl Command {
             || matches!(self, Command::Trace { interactive: true, .. })
     }
 
-    /// Whether the command reads the terminal itself (`install`'s
-    /// confirmation, the interactive trace, a query request from stdin, the
-    /// playground), so the setup question must not take its input.
+    /// Whether the command reads the terminal itself (`install`'s confirmation, the interactive trace, stdin requests, the playground), so the setup question must not take that input.
     pub fn reads_terminal(&self) -> bool {
         matches!(
             self,
@@ -645,10 +614,7 @@ impl Command {
         matches!(self, Command::Lint { fix: true, .. } | Command::Lint { diff: true, .. })
     }
 
-    /// Whether the command's own output already lists the gaps.  `query
-    /// gaps` prints exactly the records the footer would summarize, so the
-    /// footer would repeat them and point the reader at the command they
-    /// are already running.
+    /// Whether the command's own output already lists the gaps. `query gaps` prints the records the footer would summarize, so the footer would repeat them and point at the command already running.
     /// Whether standard output is one document in a language of its own (DOT), which a note
     /// after it would break: notes go to stderr.
     pub fn writes_document(&self) -> bool {
@@ -659,12 +625,7 @@ impl Command {
         matches!(self, Command::Query { name: Some(n), request: None, .. } if n == "gaps")
     }
 
-    /// Whether `format` is something this command can print, matching the
-    /// precedence its own `run` gives its flags (`--rules` before
-    /// `--explain` before the findings themselves) — and a hint for what to
-    /// try instead when it is not.  `github` and `sarif` are for diagnostics
-    /// (`lint`); `dot` is for the dependency graph; everything else
-    /// prints whatever rows it has as text, json, csv or markdown.
+    /// Whether `format` is printable by this command, matching the precedence of its own `run` (`--rules` before `--explain` before the findings). When not, a hint names what to try instead. `github` and `sarif` are for diagnostics (`lint`), `dot` for the dependency graph, everything else prints rows as text, json, csv or markdown.
     pub fn check_format(&self, format: Format) -> Result<(), String> {
         let generic = matches!(format, Format::Text | Format::Json | Format::Csv | Format::Markdown);
         let (ok, hint): (bool, &str) = match self {

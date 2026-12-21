@@ -1,9 +1,9 @@
-//! Key lists: pgfkeys, l3keys, kvoptions/xkeyval and package options, from
-//! the keys the run stored. Completion opens at `{`, `,` and `=` with nothing
-//! typed; a family goes on with its keys (`/demo` → `/demo/`, completion
-//! reopened); hover shows a key's handler kind, initial and default value,
-//! where it was defined and the comment written next to the definition. The view
-//! lists the same keys; a choice writes one where completion would.
+//! Key lists: pgfkeys, l3keys, kvoptions/xkeyval and package options, from the
+//! keys the run stored. Completion opens at `{`, `,` and `=` with nothing typed;
+//! a family goes on with its keys (`/demo` → `/demo/`, completion reopened).
+//! Hover shows a key's handler kind, initial and default value, definition site
+//! and the comment beside it. The view lists the same keys; a choice writes one
+//! where completion would.
 
 use super::{Cx, Hit, TypePlugin};
 use crate::analysis::roles::{KeyKind, Ty};

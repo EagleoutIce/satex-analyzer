@@ -1,6 +1,7 @@
-//! Code actions that read the file's outline: a section one place up or down among the sections of its level (its
-//! subsections with it, the blank lines between sections kept where they stand), and an `\input` file inlined (its
-//! last line end, and a `%` that kept it from being a space, dropped). `\include` and `\subfile` are not offered: they set page breaks and a preamble. The playground's moves across files are
+//! Outline code actions: move a section up or down among its level (subsections move with
+//! it, blank lines between sections stay), and inline an `\input` file (its last line end and
+//! a `%` that kept it from being a space are dropped). `\include` and `\subfile` are not
+//! offered: they set page breaks and a preamble. The playground's moves across files are in
 //! doc/site/refactor.ts.
 use super::{Cx, put, rewrite};
 use crate::engine::{builtins::LoadKind, tex::Span};
@@ -13,8 +14,8 @@ const LEVELS: [&str; 7] = ["part", "chapter", "section", "subsection", "subsubse
 /// What ends every section: the appendix, the bibliography, the back matter, the index.
 const STOPS: [&str; 5] = ["appendix", "backmatter", "bibliography", "printbibliography", "printindex"];
 
-/// The level of the call written at the start of `call`: a heading's, -1 for one that ends every section
-/// (also `\end{document}`, `\begin{thebibliography}`).
+/// The level of the call at the start of `call`: a heading's, or -1 for one that ends every
+/// section (also `\end{document}`, `\begin{thebibliography}`).
 fn level(call: &str) -> Option<i32> {
     let rest = call.strip_prefix('\\')?;
     let name = &rest[..rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len())];
@@ -27,15 +28,16 @@ fn level(call: &str) -> Option<i32> {
     }
 }
 
-/// The headings and section ends the run called in this file, `(byte, level)` in order: where they stand in a line,
-/// not only at its start; a commented or skipped one never ran.
+/// Headings and section ends the run called in this file, `(byte, level)` in order, anywhere in
+/// a line. A commented
+/// or skipped one never ran.
 fn heads(text: &str, ran: &HashSet<usize>) -> Vec<(usize, i32)> {
     let mut out: Vec<(usize, i32)> = ran.iter().filter_map(|&at| Some((at, level(text.get(at..)?)?))).collect();
     out.sort();
     out
 }
 
-/// The moves of the section whose heading is the first in the line `line`: `(title, from, to, text)`, Move up and
+/// Moves of the section whose heading starts `line`: `(title, from, to, text)`, Move up and
 /// Move down where a section of its level stands before or after it.
 fn moves(text: &str, line: std::ops::Range<usize>, ran: &HashSet<usize>) -> Vec<(String, usize, usize, String)> {
     let hs = heads(text, ran);
@@ -63,8 +65,8 @@ fn moves(text: &str, line: std::ops::Range<usize>, ran: &HashSet<usize>) -> Vec<
     out
 }
 
-/// `body` written in place of the call that reads it: its last line end dropped, with `mid` (the call's line goes on
-/// after it) a `%` before that too.
+/// `body` in place of the call that reads it: last line end dropped, and a `%` before it too
+/// if `mid` (the call's line goes on).
 pub(super) fn inlined(body: &str, mid: bool) -> &str {
     let body = body.strip_suffix('\n').unwrap_or(body);
     match body.strip_suffix('%') {
@@ -132,8 +134,8 @@ mod tests {
         moves(t, start..start + t[start..].find('\n').unwrap_or(t.len() - start), ran)
     }
 
-    /// Intuition: Move up swaps a section with the one before it of its level, its subsection with it, and the blank
-    /// line after each stays where it stood, so Move down gives the text back. Pins a subsection left behind.
+    /// Intuition: Move up swaps a section with the one before it, subsections included, and blank
+    /// lines stay put, so Move down restores the text. Pins a subsection left behind.
     #[test]
     fn moves_swap_sections_and_keep_blank_lines() {
         let t = "\\begin{document}\n\\section{A}\nA.\n\n\\section{B}\nB.\n\\subsection{B1}\nB1.\n\n\\end{document}\n";
@@ -156,10 +158,9 @@ mod tests {
         assert!(at(t, "\\section{A}", &skipped).is_empty());
     }
 
-    /// Intuition: a heading or a section end is where the run called it, anywhere in its line. The same outline is
-    /// written with each boundary at a line start and after other code on its line (`\\clearpage\\section`,
-    /// `\\newpage\\appendix`): Move gives the same order both ways. Pins Move up of C carrying B along (C, A, B), and
-    /// a move across a mid-line `\\appendix`.
+    /// Intuition: a heading or section end counts wherever it stands in its line. The same outline
+    /// with each boundary after other code (`\\clearpage\\section`, `\\newpage\\appendix`) gives the
+    /// same moves. Pins Move up of C carrying B along, and a move across a mid-line `\\appendix`.
     #[test]
     fn a_heading_mid_line_is_a_boundary() {
         for lead in ["", "\\clearpage", "{}\\newpage "] {
@@ -176,8 +177,8 @@ mod tests {
         }
     }
 
-    /// Intuition: what "Move to a new file" wrote comes back as it was: the `%` it added before the file's last line
-    /// end (the call went on in its line) goes with that line end. Pins an inline that left a stray `%`.
+    /// Intuition: inlining an input restores its text: the `%` a call's line needs is dropped with
+    /// the file's last line end. Pins an inline that left a stray `%`.
     #[test]
     fn inlined_drops_the_last_line_end() {
         assert_eq!(inlined("Text.\n", false), "Text.");

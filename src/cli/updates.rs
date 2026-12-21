@@ -1,9 +1,9 @@
-//! `satex updates`: whether each package the document loads is its newest release, and with
-//! `updates.changes` what that release defines differently. The installed version is what the
-//! run's `\ver@⟨file⟩` holds. The newest is the `updates.index` record (CTAN's JSON API). The
-//! changes come from running both releases, never from their text.
+//! `satex updates`: whether each package the document loads is its newest release,
+//! and with `updates.changes`, what that release defines differently. The installed
+//! version is the run's `\ver@⟨file⟩`; the newest is the `updates.index` record
+//! (CTAN's JSON API). Changes come from running both releases, never from their text.
 //!
-//! Sound offline: without a fresh record a package is `unknown`, never `current`.
+//! Offline, a package without a fresh record is `unknown`, never `current`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

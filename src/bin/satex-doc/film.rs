@@ -1,6 +1,6 @@
-//! A film: the run of a source text step by step, as one SVG that moves by CSS alone, so GitHub shows it as an image
-//! and the site, which inlines it, can stop and step it (site.ts, `films`). It shows the parts of the architecture
-//! (map.rs) at their places: the stages, the state of the path (W, E, S, C, M) and the graph.
+//! A film: a source's run step by step as one SVG that moves by CSS alone, so GitHub shows it as an image
+//! and the site, which inlines it, can stop and step it (site.ts, `films`). It shows the architecture's parts
+//! (map.rs) at their places: stages, the path's state (W, E, S, C, M) and the graph.
 //!
 //! A `.film` template, after its `{{pick: …}}` are filled in from satex's output:
 //!
@@ -350,8 +350,8 @@ struct Layout {
 /// The height from one row of the graph to the next.
 const STEP: f32 = 50.0;
 
-/// The finished graph top down: each vertex below all it depends on, vertices that hang together side by side and apart
-/// from the others, so no edge crosses a foreign one. Those without an edge come last, on top of each other.
+/// The finished graph top down: each vertex below all it depends on, connected vertices side by side,
+/// so no edge crosses a foreign one. Those without an edge come last, stacked.
 fn layout(f: &Frame) -> Layout {
     let n = f.nodes.len();
     let (mut row, mut group, mut ahead, mut back) =
@@ -810,8 +810,7 @@ mod tests {
         assert!(super::svg(film, "t").expect("a picture").contains("Category code 11: letter."));
     }
 
-    /// The page that inlines a film styles names like `.cs` and `.open` itself, and squeezed its commands that way. Only
-    /// `fm-` classes are the film's own.
+    /// The page inlining a film styles `.cs` and `.open` itself. Only `fm-` classes are the film's own.
     #[test]
     fn a_film_takes_no_class_of_the_page() {
         let film = "source doc/src/wiki/how/size.tex\nalt a\nshow 1 4-5\nframe 4 3,5\nmark 1-5 old\n\

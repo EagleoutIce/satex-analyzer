@@ -1,5 +1,5 @@
-//! `satex cache`: status of the kernel cache and the package caches, and the
-//! `build`/`clear`/`prune` actions.
+//! `satex cache`: status of the kernel and package caches, and the `build`,
+//! `clear` and `prune` actions.
 
 use std::io::Write;
 
@@ -13,15 +13,14 @@ pub mod build;
 /// What a cache command says when no folder can be found: the cause and the way out.
 pub(crate) const NO_DIRECTORY: &str = "no cache directory: no home folder is known. Set cache.dir or SATEX_CACHE";
 
-/// The cache directory in effect: `cache.dir:`/`--set cache.dir=...`, or the
-/// platform default.
+/// The cache directory in effect: `cache.dir:` or `--set cache.dir=...`, else the platform default.
 fn directory(cfg: &Config) -> Option<std::path::PathBuf> {
     cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir)
 }
 
-/// Status of the kernel cache and the package caches: what `satex cache`
-/// prints without a further action. It reads the cache files only: a missing
-/// kernel cache is said, never built.
+/// Status of the kernel and package caches, printed by `satex cache` without
+/// a further action. It reads the cache files only: a missing kernel cache is
+/// said, never built.
 pub fn status(cfg: &Config, as_json: bool, out: &mut impl Write) -> Result<(), String> {
     let directory = directory(cfg);
     let kernels = directory.as_deref().map(crate::caches::format::kernel_caches).unwrap_or_default();

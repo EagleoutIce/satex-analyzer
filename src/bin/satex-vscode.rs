@@ -1,10 +1,10 @@
-//! satex-vscode: builds satex and the VS Code extension from this tree,
-//! bundles the binary into a VSIX and installs it into VS Code.
+//! satex-vscode: builds satex and the VS Code extension from this tree, bundles
+//! the binary into a VSIX and installs it into VS Code.
 //!
 //!   cargo vscode
 //!
-//! It needs Node.js with npm and VS Code's `code` command on the `PATH`.
-//! Reload the VS Code window afterwards to run the new version.
+//! It needs Node.js with npm and VS Code's `code` command on the `PATH`. Reload
+//! the VS Code window afterwards.
 
 use std::path::Path;
 use std::process::{Command, ExitCode};

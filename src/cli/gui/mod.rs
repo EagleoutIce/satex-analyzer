@@ -1,31 +1,25 @@
 //! `satex gui [DIR]`: the browser playground on this machine. It serves the
-//! site's pages on 127.0.0.1 and works on the project in `DIR` (a file
-//! names the root document, its folder the project): its files
-//! are the playground's files, edits are saved to them, the language server
-//! is the native `satex lsp --lines` (so it reads this machine's TeX
-//! installation), and Compile runs the local TeX.
+//! site on 127.0.0.1 and works on the project in `DIR`. A file names the root
+//! document, its folder the project. Edits are saved to the files, the language
+//! server is the native `satex lsp --lines` (this machine's TeX), and Compile runs the local TeX.
 //!
-//! The page's worker (`doc/site/worker.js`) talks to it instead of the wasm:
+//! The page's worker (`doc/site/worker.js`) calls these routes instead of the wasm:
 //!
-//! - `GET /__satex/local`: the project, `{dir, name, root, files: [[name, size]]}`. The root is
-//!   the file given, else the document discovery starts from (`root_document`).
-//! - `GET|PUT|DELETE /__satex/file?path=P`: a file. Reads reach the project
-//!   and the files kpathsea finds, writes the project only.
-//! - `POST /__satex/root`: `{root}`, the project's root from now on, kept in its `satex.yaml`
-//!   (`project.root`). The answer is that file's new text.
-//! - `POST /__satex/run`: `{args, cwd}`, one `satex` run, `{lines, status, ms}`.
-//! - `POST /__satex/lsp?s=S`: one message to session `S`'s server. The
-//!   answer streams its status lines and the findings of each run that ended, then the replies (`batch.rs`).
-//! - `POST /__satex/lsp/reset?s=S`: `{args, cwd}`, the next server's.
+//! - `GET /__satex/local`: `{dir, name, root, files: [[name, size]]}`. The root is
+//!   the file given, else `root_document`.
+//! - `GET|PUT|DELETE /__satex/file?path=P`: reads reach the project and kpathsea's files, writes the project only.
+//! - `POST /__satex/root`: `{root}`, kept in the project's `satex.yaml` (`project.root`). Answers that file's new text.
+//! - `POST /__satex/run`: `{args, cwd}`, one `satex` run, answers `{lines, status, ms}`.
+//! - `POST /__satex/lsp?s=S`: one message to session `S`'s server. The answer streams status lines
+//!   and the findings of each finished run, then the replies (`batch.rs`).
+//! - `POST /__satex/lsp/reset?s=S`: `{args, cwd}`, for the next server.
 //! - `POST /__satex/lsp/cancel?s=S`: stops the run under way.
-//! - `GET /__satex/session?s=S`: held open by the worker; its end ends `S`.
+//! - `GET /__satex/session?s=S`: held open by the worker. Its end ends `S`.
 //!
-//! Only this user's browser drives it: the server binds 127.0.0.1, accepts
-//! only its own `Host` and `Origin` ([`http::accept`]), and wants the random token it
-//! printed, as a `SameSite=Strict` cookie that the first page load sets.
+//! Only this user's browser drives it: the server binds 127.0.0.1, accepts only its own
+//! `Host` and `Origin` ([`http::accept`]), and needs the token it prints, as a `SameSite=Strict` cookie.
 //!
-//! A build runs what the project says (a `latexmkrc` is a Perl program), so a folder's first
-//! build needs the user's click: [`Gui::trusted`].
+//! A build runs what the project says (a `latexmkrc` is Perl), so a folder's first build needs a click: [`Gui::trusted`].
 
 pub mod compile;
 pub mod http;
@@ -53,7 +47,7 @@ pub struct Gui {
     pub token: String,
     pub port: u16,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
-    /// Each file's text as the page last read or saved it: a save over a text changed on disk since is refused.
+    /// Each file's text as the page last read or saved. Saves over text changed on disk are refused.
     seen: Mutex<HashMap<PathBuf, Vec<u8>>>,
     /// Where the language servers' messages go: a log file, or with `-v` the terminal.
     log: Option<PathBuf>,
@@ -89,9 +83,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// `satex gui`: serves `dir` until stopped, printing the address first.
 /// How `satex gui` runs: open a browser, serve `doc/site`, print the
-/// servers' messages, and the config flags every satex it starts gets.
+/// servers' messages, and pass the config flags to every satex it starts.
 pub struct Options {
     pub open: bool,
     pub dev: bool,
@@ -125,7 +118,6 @@ impl Gui {
     pub fn new(dir: &Path, site: Option<&Path>, options: Options, port: u16) -> Result<Arc<Gui>, String> {
         let Options { dev, verbose, flags, max_request, .. } = options;
         let given = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
-        // a file names the root document, its folder the project
         let (dir, root) = match given.is_file() {
             true => (
                 given.parent().map(Path::to_path_buf).unwrap_or_default(),
@@ -215,7 +207,7 @@ impl Gui {
                 let done = match method {
                     "GET" => self.readable(&asked).and_then(|p| std::fs::read(&p).ok().inspect(|b| _ = seen(&p, b))),
                     "PUT" => match self.inside(&asked) {
-                        // changed on disk since the page read it (another editor): the disk's text wins, and goes back
+                        // changed on disk since the page read it (another editor): the disk's text wins and goes back
                         Some(p) => match (std::fs::read(&p).ok(), self.seen_text(&p)) {
                             (Some(now), Some(was)) if now != was && now != req.body => {
                                 seen(&p, &now);
@@ -332,8 +324,8 @@ impl Gui {
         known.lines().any(|l| serde_json::from_str::<PathBuf>(l).is_ok_and(|d| d == self.dir))
     }
 
-    /// Whether the build `body` asks for may run: the user clicked for it (`asked`), which is
-    /// remembered for the folder, or did so before. A kept build (`cached`) only runs nothing.
+    /// Whether the build `body` may run: the user clicked for it (`asked`) or did so before for this folder.
+    /// A kept build (`cached`) runs nothing.
     fn trusted(&self, body: &[u8]) -> bool {
         let ask: Value = serde_json::from_slice(body).unwrap_or_default();
         if ask["cached"] == true || self.known() {
@@ -351,8 +343,7 @@ impl Gui {
         true
     }
 
-    /// One message to the session's server, started on demand: its status
-    /// lines and replies streamed to the page as they come.
+    /// One message to the session's server, started on demand. Status lines and replies stream to the page.
     fn exchange(&self, s: &Session, stream: &mut TcpStream, message: &[u8]) -> std::io::Result<()> {
         let mut out = lock(&s.stdout);
         if out.is_none() {
@@ -402,8 +393,7 @@ impl Gui {
         stream.write_all(b"{\"error\":\"the language server stopped\"}\n")
     }
 
-    /// `root`, a file of the project, its root document from now on: for this page's next load,
-    /// and in the project's `satex.yaml` for every other run.
+    /// Makes `root`, a project file, the root document: for this page's next load and in `satex.yaml` for every run.
     fn keep_root(&self, root: &str) -> Result<Value, String> {
         if !self.inside(&self.dir.join(root)).is_some_and(|p| p.is_file()) {
             return Err(format!("{root}: no file of the project"));
@@ -447,8 +437,8 @@ impl Gui {
         json!({ "lines": all, "status": out.status.code(), "ms": started.elapsed().as_millis() as u64 })
     }
 
-    /// The library index of `file` (else the root): its run's names and keys, the installation's names, their
-    /// documentation. Made by a `satex query library` once per file and process: the installation does not change under it.
+    /// The library index of `file` (else the root): the run's names and keys, the installation's names and docs.
+    /// Made once per file and process by `satex query library`, as the installation does not change.
     fn library(&self, file: Option<String>) -> Option<Arc<Vec<u8>>> {
         static MADE: Mutex<Option<HashMap<PathBuf, Arc<Vec<u8>>>>> = Mutex::new(None);
         let file = file.or_else(|| lock(&self.root).clone())?;
@@ -516,10 +506,6 @@ impl Gui {
     }
 }
 
-/// Writes `bytes` to `path` by a rename unless it holds them already (a build tool
-/// watching it sees no change), making its directory. The page edits text
-/// as UTF-8 with `\n` line ends: a file with `\r\n` keeps them, and a file
-/// not in UTF-8, which the page cannot have read faithfully, is left alone.
 impl Gui {
     /// The text of `path` the page last read or saved.
     fn seen_text(&self, path: &Path) -> Option<Vec<u8>> {
@@ -527,6 +513,8 @@ impl Gui {
     }
 }
 
+/// Writes `bytes` to `path` by a rename, unless it holds them already (a build watching it sees no change).
+/// The page's `\n` line ends keep a file's `\r\n`. A file not in UTF-8 is left alone.
 fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let old = std::fs::read(path).ok();
     let crlf = old.as_deref().is_some_and(|o| o.windows(2).any(|w| w == b"\r\n")) && !bytes.contains(&b'\r');
@@ -535,8 +523,7 @@ fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         Some(old) if old == bytes => Ok(()),
         Some(old) if std::str::from_utf8(&old).is_err() => Err(std::io::Error::other("not UTF-8: left as it is")),
         _ => {
-            // whole or not at all: a build copying the project meanwhile never reads half a file.
-            // A link's target is written, with the file's permissions.
+            // Whole or not at all, so a build copying the project never reads half a file. A link's target is written.
             let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
             let dir = path.parent().unwrap_or(path);
             std::fs::create_dir_all(dir)?;
@@ -557,8 +544,7 @@ const WEB: &str = "https://eagleoutice.github.io/satex-analyzer";
 /// How many instances' logs stay: the newest, and every one whose instance still runs.
 const KEPT_LOGS: usize = 8;
 
-/// This instance's log: `gui/PORT-PID.log` in the cache directory `cache`, its own file, never
-/// another instance's. The logs of instances that ended are pruned down to [`KEPT_LOGS`].
+/// This instance's log, `gui/PORT-PID.log` under `cache`. Logs of ended instances are pruned to [`KEPT_LOGS`].
 fn log_file(cache: &Path, port: u16) -> PathBuf {
     let dir = cache.join("gui");
     let pid = std::process::id();
@@ -588,7 +574,7 @@ fn cache() -> PathBuf {
     crate::project::paths::cache_dir().unwrap_or_else(std::env::temp_dir).join("satex-gui")
 }
 
-/// The folders whose builds the user allowed, a JSON string per line. Beside the builds, which are pruned.
+/// Folders whose builds the user allowed, a JSON string per line, beside the pruned builds.
 fn trust_file() -> PathBuf {
     cache().with_extension("trusted")
 }
@@ -630,8 +616,8 @@ const PAGES: Option<&[u8]> = Some(include_bytes!(concat!(env!("CARGO_MANIFEST_DI
 #[cfg(not(gui_pages))]
 const PAGES: Option<&[u8]> = None;
 
-/// The packed `pages` as files in a folder of `cache` named by their hash, unpacked once. Written
-/// beside it and renamed, so that a second `satex gui` never sees half of them.
+/// Unpacks the packed `pages` once into a folder of `cache` named by their hash. Written beside it, then renamed,
+/// so a second `satex gui` never sees half of them.
 fn unpacked(pages: &[u8], cache: &Path) -> Result<PathBuf, String> {
     let dir = cache.join(format!("satex-gui-pages-{}", &crate::lsp::templates::sha256(pages)[..12]));
     if dir.join("play/index.html").is_file() {
@@ -697,8 +683,7 @@ fn browse(url: &str) {
 mod tests {
     use super::*;
 
-    /// The pages packed into a release are unpacked once into the cache and served from there: an
-    /// installed `satex gui` found none and refused to start (2026-12-16). A second start reuses them.
+    /// Packed pages are unpacked once into the cache and reused. An installed `satex gui` once found none and refused to start (2026-12-16).
     #[test]
     fn packed_pages_are_unpacked_once() {
         // a stored (method 0) zip, as the pack: a file at the root beside `play/`
@@ -720,9 +705,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&cache);
     }
 
-    /// Two `satex gui` instances shared `satex-gui.log` (one truncated what the other wrote), and
-    /// ignored `SATEX_CACHE`. Each now has `gui/PORT-PID.log` under the cache directory it is given,
-    /// and the logs of ended instances are pruned to [`KEPT_LOGS`].
+    /// Two instances shared `satex-gui.log` and one truncated the other's. Each now has its own `gui/PORT-PID.log`
+    /// under the given cache, and ended instances' logs are pruned to [`KEPT_LOGS`].
     #[test]
     fn each_instance_has_its_own_log_under_the_cache() {
         let cache = std::env::temp_dir().join(format!("satex-gui-log-test-{}", std::process::id()));

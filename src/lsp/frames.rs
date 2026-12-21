@@ -1,8 +1,6 @@
-//! JSON-RPC as bytes: what comes from the client and what goes to it.
-//!
-//! A frame whose bytes are no message ([`parse`]) is refused with the protocol's error and the
-//! session goes on. Only where a frame's end is not known (no `Content-Length`) is the stream
-//! given up, with the reason.
+//! JSON-RPC as bytes, in both directions. A frame that is no message ([`parse`]) is refused with the
+//! protocol's error, and the session goes on. Only a frame whose end is unknown (no `Content-Length`)
+//! gives up the stream, with the reason.
 
 use lsp_server::{ErrorCode, Message, Notification, Request, RequestId, Response};
 use serde_json::{Value as Json, json};
@@ -70,8 +68,8 @@ mod stream {
 
     pub(in crate::lsp) enum In {
         Message(Message),
-        /// The error a frame that is no message is answered with. Not sent by the reader itself:
-        /// its sender would outlive the session ([`Client::close`]).
+        /// The error for a frame that is no message. Not sent by the reader itself: its sender would outlive
+        /// the session ([`Client::close`]).
         Refused(Json),
         /// The client is gone, or why its stream is given up.
         End(Option<String>),
@@ -85,8 +83,8 @@ mod stream {
     }
 
     impl Client {
-        /// Waits until what was sent is written. The reader is not waited for: it may sit in a read
-        /// the client never ends.
+        /// Waits until what was sent is written. The reader is not waited for: it may sit in a read the client
+        /// never ends.
         pub fn close(self) {
             drop((self.out, self.incoming));
             let _ = self.writer.join();
@@ -196,9 +194,9 @@ mod stream {
 mod tests {
     use super::*;
 
-    /// Intuition: JSON-RPC names an error for each way a frame is no message, under the frame's own
-    /// id where it has one. Bug it pins: each of these ended the server, and a request whose id is no
-    /// 32-bit integer was taken for a notification and never answered.
+    /// Intuition: JSON-RPC names an error for each way a frame is no message, under the frame's own id
+    /// where it has one. Pins: each of these ended the server, and a request whose id was no 32-bit
+    /// integer was taken for a notification and never answered.
     #[test]
     fn a_frame_that_is_no_message_names_its_error() {
         let refused = |text: &str| {
@@ -229,8 +227,8 @@ mod tests {
         assert!(!answered(r#"{"id":1,"error":{"code":1,"message":"x"}}"#));
     }
 
-    /// Intuition: a frame's border is its length alone. Blank lines between frames, other headers,
-    /// bare line feeds and a header's case lose none of it. Without a length nothing after is sure.
+    /// Intuition: a frame's border is its length alone. Blank lines, other headers, bare line feeds and
+    /// a header's case lose none of it. Without a length nothing after is sure.
     #[test]
     fn frames_are_found_by_their_length() {
         let all = |mut bytes: &[u8]| {

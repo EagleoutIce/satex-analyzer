@@ -1,7 +1,7 @@
-//! Lengths: a dimension written in the source (`2.5cm`, `-3pt`) or a length
-//! register (`\textwidth`). Hover shows it in every configured unit and in
-//! scaled points; each value is a link that writes the literal in that unit,
-//! marked exact when TeX reads it back as the same scaled points; the view is a converter.
+//! Lengths: a dimension in the source (`2.5cm`, `-3pt`) or a length register (`\textwidth`).
+//! Hover shows it in every configured unit and in scaled points. Each value links to a
+//! literal in that unit, marked exact when TeX reads it back as the same scaled points.
+//! The view is a converter.
 
 use super::{Cx, TypePlugin, range};
 use crate::analysis::machine::Analysis;
@@ -207,9 +207,8 @@ const EVERYDAY: [&str; 4] = ["pt", "mm", "cm", "in"];
 /// Cells of the to-scale bar.
 const BAR: usize = 20;
 
-/// The hover: a headline in the everyday units, a to-scale bar, `em` and `ex` of the font in
-/// force, and TeX's own units in a grid. With a literal, each value is a link that writes it
-/// in place of the literal.
+/// The hover: a headline in everyday units, a to-scale bar, `em` and `ex` of the font in
+/// force, and TeX's units in a grid. With a literal, each value links to write it in its place.
 fn card(cx: &Cx, head: &str, num: Num, lit: Option<&Literal>) -> String {
     let cfg = &cx.cfg().units;
     let exact = num.lo == num.hi;
@@ -269,7 +268,7 @@ fn card(cx: &Cx, head: &str, num: Num, lit: Option<&Literal>) -> String {
 const GRID: usize = 5;
 
 /// The length as a share of the widths a document sizes by (`0.4\linewidth`), each a link
-/// that writes it: those the run knows one value of, at most as wide as the length.
+/// that writes it. Only widths the run knows one value of, at most as wide as the length.
 fn relative(cx: &Cx, num: Num, lit: Option<&Literal>) -> Option<String> {
     if num.lo != num.hi || num.lo <= 0 {
         return None;
@@ -357,9 +356,8 @@ pub(super) fn encode(s: &str) -> String {
         .collect()
 }
 
-/// The fonts a length at `col` of the cursor's line was read in, each as its name and size and
-/// its `em` and `ex` (`\fontdimen6`, `5`) in sp: the run's record of that length, else the font of
-/// the text set last before the cursor in this file.
+/// The fonts a length at `col` was read in, each with its name, size, and `em` and `ex`
+/// (`\fontdimen6`, `5`) in sp: the run's record, else the font set last before the cursor in this file.
 fn fonts_at(cx: &Cx, col: Option<u32>) -> Vec<(String, [Option<i64>; 2])> {
     let analysis = cx.analysis;
     let Some(file) = super::super::type_at::file_of(analysis, cx.path) else { return Vec::new() };

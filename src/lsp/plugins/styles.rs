@@ -1,7 +1,8 @@
-//! Heading styles and page options for the page view: the font each heading level ends the run
-//! with, the preamble's call that sets it (KOMA's `\setkomafont`/`\addtokomafont`, titlesec's
-//! `\titleformat`), KOMA's alignment macros, `secnumdepth` and `\pagecolor`. The view edits the
-//! calls' texts with the switches listed here; the snapshot printer writes them.
+//! Heading styles and page options for the page view: the font each heading level
+//! ends the run with, the preamble call that sets it (KOMA's `\setkomafont` and
+//! `\addtokomafont`, titlesec's `\titleformat`), KOMA's alignment macros,
+//! `secnumdepth` and `\pagecolor`. The view edits the calls' texts with the switches
+//! listed here; the snapshot printer writes them.
 
 use super::Cx;
 use super::page::{Call, calls, count};

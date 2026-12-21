@@ -1,24 +1,20 @@
-//! A warm engine for the `satex` build (`compile.warm`): after a build, pdfTeX starts with the
-//! last pass's arguments in the project's directory and waits to open its input: a named pipe
-//! under the build's keep ([`pipe`]), named like the main file, given in the main file's stead.
-//! The next build's pass feeds it the text instead of starting an engine, which saves the start:
-//! kpathsea's file database and the format's load.
+//! A warm engine for the `satex` build (`compile.warm`). After a build, pdfTeX waits in
+//! its open of the main file's name: a named pipe under the build's keep ([`pipe`]). The
+//! next pass feeds the pipe the text instead of starting an engine, saving the start
+//! (kpathsea's file database and the format's load).
 //!
-//! Sound because pdfTeX opens the name it was given (tex.web § 537) and reads nothing of it before
-//! the open returns: the pipe gives the bytes the file holds. No file of the project is touched
-//! and the engine runs where a fresh one does, so every other name means what it means there
-//! (`../shared`, a link, the main file opened again by name). What tells the pipe's name from the
-//! main file's is only where the engine writes it: the log, the recorder's list and the SyncTeX
-//! data, where the build puts the main file's name back (and the log's memory statistics: the
-//! longer name takes more of the string pool). The job name is the file's own (§ 537:
-//! the name without its directory). The engine reads the clock as it starts
-//! (§ 241): one started in another minute is not used, nor one on another format file or under
-//! another environment as far as TeX reads it. Linux only:
-//! the engine must be seen waiting in its open (`/proc/PID/wchan`), else it may be past it.
+//! Sound because pdfTeX opens the name it was given (tex.web § 537) and reads nothing
+//! before the open returns. No project file is touched, and the engine runs where a fresh
+//! one does, so every other name means what it means there. Only the engine's own output
+//! (log, recorder, SyncTeX, memory statistics) shows the pipe's name, and the build puts
+//! the main file's name back. The job name is the file's own (§ 537). The engine reads
+//! the clock as it starts (§ 241): one started in another minute, on another format or
+//! under another environment is not used. Linux only: the engine must be seen waiting in
+//! its open (`/proc/PID/wchan`).
 //!
-//! An engine no build took is of no use once its minute is over, so it ends then: each one gets
-//! a reaper (`satex --warm-reap KEEP`, [`reap`]) that outlives the build. Who uses or ends an
-//! engine first takes its record by rename ([`claim`]): a build and the reaper never both act.
+//! An engine no build took ends with its minute. A reaper (`satex --warm-reap KEEP`,
+//! [`reap`]) outlives the build to end it. Whoever uses or ends an engine first takes its
+//! record by rename ([`claim`]), so a build and the reaper never both act.
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
@@ -118,8 +114,8 @@ pub fn reap(keep: &Path) {
     let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // a second past the minute: a build that found it usable has claimed it by then
     let over = (r.minute + 1) * 60 + 1;
-    // a build takes it within its minute and feeds it at once: one still in its open after that
-    // has no build to feed it, also when its record went with a removed keep
+    // a build takes it within its minute and feeds it at once; one still in its open
+    // after that has no build, also when its record went with a removed keep
     while now() < over {
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
@@ -213,9 +209,8 @@ const SPEC: &str = "spec";
 /// The main file's text while an older satex's pipe took its place.
 const SOURCE: &str = "source";
 
-/// A run reading `path` while the pipe of an older satex's warm engine takes its place would wait
-/// on the pipe forever: the engine is stopped and the text it kept is put back first. Any other
-/// pipe stays.
+/// A run reading `path` while an older satex's warm pipe sits there would wait forever: the
+/// engine is stopped and its kept text put back first. Other pipes stay.
 pub fn reclaim(path: &Path) {
     let pipe = std::fs::symlink_metadata(path).is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_fifo(&m.file_type()));
     let keep = path.parent().unwrap_or(Path::new(".")).join(super::compile::KEEP);
@@ -238,9 +233,9 @@ pub fn pipe(keep: &Path, file: &str) -> PathBuf {
     keep.join(DIR).join("in").join(file)
 }
 
-/// The pass `command` (on [`pipe`]) in `dir` by the waiting engine, when it runs that very command
-/// on the current format and started this minute: fed `file`'s text, its status said by its log
-/// (it is not this process's child). Any other engine is stopped, and the pass is left to a fresh one.
+/// The pass `command` in `dir` by the waiting engine, when that engine runs this command on the
+/// current format and started this minute: fed `file`'s text, its status from its log (not this
+/// process's child). Any other engine is stopped, and the pass goes to a fresh one.
 /// The variables TeX may read (`compile::read_by_tex`) of `vars`, with `more` as a pass adds them.
 fn read_by_tex(vars: impl Iterator<Item = (OsString, OsString)>, more: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
     let mut read: Vec<(OsString, OsString)> = vars

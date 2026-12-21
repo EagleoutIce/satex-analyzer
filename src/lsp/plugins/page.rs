@@ -196,7 +196,7 @@ fn new_call(doc: &Text, at: usize, name: &str, args: Vec<Arg>, note: Option<&str
     n
 }
 
-/// The class family the run met: `koma` with typearea, `memoir` with memoir's layout macros, else `basic`.
+/// The class family the run met: `koma` with typearea, `memoir` with its layout macros, else `basic`.
 fn family(a: &Analysis) -> &'static str {
     let defined = |n: &str| a.interner.lookup(n).is_some_and(|s| !matches!(a.env.meaning(s), Meaning::Undefined));
     if loaded(a, "typearea") {
@@ -335,8 +335,8 @@ pub(super) fn count(a: &Analysis, name: &str) -> Option<i64> {
     (v.lo == v.hi).then_some(v.lo)
 }
 
-/// The papers geometry defines (`\Gm@a4paper` is `\Gm@setsize{#1}(210,297){mm}`), in sp:
-/// from the run's macros, else from the installed `geometry.sty` (unloaded, the dialog may load it).
+/// The papers geometry defines (`\Gm@a4paper` is `\Gm@setsize{#1}(210,297){mm}`), in sp, from the
+/// run's macros, else from the installed `geometry.sty` (which the dialog may load).
 fn papers(a: &Analysis) -> Vec<Json> {
     let size = |paper: &str, body: &str| {
         let (size, unit) = body.split_once('(')?.1.split_once(')')?;
@@ -379,9 +379,9 @@ fn papers(a: &Analysis) -> Vec<Json> {
     out
 }
 
-/// The paper options the run's classes declare, read from the files the run read (the kernel
-/// sets each `\ds@⟨option⟩` to `\relax` once processed): each `\DeclareOption{⟨name⟩}{…}` whose
-/// code sets both `\paperwidth` and `\paperheight` to a length written out, in sp.
+/// The paper options the run's classes declare, read from the files it read (`\ds@⟨option⟩` is
+/// `\relax` once processed): each `\DeclareOption{⟨name⟩}{…}` that sets `\paperwidth` and
+/// `\paperheight` to written-out lengths, in sp.
 fn class_papers(a: &Analysis) -> Vec<Json> {
     let length = |body: &str, name: &str| {
         let (_, rest) = body.split_once(&format!("\\{name}"))?;
@@ -481,9 +481,9 @@ fn header(cx: &Cx, parts: &Parts) -> Json {
     })
 }
 
-/// The tagging state of the packages the dialog's edits may load: `active` when
-/// `\DocumentMetadata` turned tagging on, each package's status by the installation's
-/// `latex-tagging-status.ltx` (`unknown` where unlisted or not looked up: no `\DocumentMetadata`).
+/// Tagging state of the packages the dialog may load: `active` when `\DocumentMetadata` turned
+/// tagging on, each package's status in the installation's `latex-tagging-status.ltx`
+/// (`unknown` where unlisted or not looked up: no `\DocumentMetadata`).
 fn tagging(a: &Analysis) -> Json {
     use crate::analysis::tagging;
     let t = tagging::of(a);
@@ -503,10 +503,10 @@ fn tagging(a: &Analysis) -> Json {
     json!({ "active": t.is_some_and(|t| t.active()), "status": status })
 }
 
-/// What the page style in force at the run's end prints: `\@oddhead`, `\@evenhead`,
-/// `\@oddfoot` and `\@evenfoot` as written, and split into left, centre and right. The kernel's
-/// styles put the parts apart with `\hfil` (plain: `\hfil\thepage\hfil`); fancyhdr's are its
-/// fields. A part is `null` where the text is not known or is not made that way.
+/// What the page style in force at the run's end prints: `\@oddhead`, `\@evenhead`, `\@oddfoot` and
+/// `\@evenfoot`, split into left, centre and right. The kernel styles put the parts apart with `\hfil`
+/// (plain: `\hfil\thepage\hfil`); fancyhdr's are its fields. A part is `null` where the text is not
+/// known or not made that way.
 fn styles(a: &Analysis) -> Json {
     let fancy = super::styles::macro_text(a, "@oddhead").is_some_and(|t| t.contains("f@nch"));
     let field = |side: char, part: char, at: char| {

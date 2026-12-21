@@ -1,10 +1,7 @@
-//! Feature handlers: each turns an [`Analysis`] satex already built into the
-//! `lsp_types` response for one request.  No analysis of its own happens
-//! here — everything comes from [`crate::queries::query`] and [`crate::linter`], the
-//! same calls `satex query`/`satex lint` make; this module only converts
-//! between LSP's positions (0-based, UTF-16 columns) and satex's
-//! ([`Pos`]: 1-based, character columns) and shapes the JSON as `lsp_types`
-//! structs.
+//! Feature handlers: each turns the [`Analysis`] into one `lsp_types` response.
+//! The data comes from [`crate::queries::query`] and [`crate::linter`], the calls
+//! `satex query`/`satex lint` make. This module only converts positions: LSP's
+//! (0-based, UTF-16 columns) to satex's ([`Pos`]: 1-based, character columns).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -34,9 +31,8 @@ pub fn to_pos(doc: &Text, position: Position) -> Pos {
     Pos::new(line, doc.from_utf16(line, position.character))
 }
 
-/// The reverse of [`to_pos`], through [`Text::utf16`]; falls back to a
-/// 0-based, byte-counted guess when `pos` is out of range (a stale position
-/// from a definition site an edit has since moved).
+/// The reverse of [`to_pos`]. A stale `pos` (a site an edit moved) falls back to a
+/// 0-based, byte-counted guess.
 pub(super) fn to_lsp(doc: &Text, pos: Pos) -> Position {
     match doc.utf16(pos) {
         Some((line, character)) => Position { line, character },
@@ -50,16 +46,14 @@ fn word_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"\\[A-Za-z@_]+:[A-Za-z]*|\\[A-Za-z@]+|\\.|[A-Za-z0-9_:.+*-]+").unwrap())
 }
 
-/// The control sequence or key under the cursor: its name (without a
-/// leading `\`) and whether it had one.  `None` off the end of every match
-/// on the line.
+/// The control sequence or key under the cursor: its name (without the `\`) and
+/// whether it had one. `None` past the last match on the line.
 pub fn word_at(line: &str, col: u32) -> Option<(String, bool)> {
     word_span(line, col).map(|(name, is_command, _)| (name, is_command))
 }
 
-/// The same, with the 1-based column the match starts at. A cursor between
-/// two words (`\item|\begin`) is on the one it starts: on the `\` of a command
-/// is on that command.
+/// The same, with the 1-based column the match starts at. A cursor on the `\` of
+/// a command, or between two words (`\item|\begin`), is on the one it starts.
 pub fn word_span(line: &str, col: u32) -> Option<(String, bool, u32)> {
     let target = crate::engine::source::byte_of_col(line, col);
     let mut near = word_re().find_iter(line).filter(|m| m.start() <= target && target <= m.end());
@@ -86,14 +80,10 @@ fn code_word(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option<(S
     (!(is_command && text)).then_some((name, is_command))
 }
 
-/// The path a run recorded a file under, resolved to a `file://` URI.
-/// `lsp_types::Uri` (since 0.95) is a thin wrapper over a generic RFC 3986
-/// URI, not a `url::Url`, so there is no `from_file_path`/`to_file_path`
-/// left to reuse: [`crate::project::paths::file_url`] and [`uri_to_path`] are
-/// satex's own, covering exactly the case the server needs.
+/// The path a run recorded a file under, as a `file://` URI. `lsp_types::Uri` has
+/// no `from_file_path`, so this uses [`crate::project::paths::file_url`].
 pub fn path_uri(path: &str) -> Uri {
-    // The same rooting [`crate::cli::render::file_url`] does, so a diagnostic and the file it
-    // belongs to reach the client under one URI.
+    // Rooted as [`crate::cli::render::file_url`] roots it, so a diagnostic and its file share one URI.
     let absolute = std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path));
     let absolute = VIEW.with_borrow(|view| view.named(&absolute));
     crate::project::paths::file_url(&absolute).parse().unwrap_or_else(|_| "file:///".parse().unwrap())
@@ -104,10 +94,8 @@ thread_local! {
     pub static VIEW: std::cell::RefCell<ClientView> = std::cell::RefCell::default();
 }
 
-/// Paths as the client named them, against what they resolve to.  satex
-/// may reach a file by its resolved path (the working directory, a file
-/// found from a resolved one), and a client that opened it through a
-/// symlink only knows it by that name (#17).
+/// Paths as the client named them, against what they resolve to. A client that opened
+/// a file through a symlink knows it by the link's name (#17).
 #[derive(Default)]
 pub struct ClientView(Vec<(PathBuf, PathBuf)>);
 
@@ -139,9 +127,8 @@ pub fn uri_to_path(uri: &Uri) -> Option<std::path::PathBuf> {
     crate::project::paths::from_file_url(uri.as_str())
 }
 
-/// A `place`d record (`path`/`line`/`col`, as every query answer carries) as
-/// an LSP [`Location`]: a zero-width range at the position, the same way
-/// [`crate::cli::render::lsp`] points a diagnostic at one place rather than a span.
+/// A `place`d record (`path`/`line`/`col`) as an LSP [`Location`]: a zero-width range,
+/// as [`crate::cli::render::lsp`] points a diagnostic at one place.
 fn record_location(record: &Record, sources: &Sources) -> Option<Location> {
     let path = record.get("path").and_then(Json::as_str)?;
     let line = record.get("line").and_then(Json::as_u64)? as u32;
@@ -153,10 +140,8 @@ fn record_location(record: &Record, sources: &Sources) -> Option<Location> {
     Some(Location { uri: path_uri(path), range: Range { start: position, end: position } })
 }
 
-/// `textDocument/hover`: for a package or class name in its load, what the
-/// run knows about that file ([`load_hover`]); for a command,
-/// [`query::explain`]'s record(s): a usage line from the signature, the
-/// meanings when preamble and document differ, and where it comes from.
+/// `textDocument/hover`: a load's file ([`load_hover`]), or for a command the
+/// [`query::explain`] record: usage, meanings when preamble and document differ, origin.
 pub fn hover(analysis: &Analysis, doc: &Text, path: &str, position: Position) -> Option<Hover> {
     let pos = to_pos(doc, position);
     if let Some(markdown) = super::directive::hover(doc.line(pos.line), pos.col) {
@@ -262,9 +247,8 @@ fn environment_around(body: &str, at: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// The key under column `col` in the option list of a command (`\\captionsetup{aboveskip=}`):
-/// the family and package that define it, its type, default and choices as the run stored them
-/// ([`query::options`]), and what the mined manual says of it.
+/// The key under column `col` of a command's option list: its family and package,
+/// type, default and choices as the run stored them ([`query::options`]), and its manual entry.
 pub(super) fn key_hover(analysis: &Analysis, line: &str, col: u32) -> Option<String> {
     let at = crate::engine::source::byte_of_col(line, col).min(line.len());
     // the group the cursor stands in, still open there: a `[…]` closed before it holds no key here
@@ -484,7 +468,7 @@ pub(super) fn counted(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
-/// The database entry of the citation key `key`: what it names and every field.
+/// The database entry of the citation key `key`, with every field.
 pub(super) fn cite_hover(analysis: &Analysis, key: &str) -> Option<String> {
     let e = crate::plugins::bib::known(analysis).iter().find(|e| e.key == key.trim())?;
     let field = |names: &[&str]| e.fields.iter().find(|(n, _)| names.contains(&n.as_str())).map(|(_, v)| v.as_str());
@@ -1145,8 +1129,7 @@ pub(super) use crate::plugins::bib::model::style_file;
 /// `\documentclass`: its file and `\Provides…` line, the options it offers
 /// and the ones passed, what it defines, what it loads, and the run's
 /// diagnostics inside it.
-/// An option of a load on this line (`\usepackage[draft]{graphicx}`): where the package declares
-/// it and what its manual says of it.
+/// An option of a load on this line (`\usepackage[draft]{graphicx}`): its declaration and manual entry.
 fn option_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option<String> {
     let line = doc.line(pos.line);
     let before = &line[..crate::engine::source::byte_of_col(line, pos.col).min(line.len())];
@@ -1304,10 +1287,8 @@ fn typed_target(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, word: &st
     at(def.span)
 }
 
-/// `\input`/`\include`/`\usepackage`/`\documentclass`: the resolved file for
-/// the load whose command or argument the cursor sits on, from
-/// `analysis.facts.loads` (the run's own resolution). `None` off a load line
-/// or if it never resolved.
+/// The file the load under the cursor resolved to (`analysis.facts.loads`), for
+/// `\input`, `\include`, `\usepackage` and `\documentclass`. `None` off a load or unresolved.
 fn load_target(analysis: &Analysis, path: &str, pos: Pos, word: &str) -> Option<GotoDefinitionResponse> {
     let candidates: Vec<_> = analysis
         .facts
@@ -1361,10 +1342,9 @@ fn file_target(analysis: &Analysis, doc: &Text, pos: Pos) -> Option<GotoDefiniti
     }]))
 }
 
-/// `textDocument/definition`: the load target ([`load_target`]) if the
-/// cursor sits on one; else every definition site [`query::explain`] knows
-/// for the control sequence under the cursor, or the `\label`, `\bibitem`
-/// or bibliography entry a key names.
+/// `textDocument/definition`: the load target ([`load_target`]) if the cursor is on one;
+/// else the definition sites [`query::explain`] knows for the control sequence, or the
+/// `\label`, `\bibitem` or bibliography entry a key names.
 pub fn definition(analysis: &Analysis, doc: &Text, path: &str, position: Position) -> Option<GotoDefinitionResponse> {
     let pos = to_pos(doc, position);
     let (name, is_command) = code_word(analysis, doc, path, pos)?;
@@ -1415,16 +1395,14 @@ pub fn definition(analysis: &Analysis, doc: &Text, path: &str, position: Positio
         // An environment name is defined as a control sequence.
         if keys.is_empty() { query::explain(analysis, std::slice::from_ref(&name), true).ok()?.0 } else { keys }
     };
-    // A key declared through a macro of the project has two places: the
-    // call in the file and the text the macro expanded to.
+    // A key declared through a project macro has two places: the call and the expansion.
     let expanded: Vec<Record> =
         records.iter().filter_map(|r| r.get("expanded").and_then(Json::as_object).cloned()).collect();
     records.extend(expanded);
     // The kernel's own definition of a name the run redefines.
     let kernel = analysis.interner.lookup(&name).and_then(|s| analysis.kernel_sites.get(&s));
     records.extend(kernel.map(|span| query::place(analysis, *span)));
-    // A build file (`.bbl`, `.aux`) is derived from the sources: its sites
-    // count only when no source defines the name.
+    // A build file (`.bbl`, `.aux`) counts only when no source defines the name.
     let build = |r: &Record| r.get("path").and_then(Json::as_str).is_some_and(|p| analysis.build_file(Path::new(p)));
     if records.iter().any(|r| !build(r) && r.get("line").is_some()) {
         records.retain(|r| !build(r));
@@ -1486,11 +1464,9 @@ fn sites(analysis: &Analysis, name: &str, is_command: bool, declarations: bool) 
         .collect()
 }
 
-/// The sites of the name under the cursor that share its meaning: the
-/// definition the cursor is on or resolves to, and the calls that resolved
-/// to that same definition.  A redefinition or a same-named macro of another
-/// binding is left out.  Falls back to every site of the name when the cursor
-/// is on none of them.
+/// The sites of the name under the cursor that share its meaning: its definition and the
+/// calls resolving to it, not a redefinition or another binding. Falls back to every site
+/// of the name when the cursor is on none of them.
 fn bound_sites(
     analysis: &Analysis,
     path: &str,
@@ -1630,8 +1606,8 @@ pub fn rename(
     Ok(WorkspaceEdit { changes: Some(changes), ..Default::default() })
 }
 
-/// `workspace/symbol`: the document's own macro definitions, sections,
-/// labels and environments whose name contains `query`, case-insensitively.
+/// `workspace/symbol`: the document's macros, sections, labels and environments whose name
+/// contains `query`, case-insensitively.
 #[allow(deprecated)]
 pub fn workspace_symbols(analysis: &Analysis, query_text: &str) -> Vec<SymbolInformation> {
     let needle = query_text.to_lowercase();
@@ -1673,11 +1649,9 @@ pub fn workspace_symbols(analysis: &Analysis, query_text: &str) -> Vec<SymbolInf
     out
 }
 
-/// `textDocument/completion`.  Inside an argument, what the run saw the
-/// command do decides the list: the files it loaded (classes, packages,
-/// inputs), the keys its occurrences carry (environments, labels,
-/// citations, graphics), or the key family its optional argument feeds.
-/// Elsewhere, the commands in scope, ranked for a document author.
+/// `textDocument/completion`. Inside an argument the list follows what the run saw the command
+/// do: the files it loaded, the keys its occurrences carry, or the key family its optional
+/// argument feeds. Elsewhere, the commands in scope, ranked for a document author.
 pub fn completion(analysis: &Analysis, doc: &Text, path: &str, position: Position) -> CompletionResponse {
     let mut out = completion_at(analysis, doc, path, position);
     // an item that loads a library (`data.load`, an arrow tip's): its load joins this file's list
@@ -1826,8 +1800,7 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
     }
 }
 
-/// The control symbol `before` ends with (`\\`, `\,`), else none: a `\` and one character that is no letter
-/// there (tex.web §354), the `\` not itself the second half of a `\\`.
+/// The control symbol `before` ends with (`\\`, `\,`), else none (tex.web §354).
 fn control_symbol(before: &str, letters: &[char]) -> Option<char> {
     let mut back = before.chars().rev();
     let x = back.next().filter(|c| !c.is_alphabetic() && !c.is_whitespace() && !letters.contains(c))?;
@@ -1905,9 +1878,9 @@ fn item(label: String, kind: CompletionItemKind, detail: Option<String>, rank: u
     }
 }
 
-/// The names that fit each type [`super::type_at::type_at`] found at the cursor, the most precise
-/// type's first, and whether they were found by what they are as well ([`super::search`]): the
-/// editor then asks again as more is typed.
+/// The names fitting each type [`super::type_at::type_at`] found at the cursor, the most precise
+/// first, and whether they matched by content too ([`super::search`]); the editor asks again as
+/// more is typed.
 fn typed_items(
     analysis: &Analysis,
     doc: &Text,
@@ -1981,7 +1954,7 @@ fn typed_items(
                 files(analysis, file_exts(analysis, ty).into_iter(), typed.trim())
             }
             _ if !hit.prefix.is_empty() => {
-                // what the source made it from (a node's `{content}` and line), never the internal name pgf keeps it as
+                // the source text (a node's `{content}` and line), not pgf's internal name
                 (defined_with(analysis, &hit.prefix, typed).into_iter())
                     .map(|n| {
                         let what = made_at(analysis, &format!("{}{n}", hit.prefix), &n);
@@ -2002,8 +1975,8 @@ fn described(it: &CompletionItem) -> String {
     [it.detail.as_deref(), about].into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
-/// `\usepackage[…]{name}`: the options of the package named after the cursor, after `key=` the
-/// values the run saw and the files of the kind it loaded by that value (biblatex's `style=` a `.bbx`).
+/// `\usepackage[…]{name}`: the package's options; after `key=` the values the run saw and the
+/// files of the kind it loaded by that value (biblatex's `style=` a `.bbx`).
 pub(super) fn package_options(analysis: &Analysis, arg: &Arg, after: &str) -> Vec<CompletionItem> {
     let close = after.find(']').map_or(after.len(), |i| i + 1);
     let named = crate::analysis::roles::braced_groups(&after[close..]);
@@ -2026,8 +1999,7 @@ pub(super) fn package_options(analysis: &Analysis, arg: &Arg, after: &str) -> Ve
     options.map(|(key, d)| item(key, CompletionItemKind::PROPERTY, Some(detail(d)), 0)).collect()
 }
 
-/// A `[…]` key list of a command or environment: after `key=` the tips, patterns, colors or nodes
-/// the key hands pgf; else the keys, or the default of an optional argument.
+/// A `[…]` key list: after `key=` the values pgf takes for it; else the keys, or an optional argument's default.
 pub(super) fn bracket_keys(analysis: &Analysis, doc: &Text, arg: &Arg) -> Vec<CompletionItem> {
     let _ = doc;
     let target = key_list_owner(arg).unwrap_or_else(|| arg.cmd.to_string());
@@ -2116,14 +2088,13 @@ fn cite_items(analysis: &Analysis, typed: &str) -> Vec<CompletionItem> {
 }
 
 /// The environments open at the `\begin`/`\end`, then every one defined at the cursor; after
-/// `\begin{` as a snippet with its arguments and `\end`.
+/// `\begin{` a snippet with its arguments and `\end`.
 fn environment_items(analysis: &Analysis, doc: &Text, arg: &Arg, after: &str, pos: Pos) -> Vec<CompletionItem> {
     let mut out = Vec::new();
     let open = open_environments(analysis, (pos.line, arg.col));
     let snippet = arg.cmd == "begin";
     let close = after.starts_with('}');
-    // A name already written after the cursor stays as it is. Text that only follows
-    // it (a comment, a word after a space) is not part of the name.
+    // A name already written after the cursor stays. Text after a comment or a space is no part of it.
     let fresh = close || !after.starts_with(|c: char| c.is_alphanumeric() || ":-_./*@".contains(c));
     let here = open.iter().rev().enumerate().filter(|_| !snippet);
     out.extend(here.map(|(i, e)| item(e.clone(), CompletionItemKind::MODULE, Some("open here".into()), i)));
@@ -2140,8 +2111,7 @@ fn environment_items(analysis: &Analysis, doc: &Text, arg: &Arg, after: &str, po
                 start: to_lsp(doc, Pos::new(pos.line, pos.col - typed)),
                 end: to_lsp(doc, Pos::new(pos.line, pos.col + close as u32)),
             };
-            // Arguments already written after the name stay where they are: the `\end` goes
-            // behind them, on the next line, and no placeholder is added.
+            // Arguments already written stay; the `\end` goes after them, on the next line.
             let written = after[close as usize..].trim_start().starts_with(['{', '[']);
             let new_text = if written {
                 let end = Pos::new(pos.line, pos.col + crate::engine::source::columns(after) as u32);
@@ -2182,8 +2152,8 @@ fn environment_items(analysis: &Analysis, doc: &Text, arg: &Arg, after: &str, po
     out
 }
 
-/// Whether a stored key is set with a value (`key=…`): not a switch, a
-/// family or a key with a default, and code or a style only when it reads `#1`.
+/// Whether a stored key takes a value (`key=…`): not a switch, a family, or a key with a
+/// default, and code or a style only when it reads `#1`.
 fn takes_value(r: &Record) -> bool {
     let f = |k: &str| r.get(k).and_then(Json::as_str).unwrap_or_default();
     match f("kind") {
@@ -2307,10 +2277,9 @@ fn drawn_items(analysis: &Analysis, path: &str, kinds: &[Stroke]) -> Vec<Complet
     out
 }
 
-/// Inside `(` (`\\draw (a) -- (`): the kinds of names that `(…)` groups in
-/// statements of the same command formed elsewhere in the document
-/// ([`crate::analysis::facts::Facts::slots`]). After `name.` the anchors of a node's shape, as pgf
-/// keeps them (`pgf@sh@ns@⟨node⟩` holds the shape, `pgf@anchor@⟨shape⟩@⟨anchor⟩` each anchor).
+/// Inside `(` (`\\draw (a) -- (`): the kinds of names `(…)` groups in this command's
+/// statements elsewhere ([`crate::analysis::facts::Facts::slots`]). After `name.` the anchors
+/// of a node's shape (`pgf@sh@ns@⟨node⟩` holds the shape, `pgf@anchor@⟨shape⟩@⟨anchor⟩` each anchor).
 pub(super) fn node_hits(analysis: &Analysis, doc: &Text, pos: Pos) -> Vec<super::type_at::Hit> {
     let hit =
         |prefix: String| super::type_at::Hit { prefix, ..super::type_at::Hit::of(crate::analysis::roles::Ty::Name) };
@@ -2389,9 +2358,8 @@ fn defined_with(analysis: &Analysis, prefix: &str, typed: &str) -> BTreeSet<Stri
         .collect()
 }
 
-/// The names of the nodes the document made that start with `typed`, as pgf
-/// keeps them (`\pgf@sh@ns@⟨name⟩`). pgf's own (`current subpath start`) are
-/// defined by its library code.
+/// The node names the document made that start with `typed` (`\pgf@sh@ns@⟨name⟩`).
+/// pgf's own names are defined by its library code, not listed.
 fn node_names<'a>(analysis: &'a Analysis, typed: &str) -> BTreeSet<&'a str> {
     (analysis.facts.defs.iter())
         .filter(|d| crate::queries::query::origin(analysis, d.span.file) == "document")
@@ -2632,7 +2600,7 @@ fn file_exts(analysis: &Analysis, ty: crate::analysis::roles::Ty) -> Option<Exts
     use crate::analysis::roles::{FileKind, Ty};
     let Ty::File(kind) = ty else { return None };
     match kind {
-        // The extensions graphics tries (`\Gin@extensions` at the end of the run) and those the run's own graphics had.
+        // What graphics tries (`\Gin@extensions`) and what the run's own graphics had.
         FileKind::Graphic => {
             let occ =
                 analysis.facts.occurrences.iter().filter(|o| o.kind == crate::engine::builtins::OccKind::Graphics);
@@ -2749,7 +2717,7 @@ fn files(analysis: &Analysis, kinds: impl Iterator<Item = Exts>, typed: &str) ->
             Some((stem, ext)) => loader(analysis, ext, stem),
             None => Some(listed.join(", ")),
         };
-        // Reading each file's identification is for a list one can read.
+        // Identifying each file is only for a list one can read.
         let identify = found.len() <= analysis.settings.conventions.completion.identified;
         out.extend(found.into_iter().map(|((tier, cost), rank, n, file)| {
             let mut detail = detail(&n);
@@ -2869,11 +2837,8 @@ fn head(path: &std::path::Path) -> Option<String> {
     Some(String::from_utf8_lossy(&head).into_owned())
 }
 
-/// The engines a file says, in its code, it needs: `\RequireLuaTeX`, or a
-/// message that it "requires either XeTeX or LuaTeX" (fontspec), "LuaTeX is
-/// required" (luacode), "Use XeLaTeX or LuaLaTeX instead" (unicode-math); "Don't use XeTeX" is
-/// no such message. A
-/// convention read off its first lines; none found means any engine.
+/// The engines a file says it needs: `\RequireLuaTeX`, or a message such as "requires either
+/// XeTeX or LuaTeX" (fontspec). "Don't use XeTeX" is no such message. None found means any engine.
 fn needs(head: &str) -> Vec<crate::project::config::Engine> {
     use crate::project::config::Engine;
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -2971,10 +2936,9 @@ fn open_environments(analysis: &Analysis, at: (u32, u32)) -> Vec<String> {
     stack
 }
 
-/// The names of a `\begin{…}` and its `\end{…}`, when `position` is in
-/// one, to edit together (LSP linked editing). They pair by nesting, not
-/// by name, so the link holds while a name is retyped. Read from the text
-/// as it is now: a run would lag behind the typing.
+/// The names of a `\begin{…}` and its `\end{…}` to edit together (LSP linked editing).
+/// They pair by nesting, not by name, so the link holds while a name is retyped. Read from
+/// the text as it is now: a run would lag behind the typing.
 pub fn linked_environment(text: &str, position: Position) -> Option<lsp_types::LinkedEditingRanges> {
     static ENV: OnceLock<Regex> = OnceLock::new();
     let env = ENV.get_or_init(|| Regex::new(r"\\(begin|end)\s*\{([^{}%]*)\}").unwrap());
@@ -3010,9 +2974,8 @@ pub(super) fn uncommented(line: &str) -> &str {
     line
 }
 
-/// Environments defined at `pos`: the run's `\X`/`\endX` pairs (what
-/// `\begin` looks up), less the ones the document defines only later, each
-/// with whether its code reaches what `\item` reads (a list).
+/// Environments defined at `pos`: the run's `\X`/`\endX` pairs, less those the document defines
+/// only later, each with whether its code reaches `\item` (a list).
 pub(super) fn environments(analysis: &Analysis, pos: Pos) -> Vec<(String, bool)> {
     let later = |sym| {
         let defs: Vec<_> = analysis.facts.defs.iter().filter(|d| d.name == sym).collect();
@@ -3039,10 +3002,9 @@ pub(super) fn environments(analysis: &Analysis, pos: Pos) -> Vec<(String, bool)>
     out
 }
 
-/// The names the bodies of `name`'s code spell (or build with `\csname`), breadth-first through the
-/// meanings the run ended with, up to `limit` macros; a name a body assigns is not reached, nor, unless
-/// `copies`, the one a `\let` copies: a saved meaning (`\let\tikz@origmatrix=\matrix`) is not run,
-/// though an alias called later is (`\let\x\list` then `\x`).
+/// The names `name`'s code reaches (also those built with `\csname`), breadth-first through the
+/// final meanings, up to `limit` macros. A name a body assigns is not reached, nor a saved
+/// meaning (`\let\tikz@origmatrix=\matrix`); an alias called later is (`\let\x\list` then `\x`).
 pub(super) fn body_reach(
     analysis: &Analysis,
     name: &str,
@@ -3398,10 +3360,9 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, typed: &str, env: bool) -> Ve
         .collect()
 }
 
-/// Math-only items (`data.math`, tex.web § 1046) typed at `pos` in text, as the run set the text around
-/// it, write their math's delimiters ([`crate::linter::shared::inline_math`]), the caret inside: their
-/// edit takes the `\\` and the name typed (`data.wrap`). Pins `\\sum` taken in a paragraph giving TeX's
-/// `Missing $ inserted`.
+/// Math-only items (`data.math`, tex.web § 1046) typed at `pos` in text write their math's delimiters
+/// ([`crate::linter::shared::inline_math`]), the caret inside, and take the `\\` and the name typed
+/// (`data.wrap`). `\\sum` in a paragraph would give TeX's `Missing $ inserted`.
 fn wrap_math(
     analysis: &Analysis,
     doc: &Text,
@@ -3526,8 +3487,8 @@ fn in_math(doc: &Text, pos: Pos, environments: &[String]) -> bool {
     open.is_some()
 }
 
-/// An expl3 name typed up to its signature (`tl_set:N`): each letter that may come next, with what
-/// it says of the argument, as the `conventions.signatures` setting has them.
+/// An expl3 name typed up to its signature (`tl_set:N`): each letter that may come next, with
+/// what it says of the argument (`conventions.signatures`).
 fn signature_items(analysis: &Analysis, typed: &str) -> Vec<CompletionItem> {
     let Some((_, sig)) = typed.split_once(':') else { return Vec::new() };
     if !sig.chars().all(|c| c.is_ascii_alphabetic()) {

@@ -1,5 +1,6 @@
-//! The frames of a film read off `satex trace`, so any document can be stepped through without writing a film by hand:
-//! `{{steps: FILE}}` for the whole run, `{{inside: FILE LINE:COL}}` for what one command runs in the kernel and the
+//! The frames of a film read off `satex trace`, so any document can be stepped
+//! through without a hand-written film: `{{steps: FILE}}` for the whole run,
+//! `{{inside: FILE LINE:COL}}` for what one command runs in the kernel and the
 //! packages (film.rs, `inner`).
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -14,8 +15,9 @@ const INSIDE: usize = 10;
 /// The names last given a meaning, as many as the store shows.
 const NAMES: usize = 7;
 
-/// A trace record with only the fields a film reads: a run with `--include-internal` prints some 400 MB of JSON,
-/// and kept whole, four of them at once took the site build past its memory.
+/// A trace record with only the fields a film reads. A run with
+/// `--include-internal` prints some 400 MB of JSON, and kept whole, four at once
+/// took the site build past its memory.
 #[derive(serde::Deserialize, serde::Serialize)]
 struct Record {
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -72,8 +74,8 @@ fn flat(text: &str) -> String {
     text.replace('#', "#35;") // not prose
 }
 
-/// A meaning as `\meaning` words it, without the words all macros have. What the run knows only as one of several
-/// is told as such.
+/// A meaning as `\meaning` words it, without the words all macros have. A meaning
+/// known as one of several is told as such.
 fn meaning(text: &str) -> (String, bool) {
     if text.contains("unknown") || text.contains("one of:") {
         return ("one of several texts".into(), true);
@@ -114,8 +116,8 @@ fn inner(steps: &[&Value], at: &str) -> String {
     out
 }
 
-/// The steps the command at step `from` runs in its own body, up to step `to`: one level down, without the glue
-/// (`\expandafter`, `\fi`) that changes nothing.
+/// The steps the command at step `from` runs in its own body, up to step `to`:
+/// one level down, without the glue (`\expandafter`, `\fi`) that changes nothing.
 fn inside(all: &[Value], from: usize, to: usize) -> Vec<&Value> {
     let start = all.partition_point(|r| num(r, "index") <= from);
     let depth = start.checked_sub(1).map_or(0, |i| num(&all[i], "depth"));

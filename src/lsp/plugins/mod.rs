@@ -1,10 +1,8 @@
-//! Type plugins: editor features triggered by a type of the lattice at a
-//! position ([`super::type_at`]), never by a command's name or a text pattern.
-//! Each feature is optional: hover, completion, code actions, a view (a
-//! dialog as JSON that the playground and the VS Code webview render with one
-//! component), document colors and inlay hints. `satex.yaml`'s
-//! `type_plugins.<name>` switches and tunes each; `satex query type-plugins`
-//! lists them.
+//! Type plugins: editor features triggered by a lattice type at a position
+//! ([`super::type_at`]), never by a command's name or a text pattern. Each feature is
+//! optional: hover, completion, code actions, a view (a dialog as JSON, rendered by the
+//! playground and the VS Code webview), document colors and inlay hints. `satex.yaml`'s
+//! `type_plugins.<name>` tunes each; `satex query type-plugins` lists them.
 
 mod bibliography;
 mod class;
@@ -204,7 +202,7 @@ fn context<'a>(analysis: &'a Analysis, doc: &'a Text, path: &'a str, pos: Pos, a
     Cx { analysis, doc, path, pos, at }
 }
 
-/// The first plugin hover at `pos`, and the plugins' links beside it: `at` from [`super::type_at::type_at`] at the end of the word.
+/// The first plugin hover at `pos`, and the links beside it: `at` from [`super::type_at::type_at`] at the word's end.
 pub(super) fn hover(
     analysis: &Analysis,
     doc: &Text,
@@ -424,9 +422,9 @@ pub(super) struct New {
     pub preamble: Option<TextEdit>,
 }
 
-/// The edit that loads `name` (with `options`) for code a widget writes: none when the run loaded it or
-/// the text loads it already (an edit the run has not seen), else `\usepackage[options]{name}` on its own
-/// line before `\begin{document}`. `Err` names the package when this file has no `\begin{document}`.
+/// The edit that loads `name` (with `options`) for code a widget writes: none when the run
+/// loaded it, or the text does (an edit the run has not seen), else `\usepackage[options]{name}`
+/// on its own line before `\begin{document}`. `Err` names the package when this file has none.
 pub(super) fn ensure_package(
     analysis: &Analysis,
     doc: &Text,
@@ -443,8 +441,8 @@ pub(super) fn ensure_package(
     Ok(Some(TextEdit { range: Range { start: p, end: p }, new_text }))
 }
 
-/// Whether the run read `file` in the document's body: an `\input` after `\begin{document}`, itself or through the
-/// files that read it (a chapter's blank line takes a new picture as the root's body does).
+/// Whether the run read `file` in the document's body: an `\input` after `\begin{document}`,
+/// itself or through a file that reads it (a chapter's blank line takes a new picture as the root's body does).
 fn read_in_body(analysis: &Analysis, file: crate::engine::tex::FileId) -> bool {
     let Some(begin) = crate::linter::shared::document_start(analysis) else { return false };
     let mut f = file;
@@ -521,11 +519,11 @@ pub(super) fn hover_types(analysis: &Analysis, doc: &Text, path: &str, pos: Pos)
     found
 }
 
-/// The integrations, and what each renders of a feature kind: one letter per integration in this
-/// order, `f` full, `p` partial, `n` none. IntelliJ (LSP4IJ, `editors/intellij`) has no webview and
-/// its lens commands (`satex.openView`) are client-side, so lenses show and do nothing. A plain LSP
-/// client has no dialog: code actions and hovers stand in. Features not listed here (`reuse`,
-/// `build`) are not the editor's.
+/// The integrations and what each renders of a feature kind: one letter per integration in
+/// this order, `f` full, `p` partial, `n` none. IntelliJ (LSP4IJ, `editors/intellij`) has no
+/// webview, and its lens commands (`satex.openView`) are client-side: lenses show and do
+/// nothing. A plain LSP client has no dialog: code actions and hovers stand in. Features not
+/// listed (`reuse`, `build`) are not the editor's.
 pub const INTEGRATIONS: &[(&str, &str)] = &[
     ("playground", "Playground"),
     ("gui", "satex gui"),
@@ -890,9 +888,9 @@ pub(super) fn field(cx: &Cx, name: &str, value: &str, from: usize, to: usize, te
 mod tests {
     use super::*;
 
-    /// A plugin with commands of its own (`opened_by`) shows a lens, a hover link and a manager for them, so it
-    /// lists all three: the wiki's support table and `satex query type-plugins` read the list. The glossary
-    /// left out its lens and its hover, tagging its hover.
+    /// A plugin with commands of its own (`opened_by`) shows a lens, a hover link and a manager,
+    /// so it lists all three: the wiki's support table and `satex query type-plugins` read the list.
+    /// The glossary left out its lens and its hover, tagging its hover.
     #[test]
     fn a_manager_with_commands_lists_its_lens_and_hover() {
         for p in PLUGINS.iter().filter(|p| p.opened_by().is_some()) {

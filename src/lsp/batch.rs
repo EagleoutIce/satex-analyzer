@@ -1,9 +1,7 @@
-//! The server one message at a time: each JSON-RPC message in, the messages
-//! it causes out, with no thread of its own. The browser playground runs it
-//! through `satex_lsp` (`wasm.rs`), `satex gui` through `satex lsp --lines`
-//! ([`lines`]). An edit only updates the text, so a hover or a completion
-//! asked while typing is answered from the last analysis. The page sends
-//! `satex/analyze` once the typing pauses.
+//! The server, one message at a time, with no thread of its own: the playground
+//! runs it through `satex_lsp` (`wasm.rs`), `satex gui` through `satex lsp --lines`
+//! ([`lines`]). An edit only updates the text, so a question asked while typing is
+//! answered from the last analysis. The page sends `satex/analyze` once typing pauses.
 
 use lsp_server::{Message, Notification, Response};
 
@@ -29,8 +27,7 @@ impl Batch {
 
     pub(super) fn message(&mut self, text: &str) -> Vec<Out> {
         let engine = &mut self.engine;
-        // What the last run replaced is freed before a question, not before the next text's run
-        // (the page's questions follow a run's results; a text typed meanwhile goes first).
+        // Buried results are freed before a question, not before the next text's run.
         let message = match super::frames::parse(text.as_bytes()) {
             Ok(message) => message,
             Err(error) => return vec![Out::Refused(error)],
@@ -47,9 +44,8 @@ impl Batch {
                     let found = super::linked(&req, |uri| engine.docs.get(uri).map(|d| &d.text));
                     Response::new_ok(req.id, found.unwrap_or(serde_json::Value::Null))
                 }
-                // A question about the text: a newer text abandons it (`probe::abandonable`), so the
-                // newer text's run never waits for it; answered `null`, as the page answers a question
-                // it dropped before it began.
+                // A question a newer text abandons (`probe::abandonable`) is answered `null`,
+                // as the page answers a question it dropped.
                 _ if read_only(&req) => {
                     let (id, stale) = (req.id.clone(), engine.newer_text());
                     let answer = crate::analysis::probe::abandonable(stale, || {
@@ -72,9 +68,9 @@ impl Batch {
                 ),
             })],
             // `{"files": true}`: files outside the documents changed, so all run again.
-            // `{"first": URI}`: the document the page shows, analyzed before the others.
-            // Only that one where it was edited: `satex/more` then says others wait, for a `satex/analyze` of
-            // their own (an input no root reads any more took the page's findings and answers a minute).
+            // `{"first": URI}`: the document the page shows, analyzed before the others if edited;
+            // `satex/more` then says the others wait for a `satex/analyze` of their own. Unread
+            // inputs would otherwise take the findings and answer a minute late.
             // `{"typeset": URI}`: its typeset rows go out as `satex/typesetRows` once its run ends.
             Message::Notification(not) if not.method == "satex/analyze" => {
                 engine.typeset.early = not.params.get("typeset").and_then(|f| f.as_str()).and_then(|f| f.parse().ok());
@@ -86,9 +82,8 @@ impl Batch {
                 if let Some(first) = first.as_ref().filter(|f| engine.dirty.contains(f)) {
                     engine.first(first);
                 }
-                // The page waits for the shown file's findings to end its run: a run that
-                // published nothing new there (a file switch, a reused run) sends them again,
-                // of the text's version, where they are of the analysis that text has.
+                // The page waits for the shown file's findings to end its run. A run that
+                // published nothing new (a file switch, a reused run) resends them, with the text's version.
                 let last = |e: &super::Engine| {
                     let f = first.as_ref().filter(|f| !e.dirty.contains(f))?;
                     let (run, p) = e.published.get(f)?;
@@ -113,8 +108,7 @@ impl Batch {
                 }
                 vec![]
             }
-            // An opened document waits for `satex/analyze` too: the page
-            // opens a project's files together and asks for one run.
+            // Opened documents also wait for `satex/analyze`: the page opens a project's files together.
             Message::Notification(not) => {
                 if let Some(m) = notification(not, |uri| engine.docs.get(uri).map(|d| d.text.as_str())) {
                     engine.step(m);
@@ -155,10 +149,9 @@ fn read_only(req: &lsp_server::Request) -> bool {
 #[cfg(not(target_os = "emscripten"))]
 const CANCEL: &str = "{\"cancel\"";
 
-/// `satex lsp --lines`: one message per line on stdin. Per message it
-/// writes a `satex/status` line for each step of the work and each
-/// notification of a run that ended (JSON objects), then the replies (a JSON array). A line `{"cancel":true}` stops the
-/// run under way, as a newer text does. The end of stdin stops it too.
+/// `satex lsp --lines`: one message per stdin line. Per message it writes a `satex/status` line
+/// per step, and each notification of an ended run (JSON objects), then the replies (a JSON array).
+/// `{"cancel":true}` stops the run under way, as a newer text does. Closed stdin stops it too.
 #[cfg(not(target_os = "emscripten"))]
 pub fn lines(
     cfg: crate::project::config::Config,

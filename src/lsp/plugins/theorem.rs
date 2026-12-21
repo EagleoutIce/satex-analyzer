@@ -1,10 +1,9 @@
-//! Theorem-like environments: the environments a document call defined together with their
-//! number (`\the⟨env⟩`), whatever the package (`\newtheorem`, `\declaretheorem`,
-//! `\newtcbtheorem`). Kinds with their counter, the counter they share or the one they are
-//! numbered within, and what sets them apart (a style); every instance with its labels and
-//! references. Renaming a kind rewrites its definition, every `\begin`/`\end` and the kinds
-//! that share its counter; numbering edits the group the document's own calls of that command
-//! use for it.
+//! Theorem-like environments with their number (`\the⟨env⟩`), whatever the package
+//! (`\newtheorem`, `\declaretheorem`, `\newtcbtheorem`). Kinds with their counter,
+//! the counter they share or the one they are numbered within, and their style.
+//! Every instance with its labels and references. Renaming a kind rewrites its
+//! definition, every `\begin`/`\end` and the kinds sharing its counter. Numbering
+//! edits the group the document's own calls of that command use for it.
 
 use super::{Cx, Group, Hit, TypePlugin, call_at, edit_of, key_values, unbraced};
 use crate::analysis::machine::Analysis;
@@ -90,8 +89,8 @@ struct Kind {
     body: BTreeSet<String>,
 }
 
-/// Every environment a document call defined together with a `\the⟨env⟩`, and every other
-/// environment the same command defined (unnumbered ones).
+/// Every environment a document call defined with a `\the⟨env⟩`, and every
+/// other environment the same command defined (unnumbered ones).
 fn kinds(cx: &Cx) -> Vec<Kind> {
     let a = cx.analysis;
     use crate::engine::builtins::LoadKind;
@@ -389,9 +388,9 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
     }))
 }
 
-/// The head the run typeset for each instance of this file, by its `\\begin` line: the
-/// characters set first from the instance's lines, all at one place (where the body's first
-/// character started the paragraph), without that character.
+/// The head the run typeset for each instance of this file, by its `\\begin`
+/// line: the characters set first from the instance's lines, at the place where
+/// the body's first character started the paragraph, without that character.
 fn heads(cx: &Cx, all: &[Kind]) -> std::collections::HashMap<u32, String> {
     let (a, mut out) = (cx.analysis, std::collections::HashMap::new());
     let Some(file) = cx.file() else { return out };
@@ -438,8 +437,8 @@ fn heads(cx: &Cx, all: &[Kind]) -> std::collections::HashMap<u32, String> {
     out
 }
 
-/// One instance from its `\\begin` on line `b`: its number as typeset, its note, labels and the
-/// places that reference them.
+/// One instance from its `\\begin` on line `b`: its number as typeset, note,
+/// labels and the places that reference them.
 fn instance(
     cx: &Cx,
     numbers: &super::super::labels::Labels,
@@ -477,8 +476,8 @@ fn instance(
     })
 }
 
-/// A new kind, written like the document's first call of each command with positional
-/// numbering slots, after the last kind: its name, title and numbering.
+/// A new kind, written like the document's first call of each command with
+/// positional numbering slots, after the last kind.
 fn add(cx: &Cx, all: &[Kind], slots: &[(String, &str, Slot)], counters: &[String]) -> Option<Json> {
     let text = cx.doc.body();
     let last = all.iter().filter_map(|k| k.call.as_ref()).map(|c| super::lines_of(text, c.0, c.2).1).max()?;
@@ -550,9 +549,9 @@ fn add(cx: &Cx, all: &[Kind], slots: &[(String, &str, Slot)], counters: &[String
     (!kinds.is_empty()).then(|| json!({ "title": "New environment", "kinds": kinds }))
 }
 
-/// `n`'s numbering slot `slot` set to counter `c`: the `[…]` it writes (`was`), else a new `[c]`
-/// after its `slot.0`th braced argument, or `key=c` in the key list of argument `slot.0`. The
-/// index of the argument written.
+/// `n`'s numbering slot `slot` set to counter `c`: the `[…]` it writes (`was`),
+/// else a new `[c]` after its `slot.0`th braced argument, or `key=c` in the key
+/// list of argument `slot.0`. Returns the index of the argument written.
 fn set_slot(n: &mut Node, slot: &Slot, was: Option<Slot>, c: &str) -> Option<usize> {
     let Some(key) = &slot.1 else {
         if let Some((j, _)) = was.filter(|s| s.1.is_none()) {

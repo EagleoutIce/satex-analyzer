@@ -1,11 +1,8 @@
-//! Finding a completion item by what it is as well as by its name: a
-//! package by its description, a citation by its title, a label by its
-//! caption. Typos are forgiven by edit distance on word prefixes.
+//! Finds a completion item by what it is as well as by its name: a package by its description,
+//! a citation by its title, a label by its caption. Typos are forgiven by edit distance on word prefixes.
 //!
-//! An item ranks by the best way it matches, then by a cost inside that way:
-//! the name itself, its start, a part of it, its letters in order or a near
-//! spelling of it, then every typed word starting a word of the text, then
-//! every typed word near one.
+//! An item ranks by its best match, then by cost within that match: the name itself, its start,
+//! a part of it, its letters in order or a near spelling, then typed words starting a word of the text, then typed words near one.
 
 use lsp_types::CompletionItem;
 
@@ -53,7 +50,7 @@ impl Entry {
         if subsequence(name, q, allowed(q.chars().count()) + 1) {
             return Some((Tier::NameFuzzy, 300 + len));
         }
-        // every typed word must start a word of the text: the first one's place is the cost
+        // Every typed word must start a word of the text: the first one's place is the cost.
         let at = |exact: bool| -> Option<u32> {
             let mut cost = 0;
             for (k, w) in query.words.iter().enumerate() {
@@ -96,9 +93,8 @@ fn words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
 }
 
-/// Whether `typed`'s characters occur in `text` in order from its start, with
-/// at most `gaps` characters skipped between them (`tkzcd` for `tikz-cd`):
-/// more would let a long name hold any word's letters.
+/// Whether `typed`'s characters occur in `text` in order from its start, with at most `gaps` characters
+/// skipped between them (`tkzcd` for `tikz-cd`). More would let a long name hold any word's letters.
 fn subsequence(text: &str, typed: &str, gaps: u32) -> bool {
     let mut it = text.chars();
     let mut skipped = 0;
@@ -124,11 +120,10 @@ fn allowed(n: usize) -> u32 {
     }
 }
 
-/// The longest typed word a typo is looked for in: rows of the distance table live on the stack.
+/// The longest typed word a typo is sought in: the table's rows live on the stack.
 const LONGEST: usize = 32;
 
-/// The fewest edits (insert, delete, substitute, swap neighbours) that turn
-/// `typed` into a prefix of `word`, when within what its length allows.
+/// The fewest edits (insert, delete, substitute, swap neighbours) turning `typed` into a prefix of `word`, if within what its length allows.
 fn near(typed: &str, word: &str) -> Option<u32> {
     let mut q = ['\0'; LONGEST];
     let mut n = 0;
@@ -172,10 +167,9 @@ fn near(typed: &str, word: &str) -> Option<u32> {
     (d <= max).then_some(d)
 }
 
-/// The items `typed` finds by their label or by `text` (what each is), best
-/// first, at most `limit`. Each is sorted by its tier and cost, the caller's
-/// order among equals, and filtered by what was typed, so an editor neither
-/// drops nor reorders what the text matched.
+/// The items `typed` finds by label or by `text` (what each is), best first, at most `limit`. Sorted by
+/// tier and cost, with the caller's order among equals. Filtered by what was typed, so an editor
+/// neither drops nor reorders what the text matched.
 pub fn found(
     items: Vec<CompletionItem>,
     typed: &str,
@@ -212,8 +206,7 @@ mod tests {
         Entry::new(name, text).score(&Query::new(typed)).map(|s| s.0)
     }
 
-    /// The order the ways of matching promise: the name exactly, its start,
-    /// a part, a near spelling, then the text's words exactly, then nearly.
+    /// The order of match tiers: the name exactly, its start, a part, a near spelling, then the text's words exactly, then nearly.
     #[test]
     fn tiers_rank_name_before_text() {
         assert_eq!(tier("tikz", "", "tikz"), Some(Tier::Exact));
@@ -228,7 +221,7 @@ mod tests {
         assert_eq!(tier("interactiveworkbook", "", "network"), None);
     }
 
-    /// Short words allow no typo (`ab` would find every two-letter word), longer ones one or two.
+    /// Short words allow no typo (`ab` would find every two-letter word). Longer ones allow one or two.
     #[test]
     fn typos_scale_with_length() {
         assert_eq!(near("ab", "ac"), None);
