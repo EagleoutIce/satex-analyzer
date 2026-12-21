@@ -25,7 +25,7 @@ A plugin implements only the features it has. The others keep their default, whi
 | `hover` | a Markdown card. The first enabled plugin that returns one wins |
 | `entry` | a link appended to the hover, from every plugin that has one |
 | `complete` | completion items. `None` leaves the hit to the next plugin or the core |
-| `actions` | code actions. Those of all plugins are merged, a repeated title once |
+| `actions` | code actions. Those of all plugins are collected, a repeated title once |
 | `view` | a dialog, see [Views](#views). Each plugin is asked once per position |
 | `lenses`, `colors`, `inlays` | whole-document features: code lenses, color swatches, inlay hints |
 | `opened_by`, `use_lines`, `manage`, `has_manager` | a manager of all names of one kind, as the glossary. `opened_by` names the commands that get its lens and hover link. `manage` builds the view without a position. `has_manager` must agree with `manage(cx).is_some()` |

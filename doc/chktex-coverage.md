@@ -4,13 +4,13 @@
 
 # chktex coverage
 
-[ChkTeX](https://www.nongnu.org/chktex/) reports numbered warnings about typography and style. It reads the source line by line. satex runs the document, so it sees the characters that reach the page, the mode each one was set in, and whether TeX joined them into a ligature.
+[ChkTeX](https://www.nongnu.org/chktex/) reports numbered warnings about typography and style. It reads the source line by line. SaTeX runs the document, so it sees the characters that reach the page, the mode each one was set in, and whether TeX joined them into a ligature.
 
-Every satex rule names the warning it follows, and each row below links to the rule's own explanation on [Lints](Lints). See [Primitive-coverage](Primitive-coverage) for how satex models the primitives a rule reads from, and [Domains](Domains) for the values it reads.
+Every SaTeX rule names the warning it follows, and each row below links to the rule's own explanation on [Lints](Lints). See [Primitive-coverage](Primitive-coverage) for how SaTeX models the primitives a rule reads from, and [Domains](Domains) for the values it reads.
 
 Source: [ChkTeX 1.7.9 manual, § 8](https://www.nongnu.org/chktex/).
 
-"chktex enables it" is the default chktex ships, from that manual: whether the warning is reported without `-w`. "satex enables it" is a different question answered from a different place, `satex.yaml`'s `lint_off`, and the two can and do disagree: a rule chktex is silent about by default may fire in satex, and a rule chktex reports by default may be off for some [profile](Configuration#profiles). See [Configuration](Configuration#profiles) for what the profiles are and what each one is for.
+"chktex enables it" is the default chktex ships, from that manual: whether the warning is reported without `-w`. "SaTeX enables it" asks something else. It follows `lint_off` in `satex.yaml`. The two columns can disagree. A rule chktex leaves off may fire in SaTeX. A rule chktex reports may be off in some [profile](Configuration#profiles). See [Configuration](Configuration#profiles) for what the profiles are and what each one is for.
 
 | # | chktex reports | chktex enables it | satex rule | satex enables it |
 | --- | --- | --- | --- | --- |
@@ -66,5 +66,5 @@ Source: [ChkTeX 1.7.9 manual, § 8](https://www.nongnu.org/chktex/).
 
 ## Not covered
 
-* Warning 14 (`Could not find argument for command`) is off by default in chktex and has no satex rule. satex reads arguments as TeX does and has no separate check for them.
-* ConTeXt warnings 47 and 48 are out of scope. satex interprets LaTeX and plain TeX.
+* Warning 14 (`Could not find argument for command`) is off by default in chktex and has no SaTeX rule. SaTeX reads arguments as TeX does and has no separate check for them.
+* ConTeXt warnings 47 and 48 are out of scope. SaTeX interprets LaTeX and plain TeX.

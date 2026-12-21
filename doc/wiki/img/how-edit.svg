@@ -1,3 +1,5 @@
+<!-- generated from doc/src/wiki/how/edit.film by satex-doc; do not edit -->
+
 <svg class="film" id="film-edit" data-hold="4" data-key="6" width="900" height="448" style="--w:900" viewBox="0 0 900 448" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="After an edit in line 5, SaTeX loads the state saved after line 3, runs lines 4 to 6 again, finds the state the last run had behind line 6, and takes over the rest of that run.">
 <style>
 .film{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#6e7781;--f-line:#d0d7de;--f-cs:#0550ae;--f-data:#0f766e;--f-new:#3b82f6;--f-open:#7c3aed}

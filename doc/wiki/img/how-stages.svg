@@ -1,3 +1,5 @@
+<!-- generated from doc/src/wiki/how/stages.map by satex-doc; do not edit -->
+
 <svg class="map" viewBox="0 0 900 118" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The twelve stages above, and below them the parts they read and write: the input I, the store E, the open groups S, the conditionals C, the mode M, the graph G and the facts F.">
 <style>
 .map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}

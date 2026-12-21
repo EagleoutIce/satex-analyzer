@@ -1,3 +1,5 @@
+<!-- generated from doc/src/wiki/tlver.md.in by satex-doc; do not edit -->
+
 # The TeX Live version database
 
 A document that runs on this machine's TeX Live may fail on an older or newer one. `\NewDocumentCommand` is in the kernel only since 2020. A package option may be new, or a package may be gone.

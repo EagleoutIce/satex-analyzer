@@ -1,3 +1,5 @@
+<!-- generated from doc/src/wiki/how/size.film by satex-doc; do not edit -->
+
 <svg class="film" id="film-size" data-hold="4" data-key="0" width="326.5" height="390" style="--w:326.5" viewBox="0 0 326.5 390" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The box of line 5 has a width of its own, \size takes it, and the test of line 6 compares it with 1cm.">
 <style>
 .film{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#6e7781;--f-line:#d0d7de;--f-cs:#0550ae;--f-data:#0f766e;--f-new:#3b82f6;--f-open:#7c3aed}

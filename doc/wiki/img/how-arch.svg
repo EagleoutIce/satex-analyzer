@@ -1,3 +1,5 @@
+<!-- generated from doc/src/wiki/how/arch.map by satex-doc; do not edit -->
+
 <svg class="map" viewBox="0 0 900 502" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The architecture of SaTeX as dataflow. The files of the project become characters, tokens, expanded tokens, executed commands and typeset pages. Each stage reads and writes the state of the path: input, store, groups, conditionals and mode. The machine copies and joins states, every step adds to the graph and the facts, and lints, queries and the editor read those.">
 <style>
 .map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}

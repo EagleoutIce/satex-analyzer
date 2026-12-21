@@ -10,14 +10,14 @@ The extension lives in `editors/vscode/`. Other editors: [IntelliJ](intellij.md)
 
 ## Features
 
-- Starts [`satex lsp`](lsp.md) over stdio for LaTeX, TeX and BibTeX files, at a lower priority and with a memory limit (`satex.server.maxMemory`).
+- Starts [`satex lsp`](lsp.md) over stdio for LaTeX, TeX and BibTeX files, at a lower priority and with a memory limit (`satex.server.maxMemory`). The widgets, the status bar and the cache report use the server's [custom messages](lsp.md#custom-messages).
 - A satex view in the activity bar with the actions: widgets, Library, project settings, findings, caches, compile, trace and restart.
 - A status bar entry: what satex caches or analyzes (`caching pdftex kernel`), then its errors and warnings. A click shows the cache report while satex works, else the Problems view. The kernel cache is built once on first use.
 - Hovers are kept and answered at once, also while an edit is analyzed. The names a document uses most are prepared while satex is idle.
 - With LaTeX Workshop installed, satex offers once to turn its chktex linting off, so a finding is not reported twice.
-- `satex: Trace Expansion Here` (`satex.traceAtCursor`): traces what the selection, or the control sequence at the cursor, expands to at that position and shows the steps beside the editor.
-- `satex: Compile` (`satex.compile`): builds the root document, streams the build output to the "satex build" channel and shows the findings as diagnostics.
-- Widgets sit where you are. A code lens above each table, figure and plugin view says `Edit table…`, `Edit image…` or `Edit placement…`. A tabular without rows has one too. The same entries are code actions (`Ctrl+.`) and hover links. A [editor plugin](type-plugins.md) switches its lens off in `satex.yaml` (`type_plugins`). `satex: Open Widget…` lists them all.
+- `satex: Trace Expansion Here` (`satex.traceAtCursor`): traces what the selection, or the control sequence at the cursor, expands to at that position and shows the steps beside the editor. It runs `satex trace --inject … --at … --format json` as a separate process, not through the language server.
+- `satex: Compile` (`satex.compile`): builds the root document with the `satex` binary, streams the build output to the "satex build" channel and shows the findings as diagnostics.
+- Widgets sit where you are. A code lens above each table, figure and plugin view says `Edit table…`, `Edit image…` or `Edit placement…`. A tabular without rows has one too. The same entries are code actions (`Ctrl+.`) and hover links. An [editor plugin](type-plugins.md) switches its lens off in `satex.yaml` (`type_plugins`). `satex: Open Widget…` lists them all.
 
 ## Requirements
 

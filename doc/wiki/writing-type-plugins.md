@@ -20,20 +20,39 @@ impl TypePlugin for Units {
 }
 ```
 
-`Cx` holds the run, the document, the position and the types found there. `Hit` is one of those types, with the text it is part of. The registry asks each enabled plugin whose `wants(hit)` is true. By default that means `types()` containing the hit's type. `complete` returns `None` to leave a hit to the next plugin. A plugin with no `types()` is triggered by the run's place (an environment the run reached, as `tikz`): it is asked once, with a `Ty::Bottom` hit, and finds its place with `pairs(analysis, path, environment)`. `lenses` adds code lenses to the whole document. An `incremental` plugin implements `reuse(edit)` instead: whether the last run still holds after the edit, `Fresh` (positions outside the edit stay), `Shifted` (the edited line's rest moves) or `Provisional`, decided from the run's facts and stated as a soundness condition on its doc comment.
+A plugin implements only the features it has. The others keep their default, which adds nothing.
+
+| Method | What it does |
+| --- | --- |
+| `hover` | a Markdown card. The first enabled plugin that returns one wins |
+| `entry` | a link appended to the hover, from every plugin that has one |
+| `complete` | completion items. `None` leaves the hit to the next plugin or the core |
+| `actions` | code actions. Those of all plugins are collected, a repeated title once |
+| `view` | a dialog, see [Views](#views). Each plugin is asked once per position |
+| `lenses`, `colors`, `inlays` | whole-document features: code lenses, color swatches, inlay hints |
+| `opened_by`, `use_lines`, `manage`, `has_manager` | a manager of all names of one kind, as the glossary. `opened_by` names the commands that get its lens and hover link. `manage` builds the view without a position. `has_manager` must agree with `manage(cx).is_some()` |
+| `reuse` | for an `incremental` plugin only, see below |
+
+`features()` must list exactly the methods you implement, by these names: `hover`, `complete`, `actions`, `view`, `colors`, `inlay`, `lens`, `dialog` and `manage`. The editor support table is built from it, and a test fails for a name it does not know.
+
+`Cx` holds the run (`analysis`), the document (`doc`), the file's `path`, the position `pos` and the types found there (`at`). `Hit` is one of those types: `ty`, the `prefix` and `suffix` the code adds to form the name, whether the code reads a `file` so named, whether the text `defines` the name, and whether it is a key's `value`. The typed text is `hit.typed`, else `cx.at.item.typed`.
+
+The registry asks each enabled plugin whose `wants(hit)` is true, in the order of `PLUGINS`. By default that means `types()` containing the hit's type. A plugin with no `types()` is triggered by the run's place (an environment the run reached, as `table` and `tikz`): it is asked once, with a `Ty::Bottom` hit, and finds its place with `pairs(analysis, path, environment)`. An `incremental` plugin implements `reuse(edit)` instead: whether the last run still holds after the edit, `Fresh` (positions outside the edit stay), `Shifted` (the edited line's rest moves) or `Provisional`. It is decided from the run's facts and stated as a soundness condition on its doc comment.
 
 Steps:
 
-1. Add the file and its entry in `PLUGINS` (`src/lsp/plugins/mod.rs`).
-2. Add `pub <name>: Switch` to `TypePlugins` (`src/project/config.rs`), or a struct of its own with `enabled: bool` if the plugin has more settings.
-3. Document each setting under `type_plugins.<name>:` in `satex.yaml`, among the plugins of its category, with `#!` lines and `#! category:` under the plugin's key. The schema and the [configuration page](configuration.md) follow from it.
-4. Test each feature on a small document through the language server (`tests/it/lsp.rs`), and that `enabled: false` removes it.
+1. Add the file in `src/lsp/plugins/`, a `mod <name>;` line and an entry in `PLUGINS` (both in `src/lsp/plugins/mod.rs`). The entry's place sets which plugin answers first.
+2. Add `pub <name>: Switch` to `TypePlugins` (`src/project/config.rs`), or a struct of its own with `enabled: bool` if the plugin has more settings. The field must be spelled as `name()` returns it.
+3. Document each setting under `type_plugins.<name>:` in `satex.yaml`, among the plugins of its category, with `#!` lines and `#! category:` under the plugin's key. The schema and the [configuration page](configuration.md) follow from it. The category is one of those of `CATEGORIES` in `mod.rs`.
+4. Test each feature on a small document through the language server (`tests/it/lsp.rs`, see its `type_plugins.<name>.enabled=false` cases), and that `enabled: false` removes it.
 
 Every number a plugin uses is a setting. A plugin reads the run's facts, never a list of command names.
 
 ## Views
 
 `view` returns a dialog as JSON. One renderer, `doc/site/views.ts`, draws it in the playground and in the VS Code webview. Clients without views get the plugin's code actions and hover.
+
+The `kind`s below are the general ones. The larger editors, `forest`, `page` and `circuit`, have a renderer of their own in `views.ts` with fields to match.
 
 ```json
 { "title": "Length 12pt", "sections": [ { "kind": "…", … } ] }

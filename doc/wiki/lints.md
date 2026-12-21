@@ -188,9 +188,29 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 
 An error is in every run of the document. Where the run was not certain at a finding's place, a rule's error is shown weaker and says why: a warning on a path the run could not decide or after an assumption, a note after an analysis gap. [When a finding is certain](domains.md#when-a-finding-is-certain) has the rule.
 
+## How a rule sees the run
+
+A rule is a function that gets a `Report`. The `Report` holds the finished run and nothing else. A rule never lexes the source again. It asks one of four views, from the cheapest to the most general:
+
+* The text view lists the characters the run set on the page. Each has the source position it came from, the font, and the mode it was set in (text, math, code). A prose rule searches this string with ordinary string methods and maps a match back to a position. A dash a macro produced is checked like any other. A `-` in math is a minus sign, so the view says so.
+* The index holds maps over the run's facts, such as labels, loads, definition order and which file is the user's own. It builds each map once for all rules and only when a rule asks.
+* The facts themselves are the run's definitions, calls, occurrences, loads, diagnostics and graph. See [how SaTeX works](how-satex-works.md#11-results-read-off-the-run).
+* The source files, read through the same overlay the run used, serve only to find the extent of an edit.
+
+Every finding goes through one point, `Report::add` and its variants. That point does the same work for every rule:
+
+1. It drops a finding outside the document's own files when the editor asked for those only.
+2. It weakens an error where the run was not certain at the finding's place. The finding then says why and its fix becomes unsafe.
+3. It fills in code, number, category, origin and the rule's references.
+4. It keeps edits only when every edited file is one SaTeX may change.
+
+After all rules ran, a final pass keeps one finding per source site, hides a `raised-error` that another rule explains at the same place, drops findings in files the build wrote itself and findings behind a fatal stop, and then applies the [suppression comments](#suppressing-findings). Every output format reads the result of that one pass.
+
+A finding that says something is absent from the whole document, such as an unused label, is only sure when the run read everything. A rule uses `add_absent` for such a finding. It becomes a precision note when a budget stopped the run or a project file was left unread.
+
 ## Early findings
 
-Most rules need the whole run. A few need only the text of the files, or the text and the standard meaning of a few commands: which files `\input`, `\include` and `\subfile` read, which environments, such as `verbatim`, take their content as plain text, and what `\label`, `\ref`, `\cite`, `\usepackage` and `\includegraphics` name. A later pass can still change these findings. These rules run first, on a rough copy of the document, before the run starts. `lints.early` in [`satex.yaml`](configuration.md) lists them.
+Most rules need the whole run. A few need only the text of the files, or the text and the standard meaning of a few commands: which files `\input`, `\include` and `\subfile` read, which environments, such as `verbatim`, take their content as plain text, and what `\label`, `\ref`, `\cite`, `\usepackage` and `\includegraphics` name. A later pass can still change these findings. Each rule states how much it needs (`Needs`: text, names, keys or the whole run). These rules run first, on a rough copy of the document, before the run starts. `lints.early` in [`satex.yaml`](configuration.md) lists them.
 
 | needs | rules |
 | --- | --- |
@@ -215,7 +235,7 @@ A comment in the document silences findings. Without codes it silences every rul
 * `% satex-disable CODE,…` … `% satex-enable CODE,…` silences a region.
 * `% satex-disable-file CODE,…` silences the whole file.
 
-They apply to every output format and to `--fix`. An unknown code is reported as `unknown-suppress-code`. Directives and magic comments are read only from real comments, never from verbatim text or `\verb`.
+They apply to every output format and to `--fix`. A finding is matched by its file, line and code, so a comment only affects findings in its own file. Only the document's own files are scanned for them. An unknown code is reported as `unknown-suppress-code`. Directives and magic comments are read only from real comments, never from verbatim text or `\verb`.
 
 `satex lint --style` lists the rules the project breaks so often that they may be its style, as an editor asks about them (`lints.style-prompt` in `satex.yaml`, see the [style prompt](lsp.md)).
 
@@ -256,7 +276,7 @@ A finding's `fix` says what to do. Where that is mechanical it carries the edits
 
 A possible finding (one only some runs have) offers its fix as unsafe: it is right only where the finding holds.
 
-`--fix` applies the safe fixes, `--unsafe-fixes` adds the unsafe ones, `--diff` prints the edits instead of writing them. Only project files change. Overlapping fixes wait for the next round. The document is re-analyzed after each round, up to eight.
+`--fix` applies the safe fixes, `--unsafe-fixes` adds the unsafe ones, `--diff` prints the edits instead of writing them. Only project files change. Overlapping fixes wait for the next round. The document is re-analyzed after each round, up to eight. If a round makes a finding that was not there before, for example by deleting a label a `\ref` still names, SaTeX undoes the round and applies only the fix of the gravest finding.
 
 `--watch` lints, then waits for a change of a file the run read (the document, its inputs, bibliography, local packages, `satex.yaml`) and lints again until Ctrl+C. It keeps the run in memory as the language server does, so a round after a small edit resumes where the text differs. On a terminal `--format text` replaces the last round's findings and lists what is new and what is gone, with a status line (`watching 22 files, round 3: 0.2 s`). Any other format puts one complete document per round on standard output: JSON, SARIF and LSP as one line, the others ended by a line holding only a form feed (U+000C). `--output FORMAT=FILE` (repeatable, also without `--watch`) writes more formats to files, each replaced atomically and only when its content changed: `satex lint --watch --output sarif=lint.sarif --output json=lint.json`. An edit during a round ends it and starts the next, a file deleted and written again is one change, and Ctrl+C exits with the last round's code. `watch.poll_ms` and `watch.settle_ms` set how it waits.
 
@@ -269,6 +289,19 @@ Some findings can be repaired in more than one way: a runaway argument may end a
 `--format json` gives each fix as `applicability` and `edits` (`path`, 1-based `start`/`end`, `replacement`), `--format sarif` as `fixes`, `--format lsp` as diagnostics with `quickfix` code actions. Every format lists findings in source order and counts a column in characters (Unicode code points, 1-based), also under pdfTeX, which counts bytes. LSP alone counts UTF-16 units from 0, as the protocol asks. A file below the document's folder is named by its path from there (`sub/part.tex`). A fix-all action holds the fixes one round of `--fix` applies, and its count says how many.
 
 In the rule list, `S` marks a rule with a safe fix and `U` one with an unsafe fix. A rule with both is safe where its fix cannot change what the document means and unsafe where it might. Each finding names its own kind.
+
+## Adding a rule
+
+A rule lives in the module of its topic under `src/linter/`. Follow these steps.
+
+1. Add a `Rule` to that module's `RULES`. A new module also goes into `all()` in `src/linter/mod.rs`.
+2. Fill the fields. `code` is the kebab-case name. `since` is the release. `category` and `severity` place it. `summary` is one line. `explanation` is what `--explain` and the site print: the intuition first, then what the rule reads, then how to fix it. `references` names the sources it follows, such as a chktex warning or a [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) section, and these feed the [chktex table](../chktex-coverage.md). `fixes` lists the fix kinds the rule can emit. `engines` names the engines it is about, empty for all.
+3. Append a line with the next number of the category to `src/data/lint-numbers.txt`. The file is append only, so a number is never reused.
+4. Write `run`. Read the text view for prose, the index and facts for definitions and uses. Report with `add`, or with `add_fix` and an `Edits` helper when the repair is mechanical. A fix kind not listed in `fixes` fails in a debug build.
+5. If the rule needs less than the run, add it to the `NEEDS` list in `mod.rs` so it also runs early.
+6. Add a test with an intuition comment, and a case that the rule must stay silent on. `satex-doc` regenerates the rule table, the explanation and the chktex table from the registry, so no page lists the rule by hand.
+
+Look for a helper before writing a scan. `src/linter/shared.rs` has the shared fact helpers, `text.rs` the text view and `Rewrite`, and `fix.rs` the edit builders such as `delete_load`, `replace_key` and `rename_command`.
 
 ## Explanations
 
@@ -900,7 +933,7 @@ Fix by merging them: the entry with more fields stays, gains the fields only the
 
 **cited entry lacks a required field**
 
-The style's data model requires fields per entry type: the `.bst`'s `output.check`s (BibTeX warns `empty journal in knuth84`), or biblatex's mandatory constraints (biber warns under `--validate-datamodel`). An empty field counts as missing. A field counts under the name biber gives it (`journal` is `journaltitle`, `school` is `institution`), and a type under the one biber reads it as (`@phdthesis` is a `@thesis`). BibTeX renames nothing.
+The style's data model requires fields per entry type: the `.bst`'s `output.check`s (BibTeX warns `empty journal in knuth84`), or biblatex's mandatory constraints (biber warns under `--validate-datamodel`, and the finding is a note unless the project's `latexmkrc` sets that flag). An empty field counts as missing. A field counts under the name biber gives it (`journal` is `journaltitle`, `school` is `institution`), and a type under the one biber reads it as (`@phdthesis` is a `@thesis`). BibTeX renames nothing.
 
 A `crossref` parent hands its fields down: all of them with BibTeX, what biblatex's inheritance rules say with biber (a `@proceedings`' `title` arrives as `booktitle`, not as `title`). `xref` hands down nothing. Nothing is reported for biber while the document declares a source map or inheritance rules of its own. Only cited entries are checked.
 

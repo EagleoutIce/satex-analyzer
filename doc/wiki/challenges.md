@@ -1,3 +1,5 @@
+<!-- generated from doc/src/wiki/challenges.md.in by satex-doc; do not edit -->
+
 # Why TeX is hard to analyze
 
 This page lists what makes TeX harder to analyze than other languages. Each problem comes with what SaTeX does about it and the research behind that.
@@ -54,7 +56,7 @@ The machine view shows how to make the analysis stop: keep only finitely many pl
 There is no syntax tree before execution, so a graph of tokens fits better than a tree.
 Each token is a node. An edge leads to the tokens that can come next: the next character in the file, the body a macro expands to, the arm a conditional takes.
 A `\catcode` change alters the edges for every token read after it, and a loop is a cycle.
-satex analyzes this graph instead of a parse tree. It terminates because it keeps finitely many abstract input positions per site, so every cycle is finite (see [the machine](#an-abstract-machine-with-reflection)).
+satex analyzes this graph instead of a parse tree. It terminates because a loop head widens its state after `limits.widen_after` passes and every source line has a step budget (see [the machine](#an-abstract-machine-with-reflection) and [the step limit](domains.md#the-step-limit-of-a-line)).
 
 <div class="ran-both agree-equal">
 

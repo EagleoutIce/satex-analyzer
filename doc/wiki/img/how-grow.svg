@@ -1,3 +1,5 @@
+<!-- generated from doc/src/wiki/how/grow.film by satex-doc; do not edit -->
+
 <svg class="film" id="film-grow" data-hold="4" data-key="5" width="900" height="338" style="--w:900" viewBox="0 0 900 338" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A counter without an upper bound: three passes are followed exactly, the later ones are joined, then widening keeps the lower end and drops the moving upper one, and TeX's wrap-around past 2147483647 moves the lower end too.">
 <style>
 .film{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#6e7781;--f-line:#d0d7de;--f-cs:#0550ae;--f-data:#0f766e;--f-new:#3b82f6;--f-open:#7c3aed}

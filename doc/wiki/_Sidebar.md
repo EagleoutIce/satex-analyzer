@@ -9,6 +9,7 @@
 - [Lint rules](Lints)
   - [chktex warnings](Chktex-Coverage)
 - [Queries](Queries)
+- [Debugging](Debugging)
 - [Types](Types)
   - [Editor plugins](Type-plugins)
   - [Write an editor plugin](Writing-type-plugins)

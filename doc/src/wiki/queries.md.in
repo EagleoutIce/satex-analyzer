@@ -4,7 +4,7 @@
 
 This page is the reference for the queries. A query prints facts one run of the document left. It does not run the document again ([how SaTeX works](how-satex-works.md#11-results-read-off-the-run)).
 
-`satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. A query answers with records: rows of named fields. Every query takes `--filter EXPR` over those fields (e.g. `'tag=macro and arity>0'`; an unknown field is an error) and `--format json`/`csv`. Three queries take one more flag: `produces` needs `--text TEXT`, `options` needs `--for NAME` and `pgfkeys` takes `--prefix PATH`. The other flags are refused for any other query. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
+`satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. A query answers with records: rows of named fields. Every query takes `--filter EXPR` over those fields, such as `'tag=macro and arity>0'`, and `--format json`/`csv`. An unknown field in a filter is an error. Three queries take one more flag: `produces` needs `--text TEXT`, `options` needs `--for NAME` and `pgfkeys` takes `--prefix PATH`. The other flags are refused for any other query. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
 
 {{queries}}
 
@@ -48,7 +48,7 @@ Every name a document or a package author writes that the installation defines (
 
 ### trace
 
-Every step: which macro expanded, which primitive ran, what changed. Use `satex trace`. `satex query trace` is empty unless `trace: true` is set.
+Every step: which macro expanded, which primitive ran, what changed. Use `satex trace`. [Debugging](debugging.md) shows how to use it to find a fault. `satex query trace` is empty unless `trace: true` is set.
 
 **Where the steps come from.** The machine logs one event per step while it runs the document. The `trace` query turns those events into records (`src/queries/query.rs`, `trace`). Every front end asks this one query. The command line prints the records. The language server answers the same query through `satex/query`. The playground sends `satex/query` with `trace: true` and shows the records as a tree. The VS Code command runs `satex trace --inject TEXT --at PLACE --format json`. `--inject` reads TEXT at PLACE as if it stood in the file, so you see what a command does in the state there.
 
@@ -59,7 +59,7 @@ A record has the `step` kind (`expand`, `execute`, `define`, `assign`, `open-gro
 Range options:
 
 - `--lines FROM:TO` records only those lines of the main file and what their calls do.
-- `--steps FROM:TO` records only those steps. Either end may be left out (`40:`, `:60`). Nothing outside the range is recorded.
+- `--steps FROM:TO` records only the steps whose `index` lies in the range. Either end may be left out (`40:`, `:60`). Nothing outside the range is recorded. It is the `index` the same command shows without `--steps`. `--lines`, `--from`, `--to` and `--include-internal` number only the steps they keep, so their numbers differ from those of a whole trace.
 - `--from [FILE:]LINE[:COL]` starts at a position and runs to the end. `FILE` is a trailing part of a path, for a subfile. `--to` and `--lines` take it too.
 - `--to [FILE:]LINE[:COL]` ends at a position.
 
@@ -95,6 +95,8 @@ Other options:
 The mouse wheel steps too. `--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere.
 
 Without a terminal, or on a terminal that cannot draw the screen, `-i` falls back to a line mode. It prints one step at a time with the macro, its arguments and what it inserts, then reads one line: Enter (or `e`) takes the next step, `o` over the call, `l` the next line of the main file, `s N` up to line N, `c` runs on to the end, `q` quits. Keys from a pipe work, and the end of the input runs on.
+
+`--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere. With keys from a pipe, the steps are printed one by one instead. Each line is one key: Enter or `e` for the next step, `o` over the call, `l` the next line, `s LINE` to a line, `c` to run on and `q` to quit. `?` lists the keys, and an unknown key says so and steps nowhere.
 
 In the playground, right-click a command and choose **Trace expansion**. The dialog shows the call's steps as a tree by `depth`. Steps of packages and the kernel fold into one row per call until *show package and kernel steps* is on, as `--include-internal` does. When the run forked, a menu picks one path or the joined view, which holds the steps all paths share and then those after the last choice. Right steps to the next step, Shift+Right over a call, Up out of it and Left back. The steps export as JSON or CSV.
 

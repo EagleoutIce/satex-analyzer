@@ -11,7 +11,7 @@ This chapter builds on [what TeX does](../../SEMANTICS.md). The [formal model](f
 
 One invariant holds everywhere: a construct is followed **exactly**, or its result is **over-approximated** with a diagnostic, or a **named assumption** (`analysis.assume_*`) stands in and is reported. The [soundness invariant](#soundness-invariant) states it in full.
 
-Four words are used throughout. A *path* is one possible run. A *fork* splits one path into several where a test is undecided. A *join* merges paths again into one state that covers all of them. A *widening* is a join that jumps to a coarser value, so a loop that keeps growing a value ends. A *head* is the place a loop returns to, and each return is a *pass*.
+Four words are used throughout. A *path* is one possible run. A *fork* splits one path into several where a test is undecided. A *join* makes one state of several paths that covers all of them. A *widening* is a join that jumps to a coarser value, so a loop that keeps growing a value ends. A *head* is the place a loop returns to, and each return is a *pass*.
 
 Where the operations live:
 

@@ -1,3 +1,5 @@
+<!-- generated from doc/src/wiki/how/count.film by satex-doc; do not edit -->
+
 <svg class="film" id="film-count" data-hold="4" data-key="0" width="544" height="300" style="--w:544" viewBox="0 0 544 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The test of line 4 reads the count of line 10 or the one \advance left, and decides if there is another pass.">
 <style>
 .film{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#6e7781;--f-line:#d0d7de;--f-cs:#0550ae;--f-data:#0f766e;--f-new:#3b82f6;--f-open:#7c3aed}

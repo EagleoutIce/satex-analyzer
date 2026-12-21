@@ -255,6 +255,7 @@ fn wiki_prose_uses_one_name_per_concept() {
         ("type-plugins", "build file"),
         ("type-plugins", "snapshot"),
         ("type-plugins", "merges cells"),
+        ("configuration", "block merges as layer"),
         ("tlver", "makes a new snapshot"),
     ];
     let mut faults = Vec::new();

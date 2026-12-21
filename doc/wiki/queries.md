@@ -6,7 +6,7 @@
 
 This page is the reference for the queries. A query prints facts one run of the document left. It does not run the document again ([how SaTeX works](how-satex-works.md#11-results-read-off-the-run)).
 
-`satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. Every query takes `--filter EXPR` (e.g. `'tag=macro and arity>0'`) and `--format json`/`csv`. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
+`satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. A query answers with records: rows of named fields. Every query takes `--filter EXPR` over those fields, such as `'tag=macro and arity>0'`, and `--format json`/`csv`. An unknown field in a filter is an error. Three queries take one more flag: `produces` needs `--text TEXT`, `options` needs `--for NAME` and `pgfkeys` takes `--prefix PATH`. The other flags are refused for any other query. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
 
 
 **[Names](#names)**
@@ -75,7 +75,7 @@ Where a punctuation character becomes a letter (catcode 11) or stops being one, 
 
 `--for NAME` lists the keys an environment's or command's optional argument accepts. SaTeX follows what the command's code calls until it reaches a key-setting call (keyval, xkeyval, pgfkeys, l3keys, or a package's own copy such as enumitem's) and lists the keys of the family it used. An optional argument that takes no keys (enumerate's label template) is reported as `positional`.
 
-This needs call arguments recorded (`record_arguments`). `query options` and `--for` in a [request](#json-requests) turn that on.
+This needs call arguments recorded (`record_arguments`). `satex query options` and an `options` entry in a [request](#json-requests) turn that on. So does a `trace` entry.
 
 `mybanner` in `samples/mypackage.sty` takes an optional argument but reads it directly (`[plain]`, no keys), so it comes back `positional`:
 
@@ -112,7 +112,11 @@ Every name a document or a package author writes that the installation defines (
 
 ### trace
 
-Every step: which macro expanded, which primitive ran, what changed. Use `satex trace`. `satex query trace` is empty unless `trace: true` is set.
+Every step: which macro expanded, which primitive ran, what changed. Use `satex trace`. [Debugging](debugging.md) shows how to use it to find a fault. `satex query trace` is empty unless `trace: true` is set.
+
+**Where the steps come from.** The machine logs one event per step while it runs the document. The `trace` query turns those events into records (`src/queries/query.rs`, `trace`). Every front end asks this one query. The command line prints the records. The language server answers the same query through `satex/query`. The playground sends `satex/query` with `trace: true` and shows the records as a tree. The VS Code command runs `satex trace --inject TEXT --at PLACE --format json`. `--inject` reads TEXT at PLACE as if it stood in the file, so you see what a command does in the state there.
+
+A record has the `step` kind (`expand`, `execute`, `define`, `assign`, `open-group`, `close-group`, `branch`, ...), the `name`, the place, and the `depth` of the call it ran in. A step one level deeper ran inside the call before it. When a conditional could not be decided, the paths each log their steps and a `fork` field names the path, for example `1.0`.
 
 ```text
 $ satex trace -f samples/paper.tex
@@ -128,7 +132,7 @@ index   step         name                      detail    arguments           fil
 Range options:
 
 - `--lines FROM:TO` records only those lines of the main file and what their calls do.
-- `--steps FROM:TO` records only those steps. Either end may be left out (`40:`, `:60`). Nothing outside the range is recorded.
+- `--steps FROM:TO` records only the steps whose `index` lies in the range. Either end may be left out (`40:`, `:60`). Nothing outside the range is recorded. It is the `index` the same command shows without `--steps`. `--lines`, `--from`, `--to` and `--include-internal` number only the steps they keep, so their numbers differ from those of a whole trace.
 - `--from [FILE:]LINE[:COL]` starts at a position and runs to the end. `FILE` is a trailing part of a path, for a subfile. `--to` and `--lines` take it too.
 - `--to [FILE:]LINE[:COL]` ends at a position.
 
@@ -148,22 +152,33 @@ index  step    name         detail                        file
 
 #### The stepper
 
-`satex trace -i` steps through the document on the terminal. It shows the line with the current token lit, what the step does, and the state it ran in. A dot marks what changed since the step before.
+`satex trace -i` steps through the document on the terminal. It shows the line with the current token lit, what the step does, and the state it ran in. A dot marks what changed since the step before. A step is one event of the run. A call is a step that expanded a macro, and the steps it caused stand one level deeper.
 
 | Key | Goes to |
 |---|---|
-| Right, Enter | the next step, into a call |
-| Left | the step before |
-| `o`, `u` | over the call, out of it |
+| Right, Enter, Space, `n`, `e` | the next step, into a call |
+| Left, Backspace, `p`, `b` | the step before |
+| `o` | over the call: the next step at the same depth or higher |
+| `u` | out of the call it is in |
 | `i` | into the kernel and package steps a step stands for, and back |
-| Down, Up | the next line, the line before |
-| `g` | a line by its number |
-| `/`, then `f` and `F` | a command by its name, then the next and the previous one |
-| `?`, `q` | all keys, quit |
+| Down, `l`, `j` | the next line |
+| Up, `k` | the line before |
+| PageDown, PageUp, Home, End | 20 steps, the first and the last step |
+| `g` or `s`, then a number | the first step at that line of the current file |
+| `/`, then a name | the next step that names it |
+| `f`, `F` | the next and the previous step of that name |
+| `?` or `h` | all keys |
+| `q`, Esc | quit |
 
-`--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere. With keys from a pipe, the steps are printed one by one instead.
+The mouse wheel steps too. `--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere.
 
-In the playground, right-click a command and choose **Trace expansion**. Right steps to the next step, Shift+Right over a call, Up out of it and Left back.
+Without a terminal, or on a terminal that cannot draw the screen, `-i` falls back to a line mode. It prints one step at a time with the macro, its arguments and what it inserts, then reads one line: Enter (or `e`) takes the next step, `o` over the call, `l` the next line of the main file, `s N` up to line N, `c` runs on to the end, `q` quits. Keys from a pipe work, and the end of the input runs on.
+
+`--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere. With keys from a pipe, the steps are printed one by one instead. Each line is one key: Enter or `e` for the next step, `o` over the call, `l` the next line, `s LINE` to a line, `c` to run on and `q` to quit. `?` lists the keys, and an unknown key says so and steps nowhere.
+
+In the playground, right-click a command and choose **Trace expansion**. The dialog shows the call's steps as a tree by `depth`. Steps of packages and the kernel fold into one row per call until *show package and kernel steps* is on, as `--include-internal` does. When the run forked, a menu picks one path or the joined view, which holds the steps all paths share and then those after the last choice. Right steps to the next step, Shift+Right over a call, Up out of it and Left back. The steps export as JSON or CSV.
+
+A run records at most `limits.trace` steps (200000). Past that it stops recording and reports `trace-truncated`. Narrow the range with `--lines` or `--steps` instead of raising it.
 
 #### The state at each step
 
@@ -605,11 +620,15 @@ macro  \mymode      my@draft  \ifmy@draft, the switch `\newif`…  \ifmy@d…  m
 
 * `file`: the document to analyze. Falls back to `-f` when omitted.
 * `config`: optional overrides, the same dotted paths `--set` takes (the keys are on the [configuration page](configuration.md)): `{"limits.memory": "1GiB", "load.packages": false}`.
-* `queries`: an array of query objects, each with a `type`: any name from the query list above (`definitions`, `pgfkeys`, `gaps`, …, with `text`/`prefix`/`name`/`filter` as that query takes them), or `explain`, `controls`, `slice`, `options`, `providers`, or `docs`, with their own arguments:
-  * `explain`: `names` (array), `all` (bool).
+* `inject`: optional `{"text": …, "at": "LINE[:COL]"}`. The text is read there as if it stood in the main file, as `--inject` does, and the trace covers just it. Cannot be combined with a cached analysis in the language server, so it runs a fresh one.
+* `queries`: an array of query objects, each with a `type`: any name from the query list above (`definitions`, `pgfkeys`, `gaps`, …), or `explain`, `controls`, `scope`, `slice`, `providers` or `docs`. Every entry may carry a `filter`. The ones that need an argument take it as a field:
+  * `produces`: `text` (required).
+  * `pgfkeys`: `prefix`.
+  * `options`: `name` (required).
+  * `explain`: `names` (array), `all` (bool), `at` (a place as in [Locations](#locations)). Its answer also holds `hints`, the notes the CLI prints as a footer.
   * `controls`: `names` (array), `all` (bool).
-  * `slice`: `names` (array), `at` (`"[FILE:]LINE:COL"`), `forward` (bool).
-  * `options`: `name`.
+  * `scope`: `all` (bool), `lean` (bool). Every name in force at the document's end, as `satex scope` lists them. `lean` gives the short form completion uses.
+  * `slice`: `names` (array), `at` (a range as for `--at`), `forward` (bool). One of `names` and `at` is required.
   * `providers`: `names` (array). For each name, the installed package or class that defines it while loading the fewest files.
   * `docs`: no arguments. What the manuals of the packages and classes the run read say about their commands, one record per command with the directory it was mined from.
 
