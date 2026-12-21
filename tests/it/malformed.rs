@@ -321,7 +321,8 @@ fn an_error_stands_at_its_command_in_the_file_pdflatex_names() {
                     if input.is_some() { " (input)" } else { "" }
                 ));
             }
-            lines.push(got.map(|(_, n)| n + 1 - first));
+            // a line above the body (the definition's) has no offset in it
+            lines.push(got.and_then(|(_, n)| (n + 1).checked_sub(first)));
         }
         if body != IN_DEFINITION && lines[0] != lines[1] {
             wrong.push(format!("{body:?}: body line {:?} as the main file, {:?} as an input", lines[0], lines[1]));
