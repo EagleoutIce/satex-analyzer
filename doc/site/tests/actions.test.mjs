@@ -133,7 +133,7 @@ test('libraries, colors, mixes, cuts', () => {
   assert.deepEqual(PA.libEdit(spaced, spaced, [], 'matrix'), { edit: { from: at2, to: at2, now: ', matrix' } });
   const bare = '\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\n\\end{document}\n', at3 = bare.indexOf('\\begin');
   assert.deepEqual(PA.libEdit(bare, bare, [], 'shapes.symbols'), { edit: { from: at3, to: at3, now: '\\usetikzlibrary{shapes.symbols}\n' } });
-  const commented = '\\usepackage{tikz}\n% \\usetikzlibrary{shapes.arrows}\n';
+  const commented = '\\usepackage{tikz}\n% \\usetikzlibrary{shapes.arrows}\n\\begin{document}\n';
   assert.ok('edit' in PA.libEdit(commented, commented, [], 'shapes.arrows'), 'a comment loads nothing');
   assert.deepEqual(PA.libEdit('\\section{A}\n', doc + '\\section{A}', [], 'shapes.symbols'), { line: '\\usetikzlibrary{shapes.symbols}' }, 'chapter.tex: the line to add');
   assert.ok(!('have' in PA.libEdit(doc, doc, [], 'arrows')), 'arrows is not arrows.meta');
@@ -323,6 +323,9 @@ test('forest: transform to feature model', withStore(() => {
   assert.equal(run(now), undefined, 'a feature model is not offered it again');
   const own = doc.replace('\\begin{document}', '\\forestset{fm feature/.style={draw}}\n\\begin{document}');
   assert.equal((run(own).match(/fm feature\/\.style/g) ?? []).length, 1, 'the document\'s own styles kept');
+  // forest came with nothing the files say: its load goes before the `\forestset` (h13-1)
+  const bare = run(doc.replace('\\usepackage{forest}\n', ''));
+  assert.match(bare, /\\usepackage\{forest\}\n[^]*\\forestset/);
 }));
 
 // Intuition: a picture is named by its place among the file's pictures, so a grid switched on stays on its picture when
@@ -738,3 +741,18 @@ test('table column spacing', withStore(() => {
   assert.equal(menu(open).g, undefined, 'no \\end: no spacing menu');
   assert.equal(self.satexPdfEdit.padding(open, open.indexOf('\\begin{tabular}'), 'tabular'), null, 'no \\end: no local padding');
 }));
+
+// Intuition: one printer places every load, read without comments: a `%\begin{document}` in a comment is no preamble's
+// end, a library goes before `\begin{document}` where tikz came with the class, a package after the last load, and a
+// file without a preamble (plain TeX) gets no write but the line to add. Pins loads cut at a commented
+// `\begin{document}`, and `\usepackage` written into plain TeX.
+test('load: one printer, comment-aware, nothing written without a preamble', () => {
+  const doc = '\\documentclass{beamer}\n% \\begin{document} is below\n\\usepackage{amsmath}\n\\begin{document}\nx\n\\end{document}\n';
+  const lib = PA.load(doc, doc, 'shapes.geometric', true), begin = doc.indexOf('\\begin{document}\nx');
+  assert.deepEqual(lib, { edit: { from: begin, to: begin, now: '\\usetikzlibrary{shapes.geometric}\n' } });
+  const pkg = PA.load(doc, doc, 'forest', false);
+  assert.deepEqual(pkg, { edit: { from: begin, to: begin, now: '\\usepackage{forest}\n' } }, 'after the last \\usepackage line');
+  const plain = '\\input tikz\nHello.\n\\bye\n';
+  assert.deepEqual(PA.load(plain, plain, 'xcolor', false), { line: '\\usepackage{xcolor}' });
+  assert.deepEqual(PA.load(doc, `${doc}% \\usepackage{forest}`, 'forest', false).edit.from, begin, 'a commented load is none');
+});

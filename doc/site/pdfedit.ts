@@ -94,6 +94,7 @@ declare global {
       moveOf(e: { key: string; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean }, mac?: boolean): { by: string; dir: number } | null;
       pasted(text: string, from: number, to: number, clip: string): [number, number, string, number];
       toggle(text: string, at: number, cmd: string): [number, number, string, number];
+      escaped(c: string, has?: () => (cs: string) => boolean): string;
       displayEnd(text: string, at: number): boolean;
       onRow(v: Word, r: Word): boolean;
       run(line: Word[], w: Word, back?: boolean): Word[];
@@ -880,9 +881,16 @@ declare global {
    *   and `^` (scripts: math only) would silently drop text or stop the build, so they mean the printed character:
    *   `\\%`, `\\&`, `\\#`, `\\_`, `\\textasciicircum{}`.
    * - `{` and `}` outside a command's argument would group or unbalance the text: the printed braces `\\{`, `\\}`
-   *   (an argument's `{` after a command typed since the caret was put is `typed`'s). */
+   *   (an argument's `{` after a command typed since the caret was put is `typed`'s).
+   * - `<`, `>`, `|` set other glyphs in OT1 (¡ ¿ —) and `"` is babel's active shorthand: their text commands, which
+   *   every encoding has; in plain TeX (no such command) `<` `>` `|` as math, `"` as it is.
+   * The one printer of typed and imported text: the dialogs' `texText` writes through it too. */
   const ESCAPED: Record<string, string> = { '\\': '\\textbackslash{}', '^': '\\textasciicircum{}' };
-  const escaped = (c: string) => /[\\&%#_{}^]/.test(c) ? ESCAPED[c] ?? `\\${c}` : c;
+  const GLYPH: Record<string, string> = { '<': 'textless', '>': 'textgreater', '|': 'textbar', '"': 'textquotedbl' };
+  const escaped = (c: string, has: () => (cs: string) => boolean = () => () => true) => /[\\&%#_{}^]/.test(c) ? ESCAPED[c] ?? `\\${c}`
+    : !GLYPH[c] ? c : has()(GLYPH[c]!) ? `\\${GLYPH[c]}{}` : c === '"' ? c : `$${c}$`;
+  /** The scope `text` is written in, asked once and only when a glyph needs it. */
+  const scopeOf = (text: string) => { let h: ((cs: string) => boolean) | null = null; return () => (h ??= self.satexRefactor.scope(null, text)); };
   /** The inline math delimiters `text` uses most: `\(` where it has more `\(` than `$`, else `$`. */
   const inlineOf = (text: string) => (text.match(/\\\(/g)?.length ?? 0) > (text.match(/(?<![\\$])\$(?!\$)/g)?.length ?? 0) ? '\\(' : '$';
   /** A command name ending at `at` (an even run of backslashes before its `\`): its offset, else -1. */
@@ -933,7 +941,7 @@ declare global {
       if (call && fr(at - call[0].length)) return [at, at + (text[at] === ' ' && fr(at) ? 1 : 0), '{}', 1];
       // the second `$` of a closing `$$`: the display formula is left already
       if (c === '$' && text.startsWith('\\]', at - 2) && fr(at - 1)) return [at, at, '', 0];
-      if (c !== '$') { const body = escaped(c); return [at, at, body, body.length]; }
+      if (c !== '$') { const body = escaped(c, scopeOf(text)); return [at, at, body, body.length]; }
       const open = inline === '$' || inline === '\\(' ? inline : inlineOf(text);
       // `$ $`, not `$$`: TeX reads `$$` as display math; the space goes with the first character typed
       return open === '$' ? [at, at, '$ $', 1] : [at, at, '\\(\\)', 2];
@@ -990,7 +998,7 @@ declare global {
     // a `$` pair is a formula where its ends touch what is inside and no digit follows (`$5 and $6` are two prices)
     const tex = /\\/.test(clip) || /\$(?![\s$])[^$\n]*[^\s$]\$(?!\d)|\$\$[^$]+\$\$/.test(clip);
     const prose = st.groups.some(([, c]) => !LONG.test(c)) ? clip.replace(/\s*\n\s*/g, ' ') : clip;
-    const body = tex ? clip : [...prose].map((c) => c === '$' ? '\\$' : escaped(c)).join('');
+    const has = scopeOf(text), body = tex ? clip : [...prose].map((c) => c === '$' ? '\\$' : escaped(c, has)).join('');
     return put(nameEnd(text, from) >= 0 && /^[A-Za-z@ ]/.test(body) ? `{}${body}` : body);
   }
   /** The math control at `at`: `[from, to, body, caret]` like typed's. Inline math in the `inline` convention's
@@ -2323,7 +2331,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { readTo, listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
+  self.satexPdfEdit = { escaped, readTo, listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

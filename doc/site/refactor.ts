@@ -9,6 +9,11 @@ declare global {
   type RfMath = RfSpan & { open: string; close: string; body: string };
   /** What `shortcut` reads of a key event. */
   /** Shortcut action. */
+  /** One way to write a meaning: `cs` the command it needs defined (none for `$`), the text around the body; `plain`
+   * where plain.tex defines it (what a file without a class assumes until its run answers). */
+  type Spelling = { cs: string; pre: string; post: string; plain?: true };
+  /** Whether command `cs` (no backslash) is defined where a writer writes; `known`: the run said so, not the text's format. */
+  type Has = ((cs: string) => boolean) & { known?: boolean };
   type KeyAct = { kind: 'wrap'; cmd: string } | { kind: 'math' } | { kind: 'env'; env: string } | { kind: 'template'; text: string } | { kind: 'run'; name: string };
   type KeyLike = { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean };
   /** A thing Insert writes: its text (`\x01` the caret), the float it goes into, the widget opened on it; `flow` a mark in the running text, `tight` a display that may stand inside a paragraph, `before` a mark
@@ -42,7 +47,7 @@ declare global {
       mathTo(text: string, m: RfMath, to: string): string; mathEdit(text: string, m: RfMath, to: string): PaEdit; needsAms(to: string): boolean;
       pkgEdit(text: string, all: string, pkg: string): { have: true } | { edit: PaEdit } | { line: string };
       matrixAt(text: string, at: number, end?: number): (RfSpan & { grid: boolean; body: string }) | null; matrixTo(text: string, m: RfSpan & { grid: boolean; body: string }, to: string): string;
-      extract(text: string, all: string, a: number, b: number, name: string, every: boolean): { edits: PaEdit[] } | { error: string };
+      extract(text: string, all: string, a: number, b: number, name: string, every: boolean, has?: Has): { edits: PaEdit[] } | { error: string };
       occurrences(text: string, body: string): number[];
       moveOut(text: string, a: number, b: number, name: string, cmd: 'input' | 'include', taken: (file: string) => boolean): { file: string; body: string; edit: PaEdit } | { error: string };
       unbalanced(text: string, a: number, b: number): string | null; defPlace(text: string): number;
@@ -63,8 +68,9 @@ declare global {
       formatToggle(text: string, a: number, b: number, cmd: string): { edit: PaEdit; caret: number; anchor: number };
       shortcut(bindings: Record<string, string> | null | undefined, e: KeyLike, mac: boolean): string | null;
       keyAction(spec: string): KeyAct;
-      keyEdit(text: string, a: number, b: number, act: KeyAct): { edit: PaEdit; caret: number; anchor?: number } | null;
-      mathToggle(text: string, a: number, b: number): { edit: PaEdit; caret: number } | null;
+      keyEdit(text: string, a: number, b: number, act: KeyAct, has?: Has): { edit: PaEdit; caret: number; anchor?: number } | null;
+      mathToggle(text: string, a: number, b: number, has?: Has): { edit: PaEdit; caret: number } | null;
+      spell(cs: string, has: Has): Spelling | null; respell(src: string, has: Has): string | null; scope(names: string[] | null | undefined, all: string): Has;
       pieces(text: string, a: number, b: number): [number, number][];
       alphabet(cmd: string, t: string): string;
     };
@@ -271,18 +277,8 @@ declare global {
     const post = m.kind === 'inline' && text.slice(m.to, lineEnd(text, m.to)).trim() ? `\n${ind}` : '';
     return `${pre}\\begin{${to}}${own}\\end{${to}}${post}`;
   }
-  /** Packages that load another one a widget asks for: having them is having it. */
-  const LOADS: Record<string, string[]> = { amsmath: ['mathtools'], color: ['xcolor', 'tikz', 'pgf', 'pgfplots', 'tcolorbox'] };
-  /** How to have package `pkg` (amsmath; mathtools loads it): loaded in the document, else its `\usepackage` after this
-   * file's last one (or its `\documentclass`), else the line to add by hand. */
-  function pkgEdit(text: string, all: string, pkg: string): { have: true } | { edit: PaEdit } | { line: string } {
-    const with_ = `(?:${[pkg, ...(LOADS[pkg] ?? [])].join('|')})`;
-    if (new RegExp(`\\\\(?:usepackage|RequirePackage)\\s*(?:\\[[^\\]]*\\])?\\s*\\{[^}]*\\b${with_}\\b`).test(blank(all))) return { have: true };
-    const end = /\\begin\s*\{document\}/.exec(text)?.index ?? -1, line = `\\usepackage{${pkg}}`;
-    if (end < 0) return { line };
-    const b = blank(text.slice(0, end)), last = [...b.matchAll(/^[^\n]*\\(?:usepackage|documentclass)\b[^\n]*\n/gm)].at(-1);
-    return last ? { edit: { from: last.index! + last[0].length, to: last.index! + last[0].length, now: `${line}\n` } } : { line };
-  }
+  /** How to have package `pkg` loaded: the one printer's answer (actions.ts `load`). */
+  const pkgEdit = (text: string, all: string, pkg: string) => self.satexPageActions.load(text, all, pkg, false);
   const MATRIX = /^(?:[pbBvV]?matrix|array|cases)$/;
   /** The matrix around `at`: an environment of rows, or a display's body of rows and columns without one (`grid`). */
   function matrixAt(text: string, at: number, end = at) {
@@ -312,17 +308,17 @@ declare global {
   }
   /** `\newcommand{\name}{…}` of the text at `[a, b)`, in the preamble after its last definition or package (a file without
    * one: at its top), the selection (`every`: each place the text stands) written as `\name`. */
-  function extract(text: string, all: string, a: number, b: number, name: string, every: boolean) {
-    const body = text.slice(a, b);
+  function extract(text: string, all: string, a: number, b: number, name: string, every: boolean, has: Has = scope(null, all)) {
+    const body = text.slice(a, b), def = spell('newcommand', has);
     if (!/^[A-Za-z]+$/.test(name)) return { error: 'A command name is letters only' };
-    if (new RegExp(`\\\\${name}(?![A-Za-z])`).test(blank(all)) || ['begin', 'end', 'par', 'relax', 'def', 'item', 'label', 'ref', 'cite', 'section', 'text', 'emph'].includes(name)) return { error: `\\${name} is used already: pick another name` };
+    if (new RegExp(`\\\\${name}(?![A-Za-z])`).test(blank(all)) || ['begin', 'end', 'par', 'relax', 'def', 'item', 'label', 'ref', 'cite', 'section', 'text', 'emph'].includes(name) || has.known && has(name)) return { error: `\\${name} is used already: pick another name` };
     if (!body.trim()) return { error: 'Select the text the command stands for' };
     if (group(`{${body}}`, 0) !== body.length + 2 || /(?<!\\)#/.test(body)) return { error: 'The selection must be balanced braces without #' };
     const end = /\\begin\s*\{document\}/.exec(text)?.index ?? -1, top = defPlace(text);
     const use = (at: number) => `\\${name}${/^[A-Za-z\s]/.test(text.slice(at, at + 1)) ? '{}' : ''}`;
     const sites = every ? occurrences(text, body).filter((i) => i >= top || end < 0) : [a];
     if (!sites.includes(a)) sites.push(a);
-    return { edits: [{ from: top, to: top, now: `\\newcommand{\\${name}}{${body}}\n` }, ...sites.map((i) => ({ from: i, to: i + body.length, now: use(i + body.length) }))] };
+    return { edits: [{ from: top, to: top, now: def?.cs === 'def' ? `\\def\\${name}{${body}}\n` : `\\newcommand{\\${name}}{${body}}\n` }, ...sites.map((i) => ({ from: i, to: i + body.length, now: use(i + body.length) }))] };
   }
   /** The text at `[a, b)` as the file `name`(.tex), read in its place by `\input` or `\include`. */
   function moveOut(text: string, a: number, b: number, name: string, cmd: 'input' | 'include', taken: (file: string) => boolean) {
@@ -696,7 +692,7 @@ declare global {
   /** The link call around `at`, or the first whose URL is `url`. */
   const linkAt = (text: string, at: number | null, url?: string) => links(text).find((l) => at != null ? l.from <= at && at <= l.to : text.slice(...l.url) === url) ?? null;
 
-  self.satexRefactor = { subfloats, links, linkAt, defPlace, moveOut, unbalanced, moveText, project, places, sectionSpan, sectionEnd, sectionTo, sectionMove, headAt, callAt, inline, sectionOut, resolve, alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
+  self.satexRefactor = { subfloats, links, linkAt, defPlace, moveOut, unbalanced, moveText, project, places, sectionSpan, sectionEnd, sectionTo, sectionMove, headAt, callAt, inline, sectionOut, resolve, alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, spell, respell, scope, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
 
   // ---------------------------------------------------------------- the plugins
   const PA = self.satexPageActions, R = self.satexRefactor, TARGETS = ['source', 'block', 'tikz-node', 'tikz-label', 'tikz-edge', 'forest-node', 'table-column'];
@@ -769,7 +765,7 @@ declare global {
       // an \input file has no preamble: the definition goes into the root's
       const P = ctx.project?.(), root = P && ctx.file !== P.root && !/\\begin\s*\{document\}/.test(blank(ctx.text)) && /\\begin\s*\{document\}/.test(blank(P.texts[P.root] ?? '')) ? P.root : null;
       const go = (every: boolean) => PA.ask(ctx.x, ctx.y, R.slug(body).replace(/-/g, '').replace(/[^a-z]/g, '').slice(0, 12) || 'mycmd', 'the new command\'s name, letters only', (v) => {
-        const name = v.trim().replace(/^\\/, ''), r = R.extract(ctx.text, ctx.all, s[0], s[1], name, every);
+        const name = v.trim().replace(/^\\/, ''), r = R.extract(ctx.text, ctx.all, s[0], s[1], name, every, ctx.has);
         if ('error' in r) return ctx.toast(`Not extracted: ${r.error}`);
         if (!root || !ctx.apply || !ctx.file) return ctx.write(r.edits);
         const at = defPlace(P!.texts[root]!);
@@ -861,9 +857,10 @@ declare global {
   /** The format command whose argument (or `{\size …}` group) is exactly `a`..`b` or holds it: [from, to, inner from, inner to]. */
   function formatAround(text: string, a: number, b: number): [number, number, number, number] | null {
     let best: [number, number, number, number] | null = null;
-    for (const m of blank(text).matchAll(/\\([A-Za-z]+)(\{[^{}]*\})?\{|\{\\(tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge)\s/g)) {
+    const grp = [...SIZE_NAMES, ...SPELL.flat().filter((x) => x.pre.startsWith('{\\')).map((x) => x.cs)].join('|');
+    for (const m of blank(text).matchAll(new RegExp(`\\\\([A-Za-z]+)(\\{[^{}]*\\})?\\{|\\{\\\\(${grp})\\s`, 'g'))) {
       const name = m[1] ?? m[3]!;
-      if (!FMT_CMDS.test(name) || m.index! > a) continue;
+      if (!m[3] && !FMT_CMDS.test(name) || m.index! > a) continue;
       // `group` gives the offset after the closing brace
       const open = m[3] ? m.index! : m.index! + m[0].length - 1, end = group(text, open);
       if (end === open || end - 1 < b) continue;
@@ -923,6 +920,84 @@ declare global {
     }
     return best;
   }
+  // ---------------------------------------------------------------- one resolver for every writer
+  const cmdForm = (cs: string): Spelling => ({ cs, pre: `\\${cs}{`, post: '}' });
+  const grpForm = (cs: string, plain?: true): Spelling => ({ cs, pre: `{\\${cs} `, post: '}', ...plain ? { plain } : {} });
+  /** Each meaning a writer writes, its spellings in the order tried: LaTeX's command, its declaration, plain TeX's. */
+  const SPELL: Spelling[][] = [
+    [cmdForm('textbf'), grpForm('bfseries'), grpForm('bf', true)], [cmdForm('textit'), grpForm('itshape'), grpForm('it', true)],
+    [cmdForm('emph'), grpForm('em'), grpForm('it', true)], [cmdForm('texttt'), grpForm('ttfamily'), grpForm('tt', true)],
+    [cmdForm('textsl'), grpForm('slshape'), grpForm('sl', true)], [cmdForm('textrm'), grpForm('rmfamily'), grpForm('rm', true)],
+    [cmdForm('textsf'), grpForm('sffamily'), grpForm('sf')], [cmdForm('textsc'), grpForm('scshape'), grpForm('sc')],
+    [cmdForm('textup'), grpForm('upshape')], [cmdForm('textmd'), grpForm('mdseries')],
+    [cmdForm('mathbf'), grpForm('bf', true)], [cmdForm('mathrm'), grpForm('rm', true)], [cmdForm('mathit'), grpForm('it', true)],
+    [cmdForm('mathtt'), grpForm('tt', true)], [cmdForm('mathcal'), grpForm('cal', true)],
+    [{ cs: '(', pre: '\\(', post: '\\)' }, { cs: '', pre: '$', post: '$', plain: true }],
+    [{ cs: '[', pre: '\\[', post: '\\]' }, { cs: '', pre: '$$', post: '$$', plain: true }],
+    [{ cs: 'frac', pre: '\\frac{', post: '}' }, { cs: 'over', pre: '{', post: '}', plain: true }],
+    [{ cs: 'newcommand', pre: '\\newcommand', post: '' }, { cs: 'def', pre: '\\def', post: '', plain: true }],
+  ];
+  /** The run's names; where it has not answered, a plain TeX file (`\\bye`, no LaTeX markup) has plain TeX's and what its
+   * text defines, any other text is taken as LaTeX. */
+  function scope(names: string[] | null | undefined, all: string): Has {
+    if (names?.length) { const s = new Set(names); return Object.assign((cs: string) => s.has(cs), { known: true }); }
+    const t = blank(all);
+    if (!/\\bye\b/.test(t) || /\\(?:document(?:class|style)|usepackage)\b|\\begin\s*\{document\}/.test(t)) return () => true;
+    const plain = new Set(SPELL.flat().filter((x) => x.plain).map((x) => x.cs));
+    return (cs) => plain.has(cs) || new RegExp(`\\\\(?:[gex]?def|let|font|chardef|mathchardef|countdef|dimendef|skipdef|toksdef)\\s*\\\\${cs.replace(/[^A-Za-z@]/g, '')}(?![A-Za-z@])`).test(t);
+  }
+  /** How `cs` is written where `has` holds: itself where defined, else the first of its meaning's spellings that is;
+   * null when none is (the writer then writes nothing and its row is greyed). */
+  function spell(cs: string, has: Has): Spelling | null {
+    const role = SPELL.find((r) => r.some((x) => x.cs === cs)), own = role?.find((x) => x.cs === cs) ?? cmdForm(cs), fits = (x: Spelling) => !x.cs || has(x.cs);
+    return fits(own) ? own : role?.find(fits) ?? null;
+  }
+  /** LaTeX `src` a writer made, each command the scope lacks in a spelling it has (`\\textbf{x}` -> `{\\bf x}`,
+   * `\\frac{a}{b}` -> `{a \\over b}`, `\\(x\\)` -> `$x$`); null when one has none. Other names stay. */
+  function respell(src: string, has: Has): string | null {
+    let out = '', i = 0;
+    for (const m of blank(src).matchAll(/\\([A-Za-z@]+|[()[\]])/g)) {
+      if (m.index! < i) continue;
+      const cs = m[1]!, sp = has(cs) ? null : spell(cs, has), end = m.index! + m[0].length;
+      // a closer, a defined command, a name of no meaning here (a symbol: its package is the loader's)
+      if (has(cs) || /^[)\]]$/.test(cs) || !SPELL.some((r) => r.some((x) => x.cs === cs))) continue;
+      if (!sp) return null;
+      // the argument groups after the name
+      const args: [number, number][] = [];
+      for (let k = end; args.length < (cs === 'frac' ? 2 : 1); ) { const at = k + /^\s*/.exec(src.slice(k))![0].length, e = group(src, at); if (e === at || src[at] !== '{') break; args.push([at + 1, e - 1]); k = e; }
+      const arg = (n: number) => { const g = args[n]!; return respell(src.slice(g[0], g[1]), has); };
+      let now: string | null = null, to = end;
+      if (cs === '(' || cs === '[') {
+        const close = src.indexOf(cs === '(' ? '\\)' : '\\]', end);
+        if (close < 0) return null;
+        const body = respell(src.slice(end, close), has);
+        if (body == null) return null;
+        [now, to] = [`${sp.pre}${body}${sp.post}`, close + 2];
+      } else if (sp.cs === 'over' && args.length === 2) {
+        const [a, b] = [arg(0), arg(1)];
+        if (a == null || b == null) return null;
+        [now, to] = [`{${a} \\over ${b}}`, args[1]![1] + 1];
+      } else if (args.length && sp.post === '}') {
+        const a = arg(0);
+        if (a == null) return null;
+        [now, to] = [`${sp.pre}${a}${sp.post}`, args[0]![1] + 1];
+      }
+      if (now == null) return null;
+      out += src.slice(i, m.index) + now;
+      i = to;
+    }
+    return out + src.slice(i);
+  }
+  /** `[a, b]` wrapped in `pre`…`post`, or unwrapped where it is that wrapping's whole inside (or the whole wrapping). */
+  function wrapToggle(text: string, a: number, b: number, pre: string, post: string): { edit: PaEdit; caret: number; anchor: number } {
+    const sel = text.slice(a, b);
+    if (text.slice(a - pre.length, a) === pre && text.startsWith(post, b)) return { edit: { from: a - pre.length, to: b + post.length, now: sel }, anchor: a - pre.length, caret: b - pre.length };
+    if (b - a >= pre.length + post.length && sel.startsWith(pre) && sel.endsWith(post) && group(text, a) === b) {
+      const inner = sel.slice(pre.length, sel.length - post.length);
+      return { edit: { from: a, to: b, now: inner }, anchor: a, caret: a + inner.length };
+    }
+    return { edit: { from: a, to: b, now: pre + sel + post }, anchor: a + pre.length, caret: b + pre.length };
+  }
   /** Playground action names. */
   const KEY_RUNS = new Set(['math', 'rename', 'menu', 'compile', 'references', 'files', 'search']);
   /** Parses a shortcut value: run name, `math`, `env:NAME`, command, or `#1` template. */
@@ -934,13 +1009,16 @@ declare global {
     return { kind: 'template', text: t };
   }
   /** Edit for `act` over `a`..`b` with caret after; null for runs. */
-  function keyEdit(text: string, a: number, b: number, act: KeyAct): { edit: PaEdit; caret: number; anchor?: number } | null {
+  function keyEdit(text: string, a: number, b: number, act: KeyAct, has: Has = () => true): { edit: PaEdit; caret: number; anchor?: number } | null {
     if (act.kind === 'wrap') {
-      if (a !== b) return formatToggle(text, a, b, act.cmd);
-      const [from, to, now, k] = self.satexPdfEdit.toggle(text, a, act.cmd);
+      const sp = spell(act.cmd, has);
+      if (!sp) return null;
+      if (sp.pre !== `\\${sp.cs}{`) return wrapToggle(text, a, b, sp.pre, sp.post);
+      if (a !== b) return formatToggle(text, a, b, sp.cs);
+      const [from, to, now, k] = self.satexPdfEdit.toggle(text, a, sp.cs);
       return { edit: { from, to, now }, caret: from + k };
     }
-    if (act.kind === 'math') return mathToggle(text, a, b);
+    if (act.kind === 'math') return mathToggle(text, a, b, has);
     if (act.kind === 'template') {
       const sel = text.slice(a, b), at = act.text.indexOf('#1');
       const now = act.text.split('#1').join(sel);
@@ -991,11 +1069,11 @@ declare global {
   /** Ctrl/Cmd+M: math in and out. Outside math the selection goes into `\\(…\\)` (none: an empty one, the caret
    * inside); inside, the caret leaves the formula past its closer (an empty one goes), and a selection of the whole
    * body unwraps it. Null for a selection of part of a formula. */
-  function mathToggle(text: string, a: number, b: number): { edit: PaEdit; caret: number; anchor?: number } | null {
+  function mathToggle(text: string, a: number, b: number, has: Has = () => true): { edit: PaEdit; caret: number; anchor?: number } | null {
     const m = mathAt(text, a, b);
     if (!m) {
-      const body = text.slice(a, b);
-      return { edit: { from: a, to: b, now: `\\(${body}\\)` }, anchor: a === b ? undefined : a + 2, caret: a + 2 + body.length };
+      const body = text.slice(a, b), d = spell('(', has)!;
+      return { edit: { from: a, to: b, now: `${d.pre}${body}${d.post}` }, anchor: a === b ? undefined : a + d.pre.length, caret: a + d.pre.length + body.length };
     }
     if (a === b) {
       if (!m.body.trim()) return { edit: { from: m.from, to: m.to, now: '' }, caret: m.from };
@@ -1079,19 +1157,19 @@ declare global {
   const FACES: [RegExp, string, string][] = [[/\b(?:mathptmx|newtxtext|times|tgtermes)\b/, 'rm', 'Times'], [/\b(?:mathpazo|palatino|newpxtext|tgpagella)\b/, 'rm', 'Palatino'],
     [/\blibertine\b/, 'rm', 'Linux Libertine'], [/\blibertine\b/, 'sf', 'Linux Biolinum'], [/\b(?:charter|XCharter)\b/, 'rm', 'Charter'], [/\bfourier\b/, 'rm', 'Utopia'],
     [/\b(?:helvet|tgheros)\b/, 'sf', 'Helvetica'], [/\binconsolata\b/, 'tt', 'Inconsolata'], [/\bberamono\b/, 'tt', 'Bera Mono']];
-  function formatBar(ctx: PaCtx, a: number, b: number, wrap: (pre: string, post?: string, pkg?: string | null) => () => void, customSize: () => void, colorPick: (c: string | null) => void): PaItem {
+  function formatBar(ctx: PaCtx, a: number, b: number, wrap: (pre: string, post?: string, pkg?: string | null) => () => void, customSize: () => void, colorPick: (c: string | null) => void, spelled: (cs: string) => () => void): PaItem {
     // the style of the selection's first letter: a selection from the page may start at the command around it (`\\textbf{word`)
     const lead = /^(?:\s|\\[A-Za-z]+\*?\s*(?:\[[^\]]*\])?\{|\{)*/.exec(ctx.text.slice(a, b))![0].length, f = fontAt(ctx.text, a + lead);
     const toggle = (cmd: string, off: string, on: boolean) => () => {
       const around = formatAround(ctx.text, a + lead, b), name = around && /^\\([A-Za-z]+)/.exec(ctx.text.slice(around[0]))?.[1];
       // the selection is the call's whole argument: unwrapped; else the style set (or, where it is on, set back)
       if (on && around && name === cmd && !ctx.text.slice(around[2], a + lead).trim() && !ctx.text.slice(b, around[3]).trim()) ctx.write([{ from: around[0], to: around[1], now: ctx.text.slice(around[2], around[3]) }]);
-      else wrap(`\\${on ? off : cmd}{`)();
+      else spelled(on ? off : cmd)();
     };
     // emphasis is on where the selection is a call's whole argument of \\emph (its italic is relative: no style to read)
     const ar = formatAround(ctx.text, a + lead, b), emph = !!ar && /^\\emph\b/.test(ctx.text.slice(ar[0]));
     const fam: [string, string][] = [['Roman', 'rm'], ['Sans serif', 'sf'], ['Typewriter', 'tt']];
-    const pre = blank(ctx.all), base = /\\documentclass\s*\[[^\]]*\b(1[012])pt\b/.exec(pre)?.[1] ?? '10', pt = SIZE_PT[base]!;
+    const has = ctx.has ?? scope(null, ctx.all), pre = blank(ctx.all), base = /\\documentclass\s*\[[^\]]*\b(1[012])pt\b/.exec(pre)?.[1] ?? '10', pt = SIZE_PT[base]!;
     const { pkgs, face, sample } = families(ctx, a, b);
     const known = PA.colors(ctx.all, ctx.facts), colorCss = (n: string) => [...known.doc, ...known.base, ...known.more].find(([k]) => k === n)?.[1] ?? null;
     return { label: 'Format bar', bar: {
@@ -1099,7 +1177,7 @@ declare global {
         { label: 'I', title: f.italic ? 'Italic is on: \\textup' : 'Italic: \\textit', on: f.italic, run: toggle('textit', 'textup', f.italic) },
         { label: 'E', title: emph ? 'Emphasis is on: unwrap \\emph' : 'Emphasis: \\emph', on: emph, run: toggle('emph', 'emph', emph) },
         { label: 'T', title: f.family === 'tt' ? 'Typewriter is on: \\textrm' : 'Typewriter: \\texttt', on: f.family === 'tt', run: toggle('texttt', 'textrm', f.family === 'tt') }],
-      selects: [{ title: 'Size', value: f.size, options: [...SIZE_NAMES.map((z, k): [string, string] => [`${z} · ${pt[k]} pt`, z]), ['Custom…', '']], pick: (z: string) => { if (!z) customSize(); else if (z !== f.size) wrap(`{\\${z} `)(); } },
+      selects: [{ title: 'Size', value: f.size, options: [...SIZE_NAMES.filter(has).map((z, k): [string, string] => [`${z} · ${pt[k]} pt`, z]), ['Custom…', '']], pick: (z: string) => { if (!z) customSize(); else if (z !== f.size) wrap(`{\\${z} `)(); } },
         { title: 'Family', value: f.family, options: [...fam.map(([l, v]): [string, string, PaSample?] => [`${l} · ${face(v)}`, v, sample(v)]), ['Custom…', '']], pick: (v: string) => {
           // the fonts this engine can set as suggestions: with fontspec a font by name for the selection; on pdfLaTeX a
           // font is a package, which sets the main font (its NFSS family is the package's own), so it says so
@@ -1107,7 +1185,7 @@ declare global {
             ? { label: o.title, hint: '\\fontspec', sample: offerSample(o.svg), run: wrap(`{\\fontspec{${o.title}}`, '}', /\bfontspec\b/.test(pkgs) ? null : 'fontspec') }
             : { label: o.title, hint: `main font · ${o.detail}`, sample: offerSample(o.svg), run: o.main }));
           if (!v) PA.ask(ctx.x, ctx.y, '', 'a font family (NFSS name: ppl, phv, lmss)', (n) => { if (n.trim()) wrap(`{\\fontfamily{${n.trim()}}\\selectfont `)(); }, false, offers);
-          else if (v !== f.family) wrap(`\\text${v}{`)();
+          else if (v !== f.family) spelled(`text${v}`)();
         } }],
       color: { css: f.color ? colorCss(f.color) : null, title: f.color ? `Color ${f.color}: pick another` : 'Color: pick one', run: () => PA.open(ctx.x, ctx.y, 'Color', [{ title: 'Color', inline: true, items: PA.colorRows(ctx, f.color ?? null, colorPick) }]) },
     } };
@@ -1131,15 +1209,18 @@ declare global {
     const math = !!R.mathAt(ctx.text, a, b);
     const wrap = (pre: string, post = '}', pkg: string | null = null) => () => {
       const load = pkg ? pkgEdit(ctx.text, ctx.all, pkg) : { have: true as const };
-      if ('line' in load) ctx.toast(`Needs ${load.line} in the preamble`);
+      // a load the printer cannot place: nothing is written, the toast says the line
+      if ('line' in load) { ctx.toast(`Needs ${load.line} in the preamble`); return; }
       // each balanced part on its own: a selection across a group's end keeps every brace matched
       const parts = pieces(ctx.text, a, b).map(([x, y]) => ({ from: x, to: y, now: `${pre}${ctx.text.slice(x, y)}${post}` }));
       ctx.write([...'edit' in load ? [load.edit] : [], ...parts]);
     };
+    // each row written as the scope spells it (`{\\bf …}` in plain TeX), greyed where nothing fits
+    const def = ctx.has ?? scope(null, ctx.all), spelled = (cs: string) => { const sp = spell(cs, def); return sp ? wrap(sp.pre, sp.post) : () => ctx.toast(`\\${cs} is not defined here`); };
+    const row = (label: string, cs: string): PaItem => { const sp = spell(cs, def); return sp ? { label, hint: sp.post === '}' && sp.pre === `\\${sp.cs}{` ? `\\${sp.cs}` : `${sp.pre}…${sp.post}`, run: wrap(sp.pre, sp.post) } : { label, hint: `\\${cs}`, disabled: true, title: `\\${cs} is not defined here` }; };
     const fmt: PaItem[] = math
-      ? [{ label: 'Bold', hint: has('bm') ? '\\bm' : has('(?:amsmath|amsbsy|mathtools)') ? '\\boldsymbol' : '\\mathbf' }]
-        .map((r) => ({ ...r, run: wrap(`${r.hint}{`) }))
-      : [...TEXT_FMT.map(([label, c]) => ({ label, hint: `\\${c}`, run: wrap(`\\${c}{`) })),
+      ? [row('Bold', has('bm') ? 'bm' : has('(?:amsmath|amsbsy|mathtools)') ? 'boldsymbol' : 'mathbf')]
+      : [...TEXT_FMT.map(([label, c]) => row(label, c)),
         ...has('ulem') ? [{ label: 'Underline', hint: '\\uline', run: wrap('\\uline{') }] : has('soul') ? [{ label: 'Underline', hint: '\\ul', run: wrap('\\ul{') }] : []];
     const around = formatAround(ctx.text, a, b);
     if (around) fmt.push({ label: 'Remove formatting', hint: ctx.text.slice(around[0], around[2]).trim(), run: () => ctx.write([{ from: around[0], to: around[1], now: ctx.text.slice(around[2], around[3]) }]) });
@@ -1151,21 +1232,23 @@ declare global {
     // in math the alphabets, each with the selection set in it (its letters; `Ab1` for a command alone), the package
     // it needs loaded with it
     const letters = body.replace(/\\[A-Za-z@]+\*?|[^A-Za-z0-9]/g, '').slice(0, 10) || 'Ab1', symb = has('(?:amssymb|amsfonts)');
-    const font: PaItem[] = math ? Object.entries(ALPHABETS).map(([cmd, x]) => ({ label: x.name, hint: `\\${cmd}${x.pkg && !symb ? ` · ${x.pkg}` : ''}`, sample: { text: alphabet(cmd, letters), font: SAMPLE_FONT }, run: wrap(`\\${cmd}{`, '}', x.pkg && !symb ? x.pkg : null) })) : [['Roman', 'textrm', 'rm'], ['Sans serif', 'textsf', 'sf'], ['Typewriter', 'texttt', 'tt']].map(([label, cmd, v]) => ({ label: label!, hint: `\\${cmd}`, sample: families(ctx, a, b).sample(v!), run: wrap(`\\${cmd}{`) }));
+    const font: PaItem[] = math ? Object.entries(ALPHABETS).map(([cmd, x]) => x.pkg ? { label: x.name, hint: `\\${cmd}${!symb && !(def.known && def(cmd)) ? ` · ${x.pkg}` : ''}`, sample: { text: alphabet(cmd, letters), font: SAMPLE_FONT }, run: wrap(`\\${cmd}{`, '}', !symb && !(def.known && def(cmd)) ? x.pkg : null) } : { ...row(x.name, cmd), sample: { text: alphabet(cmd, letters), font: SAMPLE_FONT } }) : [['Roman', 'textrm', 'rm'], ['Sans serif', 'textsf', 'sf'], ['Typewriter', 'texttt', 'tt']].map(([label, cmd, v]) => ({ ...row(label!, cmd!), sample: families(ctx, a, b).sample(v!) }));
     // in math Custom… is another math font for the document: the installation's, each with TeX's sample of big
     // operators and letters in it, choosing one loads it (a package, or \\setmathfont with unicode-math)
     if (math && ctx.fonts) font.push({ label: 'Custom…', hint: 'math font', run: () => PA.ask(ctx.x, ctx.y, '', 'a math font of this installation', () => {}, false,
       ctx.fonts!(true).then((fs) => fs.map((o): PaItem => ({ label: o.title, hint: o.detail, sample: offerSample(o.svg), run: o.main })))) });
-    const size: PaItem[] = math ? [] : ['tiny', 'scriptsize', 'footnotesize', 'small', 'normalsize', 'large', 'Large', 'LARGE', 'huge', 'Huge'].map((z) => ({ label: z, hint: `{\\${z} …}`, run: wrap(`{\\${z} `) }));
+    const size: PaItem[] = math ? [] : SIZE_NAMES.filter(def).map((z) => ({ label: z, hint: `{\\${z} …}`, run: wrap(`{\\${z} `) }));
     // any size: `\fontsize{v}{1.2v}\selectfont`, the baseline at LaTeX's usual 1.2 of the size
     const customSize = () => PA.ask(ctx.x, ctx.y, '12pt', 'the font size with its unit (12pt, 1.2em)', (v) => {
       const m = /^\s*(\d+(?:\.\d+)?)\s*(pt|bp|mm|cm|in|em|ex|pc)\s*$/.exec(v);
       if (!m) { ctx.toast('A size is a number with a unit: 12pt, 4mm, 1.2em'); return; }
       const base = `${+(Number(m[1]) * 1.2).toFixed(2)}${m[2]}`;
-      wrap(`{\\fontsize{${m[1]}${m[2]}}{${base}}\\selectfont `)();
+      // a size the class's fonts lack (Computer Modern comes in fixed sizes) is scaled with anyfontsize, never substituted
+      const fixed = m[2] === 'pt' && SIZE_PT[/\\documentclass\s*\[[^\]]*\b(1[012])pt\b/.exec(all)?.[1] ?? '10']!.includes(Number(m[1]));
+      wrap(`{\\fontsize{${m[1]}${m[2]}}{${base}}\\selectfont `, '}', fixed ? null : 'anyfontsize')();
     });
-    if (!math) size.push({ label: 'Custom size…', hint: '\\fontsize', run: customSize });
-    return [...math ? [] : [{ title: 'Format bar', inline: true, items: [formatBar(ctx, a, b, wrap, customSize, colorPick)] }], { title: 'Format', items: fmt }, { title: 'Color', items: color }, { title: 'Font', items: font }, { title: 'Size', items: size }].filter((g) => g.items.length);
+    if (!math && def('fontsize')) size.push({ label: 'Custom size…', hint: '\\fontsize', run: customSize });
+    return [...math ? [] : [{ title: 'Format bar', inline: true, items: [formatBar(ctx, a, b, wrap, customSize, colorPick, spelled)] }], { title: 'Format', items: fmt }, { title: 'Color', items: color }, { title: 'Font', items: font }, { title: 'Size', items: size }].filter((g) => g.items.length);
   }
   PA.register({
     name: 'format', title: 'Format', category: 'refactor', type: 'refactor', targets: ['source'],
@@ -1178,7 +1261,11 @@ declare global {
     const at = t.caret ?? t.place ?? t.at ?? 0;
     const math: PaItem[] = ctx.math && t.kind === 'caret' ? [['inline', 'Inline math', ctx.mathInline ?? '\\(…\\)'], ['display', 'Display math', '\\[…\\]'], ['align', 'Aligned', 'align*']]
       .map(([k, label, hint]) => ({ label: label!, hint, run: () => ctx.math!(k!) })) : [];
-    const rows = R.inserts.filter((k) => para || !k.flow).map((k) => ({ group: k.group, label: k.label, hint: k.kind === 'heading' ? `\\${level(ctx.text, at)}{…}` : k.hint, run: () => ctx.insert!(k.kind, t) }));
+    // a row whose commands the scope lacks stays out, unless the printer can load their package (a LaTeX preamble)
+    const def = ctx.has ?? scope(null, ctx.all), loads = def('usepackage');
+    const fits = (k: InsItem) => loads || [...`${typeof k.body === 'function' ? k.body(ctx.text, at) : k.body}${k.wrap ? `\\begin{${k.kind === 'table' ? 'table' : 'figure'}}` : ''}`.matchAll(/\\(?:begin\s*\{([^}]*)\}|([A-Za-z@]+))/g)]
+      .every((m) => m[1] ? def('begin') && def(m[1]) : def(m[2]!));
+    const rows = R.inserts.filter((k) => (para || !k.flow) && fits(k)).map((k) => ({ group: k.group, label: k.label, hint: k.kind === 'heading' ? `\\${level(ctx.text, at)}{…}` : k.hint, run: () => ctx.insert!(k.kind, t) }));
     return ['Math', 'Floats', 'Lists', 'Structure', 'References', 'Pictures'].map((g) => ({ label: g, items: [...g === 'Math' ? math : [], ...rows.filter((r) => r.group === g).map(({ group: _, ...r }) => r)] }))
       .filter((g) => g.items.length);
   }

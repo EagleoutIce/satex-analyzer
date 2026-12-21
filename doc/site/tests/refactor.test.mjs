@@ -626,3 +626,85 @@ test('move: a selection to a new file', () => {
   for (const bad of ['../x', '/x', 'a b', '']) assert.match(no(t, t + 4, bad), /file name/);
   assert.match(no(0, doc.length), /class and body/);
 });
+
+// Intuition: every writer spells its meaning by the run's scope: Ctrl+B is `\textbf{…}` where LaTeX defines it, `{\bf …}`
+// in plain TeX, nothing where neither is defined; pressed again it takes its own wrapping off. Pins Ctrl+B writing
+// `\textbf` into a plain TeX file (user report 2026-12-21).
+test('spell: Ctrl+B and Ctrl+M by the scope, plain TeX and LaTeX', () => {
+  const t = 'make bold now\n\\bye\n', a = t.indexOf('bold'), b = a + 4, bold = R.keyAction('textbf');
+  const plain = R.scope(['bf', 'it', 'tt', 'over', 'def'], t), latex = R.scope(['textbf', 'bfseries', 'bf', '('], t);
+  const p = R.keyEdit(t, a, b, bold, plain), w = edit(t, [p.edit]);
+  assert.equal(w, 'make {\\bf bold} now\n\\bye\n');
+  assert.equal(w.slice(p.anchor, p.caret), 'bold');
+  assert.equal(edit(w, [R.keyEdit(w, p.anchor, p.caret, bold, plain).edit]), t, 'again: unwrapped');
+  assert.equal(edit(t, [R.keyEdit(t, a, b, bold, latex).edit]), 'make \\textbf{bold} now\n\\bye\n');
+  assert.equal(R.keyEdit(t, a, b, bold, () => false), null, 'nothing fits: nothing written');
+  assert.equal(R.keyEdit(t, a, b, R.keyAction('textsc'), plain), null, 'plain TeX has no small caps');
+  assert.equal(edit(t, [R.keyEdit(t, a, b, R.keyAction('math'), plain).edit]), 'make $bold$ now\n\\bye\n');
+  assert.equal(edit(t, [R.keyEdit(t, a, b, R.keyAction('math'), latex).edit]), 'make \\(bold\\) now\n\\bye\n');
+  // before the run answers: a `\bye` file is plain TeX, anything with LaTeX markup LaTeX
+  assert.equal(R.spell('textbf', R.scope(null, t)).pre, '{\\bf ');
+  assert.equal(R.spell('textbf', R.scope(null, `\\documentclass{article}\n${t}`)).pre, '\\textbf{');
+  assert.equal(R.spell('mymacro', R.scope(null, `\\def\\mymacro#1{#1}\n${t}`)).cs, 'mymacro', 'a \\def of the text counts');
+});
+
+// Intuition: the Format menu and Insert menu offer what the scope can write: in plain TeX bold is `{\bf …}`, small caps
+// greyed, and no `\begin{…}` list, float or heading row (plain TeX has no environments and no loads). Pins menus that
+// wrote LaTeX into plain TeX files.
+test('spell: Format and Insert menus in plain TeX', () => {
+  const text = 'Say hello world.\n\\bye\n', written = [];
+  const ctx = { text, all: text, x: 0, y: 0, facts: null, has: R.scope(['bf', 'it', 'tt', 'sl', 'rm', 'footnote'], text), write: (e) => written.push(edit(text, e)), toast() {}, pick() {}, colAlign() {}, insert() {} };
+  const w = text.indexOf('world'), fmt = PA.groups({ kind: 'source', at: w, end: w + 5, sel: [w, w + 5] }, ctx).find((g) => g.title === 'Format').items;
+  assert.equal(fmt[0].hint, '{\\bf …}');
+  fmt[0].run();
+  assert.equal(written.pop(), 'Say hello {\\bf world}.\n\\bye\n');
+  assert.ok(fmt.find((r) => r.label === 'Small caps').disabled);
+  const ins = PA.groups({ kind: 'caret', caret: 3 }, ctx).find((g) => g.title === 'Insert')?.items.flatMap((g) => g.items.map((r) => r.label)) ?? [];
+  assert.ok(!ins.some((l) => /list|Figure|Table|heading|Equation/.test(l)), ins.join(', '));
+});
+
+// Intuition: Extract to \newcommand asks the run what is defined: a name the format defines (`\date`) is refused, and
+// plain TeX gets `\def`; Blackboard bold loads amssymb only where the run lacks `\mathbb` (unicode-math has it, and
+// amssymb after it clashes). Pins `\newcommand{\date}` and `\usepackage{amssymb}` under unicode-math (x2 findings 2, 4).
+test('spell: extract and alphabets ask the run', () => {
+  const doc = '\\documentclass{article}\n\\usepackage{unicode-math}\n\\begin{document}\ndate and $R$\n\\end{document}\n', a = doc.indexOf('date');
+  const run = R.scope(['date', 'newcommand', 'mathbb', 'usepackage', 'textbf'], doc);
+  assert.ok('error' in R.extract(doc, doc, a, a + 4, 'date', false, run));
+  assert.ok('edits' in R.extract(doc, doc, a, a + 4, 'today', false, run));
+  const plain = 'x date y\n\\bye\n', p = R.extract(plain, plain, 2, 6, 'dd', false, R.scope(['def'], plain));
+  assert.equal(p.edits[0].now, '\\def\\dd{date}\n');
+  const written = [], r = doc.indexOf('R$');
+  const ctx = { text: doc, all: doc, x: 0, y: 0, facts: null, has: run, write: (e) => written.push(edit(doc, e)), toast() {}, pick() {}, colAlign() {} };
+  PA.groups({ kind: 'source', at: r, end: r + 1, sel: [r, r + 1] }, ctx).find((g) => g.title === 'Font').items.find((i) => i.label === 'Blackboard bold').run();
+  assert.doesNotMatch(written.pop(), /amssymb/);
+});
+
+// Intuition: what a writer composes (a drawn formula, a template) is spelled for the scope as a whole: in plain TeX
+// `\frac` becomes `\over`, `\textbf` a `{\bf …}` group, `\(…\)` dollars, nested ones too; a command with no spelling
+// there makes the whole text unwritable (null), never half-converted. Pins drawn `\frac`/`\sqrt` written into plain TeX.
+test('respell: composed LaTeX in the scope\'s spelling', () => {
+  const plain = R.scope(['bf', 'over', 'sqrt', 'alpha'], 'x\n\\bye\n'), latex = () => true;
+  assert.equal(R.respell('\\frac{\\sqrt{x}}{\\frac{1}{\\alpha}}', plain), '{\\sqrt{x} \\over {1 \\over \\alpha}}');
+  assert.equal(R.respell('\\textbf{a \\(x\\)} b', plain), '{\\bf a $x$} b');
+  assert.equal(R.respell('\\frac{a}{b}', latex), '\\frac{a}{b}');
+  assert.equal(R.respell('\\textsc{a}', plain), null);
+  assert.equal(R.respell('x^{2} \\mathbb{R}', plain), 'x^{2} \\mathbb{R}', 'a symbol is the loader\'s');
+});
+
+// Intuition: Computer Modern comes in fixed sizes, so a custom 13pt would be set at 12pt with only a font warning;
+// a size the class lacks loads anyfontsize with it, one the class has (12pt) loads nothing. Pins `\fontsize` written
+// without the package that makes it take effect (x2 finding 8).
+test('format: a custom size loads anyfontsize where the fonts lack it', () => {
+  const text = '\\documentclass{article}\n\\begin{document}\nSay world.\n\\end{document}\n', written = [], w = text.indexOf('world');
+  const ctx = { text, all: text, x: 0, y: 0, facts: null, write: (e) => written.push(edit(text, e)), toast() {}, pick() {}, colAlign() {} };
+  const ask = PA.ask;
+  try {
+    for (const [v, load] of [['13pt', true], ['12pt', false], ['4mm', true]]) {
+      PA.ask = (x, y, now, what, done) => done(v);
+      PA.groups({ kind: 'source', at: w, end: w + 5, sel: [w, w + 5] }, ctx).find((g) => g.title === 'Size').items.find((r) => r.label === 'Custom size…').run();
+      const out = written.pop();
+      assert.match(out, new RegExp(`\\\\fontsize\\{${v}\\}`));
+      assert.equal(/\\usepackage\{anyfontsize\}/.test(out), load, v);
+    }
+  } finally { PA.ask = ask; }
+});

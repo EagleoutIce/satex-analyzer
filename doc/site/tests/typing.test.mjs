@@ -322,3 +322,14 @@ test('select all: from the title on, and the body goes whole', () => {
   assert.equal(typeof E.checked(t, [a, b, ''], {}), 'string', 'any other selection keeps its commands');
   assert.equal(typeof E.checked(t, [a, b - 3, '}'], { all: true }), 'string', 'what goes in stays balanced');
 });
+
+// Intuition: `<`, `>` and `|` set ¡, ¿ and — in OT1 (LaTeX's default encoding) and babel-german makes `"` a shorthand
+// that eats what follows, so typed and imported text writes their text commands, which every encoding has; plain TeX
+// (no such commands) gets `$<$`. Pins `a<b` typeset as `a¡b` and `"about"` as `äbout` (x2 finding 5).
+test('typing: < > | " by their text commands, math in plain TeX', () => {
+  const PE = self.satexPdfEdit, doc = '\\documentclass{article}\n\\begin{document}\nab\n\\end{document}\n', at = doc.indexOf('ab') + 1;
+  for (const [c, now] of [['<', '\\textless{}'], ['>', '\\textgreater{}'], ['|', '\\textbar{}'], ['"', '\\textquotedbl{}']]) assert.equal(PE.typed(doc, at, c)[2], now, c);
+  const plain = 'ab\n\\bye\n';
+  assert.equal(PE.typed(plain, 1, '<')[2], '$<$');
+  assert.equal(PE.typed(plain, 1, '"')[2], '"');
+});

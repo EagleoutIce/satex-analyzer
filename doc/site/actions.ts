@@ -45,6 +45,8 @@ declare global {
      * (`\\usepackage{…}` on pdfLaTeX, `\\setmainfont{…}` with fontspec), TeX's sample, and `main()` making it the main
      * font; with `math` the math fonts (`\\usepackage{newtxmath}`, `\\setmathfont{…}` with unicode-math) instead. */
     fonts?(math?: boolean): Promise<{ title: string; detail: string; svg?: string | null; main(): void }[]>;
+    /** Whether a command is defined at the run's end (refactor.ts `scope`): every writer spells its command by it. */
+    has?: Has;
     /** TeX's pictures by `kind:name` (`arrow:-Stealth`), previews.json. */
     previews?: Record<string, string> | null;
   }
@@ -67,6 +69,7 @@ declare global {
       ask(x: number, y: number, value: string, what: string, done: (v: string) => void, always?: boolean, suggest?: Promise<PaItem[]>): void;
       bar(b: PaBar, done: () => void): HTMLElement; face(r: PaItem): string;
       libEdit(text: string, all: string, loaded: string[], lib: string): { have: true } | { edit: PaEdit } | { line: string };
+      load(text: string, all: string, name: string, lib: boolean, loaded?: string[]): { have: true } | { edit: PaEdit } | { line: string };
       colors(all: string, facts: Rec | null): { doc: [string, string][]; base: [string, string][]; more: [string, string][] };
       /** One color menu for every place that picks a color: none, the document's, xcolor's, More, Mix…, Custom…. */
       colorRows(ctx: PaCtx, now: string | null, pick: (c: string | null) => void, none?: string): PaItem[];
@@ -340,22 +343,31 @@ declare global {
     const more = [...known].filter(([n]) => !doc.some(([d]) => d === n) && !base.some(([b]) => b === n)).map(([n, c]): [string, string] => [n, hex(c)]).sort((a, b) => a[0].localeCompare(b[0]));
     return { doc, base, more };
   }
-  /** How to have TikZ library `lib`: loaded (by the run or a `\usetikzlibrary` of the files), else joined to this file's
-   * last `\usetikzlibrary` list (`{calc}` -> `{calc,lib}`, the list's own separator), else its load after the tikz
-   * `\usepackage`, else the line to add by hand. The printer's rule (src/linter/shared.rs `preamble_load`). */
-  function libEdit(text: string, all: string, loaded: string[], lib: string): { have: true } | { edit: PaEdit } | { line: string } {
-    const name = lib.replace(/\./g, '\\.');
-    if (loaded.includes(lib) || new RegExp(`\\\\usetikzlibrary\\s*\\{[^}]*(?<![\\w.])${name}(?![\\w.])`).test(all.replace(/(?<!\\)%.*$/gm, ''))) return { have: true };
-    const line = `\\usetikzlibrary{${lib}}`, end = /\\begin\s*\{document\}/.exec(text)?.index ?? text.length;
-    const code = text.slice(0, end).replace(/(?<!\\)%.*$/gm, (c) => ' '.repeat(c.length));
-    const list = [...code.matchAll(/\\usetikzlibrary\s*\{([^}]*)\}/g)].at(-1);
-    if (list) {
-      const close = list.index! + list[0].length - 1, items = list[1]!, sep = items.includes(', ') ? ', ' : ',';
-      return { edit: { from: close, to: close, now: `${items.trim() ? sep : ''}${lib}` } };
+  /** Packages that load another one: having them is having it. */
+  const LOADS: Record<string, string[]> = { amsmath: ['mathtools'], color: ['xcolor', 'tikz', 'pgf', 'pgfplots', 'tcolorbox'], xcolor: ['tikz', 'pgf', 'pgfplots', 'tcolorbox'] };
+  /** `text` with its comments blanked, same length. */
+  const uncommented = (text: string) => text.replace(/(?<!\\)((?:\\\\)*)%[^\n]*/g, (m, bs: string) => bs + ' '.repeat(m.length - bs.length));
+  /** The one printer of loads (src/linter/shared.rs `preamble_load`), read without comments: how to have package `name`
+   * (`lib`: TikZ library `name`) loaded. Loaded already (the run's `loaded`, a call in the files), else a library joined
+   * to this file's last `\usetikzlibrary` list in its own separator, else its line after the preamble's last load or
+   * `\documentclass` (a library before `\begin{document}`); a file without `\begin{document}` (plain TeX, an `\input`
+   * file) gets the line to add by hand, never a write. */
+  function loadEdit(text: string, all: string, name: string, lib: boolean, loaded: string[] = []): { have: true } | { edit: PaEdit } | { line: string } {
+    const cmds = lib ? 'use(?:tikz|pgf)library' : 'usepackage|RequirePackage', every = uncommented(all);
+    const named = (n: string) => new RegExp(`\\\\(?:${cmds})\\s*(?:\\[[^\\]]*\\])?\\s*\\{[^}]*(?<![\\w.-])${n.replace(/\./g, '\\.')}(?![\\w.-])`).test(every);
+    if ((lib ? [name] : [name, ...LOADS[name] ?? []]).some((n) => loaded.includes(n) || named(n))) return { have: true };
+    const line = `\\${lib ? 'usetikzlibrary' : 'usepackage'}{${name}}`, code = uncommented(text), end = code.search(/\\begin\s*\{document\}/);
+    if (end < 0) return { line };
+    const pre = code.slice(0, end), put = (at: number, now: string) => ({ edit: { from: at, to: at, now } });
+    if (lib) {
+      const list = [...pre.matchAll(/\\usetikzlibrary\s*\{([^}]*)\}/g)].at(-1);
+      if (list) return put(list.index! + list[0].length - 1, `${list[1]!.trim() ? list[1]!.includes(', ') ? ', ' : ',' : ''}${name}`);
+      return put(end, `${line}\n`);
     }
-    const anchor = [...text.slice(0, end).matchAll(/^[^%\n]*\\(?:usetikzlibrary\s*\{[^}]*\}|usepackage\s*(?:\[[^\]]*\])?\s*\{[^}]*\btikz\b[^}]*\})[^\n]*\n/gm)].at(-1);
-    return anchor ? { edit: { from: anchor.index! + anchor[0].length, to: anchor.index! + anchor[0].length, now: `${line}\n` } } : { line };
+    const last = [...pre.matchAll(/^[^\n]*\\(?:usepackage|RequirePackage|documentclass)\b[^\n]*\n/gm)].at(-1);
+    return last ? put(last.index! + last[0].length, `${line}\n`) : { line };
   }
+  const libEdit = (text: string, all: string, loaded: string[], lib: string) => loadEdit(text, all, lib, true, loaded);
   const SIZES = ['\\tiny', '\\scriptsize', '\\footnotesize', '\\small', '\\normalsize', '\\large', '\\Large', '\\LARGE', '\\huge', '\\Huge'];
   /** A `font=` value with its size command replaced by `size` (null: none), the rest (`\bfseries`) kept; null when nothing is left. */
   function fontSet(font: string | undefined, size: string | null) {
@@ -368,7 +380,7 @@ declare global {
     const a = text.lastIndexOf('\n', from - 1) + 1, e = text.indexOf('\n', to), b = e < 0 ? text.length : e + 1;
     return text.slice(a, from).trim() || text.slice(to, b).trim() ? { from, to, now: '' } : { from: a, to: b, now: '' };
   }
-  self.satexPageActions = { register: (p) => { plugins.push(p); }, plugins, on, setOn, groups, open, close, ask, pops: POPS, bar: toolbar, face, libEdit, colors, colorRows, mix, fontSet, cut, styles };
+  self.satexPageActions = { register: (p) => { plugins.push(p); }, plugins, on, setOn, groups, open, close, ask, pops: POPS, bar: toolbar, face, libEdit, load: loadEdit, colors, colorRows, mix, fontSet, cut, styles };
 
   // ---------------------------------------------------------------- the plugins
   const TM = () => self.satexTikzMove;
@@ -392,7 +404,14 @@ declare global {
   /** Where color `v` goes: only at this place (`pick`), as color `now`'s new definition everywhere (`own`: the document
    * defines it), or as a new named color defined in the root's preamble and used here. */
   function colorWhere(ctx: PaCtx, now: string | null, v: string, names: string[], own: boolean, pick: (c: string | null) => void) {
-    const P = ctx.project!(), apply = ctx.apply!;
+    const P = ctx.project!();
+    // `\\colorlet` and mixes are xcolor's: its load goes with every edit here, nothing written where it cannot go
+    const apply = (plan: RfPlan, fresh?: boolean) => {
+      const Q = ctx.project!(), x = loadEdit(Q.texts[Q.root] ?? '', Object.values(Q.texts).join('\n'), 'xcolor', false);
+      if ('line' in x) return void ctx.toast(`\\colorlet needs ${x.line} in the preamble`);
+      if ('edit' in x) plan.edits[Q.root] = [...plan.edits[Q.root] ?? [], x.edit];
+      ctx.apply!(plan, fresh);
+    };
     const redefine = () => {
       if (new RegExp(`(^|!)${now}(!|$)`).test(v)) return ctx.toast(`${v} is made from ${now}: pick New color instead`);
       for (const [f, t] of Object.entries(P.texts)) {
@@ -456,7 +475,7 @@ declare global {
     if ('have' in r) return [];
     if ('edit' in r) return [r.edit];
     ctx.toast(`${what} needs ${r.line} in the preamble: add that line where tikz is loaded`);
-    return [];
+    return null;
   }
   /** The named styles `text` defines (`\tikzset{box/.style={…}}`, a picture's options, `\forestset`, `\tikzstyle{box}=[…]`):
    * name, body, 1-based line, and the comment lines right above the definition. `every …` styles are no names to apply. */
@@ -842,8 +861,11 @@ declare global {
     FOREST.settle(t);
     const edits: PaEdit[] = [{ from: f.from, to: f.to, now: FOREST.emit(t) }], begin = ctx.text.search(/^[ \t]*\\begin\s*\{document\}/m);
     if (!ctx.all.includes(`${P.every}/.style`)) {
+      // its `\\forestset` needs forest loaded before it
+      const load = loadEdit(ctx.text, ctx.all, 'forest', false), own = 'edit' in load && load.edit.from === begin ? load.edit.now : '';
+      if ('edit' in load && !own) edits.push(load.edit);
       if (begin < 0) ctx.toast(`The ${p} needs its styles: the forest widget writes them where \\begin{document} is`);
-      else edits.push({ from: begin, to: begin, now: `\\forestset{\n${(P.styles as [string, string][]).map(([k, v]) => `  ${k}=${v},`).join('\n')}\n}\n` });
+      else edits.push({ from: begin, to: begin, now: `${own}\\forestset{\n${(P.styles as [string, string][]).map(([k, v]) => `  ${k}=${v},`).join('\n')}\n}\n` });
     }
     ctx.write(edits);
   }

@@ -1094,6 +1094,8 @@
     const t = performance.now();
     namesInForce(false, true).then((records) => { scopeMs = performance.now() - t; scopeItems.set(file, records.map((r) => ({ label: r.name.replace(/^\\/, ''), detail: r.effective ?? r.name, kind: 3, args: r.args, math: r.math, doc: r.doc }))); });
   }
+  /** Whether a command is defined, for every writer (refactor.ts `scope`): the run's names in force, else the text's format. */
+  const scopeHas = () => { if (!scopeItems.has(uri())) primeScope(uri()); return self.satexRefactor.scope(scopeItems.get(uri())?.map((i) => i.label), docTexts()); };
   /** The names in force at the end of the root's last run (`scope`), asked once per analysis;
    * `lean`: name, tag, shape and package only, what a completion list shows. */
   const scopeAsked = new Map();
@@ -1616,7 +1618,7 @@
       if (!act) return false;
       if (act.kind === 'run') { e.preventDefault(); keyRun(act.name); return true; }
       if (v.state.readOnly) return false;
-      const sel = v.state.selection.main, r = self.satexRefactor.keyEdit(v.state.doc.toString(), sel.from, sel.to, act);
+      const sel = v.state.selection.main, r = self.satexRefactor.keyEdit(v.state.doc.toString(), sel.from, sel.to, act, scopeHas());
       if (!r) return false;
       e.preventDefault();
       v.dispatch({ changes: { from: r.edit.from, to: r.edit.to, insert: r.edit.now }, selection: { anchor: r.anchor ?? r.caret, head: r.caret }, userEvent: 'input' });
@@ -4244,6 +4246,9 @@
   const tryRoot = () => TRY_ROOTS[$('try-engine').value];
   const tryNote = () => {
     const scratch = tryRoot();
+    // the example in the scope's spelling (`{\bf bold}` in plain TeX)
+    const has = scratch ? self.satexRefactor.scope(null, scratch.text) : scopeHas();
+    $('lib-text').placeholder = self.satexRefactor.respell('\\textbf{bold} 10--12 \\hfill right', has) ?? '';
     $('try-note').innerHTML = scratch ? `Read in ${scratch.label}, under its own kernel.` : `Read ${tryPlace().where} of this document. The file stays as it is.`;
   };
   $('try-engine').onchange = () => { tryNote(); if ($('lib-text').value.trim()) libraryTry(); };
@@ -4971,30 +4976,45 @@
     },
     // the name at the cursor; with its package, the \usepackage line too, before \begin{document} when it is not there yet
     pick: (name, pkg, use) => {
-      const at = editor.position();
-      const adds = drawUses(use ? [use] : [], [{ range: { start: at, end: at }, newText: name }]);
+      const at = editor.position(), has = scopeHas();
+      // a name the run defines needs no load (unicode-math's \mathbb, not amssymb's)
+      const adds = drawUses(use && !(has.known && has(name.replace(/^\\/, ''))) ? [use] : [], [{ range: { start: at, end: at }, newText: name }]);
+      if (!adds) return;
       $('play-draw').close();
       toast(adds.length ? `${name} inserted, ${use} added` : `${name} inserted`);
     },
     // a formula of the formula bar: inline math at the cursor (none inside math) through the snapshot printer, which
     // loads amsmath for a matrix; its symbols' packages as a pick adds them
     formula: async (latex, uses) => {
+      // spelled for the scope (`\frac` as `\over` in plain TeX); a name the run defines needs no load
+      const has = scopeHas(), spelled = self.satexRefactor.respell(latex, has);
+      if (spelled == null) return toast(`${latex} has a command this document does not define`);
+      latex = spelled;
+      if (has.known && [...latex.matchAll(/\\([A-Za-z]+)/g)].every((m) => has(m[1]))) uses = [];
       const text = editor.text(), [a, b, delims, k] = self.satexPdfEdit.mathAt(text, editor.cursor()[1], 'inline', pdfInline());
       const body = delims.slice(0, k) + latex + delims.slice(k), range = { start: pdfPos(text, a), end: pdfPos(text, b) };
       const node = { ...self.satexSnapshot.span(range, text.slice(a, b), body), ...(/\\begin\{pmatrix\}/.test(latex) ? { package: { name: 'amsmath', options: '' } } : {}) };
       const ok = await pdfWrite(uri(), node, body) || editor.text() === text && (editor.apply([{ range, newText: body }]), true);
       if (!ok) return toast('The text changed meanwhile: insert again');
-      drawUses(uses, []);
+      if (!drawUses(uses, [])) return;
       $('play-draw').close();
       toast(`${latex} inserted`);
     },
   });
-  /** `edits` with the `\usepackage` lines of `uses` the text lacks, before `\begin{document}`, as one edit; the lines added. */
+  /** `edits` written with the loads of `uses` (`\usepackage{x}` lines) the files lack, placed by the one printer
+   * (actions.ts `load`); the lines added, null (nothing written, a toast) when one cannot be placed here. */
   function drawUses(uses, edits) {
-    const text = editor.text(), begin = text.split('\n').findIndex((l) => /\\begin\s*\{document\}/.test(l));
-    const adds = begin < 0 ? [] : [...new Set(uses)].filter((u) => !text.includes(u));
-    if (adds.length) edits.unshift({ range: { start: { line: begin, character: 0 }, end: { line: begin, character: 0 } }, newText: adds.map((u) => `${u}\n`).join('') });
-    if (edits.length) editor.apply(edits);
+    const text = editor.text(), all = docTexts(), adds = [], loads = [];
+    for (const u of new Set(uses)) {
+      const name = /\\usepackage\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/.exec(u)?.[1]?.trim(), r = name && self.satexPageActions.load(text, all, name, false);
+      if (!r || 'have' in r) continue;
+      if ('line' in r) { toast(`Needs ${r.line} in the root's preamble`); return null; }
+      const same = loads.find((e) => e.from === r.edit.from);
+      if (same) same.now += r.edit.now; else loads.push({ ...r.edit });
+      adds.push(u);
+    }
+    const out = [...loads.map((e) => ({ range: { start: pdfPos(text, e.from), end: pdfPos(text, e.to) }, newText: e.now })), ...edits];
+    if (out.length) editor.apply(out);
     return adds;
   }
   $('draw-open').onclick = () => { $('play-draw').showModal(); drawPicker.load(); };
@@ -6491,7 +6511,7 @@
     return true;
   }
   /** What a page-action plugin's context has for refactorings across files. */
-  const projectCtx = () => { const base = editor.text(); return { project: projectNow, apply: (plan, fresh = false) => projectApply(plan, fresh ? editor.text() : base), renameFile, files: projectFiles(), file: state.file }; };
+  const projectCtx = () => { const base = editor.text(); return { has: scopeHas(), project: projectNow, apply: (plan, fresh = false) => projectApply(plan, fresh ? editor.text() : base), renameFile, files: projectFiles(), file: state.file }; };
   /** A new, empty file in the project, opened. */
   function newFile(dir = '') {
     let n = 1;
@@ -14529,12 +14549,14 @@
     if (!e.isComposing && e.key.toLowerCase() === 'a' && !e.shiftKey && !e.altKey && (mac ? e.metaKey : e.ctrlKey) && (pdfCaret || pdfSel)) { e.preventDefault(); pdfSelAsk++; pdfQueue(() => { pdfSelAsk--; pdfSelAll(); }); return; }
     // shortcut: action, or text edit on selection/caret
     const spec = !e.isComposing && shortcutOf(e), act = spec && self.satexRefactor.keyAction(spec);
-    const keyed = (text, a, b) => { const r = self.satexRefactor.keyEdit(text, a, b, act); return r ? [r.edit.from, r.edit.to, r.edit.now, r.caret - r.edit.from] : [a, a, '', 0]; };
+    const has = act && scopeHas(), keyed = (text, a, b) => { const r = self.satexRefactor.keyEdit(text, a, b, act, has); return r ? [r.edit.from, r.edit.to, r.edit.now, r.caret - r.edit.from] : [a, a, '', 0]; };
     if (act?.kind === 'run') { e.preventDefault(); keyRun(act.name); return; }
     if (act && pdfSel) {
       e.preventDefault();
       // a toggle takes its own command off again (Ctrl+B on bold text)
-      const edit = pdfSelTake(pdfSel, (span, text) => keyed(text, span[0], span[1]), act.kind === 'wrap' ? { drop: `\\${act.cmd}` } : {});
+      const sp = act.kind === 'wrap' && self.satexRefactor.spell(act.cmd, has);
+      if (act.kind === 'wrap' && !sp) return toast(`\\${act.cmd} is not defined here`);
+      const edit = pdfSelTake(pdfSel, (span, text) => keyed(text, span[0], span[1]), sp ? { drop: `\\${sp.cs}` } : {});
       if (edit) { pdfSelOff(); pdfEdit(pdfOnce(edit)); }
       return;
     }
@@ -14875,7 +14897,7 @@
     const c = pdfCaret?.file === state.file ? pdfCaret.at : editor?.cursor()[1];
     if (!scratchable() || c == null) return [];
     const t = { kind: 'caret', caret: c, file: state.file }, open = pdfInline(), close = { '\\(': '\\)', '$': '$' }[open] ?? '';
-    const ctx = { text: editor.text(), all: docTexts(), x: 0, y: 0, facts: null, kernel: kernelDate, write: () => false, toast, pick: tikzPick, colAlign: () => {}, insert: insertAt, ...(pdfCaret ? { math: typeMath, mathInline: `${open}…${close}` } : {}) };
+    const ctx = { text: editor.text(), all: docTexts(), x: 0, y: 0, facts: null, kernel: kernelDate, has: scopeHas(), write: () => false, toast, pick: tikzPick, colAlign: () => {}, insert: insertAt, ...(pdfCaret ? { math: typeMath, mathInline: `${open}…${close}` } : {}) };
     return PA.groups(t, ctx, configSet).filter((g) => g.title === 'Insert').flatMap((g) => g.items).map((g) => ({ title: g.label, items: g.items }));
   }
   for (const b of document.querySelectorAll('.ins-open')) {

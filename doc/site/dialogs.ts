@@ -789,8 +789,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
 
   // ------------------------------------------------------------ escaping and validation (no DOM: views.test.mjs)
 
-  /** Plain text as TeX: every special escaped (`50% & co` is `50\% \& co`). */
-  const texText = (text: unknown) => String(text).replace(/[\\&%$#_{}~^]/g, (c) => ({ '\\': '\\textbackslash{}', '~': '\\textasciitilde{}', '^': '\\textasciicircum{}' })[c] ?? `\\${c}`);
+  /** Plain text as TeX: every special escaped (`50% & co` is `50\% \& co`), through typing's printer (pdfedit.ts `escaped`). */
+  const texText = (text: unknown) => String(text).replace(/[\\&%$#_{}~^<>|"]/g, (c) => c === '~' ? '\\textasciitilde{}' : c === '$' ? '\\$' : self.satexPdfEdit.escaped(c));
   /** The pieces of `text` outside `$…$` (even) and inside (odd); escaped characters stay where they are. */
   const mathSplit = (text: unknown) => String(text).split(/((?<!\\)\$(?:\\.|[^$\\])*\$)/s);
   /** The first thing that breaks `text` as any argument, else ''. */
@@ -1169,7 +1169,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     header(s: Tbl): number { const k = s.rows.findIndex((r, i) => i > 0 && r.before.some((x) => RULES.includes(x.trim()))); return k > 0 && k <= 3 ? k : 0; },
     /** TeX to the text it shows: specials unescaped, font commands and math shifts dropped. */
     plain(tex: unknown): string {
-      let t = String(tex).replace(/\\textbackslash(\{\})?/g, '\u0001').replace(/\\textasciitilde(\{\})?/g, '\u0002').replace(/\\textasciicircum(\{\})?/g, '\u0003');
+      let t = String(tex).replace(/\\textbackslash(\{\})?/g, '\u0001').replace(/\\textasciitilde(\{\})?/g, '\u0002').replace(/\\textasciicircum(\{\})?/g, '\u0003')
+        .replace(/\\text(less|greater|bar|quotedbl)(?![A-Za-z])(\{\})?/g, (_, n: string) => ({ less: '<', greater: '>', bar: '|', quotedbl: '"' })[n]!);
       for (let k = 0; k < 4; k++) t = t.replace(/\\(?:textbf|textit|emph|texttt|textrm|textsf|textsc|underline|mathrm|mathbf|text|mbox)\s*\{([^{}]*)\}/g, '$1');
       t = t.replace(/\\([&%$#_{}])/g, '\u0004$1').replace(/~/g, ' ').replace(/(?<!\u0004)[{}$]/g, '').replace(/\u0004/g, '');
       return t.replace(/\\,/g, ' ').replace(/\u0001/g, '\\').replace(/\u0002/g, '~').replace(/\u0003/g, '^').replace(/ /g, ' ').trim();

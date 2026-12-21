@@ -127,6 +127,10 @@ declare global {
   }
   // keeps balanced inner braces (`{The flowR Team}`, a name no person's), drops stray ones
   const brace = (v: unknown) => { const t = String(v); let d = 0; const ok = [...t].every((c) => (d += c === '{' ? 1 : c === '}' ? -1 : 0) >= 0) && d === 0; return `{${ok ? t : t.replace(/[{}]/g, '')}}`; };
+  /** A text field's value safe for BibTeX and TeX: `% & # _` escaped where not already (src/plugins/bib/mod.rs `safe`,
+   * which the server's RIS and CSL imports use); blanks joined. `url` and `doi` stay raw. */
+  const safe = (v: unknown) => { let prev = ' '; return [...String(v).split(/\s+/).join(' ')].map((c) => { const o = /[%&#_]/.test(c) && prev !== '\\' ? `\\${c}` : c; prev = c; return o; }).join(''); };
+  const field = ([k, v]: [string, unknown]) => `  ${k} = ${brace(/^(?:url|doi)$/.test(k) ? v : safe(v))}`;
   const names = (people: unknown) => (Array.isArray(people) ? people : []).map((p: any) => p?.['family-names'] ? `${p['family-names']}${p['given-names'] ? `, ${p['given-names']}` : ''}` : p?.name ? `{${p.name}}` : '').filter(Boolean).join(' and ');
   const keyOf = (repo: string, year: string) => `${repo.split('/')[1]!.replace(/[^\w]/g, '')}${year}`;
   /** A BibTeX entry from a repository's CITATION.cff: its preferred citation (a paper) when it names one, else the software. */
@@ -144,7 +148,7 @@ declare global {
       ['pages', p?.start ? `${p.start}${p.end ? `--${p.end}` : ''}` : undefined],
       ['version', p ? undefined : src.version], ['howpublished', p ? undefined : 'Software'], ['doi', src.doi], ['url', src.url ?? c['repository-code'] ?? `https://github.com/${repo}`],
     ];
-    const body = fields.filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `  ${k} = ${brace(v)}`).join(',\n');
+    const body = fields.filter(([, v]) => v !== undefined && v !== '').map(field).join(',\n');
     return `@${type}{${keyOf(repo, year)},\n${body}\n}\n`;
   }
   /** A BibTeX `@misc` entry (plain BibTeX and biblatex both read it) from a repository's metadata (GitHub's API), for one without a citation file. */
@@ -152,7 +156,7 @@ declare global {
     const year = String(meta.pushed_at ?? meta.created_at ?? '').slice(0, 4);
     const owner = (meta.owner as Rec | undefined)?.login ?? repo.split('/')[0];
     const fields: [string, unknown][] = [['author', `{${owner}}`], ['title', `${meta.name ?? repo}${meta.description ? `: ${meta.description}` : ''}`], ['year', year], ['howpublished', 'Software'], ['url', meta.html_url ?? `https://github.com/${repo}`]];
-    return `@misc{${keyOf(repo, year)},\n${fields.filter(([, v]) => v).map(([k, v]) => `  ${k} = ${brace(v)}`).join(',\n')}\n}\n`;
+    return `@misc{${keyOf(repo, year)},\n${fields.filter(([, v]) => v).map(field).join(',\n')}\n}\n`;
   }
   const list = (v: unknown): any[] => (Array.isArray(v) ? v : v ? [v] : []);
   /** The services the import searches by words: publications (dblp, Crossref) and software (GitHub). */

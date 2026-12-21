@@ -94,3 +94,15 @@ test('the services searched as one types read their answers as candidates', () =
   // an answer of another shape gives none, never an error
   assert.deepEqual(B.candidates(dblp, { error: 'rate limit' }), []);
 });
+
+// Intuition: an imported repository's owner, name and description go into BibTeX as text, so `_ & % #` are escaped
+// as the server's RIS and CSL imports escape them (mod.rs `safe`); the URL stays as it is. Pins `{data_lab}` and
+// `R&D` imported raw, which broke the build with "Missing $ inserted" (x2 finding 3).
+test('cff: imported text escaped, URLs raw', () => {
+  const bib = B.repoEntry({ name: 'my_tool', description: 'R&D for 100% of #tags, \\_ kept', owner: { login: 'data_lab' }, pushed_at: '2026-01-01', html_url: 'https://github.com/data_lab/my_tool' }, 'data_lab/my_tool');
+  assert.match(bib, /author = \{\{data\\_lab\}\}/);
+  assert.match(bib, /title = \{my\\_tool: R\\&D for 100\\% of \\#tags, \\_ kept\}/);
+  assert.match(bib, /url = \{https:\/\/github\.com\/data_lab\/my_tool\}/);
+  const c = B.cff('cff-version: 1.2.0\ntitle: A_B & C\nauthors:\n  - family-names: O_Neil\n', 'x/y');
+  assert.match(c, /title = \{A\\_B \\& C\}/); assert.match(c, /author = \{O\\_Neil\}/);
+});
