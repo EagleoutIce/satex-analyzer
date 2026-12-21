@@ -453,3 +453,21 @@ fn the_state_tells_a_numbered_registers_value() {
     assert_eq!(held("\\ifnum"), Some("2".into()));
     let _ = std::fs::remove_file(&file);
 }
+
+/// Intuition: a loop head that widens says so in the trace, with what it held, what the pass brought and what it
+/// holds now, so a reader sees which bound stayed. A counter the loop only advances keeps its lower end and loses
+/// only the upper one, to 2147483647. Pins `count10 0..2 ∇ 1..3 = 0..2147483647`.
+#[test]
+fn a_loop_head_widening_is_traced_with_the_bound_it_keeps() {
+    let dir = crate::support::tmp_root().join(format!("satex-trace-widen-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let body = "\\def\\try{\\ifnum\\pdfuniformdeviate 2>0 \\advance\\hits1 \\expandafter\\try\\fi}\n\\try\n\\end\n";
+    std::fs::write(dir.join("main.tex"), format!("\\countdef\\hits=10 \\hits=0\n{body}")).unwrap();
+    let output = trace(&dir, &[]);
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    let widen = rows.iter().find(|r| r["step"] == "widen").and_then(|r| r["detail"].as_str()).expect("a widen event");
+    let (held, now) = widen.strip_prefix("count10 ").and_then(|w| w.split_once(" ∇ ")).expect("held ∇ pass");
+    let now = now.split_once(" = ").expect("= now").1;
+    let lo = held.split("..").next().unwrap();
+    assert_eq!(now, format!("{lo}..2147483647"), "{widen}");
+}

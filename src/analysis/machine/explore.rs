@@ -1865,6 +1865,9 @@ impl Machine<'_> {
                 growth.parts
             );
         }
+        if widen && self.cfg.trace {
+            self.trace_widening(&fork, by, span, (&paths.heads[h].config.env, &here.env, &joined.env), &growth.slots);
+        }
         let head = &mut paths.heads[h];
         head.passes += u32::from(pass);
         head.arrivals += 1;
@@ -1882,6 +1885,28 @@ impl Machine<'_> {
         );
         self.resume_config(&fork, joined);
         self.explore(paths, false)
+    }
+
+    /// A `widen` trace event per number the head's join widened: what the head held ∇ what the pass
+    /// brought = what it holds now, a bound that stayed kept.
+    fn trace_widening(
+        &mut self,
+        fork: &Fork,
+        by: Sym,
+        span: Span,
+        (head, pass, now): (&PathEnv, &PathEnv, &PathEnv),
+        slots: &[Sym],
+    ) {
+        let held = |m: &Self, e: &PathEnv, s: Sym| {
+            let b = e.slots.get(&s.0).map_or_else(|| m.env.at_fork(fork, s.0), |(b, _)| b.clone())?;
+            let (_, n) = b.value.num()?;
+            Some(if n.lo == n.hi { n.lo.to_string() } else { format!("{}..{}", n.lo, n.hi) })
+        };
+        for &s in slots {
+            let [Some(a), Some(b), Some(c)] = [head, pass, now].map(|e| held(self, e, s)) else { continue };
+            let name = self.name(s).trim_start_matches(|c: char| c < ' ').to_string();
+            self.record_with(Step::Widen, by, span, || Some(format!("{name} {a} ∇ {b} = {c}")));
+        }
     }
 
     /// Two paths at the same place that differ only in how many groups or

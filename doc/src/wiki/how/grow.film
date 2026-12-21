@@ -1,5 +1,5 @@
 source doc/src/wiki/how/grow.tex
-alt A counter without an upper bound: three rounds are followed exactly, the next ones are joined, then the moving upper end is widened away, and TeX's wrap-around past 2147483647 moves the lower end too.
+alt A counter without an upper bound: three rounds are followed exactly, the next ones are joined, then widening keeps the lower end and drops the moving upper one, and TeX's wrap-around past 2147483647 moves the lower end too.
 show 3-4 6-7
 
 frame 6:1-4 3,7
@@ -35,10 +35,15 @@ in round 4: \hits {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifn
 to the values of both
 set E round 5: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){4})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
 
-frame 4:3-16 4,7
-why 7 Widening keeps the lower end, which stayed, and drops the upper end, which kept moving: 2147483647, TeX's largest count.
+frame 3:34-61 3
+why 3 The head joins the pass into what it held. Widening keeps the lower end, which stayed, and drops the upper end, which kept moving, to 2147483647, TeX's largest count.
+in \hits at the head ∇ the pass: {{pick: widen +\\ifnum +\S+ +(\S+ ∇ \S+) = :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
+to {{pick: widen +\\ifnum +\S+ +\S+ ∇ \S+ = (\S+) :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
+set E widened: \hits | {{pick: widen +\\ifnum +\S+ +\S+ ∇ \S+ = (\S+) :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
+
+frame 4:3-16 4
 why 4 \advance past 2147483647 wraps to -2147483648: TeX checks no overflow there (tex.web § 1238). So the lower end moves as well.
-in round 5: \hits {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){4})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}, widened, then \advance\hits1
+in {{pick: widen +\\ifnum +\S+ +\S+ ∇ \S+ = (\S+) :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}, then \advance\hits1
 to {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){5})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
 set E round 6: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){5})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
 
