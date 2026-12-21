@@ -2354,8 +2354,13 @@ declare global {
   type TikzSizer = { kind: string; line: number; end: number; from: number; to: number; value: string };
   /** A path's segment from point `a` to `b`: its operation (`--`, `to`, `|-`, `-|`) at `op`, the keys of a `to[…]`, and `at` where a label goes. */
   type TikzSeg = { a: string; b: string; at: number; op: [number, number]; kind: string; keys: string[] };
-  /** A picture's scale and units in cm, and the keys its `every node/.style` gives each node. */
-  type TikzPic = { scale: number; x: number; y: number; node?: string[]; at?: number; dist?: [number, number]; shape?: boolean; conv?: TikzConv };
+  /** A statement's frame: `tf` takes its cm (bare numbers times the units `x`, `y`) to the page's cm from the picture's
+   * origin, `[a, b, c, d, e, f]`: (x, y) to (a x + c y + e, b x + d y + f), y up; null with the reason `why` where a key
+   * is not followed. `scale` its size factor, `root` the picture's own frame; the keys its `every node/.style` gives each node. */
+  type TikzPic = { scale: number; x: number; y: number; tf?: number[] | null; why?: string; root?: TikzFrame; node?: string[]; at?: number; dist?: [number, number]; shape?: boolean; conv?: TikzConv };
+  /** The node names a text may declare: `names`, and `pre` the stems of names a macro completes (`n\i`). */
+  type TikzNames = { names: Set<string>; pre: string[] };
+  type TikzFrame = { tf: number[] | null; x: number; y: number; why?: string; shape?: boolean };
   /** A length convention: the unit lengths are written in ('' : the picture's own units) and the decimals they carry. */
   type TikzConv = { unit: string; dec: number };
   /** A move: by a distance (`by`), to a place (`to`, from the origin), or to `pos`. Lengths land on the 0.5 mm grid, `grid`
@@ -2386,7 +2391,8 @@ declare global {
       bend(stmt: string, seg: number, side: string | null, angle?: number): string | null; inout(stmt: string, seg: number, out: number, into: number): string | null;
       looseness(stmt: string, seg: number, v: number): string | null; segPath(a: [number, number], b: [number, number], g: TikzSeg): [number, number][];
       addEdge(text: string, picAt: number, a: string, b: string, opts?: string): { at: number; text: string } | null;
-      named(stmt: string, i: number, name: string): string | null; fresh(text: string, picAt: number, base: string): string;
+      named(stmt: string, i: number, name: string): string | null; names(text: string): TikzNames; fresh(used: TikzNames, base: string): string | null;
+      onPage(pic: TikzPic, p: [number, number], lin?: boolean): [number, number] | null; fromPage(pic: TikzPic, p: [number, number], lin?: boolean): [number, number] | null;
       bendAdd(stmt: string, seg: number, pt: string): string | null; bendMove(stmt: string, seg: number, pt: string): string | null; isBend(stmt: string, seg: number): boolean;
       bendRemove(stmt: string, seg: number): string | null; bendCurve(stmt: string, seg: number, out: number, into: number): string | null;
       withKeys(stmt: string, i: number, list: string[]): string | null; picOrdinal(text: string, at: number): number; picAt(text: string, k: number): number | null;
@@ -2511,40 +2517,145 @@ declare global {
     }
     return out.map((p) => (p.seg && (!p.seg[0] || !p.seg[1]) ? { ...p, seg: null } : p));
   }
-  /** The picture options' scale and units. */
+  /** The picture options' node keys, node distance and `transform shape`. */
   function picOf(opts: string): TikzPic {
-    let scale = 1, x = 1, y = 1, node: string[] = [], dist: [number, number] = [1, 1], shape = false;
+    let node: string[] = [], dist: [number, number] = [1, 1], shape = false;
     for (const kv of keys(opts)) {
-      const [k, v = ''] = kv.split('=').map((t) => t.trim()), l = len(v);
-      if (k === 'scale' && +v) scale = +v;
-      if ((k === 'x' || k === 'y') && l) { if (k === 'x') x = cm(l, 1); else y = cm(l, 1); }
+      const [k, v = ''] = kv.split('=').map((t) => t.trim());
       if (k === 'every node/.style') node = keys(kv.slice(kv.indexOf('=') + 1).trim().replace(/^\{|\}$/g, ''));
-      // `1cm`, or `1cm and 2cm`: vertical, then horizontal
       if (k === 'transform shape') shape = true;
+      // `1cm`, or `1cm and 2cm`: vertical, then horizontal
       if (k === 'node distance') { const d = v.split(/\s+and\s+/).map(len); if (d.every(Boolean)) dist = [cm(d[0]!, 1), cm((d[1] ?? d[0])!, 1)]; }
     }
-    return { scale, x, y, node, dist, shape };
+    return { scale: 1, x: 1, y: 1, node, dist, shape };
   }
-  /** Each statement of the text's pictures, comments blanked: its text `s` from offset `at`, its line, its picture. */
+  const ID = [1, 0, 0, 1, 0, 0];
+  /** `m` after `t`: `t` applies first, as TikZ's keys left to right. */
+  const mul = (m: number[], t: number[]) => [m[0]! * t[0]! + m[2]! * t[1]!, m[1]! * t[0]! + m[3]! * t[1]!, m[0]! * t[2]! + m[2]! * t[3]!, m[1]! * t[2]! + m[3]! * t[3]!,
+    m[0]! * t[4]! + m[2]! * t[5]! + m[4]!, m[1]! * t[4]! + m[3]! * t[5]! + m[5]!];
+  /** A frame's matrix; a bare `{ scale, x, y }` scales. */
+  const tfOf = (pic: TikzPic) => (pic.tf === undefined ? [pic.scale, 0, 0, pic.scale, 0, 0] : pic.tf);
+  /** Point `p` (cm of frame `pic`) on the page in cm from the picture's origin, y up; `lin`: a distance. Null where unknown. */
+  function onPage(pic: TikzPic, p: [number, number], lin = false): [number, number] | null {
+    const m = tfOf(pic);
+    return m && [m[0]! * p[0] + m[2]! * p[1] + (lin ? 0 : m[4]!), m[1]! * p[0] + m[3]! * p[1] + (lin ? 0 : m[5]!)];
+  }
+  /** Page point `p` in frame `pic`'s cm (`lin`: a distance); null where the frame is unknown or flat. */
+  function fromPage(pic: TikzPic, p: [number, number], lin = false): [number, number] | null {
+    const m = tfOf(pic), det = m ? m[0]! * m[3]! - m[1]! * m[2]! : 0;
+    if (!m || Math.abs(det) < 1e-9) return null;
+    const x = p[0] - (lin ? 0 : m[4]!), y = p[1] - (lin ? 0 : m[5]!);
+    return [(m[3]! * x - m[2]! * y) / det, (m[0]! * y - m[1]! * x) / det];
+  }
+  /** The styles a text defines (`name/.style={…}`, appended ones joined), comments blanked. */
+  function stylesOf(t: string): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const m of t.matchAll(/([A-Za-z][\w \-]*?)\s*\/\.(append )?style\s*=\s*\{/g)) {
+      const o = m.index! + m[0].length - 1, e = close(t, o), k = m[1]!.trim();
+      if (e > 0) out.set(k, `${m[2] ? `${out.get(k) ?? ''},` : ''}${t.slice(o + 1, e)}`);
+    }
+    return out;
+  }
+  /** Transform keys TikZ has that no frame here follows. */
+  const UNFOLLOWED = /^(reset cm|transform canvas|shift only|scale around|rotate around [xyz]|[xyz]{1,3}\s*(scale|shift) around|turn|z)$/;
+  /** Frame `f` after keys `ks` left to right (a picture's, a scope's, a path's), the text's styles expanded: scale,
+   * xscale, yscale, rotate, xshift, yshift, shift, xslant, yslant, cm, rotate around, units x and y. A value or key it
+   * cannot follow (a macro, an expression, a vector unit) makes the matrix unknown, with the reason. */
+  function frame(f: TikzFrame, ks: string[], styles: Map<string, string>, depth = 0): TikzFrame {
+    let { tf, x, y, why, shape } = f;
+    const num = (v: string) => (/^\s*[+-]?(\d+\.?\d*|\.\d+)\s*$/.test(v) ? +v : NaN);
+    /** `(1,2)`, `(1cm,2)`, `(30:2)` in cm: bare numbers in the units. */
+    const point = (v: string): [number, number] | null => {
+      const m = /^\{?\s*\((.*)\)\s*\}?$/.exec(v.trim()), c = m?.[1]!.split(/[,:]/);
+      if (!m || c!.length !== 2) return null;
+      if (m[1]!.includes(':')) { const a = num(c![0]!) * Math.PI / 180, r = len(c![1]!); return r && !Number.isNaN(a) ? [cm(r, x) * Math.cos(a), cm(r, y) * Math.sin(a)] : null; }
+      const l = c!.map(len);
+      return l[0] && l[1] ? [cm(l[0], x), cm(l[1], y)] : null;
+    };
+    for (const kv of ks) {
+      const eq = kv.indexOf('='), k = (eq < 0 ? kv : kv.slice(0, eq)).trim(), v = eq < 0 ? '' : kv.slice(eq + 1).trim(), n = num(v);
+      let t: number[] | null | undefined;
+      if (k === 'scale' || k === 'xscale' || k === 'yscale') t = Number.isNaN(n) ? null : [k === 'yscale' ? 1 : n, 0, 0, k === 'xscale' ? 1 : n, 0, 0];
+      else if (k === 'rotate') { const a = n * Math.PI / 180; t = Number.isNaN(n) ? null : [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0]; }
+      else if (k === 'xshift' || k === 'yshift') { const l = len(v), d = l && cm(l, UNIT.pt!); t = l ? [1, 0, 0, 1, k === 'xshift' ? d! : 0, k === 'yshift' ? d! : 0] : null; }
+      else if (k === 'shift') { const p = point(v); t = p && [1, 0, 0, 1, ...p]; }
+      else if (k === 'xslant' || k === 'yslant') t = Number.isNaN(n) ? null : k === 'xslant' ? [1, 0, n, 1, 0, 0] : [1, n, 0, 1, 0, 0];
+      else if (k === 'cm') { const c = /^\{?([^,]+),([^,]+),([^,]+),([^,]+),(.*?)\}?$/.exec(v), a = c ? c.slice(1, 5).map(num) : [NaN], p = c && point(c[5]!); t = p && !a.some(Number.isNaN) ? [...a, ...p] : null; }
+      else if (k === 'rotate around') {
+        const m = /^\{?\s*([^:]+):(.*?)\}?$/.exec(v), a = m ? num(m[1]!) * Math.PI / 180 : NaN, p = m && point(m[2]!);
+        t = p && !Number.isNaN(a) ? mul(mul([1, 0, 0, 1, ...p], [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0]), [1, 0, 0, 1, -p[0], -p[1]]) : null;
+      } else if (k === 'x' || k === 'y') { const l = len(v); if (l) { if (k === 'x') x = cm(l, 1); else y = cm(l, 1); } else t = null; }
+      else if (k === 'transform shape') shape = true;
+      else if (UNFOLLOWED.test(k)) t = null;
+      else if (styles.has(k) && depth < 16) ({ tf, x, y, why, shape } = frame({ tf, x, y, why, shape }, keys(styles.get(k)!.replace(/#1/g, v)), styles, depth + 1));
+      if (t === null) { tf = null; why ??= `the key ${kv}`; } else if (t && tf) tf = mul(tf, t);
+    }
+    return { tf, x, y, why, shape };
+  }
+  const NONE = new Map<string, string>();
+  const PATHS = /^\\(draw|path|fill|filldraw|shade|shadedraw|clip|pattern|useasboundingbox)\b\s*/;
+  /** Each statement of the text's pictures, comments blanked: its text `s` from offset `at`, its line, its frame. Scopes
+   * (`\begin{scope}[…]`, `{[…] …}` of the scopes library, any environment) are no statements: their keys stack. */
   function stmts(text: string): { s: string; at: number; line: (i: number) => number; pic: TikzPic }[] {
     const t = text.replace(/(?<!\\)%.*$/gm, (c) => ' '.repeat(c.length)), out: { s: string; at: number; line: (i: number) => number; pic: TikzPic }[] = [];
     const line = (i: number) => { let n = 1; for (let k = text.indexOf('\n'); k >= 0 && k < i; k = text.indexOf('\n', k + 1)) n++; return n; };
+    const styles = t.includes('style') ? stylesOf(t) : new Map<string, string>();
     for (const m of t.matchAll(/\\begin\{tikzpicture\}/g)) {
       let k = m.index! + m[0].length;
       const end = t.indexOf('\\end{tikzpicture}', k);
       if (end < 0) continue;
-      let pic = picOf('');
-      while (/\s/.test(t[k])) k++;
-      if (t[k] === '[') { const e = close(t, k); pic = picOf(t.slice(k + 1, e)); k = e + 1; }
-      pic.at = m.index;
-      pic.conv = convention(t.slice(k, end), true)!;
-      // statements end at `;` outside groups; a loop's statements stand for many nodes, skipped whole
+      const ws = () => { while (k < end && /\s/.test(t[k]!)) k++; };
+      /** The keys of an option list at `k`, `k` past it. */
+      const opts = () => { ws(); if (t[k] !== '[') return []; const e = close(t, k); const o = e < 0 ? '' : t.slice(k + 1, e); k = e < 0 ? end : e + 1; return keys(o); };
+      const own = opts(), root = frame({ tf: ID, x: 1, y: 1 }, ['every picture', ...own], styles), stack = [root];
+      const base = { ...picOf(own.join(',')), at: m.index, conv: convention(t.slice(k, end), true)! };
+      const picIn = (f: TikzFrame): TikzPic => ({ ...base, ...f, shape: base.shape || !!f.shape, scale: f.tf ? Math.sqrt(Math.abs(f.tf[0]! * f.tf[3]! - f.tf[1]! * f.tf[2]!)) : 1, root });
       while (k < end) {
+        ws();
+        if (k >= end) break;
+        const env = /^\\(begin|end)\s*\{([^}]*)\}/.exec(t.slice(k, k + 64));
+        if (env || t[k] === '{' || t[k] === '}') {
+          // a scope opens or closes; an environment's arguments (`{background}`) are no statement
+          const open = env ? env[1] === 'begin' : t[k] === '{';
+          k += env ? env[0].length : 1;
+          if (!open) { if (stack.length > 1) stack.pop(); continue; }
+          const ks = opts();
+          if (env) for (ws(); t[k] === '{'; ws()) k = close(t, k) + 1 || end;
+          stack.push(frame(stack.at(-1)!, env?.[2] === 'scope' ? ['every scope', ...ks] : ks, styles));
+          continue;
+        }
+        const cs = /^\\(tikzset|pgf\w+)\b/.exec(t.slice(k, k + 64));
+        if (cs) {
+          // a style set or a basic-layer command: no statement; a transform here is one no frame follows
+          k += cs[0].length;
+          for (ws(); t[k] === '{' || t[k] === '['; ws()) k = close(t, k) + 1 || end;
+          if (/^pgf(transform|lowlevel)/.test(cs[1]!)) { const f = stack.at(-1)!; stack[stack.length - 1] = { ...f, tf: null, why: f.why ?? `\\${cs[1]}` }; }
+          continue;
+        }
+        // statements end at `;` outside groups; a loop (its body a group or one statement) stands for many nodes, skipped whole
+        const from = k, loop = /^\\foreach\b/.test(t.slice(k, k + 8));
         let e = k, depth = 0;
-        for (; e < end; e++) { const c = t[e]; if (c === '\\') { e++; continue; } if ('{[('.includes(c)) depth++; else if ('}])'.includes(c)) depth--; else if (c === ';' && depth <= 0) break; }
-        const s = t.slice(k, e + 1), lead = s.length - s.trimStart().length;
-        if (!/^\s*\\foreach\b/.test(s)) out.push({ s: s.slice(lead), at: k + lead, line, pic });
+        if (loop) for (;;) {
+          // past `in {list}` (or `in \list`); the body a group, another loop, or one statement
+          const l = /\bin\b\s*/g;
+          l.lastIndex = e;
+          if (!l.exec(t) || l.lastIndex >= end) { e = end; break; }
+          k = l.lastIndex;
+          k = t[k] === '{' ? close(t, k) + 1 || end : k + (/^\\[A-Za-z@]+/.exec(t.slice(k, k + 64))?.[0].length ?? 0);
+          ws();
+          if (t[k] === '{') { e = close(t, k); break; }
+          if (!/^\\foreach\b/.test(t.slice(k, k + 8))) { for (e = k; e < end && t[e] !== ';'; e++) if ('{[('.includes(t[e]!)) e = close(t, e) < 0 ? end : close(t, e); break; }
+          e = k + 8;
+        }
+        else for (; e < end; e++) { const c = t[e]; if (c === '\\') { e++; continue; } if ('{[('.includes(c!)) depth++; else if ('}])'.includes(c!)) depth--; else if (c === ';' && depth <= 0) break; }
+        if (e < 0) e = end;
         k = e + 1;
+        if (loop) continue;
+        const s = t.slice(from, Math.min(e + 1, end)), path = PATHS.exec(s);
+        let f = stack.at(-1)!;
+        // a path's own keys transform its points and nodes; a node's own ones only its shape
+        if (path && s[path[0].length] === '[') { const o = close(s, path[0].length); if (o > 0) f = frame(f, keys(s.slice(path[0].length + 1, o)), styles); }
+        out.push({ s, at: from, line, pic: picIn(f) });
       }
     }
     return out;
@@ -2565,7 +2676,8 @@ declare global {
     for (const [n, v] of set) { const j = ks.findIndex((k) => names(k) === n); if (j >= 0) ks[j] = `${n}=${v}`; else ks.push(`${n}=${v}`); }
     return ks.join(', ');
   }
-  /** Statement `stmt` with its `i`th node moved: its text, what the ghost says, `by` the move in the picture's cm (`to`: the place written). */
+  /** Statement `stmt` with its `i`th node moved by page cm `by` or to page cm `to` from the picture's origin: its text,
+   * what the ghost says, `by` the move on the page in cm (`to`: the place written, on the page). Null where its frame cannot say. */
   function move(stmt: string, i: number, pic: TikzPic, m: TikzMove) {
     const p = parts(stmt)[i];
     if (!p) return null;
@@ -2583,27 +2695,40 @@ declare global {
     }
     const ks = keys(opts), xy = p.at ? stmt.slice(p.at[0] + 1, p.at[1]).split(',') : [];
     const at = xy.length === 2 && len(xy[0]) && len(xy[1]) ? [len(xy[0])!, len(xy[1])!] : null, units = [pic.x, pic.y];
+    // a node's own keys start from the page's frame, its picture's turns and scales under `transform shape`; `off`: where
+    // they put its centre from its point, on the page
+    const shape = !!pic.shape || [...(pic.node ?? []), ...ks].includes('transform shape'), lin = (d: number[]) => onPage(pic, d as [number, number], true);
+    const tf = tfOf(pic), nodeFrame = (list: string[]) => { const b = shape ? tf && [...tf.slice(0, 4), 0, 0] : ID; return b && frame({ tf: b, x: pic.x, y: pic.y }, list, NONE).tf; };
+    const off = (list: string[]) => { const f = nodeFrame([...(pic.node ?? []), ...list]); return f && [f[4]!, f[5]!]; };
     if (m.to) {
       // placed anew: the placement and its shifts dropped, `at` in the units written there, else cm
       // no `at` yet: the picture's convention (its own units for bare numbers)
+      const kept = ks.filter((k) => !PLACED.test(k) && !SHIFTS.test(k)), o0 = off(kept), to = o0 && fromPage(pic, [m.to[0] - o0[0], m.to[1] - o0[1]]);
+      if (!to) return null;
       const cv = pic.conv ?? bare(), z = { v: 0, unit: cv.unit, dec: cv.dec }, l = at ?? [z, z], u = at || !cv.unit ? units : [1, 1];
-      const c = m.to.map((v, j) => write(l[j], v / pic.scale, u[j], step(j))), o = setOpts(ks.filter((k) => !PLACED.test(k) && !SHIFTS.test(k)).join(', '), /$^/, []);
-      return out(o, `(${c.join(',')})`, `at (${c.join(',')})`, [len(c[0])!, len(c[1])!].map((a, j) => cm(a, u[j])) as [number, number]);
+      const c = to.map((v, j) => write(l[j], v, u[j], step(j))), o = setOpts(kept.join(', '), /$^/, []), q = onPage(pic, [len(c[0])!, len(c[1])!].map((a, j) => cm(a, u[j])) as [number, number])!;
+      return out(o, `(${c.join(',')})`, `at (${c.join(',')})`, [q[0] + o0[0]!, q[1] + o0[1]!]);
     }
-    const by = m.by!.map((v) => v / pic.scale);
-    if (at) {
+    const by = at ? fromPage(pic, m.by!, true) : null;
+    if (at && by) {
       const c = at.map((a, j) => write(a, cm(a, units[j]) + by[j], units[j], step(j)));
-      return out(opts, `(${c.join(',')})`, `at (${c.join(',')})`, c.map((s, j) => cm(len(s)!, units[j]) - cm(at[j], units[j])) as [number, number]);
+      return out(opts, `(${c.join(',')})`, `at (${c.join(',')})`, lin(c.map((s, j) => cm(len(s)!, units[j]) - cm(at[j], units[j])))!);
     }
-    // a shift as written (a bare one is in pt), else a new one in mm; a shift moved to nothing goes
-    const set: [string, string][] = [], gone: string[] = [], said: string[] = [], moved: number[] = [];
+    // the shifts that put the centre at page offset `want` from its point: written before the node's own turns and
+    // scales where it has some, as written (a bare one is in pt), else new in the convention's unit (mm); zero goes
+    const was = off(ks), want = was && [was[0]! + m.by![0], was[1]! + m.by![1]], P = nodeFrame(pic.node ?? []), R = frame({ tf: ID, x: pic.x, y: pic.y }, ks.filter((k) => !SHIFTS.test(k)), NONE).tf;
+    const Pl = P && { ...pic, tf: P }, aim = want && Pl && R && fromPage(Pl, want);
+    if (!aim) return null;
+    const set: [string, string][] = [], gone: string[] = [], said: string[] = [], s: number[] = [];
     ['xshift', 'yshift'].forEach((n, j) => {
       const k = ks.find((x) => x.split('=')[0].trim() === n), l = (k && len(k.split('=')[1])) || { v: 0, unit: pic.conv?.unit || 'mm', dec: pic.conv?.unit ? pic.conv.dec : 0 };
-      const was = cm(l, UNIT.pt), now = was + by[j], v = write(l.unit ? l : { ...l, unit: 'pt' }, now, 1, step(j));
-      moved.push(cm(len(v)!, 1) - was);
+      const v = write(l.unit ? l : { ...l, unit: 'pt' }, aim[j]! - R![4 + j]!, 1, step(j));
+      s.push(cm(len(v)!, 1));
       if (cm(len(v)!, 1) === 0) gone.push(n); else { set.push([n, v]); said.push(`${n}=${v}`); }
     });
-    return out(setOpts(opts, new RegExp(`^(${gone.join('|') || '$^'})\\s*=`), set), null, said.join(', ') || 'no shift', moved as [number, number]);
+    const turned = R!.some((v, j) => v !== ID[j]), page = onPage(Pl!, [s[0]! + R![4]!, s[1]! + R![5]!])!;
+    const o = turned ? [...set.map(([n, v]) => `${n}=${v}`), ...ks.filter((k) => !SHIFTS.test(k))].join(', ') : setOpts(opts, new RegExp(`^(${gone.join('|') || '$^'})\\s*=`), set);
+    return out(o, null, said.join(', ') || 'no shift', [page[0] - was![0]!, page[1] - was![1]!]);
   }
   /** Where `p` projects onto `a`→`b`, as a part of its length. */
   const posOn = (a: [number, number], b: [number, number], p: [number, number]) => { const dx = b[0] - a[0], dy = b[1] - a[1], n = dx * dx + dy * dy; return n ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / n : 0; };
@@ -2948,10 +3073,28 @@ declare global {
     const at = p.o ? p.o[1] + 1 : p.oAt;
     return `${stmt.slice(0, at)} (${name})${stmt.slice(at)}`;
   }
-  /** A node name from `base` (its text) not yet used in the picture at `picAt`. */
-  function fresh(text: string, picAt: number, base: string) {
-    const used = new Set(nodes(text).filter((n) => n.pic.at === picAt && n.name).map((n) => n.name)), stem = base.replace(/\\[A-Za-z@]+|[^A-Za-z]/g, '').toLowerCase().slice(0, 8) || 'n';
-    for (let k = 1; ; k++) { const n = k === 1 ? stem : `${stem}${k}`; if (!used.has(n)) return n; }
+  /** Every name the text may give a node or coordinate, comments blanked: `(name)` and `(name.anchor)` anywhere (nodes,
+   * coordinates, pics, points inside paths), `name=`, `alias=`. A name a macro completes (`node (n\i)` in a loop)
+   * keeps its stem. More than declared is fine: the names are only avoided. */
+  function names(text: string): TikzNames {
+    const t = text.replace(/(?<!\\)%.*$/gm, ''), used: TikzNames = { names: new Set(), pre: [] };
+    for (const m of t.matchAll(/\(\s*([^(),:$\\#]+?)\s*\)|\b(?:node|coordinate|pic)\b[^;{]*?\(\s*([^(),:$]*[\\#][^(),:$]*?)\s*\)|\b(?:name|alias)\s*=\s*\{?([^,\]};]+)/g)) {
+      const n = (m[1] ?? m[2] ?? m[3]!).trim(), cs = n.search(/[\\#]/);
+      if (cs >= 0) used.pre.push(n.slice(0, cs));
+      else used.names.add(n).add(n.split('.')[0]!);
+    }
+    return used;
+  }
+  /** A name for a node from `base` (its letters, lowercase, else `n`) that `used` has not: a number after it when taken,
+   * a letter before it where a macro's names could take every one; null where any name could be taken. It joins `used`,
+   * so the names one action gives are each new. */
+  function fresh(used: TikzNames, base: string): string | null {
+    const stem = base.replace(/\\[A-Za-z@]+|[^A-Za-z]/g, '').toLowerCase().slice(0, 8) || 'n', hit = (n: string) => used.pre.some((p) => n.startsWith(p));
+    for (const s of [stem, ...'xyzqvw'.split('').map((c) => c + stem)]) {
+      if (hit(s)) continue;
+      for (let k = 1; ; k++) { const n = k === 1 ? s : `${s}${k}`; if (!used.names.has(n) && !hit(n)) { used.names.add(n); return n; } }
+    }
+    return null;
   }
   /** The options of the picture at `picAt`: their range (`[`..`]`, or the empty place after `\begin{tikzpicture}`) and keys. */
   function picOpts(text: string, picAt: number) {
@@ -3054,7 +3197,7 @@ declare global {
     return stmt.slice(0, a) + stmt.slice(p.t[1] + 1);
   }
   self.satexTikzMove = { nodes, move, len, cm, posOn, clipped, snap, edges, shapeOf, shape, looks, flip, retext, tipOf, tip, tipEnds, tipSpec, tipVary, tipParts, label,
-    SHAPES: SHAPE_LIST, library, keysAt, current, set, segOf, route, bend, inout, looseness, segPath, addEdge, named, fresh, bendAdd, bendMove, isBend, bendRemove, bendCurve, withKeys, picOrdinal, picAt, sizers, snapSize, picOpts, picSet, snapAngle, angle, unlabel, relation, placing, place, placeDelta, plainBorder, dependents, convention, setConvention, written };
+    SHAPES: SHAPE_LIST, library, keysAt, current, set, segOf, route, bend, inout, looseness, segPath, addEdge, named, names, fresh, onPage, fromPage, bendAdd, bendMove, isBend, bendRemove, bendCurve, withKeys, picOrdinal, picAt, sizers, snapSize, picOpts, picSet, snapAngle, angle, unlabel, relation, placing, place, placeDelta, plainBorder, dependents, convention, setConvention, written };
 })();
 
 // References switched from the pages: a reference's printed number is no text to type into. Where its key stands in

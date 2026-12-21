@@ -10334,8 +10334,9 @@
       });
     }
     for (const p of list) {
-      const o = list.find((q) => q.n.pic === p.n.pic && q.n.plain && q.n.kind === 'node');
-      p.origin = o && [o.c[0] - (o.n.at ? TM.cm(o.n.at[0], o.n.pic.x) * o.n.pic.scale * CM : 0), o.c[1] + (o.n.at ? TM.cm(o.n.at[1], o.n.pic.y) * o.n.pic.scale * CM : 0)];
+      // the picture's origin: where a node standing at its point puts (0,0), its point through its scope's frame
+      const o = list.map((q) => q.n.pic.at === p.n.pic.at && q.n.plain && q.n.kind === 'node' && [q, TM.onPage(q.n.pic, q.n.at ? [TM.cm(q.n.at[0], q.n.pic.x), TM.cm(q.n.at[1], q.n.pic.y)] : [0, 0])]).find((x) => x && x[1]);
+      p.origin = o && [o[0].c[0] - o[1][0] * CM, o[0].c[1] + o[1][1] * CM];
     }
     tikzSeen = { text, boxes, list };
     return list;
@@ -10351,8 +10352,8 @@
     // edges and nodes are parsed apart: one picture is one place in the text
     const node = all.find((q) => q.n.pic.at === pic.at && q.n.kind === 'node' && q.n.name === s.split('.')[0].trim());
     if (node) return [node.c, [(node.r - node.l) / 2 + TIKZ_SEP, (node.d - node.t) / 2 + TIKZ_SEP], node.page];
-    const xy = s.split(',').map(TM.len), o = all.find((q) => q.n.pic.at === pic.at && q.origin);
-    return xy.length === 2 && xy[0] && xy[1] && o ? [[o.origin[0] + TM.cm(xy[0], pic.x) * pic.scale * CM, o.origin[1] - TM.cm(xy[1], pic.y) * pic.scale * CM], [0, 0], o.page] : null;
+    const xy = s.split(',').map(TM.len), o = all.find((q) => q.n.pic.at === pic.at && q.origin), at = xy.length === 2 && xy[0] && xy[1] && TM.onPage(pic, [TM.cm(xy[0], pic.x), TM.cm(xy[1], pic.y)]);
+    return at && o ? [[o.origin[0] + at[0] * CM, o.origin[1] - at[1] * CM], [0, 0], o.page] : null;
   }
   /** The segment from `a` to `b` in bp, cut at their nodes' frames, and its page; null when an end is not on the page. */
   function tikzCut(pic, a, b, all) {
@@ -10448,7 +10449,7 @@
   });
   /** The statement the drag of `p` writes at `dx`, `dy` bp: its text, the ghost's caption and offset in bp, the snap's guides. */
   function tikzAt(p, dx, dy, e) {
-    const text = editor.text(), stmt = text.slice(p.n.from, p.n.to), k = p.n.pic.scale * CM;
+    const text = editor.text(), stmt = text.slice(p.n.from, p.n.to), k = CM;
     if (p.n.kind === 'label') {
       const seg = tikzSegment(p, tikzSeen.list);
       if (!seg) return null;
@@ -10460,7 +10461,7 @@
     // Ctrl: its centre on the picture's grid (an `at`); else snapped to the picture's other nodes on the page: a snapped
     // axis is written to 0.1 mm, else on the 0.5 mm grid
     const onGrid = (e.ctrlKey || e.metaKey) && !!p.origin;
-    const others = e.shiftKey || onGrid ? [] : tikzSeen.list.filter((q) => q !== p && q.n.kind === 'node' && q.n.pic === p.n.pic && q.page === p.page);
+    const others = e.shiftKey || onGrid ? [] : tikzSeen.list.filter((q) => q !== p && q.n.kind === 'node' && q.n.pic.at === p.n.pic.at && q.page === p.page);
     const s = TM.snap(p, [dx, dy], others, TIKZ_SNAP);
     let grid = s.d.map((v, j) => (v !== [dx, dy][j] ? 0.01 : 0.05));
     if (onGrid) { const conv = TM.convention(text.slice(p.n.pic.at, text.indexOf('\\end{tikzpicture}', p.n.pic.at)), true); grid = [tikzStep(p.n.pic, conv), tikzStep({ x: p.n.pic.y }, conv)]; }
@@ -10486,7 +10487,7 @@
     // only between borders known to stand at the words' box: any other node moves by its coordinate, which is exact
     const plain = (q) => TM.plainBorder(TM.keysAt(text.slice(q.n.from, q.n.to), q.n.i) ?? [], text);
     if (!plain(p)) return null;
-    const refs = tikzSeen.list.filter((q) => q !== p && q.n.kind === 'node' && q.n.name && q.n.pic === p.n.pic && q.page === p.page && q.n.from < p.n.from && plain(q));
+    const refs = tikzSeen.list.filter((q) => q !== p && q.n.kind === 'node' && q.n.name && q.n.pic.at === p.n.pic.at && q.page === p.page && q.n.from < p.n.from && plain(q));
     const lib = refs.length && PA.libEdit(text, docTexts(), [], 'positioning');
     if (!lib || 'line' in lib) return null;
     const frame = (q, x = 0, y = 0) => ({ l: q.l - TIKZ_SEP + x, r: q.r + TIKZ_SEP + x, t: q.t - TIKZ_SEP + y, d: q.d + TIKZ_SEP + y }), c = [p.c[0] + dx, p.c[1] + dy];
@@ -10667,13 +10668,14 @@
     const o = tikzPlaced().find((q) => q.n.pic.at === e.pic.at && q.origin);
     if (!o) return null;
     if (!ev.shiftKey) for (const q of near) { if (Math.abs(q[0] - x) < tol) x = q[0]; if (Math.abs(q[1] - y) < tol) y = q[1]; }
-    const text = editor.text(), k = e.pic.scale * CM;
+    const text = editor.text(), here = TM.fromPage(e.pic, [(x - o.origin[0]) / CM, (o.origin[1] - y) / CM]);
+    if (!here) return null;
     unitsConv();
     const conv = TM.convention(text.slice(e.pic.at, text.indexOf('\\end{tikzpicture}', e.pic.at)), true), step = [tikzStep(e.pic, conv), tikzStep({ x: e.pic.y }, conv)];
-    let cx = (x - o.origin[0]) / k, cy = (o.origin[1] - y) / k;
+    let [cx, cy] = here;
     if (ev.ctrlKey || ev.metaKey) [cx, cy] = [cx, cy].map((v, j) => Math.round(v / step[j]) * step[j]);
-    const w = (v, u) => (conv.unit ? TM.written(v, conv) : String(+(v / u).toFixed(conv.dec) || 0));
-    return { text: `${w(cx, e.pic.x)},${w(cy, e.pic.y)}`, at: [o.origin[0] + cx * k, o.origin[1] - cy * k] };
+    const w = (v, u) => (conv.unit ? TM.written(v, conv) : String(+(v / u).toFixed(conv.dec) || 0)), c = TM.onPage(e.pic, [cx, cy]);
+    return { text: `${w(cx, e.pic.x)},${w(cy, e.pic.y)}`, at: [o.origin[0] + c[0] * CM, o.origin[1] - c[1] * CM] };
   }
   /* Box widths on the pages: a minipage, \parbox, \makebox, \framebox, \resizebox or \includegraphics[width=] whose
    * SyncTeX box shows its width gets an edge grip on hover; a drag writes the width as the column grips do (its form kept,
@@ -10892,9 +10894,11 @@
       if (at == null) continue;
       const ns = all.filter((q) => q.n.pic.at === at), o = ns.find((q) => q.origin);
       if (!o) continue;
-      const pic = o.n.pic, k = pic.scale * CM, end = text.indexOf('\\end{tikzpicture}', at);
+      // in the picture's own frame; a turned or slanted one has no grid of lines along the page
+      const pic = o.n.pic.root ?? o.n.pic, tf = pic.tf ?? null, end = text.indexOf('\\end{tikzpicture}', at);
+      if (!tf || tf[1] || tf[2]) continue;
       unitsConv();
-      const conv = TM.convention(text.slice(at, end), true), sx = tikzStep(pic, conv) * k, sy = tikzStep({ x: pic.y }, conv) * k;
+      const conv = TM.convention(text.slice(at, end), true), sx = tikzStep(pic, conv) * Math.abs(tf[0]) * CM, sy = tikzStep({ x: pic.y }, conv) * Math.abs(tf[3]) * CM;
       const pts = [o.origin, ...ns.filter((q) => q.page === o.page).flatMap((q) => [[q.l, q.t], [q.r, q.d]]),
         ...TM.edges(text).filter((e) => e.pic.at === at).flatMap((e) => tikzSegs(e)).filter((g) => g.page === o.page).flatMap((g) => g.pts)];
       const [l, r] = [Math.min(...pts.map((q) => q[0])) - sx, Math.max(...pts.map((q) => q[0])) + sx], [t, d] = [Math.min(...pts.map((q) => q[1])) - sy, Math.max(...pts.map((q) => q[1])) + sy];
@@ -10905,9 +10909,9 @@
       const label = (x, y, s, anchor) => { const e = document.createElementNS(NS, 'text'); e.setAttribute('x', String(x)); e.setAttribute('y', String(y)); e.setAttribute('text-anchor', anchor); e.textContent = s; g.svg.append(e); };
       // a value along an axis as the picture writes it: half units
       const val = (i, u) => (conv.unit ? TM.written(i * u / 2, conv) : String(i / 2));
-      const [ox, oy] = o.origin;
-      for (let i = Math.ceil((l - ox) / sx); ox + i * sx <= r; i++) { const x = ox + i * sx; line(x, t, x, d, i ? (i % 2 ? 'g-minor' : 'g-major') : 'g-axis'); if (i && !(i % 2)) label(x, oy + 7, val(i, 1), 'middle'); }
-      for (let j = Math.ceil((t - oy) / sy); oy + j * sy <= d; j++) { const y = oy + j * sy; line(l, y, r, y, j ? (j % 2 ? 'g-minor' : 'g-major') : 'g-axis'); if (j && !(j % 2)) label(ox - 2, y + 2, val(-j, 1), 'end'); }
+      const [ox, oy] = [o.origin[0] + tf[4] * CM, o.origin[1] - tf[5] * CM], [fx, fy] = [Math.sign(tf[0]), Math.sign(tf[3])];
+      for (let i = Math.ceil((l - ox) / sx); ox + i * sx <= r; i++) { const x = ox + i * sx; line(x, t, x, d, i ? (i % 2 ? 'g-minor' : 'g-major') : 'g-axis'); if (i && !(i % 2)) label(x, oy + 7, val(i * fx, 1), 'middle'); }
+      for (let j = Math.ceil((t - oy) / sy); oy + j * sy <= d; j++) { const y = oy + j * sy; line(l, y, r, y, j ? (j % 2 ? 'g-minor' : 'g-major') : 'g-axis'); if (j && !(j % 2)) label(ox - 2, y + 2, val(-j * fy, 1), 'end'); }
       label(ox - 2, oy + 7, '0', 'end');
     }
   }

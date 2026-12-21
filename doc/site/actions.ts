@@ -577,12 +577,14 @@ declare global {
       { label: 'Nodes turn with it', on: shape, run: () => write(shape ? [] : ['transform shape'], /^transform shape$/) },
     ];
   }
-  /** The name of node `n`, or a fresh one written onto it (`edits` gets that rewrite): a path end needs one. */
-  function nameOf(ctx: PaCtx, n: TikzNode, edits: PaEdit[]) {
+  /** The name of node `n`, or a fresh one from `used` written onto it (`edits` gets that rewrite): a path end needs one.
+   * Null where no name is sure to be new. */
+  function nameOf(ctx: PaCtx, n: TikzNode, edits: PaEdit[], used: TikzNames) {
     if (n.name) return n.name;
-    const T = TM(), name = T.fresh(ctx.text, n.pic.at!, n.text), stmt = ctx.text.slice(n.from, n.to), now = T.named(stmt, n.i, name);
-    if (now) edits.push({ from: n.from, to: n.to, now });
-    return name;
+    // two ends in one statement: the second name goes onto the first's rewrite
+    const T = TM(), had = edits.find((e) => e.from === n.from && e.to === n.to), name = T.fresh(used, n.text), now = name && T.named(had?.now ?? ctx.text.slice(n.from, n.to), n.i, name);
+    if (now) { if (had) had.now = now; else edits.push({ from: n.from, to: n.to, now }); }
+    return now ? name : null;
   }
   /** A use of node name `name` in a statement: a point `(name)`, an anchor `(name.east)`, a placement `of name`. */
   const refsTo = (name: string) => { const q = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); return new RegExp(`\\(\\s*${q}\\s*(\\.[^)]*)?\\)|\\bof\\s*=?\\s*${q}(?![\\w])`); };
@@ -594,7 +596,8 @@ declare global {
     const end = text.indexOf('\\end{tikzpicture}', n.from), endLine = text.lastIndexOf('\n', end - 1) + 1, line = (s: string) => `${/^\s*/.exec(text.slice(text.lastIndexOf('\n', n.from - 1) + 1, n.from))![0]}${s}\n`;
     const rows: PaItem[] = [{ label: 'Add edge from this node…', run: () => ctx.pick(`Click the node the edge from ${n.name ?? 'this node'} goes to (Escape: none)`, (m) => {
       if (m.pic.at !== n.pic.at || (m.from === n.from && m.i === n.i)) return ctx.toast('An edge goes to another node of the same picture');
-      const edits: PaEdit[] = [], a = nameOf(ctx, n, edits), b = nameOf(ctx, m, edits), e = T.addEdge(text, n.pic.at!, a, b);
+      const used = T.names(text), edits: PaEdit[] = [], a = nameOf(ctx, n, edits, used), b = nameOf(ctx, m, edits, used), e = a && b && T.addEdge(text, n.pic.at!, a, b);
+      if (!a || !b) return ctx.toast('No new node name is sure: the picture names nodes by a macro');
       if (e) edits.push({ from: e.at, to: e.at, now: e.text });
       ctx.write(edits);
     }) }];
@@ -609,7 +612,9 @@ declare global {
       if (front && later.length) rows.push({ label: 'Bring to front', hint: 'drawn last', run: () => ctx.write([cut(text, n.from, n.to), { from: endLine, to: endLine, now: line(stmt) }]) });
       if (back && stmts.some((m) => m.from < n.from)) rows.push({ label: 'Send to back', hint: 'drawn first', run: () => { const at = bodyStart(text, n); ctx.write([{ from: at, to: at, now: line(stmt) }, cut(text, n.from, n.to)]); } });
       rows.push({ label: 'Duplicate', run: () => {
-        const name = n.name ? T.fresh(text, n.pic.at!, n.name) : null, copy = name ? stmt.replace(new RegExp(`\\(\\s*${n.name!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\)`), `(${name})`) : stmt;
+        const name = n.name ? T.fresh(T.names(text), n.name) : null;
+        if (n.name && !name) return ctx.toast('No new node name is sure: the picture names nodes by a macro');
+        const copy = name ? stmt.replace(new RegExp(`\\(\\s*${n.name!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\)`), `(${name})`) : stmt;
         // a new node stands relative to the one it copies (`below=of a`), else shifted from it
         const lib = n.name ? libEdit(text, ctx.all, ctx.facts?.libraries ?? [], 'positioning') : { line: '' }, e = text.indexOf('\n', n.to);
         const moved = (!('line' in lib) && T.place(copy, n.i, `below=of ${n.name}`)) || (T.move(copy, n.i, n.pic, { by: [0.5, -0.5] })?.text ?? copy);

@@ -106,8 +106,8 @@ test('new edges, names, picture options, angles', () => {
   assert.equal(edit(text, [{ from: e.at, to: e.at, now: e.text }]), '\\begin{tikzpicture}[x=2cm]\n  \\node (a) {A};\n  \\node (src) at (2,0) {Source};\n  \\draw[->] (a) -- (src);\n\\end{tikzpicture}\n');
   const one = '\\begin{tikzpicture}\n\\end{tikzpicture}', e1 = T.addEdge(one, 0, 'a', 'b');
   assert.equal(edit(one, [{ from: e1.at, to: e1.at, now: e1.text }]), '\\begin{tikzpicture}\n  \\draw[->] (a) -- (b);\n\\end{tikzpicture}');
-  assert.equal(T.fresh(text, 0, 'Source'), 'source');
-  assert.equal(T.fresh(text, 0, '\\TeX{} src'), 'src2', 'taken: a number after it');
+  assert.equal(T.fresh(T.names(text), 'Source'), 'source');
+  assert.equal(T.fresh(T.names(text), '\\TeX{} src'), 'src2', 'taken: a number after it');
   assert.equal(T.named('\\node[draw] {A};', 0, 'n'), '\\node[draw] (n) {A};');
   assert.equal(T.named('\\node {A};', 0, 'n'), '\\node (n) {A};');
   assert.equal(T.named('\\node (a) {A};', 0, 'n'), '\\node (a) {A};', 'a name kept');
