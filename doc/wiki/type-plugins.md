@@ -197,7 +197,7 @@ What the printer writes reads like the document's own LaTeX (`conventions.writin
 
 ## Managers
 
-Seven plugins are managers. Each opens on a name of its type, focused on that name, or without a position from a sidebar (`satex/view` with `plugin` and no `position`). `labels` opens only at a position, `tagging` only without one. A manager is one searchable, sortable list. A record opens to its fields, a table and its actions. A field edit writes the source back, so the run sees it at once.
+Seven plugins are managers. Each opens on a name of its type, focused on that name, or without a position from a sidebar (`satex/view` with `plugin` and no `position`). In the playground, the command line opens one by name: `manage glossary`, `manage bibliography`, `manage index`, `manage theorem`, `manage tagging` or `manage information`. `labels` opens only at a position, `tagging` only without one. A manager is one searchable, sortable list. A record opens to its fields, a table and its actions. A field edit writes the source back, so the run sees it at once.
 
 ### glossary
 

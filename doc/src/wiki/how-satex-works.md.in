@@ -7,6 +7,7 @@
 SaTeX runs a document the way TeX does, but on values that may be unknown, and keeps a record of what happened.
 Lints, queries and most editor features read their answers from that record.
 [Why TeX is hard to analyze](challenges.md) says why it takes a run, and the [comparison page](other-tools.md) what other tools do.
+The [glossary](#glossary) at the end gives the one name these pages use for each concept.
 
 ## The running example
 
@@ -420,3 +421,28 @@ How soon the states are equal depends on the edit. A changed word changes the st
 - **In the editor.** The language server and `satex lint --watch` keep the last run at hand ([language server](lsp.md)).
 
 **More:** [after an edit, step by step](domains.md#after-an-edit), [package caches](domains.md#package-caches), [what invalidates a cache](../../SEMANTICS.md#15-caches), [`src/analysis/machine/checkpoint.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/checkpoint.rs).
+
+## Glossary
+
+The wiki uses one name per concept.
+
+| Name | Meaning | Not called |
+|---|---|---|
+| run | one analysis of a document from its first line to its end, with every path | analysis pass |
+| round | one run inside a build. A build runs rounds until its auxiliary files stop changing ([stage 9](#9-files-and-repeated-runs)) | rerun, build run, iteration |
+| build | the rounds of one document together. `satex compile` counts the real engine's runs with `compile.passes` | |
+| pass | one iteration of a TeX loop ([stage 7](#7-loops-and-recursion)) | round |
+| auxiliary files | the files a round writes and the next reads: `.aux`, `.toc`, `.bbl`, … | build files (those are `latexmkrc`, `Makefile`, `build.lua`) |
+| arm | the text of a conditional between `\if…`, `\else` and `\fi` | branch |
+| path | one state the run follows. An undecided test starts one path per arm ([stage 5](#5-both-arms-of-an-undecided-conditional)) | branch |
+| fork | the start of a second path at an undecided choice (`limits.site_forks`) | split |
+| join | two paths at the same place made into one state that describes both | merge |
+| effect | what a command or a package did: the names it read, the changes to the store and the record | |
+| replay | applying a kept effect instead of running the code again | |
+| summary | an effect that covers every pass of a loop or every call on unknown values | |
+| saved state | a copy of the state at a line, where a later round or the run after an edit resumes ([stage 12](#12-caches-and-the-run-after-an-edit)). Its settings are `limits.checkpoint…` | snapshot (that is a saved engine state of `satex compile`) |
+| cache | kept effects and runs on disk, reused when everything they read is unchanged | |
+| record | the graph $`G`$ and the facts $`F`$ that all paths add to | |
+| graph | which use read which definition and which test decided it ([stage 10](#10-the-graph-of-definitions-and-uses)) | record |
+| finding | what a lint rule reports at a place, with the severity error, warning or info. The editor shows it as a diagnostic | |
+| diagnostic | a row of [`satex query diagnostics`](queries.md#diagnostics): an engine message, or a place where SaTeX approximated or assumed | finding |

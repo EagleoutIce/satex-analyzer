@@ -163,6 +163,8 @@ index  step    name         detail                        file
 
 `--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere. With keys from a pipe, the steps are printed one by one instead.
 
+In the playground, right-click a command and choose **Trace expansion**. Right steps to the next step, Shift+Right over a call, Up out of it and Left back.
+
 #### The state at each step
 
 `--state` (or `trace_state: true`) gives each step the analysis state it ran in, to track down where a result lost precision. It costs nothing while off. With `--format json` each record has a `state` object. With `--format csv` it is one JSON cell in the `state` column. A text table leaves it out.

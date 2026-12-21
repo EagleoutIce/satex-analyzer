@@ -15,11 +15,12 @@ Every `satex` command follows the same rules for its input, its configuration an
 - A stdin that stays open and silent for two seconds gets one note on stderr.
 - `satex cache` and its subcommands never read stdin or a project's document. `-f` still names one for `satex cache`.
 - `query --request -` reads the request from stdin.
+- `--no-packages` analyzes the document and the kernel without its packages, and `--no-classes` without its class.
 - `--inject TEXT --at [FILE:]LINE[:COL]` reads TEXT at that place as if it stood in the file, so every command sees what it does in the document's state there. The file on disk is not changed.
 
 ### Configuration
 
-Every command reads the same layers: built-in defaults, the global config, each `satex.yaml` from the filesystem root down to the document's directory (the current one without `-f`), `--config FILE`, then `--set PATH=VALUE`. `--no-config` drops every file. `--profile` picks the defaults ([profiles](configuration.md#profiles)). `satex --version` lists the files in effect. A file that does not read is named once, by its full path. `satex gui` hands its config flags to every run it starts. `satex completions` reads no config, since nothing it prints depends on one.
+Every command reads the same layers: built-in defaults, the global config, each `satex.yaml` from the filesystem root down to the document's directory (the current one without `-f`), `--config FILE`, then `--set PATH=VALUE`. `--no-config` drops every file. `--profile` picks the defaults ([profiles](configuration.md#profiles)). `satex --version` lists the files in effect. A file that does not read is named once, by its full path. `satex gui` hands its config flags to every run it starts. `--max-steps N`, `--max-memory SIZE` and `--threads N` set the [limits](configuration.md#configurable-limits-for-the-analysis) for one run. `satex completions` reads no config, since nothing it prints depends on one.
 
 ### Output
 
@@ -27,7 +28,9 @@ Every command reads the same layers: built-in defaults, the global config, each 
 - `--format` names what a command prints. A command given a format it cannot print stops with an error that names the ones it can. `satex cache` and its subcommands print text or json. `completions`, `lsp` and `gui` print text only.
 - Progress shows only in text format, on a terminal.
 - Names link to their source position on terminals that support it. `--links` and `--no-links` override the detection.
-- `--stats` prints one line of resource accounting and `--timings` the time of each phase, both to stderr.
+- `--stats` prints one line of resource accounting and `--timings` the time of each phase, both to stderr. `--stats-json` prints both as one JSON object to stderr.
+- `-v` reports the files read, `-vv` every 100k tokens, `-vvv` every expansion and `-vvvv` every hotspot line. `-v` also prints one line per round of the build ([how SaTeX works, stage 9](how-satex-works.md#9-files-and-repeated-runs)).
+- `--color auto|always|never` decides when the output is colored.
 - A note on why an answer is empty goes to stderr in every format, so stdout stays what a program reads.
 - Every command that analyzes a document says on stderr how many package caches it reused or built.
 - The first-start question about background caches comes only when stdin, stdout and stderr are terminals. `satex cache`, `lsp`, `gui` and `completions` never ask. `install`, `query` and `trace -i` read the terminal themselves, so they do not ask either.
@@ -39,6 +42,8 @@ Every command reads the same layers: built-in defaults, the global config, each 
 - `2`: the command line did not parse.
 
 ## The build view of `satex compile`
+
+`satex compile` builds the PDF with the build system `compile.system` names. `--system NAME` picks another one: `latexmk`, `arara`, `tectonic`, `make`, `l3build`, `engine` or `satex`. `--incremental` (`-i`) is `--system satex`, which reruns the engine only while the auxiliary files change. `--view` opens the PDF in `compile.viewer` after the build.
 
 Off a terminal `compile` prints `satex: label: text` lines, which scripts read. On a capable terminal (stderr is one, `TERM` is not `dumb`, `CI` is unset, at least 60x16) it opens a full-screen view for the build and closes it with the build. `--tui` and `--watch` keep it until `q`. `--no-tui` gives labelled lines and one progress line per pass instead.
 
@@ -62,7 +67,7 @@ The look follows the terminal: Unicode or ASCII glyphs, 16, 256 or true colour, 
 
 ## Shell completion
 
-`satex completions install` sets completion up for the current shell (bash, zsh or fish). It adds one line to the shell's startup file (`$ZDOTDIR/.zshrc` for zsh when `ZDOTDIR` is set), and running it again changes nothing.
+`satex completions install` sets completion up for each shell it finds installed or in use (bash, zsh or fish). `satex completions install zsh` sets up one shell. It adds one line to the shell's startup file (`$ZDOTDIR/.zshrc` for zsh when `ZDOTDIR` is set), and running it again changes nothing.
 
 `satex completions <shell>` prints the script for the shell to read. On a terminal it prints the line that loads it instead. The shell can be `bash`, `zsh`, `fish`, `elvish` or `powershell`.
 
@@ -106,7 +111,7 @@ It differs from the web playground in four ways:
 - The language server is the native `satex`, not the WebAssembly build. It is faster and reads the project's `satex.yaml`. The config flags given to `satex gui` (`--set`, `--config`, …) reach it too.
 - Compile builds the PDF with your TeX, in a copy of the project under the cache directory. The web playground's Compile runs pdfTeX in the browser, with TeX Live files fetched on demand.
 
-`satex gui` prints the address and opens it in the default browser. `--no-open` only prints it. `--port N` picks the port, 8800 by default, or the next free one above it.
+`satex gui` prints the address and opens it in the default browser. `--no-open` only prints it. `--port N` picks the port, 8800 by default, or the next free one above it. `--port 0` lets the system pick a free port.
 The terminal names the document each run analyzes. The language server's messages go to `gui/PORT-PID.log` in the cache directory (`SATEX_CACHE`, `cache.dir`), one file per instance, the last few kept. `-v` prints them in the terminal instead.
 A build runs what the project's files say (a `latexmkrc` is a program). So the first build of a folder waits for your click on Compile, automatic builds too. The folder is remembered.
 The server listens on 127.0.0.1 only. The address carries a random token, and the server answers only a browser that has it. Other users and other web sites cannot reach the project.
@@ -116,11 +121,15 @@ A release has the pages built in, also from `cargo install`. Links to the docume
 
 ## New projects
 
-`satex new DIR -t ID` makes a project from a provider template. `--list` names the templates. `--from URL|PATH` copies another project's files instead. The class comes from the TeX installation, or from its provider into the cache. A run then reads the new main file and reports the class and its version. Nothing in an archive runs.
+`satex new DIR -t ID` makes a project from a provider template. `--list` names the templates. `--from URL|PATH` copies another project's files instead. The class comes from the TeX installation, or from its provider into the cache. A run then reads the new main file and reports the class and its version, unless `--no-check` is given. Files that exist are kept unless `--force` is given. `-o sigconf,review` sets the class options instead of the template's. Nothing in an archive runs.
 
 ## Installing packages
 
-`satex install -f main.tex` installs the packages the document loads that this machine lacks. It asks first and never elevates. `--yes` skips the question, `--dry-run` prints the commands and runs none, and `--usermode` installs into your own TEXMF tree. `lint --fix` never installs.
+`satex install -f main.tex` installs the packages the document loads that this machine lacks. `satex install PACKAGE...` installs the named packages instead. It asks first and never elevates. `--yes` skips the question, `--dry-run` prints the commands and runs none, and `--usermode` installs into your own TEXMF tree. `lint --fix` never installs.
+
+## Cache archives
+
+`satex cache export ARCHIVE` writes the valid caches of the cache directory into one archive. `--only NAME` keeps only the caches that hold that package or class, and `--without NAME` leaves them out. Both can be repeated. `satex cache import ARCHIVE...` unpacks archives into the cache directory, in order. A cache that this build cannot use is skipped with a line saying why. `satex cache build` prepares caches ahead of a run ([format and package caches](configuration.md#format-and-package-caches)).
 
 ## Package updates
 
