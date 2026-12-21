@@ -819,7 +819,7 @@ pub fn report(line: &str) -> String {
 
 /// `satex lint`'s text output: findings grouped by category, with build costs and unresolved cases kept apart.
 pub fn lint(records: &[Record], links: Links, group: bool) -> String {
-    let records = &shown(records);
+    let records = &shown(records.to_vec());
     let mut document: Vec<&Record> = Vec::new();
     let mut performance: Vec<&Record> = Vec::new();
     let mut precision: Vec<&Record> = Vec::new();
@@ -1508,31 +1508,28 @@ pub(crate) fn file_url(path: &str) -> String {
 /// `records` as every format but LSP shows them: findings in source order (files in first-named order), columns in code points.
 /// Satex counts columns in bytes, as pdfTeX does; LSP converts them to UTF-16 itself. A place is an object with `line` and `col`;
 /// its file is its own `path` or the nearest enclosing one's.
-pub fn shown(records: &[Record]) -> Vec<Record> {
+pub fn shown(mut out: Vec<Record>) -> Vec<Record> {
+    fn walk_map(map: &mut Record, path: Option<&str>, sources: &crate::linter::fix::Sources) {
+        let path = map.get("path").and_then(Json::as_str).map(str::to_string).or(path.map(str::to_string));
+        if let (Some(p), Some(line), Some(col)) =
+            (&path, map.get("line").and_then(Json::as_u64), map.get("col").and_then(Json::as_u64))
+        {
+            let pos = crate::text::Pos::new(line.max(1) as u32, col.max(1) as u32);
+            if let Some(c) = sources.get(p).and_then(|text| text.code_point_col(pos)) {
+                map.insert("col".into(), c.into());
+            }
+        }
+        map.values_mut().for_each(|v| walk(v, path.as_deref(), sources));
+    }
     fn walk(value: &mut Json, path: Option<&str>, sources: &crate::linter::fix::Sources) {
         match value {
-            Json::Object(map) => {
-                let path = map.get("path").and_then(Json::as_str).map(str::to_string).or(path.map(str::to_string));
-                if let (Some(p), Some(line), Some(col)) =
-                    (&path, map.get("line").and_then(Json::as_u64), map.get("col").and_then(Json::as_u64))
-                {
-                    let pos = crate::text::Pos::new(line.max(1) as u32, col.max(1) as u32);
-                    if let Some(c) = sources.get(p).and_then(|text| text.code_point_col(pos)) {
-                        map.insert("col".into(), c.into());
-                    }
-                }
-                map.values_mut().for_each(|v| walk(v, path.as_deref(), sources));
-            }
+            Json::Object(map) => walk_map(map, path, sources),
             Json::Array(items) => items.iter_mut().for_each(|v| walk(v, path, sources)),
             _ => {}
         }
     }
     let sources = crate::linter::fix::Sources::default();
-    let mut value = Json::Array(records.iter().cloned().map(Json::Object).collect());
-    walk(&mut value, None, &sources);
-    let Json::Array(items) = value else { unreachable!() };
-    let mut out: Vec<Record> =
-        items.into_iter().filter_map(|v| if let Json::Object(m) = v { Some(m) } else { None }).collect();
+    out.iter_mut().for_each(|r| walk_map(r, None, &sources));
     // Other records (trace steps) keep their order: it is time, not place.
     if out.iter().all(|r| r.contains_key("severity") && r.contains_key("code")) {
         let mut files: Vec<String> = Vec::new();
@@ -2115,6 +2112,19 @@ mod tests {
         let mut widths = [30, 60, 14];
         fit(&columns, &mut widths, 10);
         assert_eq!(widths, [24, MIN_COLUMN, 14]);
+    }
+
+    /// A query over a big document returns millions of records: `shown` moves them on, it does
+    /// not copy them (a copy beside the table and its text put `query definitions` of a 100-page
+    /// thesis past 9 GB). Pinned by the text buffers keeping their address.
+    #[test]
+    fn shown_moves_records_instead_of_copying_them() {
+        let records: Vec<Record> = (0..3)
+            .map(|i| serde_json::json!({ "name": format!("long-name-{i}"), "line": i }).as_object().unwrap().clone())
+            .collect();
+        let at = |r: &[Record]| r.iter().map(|r| r["name"].as_str().unwrap().as_ptr()).collect::<Vec<_>>();
+        let before = at(&records);
+        assert_eq!(at(&shown(records)), before);
     }
 
     /// `compact` is one whole line per finding. Bug pinned: it was the wide table, which cut

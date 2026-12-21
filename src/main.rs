@@ -1058,20 +1058,19 @@ fn run_on(
     }
     let (body, hint) = match output {
         Output::Done => (String::new(), None),
-        Output::Records(records) => (rendered(&records, cli, links), None),
+        Output::Records(records) => (rendered_owned(records, cli, links), None),
         // `compat`'s columns are the releases: no column list of the generic table knows them
         Output::Partial(records, hint) if text && matches!(cli.command, Some(Command::Compat { .. })) => {
             (satex::cli::compat::text(&records), Some(hint))
         }
-        Output::Partial(records, hint) => (rendered(&records, cli, links), Some(hint)),
+        Output::Partial(records, hint) => (rendered_owned(records, cli, links), Some(hint)),
         Output::Detail(records) if text => (render::fields(&records, links), None),
         Output::DetailPartial(records, hint) if text => (render::fields(&records, links), Some(hint)),
         Output::Lint(records) if text => (tidy(render::lint(&records, links, !cli.no_group())), None),
-        Output::Detail(records) | Output::Lint(records) => (rendered(&records, cli, links), None),
-        Output::DetailPartial(records, hint) => (rendered(&records, cli, links), Some(hint)),
+        Output::Detail(records) | Output::Lint(records) => (rendered_owned(records, cli, links), None),
+        Output::DetailPartial(records, hint) => (rendered_owned(records, cli, links), Some(hint)),
     };
     // JSON escapes what text would print raw.
-    let safe = |t: &str| if text { render::terminal_safe(t) } else { t.to_string() };
     // on a terminal the summary line (the last of body and end) breaks at words under its margin
     let (body, end) = match !end.is_empty() && satex::util::progress::terminal(io::stdout()) {
         true => {
@@ -1082,7 +1081,7 @@ fn run_on(
         }
         false => (body, end),
     };
-    let _ = write!(out, "{}{}", safe(&body), safe(&end));
+    let _ = write!(out, "{}{}", safe_for(text, &body), safe_for(text, &end));
     if let Some(verdict) = verdict {
         let _ = out.flush();
         anstream::eprintln!("{}", render::report(&format!("satex: {verdict}")));
@@ -1090,14 +1089,14 @@ fn run_on(
     // stdout stays what a program reads: outside text the hint goes to stderr
     if let Some(hint) = hint {
         match text {
-            true => drop(writeln!(out, "{}", safe(&render::footer(&hint)))),
+            true => drop(writeln!(out, "{}", safe_for(text, &render::footer(&hint)))),
             false => anstream::eprintln!("{}", render::report(&format!("satex: {hint}"))),
         }
     }
     match cli.command().writes_document() {
         _ if owns_gaps => {}
         true => anstream::eprint!("{unfollowed}"),
-        false => drop(write!(out, "{}", safe(&unfollowed))),
+        false => drop(write!(out, "{}", safe_for(text, &unfollowed))),
     }
     if let Some(later) = deferred.take() {
         let _ = out.flush();
@@ -1129,7 +1128,7 @@ fn run_on(
                 true => render::lint(records, links, group),
                 false => rendered(records, cli, links),
             };
-            let _ = write!(out, "{}", safe(&body));
+            let _ = write!(out, "{}", safe_for(text, &body));
             let _ = out.flush();
         };
         let _held = satex::util::progress::hold(satex::cli::board::aside);
@@ -1534,6 +1533,15 @@ fn log_gaps(analysis: &Analysis, cfg: &Config) {
 
 fn rendered(records: &[query::Record], cli: &Cli, links: Links) -> String {
     cli.format.render(records, links, env!("CARGO_PKG_VERSION"))
+}
+
+/// `t` as the output shows it: a terminal sees no control codes, a pipe the text itself, uncopied.
+fn safe_for(text: bool, t: &str) -> std::borrow::Cow<'_, str> {
+    if text { render::terminal_safe(t).into() } else { t.into() }
+}
+
+fn rendered_owned(records: Vec<query::Record>, cli: &Cli, links: Links) -> String {
+    cli.format.render_owned(records, links, env!("CARGO_PKG_VERSION"))
 }
 
 /// The documents to read when none is named: the roots in `dir`, each

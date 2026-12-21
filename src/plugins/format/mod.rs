@@ -45,9 +45,14 @@ impl Format {
     }
 
     pub fn render(self, records: &[Record], links: Links, version: &str) -> String {
+        self.render_owned(records.to_vec(), links, version)
+    }
+
+    /// [`Format::render`] of records that are not needed after: a large table is not copied to show columns.
+    pub fn render_owned(self, records: Vec<Record>, links: Links, version: &str) -> String {
         // LSP counts UTF-16 units from the engine's columns, every other format code points.
-        let shown = (self != Format::Lsp).then(|| render::shown(records));
-        let records = shown.as_deref().unwrap_or(records);
+        let records = if self == Format::Lsp { records } else { render::shown(records) };
+        let records = records.as_slice();
         match self {
             Format::Text => render::table(records, links),
             Format::Compact => render::compact(records, links),
