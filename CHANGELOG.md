@@ -64,6 +64,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Bibliography model.** Plain style did not sort or set titles in sentence case, authoryear citations were empty, and `@string`, `#` and `crossref` were ignored. [`3a9d6f9`](https://github.com/EagleoutIce/satex-analyzer/commit/3a9d6f9)
 - `fix` **Failed builds.** `satex compile` said "settled" and exited 0 when pdflatex failed and wrote no PDF. [`39e91b5`](https://github.com/EagleoutIce/satex-analyzer/commit/39e91b5)
 - `fix` **TeX's stop.** Findings past TeX's fatal stop were reported, and the end of a run used satex's own words for an open group, `\iffalse` or `\endinput`. [`39e91b5`](https://github.com/EagleoutIce/satex-analyzer/commit/39e91b5)
 - `fix` **Tool reruns.** BibTeX and makeindex did not rerun after a `.bst` edit, an edit to a dotted `.bib` name or an emptied index. [`39e91b5`](https://github.com/EagleoutIce/satex-analyzer/commit/39e91b5)
