@@ -225,3 +225,111 @@ fn utf8_under_an_eight_bit_input_encoding_is_reported() {
     assert_eq!(read_as_bytes(&doc("utf8", "M\u{fc}nchen".as_bytes())), []);
     assert_eq!(read_as_bytes(&doc("latin1", b"M\xFCnchen")), []);
 }
+
+/// Error bodies, each put at line 4 of a document whose preamble defines `\bad` on line 2.
+const ERRORS: [&str; 22] = [
+    "\\count1=2147483648 x",                      // Number too big
+    "\\dimen0=16384pt x",                         // Dimension too large
+    "a \\undefinedzz{} b",                        // Undefined control sequence
+    "a x^2 b",                                    // Missing $ inserted
+    "\\def\\a#1{}\\a{x\n\nz}",                    // Runaway argument, at the paragraph's end
+    "\\errmessage{boom}",                         // \errmessage
+    "\\dimen0=1\nx",                              // Illegal unit, after a token looked ahead on line 5
+    "\\count1=\n\\relax",                         // Missing number, at the next line's token
+    "\\begin{itemize}\\item a\n\\end{enumerate}", // environment mismatch
+    "\\item x",                                   // Lonely \item
+    "a & b",                                      // Misplaced alignment tab
+    "a } b",                                      // Too many }'s
+    "$x\n\ny$",                                   // Missing $ at the paragraph's end
+    "\\newcommand\\bad{}",                        // already defined
+    "a \\fi b",                                   // Extra \fi
+    "a \\endgroup b",                             // Extra \endgroup
+    "\\char300 ",                                 // Bad character code
+    "\\penalty x",                                // Missing number
+    "a # b",                                      // parameter character in horizontal mode
+    "\\textbf{a\n\\undefinedzz}",                 // Undefined, inside an argument across lines
+    "x\n\\bad\ny",                                // Undefined, from a macro the preamble defined
+    "a\\hskip 1pt minus\n\\undefinedzz",          // Undefined, after glue looked for its parts
+];
+
+/// An undefined name in a macro is reported at the name in its definition, main.tex's line 2, where
+/// the fix goes: TeX names the line of the use.
+const IN_DEFINITION: &str = "x\n\\bad\ny";
+
+/// The first error pdflatex reports, as file stem and line, from `-file-line-error`.
+fn pdflatex_first_error(dir: &Path) -> Option<(String, u64)> {
+    let pdflatex = satex::project::paths::which("pdflatex").ok()?;
+    std::process::Command::new(pdflatex)
+        .args(["-interaction=nonstopmode", "-file-line-error", "main.tex"])
+        .current_dir(dir)
+        .output()
+        .ok()?;
+    let log = String::from_utf8_lossy(&std::fs::read(dir.join("main.log")).ok()?).into_owned();
+    log.lines().find_map(|l| {
+        let (file, rest) = l.strip_prefix("./")?.split_once(".tex:")?;
+        Some((file.to_string(), rest.split(':').next()?.parse().ok()?))
+    })
+}
+
+/// The first error `satex lint` reports in the document's own files, as file stem and line.
+fn satex_first_error(analysis: &Analysis) -> Option<(String, u64)> {
+    let lint = satex::linter::lint(analysis);
+    let mut found: Vec<(String, u64)> = (lint.iter())
+        .filter(|r| r["severity"] == "error")
+        .filter_map(|r| {
+            Some((r["file"].as_str()?.rsplit('/').next()?.strip_suffix(".tex")?.to_string(), r["line"].as_u64()?))
+        })
+        .collect();
+    // body.tex is read from main.tex's line 4, before main.tex's later lines
+    found.sort_by_key(|(file, line)| (file == "main" && *line > 4, *line));
+    found.into_iter().next()
+}
+
+/// Intuition: an error stands where the author has to look: at the document command that raised
+/// it (a runaway argument at its call, a missing unit at the assignment), which is never past the
+/// line TeX's `l.` names and never in another file, and at the same line of the body whether the
+/// body is the main file or an `\input` file. Each error kind is checked against pdflatex's
+/// `-file-line-error` place in both. Bug pinned: an error in an `\input` fragment stood at the
+/// `\input` line, in the other file.
+#[test]
+fn an_error_stands_at_its_command_in_the_file_pdflatex_names() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("malformed-lines"));
+    let cfg = latex(&dir);
+    let doc = |body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\newcommand\\bad{{\\undefinedzz}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        )
+    };
+    let mut wrong = Vec::new();
+    for body in ERRORS {
+        // the body's first line: 4 of main.tex, 1 of body.tex
+        let mut lines = Vec::new();
+        for (main, input, first) in [(doc(body), None, 4), (doc("\\input{body}"), Some(format!("{body}\n")), 1)] {
+            if let Some(input) = &input {
+                std::fs::write(dir.join("body.tex"), input).unwrap();
+            }
+            std::fs::write(dir.join("main.tex"), &main).unwrap();
+            let tex = pdflatex_first_error(&dir);
+            let got = satex_first_error(&run(&dir, &cfg, main.as_bytes()));
+            let fine = match (&tex, &got) {
+                _ if body == IN_DEFINITION => got == Some(("main".into(), 2)),
+                (Some((file, line)), Some((at, n))) => file == at && (first..=*line).contains(n),
+                _ => false,
+            };
+            if !fine {
+                wrong.push(format!(
+                    "{body:?}{}: pdflatex {tex:?}, satex {got:?}",
+                    if input.is_some() { " (input)" } else { "" }
+                ));
+            }
+            lines.push(got.map(|(_, n)| n + 1 - first));
+        }
+        if body != IN_DEFINITION && lines[0] != lines[1] {
+            wrong.push(format!("{body:?}: body line {:?} as the main file, {:?} as an input", lines[0], lines[1]));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
