@@ -336,6 +336,15 @@ fn et_al_spelled_another_way_is_fixed() {
     assert_eq!(found.len(), 5, "{found:?}");
 }
 
+/// Intuition: a lint judges what the run made. `et~al\adddot` is a style's way to print the
+/// period, so the run reads `et al.`, and a definition's body is no prose at all. Bug pinned:
+/// the source text `et~al` was judged and its fix would have doubled the dot.
+#[test]
+fn et_al_whose_period_a_macro_makes_or_that_is_a_definition_is_not_reported() {
+    let body = "\\newcommand\\adddot{.}\n\\def\\andothers{et~al\\adddot}\n\\begin{document}\nBy Foo et~al\\adddot{} and \\andothers{} here.\n\\end{document}\n";
+    assert!(records("etal-macro", body, "", "et-al").is_empty());
+}
+
 #[test]
 fn et_al_in_math_verbatim_or_a_comment_is_not_read() {
     let body = "\\begin{document}\nBy Lamport et al. here, $et. al$, \\verb|et. al.| % et. al.\n\

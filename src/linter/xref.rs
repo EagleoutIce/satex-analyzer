@@ -659,8 +659,13 @@ fn et_al(report: &mut Report) {
             || line[byte + end..].chars().next().is_some_and(char::is_alphanumeric);
         let col = |k: usize| at.col + line[byte..byte + k].chars().count() as u32;
         let prose = |k: usize| view.at_span(Span { col: col(k), ..at }).is_some_and(|v| view.is_word_prose(v));
+        // a macro after `al` may make the period (`et~al\\adddot`): the run reads `et al.`
+        let made = al == "al" && dot.is_empty() && {
+            let l = view.at_span(Span { col: col(end - 1), ..at });
+            l.and_then(|l| view.char_at(l + 1)) == Some('.')
+        };
         // `etal` without a gap or a period is no `et al.` at all.
-        if words || (gap.is_empty() && dot.is_empty()) || !prose(al_start) {
+        if words || made || (gap.is_empty() && dot.is_empty()) || !prose(al_start) {
             continue;
         }
         if !dot.is_empty() || gap.is_empty() || al != "al." {

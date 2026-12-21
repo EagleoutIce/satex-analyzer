@@ -222,6 +222,13 @@ fn written(report: &Report) -> Vec<Written> {
         if has_parameter(&raw) && macros.contains(&x.span) {
             continue;
         }
+        // a macro in an expanded argument gives the link: its source is not the URL
+        let expanded = name != "url" || x.tokenized;
+        if expanded
+            && raw.match_indices('\\').any(|(at, _)| raw[at + 1..].starts_with(|c: char| c.is_ascii_alphabetic()))
+        {
+            continue;
+        }
         out.push(Written {
             span: x.span,
             path,

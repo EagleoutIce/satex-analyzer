@@ -242,6 +242,19 @@ fn malformed_urls_in_the_document_and_the_database() {
     assert_eq!(said.len(), 5, "{said:#?}");
 }
 
+/// Intuition: a link a macro gives is judged by the value the run gives it, or not at all.
+/// Bug pinned: `\\href{\\repo}{..}` and a `\\href{\\thefield{url}}` in a definition were read as
+/// the URL `\\repo` and reported as no scheme.
+#[test]
+fn a_link_given_by_a_macro_is_not_judged_by_its_source() {
+    let pre = "\\usepackage{hyperref}\n\\def\\repo{https://example.org/a}\n\\newcommand*\\site{\\href{\\repo}{lorem}}";
+    let found = lint("macro-url", pre, "\\site{} and \\href{\\repo}{ipsum}.", "", |_| {});
+    if !crate::support::installed() {
+        return;
+    }
+    assert!(messages(&found, "malformed-url").is_empty(), "{found:#?}");
+}
+
 /// Intuition: a link may go on over a line end that a `%` takes away, and its second line is as
 /// little a formula as its first. Bug pinned: such a link was said to hold a space, and the `_` of
 /// its second line to need braces.
