@@ -23,11 +23,10 @@ pub(crate) const ENGINE: char = '\u{4}';
 /// `ENGINE` and `font`: the slot `\the\font` reads. A constant so reading it per character costs no formatting.
 const FONT_SLOT: &str = "\u{4}font";
 
-/// The five macros LaTeX keeps the current font in (fntguide § 2), then the
-/// one xcolor and color keep the current color in.
-/// The macros a character's [`crate::analysis::facts::FontState`] reads, the page color last.
-pub(crate) const NFSS: [&str; 7] =
-    ["cf@encoding", "f@family", "f@series", "f@shape", "f@size", "current@color", "current@page@color"];
+/// The macros a character's [`crate::analysis::facts::FontState`] reads: the five LaTeX keeps the
+/// current font in (fntguide § 2), the colors, and babel's current language.
+pub(crate) const NFSS: [&str; 8] =
+    ["cf@encoding", "f@family", "f@series", "f@shape", "f@size", "current@color", "current@page@color", "languagename"];
 /// etex_man § 3: `\eTeXversion` and `\eTeXrevision`.
 const ETEX_VERSION: i64 = 2;
 const ETEX_REVISION: &str = ".6";
@@ -1701,6 +1700,7 @@ impl Machine<'_> {
             size: text(&bodies[4]),
             color: text(&bodies[5]),
             page: text(&bodies[6]),
+            language: text(&bodies[7]),
             font: self.observed_font(),
         };
         self.font_watch.bodies = bodies;

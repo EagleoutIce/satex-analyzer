@@ -502,8 +502,8 @@ impl<'a> Machine<'a> {
         let unknown = if sym == pick {
             of(self, name)
         } else {
-            // the page color, last, picks no font
-            crate::engine::commands::NFSS[..crate::engine::commands::NFSS.len() - 1]
+            // the page color and the language, last, pick no font
+            crate::engine::commands::NFSS[..crate::engine::commands::NFSS.len() - 2]
                 .iter()
                 .chain(&["f@encoding"])
                 .any(|n| self.out.interner.lookup(n).is_some_and(|n| of(self, n)))

@@ -2,9 +2,8 @@
 //! source: which mark opens, which closes, whether the two agree, and what
 //! the encoding and the document language make of them.
 
-use crate::analysis::machine::Analysis;
 use crate::linter::fix::{Applicability, Fix};
-use crate::linter::shared::{loaded, macro_text};
+use crate::linter::shared::loaded;
 use crate::linter::text::{PUNCTUATION, Rewrite, View};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
@@ -19,11 +18,11 @@ pub static RULES: &[Rule] = &[
 TeX sets a quotation from two backticks and two apostrophes, which the
 font's ligature program pairs into the marks (The TeXbook, chapter 2).
 
-What a straight `\"` sets depends on the encoding, so the rule reads
-`\\encodingdefault`: OT1 has a right double quote there, T1 and TU the
-typewriter one.  `´` is an acute accent, not the apostrophe `'`.  A prime in
-math is never reported, and the rule is silent outside an English
-`\\languagename`.
+What a straight `\"` sets depends on the encoding it is set in: OT1 has a
+right double quote there, T1 and TU the typewriter one.  `´` is an acute
+accent, not the apostrophe `'`.  A prime in math is never reported, and the
+rule is silent where the text is set under a `\\languagename` that is not
+English.
 
 Fix by opening with two backticks and closing with two apostrophes, or with
 `\\enquote{…}` from csquotes.",
@@ -162,21 +161,15 @@ impl Mark {
     }
 }
 
-/// Whether the quotation marks of the language in force are the English
-/// ones.  Without babel the kernel leaves `\languagename` at `english`.
-fn english(analysis: &Analysis) -> bool {
-    match macro_text(analysis, "languagename") {
-        Some(name) => {
-            analysis.settings.conventions.quotes.english.iter().any(|dialect| dialect.eq_ignore_ascii_case(name.trim()))
-        }
+/// The marks set in English: `\languagename` as each character was set, the kernel's
+/// `english` without babel or where the run did not know.
+fn english_marks(report: &Report) -> Vec<Mark> {
+    let (view, english) = (report.text(), &report.analysis.settings.conventions.quotes.english);
+    let in_english = |m: &Mark| match view.font(m.start).map(|f| f.language.trim()).filter(|l| !l.is_empty()) {
+        Some(name) => english.iter().any(|dialect| dialect.eq_ignore_ascii_case(name)),
         None => true,
-    }
-}
-
-/// OT1 carries a right double quote where `"` sits, T1 and TU the
-/// typewriter one (fntguide § 5).
-fn quote_at_34(analysis: &Analysis) -> bool {
-    macro_text(analysis, "encodingdefault").as_deref() == Some("OT1")
+    };
+    marks(report).into_iter().filter(in_english).collect()
 }
 
 /// `'90s` and `rock 'n' roll`: an elision, not the start of a quotation.
@@ -323,14 +316,14 @@ fn named(kind: Kind, n: usize) -> String {
 
 fn wrong_quote_character(report: &mut Report) {
     let analysis = report.analysis;
-    if !english(analysis) {
-        return;
-    }
-    let (ot1, enquote) = (quote_at_34(analysis), loaded(analysis, "csquotes"));
+    let enquote = loaded(analysis, "csquotes");
     let mut findings = Vec::new();
-    for mark in marks(report) {
+    for mark in english_marks(report) {
         let finding = match mark.kind {
             Kind::Straight => {
+                // OT1 carries a right double quote where `"` sits, T1 and TU the typewriter one
+                // (fntguide § 5): the encoding the mark was set in.
+                let ot1 = report.text().font(mark.start).is_some_and(|f| &*f.encoding == "OT1");
                 let sets = match ot1 {
                     true => "a straight \" sets a right double quote in OT1",
                     false => "a straight \" sets the typewriter double quote, not a quotation mark",
@@ -365,12 +358,9 @@ fn wrong_quote_character(report: &mut Report) {
 
 fn quote_direction(report: &mut Report) {
     let analysis = report.analysis;
-    if !english(analysis) {
-        return;
-    }
     let enquote = loaded(analysis, "csquotes");
     let mut findings = Vec::new();
-    for mark in marks(report) {
+    for mark in english_marks(report) {
         let n = mark.len();
         let finding = match (mark.kind, mark.side) {
             (Kind::Right, Side::Open) => {
@@ -411,11 +401,8 @@ fn quote_direction(report: &mut Report) {
 
 fn quote_ligature(report: &mut Report) {
     let analysis = report.analysis;
-    if !english(analysis) {
-        return;
-    }
     let mut findings = Vec::new();
-    for mark in marks(report) {
+    for mark in english_marks(report) {
         let n = mark.len();
         if n < analysis.settings.conventions.quotes.ligature {
             continue;
@@ -439,13 +426,9 @@ fn quote_ligature(report: &mut Report) {
 }
 
 fn quote_punctuation(report: &mut Report) {
-    let analysis = report.analysis;
-    if !english(analysis) {
-        return;
-    }
     let view = report.text();
     let mut findings = Vec::new();
-    for mark in marks(report) {
+    for mark in english_marks(report) {
         if mark.kind != Kind::Right || mark.side != Side::Close {
             continue;
         }

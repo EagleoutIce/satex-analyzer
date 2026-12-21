@@ -552,6 +552,23 @@ fn a_language_that_does_not_use_english_quotes_gets_no_english_advice() {
     assert!(findings(&analysis, "wrong-quote-character").is_empty());
 }
 
+/// The quotes a mark wants are those of the language it is set in, not the one in force at
+/// the end of the run: an English quotation opened with `''` after `\selectlanguage{english}`
+/// under German babel is reported, a German one after `\selectlanguage{ngerman}` is not (c3-10).
+#[test]
+fn quotes_follow_the_language_in_force_at_the_mark() {
+    // the main language back at the end, where the old rule read it
+    let switched = |main: &str, to: &str| {
+        latex(&format!(
+            r#"\documentclass{{article}}\usepackage[{to},{main}]{{babel}}\begin{{document}}\selectlanguage{{{to}}}He said ''Hello''.\selectlanguage{{{main}}}\end{{document}}"#
+        ))
+    };
+    let Some(english) = switched("ngerman", "english") else { return };
+    assert_eq!(findings(&english, "quote-direction").len(), 1);
+    let Some(german) = switched("english", "ngerman") else { return };
+    assert!(findings(&german, "quote-direction").is_empty());
+}
+
 /// A short article around `body`, for the math rules below.
 fn math_document(body: &str) -> String {
     format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
@@ -1692,6 +1709,27 @@ fn an_unused_package_among_others_is_still_found() {
     let found = findings(&doc.analysis, "unused-package");
     let of = |package: &str| found.iter().filter(|f| f.contains(package)).count();
     assert_eq!((of("idle"), of("below"), of("busy")), (1, 1, 0), "{found:?}");
+}
+
+/// Intuition: a package acts through the registers it sets when the run reads them while it
+/// typesets: `\textwidth`, which `\begin{document}` copies into `\hsize`. Bug pinned (c3-5):
+/// `[margin=3cm]{geometry}` was told to be deleted, which narrows the text. A register no one
+/// reads keeps the finding.
+#[test]
+fn a_package_that_sets_a_register_the_typesetting_reads_is_used() {
+    let files = [
+        ("wide.sty", "\\ProvidesPackage{wide}\n\\setlength\\textwidth{400pt}\n"),
+        ("idle.sty", "\\ProvidesPackage{idle}\n\\newdimen\\idledim\n\\idledim=3pt\n"),
+    ];
+    let lint = |name, loads: &str| {
+        let source = format!("\\documentclass{{article}}\n{loads}\\begin{{document}}\nHi\n\\end{{document}}\n");
+        with_files(name, &source, &files).map(|doc| findings(&doc.analysis, "unused-package"))
+    };
+    let Some(found) = lint("unused-register", "\\usepackage{wide}\n\\usepackage{idle}\n") else { return };
+    let of = |package: &str| found.iter().filter(|f| f.contains(package)).count();
+    assert_eq!((of("wide"), of("idle")), (0, 1), "{found:?}");
+    let geometry = lint("unused-geometry", "\\usepackage[margin=3cm]{geometry}\n");
+    assert!(geometry.is_some_and(|found| found.is_empty()));
 }
 
 /// A package that defines its commands in a file it inputs is used where the document calls them.

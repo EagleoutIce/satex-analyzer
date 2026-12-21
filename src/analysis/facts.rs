@@ -378,6 +378,8 @@ pub struct FontState {
     pub color: Rc<str>,
     /// `\current@page@color`: the driver code `\pagecolor` set (pdftex.def), empty before.
     pub page: Rc<str>,
+    /// `\languagename`: whose conventions (quotation marks) the text follows, empty without babel.
+    pub language: Rc<str>,
     /// `\the\font`, 0 for none: what [`crate::analysis::machine::Analysis::fonts`]
     /// names the metrics of.  NFSS says what the document asked for, this
     /// says what the engine loaded, and a lint needs both.

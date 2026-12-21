@@ -145,6 +145,36 @@ fn intended_patches_and_unused_names_stay_quiet() {
     assert!(load_order("unused", "\\def\\greet{A}", "\\def\\greet{B}", "x").is_empty());
 }
 
+/// pkgb redefines `\greet` but restores pkga's version, and changes it again
+/// only inside a group: the document's `\greet` reads pkga's meaning, so the
+/// order changes nothing (babel and amsmath's `\[`, c3-4). The real pair too.
+#[test]
+fn a_redefinition_the_use_does_not_read_is_no_load_order() {
+    if !installed() {
+        return;
+    }
+    let restores = "\\let\\saved\\greet\n\\def\\greet{B}\n\\let\\greet\\saved\n\\begingroup\\def\\greet{C}\\endgroup";
+    assert!(load_order("restores", "\\def\\greet{A}", restores, "\\greet").is_empty());
+    let babel = "\\usepackage{amsmath}\n\\usepackage[english]{babel}\n";
+    let found = lint("babel", &["package-load-order"], babel, "Text \\[x\\]", &[]);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// cleveref checks itself that it comes after hyperref and raises an error at
+/// `\begin{document}` otherwise: the error carries the move as a safe fix, so
+/// `--fix` repairs it (c3-4, it stayed after `--fix`).
+#[test]
+fn a_package_order_check_gets_the_move_fix() {
+    if !installed() {
+        return;
+    }
+    let preamble = "\\usepackage{cleveref}\n\\usepackage{hyperref}\n";
+    let found = lint("cleveref", &["raised-error"], preamble, "x", &[]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].1.contains("cleveref must be loaded after hyperref"), "{found:?}");
+    assert_eq!(found[0].2, ["\\usepackage{cleveref}\n", ""], "{found:?}");
+}
+
 /// graphicx loads graphics, so the document's own `\\usepackage{graphics}`
 /// after it does nothing: reported once, as redundant, not also as a
 /// duplicate. The document's own load twice and a load with a new option are

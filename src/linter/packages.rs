@@ -281,6 +281,33 @@ fn root_load<'a>(loads: &'a [Load], interner: &crate::engine::tex::Interner, loa
     at
 }
 
+/// The remedy for a package's own order check, `Package P Error: P must be loaded after Q`
+/// (cleveref's): P's load moved to right after Q's, or before it for `before`. Both are
+/// the document's own loads in one file.
+pub(crate) fn order_fix(report: &Report, headline: &str) -> Option<Fix> {
+    let (p, rest) = headline.strip_prefix("Package ")?.split_once(" Error: ")?;
+    let (after, q) = rest.split_once(" loaded after ").map(|(_, q)| (true, q)).or_else(|| {
+        let (_, q) = rest.split_once(" loaded before ")?;
+        Some((false, q))
+    })?;
+    let q = q.split(|c: char| !(c.is_alphanumeric() || c == '-')).next()?;
+    let loads = &report.analysis().facts.loads;
+    let own = |name: &str| loads.iter().find(|l| l.name == name && l.by.is_none() && l.kind == LoadKind::Package);
+    let (p_load, q_load) = (own(p)?, own(q)?);
+    let at = match after {
+        // the next load of the file, else `\begin{document}`
+        true => (loads.iter())
+            .filter(|l| l.by.is_none() && l.span.file == q_load.span.file && l.span > q_load.span)
+            .map(|l| l.span)
+            .min()
+            .or_else(|| report.index().document_start())?,
+        false => q_load.span,
+    };
+    let edits = report.edits().move_before(p_load, at)?;
+    let fix = format!("load `{p}` {} `{q}`", if after { "after" } else { "before" });
+    Some(Fix::new(fix, Applicability::Safe, Some(edits)))
+}
+
 /// Whether `text` holds `name` as a word of its own.
 fn names(text: &str, name: &str) -> bool {
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '@');
@@ -300,8 +327,15 @@ fn package_load_order(report: &mut Report) {
         let load = by_name.get(interner.name(d.package?)).copied()?;
         (load.file == Some(d.span.file)).then_some(load)
     };
-    let used: HashSet<Sym> =
-        analysis.facts.expansions.iter().filter(|e| index.origin(e.span.file) == "document").map(|e| e.name).collect();
+    let uses = analysis.facts.expansions.iter().filter(|e| index.origin(e.span.file) == "document");
+    let used: HashSet<Sym> = uses.clone().map(|e| e.name).collect();
+    // The definitions the document's uses read: the meaning in force there, not one a
+    // package restored or made in a group.
+    let reads = crate::analysis::graph::EdgeKind::READS;
+    let read: HashSet<_> = uses
+        .filter_map(|e| e.node)
+        .flat_map(|n| analysis.graph.outgoing(n).iter().filter(|(_, k)| k.intersects(reads)).map(|(d, _)| *d))
+        .collect();
     let mut defs: Vec<&Definition> = analysis.facts.defs.iter().filter(|d| used.contains(&d.name)).collect();
     defs.sort_by_key(|d| d.node);
     let mut first: HashMap<Sym, &Definition> = HashMap::default();
@@ -317,7 +351,7 @@ fn package_load_order(report: &mut Report) {
         let made = *first.entry(def.name).or_insert(def);
         let (Some(a), Some(b)) = (own(made), own(def)) else { continue };
         // The same meaning again changes nothing (`\\Gin@driver` by xcolor and by graphics).
-        let changes = made.mac != def.mac && !defined_here.contains(&def.name);
+        let changes = made.mac != def.mac && read.contains(&def.node) && !defined_here.contains(&def.name);
         if a.name != b.name && def.redefines && def.certain && changes && seen.insert(def.name) {
             pairs.entry((place(b), place(a))).or_default().push(def.name);
         }

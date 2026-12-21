@@ -346,7 +346,11 @@ fn unused_package(report: &mut Report) {
     for (i, binding) in analysis.env.slots.iter().enumerate() {
         let Some(binding) = binding else { continue };
         let sym = Sym(i as u32);
-        let Some(file) = binding.defs.last().and_then(|&n| analysis.graph.vertex(n)).map(|v| v.span.file) else {
+        // the name the definition was made under: a register's value lives in its `\\dimen` slot,
+        // its reads and uses name `\\textwidth`
+        let Some((file, name)) =
+            binding.defs.last().and_then(|&n| analysis.graph.vertex(n)).map(|v| (v.span.file, v.name))
+        else {
             continue;
         };
         // only a binding a package's files made counts: the comparison with the format's after that
@@ -358,7 +362,7 @@ fn unused_package(report: &mut Report) {
         for &package in packages {
             match (changed, parameter) {
                 (true, true) => _ = acts.insert(package),
-                (true, false) if analysis.env.is_defined(sym) => _ = bound.entry(package).or_default().insert(sym),
+                (true, false) if analysis.env.is_defined(name) => _ = bound.entry(package).or_default().insert(name),
                 _ => {}
             }
         }

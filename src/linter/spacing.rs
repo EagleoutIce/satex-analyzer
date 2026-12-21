@@ -560,7 +560,7 @@ fn ends_sentence(report: &Report, index: usize) -> bool {
     let (analysis, view) = (report.analysis, report.text());
     let spelled = abbreviation(view, index);
     let listed = |list: &[String]| list.contains(&spelled);
-    capitalizes(analysis)
+    capitalizes(report, index)
         && view.char_at(index) == Some('.')
         && spelled.chars().filter(|c| c.is_alphabetic()).count() > 3
         && !spelled[..spelled.len() - 1].contains('.')
@@ -569,26 +569,29 @@ fn ends_sentence(report: &Report, index: usize) -> bool {
         && !listed(&analysis.settings.lints.sentence_capital.exceptions)
 }
 
-/// Whether the document's language (`\languagename` at the end of the run) starts sentences with a capital.
-fn capitalizes(analysis: &Analysis) -> bool {
-    let languages = &analysis.settings.lints.sentence_capital.languages;
-    crate::linter::shared::macro_text(analysis, "languagename")
-        .is_some_and(|l| languages.iter().any(|c| c.eq_ignore_ascii_case(l.trim())))
+/// Whether the language the character at `index` was set in (`\languagename` then) starts
+/// sentences with a capital.
+fn capitalizes(report: &Report, index: usize) -> bool {
+    let languages = &report.analysis.settings.lints.sentence_capital.languages;
+    let language = report.text().font(index).map(|f| f.language.trim());
+    language.is_some_and(|l| languages.iter().any(|c| c.eq_ignore_ascii_case(l)))
 }
 
 fn sentence_capital(report: &mut Report) {
     let view = report.text();
     let edits = report.edits();
     let exceptions = &report.analysis.settings.lints.sentence_capital.exceptions;
-    if !capitalizes(report.analysis) {
-        return;
-    }
     let mut findings = Vec::new();
     for (byte, mark) in view.chars().match_indices(['.', '!', '?']) {
         let i = view.at(byte);
         // `$x$` or `\texttt{x}` after `?` is no word, so no sentence start.
         let Some(next) = view.text_char(i + 2).filter(|c| c.is_lowercase()) else { continue };
-        if !view.is_word_prose(i) || !plain_space(report, i + 1) || !view.beside(i + 1) || !view.beside(i + 2) {
+        if !capitalizes(report, i)
+            || !view.is_word_prose(i)
+            || !plain_space(report, i + 1)
+            || !view.beside(i + 1)
+            || !view.beside(i + 2)
+        {
             continue;
         }
         // A mark with no word before it ends no sentence: `\enquote{! object not found}` opens with it.

@@ -171,7 +171,8 @@ formula, an `&` past the last column repeats the last column of the table's
 preamble, an `&` in text becomes
 `\\&`, text before a `\\begin{document}` the file lacks gets one, `\\item`
 outside a list gets an `itemize`, a second script of one kind on a nucleus
-braces the first scripted nucleus (`{x^2}^3`).  A `{` still open at `\\right`
+braces the first scripted nucleus (`{x^2}^3`).  A package's own order check
+(`cleveref must be loaded after hyperref`) moves its load there (safe).  A `{` still open at `\\right`
 is closed right before it (safe), at `\\end` too (a review).",
         references: &[],
         fixes: &[Applicability::Safe, Applicability::Unsafe],
@@ -882,7 +883,8 @@ fn raised_errors(report: &mut Report) {
                 report.add_fix(span, "", format!("{message} `{load}` declares it"), fix);
             }
             (None, None) => {
-                let fixes = super::repair::repairs(&report.edits(), span, &message);
+                let mut fixes = super::repair::repairs(&report.edits(), span, &message);
+                fixes.extend(super::packages::order_fix(report, headline));
                 report.add_fixes(span, "", message, fixes);
             }
         }
