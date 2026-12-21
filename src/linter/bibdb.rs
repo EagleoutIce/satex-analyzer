@@ -339,7 +339,8 @@ other has, and the citations of the other key cite the kept one.",
         explanation: "\
 The style's data model requires fields per entry type: the `.bst`'s
 `output.check`s (BibTeX warns `empty journal in knuth84`), or biblatex's mandatory
-constraints (biber warns under `--validate-datamodel`). An empty field counts as
+constraints (biber warns under `--validate-datamodel`, and the finding is a note
+unless the project's `latexmkrc` sets that flag). An empty field counts as
 missing. A field counts under the name biber gives it (`journal` is
 `journaltitle`, `school` is `institution`), and a type under the one biber reads it
 as (`@phdthesis` is a `@thesis`). BibTeX renames nothing.
@@ -801,6 +802,8 @@ pub(crate) fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &E
 }
 
 fn missing_field(report: &mut Report) {
+    let files = &report.analysis.project.files;
+    let flagged = files.iter().any(|f| f.settings.iter().any(|(k, v)| k == "biber" && v.contains("validate")));
     judge(report, false, |bib, _, e| {
         let lacks = missing(e, &bib.dbs, &bib.model);
         if lacks.is_empty() {
@@ -808,7 +811,10 @@ fn missing_field(report: &mut Report) {
         }
         let named = lacks.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", ");
         let message = format!("lacks {named}, required for `@{}`", e.kind);
-        vec![verdict(Severity::Warning, message, format!("add {named} to `{}`", e.key))]
+        // biber checks mandatory fields only under `--validate-datamodel`: elsewhere it is a note
+        let validated = !bib.model.biblatex || flagged;
+        let severity = if validated { Severity::Warning } else { Severity::Info };
+        vec![verdict(severity, message, format!("add {named} to `{}`", e.key))]
     });
 }
 
@@ -953,6 +959,8 @@ pub fn name_faults(value: &str, biber: bool) -> (Vec<String>, Option<String>) {
         for (i, n) in names.iter().enumerate().filter(|n| !n.1.is_empty()) {
             if n == "others" && i + 1 < names.len() {
                 faults.push("`others` is not the last name".into());
+            } else if biber && extended(n) {
+                // `family=..., given=...` is biber's key-value name: its commas separate parts
             } else if n.ends_with(',') {
                 faults.push(format!("the name `{n}` ends in a comma"));
             } else if commas(n) > NAME_COMMAS {
@@ -969,6 +977,14 @@ pub fn name_faults(value: &str, biber: bool) -> (Vec<String>, Option<String>) {
     let fixed = kept.join(" and ");
     let plain = !found.is_empty() && !fixed.is_empty() && faults(&name_list(&fixed)).is_empty();
     (found, plain.then_some(fixed))
+}
+
+/// Whether a name is biblatex's extended format, `key=value` parts (`family`, `given`,
+/// `prefix`, `suffix`, `useprefix`, ...): it starts with a word and an `=` (biblatex
+/// manual, "Name lists", extended name format).
+fn extended(name: &str) -> bool {
+    let key = name.trim_start().split('=').next().unwrap_or_default().trim_end();
+    name.contains('=') && !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '-')
 }
 
 /// The commas of BibTeX's longest name shape, `Last, Jr, First`.
@@ -1312,6 +1328,17 @@ mod tests {
         assert_eq!(words("jan # \" 1\" # cacm"), ["jan", "cacm"]);
         assert_eq!(words("1984"), Vec::<String>::new());
         assert_eq!(argument("\\bibliography [x] {a, b}", 13), Some((18, 23)));
+    }
+
+    /// Intuition: biblatex's extended name format spells a name as `key=value` parts, so its commas
+    /// separate parts and are no `Last, Jr, First` commas. biber takes it; BibTeX does not know it.
+    #[test]
+    fn extended_names_are_not_judged_by_their_commas() {
+        let name = "Doe, Jane and family=Deursen, given=Arie, prefix=van, useprefix=true";
+        assert_eq!(name_faults(name, true), (Vec::new(), None));
+        assert_eq!(name_faults(name, false).0.len(), 1);
+        assert_eq!(name_faults("family=A,, given=B", true).0.len(), 0);
+        assert_eq!(name_faults("A, B, C, D", true).0.len(), 1);
     }
 
     /// Intuition: BibTeX splits a name list at `and` outside braces, in any case, so an `and`

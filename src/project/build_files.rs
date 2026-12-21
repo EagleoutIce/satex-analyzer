@@ -214,7 +214,7 @@ impl Project {
 
 /// The latexmk settings that change what the run is: the engine selector and
 /// the programs it names (latexmk manual, "List of configuration variables").
-const LATEXMK_KEYS: [&str; 7] = ["pdf_mode", "pdflatex", "lualatex", "xelatex", "latex", "out_dir", "aux_dir"];
+const LATEXMK_KEYS: [&str; 8] = ["biber", "pdf_mode", "pdflatex", "lualatex", "xelatex", "latex", "out_dir", "aux_dir"];
 
 /// latexmk rc is Perl; only plain `$key = value;` can be read without running it.
 fn latexmk_settings(path: &Path) -> Vec<(String, String)> {

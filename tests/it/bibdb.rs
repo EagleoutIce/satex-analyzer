@@ -494,3 +494,33 @@ fn a_cite_key_with_an_umlaut_matches_its_entry() {
         assert!(missing.len() == 1 && missing[0].contains("`Müller1999`"), "{biblatex}: {missing:?}");
     }
 }
+
+/// Intuition: biber checks the data model's mandatory fields only under `--validate-datamodel`, and
+/// says nothing otherwise, so a date-less `@misc` is a note with biblatex. BibTeX's `output.check`
+/// warns always. biblatex's extended name format `family=..., given=...` is one name to biber.
+#[test]
+fn biber_without_validation_only_notes_missing_fields_and_reads_extended_names() {
+    let bib = "@misc{nodate, author={A. Uthor}, title={T}}\n\
+               @article{nojournal, author={A. Uthor}, title={T}, year=2001}\n\
+               @article{ext, author={Doe, Jane and family=Deursen, given=Arie, prefix=van, useprefix=true}, title={T}, journal={J}, year=2001}\n";
+    let body = cite(&["nodate", "nojournal", "ext"]);
+    let (bst, bl) = (lint("novalidate", false, &body, bib), lint("novalidate", true, &body, bib));
+    if bl.is_empty() {
+        return;
+    }
+    let severity = |found: &[Record]| {
+        found
+            .iter()
+            .filter(|r| r["code"] == MISSING)
+            .map(|r| r["severity"].as_str().unwrap_or_default().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(severity(&bl), ["info", "info"]);
+    assert_eq!(severity(&bst).len(), 1);
+    assert_ne!(severity(&bst)[0], "info");
+    assert!(
+        keys(&bl, "invalid-bibliography-field-value").is_empty(),
+        "{:?}",
+        said(&bl, "invalid-bibliography-field-value")
+    );
+}
