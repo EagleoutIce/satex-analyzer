@@ -121,6 +121,7 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("doc/src/wiki/intellij.md.in", "doc/wiki/intellij.md"),
     ("doc/src/wiki/vscode.md.in", "doc/wiki/vscode.md"),
     ("doc/src/wiki/how-satex-works.md.in", "doc/wiki/how-satex-works.md"),
+    ("doc/src/wiki/tlver.md.in", "doc/wiki/tlver.md"),
     ("doc/src/wiki/how/run.film", "doc/wiki/img/how-run.svg"),
     ("doc/src/wiki/how/codes.film", "doc/wiki/img/how-codes.svg"),
     ("doc/src/wiki/how/size.film", "doc/wiki/img/how-size.svg"),
@@ -1065,6 +1066,13 @@ fn stdout_of(command: &str) -> Result<String, String> {
     if let Some(out) = seen.lock().expect("outputs").get(command) {
         return Ok(out.clone());
     }
+    let out = run_satex(command)?;
+    seen.lock().expect("outputs").insert(command.to_string(), out.clone());
+    Ok(out)
+}
+
+/// What `command` prints, run anew each time: for an output too big to keep, like a whole trace.
+fn run_satex(command: &str) -> Result<String, String> {
     let words = split_words(command);
     let Some(("satex", args)) = words.split_first().map(|(first, args)| (first.as_str(), args)) else {
         return Err(format!("command must start with `satex`: {command}"));
@@ -1077,9 +1085,7 @@ fn stdout_of(command: &str) -> Result<String, String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let out = String::from_utf8_lossy(&output.stdout).into_owned();
-    seen.lock().expect("outputs").insert(command.to_string(), out.clone());
-    Ok(out)
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// `text` as the inside of a quoted Mermaid label: Mermaid reads `#`, quotes, angle brackets and `\n` itself.

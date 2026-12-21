@@ -2450,7 +2450,8 @@ interface Stream {
     }
   }
 
-  // The films of the docs (satex-doc's film.rs). Here the bar is the only clock: a step is over when its part is full.
+  // The films of the docs (satex-doc's film.rs). A film never plays by itself: it stands at its key frame, the controls show on hover,
+  // and a click plays it. Here the bar is the only clock: a step is over when its part is full.
   // Each part of the picture has a card: what it is and what it does in the step shown. A press keeps the card and the step.
   const told = (text: string) => esc(text).replace(/\\[A-Za-z@]+/g, '<code>$&</code>');
   for (const film of document.querySelectorAll<SVGSVGElement>('svg.film')) {
@@ -2473,7 +2474,10 @@ interface Stream {
     const [back, toggle, on] = keys.querySelectorAll('button'), parts = [...keys.querySelectorAll<HTMLButtonElement>('.film-bar button')];
     const into = keys.querySelector<HTMLButtonElement>('.film-in')!, place = keys.querySelector('span')!;
     let at = 0;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, key = Math.min(+(film.dataset.key ?? steps.length - 1), steps.length - 1);
+    let playing = false;
     const play = (yes: boolean) => {
+      playing = yes;
       box.classList.toggle('paused', !yes);
       toggle!.textContent = yes ? 'Pause' : 'Play';
     };
@@ -2497,12 +2501,15 @@ interface Stream {
       into.textContent = within[at] ? 'Step out' : 'Step inside';
       into.title = within[at] ? 'Back to the command of the document (i)' : `${count > 9 ? `This command runs ${count} steps of the kernel and the packages. ` : ''}Show the first of them (i)`;
     };
-    const step = (i: number) => { play(false); show(i); };
+    let moved = false;
+    const step = (i: number) => { moved = true; play(false); show(i); };
     const along = (i: number, by: number) => { do i = (i + by + steps.length) % steps.length; while (!open(i)); return i; };
     back!.onclick = () => step(along(at, -1));
     on!.onclick = () => step(along(at, 1));
     into.onclick = () => { if (within[at]) { const main = outer[at]!; opened = -1; step(main); } else { opened = at; step(at + 1); } };
-    toggle!.onclick = () => play(box.classList.contains('paused'));
+    // with reduced motion Play steps on instead of running the bar
+    const start = () => { if (calm) step(along(at, 1)); else { if (at === key && !moved) show(0); play(true); } };
+    toggle!.onclick = () => (playing ? play(false) : start());
     // held under the pointer or the focus, the arrows step on and back, and i steps inside and out
     let over = false;
     box.addEventListener('pointerenter', () => { over = true; }); box.addEventListener('pointerleave', () => { over = false; });
@@ -2544,14 +2551,18 @@ interface Stream {
       step(to);
       look(el.dataset.stage ? steps[to]!.querySelector<SVGElement>(`[data-stage="${el.dataset.stage}"]`) ?? el : el.dataset.node ? steps[to]!.querySelector(`[data-node="${el.dataset.node}"]`) : el);
     };
-    film.addEventListener('click', press);
+    film.addEventListener('click', (e) => { if (partOf(e)) press(e); else if (!playing && steps.length > 1) start(); });
+    // leaving a film that only played puts it back at its key frame, a film the reader stepped keeps its place
+    const rest = () => { if (playing) { play(false); show(key); } };
+    box.addEventListener('pointerleave', () => { if (!box.contains(document.activeElement)) rest(); });
+    box.addEventListener('focusout', (e) => { if (!box.contains(e.relatedTarget as Node) && !box.matches(':hover')) rest(); });
     film.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') press(e); });
     film.setAttribute('role', 'group');
     for (const el of film.querySelectorAll('.fm-stage, .fm-vertex')) { el.setAttribute('tabindex', '0'); el.setAttribute('role', 'button'); el.setAttribute('aria-label', `${(el as SVGElement).dataset.say}. ${(el as SVGElement).dataset.what}`); }
     // out of sight it waits, so a reader who arrives has not missed the start
     new IntersectionObserver(([e]) => box.classList.toggle('away', !e!.isIntersecting), { threshold: .4 }).observe(film);
-    play(!matchMedia('(prefers-reduced-motion: reduce)').matches);
-    show(0);
+    play(false);
+    show(key);
   }
 
   // The search through every page of the docs (build.py `search_sections`): a dialog, its index fetched once.

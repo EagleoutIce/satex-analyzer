@@ -4,10 +4,9 @@
 
 # How SaTeX works
 
-SaTeX runs a document the way TeX does, but on values that may be unknown, and keeps a record of what happened.
+SaTeX runs a document the way TeX does, but on values that may be unknown. A **run** is one pass of the document from its first line to its end, with every path. SaTeX keeps a **record** of what happened: the **graph** of which use read which definition and which test decided it, and the facts.
 Lints, queries and most editor features read their answers from that record.
 [Why TeX is hard to analyze](challenges.md) says why it takes a run, and the [comparison page](other-tools.md) what other tools do.
-The [glossary](#glossary) at the end gives the one name these pages use for each concept.
 
 ## The running example
 
@@ -33,7 +32,7 @@ The playground is the same program compiled to WebAssembly. Nothing you type the
 
 ## What SaTeX knows at a point
 
-At each point of the run a path has a state $`D = \langle W, E, S, C, M \rangle`$. All paths share one record $`\langle G, F \rangle`$, which only grows.
+A **path** is one state the run follows. At each point of the run a path has a state $`D = \langle W, E, S, C, M \rangle`$. All paths share one record $`\langle G, F \rangle`$, which only grows.
 
 | Part | Holds | In the example, after line 10 |
 |---|---|---|
@@ -73,7 +72,7 @@ Each stage below defines $`\mathbb{E}`$ for its commands. A definition lists onl
 | $`E \sqcap t`$ | the meet: the store with each value narrowed to the members for which the test $`t`$ holds |
 | $`D_1 \mathbin{\nabla} D_2`$ | the widening: a join that gives up a bound that still moves, so a loop ends |
 
-An effect $`e = \langle R, \Delta, \Gamma \rangle`$ has the names it read with their values, the changes it made to the store, and what it added to the record. SaTeX gets an effect in one of three ways:
+An **effect** $`e = \langle R, \Delta, \Gamma \rangle`$ is what a command or a package did. It has the names it read with their values, the changes it made to the store, and what it added to the record. SaTeX gets an effect in one of three ways:
 
 | | When | Result |
 |---|---|---|
@@ -81,7 +80,7 @@ An effect $`e = \langle R, \Delta, \Gamma \rangle`$ has the names it read with t
 | **replay it** | the same code ran before, and every name it read holds what it held then | the same as a run, only faster ([kept effects](domains.md#kept-effects), [package caches](domains.md#package-caches)) |
 | **summarize it** | a loop or call on unknown values does not end by itself | covers every run, less precise, and reported ([call summaries](domains.md#call-summaries), [learned effects](domains.md#learned-effects)) |
 
-A replay of the effect $`\langle R, \Delta, \Gamma \rangle`$ of $`c`$ is the definition below. $`\Gamma`$ moves to the place of the new call:
+A **replay** applies a kept effect instead of running the code again. A **summary** is an effect that covers every pass of a loop or every call on unknown values. The replay of the effect $`\langle R, \Delta, \Gamma \rangle`$ of $`c`$ is the definition below. $`\Gamma`$ moves to the place of the new call:
 
 ```math
 \mathbb{E}⟦c⟧(D) = D\,[\,E := E[\Delta],\; G := G \cup \Gamma_{\text{moved}}\,] \qquad \text{if } E \text{ agrees with } R
@@ -176,8 +175,8 @@ For line 1, $`x`$ is `\greet` and $`b`$ is `Hello, #1!`. The end of a group puts
 
 <img src="img/how-stages.svg#s5" width="900" height="118" alt="Stage 5: both arms, then a join">
 
-Line 8 tests a random number. A TeX run takes one arm. SaTeX must answer for every run, so it takes both arms, each on a path of its own ([`src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/explore.rs), `Machine::branch`).
-Paths that reach the same place are joined into one. A value both arms left alike stays exact. A value they left different becomes a set: here `\parity` has two definitions.
+Line 8 tests a random number. A TeX run takes one **arm**, the text between `\if…`, `\else` and `\fi`. SaTeX must answer for every run, so it takes both arms. Each gets a path of its own, and the start of the second path is a **fork** (`limits.site_forks`) ([`src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/explore.rs), `Machine::branch`).
+Paths that reach the same place are joined into one. A **join** makes one state that describes all of them. A value both arms left alike stays exact. A value they left different becomes a set: here `\parity` has two definitions.
 
 {{run: satex query typeset -f doc/src/wiki/how/example.tex}}
 
@@ -234,8 +233,8 @@ In Lean: [`Itv.compare`](../../semantics/lean/Satex/Abstract.lean#Satex.Abstract
 
 <img src="img/how-stages.svg#s7" width="900" height="118" alt="Stage 7: loops">
 
-`\rate` calls itself while `\stars` is positive. With an unknown count the loop has no fixed number of passes, and following every pass would never end.
-SaTeX follows a loop for a few passes, joins them, and then widens what still changes (`limits.widen_after`). The result stands for every number of passes.
+`\rate` calls itself while `\stars` is positive. With an unknown count the loop has no fixed number of **passes**, the iterations of a TeX loop, and following every pass would never end.
+SaTeX follows a loop for a few passes, joins them, and then widens what still changes (`limits.widen_after`). The result stands for every number of passes. Such a result is a summary.
 
 ![The loop of line 4 with an unknown count](img/how-loop.svg)
 
@@ -302,7 +301,7 @@ A `5pt` wide box beside one of `2pt` to `4pt` is `7pt` to `9pt` wide. The Lean m
 
 <img src="img/how-stages.svg#s9" width="900" height="118" alt="Stage 9: files and repeated runs">
 
-One run is not the whole program. `\label` writes the section's number to the `.aux` file, `\section` writes a line to the `.toc` file, and the next run reads them back for `\ref` and `\tableofcontents`. So LaTeX is run until these files stop changing. One such run is a *round*, and the rounds together are the *build*.
+One run is not the whole program. `\label` writes the section's number to the `.aux` file, `\section` writes a line to the `.toc` file, and the next run reads them back for `\ref` and `\tableofcontents`. So LaTeX is run until these files stop changing. One such run is a **round**, and the rounds together are the **build**. The files a round writes and the next reads are the **auxiliary files**: `.aux`, `.toc`, `.bbl` and more.
 SaTeX builds the same way. The files a round writes live in memory, and the first round of a new build starts without any. It never needs a file an engine wrote. Files an engine left on disk are read only with `load.build_files`.
 
 Line 6 writes the label `sec:intro`. The next round reads it, so the first reference on line 12 is `1`. No line writes `sec:outro`, so the second one stays `??` in every round.
@@ -322,7 +321,7 @@ A_0 = \emptyset, \qquad A_{n+1} = \mathcal{B}(A_n), \qquad \text{done when } A_{
 
 Round 2 changes nothing, so the build is done. This is a second fixpoint around the one of [stage 7](#7-loops-and-recursion): each round runs the whole document, and the loops inside it settle on their own. The Lean model covers one round, not the build.
 
-**Where the rounds show.** The findings, the trace and the queries all show the last round. A file an earlier round wrote is read as that round left it. With `-v`, `satex lint` prints one line per round (`build run 2 took …, changed: example.aux`), and `-vv` also prints the lines that changed. In the editor, the findings of a round that another round follows are shown as provisional until the last round replaces them (`lsp.provisional`). [`satex query files`](queries.md#files) lists the files a round read, the `.aux` among them.
+**Where the rounds show.** A **finding** is what a lint rule reports at a place, with the severity error, warning or info. The findings, the trace and the queries all show the last round. A file an earlier round wrote is read as that round left it. With `-v`, `satex lint` prints one line per round (`build run 2 took …, changed: example.aux`), and `-vv` also prints the lines that changed. In the editor, the findings of a round that another round follows are shown as provisional until the last round replaces them (`lsp.provisional`). [`satex query files`](queries.md#files) lists the files a round read, the `.aux` among them.
 
 **More:** [files written in the run](domains.md#files-written-in-the-run), [the build as a fixpoint](challenges.md#11-a-document-is-a-fixpoint-computation), [stepping through a run](queries.md#the-stepper).
 
@@ -371,7 +370,7 @@ Nothing below runs the document again. Each is a view of the facts and the graph
 **When a finding is certain.** Each rule has a severity of its own. An error stays an error only if it holds on every path. `undefined-reference` is a warning by itself, since TeX only warns there too. On line 12 `sec:outro` has no label on any path, so this warning is certain.
 
 - **Lints** are rules over the facts ([lint rules](lints.md)). A finding on an undecided path or after an assumption carries a note and is a warning, not an error. A finding after a [gap](queries.md#gaps), a place where SaTeX lost a value, is info ([when a finding is certain](domains.md#when-a-finding-is-certain)).
-- **Queries** print the facts as records ([queries](queries.md)).
+- **Queries** print the facts as records ([queries](queries.md)). A **diagnostic** is a row of [`satex query diagnostics`](queries.md#diagnostics): an engine message, or a place where SaTeX approximated or assumed.
 - **Editor features** are the language server, a front end to the lints and queries ([language server](lsp.md)). Its offers at a place follow the type the run gave the text there ([editor plugins](type-plugins.md)).
 - **The PDF side.** SaTeX computes the text a document typesets and a range for its pages. It writes no PDF. `satex compile` builds with the installed engine and explains the log by what the run found ([command line](cli.md)).
 
@@ -379,11 +378,11 @@ Nothing below runs the document again. Each is a view of the facts and the graph
 
 <img src="img/how-stages.svg#s12" width="900" height="118" alt="Stage 12: kept effects">
 
-Running the kernel and the packages costs time, and an editor asks again after every key. So SaTeX keeps what a run did and runs again only what an edit can change. The answer is always the one a full run gives.
+Running the kernel and the packages costs time, and an editor asks again after every key. So SaTeX keeps what a run did in a **cache** on disk and runs again only what an edit can change. The answer is always the one a full run gives.
 
 ### The first run
 
-The kernel is read once per installation and engine. Each class and package is read once and cached in segments. The document itself runs, and saves its state from time to time.
+The kernel is read once per installation and engine. Each class and package is read once and cached in segments. The document itself runs, and saves its state from time to time. Such a copy of the state at a line is a **saved state**. A later round or the run after an edit resumes from it (`limits.checkpoint…`).
 
 A package does not always do the same: what it finds already loaded changes it. So a segment is cached with everything it read, and replayed only where all of that still holds ([`src/analysis/machine/package_cache.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/package_cache.rs)).
 
@@ -421,28 +420,3 @@ How soon the states are equal depends on the edit. A changed word changes the st
 - **In the editor.** The language server and `satex lint --watch` keep the last run at hand ([language server](lsp.md)).
 
 **More:** [after an edit, step by step](domains.md#after-an-edit), [package caches](domains.md#package-caches), [what invalidates a cache](../../SEMANTICS.md#15-caches), [`src/analysis/machine/checkpoint.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/checkpoint.rs).
-
-## Glossary
-
-The wiki uses one name per concept.
-
-| Name | Meaning | Not called |
-|---|---|---|
-| run | one analysis of a document from its first line to its end, with every path | analysis pass |
-| round | one run inside a build. A build runs rounds until its auxiliary files stop changing ([stage 9](#9-files-and-repeated-runs)) | rerun, build run, iteration |
-| build | the rounds of one document together. `satex compile` counts the real engine's runs with `compile.passes` | |
-| pass | one iteration of a TeX loop ([stage 7](#7-loops-and-recursion)) | round |
-| auxiliary files | the files a round writes and the next reads: `.aux`, `.toc`, `.bbl`, … | build files (those are `latexmkrc`, `Makefile`, `build.lua`) |
-| arm | the text of a conditional between `\if…`, `\else` and `\fi` | branch |
-| path | one state the run follows. An undecided test starts one path per arm ([stage 5](#5-both-arms-of-an-undecided-conditional)) | branch |
-| fork | the start of a second path at an undecided choice (`limits.site_forks`) | split |
-| join | two paths at the same place made into one state that describes both | merge |
-| effect | what a command or a package did: the names it read, the changes to the store and the record | |
-| replay | applying a kept effect instead of running the code again | |
-| summary | an effect that covers every pass of a loop or every call on unknown values | |
-| saved state | a copy of the state at a line, where a later round or the run after an edit resumes ([stage 12](#12-caches-and-the-run-after-an-edit)). Its settings are `limits.checkpoint…` | snapshot (that is a saved engine state of `satex compile`) |
-| cache | kept effects and runs on disk, reused when everything they read is unchanged | |
-| record | the graph $`G`$ and the facts $`F`$ that all paths add to | |
-| graph | which use read which definition and which test decided it ([stage 10](#10-the-graph-of-definitions-and-uses)) | record |
-| finding | what a lint rule reports at a place, with the severity error, warning or info. The editor shows it as a diagnostic | |
-| diagnostic | a row of [`satex query diagnostics`](queries.md#diagnostics): an engine message, or a place where SaTeX approximated or assumed | finding |

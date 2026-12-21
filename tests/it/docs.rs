@@ -238,3 +238,58 @@ fn prose_has_no_semicolons_or_em_dashes() {
     }
     assert!(faults.is_empty(), "rephrase into short sentences:\n{}", faults.join("\n"));
 }
+
+/// Each concept has one name in the wiki (the terms are defined in how-satex-works): a path starts at a fork and
+/// two paths are joined, a build has rounds, a conditional has arms. Said another way the reader meets two words
+/// for one thing. Code, tags and link targets are masked first. A line the discouraged word is right on is listed
+/// with the page and a needle from that line.
+#[test]
+fn wiki_prose_uses_one_name_per_concept() {
+    let masks = [
+        Regex::new(r"(?s)```.*?```").unwrap(),
+        Regex::new(r"(?s)<pre.*?</pre>|<code.*?</code>").unwrap(),
+        Regex::new(r"`[^`\n]*`").unwrap(),
+        Regex::new(r"\{\{[^}\n]*\}\}").unwrap(),
+        Regex::new(r"<[^>\n]*>").unwrap(),
+        Regex::new(r"\]\([^)\s]*\)").unwrap(),
+    ];
+    let discouraged =
+        Regex::new(r"\b(analysis passes?|build runs?|build files?|snapshots?|branch(es)?|merg(e|es|ed)|reruns?)\b")
+            .unwrap();
+    // (page, needle in the line): the word is the right one there
+    let allowed = [
+        ("challenges", "Conditionals branch on"),
+        ("challenges", "A build runs pdflatex"),
+        ("configuration", "SaTeX merges"),
+        ("configuration", "Mappings merge"),
+        ("configuration", "It merges after"),
+        ("configuration", "build file"),
+        ("domains", "intervals merge"),
+        ("domains", "The build runs rounds"),
+        ("domains", "machine snapshot"),
+        ("domains", "| merge |"),
+        ("type-plugins", "build file"),
+        ("type-plugins", "snapshot"),
+        ("type-plugins", "merges cells"),
+        ("tlver", "makes a new snapshot"),
+    ];
+    let mut faults = Vec::new();
+    for entry in fs::read_dir("doc/src/wiki").unwrap().filter_map(Result::ok) {
+        let path = entry.path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let Some(page) = name.strip_suffix(".md.in") else { continue };
+        let text = fs::read_to_string(&path).unwrap();
+        let masked = masks.iter().fold(text.clone(), |text, re| mask(&text, re));
+        for (i, line) in masked.lines().enumerate() {
+            let source = text.lines().nth(i).unwrap_or_default();
+            if discouraged.is_match(line) && !allowed.iter().any(|(p, n)| *p == page && source.contains(n)) {
+                faults.push(format!("{name}:{}: {}", i + 1, source.trim()));
+            }
+        }
+    }
+    assert!(
+        faults.is_empty(),
+        "use the name how-satex-works defines, or list the line as allowed:\n{}",
+        faults.join("\n")
+    );
+}

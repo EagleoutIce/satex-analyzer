@@ -91,7 +91,7 @@ Without a model of it, every float may land here or later, and every breakable b
 
 {{example: doc/src/wiki/challenges/04-typesetting.tex}}
 
-**What SaTeX does.** Typesetting is modelled only as far as a decision reads it. Relations between values matter here: [octagons](https://doi.org/10.1007/s10990-006-8609-1) and zonotopes keep that a dimension minus itself is zero, where intervals forget it. Intervals therefore let impossible branches survive, and paths multiply, as pgf's math shows.
+**What SaTeX does.** Typesetting is modelled only as far as a decision reads it. Relations between values matter here: [octagons](https://doi.org/10.1007/s10990-006-8609-1) and zonotopes keep that a dimension minus itself is zero, where intervals forget it. Intervals therefore let impossible arms survive, and paths multiply, as pgf's math shows.
 
 
 {{example: doc/src/wiki/challenges/r6-relational.tex}}
@@ -123,7 +123,7 @@ pgf computes with macro loops, tcolorbox splits boxes, hyperref and biblatex run
 
 The `.aux` file is missing on a first run, and the clock, `\pdfelapsedtime` and random numbers change every run.
 Without knowing what a macro contains, SaTeX cannot read the tokens after it.
-One unknown spreads: forks multiply, and arms with different code cannot be merged.
+One unknown spreads: forks multiply, and arms with different code cannot be joined.
 
 {{example: doc/src/wiki/challenges/06-unknown.tex}}
 
@@ -152,7 +152,7 @@ Their length can depend on an unknown value.
 
 {{example: doc/src/wiki/challenges/07-termination.tex}}
 
-**What SaTeX does.** [Van Horn and Might](https://doi.org/10.1145/1863543.1863553) derive an analysis from the concrete machine and keep the continuation in the store under finitely many addresses, so the analysis ends by construction. Pushdown variants ([PDCFA](https://arxiv.org/abs/1007.4268)) keep calls and returns matched. For TeX the pending input of a recursion grows with its depth, so satex bounds it. How many passes a loop on an unknown gets before a summary replaces it is a cost question. [Kuznetsov et al.](https://doi.org/10.1145/2254064.2254088) merge states when an estimate says that merging pays.
+**What SaTeX does.** [Van Horn and Might](https://doi.org/10.1145/1863543.1863553) derive an analysis from the concrete machine and keep the continuation in the store under finitely many addresses, so the analysis ends by construction. Pushdown variants ([PDCFA](https://arxiv.org/abs/1007.4268)) keep calls and returns matched. For TeX the pending input of a recursion grows with its depth, so satex bounds it. How many passes a loop on an unknown gets before a summary replaces it is a cost question. [Kuznetsov et al.](https://doi.org/10.1145/2254064.2254088) join states when an estimate says that merging pays.
 
 
 {{example: doc/src/wiki/challenges/r1-input-stack.tex}}

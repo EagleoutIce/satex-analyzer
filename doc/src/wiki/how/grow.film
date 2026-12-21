@@ -1,6 +1,7 @@
 source doc/src/wiki/how/grow.tex
 alt A counter without an upper bound: three rounds are followed exactly, the next ones are joined, then widening keeps the lower end and drops the moving upper one, and TeX's wrap-around past 2147483647 moves the lower end too.
 show 3-4 6-7
+key 6
 
 frame 6:1-4 3,7
 why 3 \try is a macro that can call itself.

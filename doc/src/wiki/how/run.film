@@ -1,5 +1,6 @@
 source doc/src/wiki/how/example.tex
 alt SaTeX reads the example line by line. Every step shows the stage at work, the input and what it becomes, the store, the open groups, the undecided tests, the text being typeset, and the graph of definitions and uses.
+key 13
 
 {{run(999): satex tokens -f doc/src/wiki/how/example.tex}}
 

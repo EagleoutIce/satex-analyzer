@@ -8,6 +8,7 @@
 //! source FILE             the text above the frames
 //! alt TEXT                what a reader who sees no picture is told
 //! show 4 10-11            only these lines, each gap one row
+//! key N                   the frame (counted from 1) the still film shows, the last one without this line
 //! frame LINE[:FROM-TO] STAGE[,STAGE]   the next step: the line or columns it reads, the stages at work
 //! inner LINE[:FROM-TO] STAGE[,STAGE]   a step inside the one before, in the code of the kernel or a class: passed over
 //!                         until the reader steps inside
@@ -154,6 +155,8 @@ struct Film {
     alt: String,
     /// The lines shown, none for all.
     show: Vec<usize>,
+    /// The frame that matters most, from 0.
+    key: Option<usize>,
     frames: Vec<Frame>,
     tokens: Vec<Token>,
 }
@@ -193,6 +196,7 @@ fn parse(template: &str) -> Result<Film, String> {
     let coded = regex::Regex::new(r"#(\d+);").expect("valid regex");
     let token = regex::Regex::new(r"^(?:cs|char)  ?(.*?)(?: cat (\d+) *)?@ (\d+):(\d+)$").expect("valid regex");
     let (mut source, mut alt, mut show, mut frames) = (Vec::new(), String::new(), Vec::new(), Vec::<Frame>::new());
+    let mut key = None;
     let mut tokens: Vec<Token> = Vec::new();
     let range = |t: &str| t.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
     for line in template.lines().filter(|l| !l.trim().is_empty()) {
@@ -232,6 +236,10 @@ fn parse(template: &str) -> Result<Film, String> {
             }
             "alt" => {
                 alt = rest.to_string();
+                continue;
+            }
+            "key" => {
+                key = Some(rest.trim().parse::<usize>().ok().filter(|k| *k > 0).ok_or_else(bad)? - 1);
                 continue;
             }
             "show" => {
@@ -322,7 +330,10 @@ fn parse(template: &str) -> Result<Film, String> {
     if source.is_empty() || frames.is_empty() {
         Err("film: no source or no frame".into())
     } else {
-        Ok(Film { source, alt, show, frames, tokens })
+        if key.is_some_and(|k| k >= frames.len()) {
+            return Err("film: key past the last frame".into());
+        }
+        Ok(Film { source, alt, show, key, frames, tokens })
     }
 }
 
@@ -468,8 +479,9 @@ fn tint(new: bool, open: bool) -> &'static str {
 
 /// The film of a template as SVG, named `name`: its keyframes share the page with those of other films.
 pub fn svg(template: &str, name: &str) -> Result<String, String> {
-    let Film { source, alt, show, frames, tokens } = parse(template)?;
+    let Film { source, alt, show, key, frames, tokens } = parse(template)?;
     let n = frames.len();
+    let key = key.unwrap_or(n - 1);
     // the steps inside another wait for the reader
     let main = frames.iter().filter(|f| !f.inner).count();
     let total = main as f32 * HOLD;
@@ -527,7 +539,7 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
         )
     };
     let mut out = format!(
-        "<svg class=\"film\" id=\"film-{name}\" data-hold=\"{HOLD}\" width=\"{width}\" height=\"{height}\" style=\"--w:{width}\" viewBox=\"0 0 {width} {height}\" \
+        "<svg class=\"film\" id=\"film-{name}\" data-hold=\"{HOLD}\" data-key=\"{key}\" width=\"{width}\" height=\"{height}\" style=\"--w:{width}\" viewBox=\"0 0 {width} {height}\" \
          xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"{alt}\">\n<style>\n\
          .film{{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#6e7781;--f-line:#d0d7de;--f-cs:#0550ae;--f-data:#0f766e;--f-new:#3b82f6;--f-open:#7c3aed}}\n\
          @media(prefers-color-scheme:dark){{.film{{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#8b949e;--f-line:#30363d;--f-cs:#79c0ff;--f-data:#2dd4bf}}}}\n\

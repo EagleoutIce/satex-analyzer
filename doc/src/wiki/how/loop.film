@@ -1,6 +1,7 @@
 source doc/src/wiki/how/example.tex
 alt The loop of line 4 with an unknown count, step by step: the count is a range, the test parts the path, the rounds are joined, and the loop ends when a round adds nothing new.
 show 4 10-11
+key 9
 
 frame 10:1-27 4,6
 why 4 The number is stored in the register.

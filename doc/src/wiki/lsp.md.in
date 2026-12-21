@@ -15,7 +15,7 @@ satex lsp --port 9257 --host 0.0.0.0
 **How it runs.**
 
 - Edits arrive as changed ranges (incremental sync). A document is re-analyzed `lsp.debounce_ms` after its last edit.
-- The run resumes from the last checkpoint whose input is unchanged. An edit late in the document reruns only what follows it, with the same result as a full run.
+- The run resumes from the last checkpoint whose input is unchanged. An edit late in the document runs again only what follows it, with the same result as a full run.
 - Each analysis is the whole build (latexmk-style). Its `.aux` and `.bbl` stay for the next one. Queries and the playground read that one analysis.
 - While a run or its lint rules go on, hover, completion, signature help, widgets, colors, lenses and inlay hints answer from the last analysis, at most `lsp.pause_ms` later.
 - Each request is answered on its own. A request that waits for the run, such as a code action or a rename, holds no other.
