@@ -355,7 +355,6 @@ fn unintended_escape(report: &mut Report) {
     if files.is_empty() {
         return;
     }
-    let bodies = Bodies::of(&verbatims(report.analysis, &files));
     // What the run set last from a place in the source.
     let set = |at: Span| (0..view.len()).rev().find(|i| view.span(*i) == Some(at)).and_then(|i| view.char_at(i));
     // A mark a package gives its own meaning, even while the document
@@ -374,7 +373,7 @@ fn unintended_escape(report: &mut Report) {
     for file in &files {
         let Some(mut scan) = Scan::at(&file.text, Pos::new(1, 1), CatcodeTable::latex()) else { continue };
         let mut math = false;
-        let mut word: Option<(u32, String)> = None;
+        let mut word: Option<(Pos, String)> = None;
         while let Some(lexeme) = scan.advance() {
             let name = scan.name(&lexeme).map(str::to_string);
             let single = name.as_deref().filter(|n| n.chars().count() == 1);
@@ -393,9 +392,14 @@ fn unintended_escape(report: &mut Report) {
                 }
                 (Tok::Cs(_), _, Some(n)) if crate::linter::text::PUNCTUATION.contains(n) => {
                     let punct = n.chars().next().unwrap_or('.');
-                    let Some((line, before)) = word.take() else { continue };
+                    let Some((before_at, before)) = word.take() else { continue };
                     let at = lexeme.start;
-                    if math || line != at.line || bodies.holds(file.id, at.line, at.col) {
+                    // The run read both commands as spelled: not verbatim, not `\p@.` under `\makeatletter`.
+                    if math
+                        || before_at.line != at.line
+                        || !view.read_as_lexed(file.id, at, Some(n))
+                        || !view.read_as_lexed(file.id, before_at, Some(&before))
+                    {
                         continue;
                     }
                     if redefined.contains(n) {
@@ -410,7 +414,7 @@ fn unintended_escape(report: &mut Report) {
                     }
                 }
                 (Tok::Cs(_), Some(n), None) if !n.is_empty() && n.chars().all(char::is_alphabetic) => {
-                    word = Some((lexeme.start.line, n.to_string()));
+                    word = Some((lexeme.start, n.to_string()));
                 }
                 _ => word = None,
             }

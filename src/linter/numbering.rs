@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
-use crate::engine::tex::{CatcodeTable, Span};
+use crate::engine::tex::{CatcodeTable, FileId, Span};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan, Text};
+use crate::linter::text::View;
 use crate::linter::xref::label_text;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
@@ -180,10 +181,9 @@ fn unreferenced_numbered_display(report: &mut Report) {
         let Some((begin_star, from)) = star_of(&text, occurrence.span, "begin", name) else { continue };
         let Some(end) = closes.get(&occurrence.span) else { continue };
         let Some((end_star, _)) = star_of(&text, *end, "end", name) else { continue };
-        let Some(body) = read_body(&text, from, Pos::new(end.line, end.col), &analysis.settings.conventions.math.tags)
-        else {
-            continue;
-        };
+        let to = Pos::new(end.line, end.col);
+        let tags = &analysis.settings.conventions.math.tags;
+        let Some(body) = read_body(&text, view, occurrence.span.file, from, to, tags) else { continue };
         if body.tagged {
             continue;
         }
@@ -254,15 +254,15 @@ fn star_of(text: &Rc<Text>, span: Span, cs: &str, name: &str) -> Option<(Pos, Po
 }
 
 /// The body between a display's two halves, read the way TeX's mouth reads
-/// the file.
-fn read_body(text: &Rc<Text>, from: Pos, to: Pos, tags: &[String]) -> Option<Body> {
+/// the file: a label or tag only where the run read that command there.
+fn read_body(text: &Rc<Text>, view: &View, file: FileId, from: Pos, to: Pos, tags: &[String]) -> Option<Body> {
     let mut scan = Scan::at(text, from, CatcodeTable::latex())?;
     let mut body = Body { labels: Vec::new(), tagged: false };
     while let Some(lexeme) = scan.advance() {
         if lexeme.start >= to {
             break;
         }
-        let (label, tag) = match scan.name(&lexeme) {
+        let (label, tag) = match scan.name(&lexeme).filter(|cs| view.read_as_lexed(file, lexeme.start, Some(cs))) {
             Some(cs) => (cs == "label", tags.iter().any(|t| *t == cs)),
             None => (false, false),
         };

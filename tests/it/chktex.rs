@@ -2631,3 +2631,78 @@ fn an_undefined_expl3_name_is_reported() {
     let report = satex::linter::lint(&analysis);
     assert!(report.iter().any(|r| r["message"].as_str().is_some_and(|m| m.contains("prop_bogus:Nn"))), "{report:?}");
 }
+
+/// Rules that lex the source with LaTeX's catcodes take only what the run read as spelled
+/// (`View::read_as_lexed`): a `\verb` body, a `\makeatletter` name (`\end@x` lexes as `\end`),
+/// an expl3 name (`\item_x:` lexes as `\item`) are no structure, and text after an error still
+/// is. Each rule's base document and its decoys give the same findings; the decoys made tables
+/// end early, lists gain items, a display gain a label, a verbatim escape count.
+#[test]
+fn source_lexing_rules_follow_what_the_run_read() {
+    let mk = |pre: &str, body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{amsmath}}\n{pre}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        )
+    };
+    let at = "\\makeatletter\\def\\end@x{}\\def\\item@x{}\\def\\label@x#1{}\\makeatother";
+    let expl = "\\ExplSyntaxOn\\cs_new:Npn\\end_x:{}\\cs_new:Npn\\item_x:{}\\cs_new:Npn\\label_x:n#1{}\\ExplSyntaxOff";
+    let table = |c: &str| {
+        format!("\\begin{{tabular}}{{rrl}}\\hline 1.5 & 2.25 & {c}\\\\ 3.125 & 4 & b\\\\\\hline\\end{{tabular}}")
+    };
+    let list = |c: &str| format!("\\begin{{itemize}}\\item[a] x {c} \\item[b] y\\end{{itemize}}");
+    let display = |c: &str| format!("\\begin{{equation}} a+b {c} \\end{{equation}}");
+    let escape = |c: &str| format!("A \\TeX\\. Right?\n\n{c}");
+    type Case<'a> = (&'a [&'a str], String, Vec<(String, String)>);
+    let cases: Vec<Case> = vec![
+        (
+            &["numbers-not-aligned", "inconsistent-precision"],
+            mk("", &table("a")),
+            vec![
+                (String::new(), table("\\verb|&{|")),
+                (at.into(), format!("\\makeatletter{}\\makeatother", table("\\end@x"))),
+                (expl.into(), format!("\\ExplSyntaxOn{}\\ExplSyntaxOff", table("\\end_x:"))),
+                (String::new(), table("\\nosuchcommand a")),
+            ],
+        ),
+        (
+            &["itemize-numbered", "itemize-described"],
+            mk("", &list("")),
+            vec![
+                (String::new(), list("\\verb|\\item[c]{|")),
+                (at.into(), format!("\\makeatletter{}\\makeatother", list("\\item@x[c]"))),
+                (expl.into(), format!("\\ExplSyntaxOn{}\\ExplSyntaxOff", list("\\item_x:[c]"))),
+            ],
+        ),
+        (
+            &["unreferenced-numbered-display"],
+            mk("", &display("")),
+            vec![
+                (at.into(), format!("\\makeatletter{}\\makeatother", display("\\label@x{k}"))),
+                (expl.into(), format!("\\ExplSyntaxOn{}\\ExplSyntaxOff", display("\\label_x:n{k}"))),
+            ],
+        ),
+        (
+            &["unintended-escape"],
+            mk("", &escape("")),
+            vec![
+                (String::new(), escape("\\verb|\\TeX\\.|")),
+                (at.into(), escape("\\makeatletter\\end@x\\.\\makeatother")),
+            ],
+        ),
+    ];
+    for (n, (codes, base, decoys)) in cases.into_iter().enumerate() {
+        let messages = |name: String, source: &str| -> Option<Vec<String>> {
+            let doc = on_disk(&name, source, true)?;
+            let mut found: Vec<String> = codes.iter().flat_map(|c| findings(&doc.analysis, c)).collect();
+            found.sort();
+            Some(found)
+        };
+        let Some(want) = messages(format!("lexed-{n}"), &base) else { return };
+        assert!(!want.is_empty(), "{codes:?}: the base finds nothing\n{base}");
+        for (k, (pre, body)) in decoys.iter().enumerate() {
+            let source = mk(pre, body);
+            let got = messages(format!("lexed-{n}-{k}"), &source).expect("the base ran");
+            assert_eq!(got, want, "{codes:?}\n{source}");
+        }
+    }
+}

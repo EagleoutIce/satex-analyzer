@@ -395,10 +395,11 @@ fn leads_with(analysis: &Analysis, sym: Sym, protect: Option<Sym>) -> Option<Sym
 /// Where the accent's argument stands in the source, so a character the run
 /// set past it is not taken for the letter underneath: `\^{}i` accents
 /// nothing and sets the `i` beside the accent, not under it.
-fn argument(edits: &Edits, span: Span) -> Option<(Pos, Pos)> {
+fn argument(edits: &Edits, view: &View, span: Span) -> Option<(Pos, Pos)> {
     let text = edits.sources.get(edits.analysis.file_name(span.file))?;
     let mut scan = Scan::at(&text, Pos::new(span.line, span.col), CatcodeTable::latex())?;
-    scan.advance()?;
+    let head = scan.advance()?;
+    view.read_as_lexed(span.file, head.start, Some(scan.name(&head)?)).then_some(())?;
     let group = scan.argument()?;
     Some((group.start, group.end))
 }
@@ -452,7 +453,7 @@ fn accent_on_dotted_letter(report: &mut Report) {
     let edits = report.edits();
     for (span, math) in sites {
         let Some((at_span, at)) = next_char(&spots, span) else { continue };
-        let Some((start, end)) = argument(&edits, span) else { continue };
+        let Some((start, end)) = argument(&edits, view, span) else { continue };
         let at_pos = Pos::new(at_span.line, at_span.col);
         if at_pos < start || end <= at_pos {
             continue;

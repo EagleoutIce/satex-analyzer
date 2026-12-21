@@ -6,6 +6,7 @@
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{Catcode, CatcodeTable, Span, Tok};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan, Text};
+use crate::linter::text::View;
 use crate::linter::{Category, Report, Rule, Severity};
 
 pub static RULES: &[Rule] = &[
@@ -69,15 +70,16 @@ fn lists(report: &Report, name: &str) -> Vec<(List, std::rc::Rc<Text>, String)> 
             continue;
         }
         let Some((path, text)) = report.edits().text(o.span.file) else { continue };
-        if let Some(list) = read(&text, o.span) {
+        if let Some(list) = read(&text, report.text(), o.span) {
             out.push((list, text, path));
         }
     }
     out
 }
 
-/// The list whose `\begin` stands at `begin`, its items at its own depth.
-fn read(text: &Text, begin: Span) -> Option<List> {
+/// The list whose `\begin` stands at `begin`, its items at its own depth: the commands the run
+/// read as spelled ([`View::read_as_lexed`]).
+fn read(text: &Text, view: &View, begin: Span) -> Option<List> {
     let mut scan = Scan::at(text, Pos::new(begin.line, begin.col), CatcodeTable::latex())?;
     let head = scan.advance()?;
     (scan.name(&head)? == "begin").then_some(())?;
@@ -85,6 +87,13 @@ fn read(text: &Text, begin: Span) -> Option<List> {
     let options = scan.optional().and_then(|g| Some(text.slice(g.inner_start, g.inner_end)?.to_string()));
     let (mut items, mut depth, mut nested) = (Vec::new(), 0usize, 0usize);
     while let Some(lexeme) = scan.advance() {
+        // `\verb|\item{|`, `\item@x` under `\makeatletter`: no brace or command of the list's
+        let name = matches!(lexeme.tok, Tok::Cs(_)).then(|| scan.name(&lexeme)).flatten();
+        if matches!(lexeme.tok, Tok::Cs(_) | Tok::Chr(_, Catcode::Begin | Catcode::End))
+            && !view.read_as_lexed(begin.file, lexeme.start, name)
+        {
+            continue;
+        }
         match lexeme.tok {
             Tok::Chr(_, Catcode::Begin) => depth += 1,
             Tok::Chr(_, Catcode::End) if depth == 0 => return None,

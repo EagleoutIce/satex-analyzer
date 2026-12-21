@@ -5,6 +5,7 @@
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{Catcode, CatcodeTable, Span, Tok};
 use crate::linter::fix::{Pos, Scan, Text};
+use crate::linter::text::View;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::plugins::augment::{Draft, Subject};
 
@@ -108,6 +109,7 @@ struct Number {
 
 fn tables(report: &Report) -> Vec<Table> {
     let analysis = report.analysis();
+    let view = report.text();
     let mut out = Vec::new();
     for occurrence in &analysis.facts.occurrences {
         if occurrence.kind != OccKind::BeginEnvironment || !occurrence.certain {
@@ -115,15 +117,16 @@ fn tables(report: &Report) -> Vec<Table> {
         }
         let Some(skip) = analysis.settings.conventions.tables.environments.get(&occurrence.key) else { continue };
         let Some((_, text)) = report.edits().text(occurrence.span.file) else { continue };
-        if let Some(table) = read(&text, occurrence.span, *skip) {
+        if let Some(table) = read(&text, view, occurrence.span, *skip) {
             out.push(table);
         }
     }
     out
 }
 
-/// The table whose `\begin` stands at `begin`, when its source reads as one.
-fn read(text: &Text, begin: Span, skip: usize) -> Option<Table> {
+/// The table whose `\begin` stands at `begin`, when its source reads as one: its cell ends and
+/// commands where the run read them as spelled ([`View::read_as_lexed`]).
+fn read(text: &Text, view: &View, begin: Span, skip: usize) -> Option<Table> {
     let mut scan = Scan::at(text, Pos::new(begin.line, begin.col), CatcodeTable::latex())?;
     let head = scan.advance()?;
     if scan.name(&head)? != "begin" {
@@ -141,6 +144,16 @@ fn read(text: &Text, begin: Span, skip: usize) -> Option<Table> {
     // Environments a cell holds, whose `\end` ends no table.
     let mut nested = 0usize;
     while let Some(lexeme) = scan.advance() {
+        let structure = match lexeme.tok {
+            Tok::Chr(_, Catcode::Tab | Catcode::Begin | Catcode::End) => Some(None),
+            Tok::Cs(_) => Some(scan.name(&lexeme)),
+            _ => None,
+        };
+        // What the run did not read as spelled (`\verb|&|`, `\end@x` under `\makeatletter`) is cell text.
+        if structure.is_some_and(|name| !view.read_as_lexed(begin.file, lexeme.start, name)) {
+            cell.get_or_insert(lexeme.start);
+            continue;
+        }
         match lexeme.tok {
             Tok::Chr(_, Catcode::Begin) => depth += 1,
             Tok::Chr(_, Catcode::End) if depth == 0 => break,

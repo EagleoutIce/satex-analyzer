@@ -250,11 +250,13 @@ pub fn undefined_environment(message: &str) -> Option<&str> {
 /// [`map`], and what undefined commands and environments leave behind.
 /// Nobody knows what TeX should make of those characters, so they are
 /// unknown code and not the author's prose.
-pub fn code(analysis: &Analysis, sources: &Sources) -> Bodies {
+/// The first: what the run read verbatim alone.
+pub fn code(analysis: &Analysis, sources: &Sources) -> (Bodies, Bodies) {
     let mut out = match any(analysis) {
         true => verbatims(analysis, &files(analysis, sources)),
         false => Verbatims::default(),
     };
+    let verbatim = Bodies::of(&out);
     // Undefined commands and those `lints.quiet-arguments` names: their
     // arguments are read as code, not prose.
     let quiet = &analysis.settings.lints.quiet_arguments.commands;
@@ -288,7 +290,7 @@ pub fn code(analysis: &Analysis, sources: &Sources) -> Bodies {
             });
         }
     }
-    Bodies::of(&out)
+    (verbatim, Bodies::of(&out))
 }
 
 /// Each character of `text` from `at` on, with its line and byte offset in

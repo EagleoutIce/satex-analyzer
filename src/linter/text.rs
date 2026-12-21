@@ -36,13 +36,16 @@ pub struct View<'a> {
     code: Vec<bool>,
     /// The source positions [`View::code_at`] holds for.
     code_at: crate::linter::verbatim::Bodies,
+    /// The source positions the run read verbatim.
+    verbatim_at: crate::linter::verbatim::Bodies,
     /// One per file: whether the author wrote it.
     document: Vec<bool>,
     /// `\ttdefault`: code shown as text is set in it.
     mono: Option<String>,
-    /// The mode each of the document's command sites was read in.  Built
-    /// the first time a rule asks.
-    modes_at: OnceCell<HashMap<Span, Modes>>,
+    /// The name and mode of each of the document's command sites, as the run
+    /// read them.  Built the first time a rule asks.
+    sites: OnceCell<HashMap<Span, (Modes, Vec<crate::engine::tex::Sym>)>>,
+    interner: &'a crate::engine::tex::Interner,
     expansions: &'a crate::fixed::Chunked<crate::analysis::facts::Expansion>,
     /// Which character the run set at a source position, the first one
     /// where several share it.  Built the first time a rule asks.
@@ -72,16 +75,18 @@ impl<'a> View<'a> {
         let document = (0..analysis.files.len())
             .map(|f| crate::queries::query::origin(analysis, f as FileId) == "document")
             .collect();
-        let code_at = crate::linter::verbatim::code(analysis, sources);
+        let (verbatim_at, code_at) = crate::linter::verbatim::code(analysis, sources);
         View {
             text,
             states: &analysis.font_states,
             offsets,
             code: code_of(text, analysis, &code_at),
             code_at,
+            verbatim_at,
             document,
             mono: crate::analysis::machine::macro_text(analysis, "ttdefault"),
-            modes_at: OnceCell::new(),
+            sites: OnceCell::new(),
+            interner: &analysis.interner,
             expansions: &analysis.facts.expansions,
             at_span: OnceCell::new(),
         }
@@ -264,11 +269,32 @@ impl<'a> View<'a> {
         if let Some(i) = self.at_span(span) {
             return self.is_text(i);
         }
-        let modes = self.modes_at.get_or_init(|| {
-            let mine = self.expansions.iter().filter(|e| self.document(e.span.file));
-            mine.map(|e| (e.span, e.mode)).collect()
+        !self.site(span).is_some_and(|(m, _)| m.is_known() && m.meets(Modes::ANY_MATH))
+    }
+
+    /// The mode the run read the first command at a source position of the document in, and
+    /// the names it read there: tokens a template or a package put in share the position.
+    fn site(&self, span: Span) -> Option<&(Modes, Vec<crate::engine::tex::Sym>)> {
+        let sites = self.sites.get_or_init(|| {
+            let mut out: HashMap<Span, (Modes, Vec<_>)> = HashMap::default();
+            for e in self.expansions.iter().filter(|e| self.document(e.span.file)) {
+                out.entry(e.span).or_insert((e.mode, Vec::new())).1.push(e.name);
+            }
+            out
         });
-        !modes.get(&span).is_some_and(|m| m.is_known() && m.meets(Modes::ANY_MATH))
+        sites.get(&span)
+    }
+
+    /// Whether the run read the source at `at` as a rule lexing it with LaTeX's catcodes does,
+    /// as far as the run says: no verbatim text (a `\verb` body), and no command of
+    /// another name read there (`\p@` where the lexer sees `\p`, under `\makeatletter`;
+    /// `\seq_new:N` under `\ExplSyntaxOn`). `name` is the control sequence the lexer met.
+    pub fn read_as_lexed(&self, file: FileId, at: Pos, name: Option<&str>) -> bool {
+        let span = Span::new(file, at.line, at.col);
+        match (name, self.site(span)) {
+            (Some(n), Some((_, names))) => names.iter().any(|s| self.interner.name(*s) == n),
+            _ => !self.verbatim_at.holds(file, at.line, at.col),
+        }
     }
 
     /// Every character the document set, in order.
