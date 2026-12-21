@@ -66,6 +66,21 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Url nesting.** A `{` or `%` inside `\verb` no longer marks later `\url` links as nested. [`f0ce5f2`](https://github.com/EagleoutIce/satex-analyzer/commit/f0ce5f2)
+- `fix` **Tie fix.** The tie fix no longer writes `~` where `~` is not the tie. [`f0ce5f2`](https://github.com/EagleoutIce/satex-analyzer/commit/f0ce5f2)
+- `fix` **One column.** Every output format gives a finding the same column and lists findings in source order. [`81a3410`](https://github.com/EagleoutIce/satex-analyzer/commit/81a3410)
+- `fix` **Nested inputs.** A missing `\input` in a subfolder file is reported again. [`81a3410`](https://github.com/EagleoutIce/satex-analyzer/commit/81a3410)
+- `fix` **Diff paths.** `satex lint --diff` names files below the working directory as git does. [`3b26176`](https://github.com/EagleoutIce/satex-analyzer/commit/3b26176)
+- `fix` **Lists after wrapfig.** Lists in a float with wrapfig loaded no longer give a false "missing \item". [`f704f74`](https://github.com/EagleoutIce/satex-analyzer/commit/f704f74)
+- `fix` **Unnumbered labels.** A `\label` before `\caption` now says its `\ref` prints nothing. [`f704f74`](https://github.com/EagleoutIce/satex-analyzer/commit/f704f74)
+- `fix` **Empty title.** `\title{}` after `\title{Old}` now clears the title in the summary. [`388c2cc`](https://github.com/EagleoutIce/satex-analyzer/commit/388c2cc)
+- `fix` **Legend braces.** pgfplots legends and error messages in TikZ matrix cells no longer raise false brace errors. [`22aa475`](https://github.com/EagleoutIce/satex-analyzer/commit/22aa475)
+- `fix` **Unit reads.** `12pt` and `'90s` are no longer read as SI quantities. [`4eee3f6`](https://github.com/EagleoutIce/satex-analyzer/commit/4eee3f6)
+- `fix` **Apostrophes.** `'twas` and `'em` are no opening quotes. [`4eee3f6`](https://github.com/EagleoutIce/satex-analyzer/commit/4eee3f6)
+- `fix` **Appendix references.** `Appendix~\ref` to a section before `\appendix` is reported. [`4f943ea`](https://github.com/EagleoutIce/satex-analyzer/commit/4f943ea)
+- `fix` **Script braces.** Math set from a macro body no longer flags every `_` in that macro's expl3 definition. [`42258c4`](https://github.com/EagleoutIce/satex-analyzer/commit/42258c4)
+- `fix` **Malformed input.** A NUL byte or Latin-1 on stdin no longer stops the run. [`df52c48`](https://github.com/EagleoutIce/satex-analyzer/commit/df52c48)
+- `fix` **Input error places.** Errors in an `\input` file are placed in that file, not at the `\input` line. [`df52c48`](https://github.com/EagleoutIce/satex-analyzer/commit/df52c48)
 - `fix` **Load order.** babel after amsmath no longer gets a load-order warning, since the document's `\[` reads amsmath's meaning. [`3677607`](https://github.com/EagleoutIce/satex-analyzer/commit/3677607)
 - `fix` **Quote language.** Quote rules and sentence-capital read the language each mark is set in, not the one at the end of the run. [`3677607`](https://github.com/EagleoutIce/satex-analyzer/commit/3677607)
 - `fix` **Geometry kept.** unused-package no longer offers to delete a package such as `[margin=3cm]{geometry}` whose text width the page uses. [`3677607`](https://github.com/EagleoutIce/satex-analyzer/commit/3677607)
