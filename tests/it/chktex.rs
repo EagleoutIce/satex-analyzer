@@ -990,6 +990,51 @@ fn a_lemma_sharing_the_theorem_counter_is_named_by_its_environment() {
     assert!(findings(&doc.analysis, "bare-reference").is_empty());
 }
 
+/// Intuition: a `'` before a word opens a quotation only where a `'` of its width closes it later in
+/// the same sentence; unpaired it is an apostrophe of an elided word (`'twas`, `'tis`, `'em`,
+/// `'cause`). A possessive `boys'` after a sentence end closes none of them. A real `'quoted'`
+/// pair is still reported. Bug pinned: every elision was said to open a quotation.
+#[test]
+fn an_unpaired_apostrophe_before_a_word_is_no_opening_quote() {
+    let body = "It was 'twas the night, and 'tis the season.\nWe went out 'em all, 'cause it was late.\n\
+                Rock 'n' roll and the '90s, the boys' toys.\nHe said `hello', and 'quoted' words.";
+    let found = records("elisions", &math_document(body), "quote-direction");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["line"], 6, "{found:?}");
+}
+
+/// Intuition: TeX ends a sentence at a period after a group (`\emph{done}.`) or a bracket (`[1].`)
+/// as after a plain word: the group's end changes no space factor. Both rules read the one
+/// sentence-end predicate, across the group: the lowercase start after it is reported, and no
+/// fix turns the sentence space into a word space. A plain word and an abbreviation keep their
+/// verdicts. Bug pinned: `\emph{done}. this` was said to run on, with the fix `.\ `.
+#[test]
+fn a_sentence_ends_after_a_group_as_after_a_word() {
+    let body = "This is a test. this is wrong.\nThis is \\emph{done}. this is wrong too.\n\
+                This is \\textbf{Note}. this is also wrong.\nSee Prof. Jones; this is fine.";
+    let source = format!(
+        "\\documentclass{{article}}\n\\usepackage[english]{{babel}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+    );
+    let capital = records("group-end", &source, "sentence-capital");
+    let lines: Vec<_> = capital.iter().map(|r| r["line"].as_u64().unwrap_or_default()).collect();
+    assert_eq!(lines, [4, 5, 6], "{capital:?}");
+    let spacing = records("group-end-space", &source, "sentence-spacing");
+    assert!(spacing.iter().all(|r| r["line"] == 7), "{spacing:?}");
+}
+
+/// Intuition: a command's letters continue a word only where the document typed that word's
+/// letters before it on the call's own line. The text of a macro defined earlier in the same file
+/// stands at its definition and continues nothing: `\foo bar` sets `FOObar` and is reported,
+/// whether `\foo` is defined in this file or elsewhere. Bug pinned: a same-file `\newcommand`
+/// silenced the finding.
+#[test]
+fn a_same_file_macro_text_continues_no_word() {
+    let source = "\\documentclass{article}\n\\newcommand{\\foo}{FOO}\n\\begin{document}\nHello \\foo bar here.\n\nStra\\ss e is one word.\n\\end{document}\n";
+    let found = records("same-file-macro", source, "command-terminated-space");
+    let lines: Vec<_> = found.iter().map(|r| r["line"].as_u64().unwrap_or_default()).collect();
+    assert_eq!(lines, [4], "{found:?}");
+}
+
 /// Intuition: a theorem kind's name is the title its defining call gave, whatever the package keeps
 /// of it: amsthm and the kernel define no `\theoremname`. A bare `\ref` to a theorem prints only
 /// its number with either, so it is reported under both, as it is with a `\theoremname` the

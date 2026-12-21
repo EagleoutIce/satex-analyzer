@@ -345,8 +345,11 @@ fn command_terminated_space(report: &mut Report) {
         {
             continue;
         }
-        // the word the command's letters end holds one the document typed before the command
-        let typed = |j: usize| view.spot(j).is_some_and(|s| s.span.file == span.file && s.span < span);
+        // the word the command's letters end holds one the document typed before the command on its
+        // line: a word never spans a line end, and a macro's text stands where it was defined
+        let typed = |j: usize| {
+            view.spot(j).is_some_and(|s| (s.span.file, s.span.line) == (span.file, span.line) && s.span.col < span.col)
+        };
         let mut j = i - 1;
         while !typed(j) && j > 0 && view.beside(j) && view.char_at(j - 1).is_some_and(char::is_alphabetic) {
             j -= 1;
@@ -493,6 +496,10 @@ fn tie_holds(analysis: &Analysis) -> bool {
 
 /// The abbreviation ending at the period at `index`, dots and all.
 fn abbreviation(view: &View, index: usize) -> String {
+    // after a group's end or a command (`\\emph{done}.`) the period follows the word set before it
+    if !view.joined(index) && view.beside(index) {
+        return format!("{}{}", view.word_before(index), view.slice(index..index + 1));
+    }
     let mut start = index;
     while start > 0 && view.joined(start) && view.char_at(start - 1).is_some_and(|c| c.is_alphanumeric() || c == '.') {
         start -= 1;
@@ -568,6 +575,9 @@ fn sentence_spacing(report: &mut Report) {
     }
 }
 
+/// What closes a word's bracket or quotation before a sentence's mark.
+const CLOSERS: &str = ")]'\"’”»›";
+
 /// Whether the period at `index` ends a sentence although a lowercase word
 /// follows, a missing capital (`sentence-capital`) and no abbreviation: in a
 /// language that capitalizes, after a word of four letters or more that
@@ -576,13 +586,14 @@ fn ends_sentence(report: &Report, index: usize) -> bool {
     let (analysis, view) = (report.analysis, report.text());
     let spelled = abbreviation(view, index);
     let listed = |list: &[String]| list.contains(&spelled);
-    capitalizes(report, index)
-        && view.char_at(index) == Some('.')
-        && spelled.chars().filter(|c| c.is_alphabetic()).count() > 3
+    // an abbreviation's period follows its letters, not a closing bracket or quote (`[1].`)
+    let closed = index.checked_sub(1).and_then(|k| view.char_at(k)).is_some_and(|c| CLOSERS.contains(c));
+    let word = spelled.chars().filter(|c| c.is_alphabetic()).count() > 3
         && !spelled[..spelled.len() - 1].contains('.')
         && !spelled.chars().any(|c| c.is_numeric())
         && !listed(&analysis.settings.conventions.ties.abbreviations)
-        && !listed(&analysis.settings.lints.sentence_capital.exceptions)
+        && !listed(&analysis.settings.lints.sentence_capital.exceptions);
+    capitalizes(report, index) && view.char_at(index) == Some('.') && (closed || word)
 }
 
 /// Whether the language the character at `index` was set in (`\languagename` then) starts
@@ -611,7 +622,7 @@ fn sentence_capital(report: &mut Report) {
             continue;
         }
         // A mark with no word before it ends no sentence: `\enquote{! object not found}` opens with it.
-        let closes = |c: char| c.is_alphanumeric() || matches!(c, ')' | ']' | '\'' | '"' | '’' | '”' | '»' | '›');
+        let closes = |c: char| c.is_alphanumeric() || CLOSERS.contains(c);
         if !view.char_at(i.wrapping_sub(1)).is_some_and(closes) {
             continue;
         }

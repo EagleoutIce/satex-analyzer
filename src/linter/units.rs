@@ -34,18 +34,30 @@ Fix by loading `\\usepackage{siunitx}` and writing `\\qty{⟨number⟩}{⟨unit�
 }];
 
 /// siunitx's macros for a symbol, reading a prefix off it when it has one,
-/// the longest prefix first so that `da` is read before `d`.
+/// the longest prefix first so that `da` is read before `d`. A unit TeX itself
+/// names (tex.web § 458) is that length: `12pt` is no picotonne. It reads as SI
+/// only in a metric family, where another of TeX's units splits onto the same
+/// symbol with another prefix (`cm` and `mm`).
 fn siunitx(units: &crate::project::config::Units, unit: &str) -> Option<String> {
     if let Some(unit) = units.symbols.get(unit) {
         return Some(unit.clone());
     }
-    let mut prefixes: Vec<_> = units.prefixes.iter().collect();
-    prefixes.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
-    prefixes.into_iter().find_map(|(prefix, macros)| {
-        let rest = unit.strip_prefix(prefix.as_str())?;
-        let unit = units.symbols.get(rest).filter(|_| !units.unprefixed.iter().any(|u| u == rest))?;
-        Some(format!("{macros}{unit}"))
-    })
+    let split = |unit: &str| {
+        let mut prefixes: Vec<_> = units.prefixes.iter().collect();
+        prefixes.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
+        prefixes.into_iter().find_map(|(prefix, macros)| {
+            let rest = unit.strip_prefix(prefix.as_str())?;
+            let symbol = units.symbols.get(rest).filter(|_| !units.unprefixed.iter().any(|u| u == rest))?;
+            Some((prefix.clone(), symbol.clone(), format!("{macros}{symbol}")))
+        })
+    };
+    let (prefix, symbol, call) = split(unit)?;
+    let tex = |u: &str| crate::engine::value::UNITS.iter().any(|(name, ..)| *name == u);
+    let family = || {
+        let others = crate::engine::value::UNITS.iter().filter(|(name, ..)| *name != unit);
+        others.filter_map(|(name, ..)| split(name)).any(|(p, s, _)| s == symbol && p != prefix)
+    };
+    (!tex(unit) || family()).then_some(call)
 }
 
 /// `1980s` and `100s` are a plural, not seconds.
@@ -114,6 +126,8 @@ fn hand_set_quantity(report: &mut Report) {
                     |i| view.is_prose_or_formula(i),
                 )
                 && !plural(&analysis.settings.conventions.units, &q.number, &q.unit)
+                // `'90s`: an apostrophe for the elided century makes a decade
+                && !view.at_span(q.span).and_then(|i| view.char_at(i.checked_sub(1)?)).is_some_and(|c| matches!(c, '\'' | '\u{2019}'))
                 // `$2N$`: one letter in math italic is a variable
                 && !(q.unit.chars().count() == 1 && view.at_span(q.unit_span).and_then(|i| view.family(i)) == Some(1))
         })

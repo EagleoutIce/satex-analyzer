@@ -237,7 +237,7 @@ fn pair(open: &mut Vec<usize>, mark: &mut Mark) {
 fn marks(report: &Report) -> Vec<Mark> {
     let view = report.text();
     let mut out = Vec::new();
-    let mut open: Vec<usize> = Vec::new();
+    let (mut open, mut closers): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
     let mut done = 0;
     for (i, c) in view.find(|c| matches!(c, '`' | '\'' | '"' | '\u{b4}')) {
         // A quotation character in code or typewriter text is no quotation.
@@ -262,6 +262,9 @@ fn marks(report: &Report) -> Vec<Mark> {
                     _ => Kind::Right,
                 };
                 let mut mark = Mark { start: i, end, kind, side: side(report, i, end), closes: None };
+                if (kind, mark.side) == (Kind::Right, Side::Close) {
+                    closers.push(out.len());
+                }
                 pair(&mut open, &mut mark);
                 out.push(mark);
                 done = end;
@@ -272,7 +275,29 @@ fn marks(report: &Report) -> Vec<Mark> {
         };
         out.push(Mark { start: i, end: i + 1, kind, side: side(report, i, i + 1), closes: None });
     }
+    apostrophes(view, &report.analysis.facts.text.pars, &mut out, &closers);
     out
+}
+
+/// `'twas`, `'em`: a `'` before a word opens a quotation only where a `'` of its width closes it
+/// later in the sentence. Unpaired, it is an apostrophe.
+fn apostrophes(view: &View, pars: &[u32], marks: &mut [Mark], closers: &[usize]) {
+    let par = |i: usize| pars.partition_point(|&p| p as usize <= i);
+    let ends = |a: usize, b: usize| {
+        (a..b).any(|k| {
+            matches!(view.char_at(k), Some('.' | '?' | '!')) && view.char_at(k + 1).is_some_and(char::is_whitespace)
+        })
+    };
+    for i in 0..marks.len() {
+        let m = &marks[i];
+        if (m.kind, m.side) != (Kind::Right, Side::Open) {
+            continue;
+        }
+        let close = closers.iter().map(|&j| &marks[j]).find(|c| c.start >= m.end && c.len() == m.len());
+        if !close.is_some_and(|c| par(c.start) == par(m.start) && !ends(m.end, c.start)) {
+            marks[i].side = Side::Inside;
+        }
+    }
 }
 
 fn emit(report: &mut Report, findings: Vec<Rewrite>) {

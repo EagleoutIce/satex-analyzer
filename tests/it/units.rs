@@ -145,7 +145,7 @@ fn a_variable_after_a_number_is_no_unit() {
 /// Intuition: a quantity is hand-set only where the document typed its digits and unit. `\the`,
 /// `\showthe`'s cousin in the text, prints a register's value and its `pt` from one token
 /// (tex.web § 465). The same length printed by `\the` of a set, a computed and a kernel length,
-/// alone, in a group and inside an argument, is never reported; the typed `12pt` among them is.
+/// alone, in a group and inside an argument, is never reported; the typed `12ms` among them is.
 /// Bug pinned: `Width \the\mylen` was said to space its unit by hand.
 #[test]
 fn printed_register_values_are_no_hand_set_quantities() {
@@ -153,6 +153,19 @@ fn printed_register_values_are_no_hand_set_quantities() {
         return;
     }
     let preamble = "\\newlength\\mylen\\setlength{\\mylen}{12pt}\n\\newlength\\other\\setlength{\\other}{\\textwidth}\\addtolength{\\other}{-2cm}\n";
-    let body = "Width \\the\\mylen\\ here. The rule is \\the\\textwidth. {\\bfseries \\the\\other} and \\emph{\\the\\mylen}.\n\nA literal 12pt here.";
-    assert_eq!(findings_with("printed", preamble, body), ["12pt"]);
+    let body = "Width \\the\\mylen\\ here. The rule is \\the\\textwidth. {\\bfseries \\the\\other} and \\emph{\\the\\mylen}.\n\nA literal 12ms here.";
+    assert_eq!(findings_with("printed", preamble, body), ["12ms"]);
+}
+
+/// Intuition: a unit TeX names itself is a length, not a prefixed SI symbol: `12pt` is twelve
+/// points, never `\qty{12}{\pico\tonne}`, and `3pc` is no picocoulomb. An apostrophe before the
+/// digits elides a century, so `'90s` is a decade. SI quantities beside them are still reported.
+/// Bug pinned: `12pt` got the fix `\qty{12}{\pico\tonne}` and `'90s` was read as seconds.
+#[test]
+fn units_tex_names_and_elided_decades_are_no_si_quantities() {
+    if !installed() {
+        return;
+    }
+    let body = "The gap is 12pt wide and 3pc deep, in the '90s and the \u{2019}80s, after 2ms and 5cm.";
+    assert_eq!(findings("tex-units", body), ["2ms", "5cm"]);
 }
