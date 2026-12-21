@@ -152,7 +152,7 @@ fn identification_lines() {
     assert_eq!(ident("no line"), None);
 }
 
-/// A fake installation: `walk` must find the year in `release-texlive.txt`,
+/// A fake installation: `walk` must refuse a tree without TFM files, find the year in `release-texlive.txt`,
 /// the kernel date in `latex.ltx`, each input file's package from the
 /// TeX Live database and its identification, and skip documentation; the
 /// layers then pack, load and build into a database that answers for it.
@@ -170,6 +170,8 @@ fn walk_pack_and_build_a_fake_tree() {
     write("texmf-dist/tex/latex/base/latex.ltx", "\\def\\fmtversion{2024-06-01}\n\\def\\patch@level{2}\n");
     write("texmf-dist/tex/latex/foo/foo.sty", "\\ProvidesPackage{foo}[2024/02/03 v1.1 Foo]\n");
     write("texmf-dist/tex/latex/foo/README", "not TeX");
+    assert!(matches!(walk(&root, "fake"), Err(DbError::Corrupt(_))), "a tree without fonts runs nothing to its end");
+    write("texmf-dist/fonts/tfm/public/cm/cmr10.tfm", "");
     let shard = walk(&root, "fake").unwrap();
     assert_eq!((shard.version.year, shard.version.kernel_date.as_str()), (2024, "2024-06-01"));
     assert_eq!(shard.version.release, "2024-06-01 patch level 2");

@@ -10,6 +10,7 @@ use crate::tlver::Avail;
 
 pub fn run(context: &Context, all: bool) -> Result<Output, String> {
     let analysis = context.analysis;
+    texlive::complete(analysis)?;
     let db = texlive::open(&analysis.settings)
         .ok_or("no TeX Live version database here: `satex tlver fetch` downloads one")?;
     let db = &*db;

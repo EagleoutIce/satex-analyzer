@@ -34,7 +34,7 @@ An option is "no" only where its package is missing. A package that is present m
 
 Extraction runs once per release, offline:
 
-1. Walk `texmf-dist/tex`, digest every `.sty .cls .def .clo .cfg .tex .ltx .fd`, read identification lines, and attribute files to packages through the TeX Live database.
+1. Refuse a tree without `texmf-dist/fonts/tfm`: the kernel's expl3 keeps integer arrays in `\fontdimen`s of `cmr10`, and the 2022 to 2024 kernels end early without the metrics. Walk `texmf-dist/tex`, digest every `.sty .cls .def .clo .cfg .tex .ltx .fd`, read identification lines, and attribute files to packages through the TeX Live database.
 2. Run the kernel (`\documentclass{article}`) and then each `.sty` and `.cls` alone (`\usepackage{p}` in an article), each in a child process with a time limit. Every definition is attributed to the file its defining code stands in, so one run also covers the files the package loads.
    The kernel's cache keeps no definition sites. In the kernel's own run, a name with no site of its own is the format's, `tex/latex/base/latex.ltx`, which stands for the whole kernel with the expl3 code it loads. In a package's run such names are left out, never given to the package.
 3. Store what each file defined, keyed by the file's digest and the kernel's date. The same bytes under another kernel run again: a file may define other names after `\IfFormatAtLeast`.

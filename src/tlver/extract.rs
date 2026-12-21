@@ -228,6 +228,14 @@ const INPUTS: [&str; 8] = ["sty", "cls", "def", "clo", "cfg", "tex", "ltx", "fd"
 /// `texmf-dist` and `tlpkg`): year, kernel date and every input file.
 pub fn walk(root: &Path, id: &str) -> Result<Shard, DbError> {
     let dist = root.join("texmf-dist");
+    // without TFM files every font is missing: the kernel's expl3 keeps its integer arrays in
+    // `\fontdimen`s of cmr10 (l3intarray): the 2022 to 2024 kernels end early without them
+    if !dist.join("fonts/tfm").is_dir() {
+        return Err(DbError::Corrupt(format!(
+            "{}: no texmf-dist/fonts/tfm, a run needs the fonts' metrics",
+            root.display()
+        )));
+    }
     let year = crate::caches::distribution::released(&dist)
         .or_else(|| root.components().rev().find_map(|c| c.as_os_str().to_str()?.parse().ok()))
         .ok_or_else(|| DbError::Corrupt(format!("{}: no TeX Live year", root.display())))?;

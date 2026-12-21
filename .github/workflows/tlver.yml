@@ -77,7 +77,7 @@ jobs:
           echo "IMAGE_ID=$id" >> "$GITHUB_ENV"
           mkdir -p tree
           docker run --rm --network none "${{ matrix.image }}" sh -c \
-            'cd /usr/local/texlive/*/ && tar -cf - texmf-dist/tex texmf-dist/web2c tlpkg/texlive.tlpdb release-texlive.txt' \
+            'cd /usr/local/texlive/*/ && tar -cf - texmf-dist/tex texmf-dist/fonts/tfm texmf-dist/web2c tlpkg/texlive.tlpdb release-texlive.txt' \
             | tar -x -C tree
           docker image rm "${{ matrix.image }}"
       - name: Extract

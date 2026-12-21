@@ -247,6 +247,31 @@ pub fn unverified(rows: &[Row], set: VerSet) -> (Vec<&Row>, Vec<usize>) {
     (rows, versions)
 }
 
+/// Runs, on this installation, the packages and classes the document loaded from it
+/// that no layer of the database has run yet ([`crate::tlver::extract::on_demand`]):
+/// their cells for this release are then computed, not unknown. Only for `satex
+/// compat`: a lint never runs anything.
+pub fn complete(analysis: &Analysis) -> Result<(), String> {
+    let settings = &analysis.settings;
+    let Some(cache) = settings.cache.dir.clone().or_else(crate::caches::format::default_cache_dir) else {
+        return Ok(());
+    };
+    // each loaded file's installation: the folder above it holding `tlpkg/texlive.tlpdb`
+    let mut wanted: std::collections::BTreeMap<std::path::PathBuf, Vec<String>> = Default::default();
+    for path in analysis.facts.loads.iter().filter(|l| l.kind.is_package()).filter_map(|l| l.path.as_deref()) {
+        let path = std::path::Path::new(path);
+        if let Some(root) = path.ancestors().find(|a| a.join("tlpkg/texlive.tlpdb").is_file()) {
+            wanted.entry(root.to_path_buf()).or_default().push(base(&path.to_string_lossy()).to_string());
+        }
+    }
+    for (root, mut files) in wanted {
+        files.sort();
+        files.dedup();
+        crate::tlver::extract::on_demand(&cache, &root, &files).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// The version database under the satex cache, `None` without one.
 pub fn open(settings: &crate::project::config::Config) -> Option<Box<dyn TlDb>> {
     let dir = settings.cache.dir.clone().or_else(crate::caches::format::default_cache_dir)?;
