@@ -116,13 +116,13 @@ Every step: which macro expanded, which primitive ran, what changed. Use `satex 
 
 ```text
 $ satex trace -f samples/paper.tex
-index   step         name                      detail    arguments                 file           
-678     expand       \documentclass                                                paper.tex      @ paper.tex:1:1
-8412    open-file    article                   /usr/lo…                            paper.tex      @ paper.tex:1:1
-10261   expand       \par                                                          paper.tex      @ paper.tex:2:1
-10268   expand       \newif                              \ifdraft                  paper.tex      @ paper.tex:3:1
-10272   define       \ifdraft                  iffalse                             paper.tex      @ paper.tex:3:7
-… 185 more lines omitted
+index   step         name                      detail    arguments           file           
+678     expand       \documentclass                                          paper.tex      @ paper.tex:1:1
+8412    open-file    article                   /usr/lo…                      paper.tex      @ paper.tex:1:1
+10261   expand       \par                                                    paper.tex      @ paper.tex:2:1
+10268   expand       \newif                              \ifdraft            paper.tex      @ paper.tex:3:1
+10272   define       \ifdraft                  iffalse                       paper.tex      @ paper.tex:3:7
+… 148 more lines omitted
 ```
 
 Range options:
@@ -335,7 +335,7 @@ macro-call           \documentclass                                             
 variable-definition  \pkgcls@targetdate                                            paper.tex  @ paper.tex:1:1
 use                  @                                                             paper.tex  @ paper.tex:1:1
 use                  11pt                                                          paper.tex  @ paper.tex:1:1
-macro-call           \value                                                        paper.tex  @ paper.tex:0:0
+macro-call           \value                                                        paper.tex  @ paper.tex:0:1
 … 529 more lines omitted
 ```
 
@@ -419,9 +419,9 @@ Everything SaTeX noticed while interpreting the document: widened conditionals, 
 $ satex query diagnostics -f samples/paper.tex
 severity    code                count  message                         file            
 assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:9350:12
-assumption  forced-page-breaks  1      the page fills or may fill he…  paper.tex       @ paper.tex:82:15
 assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:20715:3
 assumption  page-one-arm        1      an undecided choice while a p…  latex.ltx       @ latex.ltx:20717:7
+assumption  forced-page-breaks  1      the page fills or may fill he…  paper.tex       @ paper.tex:82:15
 assumption  clock-assumed       1      the document is assumed to be…  expl3-code.tex  @ expl3-code.tex:8203:38
 ```
 
@@ -432,7 +432,7 @@ Lists the places the run could not interpret, grouped by cause. Widened recursio
 ```text
 $ satex query gaps -f doc/src/wiki/challenges/06-unknown.tex
 severity     code                    count  message                        file            
-unsupported  unbalanced-conditional  1      end of 06-unknown.tex occurr…  06-unknown.tex  @ 06-unknown.tex:0:0
+unsupported  unbalanced-conditional  1      end of 06-unknown.tex occurr…  06-unknown.tex  @ 06-unknown.tex:0:1
 ```
 
 ### plugins
@@ -475,7 +475,7 @@ $ satex explain '\itshape'
   tag            macro
   context        outside environments
   usage          \itshape
-  takes          0+
+  takes          not known
   uses           0 times, in this run
   package        kernel
   by             \def
@@ -536,7 +536,7 @@ $ satex explain '\itshape' --at preamble
   when     preamble
   context  outside environments
   usage    \itshape
-  takes    0+
+  takes    not known
   package  kernel
   body     \not@math@alphabet \itshape \mathit \fontshape \itdefault \selectfont 
 … 1 more line omitted

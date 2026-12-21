@@ -331,7 +331,7 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** Typesetting is modelled only as far as a decision reads it. Relations between values matter here: [octagons](https://doi.org/10.1007/s10990-006-8609-1) and zonotopes keep that a dimension minus itself is zero, where intervals forget it. Intervals therefore let impossible branches survive, and paths multiply, as pgf's math shows.
+**What SaTeX does.** Typesetting is modelled only as far as a decision reads it. Relations between values matter here: [octagons](https://doi.org/10.1007/s10990-006-8609-1) and zonotopes keep that a dimension minus itself is zero, where intervals forget it. Intervals therefore let impossible arms survive, and paths multiply, as pgf's math shows.
 
 
 <div class="ran-both agree-covers">
@@ -481,7 +481,7 @@ assumption  clock-assumed
 
 The `.aux` file is missing on a first run, and the clock, `\pdfelapsedtime` and random numbers change every run.
 Without knowing what a macro contains, SaTeX cannot read the tokens after it.
-One unknown spreads: forks multiply, and arms with different code cannot be merged.
+One unknown spreads: forks multiply, and arms with different code cannot be joined.
 
 <div class="ran-both agree-covers">
 
@@ -507,7 +507,7 @@ Hehe
 
 <p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
 <table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>⊇</td><td><code>1 50</code> or <code>1 71</code> or <code>1 17</code> or <code>1 64</code> or <code>1 10</code> or <code>1 57</code> and 18 more<code></code></td><td><code>1 <b>⟨?⟩</b></code></td></tr>
+<tr><td>⊇</td><td><code>1 50</code> or <code>1 71</code> or <code>1 17</code> or <code>1 64</code> or <code>1 10</code> or <code>1 57</code> and 18 more<code></code></td><td><code>1 <b>⟨0 to 99⟩</b></code></td></tr>
 <tr><td>✓</td><td><code>bazx</code></td><td><code>bazx</code></td></tr>
 <tr><td>✓</td><td><code>X1XHehe</code></td><td><code>X1XHehe</code></td></tr>
 <tr><td>✓</td><td><code>1 Later</code></td><td><code>1 Later</code></td></tr>
@@ -537,7 +537,7 @@ l.9 \par ⇒ \scan_stop: \mode_if_horizontal:TF {\mod…
 l.14 \ifcsname ⇒ true
 … 4 more
 $ satex query typeset -f 06-unknown.tex --set limits.seconds=60
-3:12  paragraph  1 ⟨?⟩
+3:12  paragraph  1 ⟨0 to 99⟩
 8:5  paragraph  bazx
 14:80  paragraph  X1XHehe
 16:16  paragraph  1 Later
@@ -701,7 +701,7 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** [Van Horn and Might](https://doi.org/10.1145/1863543.1863553) derive an analysis from the concrete machine and keep the continuation in the store under finitely many addresses, so the analysis ends by construction. Pushdown variants ([PDCFA](https://arxiv.org/abs/1007.4268)) keep calls and returns matched. For TeX the pending input of a recursion grows with its depth, so satex bounds it. How many passes a loop on an unknown gets before a summary replaces it is a cost question. [Kuznetsov et al.](https://doi.org/10.1145/2254064.2254088) merge states when an estimate says that merging pays.
+**What SaTeX does.** [Van Horn and Might](https://doi.org/10.1145/1863543.1863553) derive an analysis from the concrete machine and keep the continuation in the store under finitely many addresses, so the analysis ends by construction. Pushdown variants ([PDCFA](https://arxiv.org/abs/1007.4268)) keep calls and returns matched. For TeX the pending input of a recursion grows with its depth, so satex bounds it. How many passes a loop on an unknown gets before a summary replaces it is a cost question. [Kuznetsov et al.](https://doi.org/10.1145/2254064.2254088) join states when an estimate says that merging pays.
 
 
 <div class="ran-both agree-covers">
@@ -977,7 +977,7 @@ The label was on page \pageref{x}.
 
 <p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
 <table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>⊇</td><td><code>The label was on page 1.</code></td><td><code>The label was on page <b>⟨?⟩</b>.</code></td></tr>
+<tr><td>⊇</td><td><code>The label was on page 1.</code></td><td><code>The label was on page <b>⟨1 or 2⟩</b>.</code></td></tr>
 <tr><td>✓</td><td><code>Here.</code></td><td><code>Here.</code></td></tr>
 </table>
 <p><img class="page" src="img/page-11-fixpoint.svg" width="192" alt="The page pdflatex makes"></p>
@@ -1004,7 +1004,7 @@ l.5 \ifnum\getpagerefnumber{x}=1 ⇒ undecided
 l.5 \newpage ⇒ \if@noskipsec \ifx \@nodocument \relax \… (defines \par \@outputbox@reinsertbskip \@elt … 147 more)
 l.6 \label ⇒ \@bsphack \begingroup \UseHookWithArgume… (defines \thepage \protect \reserved@a)
 $ satex query typeset -f 11-fixpoint.tex --set limits.seconds=60
-4:2  paragraph  The label was on page ⟨?⟩.
+4:2  paragraph  The label was on page ⟨1 or 2⟩.
 5:38  page  page 1 → 2 maybe
 6:11  paragraph  Here.
 7:15  page  page 1–2 → next maybe

@@ -608,7 +608,7 @@ A package is cached per **read set**: the meanings, registers, hooks, options an
 - **Background builder** (`cache.background: ask|yes|no`, default `ask`). The first run on a terminal asks once whether satex may prepare the kernels and the installed packages in the background. The editor asks the same once. The answer goes into the global config. On yes, a detached process at the lowest priority runs `satex cache build --background`: the kernel of each engine cached here, then `cache.index.common`, then the packages this machine's runs loaded, then the `cache.index.most_loaded` (200) installed packages that load most often. There is one builder per cache directory. It takes no build lock, so a run never waits on it. It ends `full` when the cache directory reaches `limits.cache_size`, and it never evicts another cache to make room. Once it is done, full or failed, it does not start again until a new satex build. Without `nice` in `/usr/bin` or `/bin` it runs at normal priority, which `satex cache` shows. Only a terminal run whose input and output are both terminals asks, and never `install`, `query`, `gui` or an interactive trace. `satex cache` shows its state, `satex cache stop` stops it until `satex cache build --background` resumes it. `SATEX_NO_SETUP` or `CI` set never asks nor starts it.
 - **Pruning** keeps this build's kernel and four recent ones, then trims by `limits.cache_size` (2 GiB) least-recently used. `satex cache prune` does only that.
 
-Each further **round** of a build ([stage 9](how-satex-works.md#9-files-and-repeated-runs)) resumes from the last saved state before the first file it reads that changed. An auxiliary file read in the preamble (scrlayer-notecolumn sums and opens its `.slnc` there) would send every round back into the preamble. So once the round is past that read, it compares its state with the last round's on the same line. Where they differ only in names and `\read` streams that a stretch of the last round after that line never read nor set, and every file that stretch read is unchanged, the round goes on from the last round's state at the stretch's end, with its own values of those names (`cache.rejoin`, on by default). The stretch then runs alike in both rounds. The rerun takes the longest such stretch: up to the first line that reads a name bound otherwise. In the body these are the labels the `.aux` changed, so a round runs only what reads them, and the end of the document, which checks every label. A load served from its cache counts as a read of what its key holds. The cost of comparing two states grows with their size. Where the last round's states ahead lie less than `cache.rejoin_steps` apart, the round compares none and runs on. The language server and `--watch` always compare. `-vv` says why a round did not go on so.
+Each further **round** of a build ([stage 9](how-satex-works.md#9-files-and-repeated-runs)) resumes from the last saved state before the first file it reads that changed. An auxiliary file read in the preamble (scrlayer-notecolumn sums and opens its `.slnc` there) would send every round back into the preamble. So once the round is past that read, it compares its state with the last round's on the same line. Where they differ only in names and `\read` streams that a stretch of the last round after that line never read nor set, and every file that stretch read is unchanged, the round goes on from the last round's state at the stretch's end, with its own values of those names (`cache.rejoin`, on by default). The stretch then runs alike in both rounds. The round takes the longest such stretch: up to the first line that reads a name bound otherwise. In the body these are the labels the `.aux` changed, so a round runs only what reads them, and the end of the document, which checks every label. A load served from its cache counts as a read of what its key holds. The cost of comparing two states grows with their size. Where the last round's states ahead lie less than `cache.rejoin_steps` apart, the round compares none and runs on. The language server and `--watch` always compare. `-vv` says why a round did not go on so.
 
 A **document cache** keeps a run's whole analysis, one file per document (`cache.document`, on by default). A run of the edited text, or under other settings, replaces it. `satex cache show document` lists the documents with size and age.
 
@@ -735,6 +735,20 @@ A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) list
 
 `lints.clones.parameter_cost` (default `12`): Characters one argument costs at a call: its braces, its value's reading, the reader's lookup of what it means.
 
+`texlive-compat` checks the document against the TeX Live releases `texlive` names, with the version database `satex tlver` keeps. `satex compat` prints the whole table.
+
+`texlive.root`: The folder that holds one folder per release (`/usr/local/texlive`). With `year`, its `texmf-dist` and `texmf-local` are the trees, unless `texmf.roots` names some.
+
+`texlive.year`: The release to run against. Without `root` it picks among the installed ones, else the one whose `tex` is on the path is used.
+
+`texlive.min`: The oldest release to support. Without it or `years` the rule is off.
+
+`texlive.max`: The newest. Without it, or with `latest`, the newest the version database has.
+
+`texlive.years` (default `[]`): Exactly these releases instead of `min`..`max`.
+
+`texlive.private` (default `false`): Check internal names too (`\@…`, `\__…`).
+
 ## Search paths
 
 `TEXINPUTS` and `BIBINPUTS` (plus `BSTINPUTS`, `TFMFONTS`, `ENCFONTS`, passed on to `kpsewhich`) come from, first wins: the environment, the `latexmkrc` (`ensure_path`, `$ENV{…}`), the Makefile (`export`, inline), then `paths.*` in `satex.yaml`. kpathsea syntax applies (`:`, `//`, an empty component for the default). Relative entries resolve against the build's directory. `satex --version` shows each value and its source.
@@ -814,11 +828,11 @@ stubs:
 | --- | --- | --- |
 | `limits.memory` | `8GiB` | stops the run with `budget-exhausted` (`--max-memory`), library users get no limit |
 | `limits.stack` | `256MiB` | the stack of a run, whatever the thread or `ulimit -s`. `limits.nesting` cuts deep expansion first, so results do not depend on it. Only touched pages cost memory |
-| `limits.checkpoint_memory` | `1GiB` | what the saved states for reruns may copy together, past it every other one goes. Results stay the same, reruns resume further back |
+| `limits.checkpoint_memory` | `1GiB` | what the saved states for later rounds and edits may copy together, past it every other one goes. Results stay the same, those runs resume further back |
 | `limits.checkpoint_disk` | `4GiB` | what the saved states kept on disk may take together, so a run from the command line resumes after an edit as one in the editor does. The least recently used document's go first |
 | `limits.checkpoint_disk_steps` | `2097152` | saved states are kept on disk for runs of at least this many steps, those served from caches counted. Writing and reading them takes longer than a shorter run. `0` keeps those of every run |
 | `limits.checkpoint_steps` | `8388608` | steps between two saved states at first. Past `limits.checkpoints` of them every other one goes and the spacing doubles |
-| `limits.checkpoints` | `8` | saved states a run keeps for its reruns, besides the ones around the last edit and where the document begins |
+| `limits.checkpoints` | `8` | saved states a run keeps for later rounds and edits, besides the ones around the last edit and where the document begins |
 | `limits.checkpoint_body_share` | `8` | in the body a state is also saved between top-level lines after this fraction of `limits.checkpoint_steps` |
 | `limits.checkpoints_after_edit` | `2` | states kept on the first lines past an edit and past the next pages shipped, where the next edit's run may meet this one |
 | `limits.checkpoint_meet_steps` | `4194304` | after an edit far from every saved state the old text is run again to save states around it, at most this many steps past the edit. `0` never does |

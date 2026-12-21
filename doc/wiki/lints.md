@@ -91,6 +91,9 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | C074 | [`malformed-url`](#malformed-url) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | URL that does not link where it reads | 0.2.8 | — |
 | C075 | [`dead-link`](#dead-link) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | link whose target is gone | 0.2.8 | — |
 | C076 | [`pdf-string-drops`](#pdf-string-drops) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | bookmark loses part of a heading | 0.2.10 | — |
+| C077 | [`unnumbered-label`](#unnumbered-label) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | label records no number | 0.2.11 | — |
+| C078 | [`utf8-read-as-bytes`](#utf8-read-as-bytes) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | UTF-8 text read by an 8-bit input encoding | 0.2.11 | — |
+| C079 | [`texlive-compat`](#texlive-compat) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | not in every TeX Live release supported | 0.2.11 | — |
 | P001 | [`package-after-preamble`](#package-after-preamble) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package loaded after the preamble | 0.1.0 | — |
 | X001 | [`build-shell-escape-unneeded`](#build-shell-escape-unneeded) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | build allows unused shell escape | 0.1.0 | — |
 | X002 | [`shell-escape`](#shell-escape) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | document runs a program | 0.1.0 | — |
@@ -195,7 +198,7 @@ Most rules need the whole run. A few need only the text of the files, or the tex
 | names | [`user-pattern`](#user-pattern), [`comment-marker`](#comment-marker), [`clones`](#clones) |
 | keys | [`missing-graphic`](#missing-graphic), [`unresolved-file`](#unresolved-file), [`duplicate-package`](#duplicate-package) |
 
-An early finding is provisional. `satex lint` prints it on stderr at once, marked `early`. The editor shows it before the run ends, on `satex/settled` with `data.provisional`. A file opened for the first time also gets the early set as its diagnostics, each marked provisional, so any client shows them. The run's findings then replace the early ones. A finding the run makes too is confirmed and keeps its place and message. One the run does not make is retracted: `satex lint` names it on stderr, and the editor drops it. A `% TODO` in a file that only a skipped `\iffalse` branch inputs is such a case. `lints.early.enabled: false` turns early findings off.
+An early finding is provisional. `satex lint` prints it on stderr at once, marked `early`. The editor shows it before the run ends, on `satex/settled` with `data.provisional`. A file opened for the first time also gets the early set as its diagnostics, each marked provisional, so any client shows them. The run's findings then replace the early ones. A finding the run makes too is confirmed and keeps its place and message. One the run does not make is retracted: `satex lint` names it on stderr, and the editor drops it. A `% TODO` in a file that only a skipped `\iffalse` arm inputs is such a case. `lints.early.enabled: false` turns early findings off.
 
 While a run goes on, the editor and the playground show its findings for the lines read so far (`stream` in `satex.yaml`). A finding that only the rest of the document decides, such as a name never used, waits for the end of the run. Performance findings also wait for the end of the build. The findings of the last run stay on the lines not read yet, marked as provisional. On the command line, the rules that need no run report at once, and the others when the build's last run ends. `stream.command_line: true` shows the partial findings there too. `stream.enabled: false` switches all of this off.
 
@@ -263,7 +266,7 @@ Errors that stop LaTeX get fixes too. A package a letter off an installed one is
 
 Some findings can be repaired in more than one way: a runaway argument may end at its line or at its paragraph. The first fix is the one `--fix` applies, the others come as `alternatives`, each its own code action in an editor, never part of a fix-all.
 
-`--format json` gives each fix as `applicability` and `edits` (`path`, 1-based `start`/`end`, `replacement`), `--format sarif` as `fixes`, `--format lsp` as diagnostics with `quickfix` code actions.
+`--format json` gives each fix as `applicability` and `edits` (`path`, 1-based `start`/`end`, `replacement`), `--format sarif` as `fixes`, `--format lsp` as diagnostics with `quickfix` code actions. Every format lists findings in source order and counts a column in characters (Unicode code points, 1-based), also under pdfTeX, which counts bytes. LSP alone counts UTF-16 units from 0, as the protocol asks. A file below the document's folder is named by its path from there (`sub/part.tex`). A fix-all action holds the fixes one round of `--fix` applies, and its count says how many.
 
 In the rule list, `S` marks a rule with a safe fix and `U` one with an unsafe fix. A rule with both is safe where its fix cannot change what the document means and unsafe where it might. Each finding names its own kind.
 
@@ -272,7 +275,7 @@ In the rule list, `S` marks a rule with a safe fix and `U` one with an unsafe fi
 One group per category, each with its first rules. A group's button shows the rest.
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (77 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (80 rules)</h3>
 
 ### already-defined
 
@@ -1188,6 +1191,48 @@ hyperref turns a heading, a `\title` or a `pdftitle` into PDF text (the bookmark
 satex runs hyperref's own code, so it reports exactly what the build drops, at the heading that holds it.
 
 Fix with `\texorpdfstring{⟨TeX⟩}{⟨plain text⟩}`: the heading typesets the first argument, the bookmark gets the second, e.g. `\section{The \texorpdfstring{$\alpha$}{α} case}`.
+
+### unnumbered-label
+
+<p class="badges"><code class="num" title="rule number">C077</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**label records no number**
+
+`\label` records the number the last numbered thing set (`\@currentlabel`). A `\label` before the kernel `\caption` of its float, or before anything numbered at all, records an empty number, so `\ref` to it prints nothing.
+
+A finding needs the label's number, as `\ref` reads it back on every path, to be empty, and a reference that prints it (`\ref`, `\eqref`, `\cref`). `\pageref` and `\nameref` alone are fine.
+
+Fix by moving the `\label` after the command that numbers (`\caption`, `\section`, `\item`).
+
+See [source2e § ltxref.dtx](https://ctan.org/pkg/source2e).
+
+### utf8-read-as-bytes
+
+<p class="badges"><code class="num" title="rule number">C078</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**UTF-8 text read by an 8-bit input encoding**
+
+pdfTeX reads bytes. Under `inputenc`'s `utf8` the first byte of a UTF-8 character takes the bytes after it as its arguments and sets one character. Under an 8-bit encoding (`latin1`, `cp1252`, ...) each byte is a character of its own, so `ü` written in UTF-8 comes out as `Ã¼`. pdflatex says nothing.
+
+The rule reads what the run did: a valid UTF-8 sequence in the document's source whose every byte the run expanded as a character of its own, where `utf8` would take the bytes after the first as arguments. It is reported once per file.
+
+Fix by saving the file in the encoding the document declares, or by declaring `\usepackage[utf8]{inputenc}` (the default since LaTeX 2018).
+
+See [source2e § utf8ienc.dtx](https://ctan.org/pkg/source2e).
+
+### texlive-compat
+
+<p class="badges"><code class="num" title="rule number">C079</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**not in every TeX Live release supported**
+
+The document uses a command, package, option or package date that a TeX Live release in the supported range does not have: `\NewDocumentCommand` needs `xparse` before the LaTeX kernel of 2020-10-01, and `\usepackage{p}[2022/01/01]` fails with every release that ships an older `p`. The range is `texlive: {min: 2020, max: latest}` or `texlive: {years: [2019, 2025]}` in `satex.yaml`, or `lint --texlive 2020..`. Without one the rule is off. `satex compat` prints the whole table.
+
+The answers come from the TeX Live version database (`satex tlver`), which records what each release's files define. A release the database cannot answer for is reported once as unverified, never as fine. The rule skips what the document defines itself and uses under a version test such as `\IfFormatAtLeastTF`, which picks the code for each release itself. It checks the files the run read: a release that loads a command through other files than this one is outside its view.
+
+Fix by loading the package that provides the command in the older releases, guarding the use with `\IfFormatAtLeastTF`, or raising `texlive.min`.
+
+See [LaTeX News § issues 31–42](https://www.latex-project.org/news/latex2e-news/).
 
 ### package-after-preamble
 
