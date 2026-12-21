@@ -1429,7 +1429,11 @@ impl Input {
     /// Whether the next token comes from a token list, not a file's mouth: TeX tokenized it
     /// already, so a catcode change made now cannot reach it (tex.web § 325).
     pub(crate) fn ahead_tokenized(&self) -> bool {
-        self.0.iter().rev().find(|f| !read_out(f)).is_some_and(|f| matches!(f, Frame::Tokens { .. } | Frame::Returned(_)))
+        self.0
+            .iter()
+            .rev()
+            .find(|f| !read_out(f))
+            .is_some_and(|f| matches!(f, Frame::Tokens { .. } | Frame::Returned(_)))
     }
 
     /// The next token of the list on top, read.

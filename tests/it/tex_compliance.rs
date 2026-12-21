@@ -1091,8 +1091,7 @@ fn a_cell_counts_each_brace_once() {
                 .iter()
                 .filter(|d| {
                     ["missing-left-brace", "too-many-braces", "mismatched-group", "extra-alignment-tab"]
-                        .iter()
-                        .any(|c| d.code == *c)
+                        .contains(&d.code)
                 })
                 .map(|d| &d.message)
                 .collect();

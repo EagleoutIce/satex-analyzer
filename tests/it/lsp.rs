@@ -7297,7 +7297,7 @@ fn a_multi_pass_document_never_drops_a_finding_it_publishes_again() {
     let mut sequence = publishes(&mut server, &uri, 1);
     assert_eq!(sequence.len(), 1, "one analysis, one publish: {sequence:?}");
     let messages = || sequence[0].iter().map(|f| f.1.as_str());
-    assert!(messages().clone().any(|m| m.contains("{never}")), "{sequence:?}");
+    assert!(messages().clone().any(|m| m.contains("`never`")), "{sequence:?}");
     assert!(!messages().clone().any(|m| m.contains("{later}")), "a forward reference of pass 1: {sequence:?}");
     // Before the end, so the positions stay: only the rerun can move a finding.
     server.notify(
@@ -7306,7 +7306,7 @@ fn a_multi_pass_document_never_drops_a_finding_it_publishes_again() {
     );
     sequence.extend(publishes(&mut server, &uri, 2));
     assert_eq!(returning(&sequence), None, "{sequence:?}");
-    assert!(sequence.iter().all(|set| set.iter().any(|f| f.1.contains("{never}"))), "{sequence:?}");
+    assert!(sequence.iter().all(|set| set.iter().any(|f| f.1.contains("`never`"))), "{sequence:?}");
     server.shutdown();
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -7336,12 +7336,12 @@ fn settled_findings_come_early_and_the_end_comes_after_the_findings() {
         }
     };
     let early = early.expect("a second pass follows the first");
-    assert!(early.to_string().contains("TODO") && !early.to_string().contains("{never}"), "{early}");
+    assert!(early.to_string().contains("TODO") && !early.to_string().contains("`never`"), "{early}");
     let of = |needle: &str| {
         published.as_array().unwrap().iter().find(|d| d["message"].to_string().contains(needle)).cloned()
     };
     assert_eq!(of("TODO").expect("the marker")["data"]["settled"], true, "{published}");
-    assert!(of("{never}").expect("the reference")["data"].get("settled").is_none(), "{published}");
+    assert!(of("`never`").expect("the reference")["data"].get("settled").is_none(), "{published}");
     let _ = server.notification("satex/status");
     server.shutdown();
     let _ = std::fs::remove_dir_all(dir);
@@ -7401,7 +7401,7 @@ fn a_build_publishes_each_run_provisionally_then_the_final_set() {
     let diagnostics = &first["diagnostics"];
     let marker = find(diagnostics, "TODO").unwrap_or_else(|| panic!("{diagnostics}"));
     assert!(marker["data"]["provisional"].is_null() && marker["data"]["settled"] == true, "{marker}");
-    let reference = find(diagnostics, "{never}").unwrap_or_else(|| panic!("{diagnostics}"));
+    let reference = find(diagnostics, "`never`").unwrap_or_else(|| panic!("{diagnostics}"));
     assert_eq!(reference["data"]["provisional"], true, "{reference}");
     for d in diagnostics.as_array().unwrap() {
         assert!(d["data"]["settled"] == true || d["data"]["provisional"] == true, "neither settled nor marked: {d}");

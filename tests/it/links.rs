@@ -110,7 +110,7 @@ fn lint_at(dir: &std::path::Path, preamble: &str, body: &str, bib: &str, adjust:
     adjust(&mut cfg);
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
     let out = satex::linter::lint(&analysis);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(dir);
     out
 }
 

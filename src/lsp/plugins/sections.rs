@@ -4,9 +4,9 @@
 //! doc/site/refactor.ts.
 use super::{Cx, put, rewrite};
 use crate::engine::{builtins::LoadKind, tex::Span};
+use crate::fixed::HashSet;
 use crate::text::Pos;
 use lsp_types::CodeAction;
-use crate::fixed::HashSet;
 use std::path::Path;
 
 const LEVELS: [&str; 7] = ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"];
