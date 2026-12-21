@@ -61,6 +61,9 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Failed builds.** `satex compile` said "settled" and exited 0 when pdflatex failed and wrote no PDF. [`39e91b5`](https://github.com/EagleoutIce/satex-analyzer/commit/39e91b5)
+- `fix` **TeX's stop.** Findings past TeX's fatal stop were reported, and the end of a run used satex's own words for an open group, `\iffalse` or `\endinput`. [`39e91b5`](https://github.com/EagleoutIce/satex-analyzer/commit/39e91b5)
+- `fix` **Tool reruns.** BibTeX and makeindex did not rerun after a `.bst` edit, an edit to a dotted `.bib` name or an emptied index. [`39e91b5`](https://github.com/EagleoutIce/satex-analyzer/commit/39e91b5)
 - `fix` **Pragmas in comments only.** A `%` inside verbatim or `\verb` could silence a file or set the engine, and a code list after `satex-disable` kept only its first code. [`ba444d3`](https://github.com/EagleoutIce/satex-analyzer/commit/ba444d3)
 - `fix` **Subfiles, import loads.** `subfiles` and `import` were offered for deletion though the document calls `\subfile` or `\import`. [`ba444d3`](https://github.com/EagleoutIce/satex-analyzer/commit/ba444d3)
 - `fix` **Includeonly references.** A reference into a chapter `\includeonly` leaves out was reported as undefined. [`ba444d3`](https://github.com/EagleoutIce/satex-analyzer/commit/ba444d3)
