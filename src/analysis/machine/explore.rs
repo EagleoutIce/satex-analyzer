@@ -2865,6 +2865,12 @@ impl Machine<'_> {
         // with unknown digits, which the next pass meets unchanged. Between
         // different paths, digits in code are code: one of either
         // ([`Machine::join_texts`]), and unknown text once widened.
+        // Passes that differ only in numbers (`\int_step`'s counter as digits) keep their hull as
+        // typed digits: as text of digits they would lose the sign and the bounds.
+        if pass && let Some(mut text) = self.join_numbers_in(head, other, widen, true, span) {
+            text.extend_from_slice(tail);
+            return Some(text);
+        }
         let syms = self.typed_syms();
         let typed = crate::engine::env::typed!(self, syms);
         let (p, q) = (crate::engine::env::unknown_runs(head, &typed), crate::engine::env::unknown_runs(other, &typed));
@@ -2883,7 +2889,7 @@ impl Machine<'_> {
         // At the end of a number scan, texts that differ only in numbers (one
         // typed with an interval on some path) become the digits of each hull.
         if matches!(self.unit, Unit::Number)
-            && let Some(mut text) = self.join_numbers_in(head, other, widen, span)
+            && let Some(mut text) = self.join_numbers_in(head, other, widen, false, span)
         {
             text.extend_from_slice(tail);
             return Some(text);
@@ -3178,8 +3184,15 @@ impl Machine<'_> {
 
     /// Joins `x` and `y` token by token, replacing places where both spell
     /// numbers ([`Machine::number_text`]) with the digits of their hull. `None`
-    /// when they differ in anything else, or no number is typed digits.
-    fn join_numbers_in(&mut self, x: &[Token], y: &[Token], widen: bool, span: Span) -> Option<Vec<Token>> {
+    /// when they differ in anything else, or no number is typed digits unless `plain`.
+    fn join_numbers_in(
+        &mut self,
+        x: &[Token],
+        y: &[Token],
+        widen: bool,
+        plain: bool,
+        span: Span,
+    ) -> Option<Vec<Token>> {
         let typed = |m: &Self, t: &Token| t.cs().is_some_and(|s| m.is_unknown_digits(s));
         // Length of the number at the start: one typed token, or a run of digits.
         let run = |m: &Self, t: &[Token]| match t.first() {
@@ -3208,7 +3221,7 @@ impl Machine<'_> {
             }
             (i, j) = (i + m, j + n);
         }
-        any.then_some(out)
+        (any || plain).then_some(out)
     }
 
     /// Whether `text` holds code still to run: a control sequence or an active

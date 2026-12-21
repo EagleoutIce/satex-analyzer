@@ -157,6 +157,25 @@ fn a_loop_counting_past_its_unknown_bound_converges() {
     assert!(analysis.steps < 2_000_000, "{} steps", analysis.steps);
 }
 
+/// `\int_step_inline` up to an unknown bound passes its counter as digits.
+/// The loop head joined passes 1 and 2 into text of digits, which a number
+/// scan read as any 32-bit number: the counter became `-2147483647..99`, and
+/// the body's `\int_compare` forked per sign and length (about 1000 forks,
+/// measured 2026-12-21). Passes that differ only in numbers now join to typed
+/// digits of their hull (about 700 forks).
+#[test]
+fn a_step_counter_joined_at_a_loop_head_keeps_its_bounds() {
+    if !crate::support::installed() {
+        return;
+    }
+    let analysis = crate::support::analyze_latex(
+        "\\documentclass{article}\\begin{document}\n\\ExplSyntaxOn \\int_set:Nn \\l_tmpa_int { \\pdfuniformdeviate 100 }\n\
+         \\int_step_inline:nn { \\l_tmpa_int } { \\int_compare:nT { #1 > 0 } { \\int_gincr:N \\g_tmpb_int } }\n\
+         \\ExplSyntaxOff\n\\end{document}",
+    );
+    assert!(analysis.forks < 850, "{} forks", analysis.forks);
+}
+
 /// One gap at one place, however often the path reaches it, is counted to
 /// `limits.repeat_failures` and no further: the expansion is then given up
 /// and widened, because a path that fails at a site fails there again on
