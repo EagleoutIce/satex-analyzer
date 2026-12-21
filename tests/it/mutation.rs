@@ -163,10 +163,8 @@ fn fingerprint(analysis: &Analysis) -> Vec<String> {
 }
 
 const SEMANTIC_MUTANTS: [(&str, &str, &str); 12] = [
-    // `\box` is already `latex.ltx`'s own primitive (tex.web): `\newcommand`
-    // there always fails with "already defined", both before and after a
-    // mutation that only changes what the failed call would have done, so
-    // a free name is used instead.
+    // `\box` is a primitive, so `\newcommand` there always fails with "already defined" in both runs.
+    // A free name is used instead.
     ("rename a definition", r"\newcommand{\parcel}", r"\newcommand{\crate}"),
     ("change an arity", r"\newcommand{\parcel}[2]", r"\newcommand{\parcel}[3]"),
     ("change an optional default", r"[plain]", r"[fancy]"),

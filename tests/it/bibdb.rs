@@ -1,12 +1,12 @@
-//! The rules on `.bib` entries, against what BibTeX 0.99d (`plain.bst`) and biber 2.21
-//! (`--validate-datamodel`) say of the same entries. Each test quotes the tool's message.
+//! Rules on `.bib` entries, checked against BibTeX 0.99d (`plain.bst`) and biber 2.21
+//! (`--validate-datamodel`). Each test quotes the tool's message.
 
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Load};
 use satex::queries::query::Record;
 
-/// The findings on `refs.bib` = `bib`, read by BibTeX with `plain.bst` or by biber with
-/// biblatex. `body` is the citing text, a `\cite` per line. Empty without a TeX installation.
+/// Findings on `refs.bib` = `bib`, read by BibTeX (`plain.bst`) or biber (biblatex).
+/// `body` is the citing text, one `\cite` per line. Empty without a TeX installation.
 fn lint(name: &str, biblatex: bool, body: &str, bib: &str) -> Vec<Record> {
     if !crate::support::installed() {
         return Vec::new();
@@ -32,7 +32,7 @@ fn lint(name: &str, biblatex: bool, body: &str, bib: &str) -> Vec<Record> {
     out
 }
 
-/// A `\cite` per line for each key: each entry's findings at a site of their own.
+/// One `\cite` per line: each entry's findings get a site of their own.
 fn cite(keys: &[&str]) -> String {
     keys.iter().map(|k| format!("\\cite{{{k}}}\n")).collect()
 }
@@ -75,11 +75,10 @@ fn fixed(found: &[Record], code: &str, bib: &str) -> (String, Vec<String>) {
 
 const MISSING: &str = "bibliography-entry-missing-field";
 
-/// Intuition: what a type requires is what its reader checks, under the names it reads.
+/// Intuition: a type's required fields are what its reader checks, under the names it reads.
 /// BibTeX: `Warning--empty year in noyear`, `empty year in emptyyear` (an empty field is
-/// missing), `empty author and editor in bk`, `empty school in th`, and `empty journal`
-/// where the entry writes biblatex's `journaltitle`. Pins the `journal` alias counted for
-/// BibTeX, which renames nothing.
+/// missing), `empty author and editor in bk`, `empty school in th`, `empty journal` where
+/// the entry writes `journaltitle`. Pins the `journal` alias counted for BibTeX, which renames nothing.
 #[test]
 fn bibtex_requires_what_the_bst_checks() {
     let bib = "@article{noyear, author={A. Uthor}, title={T}, journal={J}}\n\
@@ -103,10 +102,10 @@ fn bibtex_requires_what_the_bst_checks() {
 
 /// Intuition: biber validates what it has read, after its renames. biber:
 /// `Missing mandatory field - one of 'date, year' must be defined`, `Missing mandatory
-/// field 'institution'` for a `@phdthesis` and a `@techreport` (never `type`, which biber
-/// sets itself), `'author'` for a `@book` with an editor, `one of 'url, doi, eprint'` for
-/// an `@online`. `school` is `institution`, `@www` is `@online`. Pins `type` reported for
-/// every `@phdthesis`, and a `@set` asked for a year its members carry.
+/// field 'institution'` for `@phdthesis` and `@techreport` (never `type`, biber sets it),
+/// `'author'` for a `@book` with an editor, `one of 'url, doi, eprint'` for `@online`.
+/// `school` is `institution`, `@www` is `@online`. Pins `type` reported for every
+/// `@phdthesis`, and a `@set` asked for a year its members carry.
 #[test]
 fn biber_requires_what_the_data_model_declares() {
     let bib = "@article{noyear, author={A. Uthor}, title={T}, journal={J}}\n\
@@ -136,11 +135,10 @@ fn biber_requires_what_the_data_model_declares() {
 
 /// Intuition: a `crossref` parent hands its fields down, by each reader's rules. BibTeX
 /// copies every field and skips the checks of its `crossref missing$` branch: no warning
-/// for `ckid`. biber renames by type: the parent's `title` arrives as `booktitle`, so
-/// `Missing mandatory field 'title'` for `ckid` and nothing else. `xref` hands down nothing
-/// with either (`empty booktitle in xkid`, `empty year in xkid`), and a parent that is
-/// not there leaves the child as it is (`empty journal in orphan`). Pins every entry with
-/// `crossref` or `xref` going unchecked.
+/// for `ckid`. biber renames by type: the parent's `title` arrives as `booktitle`, so only
+/// `Missing mandatory field 'title'` for `ckid`. `xref` hands down nothing (`empty booktitle
+/// in xkid`, `empty year in xkid`), and a missing parent leaves the child as is (`empty
+/// journal in orphan`). Pins every entry with `crossref` or `xref` going unchecked.
 #[test]
 fn a_crossref_parent_hands_fields_down() {
     let bib = "@inproceedings{ckid, author={A. Uthor}, crossref={cparent}}\n\
@@ -192,9 +190,9 @@ fn one_cite_of_two_broken_entries_names_both() {
 
 /// Intuition: an entry that breaks the grammar loses what follows the break, cited or not.
 /// BibTeX: `I was expecting a `,' or a `}'---line 2`, then `line 4` for the brace that
-/// never closes (it takes the entry's own close, so the reader gives up at the next `@`).
-/// biber: `syntax error: found "title", expected end of entry`. A lone key is fine to
-/// BibTeX and `syntax error: found "}", expected ","` to biber: the fix adds the comma.
+/// never closes (the reader gives up at the next `@`). biber: `syntax error: found "title",
+/// expected end of entry`. A lone key is fine to BibTeX and `syntax error: found "}",
+/// expected ","` to biber: the fix adds the comma.
 #[test]
 fn a_malformed_entry_is_reported_where_the_reader_gives_up() {
     let bib = "@article{ok, author={A. Uthor}, title={T}, journal={J}, year=2001}\n\
@@ -225,7 +223,7 @@ fn a_malformed_entry_is_reported_where_the_reader_gives_up() {
 
 /// Intuition: of a field given twice one is read, and which one depends on the reader.
 /// BibTeX: `Warning--I'm ignoring dup's extra "title" field` (the first is printed). biber
-/// prints the last and says nothing. The fix deletes the one not read, so the output stays.
+/// prints the last, silently. The fix deletes the one not read, so the output stays.
 #[test]
 fn a_field_given_twice_keeps_the_one_its_reader_reads() {
     let bib = "@article{dup,\n  author = {A. Uthor},\n  title = {First},\n  journal = {J},\n  year = 2001,\n  title = {Second}\n}\n";
@@ -246,7 +244,7 @@ fn a_field_given_twice_keeps_the_one_its_reader_reads() {
 /// in name 1 of "Last, First, Jr, X"`, `Name 2 in "…" has a comma at the end`. An `and`
 /// at an edge is printed as a name (`A. Uthor, {and}, and B. Other and.`). biber adds
 /// `Name "Uthor,, A." is malformed (consecutive commas)`. BibTeX parses no `editor` of an
-/// `@article`: silence there. The fix drops stray `and`s and closing commas only.
+/// `@article`: silent. The fix drops stray `and`s and closing commas only.
 #[test]
 fn name_lists_are_judged_where_they_are_parsed() {
     let bib = "@article{commas, author={Last, First, Jr, X}, title={T}, journal={J}, year=2001}\n\
@@ -275,10 +273,9 @@ fn name_lists_are_judged_where_they_are_parsed() {
 /// Intuition: with biblatex a value must fit its field's datatype, as the data model
 /// declares it. biber: `Invalid format 'Spring 2001' of date field 'date'`, `legacy year
 /// field 'in press' … is not an integer`, `legacy month field 'jan' … is not an integer`,
-/// `ISBN '0-306-40615-3' … is invalid`. Under `--validate-datamodel` only (a note):
-/// `Invalid value of field 'volume' must be datatype 'integer'`, `Invalid ISSN`, `Invalid
-/// value (pattern match fails) for field 'gender'`. A bare `jan` is the month. BibTeX
-/// checks none of this: silence with `plain.bst`.
+/// `ISBN '0-306-40615-3' … is invalid`. Under `--validate-datamodel` only: `Invalid value of
+/// field 'volume' must be datatype 'integer'`, `Invalid ISSN`, `Invalid value (pattern match
+/// fails) for field 'gender'`. A bare `jan` is the month. BibTeX checks none of this.
 #[test]
 fn biber_values_fit_their_datatypes() {
     let bib = "@article{v-date, author={A. Uthor}, title={T}, journal={J}, date={Spring 2001}}\n\
@@ -315,10 +312,9 @@ fn biber_values_fit_their_datatypes() {
 
 /// Intuition: fields that say one thing twice, by the style's own pairs. BibTeX: `can't
 /// use both author and editor fields in bk`, `can't use both volume and number fields in
-/// vn`, and neither for an entry with `crossref` (the check is in the other branch). biber:
-/// `Field 'journal' invalid in data model - ignoring` beside `journaltitle`, and
-/// `Overwriting field 'year' with year value from field 'date'` where they differ. The
-/// same year twice is no conflict.
+/// vn`, neither for an entry with `crossref`. biber:
+/// `Field 'journal' invalid in data model - ignoring` beside `journaltitle`, and `Overwriting field 'year' with year value from
+/// field 'date'` where they differ. The same year twice is no conflict.
 #[test]
 fn fields_that_exclude_each_other() {
     let bib = "@book{bk, author={A}, editor={B}, title={T}, publisher={P}, year=2000}\n\
@@ -352,12 +348,11 @@ fn fields_that_exclude_each_other() {
     assert_eq!(claims, ["safe"]);
 }
 
-/// Intuition: a style reads a fixed set of fields per type, and what it knows but does not
-/// read of a type is dropped in silence. biber: `Invalid field 'booktitle' for entrytype
-/// 'article'`, `Invalid field 'isbn' for entrytype 'article'`. BibTeX says nothing and
-/// prints nothing. A date is read as its parts, a parent's fields are its children's, and
-/// a field no part of the style knows (`abstract` to `plain.bst`, `myfield`) is the
-/// user's own. With BibTeX `journaltitle` is renamed to the `journal` the style reads.
+/// Intuition: a style reads a fixed set of fields per type, and what it does not read is
+/// dropped in silence. biber: `Invalid field 'booktitle' for entrytype 'article'`, `Invalid
+/// field 'isbn' for entrytype 'article'`. BibTeX says nothing. A date is read as its parts,
+/// a parent's fields are its children's, and a field no part of the style knows (`abstract`
+/// to `plain.bst`, `myfield`) is the user's own. BibTeX renames `journaltitle` to `journal`.
 #[test]
 fn a_field_the_style_never_reads_of_the_type() {
     let bib = "@article{art, author={A. Uthor}, title={T}, journal={J}, year=2001, booktitle={B}, isbn={0-306-40615-2},\n  abstract={A}, myfield={x}, date={2001-05}, urldate={2001-05-06}, key={k}}\n\
@@ -392,9 +387,9 @@ fn a_field_the_style_never_reads_of_the_type() {
     assert_eq!(claims, ["safe"]);
 }
 
-/// Intuition: a type is the style's to define. BibTeX: `Warning--entry type for "web"
-/// isn't style-file defined` (plain.bst has no `@online`). biber reads `@www` as `@online`
-/// and says `Invalid entry type 'frobnicate' - defaulting to 'misc'`.
+/// Intuition: a type is the style's to define. BibTeX: `Warning--entry type for "web" isn't
+/// style-file defined` (`plain.bst` has no `@online`). biber reads `@www` as `@online` and
+/// says `Invalid entry type 'frobnicate' - defaulting to 'misc'`.
 #[test]
 fn an_entry_type_the_style_does_not_define() {
     let bib = "@online{web, author={A. Uthor}, title={T}, year={2001}, url={http://example.org}}\n\
@@ -415,11 +410,10 @@ fn an_entry_type_the_style_does_not_define() {
 }
 
 /// Intuition: `crossref` must name an entry its reader can still find. Both: `A bad cross
-/// reference---entry "orphan" refers to entry "nosuch", which doesn't exist`, biber's `I
+/// reference---entry "orphan" refers to entry "nosuch", which doesn't exist`, and biber's `I
 /// didn't find a database entry for crossref 'nosuch'`. BibTeX reads once, in order: a
-/// parent before its child and not cited itself is gone (`entry "late" refers to entry
-/// "early", which doesn't exist`), fine once cited too. BibTeX folds the key's case, biber
-/// does not (`crossref 'EARLY' in entry 'upper'`).
+/// parent after its child, and not cited itself, is gone (`entry "late" refers to entry
+/// "early", which doesn't exist`). BibTeX folds the key's case, biber does not.
 #[test]
 fn a_crossref_names_an_entry_its_reader_finds() {
     let bib = "@proceedings{early, title={P}, booktitle={P}, year=2000, editor={E. D.}}\n\
@@ -447,9 +441,8 @@ fn a_crossref_names_an_entry_its_reader_finds() {
     assert_eq!(keys(&both, code), Vec::<String>::new());
 }
 
-/// Intuition: a source map rewrites entries before biber judges them, so what the
-/// database says is no longer what biber sees. Nothing of the data model is reported
-/// then. Soundness: no finding biber would not give.
+/// Intuition: a source map rewrites entries before biber judges them, so the database
+/// is no longer what biber sees. Soundness: no finding biber would not give.
 #[test]
 fn a_source_map_keeps_the_data_model_rules_silent() {
     let bib = "@article{noyear, author={A. Uthor}, title={T}, journal={J}, booktitle={B}, volume={IV}}\n";
@@ -476,9 +469,9 @@ fn a_source_map_keeps_the_data_model_rules_silent() {
     }
 }
 
-/// Intuition: pdfTeX reads a UTF-8 cite key byte by byte, BibTeX and biber match it as the bytes or
-/// the UTF-8 it is, and the author wrote `Härer2020`. Pins a false undefined citation that showed the
-/// key garbled (`HÃ¤rer2020`); a key no entry declares is still reported, readably.
+/// Intuition: pdfTeX reads a UTF-8 cite key byte by byte, BibTeX and biber match it as the
+/// UTF-8 it is. Pins a false undefined citation that showed the key garbled (`HÃ¤rer2020`
+/// for `Härer2020`); a key no entry declares is still reported, readably.
 #[test]
 fn a_cite_key_with_an_umlaut_matches_its_entry() {
     let bib = "@article{Härer2020,\n  author={J. Härer},\n  title={T},\n  journaltitle={J},\n  journal={J},\n  date={2020},\n  year={2020}\n}\n";

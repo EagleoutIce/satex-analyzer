@@ -1,7 +1,7 @@
 //! Minimal reproducers for what the user's own libraries (tikzpingus, TeXCHR,
-//! xlistings, fancyqr, the lambda-calculus visualizer) exposed.  Each test
-//! stands alone; the `#[ignore]`d one at the end runs the libraries
-//! themselves when they are checked out.
+//! xlistings, fancyqr, the lambda-calculus visualizer) exposed. Each test
+//! stands alone. The `#[ignore]`d one at the end runs the libraries themselves,
+//! when checked out.
 
 use crate::support::PRELUDE;
 use crate::support::bare;

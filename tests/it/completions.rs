@@ -44,8 +44,7 @@ fn install_writes_the_named_shell_file() {
     assert!(home.join(".config/fish/completions/satex.fish").exists());
 }
 
-/// `--version` hints on stderr, in one line, at the shells without the
-/// completion.
+/// `--version` hints on stderr, in one line, at shells without completion.
 #[test]
 fn version_hints_for_shells_without_completion() {
     let home = scratch("hint");

@@ -1,10 +1,8 @@
-//! The formal semantics covers every primitive SaTeX knows: each name the
-//! engines start with has a row in `semantics/primitives.tsv`, and each rule
-//! a row names is a constructor in `semantics/lean/Satex/Concrete.lean`.
-//! Every variant of the engine's key enums has a row in
-//! `semantics/correspondence.tsv`, and the Rust names the Lean comments cite
-//! exist where they say. All of it reads text, so it runs without Lean;
-//! `lean` runs the model itself.
+//! The formal semantics covers every primitive SaTeX knows: each engine name has a row in
+//! `semantics/primitives.tsv`, and each rule a row names is a constructor in
+//! `semantics/lean/Satex/Concrete.lean`. Each engine enum variant has a row in
+//! `semantics/correspondence.tsv`, and the Rust names the Lean comments cite exist. All of
+//! it reads text, so it runs without Lean; `lean` runs the model itself.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -57,8 +55,7 @@ fn every_primitive_has_a_semantics_row() {
     assert!(stale.is_empty(), "rows for names no engine has: {stale:?}");
 }
 
-/// The source text agrees: every name `catalog` registers by a
-/// literal has a row (a check that does not depend on the engine tables).
+/// Every name `catalog` registers by literal has a row, without depending on the engine tables.
 #[test]
 fn every_registered_literal_has_a_semantics_row() {
     let source = repo("src/engine/builtins.rs");
@@ -219,8 +216,8 @@ fn definitions(source: &str) -> BTreeSet<&str> {
     all(item).into_iter().chain(all(member)).collect()
 }
 
-/// The links are how a reader gets from a rule to the code that follows it. A
-/// renamed or moved function leaves the rule describing nothing.
+/// Links take a reader from a rule to its code. A renamed or moved function leaves the rule
+/// describing nothing.
 #[test]
 fn the_rust_names_lean_cites_exist() {
     let sources = files("src", "rs");
@@ -263,8 +260,8 @@ fn the_rust_names_lean_cites_exist() {
     );
 }
 
-/// The site links each Lean name in the first column of `mapping.md` and fails on one that is gone.
-/// Pins two theorems removed from the model while their rows stayed, which broke the site's build.
+/// Every Lean name in the first column of `mapping.md` must exist. Pins two theorems removed from
+/// the model while their rows stayed, which broke the site's build.
 #[test]
 fn the_lean_names_the_mapping_lists_exist() {
     let lean: String = files("semantics/lean/Satex", "lean").into_values().collect();
@@ -296,8 +293,8 @@ fn every_row_names_lean_rules() {
     assert!(wrong.is_empty(), "rules not found in Concrete.lean: {wrong:?}");
 }
 
-/// `--list`, the wiki and the playground print a heading where the group changes, so a group in two pieces would
-/// get two headings of one name.
+/// `--list`, the wiki and the playground print a heading where a group changes, so a group in
+/// two pieces gets two headings.
 #[test]
 fn queries_of_one_group_stand_together() {
     let mut groups: Vec<&str> = satex::queries::query::Query::ALL.iter().map(|(_, q)| q.group()).collect();

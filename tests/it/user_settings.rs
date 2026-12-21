@@ -1,13 +1,11 @@
-//! What a project's `satex.yaml`, maybe someone else's, may set: nothing that names a program, a
-//! file satex writes, a cache folder, a network address or a port.
+//! What a project's `satex.yaml`, maybe someone else's, may set: no program, output file, cache folder, address or port.
 
 use satex::project::config::{Config, Profile, keys, schema, user_key, user_keys};
 use std::path::Path;
 
-/// Each setting a project may set although its value is free text, a path or a list of them:
-/// none names a program, a file satex writes, a cache folder, an address or a port. An entry is a
-/// whole setting (a map counts with its keys), never a section: a new setting has to be added
-/// here, or marked `user_only` beside its definition.
+/// Settings a project may set although their value is free text, a path or a list. None names a
+/// program, an output file, a cache folder, an address or a port. An entry is a whole setting (a map
+/// counts with its keys), never a section. A new setting is added here, or marked `user_only` at its definition.
 const FREE: &str = "
     analysis.join_paths_at cache.index.class cache.index.common cache.index.engines
     cache.index.packages clock clones.definers clones.files clones.folders clones.ignore compile.clock compile.snapshots compile.system
@@ -36,8 +34,7 @@ const FREE: &str = "
     type_plugins.units.units
 ";
 
-/// Intuition: a setting that can hold a program, a path or an address is free text, unset or a
-/// port number, so each of that kind is either the user's own or was looked at and listed above.
+/// Intuition: a setting holding a program, path or address is either the user's own or listed above.
 /// Pins: `type_plugins.language.pygmentize`, `gaps.file` and `lsp.port` were added without a
 /// thought for whose `satex.yaml` sets them.
 #[test]
@@ -101,10 +98,9 @@ fn nested(key: &str, value: &str, part: Spelling) -> String {
     key.rsplit('.').fold(value.to_string(), |inner, k| format!("{{{}: {inner}}}", part(k)))
 }
 
-/// Intuition: whatever YAML spells a setting, one filter sees the setting. Each of the user's own
-/// is tried plain, with one and two `+`, tagged, through a merge key, and all of it inside a
-/// profile and a profile in a profile. Pins: `cache+: {dir: ...}` and
-/// `profiles.document.cache.dir` moved the cache folder past the check for `cache.dir`.
+/// Intuition: however YAML spells a setting, one filter sees it. Each user setting is tried plain,
+/// with one or two `+`, tagged, through a merge key, and inside profiles. Pins: `cache+: {dir: ...}`
+/// and `profiles.document.cache.dir` moved the cache folder past the check for `cache.dir`.
 #[test]
 fn no_spelling_lets_a_project_set_a_user_setting() {
     let default = own(&Config::default());
@@ -150,8 +146,8 @@ fn no_spelling_lets_a_project_set_a_user_setting() {
     }
 }
 
-/// Intuition: a section is not always a mapping under its name. Pins two ways round a check of
-/// names: a list, which serde reads as the section by position, and an old flat name.
+/// Intuition: a section is not always a mapping under its name. Pins two ways round the name check:
+/// a list (serde reads it by position) and an old flat name.
 #[test]
 fn no_shape_of_a_section_lets_a_project_set_a_user_setting() {
     let default = own(&Config::default());
@@ -180,13 +176,13 @@ fn no_shape_of_a_section_lets_a_project_set_a_user_setting() {
     assert!(!user_key("limits.steps") && !user_key("compile.system"));
 }
 
-/// A folder not below the tests' own, whose `ignore_other_configs` leaves the user's config out.
+/// A folder outside the tests' own, where `ignore_other_configs` leaves the user's config out.
 fn outside(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("satex-user-settings-{name}-{}", std::process::id()));
     crate::support::scratch_dir(dir)
 }
 
-/// Runs `satex` on a small document cut after two steps, which is a gap it logs, in `dir` under `own`, the user's config, and gives its stderr.
+/// Runs `satex` in `dir` on a small document cut after two steps (a logged gap), with `own` as the user's config. Returns its stderr.
 fn warnings(dir: &Path, own: &str, project: &str) -> String {
     std::fs::create_dir_all(dir.join("config/satex")).unwrap();
     std::fs::write(dir.join("config/satex/satex.yaml"), own).unwrap();
@@ -201,8 +197,8 @@ fn warnings(dir: &Path, own: &str, project: &str) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-/// Intuition: the same line works in the user's own config and is refused, aloud, in a project's.
-/// Pins: a project's `gaps.file` had satex append to any file of the user's.
+/// Intuition: the same line is fine in the user's config and refused, aloud, in a project's.
+/// Pins: a project's `gaps.file` made satex append to any file of the user's.
 #[test]
 fn a_projects_log_file_is_refused_and_the_users_own_is_written() {
     let dir = outside("log");
@@ -212,8 +208,7 @@ fn a_projects_log_file_is_refused_and_the_users_own_is_written() {
     assert!(said.contains("gaps.file ignored: only the user's own config"), "{said}");
     assert!(said.contains("--set") && said.contains("config"), "{said}");
     assert!(!theirs.exists() && mine.exists(), "the user's own log is written, the project's is not");
-    // `section+: {}` replaced the whole section and an empty file or a list all settings, and with
-    // them what the user had set there
+    // `section+: {}` replaced the whole section, and an empty file or a list dropped all settings, with what the user set.
     for project in ["gaps+: {}\n", "", "# nothing\n", "[]\n"] {
         std::fs::remove_file(&mine).unwrap();
         warnings(&dir, &file(&mine), project);
@@ -240,10 +235,9 @@ fn the_repository_settings_load_without_a_refusal() {
     assert!(!said.contains("ignored"), "{said}");
 }
 
-/// Intuition: `ignore_other_configs` is for a project that wants its own rules, not a way to take
-/// the user's cache folder, programs or log file from them. `gaps.log: false` of the user is gone
-/// (the log is written), the user's `gaps.file` is not (it is written there). Pins: the switch
-/// dropped all of the user's config.
+/// Intuition: `ignore_other_configs` is for a project's own rules, not for taking the user's cache,
+/// programs or log file. The user's `gaps.log: false` is lost (the log is written), while `gaps.file` survives.
+/// Pins: the switch dropped all of the user's config.
 #[test]
 fn a_project_that_ignores_other_configs_keeps_what_only_the_user_sets() {
     let dir = outside("ignore");
@@ -272,7 +266,7 @@ fn the_bounds_of_shared_caches_are_the_users_own() {
 }
 
 /// No test reads the developer's own config: each goes through the test support, which names an
-/// empty one. Pins: tests relied on `ignore_other_configs` for that, those without it did not.
+/// empty one. Pins: tests relied on `ignore_other_configs` for that, and those without it did not.
 #[test]
 fn tests_read_settings_through_the_support_alone() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it");

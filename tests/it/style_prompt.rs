@@ -1,5 +1,5 @@
-//! Rules a project breaks so often that they may be its style
-//! (`lints.style-prompt` in satex.yaml), and the answer written to its satex.yaml.
+//! Rules a project breaks so often they may be its style (`lints.style-prompt`),
+//! answered into its satex.yaml.
 
 use satex::project::config::{Config, StyleChoice, StylePrompt, record_style_choice};
 
@@ -85,11 +85,9 @@ fn never_ask_keeps_the_rule() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The answer is written under `lints:` then `style-prompt:`, whatever
-/// is already there: no `lints:`, a `lints:` with other keys, a second
-/// answer. Pinned: the writer once knew only one section level, so the
-/// nested key either landed at the top (unknown to the schema) or
-/// duplicated `lints:`, which is no YAML.
+/// Written under `lints:` then `style-prompt:`, whatever the file holds.
+/// Pinned: the writer once knew one section level, so the nested key landed
+/// at the top (unknown to the schema) or duplicated `lints:`, which is no YAML.
 #[test]
 fn keep_is_written_nested_under_lints() {
     let sample = "lints:  # mine\n  clones:\n    enabled: false\n  style-prompt:\n    keep+: [clones]\n# tail\n";
@@ -115,10 +113,10 @@ fn keep_is_written_nested_under_lints() {
     }
 }
 
-/// A satex.yaml from v0.2.0 has `style_prompt:` at the top. It still loads
-/// into `lints.style-prompt`, merged with a nested one. Pinned: moving the
-/// key must not turn old files into an unknown-key error. The nested
-/// `keep+: [clones]` form parses too.
+/// A v0.2.0 satex.yaml has `style_prompt:` at the top. It loads into
+/// `lints.style-prompt`, merged with a nested one. Pinned: moving the key
+/// must not make old files an unknown-key error. The nested `keep+: [clones]`
+/// form parses too.
 #[test]
 fn the_old_top_level_style_prompt_still_loads() {
     let dir = project("old", Some("style_prompt:\n  min_findings: 5\nlints:\n  style-prompt:\n    keep+: [clones]\n"));
@@ -128,9 +126,10 @@ fn the_old_top_level_style_prompt_still_loads() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a prompt that asks to turn a rule off shows where the project breaks it, so the answer is an informed
-/// one: the places (one per line, the marked span) and the count per file. Pins the bare "19 findings of …?" prompt
-/// that named no place (user 2026-11-21: all 19 were one pasted line).
+/// Intuition: a prompt to turn a rule off must name where the project breaks
+/// it. The answer lists each place (one per line, the marked span) and the
+/// count per file. Pins the bare "19 findings of …?" prompt that named no
+/// place (user 2026-11-21: all 19 were one pasted line).
 #[test]
 fn a_candidate_names_its_places_and_files() {
     let records = satex::linter::lint(&crate::support::analyze_latex(&hskips(4)));

@@ -22,9 +22,8 @@ fn run(body: &str) -> Analysis {
     analyze_latex(&format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"))
 }
 
-/// Intuition: a global assignment sets the value every open group goes back to (tex.web §§ 279,
-/// 283), so what a group set locally after it is undone to the global value, not to the one before
-/// the group. Category codes sit in a table of their own and follow the same rule.
+/// Intuition: a global assignment is the value every open group returns to (tex.web §§ 279, 283),
+/// so a later local set is undone to it, not to the value before the group. Category codes follow suit.
 #[test]
 fn a_global_value_outlives_the_local_one_after_it() {
     if !installed() {
@@ -39,8 +38,8 @@ fn a_global_value_outlives_the_local_one_after_it() {
     assert_eq!(printed(&analysis), ["A=13", "B=11", "C=7", "D=8", "E=8.0pt", "F=12"]);
 }
 
-/// Intuition: what TeX prints is a token list shown as text (tex.web § 292): a name that does not
-/// expand keeps its backslash and a space after it, braces stay, and `#` is doubled.
+/// Intuition: TeX prints a token list as text (tex.web § 292): a name that does not expand keeps
+/// its backslash and a space, braces stay, and `#` is doubled.
 #[test]
 fn written_text_shows_its_tokens() {
     if !installed() {
@@ -75,9 +74,9 @@ fn a_protected_name_is_not_expanded_by_the_or_csname() {
     assert!(raised.iter().any(|e| e.contains("Missing \\endcsname")), "{raised:?}");
 }
 
-/// Intuition: TeX goes on after each of these errors, so a run that says nothing hides a broken
-/// build. One line per error, every one of them raised by pdflatex. `\message` says that it went on:
-/// `\typeout` writes to stream 0, which the bad `\openout` opens.
+/// Intuition: TeX goes on after each error, so a silent run hides a broken build. One line per
+/// error, each raised by pdflatex. `\message` shows it went on: `\typeout` writes to stream 0,
+/// which the bad `\openout` opens.
 #[test]
 fn rare_errors_are_raised() {
     if !installed() {
@@ -101,8 +100,8 @@ fn rare_errors_are_raised() {
     }
 }
 
-/// Intuition: a `\write` text is expanded in no mode (tex.web § 1370), so the current list is out
-/// of sight there. `\message` expands where it stands and does see it.
+/// Intuition: a `\write` text is expanded in no mode (tex.web § 1370), so it cannot see the current
+/// list. `\message` expands in place and does.
 #[test]
 fn a_write_sees_no_list() {
     if !installed() {
@@ -142,9 +141,9 @@ fn a_prefix_ends_with_its_command() {
     }
 }
 
-/// Intuition: TeX reads each kind of number with one procedure and goes on with 0 past its range
-/// (tex.web §§ 433-437), whichever command asked. Commands that checked by themselves, or not at
-/// all, missed the error and then used a register no document can name.
+/// Intuition: TeX reads every number with one procedure and goes on with 0 past its range
+/// (tex.web §§ 433-437). Commands that checked alone, or not at all, missed the error and used
+/// a register no document can name.
 #[test]
 fn every_command_checks_its_number() {
     if !installed() {
@@ -183,7 +182,7 @@ fn every_command_checks_its_number() {
     assert_eq!(errors(&analysis).iter().filter(|e| e.contains("Bad ")).count(), 9, "{:?}", errors(&analysis));
 }
 
-/// Intuition: without a relation TeX compares by `=` and says so (tex.web § 503). The test was
+/// Intuition: without a relation TeX compares by `=` and says so (tex.web § 503). The branch was
 /// decided alike, so only the missing error gave the broken `\ifnum` away.
 #[test]
 fn a_missing_relation_is_an_error() {
@@ -216,8 +215,8 @@ fn a_fontdimen_past_the_end_is_an_error() {
     assert_eq!(said(&lost, 7), 2, "{:?}", errors(&lost));
 }
 
-/// Intuition: a `\cr` some braces inside its cell gets the missing one first, farther in or outside
-/// any alignment it is dropped (tex.web §§ 1127-1128). It was obeyed or ignored without a word.
+/// Intuition: a `\cr` inside braces of its cell first gets the missing `}`. Farther in, or outside
+/// any alignment, it is dropped (tex.web §§ 1127-1128). It was obeyed or ignored silently.
 #[test]
 fn a_cr_out_of_place_is_an_error() {
     if !installed() {
@@ -231,7 +230,7 @@ fn a_cr_out_of_place_is_an_error() {
         (r"\hbox{a\cr b}", &inserted[1..2], "10.55559pt"),
         (r"\hbox{a\crcr b\span}", &["Misplaced \\crcr", "Misplaced \\span"][..], "10.55559pt"),
         (r"\vbox{\halign{#&#\cr {a}&\hbox{b}\cr}}", &[][..], "10.55559pt"),
-        // the cell's first token is its brace: read before the count began, it hid the `\cr` behind it
+        // The cell's first token is its brace: read before the count began, it hid the `\cr`.
         (r"\vbox{\halign{#\cr {a}\cr {b}\cr}}", &[][..], "5.55557pt"),
         // a name `\let` to a space is a space before a cell (§ 785), so `\omit` still opens it
         (r"\vbox{\def\|{\let\sp= }\| \halign{#\cr \sp\omit b\cr}}", &[][..], "5.55557pt"),

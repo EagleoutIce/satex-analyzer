@@ -1,5 +1,5 @@
-//! satex's own `.bbl` (it never reads the one BibTeX or biber wrote) against theirs: the texts are
-//! `pdftotext` of pdflatex's PDF after `bibtex` (BibTeX 0.99d) or `biber` (2.21) on the same database.
+//! satex's own `.bbl` (never the one BibTeX or biber wrote) against theirs: `pdftotext` of
+//! pdflatex's PDF after `bibtex` (0.99d) or `biber` (2.21) on the same database.
 
 /// The paragraphs `satex query typeset` shows for `doc` beside `refs.bib` = `bib`, spaces collapsed.
 fn typeset(tag: &str, doc: &str, bib: &str) -> Vec<String> {
@@ -30,9 +30,10 @@ const THREE: &str = "@book{knuth, author={Donald Knuth}, title={The TeXbook}, ye
                      @article{lamport, author={Leslie Lamport}, title={LaTeX}, journal={J}, year={1986}}\n\
                      @misc{other, author={A. Other}, title={Other}, year={2000}}\n";
 
-/// Intuition: `plain.bst` has a `SORT`, so its list runs by author whatever the citation order, and
-/// its `format.title` sets an article's title in sentence case (`"t" change.case$`), a book's not.
-/// `unsrt.bst` sorts nothing. Pins `[1] [2] [3]` and `LaTeX` where BibTeX gives `[3] [2] [1]`, `Latex`.
+/// Intuition: `plain.bst` sorts by author whatever the citation order, and its
+/// `format.title` sets an article's title in sentence case (`"t" change.case$`),
+/// a book's not. `unsrt.bst` sorts nothing. Pins `[1] [2] [3]` and `LaTeX` where
+/// BibTeX gives `[3] [2] [1]`, `Latex`.
 #[test]
 fn a_sorting_style_sorts_and_sets_titles_as_it_says() {
     if !crate::support::installed() {
@@ -50,8 +51,8 @@ fn a_sorting_style_sorts_and_sets_titles_as_it_says() {
 }
 
 /// Intuition: an author-year citation prints the label name and year biber names
-/// (`labelnamesource`, `labeldatesource`), and two works of one author in one year get `a`, `b`
-/// in the list's order (`nyt`: by title), whatever the citation order. Pins an empty `.` citation.
+/// (`labelnamesource`, `labeldatesource`). Two works of one author in one year
+/// get `a`, `b` in list order (`nyt`: by title). Pins an empty `.` citation.
 #[test]
 fn an_author_year_citation_has_its_name_and_year() {
     if !crate::support::installed() {
@@ -62,12 +63,12 @@ fn an_author_year_citation_has_its_name_and_year() {
     let got = typeset("authoryear", &biber("\\cite{l2}. \\cite{l1}", "authoryear"), bib);
     assert_eq!(got[0], "Lamport 1986b. Lamport 1986a.", "{got:?}");
     assert_eq!(got[2], "Lamport, Leslie (1986a). “Alpha”. In: J.", "{got:?}");
-    // the dash for a repeated name: pdftotext shows a space after it
+    // pdftotext shows a space after the dash for a repeated name.
     assert!(got[3].starts_with('—') && got[3].ends_with("(1986b). “Beta”. In: J."), "{got:?}");
 }
 
-/// Intuition: a value is what its `@string` constants and `#` concatenation make of it, in the
-/// order the database defines them. Pins `In: jj # Two` printed as written.
+/// Intuition: a value is what its `@string` constants and `#` concatenation
+/// make of it, in database order. Pins `In: jj # Two` printed as written.
 #[test]
 fn string_constants_and_concatenation_are_expanded() {
     if !crate::support::installed() {
@@ -84,9 +85,10 @@ fn string_constants_and_concatenation_are_expanded() {
 const CROSSREF: &str = "@inproceedings{a, author={Ada Lovelace}, title={Notes on Engines}, crossref={p}, pages={1--9}}\n\
                         @proceedings{p, editor={Charles Babbage}, title={Proc Engines}, booktitle={Engine Conf}, year={1843}, publisher={Analytical Press}}\n";
 
-/// Intuition: an entry takes the fields it lacks from its `crossref` parent: every one as it is
-/// with BibTeX, under biblatex's inheritance rules with biber (a proceedings' `title` is the
-/// child's `booktitle`). Pins `Ada Lovelace. Notes on Engines.` without venue or year.
+/// Intuition: an entry takes the fields it lacks from its `crossref` parent.
+/// BibTeX copies every field as is; biber follows biblatex's inheritance rules
+/// (a proceedings' `title` is the child's `booktitle`). Pins
+/// `Ada Lovelace. Notes on Engines.` without venue or year.
 #[test]
 fn a_crossref_child_inherits_its_parents_fields() {
     if !crate::support::installed() {

@@ -1,44 +1,22 @@
-//! Differential test: `satex trace` against what a real engine says of
-//! itself.  `\tracingmacros=2`, `\tracingcommands=2` and e-TeX's
-//! `\tracingassigns=1` (with `\tracingonline=1` so nothing is held back for
-//! the terminal) make `pdftex -ini -etex` write its own account of every
-//! macro expansion, primitive execution and assignment to its log.  This
-//! parses that log and checks it against [`satex::analysis::machine::Analysis::trace`]
-//! for the same document.
+//! Differential test: `satex trace` against a real engine's own account of itself.
+//! `\tracingmacros=2`, `\tracingcommands=2` and e-TeX's `\tracingassigns=1` (with `\tracingonline=1`) make
+//! `pdftex -ini -etex` log every expansion, primitive and assignment. This parses that log and checks it
+//! against [`satex::analysis::machine::Analysis::trace`] for the same document.
 //!
-//! satex over-approximates: an undecided `\if…\fi` runs both arms, and a
-//! widened loop keeps going past what one concrete run would do.  So the
-//! right relation is **containment**, not equality, and it differs by kind
-//! of step:
+//! satex over-approximates (an undecided `\if…\fi` runs both arms, a widened loop goes on), so the relation
+//! is **containment** per kind of step:
 //!
-//! - **Execute** (a primitive dispatched): every primitive the engine's
-//!   `\tracingcommands` names must be an execute step in satex's trace, in
-//!   the same order — an ordered subsequence, since satex may execute extra
-//!   primitives (both arms of a condition, kernel code the engine skips on
-//!   this path) that the engine did not.
-//! - **Expand** (a macro called): likewise, every macro name
-//!   `\tracingmacros` reports expanding must appear, in order, among
-//!   satex's own `Expand` steps.
-//! - **Define/Assign** (a name got a new meaning): only the macro
-//!   definitions e-TeX's `\tracingassigns` reports (`into \name=macro:…`)
-//!   are checked, since a register's `\tracingassigns` line names it as
-//!   `\count3`, `\dimen0`, and so on — a form satex's own per-register
-//!   symbol does not print the same way, so a register assignment is left
-//!   to the `Execute` check on the primitive (`\count`, `\dimen`, …) that
-//!   made it.  `Define` and `Assign` are pooled together on satex's side,
-//!   since which of the two satex used for a given name is an
-//!   implementation detail the engine's log cannot speak to.
-//! - **Branch** (a conditional was decided): the engine's `{true}`/`{false}`
-//!   right after `{\ifnum}` and its kin must be *among* satex's `Branch`
-//!   steps for that same conditional — not the only one, since satex may
-//!   have recorded the other arm too when it could not decide the test
-//!   itself, but the arm the engine actually took must be there.
-//! - **OpenGroup/CloseGroup**: these carry no name (a `{`/`}` is not a
-//!   control sequence), so only their counts are compared: satex must have
-//!   opened and closed at least as many groups as the engine did.
+//! - **Execute**: every primitive `\tracingcommands` names must be an execute step in satex's trace, in order
+//!   (satex may run extra ones).
+//! - **Expand**: every macro `\tracingmacros` reports must appear, in order, among satex's `Expand` steps.
+//! - **Define/Assign**: only macro definitions (`into \name=macro:…`) are checked. Register lines (`\count3`)
+//!   do not match satex's symbols, so they are left to the `Execute` check of the primitive that made them.
+//!   `Define` and `Assign` are pooled, since the log cannot tell which satex used.
+//! - **Branch**: the engine's `{true}`/`{false}` after `{\ifnum}` and kin must be among satex's `Branch` steps
+//!   for that conditional (satex may also record the other arm).
+//! - **OpenGroup/CloseGroup**: unnamed, so only counts are compared: satex opens and closes at least as many groups.
 //!
-//! Where satex's trace lacks a step the engine took, `divergences` names it;
-//! that is a real gap in the interpreter, not a fixture to relax.
+//! A step the engine took that satex's trace lacks is in `divergences`: a real gap in the interpreter, not a fixture to relax.
 
 use regex::Regex;
 
@@ -46,9 +24,8 @@ use satex::analysis::machine::{Machine, Step};
 use satex::plugins::Kernel;
 use satex::project::config::{Config, Engine};
 
-/// Catcodes and tracing switches every probe shares: without a format,
-/// INITEX's catcodes are in force (tex.web § 232), so `{`, `}` and `#` are
-/// set up by hand, exactly as the engine sees them.
+/// Catcodes and tracing switches every probe shares. Without a format, INITEX's catcodes apply (tex.web § 232),
+/// so `{`, `}` and `#` are set by hand.
 const PRELUDE: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \
 \\tracingonline=1 \\tracingmacros=2 \\tracingcommands=2 \\tracingassigns=1 ";
 
@@ -64,10 +41,8 @@ const CASES: &[(&str, &str)] = &[
     ("group", "{\\def\\a{X}}\n\\ifdefined\\a\\def\\c{D}\\else\\def\\c{U}\\fi\n"),
 ];
 
-/// What the engine's own tracing said it did, in order: the primitives it
-/// executed, the macro definitions it made, the macros it expanded, and the
-/// conditionals it decided (with the arm taken).  Groups are counted, not
-/// named — see the module doc.
+/// What the engine's tracing said it did, in order: primitives run, macro definitions, expansions,
+/// and decided conditionals (with the arm). Groups are counted, not named.
 #[derive(Default, Debug)]
 struct EngineTrace {
     executed: Vec<String>,
@@ -78,10 +53,8 @@ struct EngineTrace {
     group_closes: u32,
 }
 
-/// Parse `pdftex -ini -etex`'s log for one probe into an [`EngineTrace`].
-/// Only the text up to the first `{\end}` line is read: `\end` starts the
-/// page builder and output routine, which satex does not model and which
-/// has nothing to do with the interpreter steps this test checks.
+/// Parse `pdftex -ini -etex`'s log for one probe into an [`EngineTrace`], up to the first `{\end}` line.
+/// Later lines are the page builder and output routine, which satex does not model.
 fn parse_engine_trace(log: &str) -> EngineTrace {
     let re_exec = Regex::new(r"^\{(?:[a-z]+(?: [a-z]+)*: )?(\\[A-Za-z@]+)\}$").unwrap();
     let re_assign_macro = Regex::new(r"^\{(?:globally )?into (\\[A-Za-z@]+)=macro:").unwrap();
@@ -95,8 +68,7 @@ fn parse_engine_trace(log: &str) -> EngineTrace {
         }
         if let Some(cap) = re_exec.captures(line) {
             let name = cap[1].to_string();
-            // A conditional primitive's decision is the very next line
-            // (`{\ifnum}` then `{true}` or `{false}`, tex.web § 1294ff).
+            // A conditional's decision is the next line (`{\ifnum}` then `{true}` or `{false}`, tex.web § 1294ff).
             pending_cond = name.strip_prefix('\\').filter(|n| n.starts_with("if")).map(|_| name.clone());
             out.executed.push(name);
             continue;
@@ -141,9 +113,7 @@ fn engine_trace(source: &str, tag: &str) -> Option<EngineTrace> {
     Some(parse_engine_trace(&log))
 }
 
-/// Whether `needle` occurs in `haystack` in order, as a (not necessarily
-/// contiguous) subsequence: the containment relation this whole test rests
-/// on, since satex may have extra steps `haystack` alone does not rule out.
+/// Whether `needle` occurs in `haystack` in order, not necessarily contiguous: the containment this test rests on.
 fn is_subsequence<T: PartialEq>(needle: &[T], haystack: &[T]) -> bool {
     let mut rest = haystack.iter();
     needle.iter().all(|want| rest.any(|have| have == want))

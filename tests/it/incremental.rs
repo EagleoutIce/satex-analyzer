@@ -1,5 +1,5 @@
-//! A run resumed from a checkpoint after an edit says exactly what a full
-//! run of the edited document says ([`satex::analysis::machine::Checkpoints`]).
+//! Incremental runs: a run resumed from a checkpoint after an edit says what a full run says
+//! ([`satex::analysis::machine::Checkpoints`]).
 
 use crate::support::installed;
 use satex::analysis::machine::{Analysis, Checkpoints, Machine};
@@ -9,15 +9,12 @@ fn at(analysis: &Analysis, span: satex::engine::tex::Span) -> String {
     format!("{}:{}:{}", analysis.file_name(span.file), span.line, span.col)
 }
 
-/// Everything compared: the diagnostics, the facts in the order they were
-/// recorded, what was typeset, and how many steps TeX takes ([`Analysis::tex_steps`]). Not the
-/// steps the run counted itself: those leave out what kept effects replayed, and which ones a
-/// run holds depends on its history (a rerun that rejoined the last run holds its own, not the
-/// ones the skipped stretch kept).
+/// Compared: diagnostics, facts in recording order, typeset text, and TeX's step count
+/// ([`Analysis::tex_steps`]). Not the run's own step count: replayed kept effects leave theirs out,
+/// and which ones a run holds depends on its history.
 fn said(analysis: &Analysis) -> Vec<String> {
     let name = |sym| analysis.interner.name(sym).to_string();
-    // A vertex by what it is: its number only links facts within one run, and a build that
-    // numbers like its last run (a rerun that may rejoin it) numbers it otherwise.
+    // Vertices compare by what they are: numbers differ between runs that may rejoin.
     let meaning = |m: satex::analysis::facts::MeaningKind| match m {
         satex::analysis::facts::MeaningKind::Macro(id) => match analysis.graph.vertex(id) {
             Some(v) => format!("Macro({:?} {} {})", v.tag, name(v.name), at(analysis, v.span)),
@@ -46,10 +43,9 @@ fn said(analysis: &Analysis) -> Vec<String> {
     diagnostics.chain(defs).chain(expansions).chain(occurrences).chain(summary).chain(keyed(analysis)).collect()
 }
 
-/// The facts kept by place in the project's own files, in the order of their places: a resumed
-/// run writes the edited lines' entries into the last run's tables where they stand. (Those in
-/// a package's files depend on what a cache served, which other tests compare.) And every
-/// vertex of the graph is found at its site: the sites follow the vertices the edit moved.
+/// Facts by place in the project's files, in place order: a resumed run writes the edited lines'
+/// entries into the last run's tables. Package-file facts depend on what a cache served, which other
+/// tests compare. Each graph vertex is found at its site, and sites follow the vertices the edit moved.
 fn keyed(analysis: &Analysis) -> Vec<String> {
     let facts = &analysis.facts;
     let own = |at: &satex::engine::tex::Span| analysis.project_file(at.file);
@@ -182,8 +178,7 @@ fn a_resumed_run_says_what_a_full_run_says() {
     assert!(resumed >= 5, "only {resumed} runs resumed from a checkpoint");
 }
 
-/// A build's rerun, after the `.aux` changed, resumes on the line that
-/// opens the document: the preamble before it read nothing that changed.
+/// A rerun after the `.aux` changed resumes at the line opening the document: the preamble read nothing that changed.
 #[test]
 fn a_rerun_resumes_where_the_document_begins() {
     if !installed() {
@@ -203,11 +198,10 @@ fn a_rerun_resumes_where_the_document_begins() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A build of a document whose preamble opens and sums a file the body writes (a note column's
-/// `.slnc`), with `between` on the line before `\begin{document}`, and whose body writes what it got from
-/// it to `\jobname.sum`: what that file held, and the steps the build's last run skipped. The
-/// file reads `a`, then `b` for good: three runs. With `steady` it reads `a` for good: two runs,
-/// the second the first to find the file.
+/// A build of a document whose preamble opens and sums a file (a note column's `.slnc`), with `between` on the
+/// line before `\begin{document}`, and whose body writes the sum to `\jobname.sum`. Returns what the file held and
+/// the steps the last run skipped. The file is read as `a`, then `b` for good: three runs. With `steady` it reads
+/// `a` for good: two runs, the second the first to find the file.
 fn summed(between: &str, rejoin: bool) -> (Option<String>, u64) {
     summed_as(between, rejoin, false)
 }
@@ -217,8 +211,8 @@ fn summed_as(between: &str, rejoin: bool, steady: bool) -> (Option<String>, u64)
     summed_in(between, rejoin, steady, false)
 }
 
-/// [`summed_as`], the lines that open and sum the file in a file of their own the main file
-/// `\input`s when `inputs`: the call of `\input` is open where the build file is read.
+/// [`summed_as`], with the sum lines in a file of their own that the main file `\input`s when `inputs`: the
+/// `\input` call is open where the build file is read.
 fn summed_in(between: &str, rejoin: bool, steady: bool, inputs: bool) -> (Option<String>, u64) {
     let dir = crate::support::tmp_root().join(format!(
         "incremental-rejoin-{rejoin}-{steady}-{inputs}-{}-{}",
@@ -270,13 +264,12 @@ Text.
     (sum, checkpoints.skipped)
 }
 
-/// Intuition: a build's rerun resumes before the first file it reads that changed. A build file
-/// the preamble reads (scrlayer-notecolumn sums and opens its `.slnc` there) sends every rerun
-/// back into the preamble, though nothing up to `\begin{document}` reads what it found. Once
-/// past that read the rerun's state equals the last run's apart from those names and that
-/// stream, so it goes on from the last run's state where the document begins, with its own
-/// values of them. Where the rest of the preamble reads one (`\copied`), it must run that rest.
-/// Bug pinned: a thesis ran 150M steps of preamble again in runs 2 and 3 (16 s each).
+/// Intuition: a rerun resumes before the first file it reads that changed. A build file the preamble
+/// reads (scrlayer-notecolumn sums and opens its `.slnc` there) sends every rerun back into the preamble,
+/// though nothing before `\begin{document}` reads what it found. Past that read the rerun's state equals
+/// the last run's apart from those names, so it goes on from the last run's state at the document's
+/// start, with its own values. A rest of the preamble that reads one (`\copied`) must run.
+/// Bug pinned: a thesis ran 150M preamble steps again in runs 2 and 3 (16 s each).
 #[test]
 fn a_rerun_rejoins_the_last_run_where_the_preamble_left_the_build_file_alone() {
     if !installed() {
@@ -295,17 +288,16 @@ fn a_rerun_rejoins_the_last_run_where_the_preamble_left_the_build_file_alone() {
     assert_eq!((sum, 0), summed(read, false));
 }
 
-/// Intuition: a file's number in a run's table is where the run first looked for it, found or
-/// not. A build file the preamble looks for (a note column's `.slnc`) is missing in the first
-/// run and there in the second: both runs number it alike, so the second run's state equals the
-/// first one's past the read and goes on from the first run's state where the document begins.
-/// The stream the file is open on is the runs' only other difference: a rest of the preamble that
-/// reads another stream goes on from the last run too, one that tests this stream runs.
-/// Bug pinned: only a found file took a number, so the file that appeared shifted every later
-/// number and no rerun after it could rejoin: a thesis ran its whole preamble again in build run 2.
-/// Then the rest of a thesis' preamble read some stream, braces its package caches replayed left
-/// `align_state` apart, the first run's call graph had the sum call an unknown name, a hook's code
-/// that named the sum counted as a use, and so did a call's check of the names it had read.
+/// Intuition: a file's number is where the run first looked for it, found or not. A build file the
+/// preamble looks for (a note column's `.slnc`) is missing in run 1 and present in run 2: both number it
+/// alike, so run 2's state equals run 1's past the read and goes on from run 1's state at the document's
+/// start. The open stream is their only other difference: a rest of the preamble reading another stream
+/// goes on from the last run, one testing this stream runs.
+/// Bug pinned: only a found file took a number, so the file that appeared shifted every later number and
+/// no rerun could rejoin (a thesis ran its whole preamble again in build run 2). The rest of that preamble
+/// read a stream, so braces its package caches replayed left `align_state` apart, the first run's call
+/// graph had the sum call an unknown name, and a hook naming the sum, or a call's check of its read names,
+/// counted it as a use.
 #[test]
 fn a_rerun_rejoins_the_last_run_after_a_build_file_appeared() {
     if !installed() {
@@ -336,13 +328,12 @@ fn a_rerun_rejoins_the_last_run_after_a_build_file_appeared() {
     assert_eq!((sum, 0), summed_as(same, false, true));
 }
 
-/// Intuition: a build file read inside a call (a package or an `\input` file that sums it) is
-/// read while the call's record is open. The runs read it otherwise (the first one found no file,
-/// so its sum is unknown), so their logs of that call differ. The call's record then holds what
-/// each run read before they met: the rerun keeps none of it and goes on from the last run's state
-/// where the document begins. A rest that reads the sum still runs.
-/// Bug pinned: the open call's read log differed in length by the unknown sum's read, so no rerun
-/// rejoined inside an `\input` file or a package that sums a build file.
+/// Intuition: a build file read inside a call (a package or `\input` file summing it) is read while the
+/// call's record is open. The runs read it otherwise (run 1 found no file, so its sum is unknown), so their
+/// logs of that call differ. The call's record then holds what each run read before they met: the rerun keeps
+/// none of it and goes on from the last run's state at the document's start. A rest reading the sum still runs.
+/// Bug pinned: the open call's read log differed in length by the unknown sum's read, so no rerun rejoined
+/// inside an `\input` file or a package that sums a build file.
 #[test]
 fn a_rerun_rejoins_inside_a_call_that_read_the_build_file() {
     if !installed() {
@@ -359,9 +350,9 @@ fn a_rerun_rejoins_inside_a_call_that_read_the_build_file() {
     assert_eq!((sum, 0), summed_in(expand, false, true, true));
 }
 
-/// A build whose body writes label `two` as `1` once the `.aux` defines label `one`, else `0`, and
-/// `late` on its middle line, then writes `\seen` to `\jobname.sum`: three runs, the third
-/// reading `two` as `1`. Its last run, the steps that run skipped, and what it wrote to `.sum`.
+/// A build writing label `two` as `1` once the `.aux` defines `one`, else `0`, and `late` on its middle
+/// line, then `\seen` to `\jobname.sum`: three runs, the third reading `two` as `1`. Its last run, the steps
+/// that run skipped, and what it wrote to `.sum`.
 fn relabeled(late: &str, rejoin: bool) -> (Analysis, u64, Option<String>) {
     labeled(r"\immediate\write\@auxout{\string\newlabel{two}{{\ifx\r@one\undefined 0\else 1\fi}{1}}}", late, rejoin)
 }
@@ -371,13 +362,12 @@ fn labeled(two: &str, late: &str, rejoin: bool) -> (Analysis, u64, Option<String
     labeled_in(two, late, rejoin, false)
 }
 
-/// [`labeled`], with `wrapped` the paragraphs read from a file of their own that `\input` reads
-/// inside a macro's argument (`\wrapped{...}`), whose expansion stays open over them. Once the
-/// `.aux` defines label `two`, the argument assigns `\count255` before the file: an assignment
-/// more under that expansion than in the run before. Every run assigns it again at the end.
+/// [`labeled`], with `wrapped` the paragraphs of a file `\input` reads inside a macro's argument
+/// (`\wrapped{...}`), whose expansion stays open over them. Once `.aux` defines `two`, the argument assigns
+/// `\count255` before the file: one assignment more under that expansion than in the run before.
+/// Every run assigns it again at the end.
 fn labeled_in(two: &str, late: &str, rejoin: bool, wrapped: bool) -> (Analysis, u64, Option<String>) {
-    // One folder per test thread: tests that run the same build at once must not share its
-    // files, and a test's builds must share one, since what they said names its paths.
+    // One folder per test thread: builds run at once must not share files, a test's builds must share one.
     let dir = crate::support::tmp_root().join(format!(
         "incremental-relabel-{}-{}-{wrapped}-{}-{}",
         two.len(),
@@ -426,14 +416,13 @@ Text.
     (analysis, checkpoints.skipped, sum)
 }
 
-/// Intuition: a build reruns because a label changed, and only what reads that label runs
-/// otherwise. Once the rerun's state equals the last run's apart from the label's binding, the
-/// stretch up to its next read runs alike in both runs: the rerun goes on from the last run's
-/// state where that read begins (here the end, whose `.aux` check reads every label), with its
-/// own binding of the label. A body that reads the label on its middle line runs that line:
-/// what it got is the rerun's value, as in a full run.
-/// Bug pinned: a rerun rejoined the last run only in the preamble, so every build rerun ran its
-/// whole body again (a thesis: 498M steps, 210 s of its second run, the third never reached).
+/// Intuition: a build reruns because a label changed; only what reads that label runs otherwise. Once the
+/// rerun's state equals the last run's apart from the label's binding, the stretch up to its next read runs
+/// alike in both: the rerun goes on from the last run's state where that read begins (here the end, whose
+/// `.aux` check reads every label), with its own binding. A body reading the label on its middle line runs
+/// that line, as in a full run.
+/// Bug pinned: a rerun rejoined the last run only in the preamble, so every rerun ran its whole body again
+/// (a thesis: 498M steps, 210 s of its second run, the third never reached).
 #[test]
 fn a_rerun_rejoins_the_last_run_in_the_body_until_it_reads_a_changed_label() {
     if !installed() {
@@ -457,9 +446,9 @@ fn a_rerun_rejoins_the_last_run_in_the_body_until_it_reads_a_changed_label() {
     assert_eq!((first_difference(&said_but_steps(&a), &said), sum), (None, sum_full));
 }
 
-/// A report of `\include`d files with sections, labels, references, lists and notes, whose second
-/// file writes another number for a label once the `.aux` is there. `read` starts the third file and `after`
-/// the fourth. The build, and the steps its last run skipped.
+/// A report of `\include`d files with sections, labels, references, lists and notes; file 2 writes another
+/// number for a label once the `.aux` is there. `read` starts file 3, `after` file 4. Returns the build and
+/// the steps its last run skipped.
 fn settled_report(files: usize, read: &str, after: &str, rejoin: bool) -> (Analysis, u64) {
     let name = format!(
         "incremental-settled-{files}-{}-{}-{}-{}",
@@ -504,12 +493,12 @@ fn settled_report(files: usize, read: &str, after: &str, rejoin: bool) -> (Analy
     (a, checkpoints.skipped)
 }
 
-/// Intuition: a macro's body defines a scratch name at one place for every call, and its row in the
-/// facts holds the latest text. The last run called it with the same text before and after the
-/// place where the runs meet, so its row does not change there. This run called it with the new number
-/// before, and the call after still leaves the old text: the rerun must not keep its own.
-/// Bug pinned: only rows that changed past the meeting were looked at, so the final text of such a
-/// definition was the one from before it.
+/// Intuition: a macro's body defines a scratch name at one place per call; its fact row holds the latest text.
+/// The last run called it with the same text on both sides of the meeting point, so the row is unchanged
+/// there. This run called it with the new number before the meeting, and the call after still leaves the
+/// old text: the rerun must not keep its own row.
+/// Bug pinned: only rows that changed past the meeting were looked at, so a definition's final text was the
+/// one from before it.
 #[test]
 fn a_rejoined_run_has_the_latest_text_of_a_definition_made_again() {
     if !installed() {
@@ -531,9 +520,9 @@ fn a_rejoined_run_has_the_latest_text_of_a_definition_made_again() {
 }
 
 /// Intuition: the same for an edit ([`a_rejoined_run_has_the_latest_text_of_a_definition_made_again`]):
-/// the edited line defines `\hold` and calls it with another text, the call after the place where the
-/// edited run meets the last one gives the scratch name the old text again. No state with a token
-/// of the edited line may be met: the end would keep this run's row.
+/// the edited line defines `\hold` and calls it with another text, and the call after the meeting point
+/// gives the scratch name the old text again. No state with a token of the edited line may be met: the end
+/// would keep this run's row.
 #[test]
 fn an_edit_leaves_the_latest_text_of_a_definition_made_again() {
     if !installed() {
@@ -566,13 +555,12 @@ fn an_edit_leaves_the_latest_text_of_a_definition_made_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a document may read its whole body inside a macro's argument (a thesis's
-/// `\hideindraft{...}` around chapters it `\input`s), so that expansion stays open where the
-/// runs meet. A rerun that assigned more under it (a label the `.aux` now defines) counts more
-/// assignments since it began. What a cut would make of that count is only which names were
-/// written since: those are alike, so the rerun rejoins the last run as with no wrapper.
-/// Bug pinned: the count itself was compared, so a thesis's reruns never rejoined ("path
-/// state") and each ran its whole body again (370M steps of a 4-run build's last run).
+/// Intuition: a document may read its whole body inside a macro's argument (a thesis's `\hideindraft{...}`
+/// around chapters it `\input`s), so that expansion stays open where the runs meet. A rerun assigning more
+/// under it (a label the `.aux` now defines) counts more assignments since it began. Only the names written
+/// since matter, and those are alike, so the rerun rejoins as with no wrapper.
+/// Bug pinned: the count itself was compared, so a thesis's reruns never rejoined ("path state") and each ran
+/// its whole body again (370M steps of a 4-run build's last run).
 #[test]
 fn a_rerun_rejoins_the_last_run_inside_an_argument_that_assigned_more() {
     if !installed() {
@@ -588,13 +576,12 @@ fn a_rerun_rejoins_the_last_run_inside_an_argument_that_assigned_more() {
     assert_eq!(graph_and_facts(&a), graph_and_facts(&full), "the rejoined run's graph and facts are a full run's");
 }
 
-/// Intuition: a rerun's `.aux` may hold more lines than the last run's (a label written once
-/// another is known). Reading them makes more vertices and fact rows, so every later one is
-/// numbered higher by the same count in the rerun. Its states past the `.aux` are the last
-/// run's renumbered: the rest runs alike and the rerun may go on from a later state of the
-/// last run, as a full run would end. Bug pinned: states were compared by their counts of
-/// vertices and rows ("graph", "facts"), so a thesis whose chapter `.aux` files grew ran its
-/// whole body again in build run 3 (500M steps) and never rejoined.
+/// Intuition: a rerun's `.aux` may hold more lines than the last run's (a label written once another is known).
+/// Reading them makes more vertices and fact rows, so every later one is numbered higher by the same count.
+/// Its states past the `.aux` are the last run's renumbered: the rest runs alike, and the rerun may go on from
+/// a later state of the last run, as a full run would end.
+/// Bug pinned: states were compared by their counts of vertices and rows ("graph", "facts"), so a thesis whose
+/// chapter `.aux` files grew ran its whole body again in build run 3 (500M steps) and never rejoined.
 #[test]
 fn a_rerun_rejoins_the_last_run_past_an_aux_with_more_lines() {
     if !installed() {
@@ -610,14 +597,13 @@ fn a_rerun_rejoins_the_last_run_past_an_aux_with_more_lines() {
     assert_eq!(graph_and_facts(&a), graph_and_facts(&full), "the rejoined run's graph and facts are a full run's");
 }
 
-/// Intuition: a rerun may break more pages before it meets the last run (a label it now knows
-/// asks for a break). The count of pages broken is the machine's own, read by no TeX code: the
-/// page counter TeX sees is a binding, compared as one. States that differ by that count go on
-/// alike. Each break also makes vertices (`\outputpenalty`, `\box255`), so the rest is numbered
-/// apart by them: the rerun rejoins with the last run's state renumbered by vertex sites, and
-/// ends with a full run's graph and facts.
-/// Bug pinned: states were compared by their page count and their counts of vertices, so a run
-/// that broke one page more before the meet rejoined at no line ("mode or pages", then "graph").
+/// Intuition: a rerun may break more pages before it meets the last run (a label it now knows asks for a break).
+/// The page count is the machine's own, read by no TeX code: the page counter TeX sees is a binding, compared
+/// as one. States differing by that count go on alike. Each break also makes vertices (`\outputpenalty`,
+/// `\box255`), so the rerun rejoins the last run's state renumbered by vertex sites and ends with a full
+/// run's graph and facts.
+/// Bug pinned: states were compared by page count and vertex counts, so a run that broke one page more before
+/// the meet rejoined at no line ("mode or pages", then "graph").
 #[test]
 fn a_rerun_rejoins_the_last_run_past_a_page_only_it_ships() {
     if !installed() {
@@ -637,19 +623,19 @@ fn a_rerun_rejoins_the_last_run_past_a_page_only_it_ships() {
     assert_eq!(graph_and_facts(&a), graph_and_facts(&full), "the rejoined run's graph and facts are a full run's");
 }
 
-/// A run's vertex count, its edges by their ends' sites, and its counts of definitions,
-/// expansions and occurrences: what a rerun that rejoined the last one must end with as a full one.
+/// A run's vertex count, its edges by their ends' sites, and its counts of definitions, expansions and
+/// occurrences: what a rerun that rejoined the last one must end with, as a full run does.
 fn graph_and_facts(a: &Analysis) -> (usize, std::collections::BTreeSet<String>, [usize; 3]) {
     let counts = [a.facts.defs.len(), a.facts.expansions.len(), a.facts.occurrences.len()];
     (a.graph.len(), crate::package_cache::edges(a), counts)
 }
 
-/// Intuition: an edit is a change of a file the user wrote. A file the build writes and reads
-/// back under a name of its own (a note column's `.slnc`) changes from run to run: that is the
-/// build, and the read log sends the rerun back before its read. Bug pinned: such a file
-/// counted as a text of the project, so a rerun after which only it had changed was taken for
-/// an edit of it: the run first ran the old text again to place checkpoints around the "edit"
-/// (a thesis: 18.5 s of build run 3) and numbered its lists and names as an edit's run does.
+/// Intuition: an edit is a change of a file the user wrote. A file the build writes and reads back under its own
+/// name (a note column's `.slnc`) changes from run to run: that is the build, and the read log sends the rerun
+/// back before its read.
+/// Bug pinned: such a file counted as a project text, so a rerun after which only it had changed was taken for
+/// an edit: the run ran the old text again to place checkpoints (a thesis: 18.5 s of build run 3) and numbered
+/// its lists and names as an edit's run does.
 #[test]
 fn a_file_the_build_wrote_is_no_edit_of_the_next_run() {
     if !installed() {
@@ -700,12 +686,10 @@ Four.
     assert_eq!(wrote, (1..=runs).map(|n| n.to_string()).collect::<Vec<_>>());
 }
 
-/// Intuition: a build's second run reads the `.aux` the first wrote. When
-/// the project changes between the runs (a tool writes a `.tex` file next
-/// to the document), the checkpoints and the read log go, and with them the
-/// first run's end: an empty log says nothing changed, so that end was
-/// reused and the second run never read the `.aux`. The bug pinned: a
-/// reference stayed undefined in a document that defines its label.
+/// Intuition: a build's second run reads the `.aux` the first wrote. If the project changes between the runs
+/// (a tool writes a `.tex` file beside the document), the checkpoints and read log go, with the first run's
+/// end. An empty log says nothing changed, so that end was reused and the second run never read the `.aux`.
+/// Bug pinned: a reference stayed undefined in a document that defines its label.
 #[test]
 fn a_project_changed_between_build_runs_still_reads_the_aux() {
     if !installed() {
@@ -729,11 +713,10 @@ fn a_project_changed_between_build_runs_still_reads_the_aux() {
     );
 }
 
-/// Intuition: a float numbered per page reads its page from the `.aux` (a thesis template's
-/// `\curpgnum`). Run 1 has no page and numbers `0/n`, run 2 numbers by the pages run 1 wrote,
-/// run 3 writes the same `.aux`: three runs, as pdflatex takes. Pins that the build settles
-/// and does not flip between the page-less and the paged numbers (suspected on a thesis whose
-/// fourth run was only cut by `limits.seconds`).
+/// Intuition: a float numbered per page reads its page from the `.aux` (a thesis template's `\curpgnum`).
+/// Run 1 has no page and numbers `0/n`, run 2 by the pages run 1 wrote, run 3 writes the same `.aux`: three runs,
+/// as pdflatex takes. Pins that the build settles and does not flip between page-less and paged numbers
+/// (suspected on a thesis whose fourth run was cut by `limits.seconds`).
 #[test]
 fn floats_numbered_per_page_settle_as_pdflatex_does() {
     if !installed() {
@@ -769,11 +752,11 @@ fn floats_numbered_per_page_settle_as_pdflatex_does() {
     assert!(text_of(&analysis, "r@c").starts_with("{2/1}{2}"), "{}", text_of(&analysis, "r@c"));
 }
 
-/// Intuition: a build widens a written line to the join of its texts only once reruns
-/// changed it again (a page that keeps moving). Here run 2 writes a width measured from the
-/// list run 1 wrote, run 3 measures the renumbered list once more: one change, as in TeX's
-/// third run, so run 4 reads it exact. Bug pinned: any line run 3 changed was joined with
-/// run 2's, so a thesis's list of figures read a number width of `1<digit>pt` from then on.
+/// Intuition: a build widens a written line to the join of its texts only once reruns changed it again (a page
+/// that keeps moving). Run 2 writes a width measured from run 1's list, run 3 measures the renumbered list once
+/// more: one change, as in TeX's third run, so run 4 reads it exact.
+/// Bug pinned: any line run 3 changed was joined with run 2's, so a thesis's list of figures read a width of
+/// `1<digit>pt` from then on.
 #[test]
 fn a_line_changed_once_after_the_second_run_stays_exact() {
     if !installed() {
@@ -802,8 +785,8 @@ fn a_line_changed_once_after_the_second_run_stays_exact() {
     assert_eq!(text_of(&analysis, "PQ"), "5.00002pt");
 }
 
-/// A known document is one path however often the editor builds it: the
-/// second build reads the files the first left, which hold what it writes.
+/// A known document is one path however often the editor builds it: the second build reads the files the
+/// first left, which hold what it writes.
 #[test]
 fn a_known_document_built_again_typesets_one_path() {
     if !installed() {
@@ -831,10 +814,8 @@ fn a_known_document_built_again_typesets_one_path() {
     }
 }
 
-/// An edit inside a body read as one argument (a beamer frame) resumes, the
-/// next time, inside the document before that body: the run on the way to
-/// the edited line keeps a checkpoint shortly before it, and says what a
-/// full run says.
+/// An edit inside a body read as one argument (a beamer frame) resumes, next time, in the document before that
+/// body: the run on the way to the edited line keeps a checkpoint shortly before it, and says what a full run says.
 #[test]
 fn an_edit_in_a_collected_body_resumes_before_it() {
     if !installed() {
@@ -882,9 +863,8 @@ fn an_edit_in_a_collected_body_resumes_before_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A package's look-ahead (`\usepackage`'s `\@ifnextchar[`) that holds the
-/// `\begin` of the next line still leaves a restart point before the line
-/// that opens the document: the build's rerun does not load the package again.
+/// A package's look-ahead (`\usepackage`'s `\@ifnextchar[`) that holds the `\begin` of the next line still
+/// leaves a restart point before the line opening the document: the rerun does not load the package again.
 #[test]
 fn a_rerun_after_a_package_with_look_ahead_resumes_where_the_document_begins() {
     if !installed() {
@@ -918,15 +898,12 @@ A fourth paragraph, the last one.
 \end{document}
 ";
 
-/// After an edit, a run that resumes before it checks, at each later line the
-/// last run kept a checkpoint on, whether its state is the last run's again.
-/// Then the last run's rest is reused, with this run's facts up to there
-/// (`Checkpoints::converged`). A word in a paragraph changes no binding, mode
-/// or file written, so the states meet on the next line. A changed definition
-/// keeps them apart up to the last line that reads it: the rest never touched the
-/// name, so it ends as the edit bound it. A changed label the `.aux` gets or a page
-/// grown longer keeps them apart. An inserted line moves every later place, so the
-/// rest is run again. In every case the result is a full run's.
+/// After an edit, a run resuming before it checks at each later line the last run kept a checkpoint on whether
+/// its state equals the last run's again. If so, the last run's rest is reused with this run's facts up to
+/// there (`Checkpoints::converged`). A word in a paragraph changes no binding, mode or file written, so the
+/// states meet on the next line. A changed definition keeps them apart up to the last line reading it, and a
+/// changed label the `.aux` gets, or a page grown longer, does too. An inserted line moves every later place,
+/// so the rest runs again. The result is always a full run's.
 #[test]
 fn a_run_after_an_edit_reuses_the_last_runs_rest_only_when_the_states_meet() {
     if !installed() {
@@ -979,8 +956,8 @@ fn a_run_after_an_edit_reuses_the_last_runs_rest_only_when_the_states_meet() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A word changed in the argument of the document's own macro, the commonest edit there is. The run remembered that
-/// call to the end, as the last one with an argument, so the states never met again and each such edit ran all
+/// A word changed in the argument of the document's own macro, the commonest edit. The run remembered that call
+/// to the end, as the last one with an argument, so the states never met again and each such edit ran all
 /// pages after it. The call matters only to the tokens of its own line.
 #[test]
 fn an_edit_in_an_argument_meets_the_last_run_on_the_next_page() {
@@ -1006,10 +983,9 @@ fn an_edit_in_an_argument_meets_the_last_run_on_the_next_page() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A `\title` is rendered aside (`Machine::aside`) on a copy of the state, which starts
-/// without the last uses of the names. Put back, the run then noted no use from there on,
-/// so after an edit of a definition the last run's rest seemed to read no name the edit
-/// changed: the rest was spliced before the line that reads it. It must meet past that line.
+/// `\title` is rendered aside (`Machine::aside`) on a copy of the state, which starts without the last uses of
+/// the names. Put back, the run noted no use from there on, so after an edit of a definition the rest seemed to
+/// read no name the edit changed: it was spliced before the line reading it. It must meet past that line.
 #[test]
 fn a_title_keeps_the_uses_a_splice_checks() {
     if !installed() {
@@ -1035,12 +1011,10 @@ fn a_title_keeps_the_uses_a_splice_checks() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A word typed in a paragraph leaves nothing a later line reads, so the run
-/// after it reuses the last run's rest from a later line on: `Text`'s offsets
-/// into the characters set move by the word's change in length. The line right
-/// after the paragraph may not meet yet: the `\par` call open there recorded
-/// the edited line's width. Typing on, each run meets the one before at the
-/// checkpoint it kept where it met its own predecessor.
+/// A word typed in a paragraph leaves nothing a later line reads, so the next run reuses the last run's rest
+/// from a later line on: `Text`'s offsets into the characters set move by the word's change in length. The line
+/// right after the paragraph may not meet yet: the `\par` call open there recorded the edited line's width.
+/// Typing on, each run meets the one before at the checkpoint it kept where it met its predecessor.
 #[test]
 fn a_word_typed_in_a_paragraph_reuses_the_last_runs_rest() {
     if !installed() {
@@ -1067,10 +1041,9 @@ fn a_word_typed_in_a_paragraph_reuses_the_last_runs_rest() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A word typed that is shorter or longer than the one it replaces moves every
-/// later character's offset, and the counts of tokens taken and assignments
-/// made. Whether or not the runs meet (here the page builder's item count
-/// differs to the page end, so they do not), the result is the full run's.
+/// A word typed that is shorter or longer than the one it replaces moves every later character's offset and the
+/// counts of tokens taken and assignments made. Whether or not the runs meet (here the page builder's item count
+/// differs to the page end, so they do not), the result is a full run's.
 #[test]
 fn a_longer_word_typed_in_a_paragraph_gives_the_full_runs_result() {
     if !installed() {
@@ -1091,8 +1064,7 @@ fn a_longer_word_typed_in_a_paragraph_gives_the_full_runs_result() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The typeset rows of `path`'s lines `lo..=hi`, without the page order: a paragraph the page
-/// builder still holds has none yet.
+/// The typeset rows of `path`'s lines `lo..=hi`, without page order: a paragraph the page builder still holds has none yet.
 fn rows_in(analysis: &Analysis, path: &str, lo: u32, hi: u32) -> Vec<satex::queries::query::Record> {
     use satex::queries::query::{Filter, Query, run};
     (run(analysis, Query::Typeset, &Filter::Always).into_iter())
@@ -1107,14 +1079,12 @@ fn rows_in(analysis: &Analysis, path: &str, lo: u32, hi: u32) -> Vec<satex::quer
         .collect()
 }
 
-/// An edit inside a paragraph runs that paragraph first, from the checkpoint the full run
-/// resumes from, up to the paragraph's end (`RunHooks::preview`): TeX breaks a paragraph into lines
-/// from the state at its start and its own text, so its rows are the full run's. Pins: the
-/// playground waited for the whole run (and the page builder holds the paragraph until the
-/// page ships, so the runs never meet earlier); a longer word and a word in the last
-/// paragraph are covered too. The preview is the run itself up to the paragraph's end, handed on
-/// there while the run goes on (it ran the paragraph twice before); the main file's last paragraph
-/// ends with the run, so the run's own rows are its preview and none is handed on early.
+/// An edit inside a paragraph runs that paragraph first, from the checkpoint a full run resumes from, up to the
+/// paragraph's end (`RunHooks::preview`): TeX breaks a paragraph into lines from its start state and text, so its
+/// rows are the full run's. Pins: the playground waited for the whole run, since the page builder holds the
+/// paragraph until the page ships. A longer word and a word in the last paragraph are covered too. The preview is
+/// the run itself up to the paragraph's end, handed on while the run goes on (it ran the paragraph twice before);
+/// the main file's last paragraph ends with the run, so its rows are the run's own and none is handed on early.
 #[test]
 fn a_paragraph_run_first_typesets_the_edited_paragraph_as_the_full_run() {
     if !installed() {
@@ -1171,12 +1141,11 @@ fn paragraph_rows(analysis: &Analysis) -> Vec<satex::queries::query::Record> {
         .collect()
 }
 
-/// After an edit, the run hands on a whole provisional analysis as soon as its state equals
-/// the last run's apart from the page being built (`RunHooks::provisional`): the rows after are the last
-/// run's, its page breaks marked not exact. Every paragraph row equals a full run's, so the
-/// Typeset view shows the whole document long before the exact run ends. Bug pinned: the
-/// view waited for the exact run, which the page builder keeps from meeting the last one
-/// until the page ships.
+/// After an edit, the run hands on a whole provisional analysis once its state equals the last run's apart from
+/// the page being built (`RunHooks::provisional`): the rows after are the last run's, with page breaks marked
+/// not exact. Every paragraph row equals a full run's, so the Typeset view shows the document long before the
+/// exact run ends. Bug pinned: the view waited for the exact run, which the page builder keeps from meeting the
+/// last one until the page ships.
 #[test]
 fn a_lax_page_model_reuses_the_rest_of_the_last_run() {
     if !installed() {
@@ -1190,9 +1159,8 @@ fn a_lax_page_model_reuses_the_rest_of_the_last_run() {
     let mut checkpoints = Checkpoints::new(&cfg).every(64);
     checkpoints.analyze(PARAGRAPHS, &main);
     let mut text = PARAGRAPHS.to_string();
-    // A word in a paragraph: the states meet once the page differs only in what it holds.
-    // Dropping a word may move an output routine (on a cold cache it does here): no
-    // provisional run then may be, the exact one stands alone. None is ever wrong.
+    // A word in a paragraph: the states meet once the page differs only in what it holds. Dropping a word may
+    // move an output routine (on a cold cache it does here): then no provisional run may be handed on, the exact one stands alone.
     for (was, now, met) in [("the edits change", "an edit changed", Some(true)), ("a few words", "few words", None)] {
         text = text.replacen(was, now, 1);
         std::fs::write(&main, &text).unwrap();
@@ -1214,10 +1182,9 @@ fn a_lax_page_model_reuses_the_rest_of_the_last_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Every checkpoint copies what grows along the document (graph, facts,
-/// sites), so a long document's checkpoints took several times the run's own
-/// memory.  `limits.checkpoint_memory` bounds what they copy together, and a
-/// rerun from the fewer that stay says what a full run says.
+/// Every checkpoint copies what grows along the document (graph, facts, sites), so a long document's checkpoints
+/// took several times the run's own memory. `limits.checkpoint_memory` bounds what they copy together; a rerun
+/// from the fewer that stay still says what a full run says.
 #[test]
 fn checkpoints_stay_within_their_memory() {
     if !installed() {
@@ -1252,11 +1219,10 @@ fn checkpoints_stay_within_their_memory() {
     assert_eq!(first_difference(&said(&incremental), &said(&full)), None);
 }
 
-/// The last run's rest is reused only where it read nothing that changed. Here the chapter is
-/// read twice: after an edit in it the run resumes before its first reading, and on the lines
-/// between the two readings its state equals the last run's, whose rest read the old chapter
-/// again. Pins: a run resumed before the edited file was opened (a checkpoint kept where the
-/// document begins) spliced the last run's end at a line before the file, with the old text.
+/// The last run's rest is reused only where it read nothing that changed. Here the chapter is read twice: after
+/// an edit the run resumes before its first reading, and between the two readings its state equals the last
+/// run's, whose rest read the old chapter again. Pins: a run resumed before the edited file was opened (a
+/// checkpoint where the document begins) spliced the last run's end at a line before the file, with the old text.
 #[test]
 fn a_rest_that_reads_the_edited_file_runs_again() {
     if !installed() {
@@ -1289,9 +1255,9 @@ fn a_rest_that_reads_the_edited_file_runs_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A report of `chapters` included chapters, each with `sections` sections of five blocks: a
-/// paragraph that cites an equation, a numbered claim with references, an equation, a list
-/// with a footnote, and a figure. What a thesis is made of, small enough to run in seconds.
+/// A report of `chapters` chapters, each with `sections` sections of five blocks: a paragraph citing an equation,
+/// a numbered claim with references, an equation, a list with a footnote, and a figure. Thesis-shaped, small
+/// enough to run in seconds.
 fn report(chapters: usize, sections: usize) -> Vec<(String, String)> {
     let words = "Some words that fill a paragraph of text across a few lines on the page here";
     let mut main = String::from(
@@ -1321,11 +1287,11 @@ fn report(chapters: usize, sections: usize) -> Vec<(String, String)> {
     files
 }
 
-/// A word typed in a paragraph of one chapter of a long report runs that paragraph again, no
-/// more: the run resumes at the edited line, meets the last run on the first line past the
-/// paragraph, and takes the rest from it. The first edit at a place first runs the old text
-/// again from the checkpoint before it, to place those two states; the next ones find them.
-/// Pins: every typed word ran the document from `\begin{document}` to its end (a thesis: minutes).
+/// A word typed in a paragraph of one chapter of a long report runs that paragraph again, no more: the run
+/// resumes at the edited line, meets the last run on the first line past the paragraph, and takes the rest from
+/// it. The first edit at a place first runs the old text from the checkpoint before it, to place those two
+/// states; the next ones find them. Pins: every typed word ran the document from `\begin{document}` to its end
+/// (a thesis: minutes).
 #[test]
 fn a_word_typed_in_a_chapter_of_a_long_report_runs_its_paragraph() {
     if !installed() {
@@ -1366,12 +1332,11 @@ fn a_word_typed_in_a_chapter_of_a_long_report_runs_its_paragraph() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a run that resumes inside an edited file reads the rest of the new text, so what it
-/// read of that file is the new text. Every checkpoint taken after the file is closed stands on
-/// that read. Bug pinned (a thesis): the read log kept the entry of the text before the edit. So after
-/// one typed word in a chapter no checkpoint of a later chapter held any more: a word typed two
-/// chapters on resumed inside the first edited chapter (446 M steps, 150 to 180 s), and opening a
-/// file in the editor, which changes no text, ran the rest of the document again (101 s).
+/// Intuition: a run resuming inside an edited file reads the rest of the new text, so what it read of that file
+/// is the new text. Every checkpoint taken after the file closes stands on that read.
+/// Bug pinned (a thesis): the read log kept the entry of the text before the edit, so after one typed word in a
+/// chapter no checkpoint of a later chapter held: a word typed two chapters on resumed inside the first edited
+/// chapter (446M steps, 150 to 180 s), and opening a file, which changes no text, ran the rest again (101 s).
 #[test]
 fn an_edit_in_a_later_chapter_resumes_there_after_an_edit_in_an_earlier_one() {
     if !installed() {
@@ -1413,9 +1378,9 @@ impl Lcg {
     }
 }
 
-/// One random edit of `text` as typed in the editor: a word inserted, a character appended,
-/// a word deleted, a line doubled or a blank line added. Only body lines change, after `\begin{document}`
-/// (or anywhere in a file without one), never the last one, so the document still ends.
+/// One random edit of `text` as typed: a word inserted, a character appended, a word deleted, a line doubled or a
+/// blank line added. Only body lines change, after `\begin{document}` (or anywhere in a file without one), never
+/// the last one, so the document still ends.
 fn random_edit(text: &str, rng: &mut Lcg, n: usize) -> String {
     let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
     let body = lines.iter().position(|l| l.starts_with("\\begin{document}")).map_or(0, |i| i + 1);
@@ -1442,11 +1407,11 @@ fn random_edit(text: &str, rng: &mut Lcg, n: usize) -> String {
     lines.join("\n")
 }
 
-/// Random edit sequences, each built as the editor builds it (checkpoints kept across edits, the
-/// build's files left for the next build), say what a fresh build of the same files says, step
-/// for step. The model of the LSP test `typing_a_command_ends_with_the_fresh_run_s_findings`, over
-/// every kind of incremental reuse at once: a resume before the edit, a splice of the last run's
-/// rest where the states meet, a rerun after the `.aux` changed. Pins any reuse that is not exact.
+/// Random edit sequences, each built as the editor builds it (checkpoints kept across edits, build files left
+/// for the next build), must say what a fresh build of the same files says, step for step. The model of the LSP
+/// test `typing_a_command_ends_with_the_fresh_run_s_findings`, over every kind of incremental reuse at once: a
+/// resume before the edit, a splice of the last run's rest where states meet, a rerun after the `.aux` changed.
+/// Pins any reuse that is not exact.
 #[test]
 fn random_edit_sequences_build_what_a_fresh_build_does() {
     if !installed() {
@@ -1511,9 +1476,8 @@ fn random_edit_sequences_build_what_a_fresh_build_does() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A document the rules whose findings stand across an edit ([`satex::linter::Kept`]) each
-/// find something in: a macro nothing uses and one that calls itself with no test, in the
-/// main file, and a label given twice, in the chapter the edits are typed into.
+/// A document whose rules' findings stand across an edit ([`satex::linter::Kept`]) each find something in it: an
+/// unused macro, a self-calling macro with no test (main file), and a label given twice (the chapter edited).
 const FOUND: [(&str, &str); 2] = [
     (
         "main.tex",
@@ -1525,12 +1489,10 @@ const FOUND: [(&str, &str); 2] = [
     ),
 ];
 
-/// Intuition: a word typed into a paragraph changes what is typeset, nothing a rule about
-/// definitions, recursion or labels reads. Their findings are kept from the lint before
-/// ([`satex::linter::Kept`]), also where the word moves a `\ref` on its line. They are found
-/// anew where the edit touches what they read: a finding on the edited line (its place
-/// moved), a file the rule read for a fix, a label or a definition typed. Each time the
-/// findings are those of a lint that keeps nothing.
+/// Intuition: a word typed into a paragraph changes what is typeset, nothing read by rules about definitions,
+/// recursion or labels. Their findings are kept from the lint before ([`satex::linter::Kept`]), also where the
+/// word moves a `\ref` on its line. They are found anew only where the edit touches what they read: a finding
+/// on the edited line, a file a rule read for a fix, a label or definition typed.
 /// Pins: every rule ran over the whole document after each typed character.
 #[test]
 fn findings_stand_across_a_typed_word_only_where_it_left_what_they_read() {
@@ -1585,15 +1547,12 @@ fn findings_stand_across_a_typed_word_only_where_it_left_what_they_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A book: about 500 pages of generated paragraphs in sections (doc/site/e2e/kinds/big.mjs
-/// builds the same for the playground). A word typed in its middle must not cost a run of the
-/// book: the run resumes at the edit, meets the last run a page on and takes that run's rest.
-/// Counted in steps, so the bound holds on a loaded machine; the seconds are printed.
-/// Pins the whole chain on a large input: checkpoints kept within their number and memory,
-/// placed around the edit, the splice of the rest. It was red: the book records over a
-/// million list items, past half of the old bound (2^21, now `limits.list_items`), where a
-/// run after an edit numbers its lists apart from the last run's and can never take its rest:
-/// every typed word ran the second half of the book again (2.6M steps for 2 thousand).
+/// A book of about 500 pages of generated paragraphs in sections (`doc/site/e2e/kinds/big.mjs` builds the same
+/// for the playground). A word typed in its middle must not cost a run of the book: the run resumes at the edit,
+/// meets the last run a page on and takes that run's rest. Counted in steps, so the bound holds on a loaded
+/// machine; the seconds are printed. Pins the whole chain on a large input. It was red: the book records over a
+/// million list items, past half of the old bound (2^21, now `limits.list_items`), so a run after an edit
+/// numbered its lists apart and never took its rest: every typed word ran the second half again (2.6M steps for 2 thousand).
 #[test]
 fn a_word_typed_in_a_book_runs_a_small_share() {
     if !installed() {
@@ -1671,12 +1630,11 @@ fn a_word_typed_in_a_book_runs_a_small_share() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A checkpoint stands where a line of the document starts. A line that ends in a control
-/// word never showed one: TeX skips the line's end with the blanks after the name (tex.web
-/// § 347), so the run goes from the end of one command straight into the next. Such an end is
-/// as good as the next line's start ([`Mouth::quiet_line_mark`]). Pins: a document whose body
-/// is commands, one per line (`\Blinddocument` many times, 470 pages), kept no checkpoint
-/// after `\begin{document}`, and a word typed near its end ran the whole body again.
+/// A checkpoint stands where a line of the document starts. A line ending in a control word never showed one:
+/// TeX skips the blanks after the name (tex.web § 347), so the run goes from one command's end into the next.
+/// Such an end is as good as the next line's start ([`Mouth::quiet_line_mark`]).
+/// Pins: a body of one command per line (`\Blinddocument` many times, 470 pages) kept no checkpoint after
+/// `\begin{document}`, so a word typed near its end ran the whole body again.
 #[test]
 fn a_body_of_command_lines_resumes_near_the_edit() {
     if !installed() {
@@ -1714,13 +1672,12 @@ fn a_body_of_command_lines_resumes_near_the_edit() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A run after an edit keeps a checkpoint at the first line past each of the next pages it
-/// ships (`AFTER_EDIT`): the page holding the edited paragraph is where the states meet again,
-/// the page builder holds that paragraph until then (a chapter's `\clearpage` here). So the
-/// next edit there meets this run one page on and splices the rest, a small share of the
-/// document's steps, with the full run's result. Pins: the next stale checkpoint was an eighth of the step spacing away, and
-/// on a long thesis (few checkpoints within the memory budget) a typed word ran the rest of the
-/// document again.
+/// A run after an edit keeps a checkpoint at the first line past each of the next pages it ships (`AFTER_EDIT`).
+/// The page holding the edited paragraph is where states meet again, since the page builder holds that paragraph
+/// until then (a chapter's `\clearpage` here). So the next edit there meets this run one page on and splices the
+/// rest: a small share of the steps, with a full run's result.
+/// Pins: the next stale checkpoint was an eighth of the step spacing away, and on a long thesis (few checkpoints
+/// within the memory budget) a typed word ran the rest of the document again.
 #[test]
 fn a_second_edit_meets_the_last_run_a_page_on() {
     if !installed() {
@@ -1765,11 +1722,11 @@ fn a_second_edit_meets_the_last_run_a_page_on() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// An edit in a file read by `\include` resumes inside it, with the full run's result.
-/// `\include` tests the file before it reads it (`\IfFileExists`, l3file's `\file_full_name:n`,
-/// asks for its size): the size is one unknown number per file, so the test reads nothing an
-/// edit changes. Pins: the size was read as the file's text, the file counted as read twice,
-/// and a thesis of included chapters ran from `\begin{document}` again for every typed word.
+/// An edit in a file read by `\include` resumes inside it, with a full run's result. `\include` tests the file
+/// before reading it (`\IfFileExists`, l3file's `\file_full_name:n`, which asks for its size): the size is one
+/// unknown number per file, so the test reads nothing an edit changes.
+/// Pins: the size was read as the file's text, counting the file as read twice, so a thesis of included chapters
+/// ran from `\begin{document}` again for every typed word.
 #[test]
 fn an_edit_in_an_included_file_resumes_where_it_is_included() {
     if !installed() {
@@ -1802,10 +1759,9 @@ fn an_edit_in_an_included_file_resumes_where_it_is_included() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: `\openin` only opens a file (tex.web § 1275), its first `\read` takes the text, so
-/// `\openin` + `\ifeof` (TeX Live 2022's `\IfFileExists`) asks only whether the file is there.
-/// An edit in the file then resumes inside it. Bug: `\openin` read the whole text, so the file
-/// counted as read twice and every checkpoint in it fell with the edit.
+/// Intuition: `\openin` only opens a file (tex.web § 1275); its first `\read` takes the text, so `\openin` with
+/// `\ifeof` (TeX Live 2022's `\IfFileExists`) asks only whether the file is there. An edit then resumes inside it.
+/// Bug: `\openin` read the whole text, so the file counted as read twice and every checkpoint in it fell with the edit.
 #[test]
 fn an_edit_in_a_file_tested_by_openin_resumes_inside_it() {
     if !installed() {
@@ -1833,11 +1789,10 @@ fn an_edit_in_a_file_tested_by_openin_resumes_inside_it() {
     }
 }
 
-/// A build that makes its kernel and class caches and the next build, served from them, say
-/// the same, row for row. An edit's rerun resumes from the first build's checkpoints and
-/// splices its rest, so any row the two kinds of run record differently breaks the rerun.
-/// Pins: the cold run went on from the kernel capture, whose names share macro bodies, so kept
-/// call effects (keyed by body) were replayed elsewhere than warm, and a replay counted no uses.
+/// A build making its kernel and class caches, and the next build served from them, must say the same, row for
+/// row. An edit's rerun resumes from the first build's checkpoints and splices its rest, so any row the two kinds
+/// of run record differently breaks it. Pins: the cold run went on from the kernel capture, whose names share
+/// macro bodies, so kept call effects (keyed by body) replayed elsewhere than warm, and a replay counted no uses.
 #[test]
 fn a_report_built_with_its_caches_says_what_one_served_from_them_says() {
     if !installed() {
@@ -1859,11 +1814,9 @@ fn a_report_built_with_its_caches_says_what_one_served_from_them_says() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: inserting an overlay command into a beamer frame is one edit,
-/// and the build that resumes before it must say what a build from nothing
-/// says. Pins a resumed build of an approximated beamer document (unknown
-/// colour names, errors on undecided paths) that published other findings
-/// than a fresh one: found by the LSP edit-sequence driver (cex-edit).
+/// Intuition: inserting an overlay command into a beamer frame is one edit; the build resuming before it must say
+/// what a build from nothing says. Pins a resumed build of an approximated beamer document (unknown colour names,
+/// errors on undecided paths) that published other findings than a fresh one (found by the LSP edit-sequence driver, cex-edit).
 #[test]
 fn a_resumed_beamer_build_after_an_overlay_edit_says_what_a_fresh_build_says() {
     if !installed() {
@@ -1886,10 +1839,9 @@ fn a_resumed_beamer_build_after_an_overlay_edit_says_what_a_fresh_build_says() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: the editor's build after an edit starts from the files the
-/// last build left, and must say what a build from no files says. Pins an
-/// `\include` commented out: the chapter's label stayed in the run's facts
-/// (no undefined reference), which a fresh `satex lint` reports.
+/// Intuition: the editor's build after an edit starts from the files the last build left, and must say what a build
+/// from no files says. Pins an `\include` commented out: the chapter's label stayed in the run's facts (no undefined
+/// reference), which a fresh `satex lint` reports.
 #[test]
 fn an_include_commented_out_builds_what_a_fresh_build_does() {
     if !installed() {
@@ -1914,11 +1866,9 @@ fn an_include_commented_out_builds_what_a_fresh_build_does() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a name built around a number's unknown digits is one name per
-/// number, whichever run builds it. Pins the name spelling the number
-/// token's index: a run resumed after an edit numbers its new names after
-/// the last run's, so `\__seq_map_<n>:w` was another name than in a fresh
-/// build (the beamer red's first difference).
+/// Intuition: a name built around a number's unknown digits is one name per number, whichever run builds it. Pins
+/// the name spelling the number token's index: a run resumed after an edit numbered its new names after the last
+/// run's, so `\__seq_map_<n>:w` was another name than in a fresh build (the beamer red's first difference).
 #[test]
 fn a_name_around_unknown_digits_is_spelled_alike_after_a_resume() {
     if !installed() {
@@ -1945,9 +1895,9 @@ fn a_name_around_unknown_digits_is_spelled_alike_after_a_resume() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: the status line says where the run reads (`slides.tex:13`); a line past the file's end names a place
-/// that does not exist. Pins the playground's `slides.tex:1695` on an 18-line beamer file during a build's second run
-/// after an edit (userrun j13): the innermost file frame's line climbed past the file.
+/// Intuition: the status line says where the run reads (`slides.tex:13`); a line past the file's end names no place.
+/// Pins the playground's `slides.tex:1695` on an 18-line beamer file during a build's second run after an edit
+/// (userrun j13): the innermost file frame's line climbed past the file.
 #[test]
 fn progress_never_names_a_line_past_the_file() {
     if !installed() {
@@ -1980,14 +1930,12 @@ fn progress_never_names_a_line_past_the_file() {
     assert!(past.is_empty(), "{} of {} statuses past line {lines}: {past:?}", past.len(), seen.len());
 }
 
-/// Letters typed into a paragraph whose lines are not known (it holds a kern of unknown
-/// width), with paragraphs and no page break after it: the run
-/// meets the last one on a line of the same page and takes its rest, with a full run's result.
-/// Such a paragraph is 1 to n lines, n bounded by its breakpoints; the bound is rounded up to
-/// a power of two, so one more letter moves it at most once in a while (here: at most once
-/// in the four letters).
-/// Pins: every typed letter raised the bound, and the page's length with it, so the runs met
-/// only past the next forced page break (a thesis chapter: 12M to 109M steps per typed word).
+/// Letters typed into a paragraph whose line count is not known (it holds a kern of unknown width), with
+/// paragraphs and no page break after it: the run meets the last one on a line of the same page and takes its
+/// rest, with a full run's result. Such a paragraph is 1 to n lines, n bounded by its breakpoints, rounded up to
+/// a power of two: one more letter moves the bound at most once in a while (here: once in four letters).
+/// Pins: every typed letter raised the bound, and the page's length with it, so runs met only past the next
+/// forced page break (a thesis chapter: 12M to 109M steps per typed word).
 #[test]
 fn letters_typed_into_a_paragraph_of_unknown_lines_meet_the_last_run_on_its_page() {
     if !installed() {
@@ -2026,10 +1974,9 @@ fn letters_typed_into_a_paragraph_of_unknown_lines_meet_the_last_run_on_its_page
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A word typed before a call of the document's own macro that reads a label and writes one:
-/// what the run notes of the call (the name read, the line written) stands in the macro's
-/// body, in a line no edit touched, and names the call, which moved along its line. The
-/// run takes these rows as its own and meets the last run after the paragraph.
+/// A word typed before a call of the document's own macro that reads and writes one label: the run's notes of the
+/// call (name read, line written) stand in the macro's body, in a line no edit touched, and name the call, which
+/// moved along its line. The run takes these rows as its own and meets the last run after the paragraph.
 /// Guards the class (rows of a moved call); green before, no bug of its own.
 #[test]
 fn a_word_typed_before_a_macro_call_that_reads_a_label_meets_the_last_run() {
@@ -2073,14 +2020,12 @@ fn a_word_typed_before_a_macro_call_that_reads_a_label_meets_the_last_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The caret stands on a line before anything is typed there. A server places that line's
-/// checkpoints while it is idle ([`Checkpoints::place_at`]): a run of the unchanged text from
-/// the last checkpoint before the line, which keeps one at the line and some past it. The
-/// first word typed there then resumes at its line and meets the last run after its
-/// paragraph, as every later word does, with a full run's result. Placing again at the
-/// same line places nothing.
-/// Pins: the first edit at a place ran the old text again from the last kept checkpoint
-/// before it while the user waited (a thesis: 24M steps, 5 s, before the edit's own run).
+/// The caret stands on a line before anything is typed there. A server places that line's checkpoints while idle
+/// ([`Checkpoints::place_at`]): a run of the unchanged text from the last checkpoint before it, keeping one at the
+/// line and some past it. The first word typed there resumes at its line and meets the last run after its
+/// paragraph, as every later word does, with a full run's result. Placing again at the same line places nothing.
+/// Pins: the first edit at a place ran the old text from the last kept checkpoint before it while the user waited
+/// (a thesis: 24M steps, 5 s, before the edit's own run).
 #[test]
 fn checkpoints_placed_at_the_caret_make_the_first_edit_run_its_paragraph() {
     if !installed() {
@@ -2128,12 +2073,10 @@ fn checkpoints_placed_at_the_caret_make_the_first_edit_run_its_paragraph() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A paragraph typed into between generated sections (`blindtext`): every later line's text
-/// comes from a package, so the last character the document itself set stays on the edited
-/// line, and the edit's own characters move it. Typing on, each run still meets the last one
-/// after the paragraph and splices its rest, with a full run's result.
-/// Pins: the run never met the last one ("a place on the edited lines"), and every keystroke
-/// ran the rest of the document again.
+/// A paragraph typed between generated sections (`blindtext`): every later line's text comes from a package, so
+/// the last character the document itself sets stays on the edited line, and the edit's characters move it.
+/// Typing on, each run still meets the last one after the paragraph and splices its rest, with a full run's result.
+/// Pins: the run never met the last one ("a place on the edited lines"), and every keystroke ran the rest again.
 #[test]
 fn letters_typed_between_generated_sections_meet_the_last_run() {
     if !installed() {
@@ -2194,20 +2137,20 @@ fn rows_agree(name: &str, body: &str) -> Analysis {
     on
 }
 
-/// Intuition: the `\x` in `\two` is one site. After a redefinition its call reads another
-/// definition, so the row of its last time must not answer. The same where one command defines it
-/// again: the definition is the one read before, its maker is another call. Bug class pinned: a
-/// row kept by the site alone loses the read of the new definition, or the edge to its maker.
+/// Intuition: the `\x` in `\two` is one site. After a redefinition its call reads another definition, so the row of
+/// its last time must not answer. Likewise where one command defines it again: the definition read is the one
+/// before, its maker another call. Bug class pinned: a row kept by the site alone loses the read of the new
+/// definition, or the edge to its maker.
 #[test]
 fn a_call_site_reads_the_definition_made_since_its_last_time() {
     rows_agree("redefined", "\\def\\x{1}\\def\\two{\\x}\n\\two\n\\two\n\\def\\x{2}\n\\two\n\\two\n");
     rows_agree("made again", "\\def\\mk{\\def\\x{1}}\\def\\two{\\x}\n\\mk\n\\two\n\\two\n\\mk\n\\two\n\\two\n");
 }
 
-/// Intuition: the `\x` in `\leaf` is one site for every call from the file that gets there, and
-/// each of them expands it: the row answers, the edge from the new caller is still made. An `\x`
-/// handed to two macros is one site within two calls, which read it each. Bug class pinned: a row
-/// that answers for another caller loses that caller's edge, or a name its caller calls.
+/// Intuition: the `\x` in `\leaf` is one site for every call from the file that reaches it, and each of them expands
+/// it: the row answers, the edge from the new caller is still made. An `\x` handed to two macros is one site within
+/// two calls, each reading it. Bug class pinned: a row that answers for another caller loses that caller's edge,
+/// or a name its caller calls.
 #[test]
 fn a_call_site_reached_from_two_callers_belongs_to_both() {
     rows_agree("two calls", "\\def\\x{1}\\def\\leaf{\\x}\\def\\a{\\leaf}\\def\\b{\\leaf}\n\\a\n\\b\n\\a\n\\b\n");
@@ -2217,17 +2160,14 @@ fn a_call_site_reached_from_two_callers_belongs_to_both() {
     );
 }
 
-/// Call rows (`call_rows`) leave the graph the run makes without them: the same vertices,
-/// edges in the same order, stored bytes and findings. Intuition: a row only says that a
-/// call's vertex and read edges are there already. Covered: a macro called again at one
-/// site (the row answers), redefined between two calls (other definitions read), run by
-/// another call from the file (other reader), re-made by another call (other maker), under
-/// an undecided test (a control dependency: no row), and an edit resumed from a checkpoint
-/// copy (a copy starts without rows), and a caller redefined at one site between two calls
-/// (what it calls is forgotten, so it is noted again). With kept effects and without: then every
-/// call runs, and most repeats differ in nothing but the call they are read for, whose edges a
-/// row adds itself. A row that answered after any of these
-/// changed would lose a read edge, a side effect edge, or a call graph edge here.
+/// Call rows (`call_rows`) leave the graph the run makes without them: same vertices, edges in the same order,
+/// stored bytes and findings. Intuition: a row says only that a call's vertex and read edges are already there.
+/// Covered: a macro called again at one site (the row answers), redefined between two calls (other definitions
+/// read), run by another call from the file (other reader), re-made by another call (other maker), under an
+/// undecided test (a control dependency: no row), an edit resumed from a checkpoint copy (a copy starts without
+/// rows), and a caller redefined at one site between two calls (what it calls is forgotten, so it is noted again).
+/// With kept effects and without: then every call runs, and most repeats differ only in the call they are read
+/// for, whose edges a row adds itself. A row that answered after any of these changed would lose an edge.
 #[test]
 fn call_rows_keep_the_graph_the_run_keeps() {
     if !installed() {
@@ -2282,13 +2222,12 @@ fn font_number(analysis: &Analysis, name: &str) -> Option<u32> {
     analysis.fonts.iter().find_map(|(&n, f)| (f.name == name).then_some(n))
 }
 
-/// Intuition: a font is numbered by what it is (its file and size), not by when the run first
-/// loads it. A build's second run that loads a font earlier (here behind a label only the
-/// `.aux` of the first run defines) numbers every font as the first run did, so the bindings
-/// that hold font numbers (`\the\font`, `\textfont`, each font's `\u{4}font<n>.*` slots) agree
-/// and a rerun can reuse what the run before did from a checkpoint on.
-/// Bug pinned: fonts were numbered by first load. On a thesis about 490 fonts were numbered
-/// apart between build runs 2 and 3, and no segment of run 3 could reuse run 2's.
+/// Intuition: a font is numbered by what it is (its file and size), not by when a run first loads it. A build's
+/// second run that loads a font earlier (here behind a label only the first run's `.aux` defines) numbers every
+/// font as the first run did, so the bindings holding font numbers (`\the\font`, `\textfont`, each font's
+/// `\u{4}font<n>.*` slots) agree, and a rerun can reuse the run before from a checkpoint on.
+/// Bug pinned: fonts were numbered by first load. On a thesis about 490 fonts were numbered apart between build
+/// runs 2 and 3, and no segment of run 3 could reuse run 2's.
 #[test]
 fn a_font_keeps_its_number_when_a_rerun_loads_it_earlier() {
     if !installed() {
@@ -2321,13 +2260,12 @@ fn a_font_keeps_its_number_when_a_rerun_loads_it_earlier() {
     }
 }
 
-/// Intuition: a rerun meets the run before at a checkpoint where both read the same files at
-/// the same places. A file is the same file by its path, whatever number either run gave it.
-/// Here the third run reads `early.tex` before the chapter (behind a label only the second
-/// run's `.aux` defines), the second run only inside it, so the chapter is numbered apart.
+/// Intuition: a rerun meets the run before at a checkpoint where both read the same files at the same places. A
+/// file is the same by its path, whatever number either run gave it. Here run 3 reads `early.tex` before the
+/// chapter (behind a label only run 2's `.aux` defines), run 2 only inside it, so the chapter is numbered apart.
 /// Runs 2 and 3: run 1 reads no `.aux`, and a state lacking a file the rerun read is never met.
-/// Bug pinned: the probe compared the open files by number. A thesis' second and third build
-/// runs never met in any chapter, so nothing of the third could be measured as reusable.
+/// Bug pinned: the probe compared open files by number. A thesis's second and third build runs never met in any
+/// chapter, so nothing of the third could be measured as reusable.
 #[test]
 fn a_rerun_meets_the_run_before_in_a_file_it_numbered_apart() {
     if !installed() {
@@ -2412,11 +2350,11 @@ const COUNTING: &str = "\\newcount\\n \\newcount\\m
 \\def\\upto#1{{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<#1 \\expandafter\\step\\fi}\\step\\global\\m=\\n}}
 ";
 
-/// Intuition: a build's rerun meets the calls its first run met. A call the first run kept the
-/// effect of (met twice) is replayed in the rerun at its first meeting: the rerun runs fewer
-/// steps by such calls, takes the same TeX steps, and says what it says without the carry.
-/// Behaviour pinned: each rerun started with no kept effects (they are made after the preamble),
-/// so every pure call of a thesis ran again in every build run.
+/// Intuition: a build's rerun meets the calls its first run met. A call whose effect the first run kept (met twice)
+/// is replayed in the rerun at its first meeting: the rerun runs fewer steps, takes the same TeX steps, and says
+/// what it says without the carry.
+/// Behaviour pinned: each rerun started with no kept effects (they are made after the preamble), so every pure
+/// call of a thesis ran again in every build run.
 #[test]
 fn a_rerun_replays_the_calls_its_first_run_kept() {
     if !installed() {
@@ -2443,13 +2381,11 @@ fn a_rerun_replays_the_calls_its_first_run_kept() {
     assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
 }
 
-/// Intuition: a file is its path, not the number a run gave it. A rerun reads the `.aux` the
-/// first run did not have before the file that defines `\keep`, so that file has another
-/// number in it. The call's code and its kept effect (which defines `\last` with a text of
-/// that file) are keyed and placed by the path: the rerun still replays what the first run
-/// kept, and says what it says without the carry.
-/// Bug pinned: the key hashed file numbers and a carried effect naming a file of another
-/// number was dropped ("files numbered apart", 8.7 % of a thesis's missed steps in run 2).
+/// Intuition: a file is its path, not the number a run gave it. A rerun reads a `.aux` that the first run did not
+/// have before the file defining `\keep`, so that file has another number. The call's code and kept effect (which
+/// defines `\last` with a text of that file) are keyed and placed by path: the rerun still replays what run 1 kept.
+/// Bug pinned: the key hashed file numbers, and a carried effect naming a file with another number was dropped
+/// ("files numbered apart", 8.7 % of a thesis's missed steps in run 2).
 #[test]
 fn a_rerun_replays_calls_of_a_file_it_numbers_otherwise() {
     if !installed() {
@@ -2478,11 +2414,10 @@ fn a_rerun_replays_calls_of_a_file_it_numbers_otherwise() {
     assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
 }
 
-/// Intuition: a kept effect replays only while every name its run read holds what it held. A
-/// call that reads a label's name reads what the first run's `.aux` did not define and the
-/// rerun's does: its effect of the first run does not stand in the rerun, which runs it.
-/// Bug it guards: a carried effect replayed on what the run before read gives the first run's
-/// result in the rerun (here `\got` without the `x` the label adds).
+/// Intuition: a kept effect replays only while every name its run read holds what it held. A call reading a label's
+/// name reads what the first run's `.aux` did not define and the rerun's does: its effect from the first run does
+/// not stand, and the rerun runs it. Bug guarded: a carried effect replayed on what the run before read gave the
+/// first run's result in the rerun (here `\got` without the `x` the label adds).
 #[test]
 fn a_carried_effect_that_read_what_the_aux_changed_runs_again() {
     if !installed() {
@@ -2504,12 +2439,11 @@ fn a_carried_effect_that_read_what_the_aux_changed_runs_again() {
     assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
 }
 
-/// Intuition: a replayed call makes its definitions as its run made them, at their sites. The
-/// branch a call takes on `300` defines `\gotbig` at a site no call of the rerun ran before the
-/// replay: the definition's vertex is made at its site in the rerun's graph, and go-to-definition
-/// and the definition facts are those of the rerun without the carry.
-/// Bug it guards: a carried definition naming the first run's vertex by its number, which the
-/// rerun gives another site (vertices are numbered as first met, and the `.aux` moves them).
+/// Intuition: a replayed call makes its definitions as its run made them, at their sites. A branch a call takes on
+/// `300` defines `\gotbig` at a site no call of the rerun ran before the replay: the definition's vertex is made
+/// at its site in the rerun's graph, and go-to-definition and the definition facts are those of the rerun without the carry.
+/// Bug guarded: a carried definition named the first run's vertex by its number, which the rerun gives another site
+/// (vertices are numbered as first met, and the `.aux` moves them).
 #[test]
 fn a_carried_definition_keeps_its_site() {
     if !installed() {
@@ -2547,12 +2481,11 @@ fn fact_texts(analysis: &Analysis, name: &str) -> Vec<String> {
 const KEEPING: &str =
     "\\def\\keep#1{{\\n=0 \\def\\step{\\advance\\n 1 \\ifnum\\n<300 \\expandafter\\step\\fi}\\step\\gdef\\last{#1}}}\n";
 
-/// Intuition: a definition site's fact holds the text the site was given last, which the lints
-/// read (S053 compares bodies). A replayed call gives its sites the texts its run gave them,
-/// so the fact does not depend on which calls replayed: in one run (`b` kept, then `a` runs,
-/// then `b` replays) and in a build's rerun (the carried `b` replays after `a` ran).
-/// Bug pinned: a replay skipped its definitions' facts, so `\last`'s fact kept `a`. On a
-/// tikz-sankey diagram the carry changed three S053 findings this way.
+/// Intuition: a definition site's fact holds the text the site was last given, which the lints read (S053 compares
+/// bodies). A replayed call gives its sites the texts its run gave them, so the fact does not depend on which calls
+/// replayed: in one run (`b` kept, then `a` runs, then `b` replays) and in a rerun (the carried `b` replays after `a` ran).
+/// Bug pinned: a replay skipped its definitions' facts, so `\last`'s fact kept `a`. On a tikz-sankey diagram the
+/// carry changed three S053 findings this way.
 #[test]
 fn a_replay_gives_its_definition_sites_their_last_text() {
     if !installed() {
@@ -2584,12 +2517,11 @@ fn text_places(analysis: &Analysis, name: &str) -> Vec<String> {
     text.map(|t| format!("{}:{}:{}", analysis.files[usize::from(t.span.file)].path, t.span.line, t.span.col)).collect()
 }
 
-/// Intuition: a call that keeps its argument, or what a name it read holds, does the same work
-/// wherever that text stands: only the places differ, and a replay writes the text where this
-/// call has it. Here the text comes as an argument, through a macro the call reads, and through
-/// both at once. Bug class pinned: an effect that wrote the user's text held at that one place
-/// alone, so cleveref's lists, color's `\XC@edef` and hyperref's titles ran at every use. A
-/// replay that kept the first call's places would send go-to-definition to the wrong line.
+/// Intuition: a call that keeps its argument, or what a name it read holds, does the same work wherever that text
+/// stands; only the places differ, and a replay writes the text where this call has it. Here the text comes as an
+/// argument, through a macro the call reads, and through both at once. Bug class pinned: an effect that wrote the
+/// user's text held at that one place alone, so cleveref's lists, color's `\XC@edef` and hyperref's titles ran at
+/// every use. A replay keeping the first call's places would send go-to-definition to the wrong line.
 #[test]
 fn a_replay_writes_the_users_text_where_its_call_has_it() {
     if !installed() {
@@ -2656,12 +2588,11 @@ fn assert_whole(defs: &str, body: &str) {
     assert!(more < 4 * 25, "{body}: four more uses took {more} steps");
 }
 
-/// Intuition: a call that warns, writes to the `.aux` file or leaves a `\write` to the next page does
-/// more than assign, yet the same call later in the text does the same once more, at its own place: its
-/// replay makes each write again there. The file a later `\input` reads holds every line, in order, the
-/// page's `\write`s wait for the shipout, and the warnings, keys and labels stand at their own calls.
-/// Bug class pinned: a call that said or wrote something was never kept, so each `\cite`, `\ref` and
-/// `\label` ran whole again; and a replay that said it at the first call's place, or lost a line.
+/// Intuition: a call that warns, writes to the `.aux` or leaves a `\write` for the next page does more than assign,
+/// yet the same call later in the text does the same once more, at its own place: its replay makes each write again
+/// there. The file a later `\input` reads holds every line in order; page `\write`s wait for shipout; warnings, keys
+/// and labels stand at their own calls. Bug class pinned: a call that said or wrote something was never kept, so each
+/// `\cite`, `\ref` and `\label` ran whole again; and a replay that said it at the first call's place, or lost a line.
 #[test]
 fn a_replay_writes_what_its_run_wrote() {
     if !installed() {
@@ -2710,11 +2641,10 @@ fn a_replay_writes_what_its_run_wrote() {
     }
 }
 
-/// Intuition: `\aftergroup` gives a token to the group the call stands in, which that group's end puts
-/// back. A call that does so leaves more than assignments, but a group's list only grows, so its replay
-/// gives its own group the same tokens, in order, where its own arguments have them.
-/// Bug class pinned: every color change (`\color` restores with `\aftergroup`) ran again, as would a
-/// label under cleveref; and a replay that dropped the tokens would lose the restore at the group's end.
+/// Intuition: `\aftergroup` gives a token to the enclosing group, which the group's end puts back. A call doing so
+/// leaves more than assignments, but a group's list only grows, so its replay gives its own group the same tokens,
+/// in order, where its arguments have them. Bug class pinned: every colour change (`\color` restores with
+/// `\aftergroup`) ran again, as would a label under cleveref; a replay dropping the tokens would lose the restore.
 #[test]
 fn a_replay_gives_its_group_the_same_last_tokens() {
     if !installed() {
@@ -2739,11 +2669,10 @@ fn a_replay_gives_its_group_the_same_last_tokens() {
     }
 }
 
-/// Intuition: a color set in a box pushes it on the engine's color stack and pops it at the box's end.
-/// Both stand in the box, so the list around it is as before, yet the rule that looks for unbalanced
-/// pushes reads every one.
-/// Bug class pinned: a run that set a color was never kept, its literal stands at the user's call; and a
-/// replay that lost what its run did to the color stack.
+/// Intuition: a colour set in a box pushes it on the engine's colour stack and pops it at the box's end. Both stand
+/// in the box, so the list around it is as before, yet the rule looking for unbalanced pushes reads every one.
+/// Bug class pinned: a run that set a colour was never kept, so its literal stood at the user's call; and a replay
+/// losing what its run did to the colour stack.
 #[test]
 fn a_replay_keeps_its_runs_color_stack() {
     if !installed() {
@@ -2767,12 +2696,11 @@ fn a_replay_keeps_its_runs_color_stack() {
     }
 }
 
-/// Intuition: a call that defines a name built of its own argument declares that argument as a key, or
-/// uses one declared before. Which call declares it is the first in the document's order, not in the
-/// run's: one after an `\input` stands before those in the file it reads. So a replay must say at its own
-/// call that it built the name. A call that gives its argument through another says it for that one.
-/// Bug class pinned: what a run left for the rules after it, and no counter of a kept effect named,
-/// was lost by a replay: the calls after the `\input` used no key.
+/// Intuition: a call defining a name built from its own argument declares that argument as a key, or uses one
+/// declared before. Which call declares it is the first in document order, not run order: one after an `\input`
+/// stands before those in the file it reads. So a replay must say at its own call that it built the name; a call
+/// giving its argument through another says it for that one. Bug class pinned: what a run left for the later rules,
+/// and no counter of a kept effect names, was lost by a replay: the calls after the `\input` used no key.
 #[test]
 fn a_replay_declares_the_keys_its_run_declared() {
     if !installed() {
@@ -2799,10 +2727,10 @@ fn a_replay_declares_the_keys_its_run_declared() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a call whose text ends early leaves a rest that its replay reads again: a hop to
-/// a macro with parameters, or the close of a group opened before it. TeX's steps are the same
-/// with and without kept effects. Bug pinned: the rest's first read was counted in the kept
-/// steps and again when the replay read it, so `tex_steps` depended on which calls replayed.
+/// Intuition: a call whose text ends early leaves a rest that its replay reads again: a hop to a macro with
+/// parameters, or the close of a group opened before it. TeX's steps are the same with and without kept effects.
+/// Bug pinned: the rest's first read was counted in the kept steps and again when the replay read it, so
+/// `tex_steps` depended on which calls replayed.
 #[test]
 fn a_call_that_ends_early_replays_its_steps() {
     if !installed() {
@@ -2831,11 +2759,11 @@ fn spun(defs: &str, uses: &str) -> String {
     format!("\\documentclass{{article}}\n{COUNTING}{spin}{defs}\n\\begin{{document}}\n{uses}\n\\end{{document}}\n")
 }
 
-/// Intuition: a call whose last word looks at what follows it (`\@ifnextchar`, the
-/// `\ignorespaces` of a color change) does the same work whatever follows: only the look and
-/// what hangs on it differ. The replay stands for the work and leaves the looking word to read.
-/// Here it meets other text at each call, a space included. Bug class pinned: such a run read
-/// past its text, so it was never kept and all of `\section`, `\item` or `\color` ran at every use.
+/// Intuition: a call whose last word looks at what follows (`\@ifnextchar`, the `\ignorespaces` of a colour change)
+/// does the same work whatever follows; only the look and what hangs on it differ. The replay stands for the work
+/// and leaves the looking word to read; here it meets other text at each call, a space included.
+/// Bug class pinned: such a run read past its text, so it was never kept and all of `\section`, `\item` or `\color`
+/// ran at every use.
 #[test]
 fn a_call_that_looks_past_its_end_replays_up_to_the_look() {
     if !installed() {
@@ -2856,13 +2784,12 @@ fn a_call_that_looks_past_its_end_replays_up_to_the_look() {
     }
 }
 
-/// Intuition: a call that computes for long and ends in letters (`\MakeUppercase`) does the same
-/// work wherever it stands, but its letters are set in the font and list of their place. The
-/// replay stands for the work and leaves the letters to read. Here the same call stands in two
-/// fonts, in a paragraph and at its start, in a box whose width tells the font, and with letters
-/// from its argument. Bug class pinned: the letters counted as something no replay does, so the
-/// whole computation ran at every use. A replay that set the first call's letters again would
-/// give `\wide` the first font's width and the text the first call's places.
+/// Intuition: a call computing for long and ending in letters (`\MakeUppercase`) does the same work wherever it
+/// stands, but its letters are set in the font and list of their place. The replay stands for the work and leaves
+/// the letters to read. Here one call stands in two fonts (a paragraph and its start, a box whose width tells the
+/// font), with letters from its argument. Bug class pinned: the letters counted as something no replay does, so the
+/// whole computation ran at every use. A replay setting the first call's letters again would give `\wide` the first
+/// font's width and the text the first call's places.
 #[test]
 fn a_call_that_ends_in_letters_replays_its_work_and_sets_them_anew() {
     if !installed() {
@@ -2886,12 +2813,11 @@ fn a_call_that_ends_in_letters_replays_its_work_and_sets_them_anew() {
     }
 }
 
-/// Intuition: the first half of an environment opens a group and leaves it open for the second.
-/// Its effect is what it assigned outside, the group, and what it assigned within: each group's
-/// end must give back what stood before it, at whatever level the replay stands. Names are set
-/// outside and inside, in two groups, globally inside, globally and then locally. Bug class
-/// pinned: such a run was never kept, so `\begin` and box openers ran at every use. A replay that
-/// put all assignments in one group would give `\mid` or `\after` the text of the inner group.
+/// Intuition: the first half of an environment opens a group and leaves it open for the second. Its effect is what
+/// it assigned outside the group, and what it assigned within: each group's end must give back what stood before,
+/// at whatever level the replay stands. Names are set outside and inside, in two groups, globally inside, globally
+/// then locally. Bug class pinned: such a run was never kept, so `\begin` and box openers ran at every use. A replay
+/// putting all assignments in one group would give `\mid` or `\after` the text of the inner group.
 #[test]
 fn a_call_that_leaves_groups_open_replays_them() {
     if !installed() {
@@ -2919,10 +2845,9 @@ fn a_call_that_leaves_groups_open_replays_them() {
     }
 }
 
-/// Intuition: outside every group a local assignment is a global one, so `\gdef` and then `\def`
-/// of one name leave one value there. The same call within a group leaves two: the group's end
-/// gives back the `\gdef`'s. Bug class pinned: the effect kept outside held the last value
-/// alone, as a global one, and its replay in a group left that value after the group.
+/// Intuition: outside every group a local assignment is global, so `\gdef` then `\def` of one name leave one value.
+/// Within a group they leave two: the group's end gives back the `\gdef`'s. Bug class pinned: the kept effect held
+/// the last value alone, as a global one, and its replay in a group left that value after the group.
 #[test]
 fn a_name_set_globally_then_locally_replays_in_a_group() {
     if !installed() {
@@ -2934,12 +2859,10 @@ fn a_name_set_globally_then_locally_replays_in_a_group() {
     same_as_off(&on, &off, &["in", "out"]);
 }
 
-/// Intuition: two kept variants of a call that differ in one value it read and leave the same
-/// writes are one kept effect for either value, and each value gave the call's definition
-/// site another text (here a local `\edef` in a group, so no write shows it). The replay of
-/// that merged effect would give the site one text for both. Bug class pinned: variants merged
-/// without comparing the texts their runs gave definition sites, so the site's fact (S053
-/// compares bodies) showed the text of the variant that was kept first, not the one that ran.
+/// Intuition: two kept variants of a call that differ in one value read and leave the same writes are one kept effect,
+/// but each value gave the call's definition site another text (here a local `\edef` in a group, invisible to writes).
+/// The replay of the merged effect would give the site one text for both. Bug class pinned: variants merged without
+/// comparing the texts their runs gave definition sites, so the site's fact (S053) showed the variant kept first.
 #[test]
 fn variants_that_gave_a_site_other_texts_are_not_merged() {
     if !installed() {
@@ -2988,13 +2911,11 @@ fn set_text(a: &Analysis) -> String {
     format!("{:#?}\n{text}\n{over:#?}\n{modes:#?}", said_but_steps(a))
 }
 
-/// Intuition: LaTeX ends a paragraph with some 190 steps of hooks around one `\par`, and what the
-/// `\par` does hangs on the paragraph, not on the hooks. A replay skips the hooks and ends the
-/// paragraph it stands in, be it longer, shorter or on another page. Bug class pinned: an effect
-/// was kept only where a run left the list and the text's marks alone, so every paragraph's end
-/// ran in full; and one that replayed the run's marks instead would end the first paragraph again.
-/// Another: the graph lacked the edges from a replayed `\par` to the calls its run made, so it told
-/// whether a call had replayed.
+/// Intuition: LaTeX ends a paragraph with some 190 steps of hooks around one `\par`; what `\par` does hangs on the
+/// paragraph, not the hooks. A replay skips the hooks and ends the paragraph it stands in, longer, shorter or on
+/// another page. Bug class pinned: an effect was kept only where a run left the list and the text's marks alone, so
+/// every paragraph's end ran in full; one replaying the run's marks instead would end the first paragraph again.
+/// Also the graph lacked the edges from a replayed `\par` to the calls its run made, so it could not tell whether a call had replayed.
 #[test]
 fn the_end_of_a_paragraph_replays_on_another_paragraph() {
     if !installed() {
@@ -3024,11 +2945,10 @@ fn the_end_of_a_paragraph_replays_on_another_paragraph() {
     }
 }
 
-/// Intuition: the commands a replay does again on the list come after the run's writes, so an effect
-/// may hold them only where neither side sees the other. Each body here breaks one part of that:
-/// a write the paragraph's end reads, one after it, a read of what it wrote or left on the list,
-/// breaks it gives back as tokens, a group around it, text set after it. Bug class pinned: an
-/// effect that answers for the paragraph of the call it was recorded at.
+/// Intuition: the commands a replay does again on the list come after the run's writes, so an effect may hold them
+/// only where neither side sees the other. Each body here breaks one part: a write the paragraph's end reads, one
+/// after it, a read of what it wrote or left on the list, a group around it, text set after it.
+/// Bug class pinned: an effect that answers for the paragraph of the call it was recorded at.
 #[test]
 fn what_hangs_on_the_end_of_a_paragraph_is_not_replayed_from_another() {
     if !installed() {
@@ -3085,12 +3005,10 @@ fn what_hangs_on_the_end_of_a_paragraph_is_not_replayed_from_another() {
     }
 }
 
-/// Intuition: a call that only computes never looks at the list being built, so its kept
-/// effect stands whatever was set since. Words between two such calls are no reason to run
-/// the second.
-/// Bug pinned: a kept effect compared the list's size at its start, so the third `\upto`
-/// after two words ran again, as every pure call between text did (129k refusals in one
-/// sankey diagram).
+/// Intuition: a call that only computes never looks at the list being built, so its kept effect stands whatever was
+/// set since. Words between two such calls are no reason to run the second.
+/// Bug pinned: a kept effect compared the list's size at its start, so the third `\upto` after two words ran again,
+/// as did every pure call between text (129k refusals in one sankey diagram).
 #[test]
 fn a_kept_effect_that_never_looked_at_the_list_stands_after_text() {
     if !installed() {
@@ -3106,12 +3024,10 @@ fn a_kept_effect_that_never_looked_at_the_list_stands_after_text() {
     assert_eq!(apart.tex_steps(), off.tex_steps(), "TeX's steps whichever calls replayed");
 }
 
-/// Intuition: a call that asks for the list's space factor looked at the
-/// list, so its kept effect stands only on the list it met. After a full stop and a space
-/// the same call gives another answer and must run. So must one met while a word is being
-/// set: its first command ends the word, which the kept effects of calls between words did not.
-/// Bug it guards: a kept effect that drops the list from what it needs although its run read
-/// it replays the first answer (`\two` equal to `\one`).
+/// Intuition: a call asking for the list's space factor looks at the list, so its kept effect stands only on the list
+/// it met. After a full stop and a space it gives another answer and must run; so must one met while a word is being
+/// set, since its first command ends the word. Bug guarded: a kept effect dropping the list from what it needs, though
+/// its run read it, replays the first answer (`\two` equal to `\one`).
 #[test]
 fn a_kept_effect_that_looked_at_the_list_runs_again_after_text() {
     if !installed() {
@@ -3128,11 +3044,10 @@ fn a_kept_effect_that_looked_at_the_list_runs_again_after_text() {
     assert_eq!(first_difference(&said_but_steps(&on), &said_but_steps(&off)), None);
 }
 
-/// A list `\L` of items each followed by a comma, a membership test `\inl` as microtype's
-/// `\MT@in@clist` (the list's text taken whole by one argument scan), `\reg` appending an item
-/// not in the list by `\xdef\L{\L…}`, and `\work`: `\<reg>`, then eight calls of `\x`. One `\x`
-/// is 41 steps, below `limits.call_memo_steps`, so only a whole `\work` is ever kept, and any
-/// replay is one of `\work`.
+/// A list `\L` of items each followed by a comma; a membership test `\inl` as microtype's `\MT@in@clist` (the list's
+/// text taken whole by one argument scan); `\reg` appending an item not in the list by `\xdef\L{\L…}`; and `\work`:
+/// `\<reg>`, then eight calls of `\x`. One `\x` is 41 steps, below `limits.call_memo_steps`, so only a whole `\work`
+/// is kept, and any replay is one of `\work`.
 fn listed(reg_defs: &str, reg: &str, body: &str) -> String {
     format!(
         "\\documentclass{{article}}\n\\makeatletter\n\\let\\L\\@empty \\newif\\ifinl\n\
@@ -3145,9 +3060,8 @@ fn listed(reg_defs: &str, reg: &str, body: &str) -> String {
     )
 }
 
-/// Rounds of `\work` calls, the list set to each `starts` entry before its round: a call is
-/// recorded where it is met again (`limits.call_memo_entries`), so the first round is met, the
-/// second keeps its effects, the third may replay them.
+/// Rounds of `\work` calls, the list set to each `starts` entry before its round. A call is recorded where it is met
+/// again (`limits.call_memo_entries`): round 1 meets it, round 2 keeps its effects, round 3 may replay them.
 fn rounds(starts: &[&str], items: &[&str]) -> String {
     let round = |items: &[&str]| items.iter().map(|i| format!("\\work{{{i}}}\\relax ")).collect::<String>();
     starts.iter().map(|s| format!("\\gdef\\L{{{s}}}{}\n", round(items))).collect()
@@ -3175,11 +3089,10 @@ fn same_as_off(on: &Analysis, off: &Analysis, names: &[&str]) {
     assert_eq!(first_difference(&said_but_steps(on), &said_but_steps(off)), None);
 }
 
-/// Intuition: a call that tests whether its item is in a list and appends it when not depends
-/// on the list only through that answer and the list's text, which the append copies through.
-/// Another list with the same answer gives the same effect, with the list it finds spliced in.
-/// Bug pinned: a kept effect guarded the list by its whole text, so every call after the list
-/// grew ran again (microtype's font list in a thesis's rerun).
+/// Intuition: a call testing whether its item is in a list and appending it when not depends on the list only through
+/// that answer and the list's text, which the append copies through. Another list with the same answer gives the
+/// same effect, with the found list spliced in. Bug pinned: a kept effect guarded the list by its whole text, so every
+/// call after the list grew ran again (microtype's font list in a thesis's rerun).
 #[test]
 fn asked_membership_replays_after_an_append() {
     if !installed() {
@@ -3192,11 +3105,10 @@ fn asked_membership_replays_after_an_append() {
     same_as_off(&on, &off, &["L"]);
 }
 
-/// Intuition: the items of a list come in another order (a rerun loads fonts in another order),
-/// and an item in the list must not be appended again. The replay splices in the list it finds
-/// and holds only where the item is absent; a present item runs.
-/// Bug pinned: as `asked_membership_replays_after_an_append`; and a splice must not take the
-/// recorded list for the one it finds.
+/// Intuition: a list's items come in another order (a rerun loads fonts in another order), and an item in the list must
+/// not be appended again. The replay splices in the list it finds and holds only where the item is absent; a present
+/// item runs. Bug pinned: as `asked_membership_replays_after_an_append`, and a splice must not take the recorded list
+/// for the one it finds.
 #[test]
 fn an_append_replays_on_the_list_it_finds() {
     if !installed() {
@@ -3210,9 +3122,8 @@ fn an_append_replays_on_the_list_it_finds() {
     same_as_off(&on, &off, &["L"]);
 }
 
-/// Intuition: a call that reads the list some other way (`\let`) depends on all of it: no
-/// answer stands in for the text. Bug pinned: an ask must not hide a whole read of the same
-/// list in the same call.
+/// Intuition: a call reading the list some other way (`\let`) depends on all of it: no answer stands in for the text.
+/// Bug pinned: an ask must not hide a whole read of the same list in the same call.
 #[test]
 fn a_list_read_whole_is_no_ask() {
     if !installed() {
@@ -3224,10 +3135,9 @@ fn a_list_read_whole_is_no_ask() {
     same_as_off(&on, &off, &["L", "M"]);
 }
 
-/// Intuition: a list of control sequences (microtype's font list holds font identifiers) is
-/// copied through an `\xdef` as it is: each item is unexpandable. The ask holds for any such
-/// list where the item is absent.
-/// Bug pinned: only lists of characters were copied through, so a font list was read whole.
+/// Intuition: a list of control sequences (microtype's font list) is copied through an `\xdef` as it is: each item is
+/// unexpandable, so the ask holds for any such list where the item is absent. Bug pinned: only lists of characters
+/// were copied through, so a font list was read whole.
 #[test]
 fn a_list_of_fonts_replays_after_an_append() {
     if !installed() {
@@ -3242,12 +3152,10 @@ fn a_list_of_fonts_replays_after_an_append() {
     same_as_off(&on, &off, &["L"]);
 }
 
-/// Intuition: what may change the effect of an append besides the answer: an item that is a
-/// macro (an `\xdef` expands it, the list is not copied as it is), a plain write of the list
-/// inside the call (no splice: the write is the text), an append inside a group (undone at its
-/// end). Each must say and leave what a run without kept effects does.
-/// Bug pinned: a splice applied where the text was not inert, or where the write was not the
-/// append it recorded.
+/// Intuition: besides the answer, an append's effect depends on an item that is a macro (an `\xdef` expands it, so
+/// the list is not copied as is), a plain write of the list inside the call (no splice: the write is the text), and
+/// an append inside a group (undone at its end). Each must say and leave what a run without kept effects does.
+/// Bug pinned: a splice was applied where the text was not inert, or where the write was not the append it recorded.
 #[test]
 fn list_mutations_agree_with_no_kept_effects() {
     if !installed() {
@@ -3294,15 +3202,13 @@ fn labeled_config() -> satex::project::config::Config {
     cfg
 }
 
-/// Intuition: a rerun whose `.aux` grew rejoins the last run with that run's state renumbered by
-/// vertex sites. The kept effects of calls are the rerun's own at the end, and the ones a run
-/// carries from the run before name that run's vertices, which no map of this pair holds. They
-/// are left out of the renumbered state, so carrying effects changes nothing of the rejoin.
-/// Bug pinned: the whole state was renumbered, kept effects with it: copied for nothing (up to
-/// `limits.call_memo_bytes` twice per attempt on a thesis), and a vertex they named that the map
-/// lacked refused the rejoin ("state numbered apart"). Then the end's check that it names only its
-/// own vertices read the rerun's carried effects, which name the run before's until replayed: no
-/// rerun that carried effects ever rejoined.
+/// Intuition: a rerun whose `.aux` grew rejoins the last run with that run's state renumbered by vertex sites. Kept
+/// effects of calls are the rerun's own at the end, but those carried from the run before name that run's vertices,
+/// which no map of this pair holds: they are left out of the renumbered state.
+/// Bug pinned: the whole state was renumbered, kept effects with it (copied for nothing, up to `limits.call_memo_bytes`
+/// twice per attempt on a thesis), and a vertex they named that the map lacked refused the rejoin ("state numbered
+/// apart"). The end's check that it names only its own vertices read the rerun's carried effects, which name the run
+/// before's until replayed, so no rerun that carried effects ever rejoined.
 #[test]
 fn a_rerun_rejoins_past_an_aux_with_more_lines_while_it_carries_kept_effects() {
     if !installed() {
@@ -3320,16 +3226,14 @@ fn a_rerun_rejoins_past_an_aux_with_more_lines_while_it_carries_kept_effects() {
     assert_eq!(graph_and_facts(&a), graph_and_facts(&full), "the rejoined run's graph and facts are a full run's");
 }
 
-/// Intuition: a run that interprets the kernel itself goes on into the document from the state a
-/// run that loads the kernel's cache starts from. The kernel's graph is dropped there, so nothing
-/// the kernel's run noted may name its vertices: what a site wrote in its last round, the lines
-/// `\write` handed a file. A build whose first run interpreted the kernel then rejoins its
-/// reruns exactly as one whose kernel was cached.
-/// Bug pinned: the kernel's site writes and written lines stayed (3 and 7, naming vertices of an
-/// 82k-vertex kernel graph in a 5k-vertex document): renumbering the first run's states lost
-/// them, so its rerun never rejoined ("state numbered apart"), depending on which test or
-/// process built the kernel cache first. Likewise the loop watch's marks, which counted the
-/// kernel's steps: the document's checks then ran in other windows than a cached kernel's.
+/// Intuition: a run that interprets the kernel itself goes on into the document from the state a run loading the
+/// kernel's cache starts from. The kernel's graph is dropped there, so nothing the kernel's run noted may name its
+/// vertices: a site's last-round writes, and the lines `\write` handed a file. A build whose first run interpreted
+/// the kernel then rejoins its reruns exactly as one with a cached kernel.
+/// Bug pinned: the kernel's site writes and written lines stayed (3 and 7, naming vertices of an 82k-vertex kernel
+/// graph in a 5k-vertex document). Renumbering lost them, so the rerun never rejoined ("state numbered apart"),
+/// depending on which process built the kernel cache first. Likewise the loop watch's marks, which counted the
+/// kernel's steps, so the document's checks ran in other windows than with a cached kernel.
 #[test]
 fn a_build_whose_first_run_interprets_the_kernel_rejoins_as_one_that_loads_it() {
     if !installed() {
@@ -3347,11 +3251,10 @@ fn a_build_whose_first_run_interprets_the_kernel_rejoins_as_one_that_loads_it() 
     assert_eq!(said_but_steps(&built), said_but_steps(&cached));
 }
 
-/// A thesis-like build: chapters `\include`d from `segments/<name>/`, an `.aux` each that grows
-/// (label `two:<name>` once `one` stands), references across chapters. Gives per mode
-/// (`rejoin` off, on) what the build said, its graph and facts, its final vertex count and the
-/// steps the last rejoin skipped, with the build's runs and those seeded, and per rerun the
-/// last run's states it kept to meet. `apart` bounds the graph a rejoin renumbers.
+/// A thesis-like build: chapters `\include`d from `segments/<name>/`, each with an `.aux` that grows (label
+/// `two:<name>` once `one` stands), with references across chapters. Gives per mode (`rejoin` off, on) what the
+/// build said, its graph and facts, its final vertex count and the steps the last rejoin skipped, with the build's
+/// runs and those seeded, and per rerun the last run's states it kept to meet. `apart` bounds the graph a rejoin renumbers.
 #[allow(clippy::type_complexity)]
 fn thesis(
     rejoin: bool,
@@ -3393,13 +3296,11 @@ fn thesis(
     (said_but_steps(&a), graph_and_facts(&a), checkpoints.skipped, (a.build_runs, checkpoints.seeded), kept)
 }
 
-/// A thesis's rerun meets the run before by the numbers it seeded from it, and no run is seeded
-/// that cannot meet its last. Pins two bugs a thesis hit: (1) the run after the first, which
-/// found the `.aux` files the first looked for in vain, was seeded with all of the first run's
-/// vertices though no state of that run can be met: they stood unmade in its tables and the next
-/// run's (a third more vertices); every later run is seeded; (2) a rejoin was refused at every state ("expansions") where
-/// this run had expanded a site more often than the last run had at that state, as a chapter's
-/// `\ref` does when its `.aux` grew.
+/// A thesis's rerun meets the run before by the numbers it seeded from it, and no run is seeded that cannot meet its
+/// last. Pins two bugs: (1) the run after the first, which found the `.aux` files the first looked for in vain, was
+/// seeded with all of the first run's vertices though no state of that run can be met (they stood unmade in the
+/// tables, a third more vertices); every later run is seeded now. (2) A rejoin was refused at every state ("expansions")
+/// where this run had expanded a site more often than the last run at that state, as a chapter's `\ref` does when its `.aux` grew.
 #[test]
 fn a_thesis_rerun_rejoins_by_shared_numbers() {
     if !installed() {
@@ -3414,10 +3315,9 @@ fn a_thesis_rerun_rejoins_by_shared_numbers() {
     assert_eq!(joined_graph, graph);
 }
 
-/// A rerun keeps the last run's states only where it can meet one: numbered as that run did
-/// (seeded), or renumbering a graph small enough. Pins memory a thesis held for nothing: its
-/// rerun after the first run, not seeded, with a graph too big to renumber, kept every state of
-/// the run before all run long beside its own (a gigabyte more at once on a 100-page thesis).
+/// A rerun keeps the last run's states only where it can meet one: numbered as that run did (seeded), or renumbering a
+/// graph small enough. Pins memory a thesis held for nothing: the rerun after the first run, not seeded, with a graph
+/// too big to renumber, kept every state of the run before beside its own all run long (a gigabyte more at once on a 100-page thesis).
 #[test]
 fn a_rerun_keeps_no_state_of_the_last_run_it_cannot_meet() {
     if !installed() {
@@ -3427,10 +3327,9 @@ fn a_rerun_keeps_no_state_of_the_last_run_it_cannot_meet() {
     assert_eq!(kept.first(), Some(&0), "the unseeded rerun kept states it can only renumber");
     assert!(kept.get(1).is_some_and(|&k| k > 0), "the seeded rerun kept none to meet: {kept:?}");
 }
-/// Intuition: a call at a place of the document gets the edges of what its run expanded and
-/// read, charged to that call. A replay of a kept effect stands for the run, so the graph is
-/// the one of a run without kept effects, edges included. Bug pinned: a replay added no edges,
-/// so the second and later calls lacked theirs and slicing from them missed what they used.
+/// Intuition: a call at a place of the document gets the edges of what its run expanded and read, charged to that call.
+/// A replay of a kept effect stands for the run, so the graph is that of a run without kept effects, edges included.
+/// Bug pinned: a replay added no edges, so the second and later calls lacked theirs and slicing from them missed what they used.
 #[test]
 fn a_replayed_call_gets_the_edges_of_its_run() {
     if !installed() {
@@ -3450,12 +3349,11 @@ fn a_replayed_call_gets_the_edges_of_its_run() {
     assert_eq!((more, less), (vec![], vec![]), "edges only with kept effects, only without");
 }
 
-/// Intuition: the vertices of a run stand at its call, at its arguments' tokens or in the code
-/// it ran, and only the last are the same at another call. A replay's edges hang on those a run
-/// there would make. Bug class pinned: a replay's edge led to a vertex of the call the effect was
-/// kept at: a definition made there, a use at an argument's token (of a replay inside the run as
-/// well), the run's own call at such a token, a line the run wrote that names its place, the call around
-/// the run's own (the one charged in one place, not in another), or a use of a name that has no definition now.
+/// Intuition: a run's vertices stand at its call, at its arguments' tokens, or in the code it ran; only the last are
+/// the same at another call. A replay's edges hang on those a run there would make. Bug class pinned: a replay's edge
+/// led to a vertex of the call the effect was kept at: a definition made there, a use at an argument's token (also of a
+/// replay inside the run), the run's own call at such a token, a line the run wrote naming its place, the call around
+/// the run's own (charged in one place, not another), or a use of a name with no definition now.
 #[test]
 fn a_replayed_call_has_its_own_vertices() {
     if !installed() {
@@ -3502,10 +3400,10 @@ fn a_replayed_call_has_its_own_vertices() {
     }
 }
 
-/// Intuition: an alignment's state is kept under a name per level and column, found by those
-/// numbers, and a replayed alignment must leave the state a run leaves. Pins an alignment in a cell
-/// of another, kept and replayed at a low threshold, that gives other widths than one that ran.
-/// The later uses must save more than a document with one use does: its own hooks replay too.
+/// Intuition: an alignment's state is kept under a name per level and column, found by those numbers, and a replayed
+/// alignment must leave the state a run leaves. Pins an alignment in a cell of another, kept and replayed at a low
+/// threshold, that gave other widths than one that ran. Later uses must save more than a document with one use does:
+/// their own hooks replay too.
 #[test]
 fn a_replayed_alignment_in_an_alignment_measures_alike() {
     if !installed() {
@@ -3540,10 +3438,9 @@ fn new_arguments(least: u32) -> (Analysis, Analysis) {
     (Machine::analyze(&text, None, &on), Machine::analyze(&text, None, &off))
 }
 
-/// Intuition: a macro called with another argument each time still runs the same calls around it,
-/// and those replay. One stands before an open group, one after the argument went into a
-/// definition, one in a conditional that changes its arm, one last in the text. Guards the class: a
-/// replay that leaves another value, or counts other steps, than the run it stands for.
+/// Intuition: a macro called with another argument each time still runs the same calls around it, and those replay.
+/// One stands before an open group, one after the argument went into a definition, one in a conditional changing its
+/// arm, one last in the text. Guards the class: a replay leaving another value, or counting other steps, than the run it stands for.
 #[test]
 fn constant_calls_around_new_arguments_replay_alike() {
     if !installed() {
@@ -3574,14 +3471,13 @@ fn chapters(dir: &Path) -> String {
     "\\documentclass{article}\n\\newcounter{note}\n\\newcommand\\hl[1]{#1}\n\\begin{document}\n\\include{c1}\n\\include{c2}\n\\include{c3}\n\\include{c4}\nFinal: \\ref{s:2}, \\thenote.\n\\end{document}\n".to_string()
 }
 
-/// A word typed into a chapter that is `\include`d: the run resumes at a checkpoint before the
-/// file opens, so it knows the edited file only once it opens it. The states it meets after the
-/// file closed must still know which lines were edited, and the logs of names read may differ
-/// in length (a shorter word reads less). Each edit gives the full run's result, and the
-/// word-sized ones meet the last run again after the chapter.
-/// Bugs pinned: `Prior::window` was taken from the files known at the resume point, so a
-/// run resumed before the chapter never met the old run ("edit elsewhere"), and a state whose
-/// log of reads was shorter than the last run's was refused ("read log") at every line.
+/// A word typed into an `\include`d chapter: the run resumes at a checkpoint before the file opens, so it knows the
+/// edited file only once it opens it. The states it meets after the file closed must still know which lines were
+/// edited, and the logs of names read may differ in length (a shorter word reads less). Each edit gives a full run's
+/// result, and word-sized ones meet the last run again after the chapter.
+/// Bugs pinned: `Prior::window` was taken from the files known at the resume point, so a run resumed before the chapter
+/// never met the old run ("edit elsewhere"); and a state whose read log was shorter than the last run's was refused
+/// ("read log") at every line.
 #[test]
 fn a_word_typed_in_an_included_chapter_meets_the_last_run_after_it() {
     if !installed() {
@@ -3619,12 +3515,12 @@ fn a_word_typed_in_an_included_chapter_meets_the_last_run_after_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: looking for a way into the last run (placing states around the edit, numbering a
-/// rerun as the last run, comparing states) costs by the size of a state, so it is done only where
-/// the rest of the last run is longer (`cache.rejoin_steps`). What the runs say never depends on it.
-/// Bug pinned: an edited title in a three-section article ran two builds' steps as a fresh run does
-/// and paid all of that on top: 1.4 times a run with nothing stored. And the other way: a server
-/// left the states around an edit unplaced, so the next key there resumed at the document's start.
+/// Intuition: looking for a way into the last run (placing states around the edit, numbering a rerun as the last run,
+/// comparing states) costs by the size of a state, so it is done only where the rest of the last run is longer
+/// (`cache.rejoin_steps`). What the runs say never depends on it.
+/// Bug pinned: an edited title in a three-section article ran two builds' steps as a fresh run does and paid all of
+/// that on top: 1.4 times a run with nothing stored. The other way: a server left the states around an edit unplaced,
+/// so the next key there resumed at the document's start.
 #[test]
 fn a_run_with_little_to_skip_looks_for_no_way_into_the_last_one() {
     if !installed() {
@@ -3667,12 +3563,11 @@ fn a_run_with_little_to_skip_looks_for_no_way_into_the_last_one() {
     assert_eq!(first_difference(said, said_on), None);
 }
 
-/// A word typed into a chapter that changes its length moves the count of justified
-/// characters (`Analysis::justified_text`, which the microtype lint reads): the run that
-/// met the last one after the chapter must say what a full run says, with checkpoints placed
-/// around the edit (the default) or without.
-/// Bug pinned: the rejoined run kept the last run's count (33727 for 33724 characters on a
-/// four-chapter document) while its states said they were alike.
+/// A word typed into a chapter that changes its length moves the count of justified characters (`Analysis::justified_text`,
+/// read by the microtype lint): the run that met the last one after the chapter must say what a full run says, with
+/// checkpoints placed around the edit (the default) or without.
+/// Bug pinned: the rejoined run kept the last run's count (33727 for 33724 characters on a four-chapter document) while
+/// its states said they were alike.
 #[test]
 fn a_word_typed_in_a_chapter_gives_the_full_runs_count_of_justified_characters() {
     if !installed() {
@@ -3701,8 +3596,8 @@ fn a_word_typed_in_a_chapter_gives_the_full_runs_count_of_justified_characters()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: the edges of those calls hang on the call in the file, replayed or run. Guards the
-/// class: a replay that leaves out an edge of its run, or charges it to another use.
+/// Intuition: the edges of those calls hang on the call in the file, replayed or run. Guards the class: a replay that
+/// leaves out an edge of its run, or charges it to another use.
 #[test]
 fn constant_calls_around_new_arguments_keep_their_edges() {
     if !installed() {
@@ -3731,11 +3626,10 @@ fn same_graph_as_off(defs: &str, body: &str) -> u64 {
     replays
 }
 
-/// Intuition: a call that sets a parameter reads the definition it replaces, whichever that is when
-/// the call is made. Here a `\let` to itself gives the parameter another definition of the same
-/// meaning and value, so the kept effect still holds. Bug pinned: the parameter got its value before
-/// its old definition was read, so that read looked like one of the run's own and a replay kept to
-/// the definition the run had met.
+/// Intuition: a call setting a parameter reads the definition it replaces, whichever that is when the call is made.
+/// Here a `\let` to itself gives the parameter another definition of the same meaning and value, so the kept effect still holds.
+/// Bug pinned: the parameter got its value before its old definition was read, so that read looked like the run's own,
+/// and a replay kept to the definition the run had met.
 #[test]
 fn a_replayed_parameter_reads_the_definition_it_replaces() {
     if !installed() {
@@ -3754,9 +3648,8 @@ fn a_replayed_parameter_reads_the_definition_it_replaces() {
     }
 }
 
-/// Intuition: a parameter handed to a call as an argument is used there, not called: a replay for
-/// another token makes the use at that token. Bug pinned: it made a macro call there too, which the
-/// run never does.
+/// Intuition: a parameter handed to a call as an argument is used there, not called: a replay for another token makes
+/// the use at that token. Bug pinned: it made a macro call there too, which the run never does.
 #[test]
 fn a_replayed_use_of_a_parameter_is_no_call() {
     if !installed() {
@@ -3767,10 +3660,9 @@ fn a_replayed_use_of_a_parameter_is_no_call() {
     same_graph_as_off(r"\def\h#1{\upto{20}#1=1 \upto{25}}", &body);
 }
 
-/// Intuition: a name nothing defined, a primitive or one the format set, gets no vertex where it is
-/// read. Once a definition gives it the meaning it had, a run makes the use and its edges, so what
-/// an earlier run left is no effect of this call. Bug pinned: the kept effect compared meaning and
-/// value alone, and its replay lacked the use.
+/// Intuition: a name nothing defined (a primitive, or one the format set) gets no vertex where it is read. Once a
+/// definition gives it the meaning it had, a run makes the use and its edges, so what an earlier run left is no effect
+/// of this call. Bug pinned: the kept effect compared meaning and value alone, and its replay lacked the use.
 #[test]
 fn a_replay_needs_a_definition_where_its_run_had_one() {
     if !installed() {

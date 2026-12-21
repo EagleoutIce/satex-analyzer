@@ -144,9 +144,9 @@ fn documentation_field_for_a_package_command() {
     assert_eq!(str_field(&record, "documentation"), Some("package enumitem"));
 }
 
-/// The manual belongs to the meaning in force, not to the name. What the format's file defines is the kernel's, although
-/// the run saw it while a class was loading, and a name the document defines itself has no manual: the kernel's text on
-/// `\textbf` says nothing about the document's own.
+/// The manual belongs to the meaning in force, not the name. A kernel definition seen
+/// while a class loaded is still the kernel's, and a name the document defines has no
+/// manual: the kernel's text on `\textbf` says nothing about the document's own.
 #[test]
 fn the_manual_is_that_of_the_meaning_in_force() {
     if !installed() {
@@ -169,8 +169,8 @@ fn the_manual_is_that_of_the_meaning_in_force() {
     }
 }
 
-/// A package's link opens a page that exists: `ifthen` has one although it lies among the kernel's files, and KOMA's
-/// internal `scrkbase` has none, so its commands lead to `koma-script`.
+/// A package's link opens a page that exists: `ifthen` has one though it lies among the
+/// kernel's files; KOMA's internal `scrkbase` has none, so its commands lead to `koma-script`.
 #[test]
 fn a_file_without_a_manual_links_the_page_of_its_package() {
     // which file has a manual is read from the installation's
@@ -190,9 +190,8 @@ fn a_file_without_a_manual_links_the_page_of_its_package() {
     }
 }
 
-// --- Signatures come from running the command, not from the names of the
-// kernel's dispatchers: `\@dblarg`, `\@ifstar` and copies of them under
-// other names read the same.
+// --- Signatures come from running the command, not from the kernel's dispatcher
+// names: `\@dblarg`, `\@ifstar` and their copies under other names read the same.
 
 #[test]
 fn effective_signature_from_dblarg_dispatch_even_never_called() {
@@ -337,11 +336,9 @@ fn uses_counts_expansions_at_call_sites() {
 
 #[test]
 fn explain_has_no_calls_field_only_expands() {
-    // `calls` (the static call graph) duplicated `expands` (what the run
-    // actually expanded) for a macro with no conditionals; only `expands`
-    // is in the record now, and the `calls` *query* is unaffected. `\a`
-    // takes an argument so its expansion is tracked as `\b`'s caller (a
-    // zero-argument macro's is not — a separate, existing thing).
+    // `calls` duplicated `expands` for a macro with no conditionals, so only `expands`
+    // is in the record now; the `calls` *query* is unaffected. `\a` takes an argument
+    // so its expansion is tracked as `\b`'s caller (a zero-argument macro's is not).
     let analysis = analyze(r"\def\b{B}\def\a#1{\b#1}\a{x}");
     let record = explain_one(&analysis, "a");
     assert!(record.get("calls").is_none());
@@ -380,10 +377,9 @@ fn explain_shows_preamble_and_document_meanings_when_they_differ() {
 
 #[test]
 fn usepackage_differentiates_preamble_from_document_error() {
-    // `\@preamblecmds` `\let`s every preamble-only command to `\@notprerr`
-    // right after `\begin{document}` (ltclass.dtx); the default view shows
-    // the meaning that answers `\usepackage{x}` and notes, separately, that
-    // it turns into that error once the document has started.
+    // `\@preamblecmds` `\let`s every preamble-only command to `\@notprerr` right after
+    // `\begin{document}` (ltclass.dtx). The default view shows the meaning that answers
+    // `\usepackage{x}`, and notes separately that it becomes that error once the document starts.
     if !installed() {
         return;
     }
@@ -713,9 +709,8 @@ fn item_means_differently_outside_and_inside_a_list() {
 
 #[test]
 fn item_context_meanings_show_with_no_document_uses_at_all() {
-    // The smallest document there is uses `\item` nowhere, so there is
-    // nothing to read a real use's context off of; the distinct meanings
-    // still show, found by really entering every environment worth trying
+    // The smallest document uses `\item` nowhere, so no real use's context can be read;
+    // the distinct meanings still show, found by entering each environment worth trying
     // in a sandbox and calling `\item` there (src/analysis/probe.rs).
     if !installed() {
         return;
@@ -829,13 +824,9 @@ fn macro_redefined_inside_a_custom_environment_is_a_distinct_meaning() {
 
 #[test]
 fn kernel_local_definition_inside_an_environment_is_a_distinct_meaning() {
-    // `\list` (ltlists.dtx) runs `\def\@itemlabel{#1}` itself, once per
-    // `\begin{itemize}`/`\begin{enumerate}`/`\begin{description}`: kernel
-    // code re-run at the same source site every time (`\@itemlabel` has no
-    // meaning of its own outside a list-making environment), with a
-    // different label each time it substitutes its own argument in — two
-    // real uses here, so two distinct meanings, both reached through the
-    // one mechanism (`\list`) that makes them.
+    // `\list` (ltlists.dtx) runs `\def\@itemlabel{#1}` once per list environment: kernel code
+    // re-run at the same source site, with a different label each time (`\@itemlabel` has no
+    // meaning outside a list). Two real uses here, so two distinct meanings, one mechanism.
     if !installed() {
         return;
     }
@@ -1347,10 +1338,10 @@ fn an_empty_name_is_refused() {
     }
 }
 
-/// Intuition: the record of a name says what documents it, the way the hover does, so the site's
-/// card shows it too: the comment after a definition as `does`, and for a macro no source documents
-/// the sources asked as `tried`. Bug pinned: a card of the leap year example's `\tleapy` showed no
-/// documentation though `comment` held it, and a name nothing documents said nothing of why.
+/// Intuition: a name's record says what documents it, as the hover does, so the site's card
+/// shows it too: the comment after a definition as `does`, and for a macro no source documents,
+/// the sources asked as `tried`. Bug pinned: `\tleapy` showed no documentation though `comment`
+/// held it, and a name nothing documents said nothing of why.
 #[test]
 fn explain_gives_the_comment_or_the_sources_asked() {
     let dir = crate::support::scratch_dir(
@@ -1385,8 +1376,8 @@ fn a_bare_active_character_is_the_active_one() {
     assert_ne!(str_field(&accent, "name"), Some("~"), "{accent:?}");
 }
 
-/// Intuition: a count that reads as exact must be one. `\sqrt` goes on to a primitive that fails outside a formula, so
-/// the probe learns nothing, and "takes 0" was a claim nobody had checked.
+/// Intuition: a count that reads as exact must be one. `\sqrt` goes on to a primitive
+/// that fails outside a formula, so the probe learns nothing and "takes 0" was unchecked.
 #[test]
 fn a_probe_that_learns_nothing_claims_no_exact_count() {
     if !installed() {
@@ -1412,9 +1403,10 @@ fn explained(dir: &str, file: &str, source: &str, names: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// An environment is written `\begin{name}…\end{name}`: its usage says so, with what `\begin` reads before the body,
-/// and a document's definition shows what the document wrote, not the kernel helpers `\newenvironment` stored
-/// (`\@protected@testopt`). Pins `usage \mybox[..]{..}` and `expands \@protected@testopt` for a user environment.
+/// An environment is written `\begin{name}…\end{name}`: its usage shows what `\begin` reads
+/// before the body. A document's definition shows what the document wrote, not the kernel
+/// helpers `\newenvironment` stored (`\@protected@testopt`). Pins `usage \mybox[..]{..}` and
+/// `expands \@protected@testopt` for a user environment.
 #[test]
 fn an_environment_reads_as_begin_and_end() {
     if !installed() {
@@ -1461,10 +1453,10 @@ fn usage_takes(dir: &str, source: &str, names: &[&str]) -> Vec<(String, String)>
         .collect()
 }
 
-/// Golden: an environment's usage is what `\begin` reads before its body, whatever grabs the body. amsmath's
-/// `\collect@@body` and an xparse `+b` read to `\end{name}`, which the probe offers after the arguments, so
-/// the body is no argument. Pins `gather` and `align` with `takes 1-12` from the grab, `note` (`O{x} m +b`)
-/// with the body as `{⟨arg3⟩}`, and environments shown as `\name`.
+/// Golden: an environment's usage is what `\begin` reads before its body, whatever grabs it.
+/// amsmath's `\collect@@body` and an xparse `+b` read to `\end{name}`, which the probe offers
+/// after the arguments, so the body is no argument. Pins `gather` and `align` with `takes 1-12`,
+/// `note` (`O{x} m +b`) with the body as `{⟨arg3⟩}`, and environments shown as `\name`.
 #[test]
 fn environments_golden() {
     if !installed() {

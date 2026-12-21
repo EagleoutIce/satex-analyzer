@@ -59,8 +59,8 @@ fn the_promised_distribution_is_there() {
     );
 }
 
-/// Report the gate, so the run says what it did not do.  Written to the job
-/// summary when there is one, since a passing test's output is captured.
+/// Reports the gate, so the run says what it skipped. Written to the job summary
+/// when there is one: a passing test's output is captured.
 #[test]
 fn report_the_distribution_gate() {
     let (programs, tests) = gated();

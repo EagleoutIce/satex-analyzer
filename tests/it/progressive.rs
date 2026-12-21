@@ -1,9 +1,7 @@
-//! Progressive recursion: a loop that makes a new name each round
-//! (`\csname a\the\n\endcsname`), defines it and goes on, possibly through
-//! the name it just made. Every expected `\R` comes from `etex -ini -etex`.
-//! With a known bound the run must be exact. With an unknown bound
-//! (`\pdfelapsedtime`) `\R` must cover what etex printed, and the loop must
-//! end by widening, not at a limit.
+//! Progressive recursion: a loop making a new name each round (`\csname a\the\n\endcsname`),
+//! possibly through the name it just made. Expected `\R` comes from `etex -ini -etex`.
+//! A known bound must give exact results. An unknown one (`\pdfelapsedtime`) must cover
+//! etex's output, and the loop must end by widening, not at a limit.
 
 use satex::analysis::facts::Severity;
 use satex::analysis::machine::{Analysis, Machine};
@@ -37,8 +35,8 @@ fn results(analysis: &Analysis) -> Vec<String> {
         .collect()
 }
 
-/// Whether `got`, `/`-separated, covers etex's `want`: each part equal, or
-/// unknown digits whose interval holds it, or other unknown text.
+/// Whether `got` (`/`-separated) covers etex's `want`: each part equal, in unknown
+/// digits whose interval holds it, or in other unknown text.
 fn covers(got: &str, want: &str) -> bool {
     let (g, w): (Vec<&str>, Vec<&str>) = (got.split('/').collect(), want.split('/').collect());
     g.len() == w.len()
@@ -173,7 +171,7 @@ fn generated_names_are_recorded_one_by_one() {
 }
 
 /// Unknown bounds: `\R` covers what etex printed. The clock makes `\m`
-/// unknown to satex; etex's value is the one of that run.
+/// unknown to satex, so etex's value is that run's.
 pub(crate) const COVERED: &[(&str, &str, &str)] = &[
     // etex: 1/D/U
     (

@@ -83,12 +83,10 @@ fn a_typed_mistake_errs_where_pdflatex_does() {
     );
 }
 
-/// Text before a list's first `\item` starts a paragraph the list's `\par`
-/// refuses to end (latex.ltx `\@trivlist`); `\item`'s `\addvspace` puts
-/// `\par` before its glue again and again (tex.web § 1094) until LaTeX's
-/// `\par@deathcycles` passes `\@m` and says "Something's wrong--perhaps a
-/// missing \item". Pinned: satex assumed the paragraph ended at the second
-/// inserted `\par` and found no error.
+/// Text before a list's first `\item` starts a paragraph that `\par` refuses to end
+/// (latex.ltx `\@trivlist`). `\item`'s `\addvspace` puts `\par` back again and again (tex.web
+/// § 1094) until `\par@deathcycles` passes `\@m` and says "Something's wrong--perhaps a missing
+/// \item". Pinned: satex took the paragraph to end at the second inserted `\par`.
 #[test]
 fn text_before_the_first_item_is_an_error_at_the_item() {
     if !installed() {
@@ -100,10 +98,8 @@ fn text_before_the_first_item_is_an_error_at_the_item() {
     assert_eq!(error_lines(doc), want);
 }
 
-/// `\sec` is `\mathop{…}` in latex.ltx: in text, TeX inserts `$` before the
-/// `\mathop` (tex.web § 1046) and says "Missing $ inserted", reported once,
-/// at the call. Pinned: math material in library code was never checked
-/// against the mode, so the error was missed.
+/// `\sec` is `\mathop{…}` in latex.ltx: in text TeX inserts `$` before it (tex.web § 1046),
+/// "Missing $ inserted", once, at the call. Pinned: library math was never checked against the mode.
 #[test]
 fn a_math_operator_in_text_is_missing_its_dollar() {
     if !installed() {
@@ -128,11 +124,9 @@ fn a_period_after_a_footnote_ending_in_one_is_not_doubled() {
     );
 }
 
-/// A misspelled package (`mmsthm` for `amsthm`) is a file the run never
-/// reads, so nothing it would define is known: `\theoremstyle` after it is
-/// only maybe undefined, a warning beside the misspelling, never a certain
-/// error pdflatex does not give (it stops at the missing file). Pinned:
-/// the cex round of 2026-11-20 found `\theoremstyle` "never defined".
+/// A misspelled package (`mmsthm` for `amsthm`) is never read, so what it defines is unknown:
+/// `\theoremstyle` after it is only maybe undefined, never a certain error (pdflatex stops at the
+/// missing file). Pinned: the cex round of 2026-11-20 found `\theoremstyle` "never defined".
 #[test]
 fn a_name_after_a_missing_package_is_only_maybe_undefined() {
     if !installed() {

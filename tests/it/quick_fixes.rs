@@ -1,6 +1,5 @@
-//! Quick fixes for the errors LaTeX stops or warns on about packages, files,
-//! references and citations: each MWE gets a finding with edits, applying them
-//! gives the expected text, and a rerun no longer reports the finding.
+//! Quick fixes for LaTeX errors and warnings on packages, files, references and
+//! citations: applying a finding's edits gives the expected text, and a rerun no longer reports it.
 
 use crate::fix::{BODY, check, fix, fix_files, lint_codes};
 use crate::support::installed;
@@ -35,8 +34,8 @@ fn an_unknown_package_is_deleted() {
     check(&fixed, &format!("\\documentclass{{article}}\n\\usepackage{{amsmath}}\n{BODY}"));
 }
 
-/// Fixes the undefined `\\{name}` of `body` and asserts that a package of `packages` is loaded
-/// and that the rerun finds the name defined.
+/// Fixes the undefined `\\{name}` of `body`, asserting a package of `packages` is loaded
+/// and the rerun finds the name defined.
 fn loads_a_package(name: &str, body: &str, packages: &[&str]) {
     let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
     let fixed = fix(&format!("qf-load-{name}"), &source, "undefined-control-sequence", true);
@@ -45,10 +44,10 @@ fn loads_a_package(name: &str, body: &str, packages: &[&str]) {
     assert!(fixed.remaining.is_empty(), "\\{name} still reported: {:?}", fixed.remaining);
 }
 
-/// A command only a package defines (`\toprule`, `\mathbb`, ...) used without it is an undefined
-/// control sequence: the fix loads the package most files use that defines it itself
-/// (`graphics` or `graphicx` for `\includegraphics`, never tikz, which only loads it, or
-/// adjustbox, which redefines it), and the rerun finds it defined.
+/// A command only a package defines (`\toprule`, `\mathbb`, ...) used without it
+/// is undefined. The fix loads the package most files use for it (`graphics` or
+/// `graphicx` for `\includegraphics`, never tikz, which only loads it, nor
+/// adjustbox, which redefines it).
 #[test]
 fn a_command_without_its_package_loads_it() {
     if !installed() {
@@ -65,10 +64,10 @@ fn a_command_without_its_package_loads_it() {
     }
 }
 
-/// A package that defines a command with a definer of its own or of xparse (url's
-/// `\DeclareUrlCommand\url`, siunitx's `\NewDocumentCommand \SI` in expl3 syntax) is not seen
-/// as its definer when the run never used that definer: the exports index then offers a package
-/// that defines it plainly (`ltugboat`, lwarp's `SIunits` shim).
+/// A command defined by its own definer or by xparse (`\DeclareUrlCommand\url`,
+/// siunitx's `\NewDocumentCommand \SI`) is not seen as its package's when the run
+/// never used that definer. The exports index then offers a package that defines it
+/// plainly (`ltugboat`, lwarp's `SIunits` shim).
 #[test]
 fn a_command_made_by_a_package_s_own_definer_loads_its_package() {
     if !installed() {
@@ -78,11 +77,11 @@ fn a_command_made_by_a_package_s_own_definer_loads_its_package() {
     loads_a_package("SI", "\\SI{3}{\\metre}", &["siunitx"]);
 }
 
-/// A package whose names live in a code file it inputs (`tikz.sty` is `\input{tikz.code.tex}`)
-/// provides them, and an environment made with `\NewDocumentEnvironment` (forest's) is its
-/// package's. Bug pinned: the index read only `.sty` texts and the run's definers, so
-/// `tikzpicture` was forest's (which `\let`s it) and `forest` was nobody's: Insert's TikZ
-/// picture loaded forest, its forest tree loaded nothing.
+/// A package provides the names of the code files it inputs (`tikz.sty` inputs
+/// `tikz.code.tex`), and of environments made with `\NewDocumentEnvironment`.
+/// Bug pinned: the index read only `.sty` texts and the run's definers, so
+/// `tikzpicture` belonged to forest (which `\let`s it) and `forest` to nobody:
+/// Insert's TikZ picture loaded forest, its forest tree loaded nothing.
 #[test]
 fn names_from_input_code_files_and_ltcmd_environments_load_their_package() {
     if !installed() {
@@ -196,10 +195,9 @@ fn a_missing_bibliography_under_biblatex_adds_the_resource() {
     assert!(fixed.remaining.is_empty(), "{:?}", fixed.remaining);
 }
 
-/// The playground's bundle holds a few packages: the names of all installed ones come from the
-/// `exports.tsv` the site build ships in it (`satex query exports`). A run over a bundle reads
-/// them there, and `\toprule` still gets `\usepackage{booktabs}`. The list stays small: no
-/// internal (`@`, `_`) names, one file per name.
+/// The playground bundle holds few packages, so all installed names come from the
+/// `exports.tsv` the site build ships (`satex query exports`). `\toprule` still gets
+/// `\usepackage{booktabs}`. The list has no internal (`@`, `_`) names, one file per name.
 #[test]
 fn a_bundle_offers_packages_from_its_shipped_names() {
     if !installed() {
@@ -230,7 +228,7 @@ fn a_bundle_offers_packages_from_its_shipped_names() {
     std::fs::create_dir_all(&bundle).unwrap();
     std::fs::write(bundle.join("exports.tsv"), text).unwrap();
     let mut cfg = cfg;
-    // the installation's trees and the bundle beside them, as the bundle alone would hold no kernel here
+    // Installation trees plus the bundle beside them: the bundle alone holds no kernel.
     cfg.texmf.roots = probe.distribution.roots.clone();
     cfg.texmf.bundle = Some(bundle);
     let source =

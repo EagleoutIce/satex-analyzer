@@ -1,6 +1,5 @@
-//! satex's coverage of chktex's warnings; see doc/chktex-coverage.md for the
-//! full mapping.  Both rules exercised here work at the macro-expansion
-//! level, so no TeX installation is needed to run them.
+//! satex's coverage of chktex's warnings, mapped in doc/chktex-coverage.md. Both rules here work at the macro-expansion
+//! level, so no TeX installation is needed.
 
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Load, Texmf};
@@ -53,12 +52,10 @@ macro_rules! math_none {
     )*};
 }
 
-/// Name, document, lint code, and the texts its one finding holds (`None`:
-/// no finding).
+/// Rows of name, document, lint code, and the texts of its one finding (`None`: no finding).
 type FindingRow = (&'static str, &'static str, &'static str, Option<&'static [&'static str]>);
 
-/// Checks each row on the analysis `read` gives; a row `read` gives `None`
-/// for (no installation) is skipped.
+/// Checks each row on the analysis `read` gives; rows it gives `None` for (no installation) are skipped.
 fn finding_rows(rows: &[FindingRow], read: impl Fn(&str) -> Option<Analysis>) {
     crate::support::table(
         rows,
@@ -75,8 +72,7 @@ fn finding_rows(rows: &[FindingRow], read: impl Fn(&str) -> Option<Analysis>) {
 }
 
 // chktex warning 9: `'%s' expected, found '%s'`.
-/// `\end{…}` is latex.ltx's, so these run the kernel: its `\@checkend`
-/// raises `\begin{x} on input line n ended by \end{y}`.
+/// `\end{…}` is latex.ltx's, so these run the kernel: `\@checkend` raises `\begin{x} on input line n ended by \end{y}`.
 fn latex(source: &str) -> Option<Analysis> {
     satex::project::paths::which("kpsewhich").ok()?;
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
@@ -118,9 +114,9 @@ fn an_environment_never_closed_is_reported() {
     assert!(found[0].contains(r"\begin{itemize}") && found[0].contains(r"ended by \end{document}"), "{found:?}");
 }
 
-/// An error inside the environment comes first: the mismatch after it names that error. TeX
-/// recovers from `\count0=x` (zero) and still raises the mismatch, as pdflatex does, so the
-/// finding is an error. Before, the note kept the info level while the build failed with it.
+/// An error inside the environment comes first; the mismatch after it names that error. TeX recovers from `\count0=x`
+/// and still raises the mismatch, as pdflatex does, so the finding is an error. Before, it was a note while the build
+/// failed.
 #[test]
 fn a_mismatch_after_an_error_names_the_error() {
     let Some(analysis) = latex(
@@ -135,8 +131,8 @@ fn a_mismatch_after_an_error_names_the_error() {
     assert!(rows[0]["message"].as_str().is_some_and(|m| m.contains("may follow from the error at")), "{rows:?}");
 }
 
-/// Documents read without an installation, each with a lint code and what it reports: `None` for
-/// nothing, else one finding whose message holds every listed text.
+/// Documents read without an installation, each with a lint code and what it reports: `None` for nothing, else one
+/// finding holding every listed text.
 const BARE: &[FindingRow] = &[
     (
         "properly_nested_environments_are_not_reported",
@@ -144,9 +140,8 @@ const BARE: &[FindingRow] = &[
         "environment-mismatch",
         None,
     ),
-    // `\catcode` has no LaTeX interface at all (it is not in the built-in
-    // table), so a finding for it could only say so and give nothing to act
-    // on: satex reports none.  `\expandafter` is the same story.
+    // `\catcode` has no LaTeX interface (not in the built-in table), so a finding could only say so and offer no fix:
+    // satex reports none. `\expandafter` is the same.
     (
         "plain_tex_primitives_with_no_latex_alternative_are_not_reported",
         r"\catcode`\@=11 \expandafter\relax\expandafter\relax\relax",
@@ -232,8 +227,8 @@ const BARE: &[FindingRow] = &[
         "space-before-punctuation",
         None,
     ),
-    // chktex warning 30: `Multiple spaces detected in input.`  TeX reads a run
-    // of spaces as one token, so only one of them reached the page.
+    // chktex warning 30: `Multiple spaces detected in input.` TeX reads a run of spaces as one token, so only one
+    // reached the page.
     (
         "spaces_the_run_collapsed_are_not_reported",
         "\\begin{document}one  two   three here.\\end{document}",
@@ -262,12 +257,9 @@ fn plain_tex_primitives_with_a_latex_alternative_are_reported() {
     assert!(found.iter().any(|m| m.contains("\\vskip")), "{found:?}");
 }
 
-/// `\csname` genuinely has a LaTeX interface (`\@nameuse`, `\@namedef`, …),
-/// but the specific role satex saw this one in — naming a control sequence
-/// for `\let` — only has an alternative in etoolbox, which this document
-/// never loads.  A finding that only repeats "this is plain TeX" back would
-/// be exactly the noise `\expandafter` used to be: satex reports nothing
-/// for it either, unless `latex_alternatives` names it explicitly.
+/// `\csname` has a LaTeX interface (`\@nameuse`, `\@namedef`, …), but naming a control sequence for `\let` only has an
+/// alternative in etoolbox, which this document never loads. A finding that only repeats "this is plain TeX" would be
+/// the noise `\expandafter` was: satex reports nothing unless `latex_alternatives` names it.
 #[test]
 fn a_csname_role_with_no_loaded_alternative_is_not_reported() {
     let analysis = analyze(r"\expandafter\let\csname foo\endcsname\relax");
@@ -278,9 +270,8 @@ fn a_csname_role_with_no_loaded_alternative_is_not_reported() {
     );
 }
 
-/// A `latex_alternatives` entry naming a primitive that has none built in
-/// is the user asking for it by name: satex still reports it, with no
-/// suggestion attached, exactly as it always has for an explicit override.
+/// A `latex_alternatives` entry naming a primitive with no built-in alternative is an explicit request: satex reports
+/// it with no suggestion, as for any explicit override.
 #[test]
 fn an_explicit_override_with_no_alternative_is_still_reported() {
     let cfg = Config {
@@ -326,8 +317,7 @@ fn an_italic_correction_a_closing_brace_hides_the_period_from_is_reported() {
 }
 
 // chktex warning 7: `Accent command 'command' needs use of 'command'`.
-/// The accent rules read the source to see how far the accent's argument
-/// reaches, so these run against a file on disk.
+/// The accent rules read the source to see how far the argument reaches, so these run on a file on disk.
 fn latex_file(name: &str, source: &str) -> Option<Analysis> {
     satex::project::paths::which("kpsewhich").ok()?;
     let dir = crate::support::tmp_root().join(format!("satex-chktex-{}", std::process::id()));
@@ -372,8 +362,7 @@ file_none! {
 
 // chktex warning 17: `Number of 'character' doesn't match the number of
 // 'character'`.
-/// The rules below read the source file itself, so they need a document on
-/// disk rather than a string.
+/// These rules read the source file itself, so they need a document on disk, not a string.
 struct OnDisk {
     dir: std::path::PathBuf,
     analysis: Analysis,
@@ -385,8 +374,8 @@ impl Drop for OnDisk {
     }
 }
 
-/// A one-file project in a fresh directory, analyzed.  `kernel` runs the
-/// real LaTeX2e kernel and gives `None` without a TeX installation.
+/// A one-file project in a fresh directory, analyzed. `kernel` runs the real LaTeX2e kernel, or gives `None` without a
+/// TeX installation.
 fn on_disk(name: &str, source: &str, kernel: bool) -> Option<OnDisk> {
     if kernel && satex::project::paths::which("kpsewhich").is_err() {
         return None;
@@ -421,8 +410,7 @@ bare_none! {
     brackets_that_match_are_not_reported("match", "\\begin{document}\nBalanced (ok) and [ok].\n\\end{document}\n", "unbalanced-brackets");
 }
 
-/// A bracket in math mode is a delimiter, so a half-open interval is not a
-/// mismatch.  chktex counts it and reports one.
+/// A bracket in math mode is a delimiter, so a half-open interval is no mismatch. chktex counts it and reports one.
 #[test]
 fn a_half_open_interval_is_not_a_mismatch() {
     let Some(doc) = on_disk(
@@ -438,8 +426,8 @@ fn a_half_open_interval_is_not_a_mismatch() {
 bare_none! {
     // chktex warnings 20 and 44: `User-specified pattern found: %s` and
     // `User Regex: %s`.
-    /// Both lists are empty until `satex.yaml` carries them, so the rule is
-    /// silent here; `lint::sourcetext`'s own tests drive the matcher with a list.
+    /// Both lists are empty until `satex.yaml` sets them, so the rule is silent here. `lint::sourcetext`'s tests drive
+    /// the matcher.
     no_user_pattern_is_configured_by_default("patterns", "\\begin{document}\nChkTeX is spelled Chk\\TeX.\n\\end{document}\n", "user-pattern");
 }
 
@@ -475,8 +463,8 @@ bare_none! {
 }
 
 // chktex warning 31: `This text may be ignored`.
-/// `fancyvrb` reads its body line by line and drops the rest of the closing
-/// line; the kernel's `verbatim` keeps it, and chktex cannot tell them apart.
+/// `fancyvrb` reads its body line by line and drops the rest of the closing line; the kernel's `verbatim` keeps it, and
+/// chktex cannot tell them apart.
 #[test]
 fn text_a_verbatim_environment_drops_is_reported() {
     let Some(doc) = on_disk(
@@ -552,9 +540,9 @@ fn a_language_that_does_not_use_english_quotes_gets_no_english_advice() {
     assert!(findings(&analysis, "wrong-quote-character").is_empty());
 }
 
-/// The quotes a mark wants are those of the language it is set in, not the one in force at
-/// the end of the run: an English quotation opened with `''` after `\selectlanguage{english}`
-/// under German babel is reported, a German one after `\selectlanguage{ngerman}` is not (c3-10).
+/// The quotes a mark wants are those of the language it is set in, not the one in force at the run's end. An English
+/// quotation opened with `''` after `\selectlanguage{english}` under German babel is reported; a German one after
+/// `\selectlanguage{ngerman}` is not (c3-10).
 #[test]
 fn quotes_follow_the_language_in_force_at_the_mark() {
     // the main language back at the end, where the old rule read it
@@ -624,12 +612,11 @@ fn a_script_on_a_closing_bracket_is_reported() {
     assert!(!levels.is_empty() && levels.iter().all(|s| s == "info"), "{levels:?}");
 }
 
-/// A formula set from a macro body carries the definition's positions, and the rule lexes the
-/// file with LaTeX's catcodes: the definition's source (`\cs_new:Npn` under `\ExplSyntaxOn`) is no
-/// formula the run read. A text-mode error that drops the paragraph into math gave 39 warnings on
-/// the expl3 definition lines. The family: the same definitions used in math reached by an error,
-/// by `$`, by `\(`. Under `\ExplSyntaxOn` `$a_bc$` still sets `b` alone as the script (`_` is
-/// math-active, mathcode "8000): it stays reported.
+/// A formula from a macro body carries the definition's positions, but the definition's source (`\cs_new:Npn` under
+/// `\ExplSyntaxOn`) is no formula the run read. A text-mode error that drops the paragraph into math gave 39 warnings
+/// on expl3 definition lines. Same family: definitions used in math reached by an error, by `$`, or by `\(`. Under
+/// `\ExplSyntaxOn`, `$a_bc$` still sets `b` alone as the script (`_` is math-active, mathcode "8000) and stays
+/// reported.
 #[test]
 fn math_set_from_a_macro_body_reports_no_script_at_its_definition() {
     let defs = "\\ExplSyntaxOn\n\\cs_new:Npn \\my_show: { [a] }\n\\tl_new:N \\l_my_tl\n\\cs_new:Npn \\my_x: { x }\n\\ExplSyntaxOff\n";
@@ -652,8 +639,7 @@ fn math_set_from_a_macro_body_reports_no_script_at_its_definition() {
 }
 
 math_none! {
-    /// `\left … \right` is one atom, so the script takes all of it; chktex
-    /// reports this one.
+    /// `\left … \right` is one atom, so the script takes all of it. chktex reports this one.
     a_script_after_right_is_not_reported("right", r"Math $\left(a+b\right)^2$ and $x^{12}$ here.", "math-script-braces");
 }
 
@@ -688,9 +674,8 @@ fn math_left_open_is_reported() {
     assert!(found[0].contains("math mode was still on"), "{found:?}");
 }
 
-/// Intuition: a forgotten `$` is put right where the formula starts, so that is where it is shown,
-/// and the message names the paragraph's end. Bug it pins: it stood at the paragraph's end, lines
-/// away. A display no `$` opened keeps its place.
+/// Intuition: a forgotten `$` is reported where the formula starts, and the message names the paragraph's end. Bug
+/// pinned: it stood at the paragraph's end, lines away. A display no `$` opened keeps its place.
 #[test]
 fn an_unclosed_formula_is_shown_at_its_dollar() {
     for (name, body, at) in
@@ -712,8 +697,7 @@ math_none! {
     closed_math_is_not_reported("closed", r"Text $x + y$ here.", "math-still-open");
 }
 
-/// A run a limit stops inside a formula has not reached the end of the
-/// text: the formula may close after it.
+/// A run a limit stops inside a formula has not reached the text's end: the formula may close after it.
 #[test]
 fn math_open_where_a_limit_stopped_the_run_is_not_reported() {
     let source = "\\catcode`\\$=3 \\catcode`\\{=1 \\catcode`\\}=2 \\count1=0\n\
@@ -736,8 +720,8 @@ fn a_math_delimiter_in_the_wrong_mode_is_reported() {
 }
 
 math_none! {
-    /// `\protected@edef` stores `\(x\)` without running it, as a glossary
-    /// stores an entry's description: no `\@badmath`, whatever the mode around.
+    /// `\protected@edef` stores `\(x\)` unrun, as a glossary stores an entry's description: no `\@badmath`, whatever
+    /// the mode.
     a_math_delimiter_that_is_only_stored_is_not_reported("stored", r"\makeatletter\protected@edef\e{\(x\)}\makeatother Text.", "math-mode-mismatch");
     paired_math_delimiters_are_not_reported("paired", r"Text \(a\) and \[b\] here.", "math-mode-mismatch");
 }
@@ -757,8 +741,7 @@ math_none! {
     /// chktex reports `\mathrm{sin}`, which is already upright.
     an_operator_set_by_its_command_is_not_reported("upright", r"Write $\sin(x)$ and $\mathrm{sin}(x)$ here.", "math-operator-name");
     letters_with_no_command_behind_them_are_not_reported("letters", r"Write $abc$ here.", "math-operator-name");
-    /// `\section`'s body holds the word `section` too, but sets no `\mathop`: the bug
-    /// was the advice to write `\section` in a formula.
+    /// `\section`'s body holds the word `section` but sets no `\mathop`. The bug was advising `\section` in a formula.
     a_command_that_is_no_operator_is_not_suggested("no-operator", r"Write $section$ here.", "math-operator-name");
 }
 
@@ -790,9 +773,8 @@ fn an_x_between_numbers_is_reported() {
 
 math_none! {
     an_x_beside_letters_is_not_reported("letter-x", r"Screen 640 by 480 and ax4 and 4xa here.", "dimension-times");
-    /// An identifier with digits on both sides of an x (`w120x5`, a widget name
-    /// a generated document repeated 720 times) is one word, no dimension. Bug
-    /// pinned: S003 dimension-times fired inside the name.
+    /// An identifier with digits on both sides of an x (`w120x5`, a widget name) is one word, no dimension. Bug pinned:
+    /// S003 dimension-times fired inside the name.
     an_x_inside_an_identifier_is_not_reported("ident-x", r"Widget w120x5 and $v3x4$ here.", "dimension-times");
 }
 
@@ -818,8 +800,8 @@ fn punctuation_after_an_equation_environment_is_reported() {
     assert!(found.iter().any(|m| m.contains("set after the display")), "{found:?}");
 }
 
-/// A `?` the sentence reads on after is part of the formula: `$use?$ edge`
-/// names an edge, and the hint is to set the name as one, not to move the `?`.
+/// A `?` the sentence reads on after belongs to the formula: `$use?$ edge` names an edge, so the hint sets the name as
+/// one, not moving the `?`.
 #[test]
 fn a_mark_inside_a_name_is_not_sentence_punctuation() {
     let Some(doc) = on_disk("name-mark", &math_document("It adds a $use?$ edge, and $x.$ then."), true) else {
@@ -855,8 +837,8 @@ fn a_command_that_sets_nothing_where_the_space_stood_is_not_reported() {
     assert!(findings(&doc.analysis, "command-terminated-space").is_empty());
 }
 
-/// Intuition: a macro with a parameter reads the letters after the space as its argument (`\two abc` is
-/// `\two{a}bc`). The space is no mistake, and `\two{}` would hand it an empty argument instead.
+/// Intuition: a macro with a parameter reads the letters after a space as its argument (`\two abc` is `\two{a}bc`). The
+/// space is no mistake; `\two{}` would pass an empty argument.
 #[test]
 fn a_macro_that_takes_the_letters_as_its_argument_is_not_reported() {
     let source = "\\documentclass{article}\n\\def\\two#1{<#1>}\n\\begin{document}\nQ \\two abc.\n\\end{document}\n";
@@ -864,8 +846,8 @@ fn a_macro_that_takes_the_letters_as_its_argument_is_not_reported() {
     assert!(findings(&doc.analysis, "command-terminated-space").is_empty());
 }
 
-/// Intuition: `\DeclareMathOperator` sets its letters upright, so `arg\,min` in its argument is no product of
-/// variables, and `\min` in its place would change the operator.
+/// Intuition: `\DeclareMathOperator` sets letters upright, so `arg\,min` in its argument is no product of variables,
+/// and `\min` there would change the operator.
 #[test]
 fn letters_in_an_operator_definition_are_not_reported() {
     let source = "\\documentclass{article}\n\\usepackage{amsmath}\n\\DeclareMathOperator{\\argmin}{arg\\,min}\n\\begin{document}\n$\\argmin_x f$ and $\\operatorname{arg\\,max} g$\n\\end{document}\n";
@@ -883,10 +865,8 @@ fn a_space_in_front_of_a_reference_is_reported() {
     assert!(found[0].contains("the reference"), "{found:?}");
 }
 
-/// Under pdfTeX a column counts bytes, so `ü` is two columns.  The rule read
-/// the source line by characters with that column, looked one character too
-/// far left, saw the space instead of the word and stayed silent on every
-/// line with a non-ASCII letter before the reference.
+/// Under pdfTeX a column counts bytes, so `ü` is two columns. The rule read the line by characters with that column,
+/// looked one character too far left, and stayed silent on every line with a non-ASCII letter before the reference.
 #[test]
 fn a_space_in_front_of_a_reference_after_a_non_ascii_letter_is_reported() {
     let source =
@@ -1006,10 +986,9 @@ fn a_reference_without_a_name_is_not_a_cleveref_candidate() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A lemma that shares the theorem counter (`\newtheorem{lemma}[theorem]{Lemma}`) is labelled
-/// `theorem`, so `Lemma~\ref{l}` has a name the label's counter does not give. The rule took it
-/// for a bare number and its `\cref` fix printed `Lemma theorem 1.1`. The environment the label
-/// sits in names it, so no finding; a bare `\ref` to the same lemma is still reported.
+/// A lemma sharing the theorem counter (`\newtheorem{lemma}[theorem]{Lemma}`) is labelled `theorem`, so `Lemma~\ref{l}`
+/// has a name the counter does not give. The rule took it for a bare number, and its `\cref` fix printed `Lemma theorem
+/// 1.1`. The label's environment names it, so no finding; a bare `\ref` is still reported.
 #[test]
 fn a_lemma_sharing_the_theorem_counter_is_named_by_its_environment() {
     let body = "\\usepackage{amsthm}\n\\usepackage{cleveref}\n\\newtheorem{theorem}{Theorem}\n\\newtheorem{lemma}[theorem]{Lemma}\n\\begin{document}\n\\begin{lemma}\\label{l}x\\end{lemma}\nBy Lemma~\\ref{l}.\n\\end{document}\n";
@@ -1017,10 +996,9 @@ fn a_lemma_sharing_the_theorem_counter_is_named_by_its_environment() {
     assert!(findings(&doc.analysis, "bare-reference").is_empty());
 }
 
-/// Intuition: a `'` before a word opens a quotation only where a `'` of its width closes it later in
-/// the same sentence; unpaired it is an apostrophe of an elided word (`'twas`, `'tis`, `'em`,
-/// `'cause`). A possessive `boys'` after a sentence end closes none of them. A real `'quoted'`
-/// pair is still reported. Bug pinned: every elision was said to open a quotation.
+/// Intuition: a `'` before a word opens a quotation only if a closing `'` follows in the same sentence. Unpaired, it
+/// elides a word (`'twas`, `'tis`, `'em`, `'cause`). A possessive `boys'` closes none of them; a real `'quoted'` pair
+/// is still reported. Bug pinned: every elision was said to open a quotation.
 #[test]
 fn an_unpaired_apostrophe_before_a_word_is_no_opening_quote() {
     let body = "It was 'twas the night, and 'tis the season.\nWe went out 'em all, 'cause it was late.\n\
@@ -1030,11 +1008,10 @@ fn an_unpaired_apostrophe_before_a_word_is_no_opening_quote() {
     assert_eq!(found[0]["line"], 6, "{found:?}");
 }
 
-/// Intuition: TeX ends a sentence at a period after a group (`\emph{done}.`) or a bracket (`[1].`)
-/// as after a plain word: the group's end changes no space factor. Both rules read the one
-/// sentence-end predicate, across the group: the lowercase start after it is reported, and no
-/// fix turns the sentence space into a word space. A plain word and an abbreviation keep their
-/// verdicts. Bug pinned: `\emph{done}. this` was said to run on, with the fix `.\ `.
+/// Intuition: TeX ends a sentence at a period after a group (`\emph{done}.`) or a bracket (`[1].`) as after a plain
+/// word, since the group's end changes no space factor. Both rules share one sentence-end predicate across the group: a
+/// lowercase start is reported, and no fix turns the sentence space into a word space. Plain words and abbreviations
+/// keep their verdicts. Bug pinned: `\emph{done}. this` was said to run on, with the fix `.\ `.
 #[test]
 fn a_sentence_ends_after_a_group_as_after_a_word() {
     let body = "This is a test. this is wrong.\nThis is \\emph{done}. this is wrong too.\n\
@@ -1049,11 +1026,9 @@ fn a_sentence_ends_after_a_group_as_after_a_word() {
     assert!(spacing.iter().all(|r| r["line"] == 7), "{spacing:?}");
 }
 
-/// Intuition: a command's letters continue a word only where the document typed that word's
-/// letters before it on the call's own line. The text of a macro defined earlier in the same file
-/// stands at its definition and continues nothing: `\foo bar` sets `FOObar` and is reported,
-/// whether `\foo` is defined in this file or elsewhere. Bug pinned: a same-file `\newcommand`
-/// silenced the finding.
+/// Intuition: a command's letters continue a word only where the document typed that word's letters before it on the
+/// call's line. A macro's definition text continues nothing: `\foo bar` sets `FOObar` and is reported, wherever `\foo`
+/// is defined. Bug pinned: a same-file `\newcommand` silenced the finding.
 #[test]
 fn a_same_file_macro_text_continues_no_word() {
     let source = "\\documentclass{article}\n\\newcommand{\\foo}{FOO}\n\\begin{document}\nHello \\foo bar here.\n\nStra\\ss e is one word.\n\\end{document}\n";
@@ -1062,9 +1037,8 @@ fn a_same_file_macro_text_continues_no_word() {
     assert_eq!(lines, [4], "{found:?}");
 }
 
-/// Intuition: a theorem kind's name is the title its defining call gave, whatever the package keeps
-/// of it: amsthm and the kernel define no `\theoremname`. A bare `\ref` to a theorem prints only
-/// its number with either, so it is reported under both, as it is with a `\theoremname` the
+/// Intuition: a theorem kind's name is the title its defining call gave. amsthm and the kernel define no
+/// `\theoremname`, and a bare `\ref` prints only the number, so it is reported under both, as with a `\theoremname` the
 /// document defines. Bug pinned: amsthm theorem labels were never reported.
 #[test]
 fn a_bare_reference_to_a_theorem_is_reported_whatever_defined_it() {
@@ -1080,11 +1054,10 @@ fn a_bare_reference_to_a_theorem_is_reported_whatever_defined_it() {
     }
 }
 
-/// Intuition: the tie fix writes `~` only where `~` is the format's tie. After the document makes
-/// `~` an ordinary character (`\catcode`), or defines it, a written `~` prints a tilde: the
-/// finding stays, without the fix. A `\verb` holding a `~` changes its category only inside the
-/// verbatim, so the fix is still offered there. Bug pinned: `--fix` wrote `in~\ref` after
-/// `\catcode`\~=12`.
+/// Intuition: the tie fix writes `~` only where `~` is the format's tie. After the document makes `~` an ordinary
+/// character (`\catcode`) or defines it, a written `~` prints a tilde: the finding stays, without the fix. A `\verb`
+/// holding a `~` keeps its category only inside the verbatim, so the fix is still offered there. Bug pinned: `--fix`
+/// wrote `in~\ref` after `\catcode`\~=12`.
 #[test]
 fn the_tie_fix_writes_a_tilde_only_where_it_is_the_tie() {
     let head = "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{s}\n";
@@ -1099,8 +1072,8 @@ fn the_tie_fix_writes_a_tilde_only_where_it_is_the_tie() {
     }
 }
 
-/// Intuition: LaTeX defines a label anew at each `\newlabel`, so `\ref` prints what the last one
-/// numbers. Bug pinned: the first one's kind was named in the finding and its fix.
+/// Intuition: each `\newlabel` defines a label anew, so `\ref` prints what the last one numbers. Bug pinned: the first
+/// one's kind was named in the finding and its fix.
 #[test]
 fn a_label_set_twice_is_what_the_last_one_numbers() {
     let equation = "\\begin{equation}x\\label{k}\\end{equation}";
@@ -1153,8 +1126,7 @@ fn an_abbreviation_before_a_lowercase_word_is_reported() {
     assert!(found[0].contains("etc.") && found[0].contains("runs on"), "{found:?}");
 }
 
-/// The abbreviation is named from the start of its line, not run on into
-/// the text before a `\\` break.
+/// The abbreviation is named from its line's start, not run on into the text before a `\\` break.
 #[test]
 fn an_abbreviation_after_a_line_break_is_named_alone() {
     let analysis = analyze(r"\begin{document}\parbox{3cm}{per cell\\e.g. toolx and so on}\end{document}");
@@ -1162,8 +1134,8 @@ fn an_abbreviation_after_a_line_break_is_named_alone() {
     assert!(found.iter().any(|f| f.contains("`e.g.`")) && !found.iter().any(|f| f.contains("celle")), "{found:?}");
 }
 
-/// A lowercase word on the next line, or inside another command's group, is no evidence that the
-/// sentence runs on: `inch.` ends its sentence.
+/// A lowercase word on the next line, or inside another command's group, is no evidence the sentence runs on: `inch.`
+/// ends it.
 #[test]
 fn a_period_before_a_new_line_or_group_is_no_abbreviation() {
     let Some(analysis) = latex(
@@ -1186,8 +1158,8 @@ fn a_listed_abbreviation_before_a_capital_is_reported() {
     assert!(found.len() == 1 && found[0].contains("`Dr.`"), "{found:?}");
 }
 
-/// `conventions.ties.before` once selected nothing: every `\ref` and `\cite` was held to it,
-/// listed or not. Only the listed commands want a tie.
+/// `conventions.ties.before` once selected nothing: every `\ref` and `\cite` was held to it. Only the listed commands
+/// want a tie.
 #[test]
 fn ties_before_without_ref_does_not_report_ref() {
     let source = "\\documentclass{article}\n\\begin{document}\nSection \\ref{a} and Smith \\cite{b}.\\label{a}\n\\end{document}\n";
@@ -1241,8 +1213,8 @@ fn a_tie_after_a_parenthesis_is_a_space() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
-/// An inline list sets its label in a box placed later: the label's `)`
-/// and the item's first word are not neighbours in the order TeX set them.
+/// An inline list sets its label in a box placed later, so the label's `)` and the item's first word are not neighbours
+/// in TeX's order.
 #[test]
 fn an_inline_list_label_is_not_set_against_the_item() {
     let source = "\\documentclass{article}\n\\usepackage[inline]{enumitem}\n\\begin{document}\n\\begin{enumerate*}[label=(\\arabic*)]\n\\item one \\item two\n\\end{enumerate*}\n\\end{document}\n";
@@ -1258,11 +1230,9 @@ fn a_parenthesis_in_math_is_not_reported() {
     assert!(findings(&doc.analysis, "parenthesis-spacing").is_empty());
 }
 
-/// Text only a path the run could not decide sets is no prose to report:
-/// it may be code the analysis lost track of. Pins the false
-/// `parenthesis-spacing` on TikZ path text (`(a.north west) -- ([xshift=…]b)`)
-/// in a `\newcommand` body that pgf's parser gave up on. The same text on
-/// the decided path is still reported.
+/// Text only an undecided path sets is no prose: it may be code the analysis lost track of. Pins the false
+/// `parenthesis-spacing` on TikZ path text (`(a.north west) -- ([xshift=…]b)`) in a `\newcommand` body pgf's parser
+/// gave up on. The same text on a decided path is still reported.
 #[test]
 fn text_set_only_on_an_undecided_path_is_not_prose() {
     let source = "\\documentclass{article}\n\\newcommand\\Edge{\\ifdim\\pdfuniformdeviate 5pt>1pt \
@@ -1272,11 +1242,9 @@ fn text_set_only_on_an_undecided_path_is_not_prose() {
     assert_eq!(found.len(), 1, "only the sentence: {found:?}");
 }
 
-/// An undefined command tells nobody what its arguments and the rest of its
-/// statement mean, so the letters TeX sets for them are not the author's prose.
-/// Pins the false `parenthesis-spacing` on `\node (@)at(x) {y};` and on
-/// `\LC{(x y )}` in a file whose editor run lacked the preamble, as it stands
-/// with and without a class. The sentence before them is still reported.
+/// An undefined command's arguments and statement have no known meaning, so the letters TeX sets for them are not the
+/// author's prose. Pins the false `parenthesis-spacing` on `\node (@)at(x) {y};` and `\LC{(x y )}` in a file whose run
+/// lacked the preamble, with and without a class. The sentence before them is still reported.
 #[test]
 fn an_undefined_commands_statement_is_not_prose() {
     for (i, class) in ["", "\\documentclass{article}\n"].iter().enumerate() {
@@ -1290,10 +1258,9 @@ fn an_undefined_commands_statement_is_not_prose() {
     }
 }
 
-/// The body of an undefined environment is code whatever it spells, up to its
-/// own `\end`, with a nested one of the same name counted. Pins the same false
-/// findings inside `\begin{tikzpicture}` and `\begin{frame}` without their
-/// packages. The prose after the `\end` is reported again.
+/// The body of an undefined environment is code whatever it spells, up to its own `\end` (nested ones of the same name
+/// counted). Pins the same false findings inside `\begin{tikzpicture}` and `\begin{frame}` without their packages.
+/// Prose after the `\end` is reported again.
 #[test]
 fn an_undefined_environments_body_is_not_prose() {
     let source = "\\begin{document}\n\\begin{foo}\nhello (x )y .\n\\begin{foo} in(ner ) .\\end{foo}\nouter (z )w .\n\\end{foo}\nPlain (bad )text .\n\\end{document}\n";
@@ -1302,10 +1269,9 @@ fn an_undefined_environments_body_is_not_prose() {
     assert_eq!(findings(&doc.analysis, "space-before-punctuation").len(), 1);
 }
 
-/// Every prose rule skips unknown code as verbatim does: dashes, quotes, ties,
-/// slanted letters. Pins the `wrong-dash`, `double-space`, and
-/// `missing-italic-correction` findings the same file got inside an undefined
-/// environment, while a tie and a slanted word outside it are still reported.
+/// Every prose rule skips unknown code as verbatim does: dashes, quotes, ties, slanted letters. Pins the `wrong-dash`,
+/// `double-space` and `missing-italic-correction` findings inside an undefined environment. A tie and a slanted word
+/// outside it are still reported.
 #[test]
 fn every_prose_rule_skips_an_undefined_environment() {
     let sentence = format!("{PROGRAM_TEXT} and Dr.~ Smith and {{\\em f}} before");
@@ -1323,10 +1289,9 @@ fn every_prose_rule_skips_an_undefined_environment() {
     }
 }
 
-/// An undefined command's reach ends with its statement: at the `;`, at the `}`
-/// closing the group it stands in, at the line's end. Pins that the extent does
-/// not swallow the prose around it, which would hide real findings. A multi-line
-/// argument, and an argument carried on by the next line, stay inside.
+/// An undefined command's reach ends with its statement: at the `;`, at the `}` closing its group, or at the line's
+/// end. Pins that the extent does not swallow the prose around it, which would hide real findings. A multi-line
+/// argument stays inside.
 #[test]
 fn an_undefined_commands_reach_ends_with_its_statement() {
     let reported: &[&str] = &[
@@ -1346,9 +1311,8 @@ fn an_undefined_commands_reach_ends_with_its_statement() {
     }
 }
 
-/// An undefined environment no `\end` in its file closes, as in a macro's body,
-/// reaches as far as an undefined command. Pins that it does not hide the rest
-/// of the file.
+/// An undefined environment that no `\end` closes reaches as far as an undefined command. Pins that it does not hide
+/// the rest of the file.
 #[test]
 fn an_undefined_environment_without_its_end_reaches_as_a_command() {
     let source = "\\newcommand\\x{\\begin{foo}}\n\\begin{document}\n\\x\nPlain (bad )text.\n\\end{document}\n";
@@ -1442,8 +1406,8 @@ fn upright_text_alone_is_not_reported() {
 }
 
 // satex's own rule, with no chktex counterpart: `unreferenced-numbered-display`.
-/// A display that stepped a counter nothing references.  These run the real
-/// kernel and amsmath, since the rule reads `\@currentlabel` off the run.
+/// A display that stepped a counter nothing references. These run the real kernel and amsmath, since the rule reads
+/// `\@currentlabel` off the run.
 fn display(name: &str, body: &str) -> Option<OnDisk> {
     let source =
         format!("\\documentclass{{article}}\n\\usepackage{{amsmath}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
@@ -1460,9 +1424,8 @@ fn a_referenced_equation_is_not_reported() {
     assert!(findings(&doc.analysis, "unreferenced-numbered-display").is_empty());
 }
 
-/// One fact, one finding: the display's finding names its unused label and its fix
-/// drops it, so `unused-label` does not report the label again with a fix of its own
-/// that conflicts (delete the label, leaving the number).
+/// One fact, one finding: the display's finding names its unused label and its fix drops it, so `unused-label` does not
+/// repeat it with a conflicting fix.
 #[test]
 fn an_unreferenced_equation_is_reported_once() {
     let Some(doc) = display("eq-unused", "\\begin{equation}\n  a = b\n  \\label{eq:unused}\n\\end{equation}\n") else {
@@ -1475,9 +1438,9 @@ fn an_unreferenced_equation_is_reported_once() {
     assert!(labels.is_empty(), "{labels:?}");
 }
 
-/// Only what numbers itself is a numbered display: a `\section` or `\footnote` in `multicols` steps
-/// a counter of its own. Pins "multicols stepped a counter" with the fix `multicols*`, another layout.
-/// Every display that does is still one: `align` (its rows) and `eqnarray`.
+/// Only what numbers itself is a numbered display: a `\section` or `\footnote` in `multicols` steps a counter of its
+/// own. Pins "multicols stepped a counter" with the fix `multicols*`. `align` and `eqnarray` are still numbered
+/// displays.
 #[test]
 fn a_number_stepped_in_a_body_is_not_the_environments() {
     let columns = "\\begin{multicols}{2}\n\\section{A} x\\footnote{y}\n\\end{multicols}\n";
@@ -1523,8 +1486,7 @@ fn a_starred_equation_is_not_reported() {
     assert!(findings(&doc.analysis, "unreferenced-numbered-display").is_empty());
 }
 
-/// A float's number belongs to its `\caption`, and `figure*` is the
-/// two-column float, not an unnumbered one.
+/// A float's number belongs to its `\caption`, and `figure*` is a two-column float, not an unnumbered one.
 #[test]
 fn a_figure_with_an_unreferenced_caption_is_not_reported() {
     let Some(doc) = display("float", "\\begin{figure}\n  \\caption{A figure}\n  \\label{fig:one}\n\\end{figure}\n")
@@ -1534,8 +1496,8 @@ fn a_figure_with_an_unreferenced_caption_is_not_reported() {
     assert!(findings(&doc.analysis, "unreferenced-numbered-display").is_empty());
 }
 
-// chktex warnings 8, 11, 18, 29 and the spacing family: text the run read
-// verbatim is program text, so no typographic rule may fire on it.
+// chktex warnings 8, 11, 18, 29 and the spacing family: verbatim text is program text, so no typographic rule may fire
+// on it.
 
 /// The characters the rules below all disagree with, in one line.
 const PROGRAM_TEXT: &str = "printf( \"[\" ) - a ... 640x480";
@@ -1578,8 +1540,8 @@ fn typography_is_not_reported_after_an_inline_verbatim_reader() {
     }
 }
 
-/// The same characters as prose: every rule that the verbatim body silenced
-/// has to speak here, or the test above proves nothing.
+/// The same characters as prose: every rule the verbatim body silenced must speak here, or the test above proves
+/// nothing.
 #[test]
 fn the_same_characters_outside_a_verbatim_body_are_reported() {
     let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{PROGRAM_TEXT}\n\\end{{document}}\n");
@@ -1592,8 +1554,7 @@ fn the_same_characters_outside_a_verbatim_body_are_reported() {
     assert_eq!(findings(&doc.analysis, "unbalanced-brackets").len(), 1);
 }
 
-/// A `)` right after a macro's argument is read by a look ahead and given
-/// back: it must keep its place in the text.
+/// A `)` right after a macro's argument is read by look-ahead and given back: it keeps its place in the text.
 #[test]
 fn a_bracket_after_a_macro_argument_is_counted() {
     let source = "\\documentclass{article}\n\\usepackage{cleveref}\n\\usepackage{xspace}\n\\begin{document}\n\
@@ -1605,10 +1566,9 @@ fn a_bracket_after_a_macro_argument_is_counted() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A quiet command (`lints.quiet-arguments`: `\todo`, `\href`) hides its
-/// arguments from the prose rules, not the rest of its line.  Pins the `)`
-/// after `\todo{…}` and `\href{…}{…}` going uncounted, so that a balanced
-/// line read as one `(` too many.
+/// A quiet command (`lints.quiet-arguments`: `\todo`, `\href`) hides its arguments from the prose rules, not the rest
+/// of its line. Pins the `)` after `\todo{…}` and `\href{…}{…}` going uncounted, so a balanced line read as one `(` too
+/// many.
 #[test]
 fn a_bracket_after_a_quiet_command_is_counted() {
     let head = "\\documentclass{article}\n\\newcommand{\\todo}[1]{\\textbf{#1}}\n\\newcommand{\\href}[2]{#2}\n\\begin{document}\n";
@@ -1627,10 +1587,9 @@ fn a_bracket_after_a_quiet_command_is_counted() {
     assert!(found.iter().any(|m| m.contains("1 `(` and 0 `)`")), "{found:?}");
 }
 
-/// `\citeauthor{key}'s`: the name the command sets may not be in the text
-/// (no `.bbl` yet), so the character before the apostrophe there is the
-/// space in front of the command.  Pins the apostrophe read as a closing
-/// quote that opens a quotation, and as a quotation mark set by hand.
+/// `\citeauthor{key}'s`: the name it sets may not be in the text (no `.bbl` yet), so the character before the
+/// apostrophe is the space before the command. Pins the apostrophe read as a closing quote that opens a quotation, and
+/// as a hand-set quotation mark.
 #[test]
 fn an_apostrophe_after_a_command_opens_no_quotation() {
     let source = "\\documentclass{article}\n\\newcommand{\\who}[1]{}\n\\begin{document}\n\
@@ -1646,10 +1605,8 @@ fn an_apostrophe_after_a_command_opens_no_quotation() {
     assert!(!findings(&doc.analysis, "quote-direction").is_empty());
 }
 
-/// biblatex's `backref` writes a line with the citation's key to the `.aux`
-/// at every `\cite`: no label a `\pageref` reads, and it belongs to the
-/// citation, not to the word before.  Pins `word \citeauthor{key}` reported
-/// as a line that may break before a label.
+/// biblatex's `backref` writes a key line to the `.aux` at every `\cite`: no label a `\pageref` reads, and it belongs
+/// to the citation, not the word before. Pins `word \citeauthor{key}` reported as a line that may break before a label.
 #[test]
 fn a_back_reference_of_a_citation_is_no_label() {
     if satex::project::paths::which("kpsewhich").is_err() {
@@ -1665,10 +1622,9 @@ fn a_back_reference_of_a_citation_is_no_label() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A time budget that stops the build between two passes leaves a label
-/// unseen that the next pass would read back from the `.aux` (zref's saved
-/// positions under pdfcomment).  Pins `undefined-reference` saying the
-/// label is nowhere in the document, with no note that the run was cut.
+/// A time budget that stops the build between two passes leaves a label unseen that the next pass would read from the
+/// `.aux` (zref's saved positions under pdfcomment). Pins `undefined-reference` saying the label is nowhere in the
+/// document, with no note that the run was cut.
 #[test]
 fn a_reference_in_a_run_the_time_budget_stopped_may_be_defined_later() {
     let source = "\\documentclass{article}\n\\begin{document}\nSee \\ref{later}.\n\\end{document}\n";
@@ -1681,8 +1637,7 @@ fn a_reference_in_a_run_the_time_budget_stopped_may_be_defined_later() {
     assert!(found.len() == 1 && found[0].contains("may be defined later"), "{found:?}");
 }
 
-/// A part the run never read may reference the label: the finding says
-/// so and deletes nothing.
+/// A part the run never read may reference the label: the finding says so and deletes nothing.
 #[test]
 fn an_unused_label_may_be_used_in_a_file_not_read() {
     if satex::project::paths::which("kpsewhich").is_err() {
@@ -1702,8 +1657,7 @@ fn an_unused_label_may_be_used_in_a_file_not_read() {
     assert!(rows[0].get("edits").is_none(), "{rows:?}");
 }
 
-/// A word with a suffix in parentheses is one word, not a parenthetical
-/// remark set against it.
+/// A word with a suffix in parentheses is one word, not a parenthetical remark.
 #[test]
 fn a_word_with_a_part_in_parentheses_is_not_reported() {
     let source = "\\documentclass{article}\n\\begin{document}\nCells hold file(s) and print(x) too, but text(like this) is not.\n\\end{document}\n";
@@ -1712,8 +1666,7 @@ fn a_word_with_a_part_in_parentheses_is_not_reported() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
-/// The next `\item`'s label is set in its own box: a sentence ending
-/// before it does not run on.
+/// The next `\item`'s label is set in its own box, so a sentence ending before it does not run on.
 #[test]
 fn a_sentence_before_an_item_label_ends() {
     let source = "\\documentclass{article}\n\\begin{document}\n\\begin{description}\n\\item[error] It is set by default.\n\\item[eval] The eval option.\n\\end{description}\nSee e.g. the end.\n\\end{document}\n";
@@ -1731,8 +1684,8 @@ fn a_space_before_a_doubled_colon_is_not_reported() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
-/// An inline reader covers its argument, not the rest of the line, and a
-/// macro that sets `\` back to an escape reads nothing verbatim.
+/// An inline reader covers its argument, not the rest of the line. A macro setting `\` back to an escape reads nothing
+/// verbatim.
 #[test]
 fn a_bracket_after_an_inline_reader_is_counted() {
     let source = "\\documentclass{article}\n\\newcommand\\esc[1]{{\\catcode`\\\\=0 #1}}\n\\begin{document}\n\
@@ -1777,9 +1730,8 @@ fn an_internal_name_of_a_package_file_is_not_an_unused_definition() {
     assert!(findings(&doc.analysis, "unused-definition").is_empty());
 }
 
-/// A name a macro builds with `\csname` where the document calls it (a
-/// `\cite` wrapper storing one macro per key) is not written on that line:
-/// nothing there to delete, and it is looked up the same way.
+/// A name a macro builds with `\csname` where the document calls it (a `\cite` wrapper storing one macro per key) is
+/// not written on that line: nothing there to delete, and it is looked up the same way.
 #[test]
 fn a_name_built_with_csname_is_not_an_unused_definition() {
     let source = "\\documentclass{article}\n\\makeatletter\n\\newcommand\\mycite[1]{\\expandafter\\xdef\\csname mcited#1\\endcsname{x}}\n\\makeatother\n\\begin{document}\nText \\mycite{jupyter2016}.\n\\def\\literal{y}\n\\end{document}\n";
@@ -1789,10 +1741,10 @@ fn a_name_built_with_csname_is_not_an_unused_definition() {
     assert!(found.iter().any(|f| f.contains("literal")), "a written name is still reported: {found:?}");
 }
 
-/// Intuition: what a used macro's text names is used, on the branch the run took or not. The
-/// kernel's own texts cannot name a document's macro, so the rule does not walk them. Pins that a
-/// kernel name the document gave a new text is not taken for one of those: `\today`, redefined
-/// and used, names `\never` on a branch no run takes, while `\unused` is named nowhere.
+/// Intuition: what a used macro's text names is used, on the branch the run took. The kernel's texts cannot name a
+/// document's macro, so the rule does not walk them. Pins that a kernel name the document gave a new text is not taken
+/// for one of those: `\today`, redefined and used, names `\never` on a branch no run takes, while `\unused` is named
+/// nowhere.
 #[test]
 fn a_name_in_a_redefined_kernel_macro_is_not_an_unused_definition() {
     let source = "\\documentclass{article}\n\\newcommand\\never{n}\n\\newcommand\\unused{u}\n\
@@ -1802,9 +1754,9 @@ fn a_name_in_a_redefined_kernel_macro_is_not_an_unused_definition() {
     assert!(found.len() == 1 && found[0].contains("unused"), "{found:?}");
 }
 
-/// Intuition: `unused-package` asks only about packages the document loads itself, and looks no
-/// further where it loads none. Pins that the early end is no silence: an unused package the
-/// document loads is still found beside a used one, and so is the one its own style file loads.
+/// Intuition: `unused-package` asks only about packages the document loads, and looks no further where it loads none.
+/// Pins that the early end is no silence: an unused package is still found beside a used one, and so is one its own
+/// style file loads.
 #[test]
 fn an_unused_package_among_others_is_still_found() {
     let files = [
@@ -1820,10 +1772,9 @@ fn an_unused_package_among_others_is_still_found() {
     assert_eq!((of("idle"), of("below"), of("busy")), (1, 1, 0), "{found:?}");
 }
 
-/// Intuition: a package acts through the registers it sets when the run reads them while it
-/// typesets: `\textwidth`, which `\begin{document}` copies into `\hsize`. Bug pinned (c3-5):
-/// `[margin=3cm]{geometry}` was told to be deleted, which narrows the text. A register no one
-/// reads keeps the finding.
+/// Intuition: a package acts through the registers it sets when the run reads them, e.g. `\textwidth`, which
+/// `\begin{document}` copies into `\hsize`. Bug pinned (c3-5): `[margin=3cm]{geometry}` was told to be deleted, which
+/// narrows the text. A register no one reads keeps the finding.
 #[test]
 fn a_package_that_sets_a_register_the_typesetting_reads_is_used() {
     let files = [
@@ -1841,9 +1792,9 @@ fn a_package_that_sets_a_register_the_typesetting_reads_is_used() {
     assert!(geometry.is_some_and(|found| found.is_empty()));
 }
 
-/// A package that defines its commands in a file it inputs is used where the document calls them.
-/// Bug pinned: pgfplots defines `axis` in `pgfplots.code.tex`, which its `.sty` inputs, and the rule
-/// counted only the `.sty`'s names, so a document drawing an axis was told to delete the package.
+/// A package defining its commands in a file it inputs is used where the document calls them. Bug pinned: pgfplots
+/// defines `axis` in `pgfplots.code.tex`, which its `.sty` inputs; the rule counted only the `.sty`'s names, so a
+/// document drawing an axis was told to delete the package.
 #[test]
 fn a_package_used_through_a_file_it_inputs_is_used() {
     let files = [
@@ -1857,8 +1808,7 @@ fn a_package_used_through_a_file_it_inputs_is_used() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// An ISBN or an ISO date keeps its hyphens: only a lone `digits-digits`
-/// word is a range that wants an en-dash.
+/// An ISBN or ISO date keeps its hyphens: only a lone `digits-digits` word is a range that wants an en-dash.
 #[test]
 fn hyphens_in_an_identifier_are_not_a_wrong_dash() {
     let source = "\\documentclass{article}\n\\begin{document}\nISBN 978-1-4503-XXXX-X/2018/06, on 2018-06-01, pages 10-20.\n\\end{document}\n";
@@ -1876,8 +1826,8 @@ fn a_graphic_epstopdf_converts_is_not_missing() {
     assert!(found.iter().all(|f| !f.contains("logo")), "{found:?}");
 }
 
-/// An image in a project folder graphics does not search: one `missing-graphic` that names
-/// the folder for `\\graphicspath`, no second finding that it is not installed.
+/// An image in a project folder graphics does not search: one `missing-graphic` names the folder for `\\graphicspath`,
+/// with no second finding that it is not installed.
 #[test]
 fn a_graphic_in_a_project_folder_suggests_its_graphicspath() {
     let source = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegraphics{pic}\n\\end{document}\n";
@@ -1920,8 +1870,8 @@ fn a_frozen_path_gets_no_findings() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A git submodule (a nested `.git`) is someone else's code: its findings
-/// go unless `project.freeze_other_repositories` is off.
+/// A git submodule (a nested `.git`) is someone else's code: its findings go unless `project.freeze_other_repositories`
+/// is off.
 #[test]
 fn a_git_submodule_is_frozen() {
     if satex::project::paths::which("kpsewhich").is_err() {
@@ -1948,8 +1898,7 @@ fn a_git_submodule_is_frozen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A line end between two words, or right before a paragraph end, is no
-/// stray space; one before a closing brace is.
+/// A line end between two words, or before a paragraph end, is no stray space; one before a closing brace is.
 #[test]
 fn a_line_end_between_words_is_not_a_stray_space() {
     let source = "\\documentclass{article}\n\\def\\blk#1{\\par\\noindent#1: }\n\
@@ -1961,8 +1910,8 @@ fn a_line_end_between_words_is_not_a_stray_space() {
     assert!(found.iter().any(|f| f.contains("bad")), "{found:?}");
 }
 
-/// A space set as zero glue (`\nullfont`, `\spaceskip0pt`, as inside a
-/// picture) changes nothing, so its line end is no stray space.
+/// A space set as zero glue (`\nullfont`, `\spaceskip0pt`, as in a picture) changes nothing, so its line end is no
+/// stray space.
 #[test]
 fn a_space_of_zero_glue_is_not_a_stray_space() {
     let source = "\\documentclass{article}\n\\def\\pic{x\n}\n\\def\\bad{x\n}\n\\begin{document}\n\
@@ -1973,8 +1922,8 @@ fn a_space_of_zero_glue_is_not_a_stray_space() {
     assert!(found.iter().any(|f| f.contains("bad")), "{found:?}");
 }
 
-/// An engine error in package code that a document line causes is shown at
-/// that line, naming where in the package it arose.
+/// An engine error in package code that a document line causes is shown at that line, naming where in the package it
+/// arose.
 #[test]
 fn a_package_error_the_document_causes_is_shown_at_the_cause() {
     let Some(analysis) = latex(
@@ -1990,9 +1939,8 @@ fn a_package_error_the_document_causes_is_shown_at_the_cause() {
         .into_iter()
         .filter(|r| r["code"] == "caused-library-error" && r["origin"] == "document")
         .collect();
-    // pdflatex: "! Missing number, treated as zero." at l.3, raised while
-    // expl3's integer expression reads `1 +`. TeX's own message is `raised-error`'s,
-    // so the library row is not repeated for it.
+    // pdflatex: "! Missing number, treated as zero." at l.3, raised while expl3's integer expression reads `1 +`. TeX's
+    // own message is `raised-error`'s, so the library row is not repeated.
     let all = satex::linter::lint(&analysis);
     let missing = all.iter().find(|r| {
         r["code"] == "raised-error" && r["message"].as_str().is_some_and(|m| m.starts_with("Missing number"))
@@ -2011,9 +1959,8 @@ fn a_package_error_the_document_causes_is_shown_at_the_cause() {
     assert_eq!(keys.len(), all, "{rows:?}");
 }
 
-/// An error that only a path through an unknown value raises (fit around
-/// a box of unknown width) is a possible one: pdflatex raises none here, so
-/// satex gives at most a precision note, which an editor does not show.
+/// An error only a path through an unknown value raises (fit around a box of unknown width) is a possible one: pdflatex
+/// raises none here, so satex gives at most a precision note, which an editor does not show.
 #[test]
 fn an_error_only_an_approximation_raises_is_a_note() {
     let Some(analysis) = latex(
@@ -2073,10 +2020,10 @@ fn a_label_from_a_macro_body_is_reported_at_the_call() {
     assert!(found[0].starts_with("4:1 ") && found[0].contains("via `\\greet`"), "{found:?}");
 }
 
-/// Intuition: one macro that labels and refers (`\\label{sec:#1} \\ref{sec:#1}`), or a `\\foreach` body,
-/// uses its labels: "never referenced" there is false. Pins three drops of such a use: the key not
-/// spelled in the call's source (`\\body{1}`), the read at the label's own call, and the label's own
-/// site counted as the use. A label the macro never refers to is still reported.
+/// Intuition: one macro that labels and refers (`\\label{sec:#1} \\ref{sec:#1}`) or has a `\\foreach` body uses its
+/// labels: "never referenced" there is false. Pins three drops of such a use: the key not spelled in the call's source
+/// (`\\body{1}`), the read at the label's own call, and the label's own site counted as the use. A label the macro
+/// never refers to is still reported.
 #[test]
 fn a_label_a_macro_refers_to_is_used() {
     let body = "\\documentclass{article}\n\\begin{document}\n\\def\\body#1{\\section{S#1}\\label{sec:#1} See \\ref{sec:#1}.}\\body{1}\\body{2}\n\\end{document}\n";
@@ -2107,8 +2054,8 @@ fn a_duplicate_label_from_two_calls_is_reported_at_the_second() {
     assert!(found[0].starts_with("5:1 ") && !found[0].contains("via"), "{found:?}");
 }
 
-/// A call that writes two labels, made twice: one finding at the second
-/// call, naming both labels, as pdflatex warns about each.
+/// A call writing two labels, made twice: one finding at the second call, naming both labels, as pdflatex warns about
+/// each.
 #[test]
 fn every_label_a_repeated_call_defines_again_is_named() {
     let source = "\\documentclass{article}\n\\newcommand\\two[1]{\\section{#1}\\label{a:#1}\\label{b:#1}}\n\
@@ -2119,8 +2066,7 @@ fn every_label_a_repeated_call_defines_again_is_named() {
     assert!(found[0].starts_with("5:1 ") && found[0].contains("`a:x`") && found[0].contains("`b:x`"), "{found:?}");
 }
 
-/// A reference ahead of its label (a figure further down) is defined:
-/// pdflatex resolves it on its second run.
+/// A reference ahead of its label (a figure further down) is defined: pdflatex resolves it on its second run.
 #[test]
 fn a_reference_ahead_of_its_label_is_defined() {
     let source = "\\documentclass{article}\n\\usepackage{hyperref}\n\\begin{document}\nSee \\ref{fig:a}.\n\
@@ -2130,10 +2076,8 @@ fn a_reference_ahead_of_its_label_is_defined() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A reference leaves `\r@⟨key⟩` `\relax` when it is not defined yet
-/// (nameref's `\NR@@setref`): that declares no label, so a `\label` read
-/// before it from an input file still defines the key, as pdflatex finds on
-/// its second run.
+/// A reference leaves `\r@⟨key⟩` `\relax` when undefined (nameref's `\NR@@setref`). That declares no label, so a
+/// `\label` read before it from an input file still defines the key, as pdflatex finds on its second run.
 #[test]
 fn a_label_in_an_input_file_defines_the_key_a_later_reference_names() {
     if satex::project::paths::which("kpsewhich").is_err() {
@@ -2155,9 +2099,8 @@ fn a_label_in_an_input_file_defines_the_key_a_later_reference_names() {
     assert_eq!(analysis.facts.occurrences.iter().filter(label).count(), 1);
 }
 
-/// An error in a call's argument (a beamer frame's body) stands at the
-/// command that raised it, not at the call: pdflatex names the end of the
-/// argument, where its reader is.
+/// An error in a call's argument (a beamer frame's body) stands at the command that raised it, not at the call:
+/// pdflatex names the end of the argument, where its reader is.
 #[test]
 fn an_error_in_an_argument_stands_at_its_command() {
     let source = "\\documentclass{article}\n\\newcommand\\wrap[1]{#1}\n\\begin{document}\n\\wrap{\n  Text\n  \\begin{nosuch}\n  y}\n\\end{document}\n";
@@ -2190,8 +2133,7 @@ fn a_spaced_en_dash_is_a_dash() {
     assert_eq!(findings(&doc.analysis, "wrong-dash").len(), 1);
 }
 
-/// algorithm2e makes `\;` end an algorithm line: after `\Return` it is
-/// that command, not a stray mark.
+/// algorithm2e makes `\;` end an algorithm line: after `\Return` it is that command, not a stray mark.
 #[test]
 fn a_package_command_for_a_mark_is_not_an_escape() {
     let source = "\\documentclass{article}\n\\usepackage{algorithm2e}\n\\begin{document}\n\\begin{algorithm}\n\\Return\\; foo\n\\end{algorithm}\n\\end{document}\n";
@@ -2199,10 +2141,9 @@ fn a_package_command_for_a_mark_is_not_an_escape() {
     assert!(findings(&doc.analysis, "unintended-escape").is_empty());
 }
 
-/// A label a saved box writes stands at the command of the box's text that
-/// writes it, not at `\sbox`.  pdflatex, run twice, reports `nb:A` and
-/// `nb:B` multiply defined and nothing else: a box used once, a resized box
-/// and a node write their labels once.
+/// A label a saved box writes stands at the command in the box's text that writes it, not at `\sbox`. pdflatex, run
+/// twice, reports `nb:A` and `nb:B` multiply defined and nothing else: a box used once, a resized box and a node write
+/// their labels once.
 #[test]
 fn a_label_in_a_box_is_placed_at_its_environment_and_counted_once() {
     let Some(analysis) = latex(
@@ -2234,9 +2175,9 @@ See \ref{nb:A}, \ref{nb:B}, \ref{nb:C}.
     assert!(found[1].contains("`nb:B` is already defined at <input>:10:"), "{found:?}");
 }
 
-/// A reference whose label may stand in a part the run never read is the
-/// analysis's gap: a precision note, not a warning. The run cuts an endless loop short, so it cannot
-/// tell what comes after it; a part TeX itself skips hides no label.
+/// A reference whose label may stand in a part the run never read is the analysis's gap: a precision note, not a
+/// warning. The run cuts an endless loop short, so it cannot tell what comes after; a part TeX itself skips hides no
+/// label.
 #[test]
 fn a_reference_into_an_unread_part_is_a_precision_note() {
     if satex::project::paths::which("kpsewhich").is_err() {
@@ -2261,8 +2202,8 @@ fn a_reference_into_an_unread_part_is_a_precision_note() {
     assert!(rows[0]["message"].as_str().unwrap_or_default().contains("never read"), "{rows:?}");
 }
 
-/// Code shown as text is no prose: a call `c(1, 2, 3)` and typewriter text
-/// keep their parentheses, a parenthetical set against a word does not.
+/// Code shown as text is no prose: a call `c(1, 2, 3)` and typewriter text keep their parentheses; a parenthetical set
+/// against a word does not.
 #[test]
 fn parenthesis_spacing_skips_code() {
     let Some(analysis) = latex(
@@ -2280,9 +2221,8 @@ A word(with a gap) and ( spaced ) text.
     assert_eq!(found.len(), 3, "{found:?}");
 }
 
-/// `\T1\textquotedbl` is a name code builds around text the document wrote (the encoding it
-/// chose): the character it sets is the definition's, so no quotation rule reads it as the
-/// document's own, and none stands in the document's `\usepackage` options.
+/// `\T1\textquotedbl` is a name code builds around the document's text: the character it sets is the definition's, so
+/// no quotation rule reads it as the document's own, nor stands in its `\usepackage` options.
 #[test]
 fn a_symbol_named_by_document_text_is_not_the_documents_character() {
     if satex::project::paths::which("kpsewhich").is_err() {
@@ -2308,9 +2248,8 @@ fn a_symbol_named_by_document_text_is_not_the_documents_character() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A length in an undefined command's options is code nobody could read: with
-/// `\\node` undefined, `below=3.5mm` is set as text, yet it is no quantity to
-/// hand to siunitx. The same length in a sentence stays a finding.
+/// A length in an undefined command's options is code nobody could read: with `\\node` undefined, `below=3.5mm` is set
+/// as text, yet it is no quantity for siunitx. The same length in a sentence stays a finding.
 #[test]
 fn a_length_after_an_undefined_command_is_no_hand_set_quantity() {
     let source = "\\documentclass{article}\n\\begin{document}\n\\node[below=3.5mm] at(a) {b};\n\nIt moved 7\\,mm away.\n\\end{document}\n";
@@ -2339,8 +2278,8 @@ fn doubled_punctuation_is_reported_and_the_extra_mark_deleted() {
     assert!(fixes.iter().all(String::is_empty), "{found:?}");
 }
 
-/// A bare `\ref` to a section: `\autoref` with hyperref, `\cref`
-/// with cleveref (`\Cref` opening a sentence), and the document's own command first.
+/// A bare `\ref` to a section: `\autoref` with hyperref, `\cref` with cleveref (`\Cref` opening a sentence), and the
+/// document's own command first.
 #[test]
 fn a_bare_reference_gets_a_name_the_document_uses() {
     if !crate::support::installed() {
@@ -2366,8 +2305,8 @@ fn a_bare_reference_gets_a_name_the_document_uses() {
     assert_eq!(found.iter().flat_map(replacements).collect::<Vec<_>>(), [r"\secref{sec:a}"], "{found:?}");
 }
 
-/// Without a reference package the fix had written `\S~\ref`, so `see 1.` became `see § 1.`:
-/// text the author never typed. Only the hint stays, with no edit to apply.
+/// Without a reference package the fix wrote `\S~\ref`, so `see 1.` became `see § 1.`: text the author never typed.
+/// Only the hint stays, with no edit to apply.
 #[test]
 fn a_bare_reference_without_a_package_gets_no_invented_name() {
     if !crate::support::installed() {
@@ -2380,8 +2319,8 @@ fn a_bare_reference_without_a_package_gets_no_invented_name() {
     assert!(found.iter().flat_map(replacements).next().is_none(), "{found:?}");
 }
 
-/// A `\ref` in a table's cell needs no name: the column's header says what it numbers, and a
-/// cell is no sentence (user, 2026-11-22). The same `\ref` in prose still gets one.
+/// A `\ref` in a table cell needs no name: the column's header says what it numbers, and a cell is no sentence (user,
+/// 2026-11-22). Prose still gets one.
 #[test]
 fn a_bare_reference_in_a_table_cell_is_no_finding() {
     if !crate::support::installed() {
@@ -2395,9 +2334,9 @@ fn a_bare_reference_in_a_table_cell_is_no_finding() {
     assert_eq!(lines, [9], "{found:?}");
 }
 
-/// A definition in a group that nothing reads is lost when the group closes; one read before
-/// it closes did its work: hyperref's `\begingroup\edef\x{…\endgroup…}\x`, which ends the group
-/// from inside `\x` (found linting hyperref.sty itself).
+/// A definition in a group that nothing reads is lost when the group closes; one read before it closes did its work:
+/// hyperref's `\begingroup\edef\x{…\endgroup…}\x`, which ends the group from inside `\x` (found linting hyperref.sty
+/// itself).
 #[test]
 fn a_group_local_definition_read_before_its_group_closes_is_no_finding() {
     if !crate::support::installed() {
@@ -2411,8 +2350,8 @@ fn a_group_local_definition_read_before_its_group_closes_is_no_finding() {
     assert_eq!(names, ["\\lost"], "{found:?}");
 }
 
-/// A section called a subsection or a chapter, a table called a figure; a
-/// subsection called a section is fine.
+/// A section called a subsection or chapter, or a table called a figure, is flagged; a subsection called a section is
+/// fine.
 #[test]
 fn a_reference_named_for_another_kind_is_reported() {
     if !crate::support::installed() {
@@ -2426,8 +2365,8 @@ fn a_reference_named_for_another_kind_is_reported() {
     assert_eq!(found.iter().flat_map(replacements).collect::<Vec<_>>(), ["Section", "Section", "Table"], "{found:?}");
 }
 
-/// A lowercase word after a sentence's end; an abbreviation (`etc.`, a listed
-/// `approx.`), an ellipsis and an exception word (`iPhone`) are no sentence start.
+/// A lowercase word after a sentence end is a finding, unless the period ends an abbreviation (`etc.`, a listed
+/// `approx.`), an ellipsis or an exception word (`iPhone`).
 #[test]
 fn a_sentence_that_starts_in_lowercase_is_reported() {
     if !crate::support::installed() {
@@ -2460,9 +2399,8 @@ fn a_cref_that_starts_a_sentence_wants_cref_capitalized() {
     assert_eq!(found.iter().flat_map(replacements).collect::<Vec<_>>(), ["C"], "{found:?}");
 }
 
-/// `\vskip` and `\hskip` read glue that `\vspace` and `\hspace` take as their
-/// argument, so the hint comes with the edit: the glue, a `\relax` ending it
-/// and the primitive become one call.  Pins a hint the user had to apply by hand.
+/// `\vskip` and `\hskip` read glue that `\vspace` and `\hspace` take as their argument, so the hint comes with the
+/// edit: the glue, a `\relax` ending it and the primitive become one call. Pins a hint the user had to apply by hand.
 #[test]
 fn a_skip_primitive_is_rewritten_to_the_latex_command() {
     if !crate::support::installed() {
@@ -2476,10 +2414,9 @@ fn a_skip_primitive_is_rewritten_to_the_latex_command() {
     assert_eq!(fixes, [r"\vspace{\baselineskip}", r"\hspace{1em plus 2pt}"], "{found:?}");
 }
 
-/// Intuition: a typo in a magic comment's head or key makes it a plain comment, so editors build
-/// with another engine or root than meant. Pins: `% !rex program = tex` (a user's typo) went
-/// unreported; the head is found and fixed to `!TeX`, a misspelled key to its known name, and a
-/// correct comment stays quiet.
+/// Intuition: a typo in a magic comment's head or key makes it a plain comment, so editors build with another engine or
+/// root than meant. Pins: `% !rex program = tex` went unreported; the head is fixed to `!TeX`, a misspelled key to its
+/// known name, and a correct comment stays quiet.
 #[test]
 fn a_misspelled_magic_comment_is_found_and_fixed() {
     let body = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
@@ -2496,10 +2433,9 @@ fn a_misspelled_magic_comment_is_found_and_fixed() {
     assert!(findings(&doc.analysis, "misspelled-magic-comment").is_empty());
 }
 
-/// Intuition: a label is used when any `\\ref` names it, wherever that `\\ref` stands: in a
-/// footnote, a caption, `\\emph`. Soundness: `unused-label` must never call a used label unused.
-/// Bug pinned: on a run without a `.aux`, a `\\ref` inside a command's argument recorded no
-/// reference, so its label was reported unused.
+/// Intuition: a label is used when any `\\ref` names it, wherever that `\\ref` stands: in a footnote, a caption,
+/// `\\emph`. Soundness: `unused-label` must never call a used label unused. Bug pinned: on a run without a `.aux`, a
+/// `\\ref` inside a command's argument recorded no reference, so its label was reported unused.
 #[test]
 fn a_label_used_only_inside_an_argument_is_not_unused() {
     for (name, wrap) in [
@@ -2516,10 +2452,10 @@ fn a_label_used_only_inside_an_argument_is_not_unused() {
     }
 }
 
-/// Intuition: in a definition's body `#` must be followed by `#` or a parameter's number; TeX
-/// reports any other `#` right at the definition (tex.web § 479). Soundness: a real TeX error
-/// must never go unreported. Pins: `\\def\\ck#1{The year # is.}` reported only the later
-/// "You can't use `macro parameter character #'" at the use, not the definition's error.
+/// Intuition: in a definition's body `#` must be followed by `#` or a parameter's number; TeX reports any other `#`
+/// right at the definition (tex.web § 479). Soundness: a real TeX error must never go unreported. Pins:
+/// `\\def\\ck#1{The year # is.}` reported only the later "You can't use `macro parameter character #'" at the use, not
+/// the definition's error.
 #[test]
 fn an_illegal_parameter_number_is_reported_at_the_definition() {
     for (name, body) in [("lone-hash.tex", "The year # is."), ("hash-too-high.tex", "#2 is.")] {
@@ -2539,9 +2475,9 @@ fn an_illegal_parameter_number_is_reported_at_the_definition() {
     assert!(!findings(&analysis, "raised-error").iter().any(|m| m.contains("Illegal parameter")));
 }
 
-/// Intuition: an entry key is text the document gave a writing call (`\index{x}`). The
-/// `.aux` read back at the end passes `\contentsline{section}{…}{1}` on to the `.toc`; that is
-/// the run's own text. Pins: "section" and "1" showed up as index entries in the `.aux`.
+/// Intuition: an entry key is text the document gave a writing call (`\index{x}`). The `.aux` read back at the end
+/// passes `\contentsline{section}{…}{1}` on to the `.toc`: that is the run's own text. Pins: "section" and "1" showed
+/// up as index entries in the `.aux`.
 #[test]
 fn a_contents_line_read_back_from_the_aux_is_no_entry() {
     let source = "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\section{A}\n\\subsection{B}\n\\end{document}\n";
@@ -2557,8 +2493,8 @@ fn a_contents_line_read_back_from_the_aux_is_no_entry() {
     assert!(entries.is_empty(), "{entries:?}");
 }
 
-/// Intuition: a package or class of the project is code, where `\csname` and `\hskip` are its tools; the
-/// plain-TeX advice is for the document's text. Pins 35 findings on a thesis's own `xlistings.sty`.
+/// Intuition: a package or class of the project is code, where `\csname` and `\hskip` are its tools; the plain-TeX
+/// advice is for the document's text. Pins 35 findings on a thesis's own `xlistings.sty`.
 #[test]
 fn a_primitive_in_a_project_package_is_not_reported() {
     if !crate::support::installed() {
@@ -2579,10 +2515,9 @@ fn a_primitive_in_a_project_package_is_not_reported() {
     assert!(!files.is_empty() && files.iter().all(|f| f.ends_with("main.tex")), "{files:?}");
 }
 
-/// Intuition: a finding that explains a raised error hides that one error, and with several
-/// raised at one place and none quoted it cannot tell which. Soundness: a real TeX error must
-/// never go unreported. Pins: `\includegraphics[widht=2cm]{x}` with no `x` lost keyval's
-/// `widht undefined` behind `missing-graphic` (2026-12-17).
+/// Intuition: a finding that explains a raised error hides that one error, and with several raised at one place and
+/// none quoted, it cannot tell which. Soundness: a real TeX error must never go unreported. Pins:
+/// `\\includegraphics[widht=2cm]{x}` with no `x` lost keyval's `widht undefined` behind `missing-graphic` (2026-12-17).
 #[test]
 fn a_missing_graphic_hides_no_other_error_of_its_line() {
     let doc = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegraphics[widht=2cm]{nowhere}\n\\end{document}\n";
@@ -2600,9 +2535,8 @@ fn a_byte_order_mark_is_no_text() {
     assert_eq!(findings(&analysis, "raised-error"), Vec::<String>::new());
 }
 
-/// Intuition: a character of category 15 is skipped after TeX's error (tex.web § 346).
-/// Soundness: pdflatex stops there, so satex must say so. Pins: a NUL byte in a text line and a
-/// `^^?` were silent (2026-12-17).
+/// Intuition: a character of category 15 is skipped after TeX's error (tex.web § 346). Soundness: pdflatex stops there,
+/// so satex must say so. Pins: a NUL byte in a text line and a `^^?` were silent (2026-12-17).
 #[test]
 fn an_invalid_character_is_reported() {
     for line in ["A\u{0}B", "\\catcode127=15 C^^?D"] {
@@ -2621,9 +2555,9 @@ fn an_empty_main_file_has_no_legal_end() {
     assert!(!findings(&analysis, "missing-end").is_empty());
 }
 
-/// Intuition: satex runs the kernel's own expl3, so an expl3-shaped name it never defined is
-/// undefined for TeX too. Soundness: pdflatex says "Undefined control sequence". Pins:
-/// `\prop_bogus:Nn` was stepped over by its signature and never reported (2026-12-17).
+/// Intuition: satex runs the kernel's own expl3, so an expl3-shaped name it never defined is undefined for TeX too.
+/// Soundness: pdflatex says "Undefined control sequence". Pins: `\prop_bogus:Nn` was stepped over by its signature and
+/// never reported (2026-12-17).
 #[test]
 fn an_undefined_expl3_name_is_reported() {
     let doc = "\\documentclass{article}\n\\ExplSyntaxOn\n\\prop_bogus:Nn \\l_tmp_prop { k }\n\\ExplSyntaxOff\n\\begin{document}\nx\n\\end{document}\n";
@@ -2632,11 +2566,10 @@ fn an_undefined_expl3_name_is_reported() {
     assert!(report.iter().any(|r| r["message"].as_str().is_some_and(|m| m.contains("prop_bogus:Nn"))), "{report:?}");
 }
 
-/// Rules that lex the source with LaTeX's catcodes take only what the run read as spelled
-/// (`View::read_as_lexed`): a `\verb` body, a `\makeatletter` name (`\end@x` lexes as `\end`),
-/// an expl3 name (`\item_x:` lexes as `\item`) are no structure, and text after an error still
-/// is. Each rule's base document and its decoys give the same findings; the decoys made tables
-/// end early, lists gain items, a display gain a label, a verbatim escape count.
+/// Rules that lex the source with LaTeX's catcodes take only what the run read as spelled (`View::read_as_lexed`): a
+/// `\verb` body, a `\makeatletter` name (`\end@x` lexes as `\end`), an expl3 name (`\item_x:` lexes as `\item`) are no
+/// structure, and text after an error still is. Each rule's base document and its decoys give the same findings; the
+/// decoys made tables end early, lists gain items, a display gain a label, a verbatim escape count.
 #[test]
 fn source_lexing_rules_follow_what_the_run_read() {
     let mk = |pre: &str, body: &str| {

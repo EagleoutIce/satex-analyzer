@@ -1,14 +1,12 @@
 //! A backward slice is itself a working file of the same kind.
 //!
-//! Every case below is a whole file — plain TeX, e-TeX, a LaTeX document, a
-//! package, a class — with a probe line that prints what the criterion
-//! computes.  The slice around the probe is reconstructed, run through the
-//! engine that runs the original, and has to compile without an error and
-//! print the same probe.  A slice that drops something the probe depends on
-//! prints something else or does not compile at all.
+//! Every case is a whole file (plain TeX, e-TeX, a LaTeX document, a package,
+//! a class) with a probe line that prints what the criterion computes. The
+//! slice around the probe is rebuilt, run through the engine that runs the
+//! original, and must compile and print the same probe. A slice that drops
+//! something the probe depends on prints something else or does not compile.
 //!
-//! A probe is written `\message{SATEX<label|…|SATEX}` (or with `\typeout`),
-//! so that it can be found in the log however the engine wraps it.
+//! A probe is `\message{SATEX<label|…|SATEX}` (or `\typeout`), found in the log however the engine wraps it.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,8 +30,7 @@ fn scratch(name: &str) -> PathBuf {
     directory
 }
 
-/// What a run of the engine left behind: whether it stopped cleanly, every
-/// probe it printed, and the text of the PDF when there is one.
+/// What a run left behind: whether it stopped cleanly, its probes, and the PDF text if any.
 struct Run {
     ok: bool,
     log: String,
@@ -96,8 +93,7 @@ struct Case {
     /// The file the slice is taken from: `main.tex`, `mine.sty`, `mine.cls`.
     file: &'static str,
     source: &'static str,
-    /// The document that runs the file, when the file is a package or a
-    /// class; the file itself otherwise.
+    /// The document that runs the file, when it is a package or class; else the file itself.
     driver: Option<&'static str>,
     /// Names sliced on, besides the position.
     names: &'static [&'static str],
@@ -160,8 +156,7 @@ fn tail(log: &str) -> String {
     lines[lines.len().saturating_sub(20)..].join("\n")
 }
 
-/// Run `case` and its slice; the failure message, if the slice does not
-/// behave like the original.
+/// Runs `case` and its slice: the failure message, if the slice does not behave like the original.
 fn check(case: &Case) -> Option<String> {
     let binary = engine(case.engine)?;
     let root = scratch(case.name);
@@ -631,8 +626,7 @@ fn a_standalone_slice_compiles_in_an_empty_directory() {
     run_all(&[graphic, input]);
 }
 
-/// `slice --out` that slices nothing fails and says why: the playground's
-/// Slice shows that reason, not a bare "failed".
+/// `slice --out` on nothing fails and says why, which the playground's Slice shows.
 #[test]
 fn an_empty_slice_with_out_fails_with_its_reason() {
     let directory = scratch("empty-out");
@@ -661,9 +655,8 @@ fn an_empty_slice_with_out_fails_with_its_reason() {
     assert!(!directory.join("slice").exists(), "an empty slice wrote a directory");
 }
 
-/// A token stored on its line and run later (a key's value, run by the
-/// environment that reads the key) slices from where it runs: the
-/// playground's Slice on it gave an empty slice before.
+/// A token stored on its line and run later (a key's value, run by the environment
+/// that reads the key) slices from where it runs. The playground's Slice gave an empty slice before.
 #[test]
 fn a_stored_token_slices_from_where_it_runs() {
     let directory = scratch("stored-token");
@@ -682,8 +675,8 @@ fn a_stored_token_slices_from_where_it_runs() {
     assert!(sliced.contains("\\lstset") && sliced.contains("lstlisting"), "the slice misses its run:\n{sliced}");
 }
 
-/// A line of plain text holds no construct: Slice on it keeps the line, read
-/// after the construct before it, instead of an empty slice.
+/// A plain text line holds no construct: Slice keeps the line, read after the
+/// construct before it, not an empty slice.
 #[test]
 fn a_plain_text_line_slices_to_itself() {
     let directory = scratch("plain-line");
@@ -703,9 +696,8 @@ fn a_plain_text_line_slices_to_itself() {
     );
 }
 
-/// A line of a macro body runs only at the calls: Slice on it slices the
-/// definition. The magic comment that picks the engine stays, so the slice
-/// builds with the same one (a plain TeX file is no LaTeX file).
+/// A line of a macro body runs only at the calls, so Slice on it slices the
+/// definition. The magic comment that picks the engine stays (a plain TeX file is no LaTeX file).
 #[test]
 fn a_macro_body_line_slices_its_definition_with_the_magic_comment() {
     let directory = scratch("body-line");
@@ -725,8 +717,8 @@ fn a_macro_body_line_slices_its_definition_with_the_magic_comment() {
 
 // --- the oracle -----------------------------------------------------------
 
-/// The playground's examples, sliced at a few lines each: every slice has
-/// to typeset its line exactly as the original, pixel for pixel.
+/// The playground's examples, sliced at a few lines each: every slice must typeset its line
+/// exactly as the original, pixel for pixel.
 #[test]
 fn playground_slices_typeset_their_line_like_the_original() {
     if satex::project::paths::which("synctex").is_err() || engine("pdflatex").is_none() {

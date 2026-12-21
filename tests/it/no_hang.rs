@@ -1,4 +1,4 @@
-//! Every subcommand finishes on a copy of the sample paper (tests/fixtures/project) within a bounded time.
+//! Every subcommand ends on a copy of the sample paper (tests/fixtures/project) in bounded time.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -83,12 +83,10 @@ fn subcommands_finish(k: usize) {
 parts!(no_subcommand_hangs => subcommands_finish);
 
 /// chemfig.sty runs `\input chemfig.tex`, and a document named `chemfig.tex`
-/// (as the playground names its probe for the package's manual) is found
-/// first: the document reads itself inside the package, whose load the job
-/// then ends in. The first build run leaves that load's cache unstored and
-/// its build lock held by the run's state. The second run took the same
-/// lock again, and a lock is per open file, so the process waited on itself
-/// forever. Skipped where chemfig is not installed.
+/// (as the playground names its probe) is found first: it reads itself inside
+/// the package. The first run leaves that load's cache unstored and its build
+/// lock held. The second run takes the lock again; a lock is per open file, so
+/// the process waits on itself forever. Skipped without chemfig.
 #[test]
 fn a_package_that_reads_the_document_again_finishes() {
     let Ok(out) = std::process::Command::new("kpsewhich").arg("chemfig.sty").output() else { return };

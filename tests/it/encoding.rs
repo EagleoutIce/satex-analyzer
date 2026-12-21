@@ -1,8 +1,6 @@
-//! How a file's bytes become characters, per engine.  `tex` and `pdftex`
-//! read bytes (tex.web § 232), so a two-byte UTF-8 character is two
-//! character tokens of category 12; `xetex` and `luatex` read UTF-8
-//! characters.  Every expectation below is what `pdftex -ini`, `xetex -ini`
-//! and `luatex -ini` print for the same input.
+//! How a file's bytes become characters, per engine. `tex` and `pdftex` read bytes (tex.web § 232), so a two-byte
+//! UTF-8 character is two category-12 tokens. `xetex` and `luatex` read UTF-8 characters. Every expectation is what
+//! `pdftex -ini`, `xetex -ini` and `luatex -ini` print for the same input.
 
 use crate::support::{installed, last_body as body};
 use satex::analysis::machine::{Analysis, Machine};
@@ -18,9 +16,7 @@ const TAU: &str = "\u{3a4}";
 /// U+2014 EM DASH, the bytes `E2 80 94`.
 const DASH: &str = "\u{2014}";
 
-/// Without a format the catcodes are INITEX's (tex.web § 232); each probe
-/// carries this prelude so it stays byte-identical to what the real engine
-/// reads.
+/// Without a format the catcodes are INITEX's (tex.web § 232). Each probe carries this prelude, byte-identical to the real engine's input.
 const PRELUDE: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\catcode`\\^=7 \\catcode`\\%=14 ";
 
 fn run(source: &str, engine: Engine) -> Analysis {
@@ -34,8 +30,7 @@ fn run(source: &str, engine: Engine) -> Analysis {
     Machine::analyze(&format!("{PRELUDE}{source}"), None, &cfg)
 }
 
-/// Byte `n` of `text` as the engine prints the character it reads: a byte
-/// outside `' '`..`'~'` shows as `^^xx` (tex.web §§ 47-49).
+/// Byte `n` of `text` as the engine prints it: a byte outside `' '`..`'~'` shows as `^^xx` (tex.web §§ 47-49).
 fn byte(text: &str, n: usize) -> String {
     satex::engine::tex::printable(char::from(text.as_bytes()[n]))
 }
@@ -45,8 +40,7 @@ fn bytes_of(text: &str) -> String {
     text.bytes().map(|b| satex::engine::tex::printable(char::from(b))).collect()
 }
 
-/// What `satex tokens` prints for `text` under `engine`: every character
-/// token with its category and its column.
+/// What `satex tokens` prints for `text` under `engine`: each character token with its category and column.
 fn tokens(text: &str, engine: Engine) -> Vec<(char, u8, u32)> {
     let analysis = Analysis::empty();
     let context = Context { analysis: &analysis, source: text, format: Format::Json, links: Links(false) };
@@ -74,9 +68,8 @@ fn the_engines_split_into_eight_bit_and_unicode() {
 
 // The engine probe every `loadhyph-*.tex` of hyph-utf8 uses.
 
-/// `\def\testengine#1#2!{\def\secondarg{#2}}\testengine Τ!` leaves
-/// `\secondarg` empty on a Unicode engine and holding the second byte on an
-/// 8-bit one.
+/// `\def\testengine#1#2!{\def\secondarg{#2}}\testengine Τ!` leaves `\secondarg` empty on a Unicode engine
+/// and holding the second byte on an 8-bit one.
 fn engine_probe() -> String {
     format!("\\def\\testengine#1#2!{{\\def\\secondarg{{#2}}}}\\testengine {TAU}!\\relax")
 }
@@ -138,7 +131,7 @@ fn a_unicode_engine_reads_a_multi_byte_character_as_one_token() {
         let read = tokens(&format!("a{TAU}b"), engine);
         assert_eq!(read.len(), 3, "{engine:?}");
         assert_eq!(read[0], ('a', Catcode::Letter as u8, 1), "{engine:?}");
-        // Past 255 the LaTeX table classifies a character as a letter.
+        // Past 255 the LaTeX table makes a character a letter.
         assert_eq!(read[1], ('\u{3a4}', Catcode::Letter as u8, 2), "{engine:?}");
         assert_eq!(read[2], ('b', Catcode::Letter as u8, 3), "{engine:?}");
 
@@ -200,9 +193,7 @@ fn an_undelimited_argument_takes_one_byte_under_pdftex() {
 
 #[test]
 fn the_catcode_of_a_byte_past_127_is_twelve_under_pdftex() {
-    // pdftex: `\meaning\R` is `macro:->12^^a4` — the backtick constant takes
-    // the first byte, so the second one ends the number and stays.  xetex
-    // prints `macro:->12`.
+    // pdftex: `\meaning\R` is `macro:->12^^a4`. The backtick constant takes the first byte, so the second ends the number. xetex prints `macro:->12`.
     let source = format!("\\edef\\R{{\\the\\catcode`{TAU}}}");
     assert_eq!(body(&run(&source, Engine::PdfTeX), "R"), format!("12{}", byte(TAU, 1)));
     assert_eq!(body(&run(&source, Engine::XeTeX), "R"), "12");
@@ -244,10 +235,8 @@ fn a_column_counts_bytes_under_an_eight_bit_engine_and_characters_otherwise() {
 
 #[test]
 fn an_invalid_utf8_byte_reads_as_a_replacement_character_and_is_counted() {
-    // xetex: `a^^ff^^feb` reads as 97, 65533, 65533, 98 — one replacement
-    // character per sequence it cannot use.  luatex stops with "String
-    // contains an invalid utf-8 sequence", so satex over-approximates with
-    // XeTeX's reading and records a gap.
+    // xetex: `a^^ff^^feb` reads as 97, 65533, 65533, 98: one replacement character per unusable sequence.
+    // luatex stops with "String contains an invalid utf-8 sequence", so satex follows XeTeX and records a gap.
     source::with(Encoding::Utf8, || {
         let (text, invalid) = source::decode_counted(b"a\xff\xfeb");
         assert_eq!(text, "a\u{fffd}\u{fffd}b");
@@ -304,10 +293,8 @@ fn hyph_utf8_gives_xetex_the_unicode_greek_patterns() {
     assert!(!files.iter().any(|f| f == "grahyph5.tex"), "{files:?}");
 }
 
-/// A document named `a b.tex` has the job name `"a b"`, quoted as web2c does (`\jobname` is
-/// tokens a file name scan reads whole): `\input{\jobname.aux}` then names one file. Unquoted, the
-/// scan stopped at the space and `b.aux` was typeset, which raised "Missing \begin{document}" on
-/// every document with a space in its file name.
+/// A document `a b.tex` has the job name `"a b"`, quoted as web2c does, so `\input{\jobname.aux}` names one file.
+/// Unquoted, the scan stopped at the space and typeset `b.aux`: "Missing \begin{document}" on every such document.
 #[test]
 fn a_job_name_with_a_space_is_quoted() {
     let dir = crate::support::tmp_root().join(format!("satex-jobname-{}", std::process::id()));
@@ -347,10 +334,9 @@ fn latex(preamble: &str, body: &str) -> String {
     format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n")
 }
 
-/// Intuition: a file is the one its name spells, whatever the engine holds the name as. Every way TeX and LaTeX open a
-/// file finds one with an umlaut, composed or decomposed. Pins `\input{Kapitelä}` reported as not installed, its text
-/// unread, where pdflatex reads it. The primitives get the name as characters: utf8.def's active bytes end a name they
-/// scan, so pdflatex finds no `\@@input Kapitelä.tex` either.
+/// Intuition: a file is the one its name spells, however the engine holds the name. Every way TeX and LaTeX open a file
+/// finds one with an umlaut, composed or decomposed. Pins `\input{Kapitelä}` reported as not installed where pdflatex reads it.
+/// The primitives get the name as characters: utf8.def's active bytes end a name they scan.
 #[test]
 fn a_file_with_an_umlaut_in_its_name_is_found() {
     if !installed() {
@@ -386,8 +372,8 @@ fn a_file_with_an_umlaut_in_its_name_is_found() {
     }
 }
 
-/// Intuition: a name that fits no file is said to be missing, as it is written and where it stands. `ü` in one character
-/// and `u` with a combining mark are two names, as on a Linux disk.
+/// Intuition: a name that fits no file is missing, as written and where it stands. `ü` in one character and `u` with
+/// a combining mark are two names, as on a Linux disk.
 #[test]
 fn a_missing_file_with_an_umlaut_is_named_as_written() {
     if !installed() {
@@ -404,9 +390,9 @@ fn a_missing_file_with_an_umlaut_is_named_as_written() {
     }
 }
 
-/// Intuition: what a run writes under a name it reads back under it, and the text is the one it wrote: the job's own name
-/// and a written line are bytes inside, text on the disk. Pins the first run's contents list read back by the second with
-/// each `ö` as two letters, and `\jobname` with an umlaut unequal to the same letters typed.
+/// Intuition: a file written under a name and read back under it holds the text written. The job's name and a written line
+/// are bytes inside, text on the disk. Pins the contents list read back with each `ö` as two letters, and `\jobname`
+/// with an umlaut unequal to the same letters typed.
 #[test]
 fn a_name_and_a_text_written_are_read_back() {
     if !installed() {
@@ -427,8 +413,8 @@ fn a_name_and_a_text_written_are_read_back() {
     }
 }
 
-/// Intuition: the LaTeX kernel makes the bytes 128 to 255 active (utf8.def), so under pdfTeX they are the characters it
-/// declares, and one it does not declare, or a byte that is no UTF-8, is an error. Pins `★` and a Latin-1 part linted
+/// Intuition: the LaTeX kernel makes bytes 128 to 255 active (utf8.def), so under pdfTeX they are the characters it
+/// declares. An undeclared character, or a byte that is no UTF-8, is an error. Pins `★` and a Latin-1 part linted
 /// without a finding where pdflatex stops.
 #[test]
 fn the_kernel_reads_utf8_under_pdftex() {
@@ -453,7 +439,7 @@ fn the_kernel_reads_utf8_under_pdftex() {
         let said = String::from_utf8_lossy(&out.stdout);
         assert_eq!(said.contains("Invalid UTF-8 byte"), invalid, "{file}: {said}");
     }
-    // the root's bytes are read once: inputenc's latin1 sees `ü` as one byte, not as the two of its UTF-8
+    // The root's bytes are read once: inputenc's latin1 sees `ü` as one byte, not two.
     let said =
         crate::support::satex().args(["lint", "--format", "compact", "-f", "said.tex"]).current_dir(&dir).output();
     let said = String::from_utf8_lossy(&said.unwrap().stdout).into_owned();
@@ -463,8 +449,8 @@ fn the_kernel_reads_utf8_under_pdftex() {
     assert!(set.contains("Müller"), "{set}");
 }
 
-/// Intuition: the text a document typesets is the text a reader sees, not the bytes the engine read. Pins `satex query
-/// typeset` and the hover showing `Ã¼` for `ü`.
+/// Intuition: the text typeset is the text a reader sees, not the bytes read. Pins `satex query typeset` and the hover
+/// showing `Ã¼` for `ü`.
 #[test]
 fn typeset_text_is_shown_as_characters() {
     if !installed() {
@@ -477,9 +463,8 @@ fn typeset_text_is_shown_as_characters() {
     assert!(!said.contains('Ã') && said.contains('ß'), "{said}");
 }
 
-/// Intuition: a file holds what the engine shows, and each engine shows its own characters: `pdflatex` is built with
-/// cp227.tcx, which shows the bytes 128-255, XeTeX and LuaTeX write UTF-8. The expected texts are theirs. Pins `ö` in
-/// the `.aux` as `^^c3^^b6` or `^^f6`, which the next build with another engine read as a byte that is no UTF-8.
+/// Intuition: each engine writes its own characters. `pdflatex` (cp227.tcx) shows bytes 128-255, XeTeX and LuaTeX write
+/// UTF-8. Pins `ö` in the `.aux` as `^^c3^^b6` or `^^f6`, which another engine reads as a byte that is no UTF-8.
 #[test]
 fn a_written_umlaut_stands_in_the_file_as_itself() {
     if !installed() {
@@ -505,9 +490,8 @@ fn typeset(tag: &str, preamble: &str, body: &str) -> Vec<String> {
     paragraphs.map(|r| r["detail"].as_str().unwrap().trim().replace('·', "")).collect()
 }
 
-/// Intuition: `\unskip` takes a space off the page, and one set again in its place is one space, not two. The texts are
-/// those of `pdftotext` on pdflatex's PDF. Pins `a  bold` for `a \textbf{bold}`, where the kernel's `\sw@slant` takes
-/// the space and puts it back, and the space that stayed in `a \unskip b`.
+/// Intuition: `\unskip` takes a space off the page, and one set in its place is one space, not two. Texts are those of
+/// `pdftotext` on pdflatex's PDF. Pins `a  bold` for `a \textbf{bold}`, where `\sw@slant` takes the space and puts it back.
 #[test]
 fn a_space_taken_off_and_put_back_is_one_space() {
     if !installed() {
@@ -522,9 +506,8 @@ fn a_space_taken_off_and_put_back_is_one_space() {
     assert_eq!(typeset("edge-unskip", "", &body), want);
 }
 
-/// Intuition: an accent set over a letter is the accented letter a reader sees, whether the font holds it (T1) or
-/// `\accent` builds it (OT1), and an interword space is a space in every encoding. Pins `Gro` for `Grö` under OT1, and
-/// `²` for `š` and `␣` for each space under T1.
+/// Intuition: an accent over a letter reads as the accented letter, whether the font holds it (T1) or `\accent` builds
+/// it (OT1), and an interword space is a space in every encoding. Pins `Gro` for `Grö` under OT1, and `²` for `š` under T1.
 #[test]
 fn an_accented_letter_is_one_character() {
     if !installed() {
@@ -538,9 +521,8 @@ fn an_accented_letter_is_one_character() {
     assert_eq!(visible, ["a␣b ł"]);
 }
 
-/// Intuition: what is wrong with a byte is said where the byte stands, in the file that holds it, and by every engine:
-/// pdflatex stops there, xelatex puts U+FFFD and says so in its log. Pins the error at the `\input` that read the file,
-/// and no word at all under XeTeX.
+/// Intuition: a bad byte is reported where it stands, in its file, by every engine: pdflatex stops there, xelatex puts
+/// U+FFFD. Pins the error at the `\input` that read the file, and no word at all under XeTeX.
 #[test]
 fn a_byte_that_is_no_utf8_is_named_in_its_own_file() {
     if !installed() {
@@ -560,9 +542,9 @@ fn a_byte_that_is_no_utf8_is_named_in_its_own_file() {
     }
 }
 
-/// Intuition: `\the` of a number that may be several values sets one of their spellings, so the typeset text names
-/// the values, not a bare `⟨?⟩`, and still covers what pdflatex sets. A count a loop keeps advancing may wrap past
-/// 2147483647 (tex.web § 1238), so it may be any number. Pins `⟨0 or 1⟩`, `⟨0 to 1999⟩` and `⟨any number⟩`.
+/// Intuition: `\the` of a number that may be several values names them, not a bare `⟨?⟩`, and still covers what pdflatex
+/// sets. A count a loop advances may wrap past 2147483647 (tex.web § 1238), so it may be any number. Pins `⟨0 or 1⟩`,
+/// `⟨0 to 1999⟩` and `⟨any number⟩`.
 #[test]
 fn a_number_of_several_values_types_them() {
     if !installed() {

@@ -1,7 +1,6 @@
-//! `texlive-compat` against an in-memory version database: what a TeX Live
-//! release lacks is a warning naming the release, what the database cannot
-//! answer is never "ok", and the document's own definitions and version
-//! tests keep a use out of the report.
+//! `texlive-compat` against an in-memory version database. A release lacking a feature is a
+//! warning naming the release. What the database cannot answer is never "ok". The document's
+//! own definitions and version tests keep a use out of the report.
 
 use satex::analysis::machine::Machine;
 use satex::linter::texlive::{message, rows, unverified};
@@ -17,9 +16,8 @@ fn releases() -> Mem {
     Mem::new().version(2019, "2020-02-02").version(2022, "2022-11-01").version(2025, "2025-11-01")
 }
 
-/// The messages `db` gives for a document with `preamble` and `body`, over
-/// every release. The document is a file: what the rule reads from its text
-/// (a version test's arguments, a load's date) is there.
+/// The messages `db` gives for a document with `preamble` and `body`, over every release. The rule
+/// reads its file text (a version test's arguments, a load's date) from the document.
 fn findings(db: &Db, preamble: &str, body: &str) -> Vec<String> {
     let document = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
     let directory = crate::support::tmp_root().join("satex-texlive-compat").join(format!(
@@ -38,9 +36,8 @@ fn findings(db: &Db, preamble: &str, body: &str) -> Vec<String> {
     found
 }
 
-/// The kernel's `\NewDocumentCommand` before 2020-10-01 came only from
-/// xparse: a document without it fails on TeX Live 2019 (h5: `Undefined
-/// control sequence` there), and the release is named with its kernel date.
+/// The kernel's `\NewDocumentCommand` before 2020-10-01 came only from xparse: without it a document
+/// fails on TeX Live 2019 (h5: `Undefined control sequence` there), named by its kernel date.
 #[test]
 fn kernel_command_newer_than_the_oldest_release() {
     let db = releases()
@@ -76,11 +73,9 @@ fn command_removed_in_the_newest_release() {
     assert_eq!(findings(&db, "", "\\section{A}"), ["`\\section` is gone from 2025: last in TeX Live 2022"]);
 }
 
-/// A package one release lacks, and a package date older releases do not
-/// reach: each its own finding. An option counts as missing only where its
-/// package is: a release that ships the package without declaring the option
-/// may still take it as a key or through `\\DeclareOption*`, so it is `?`.
-/// An option no release declares is outside what the database sees.
+/// A package one release lacks, or a date older releases do not reach: each its own finding. An
+/// option counts as missing only where its package is. A release may still take it as a key or
+/// through `\\DeclareOption*`, so it is `?`. An option no release declares is outside the database.
 #[test]
 fn package_presence_date_and_option() {
     let db = releases()
@@ -211,12 +206,10 @@ fn two_hundred_names_against_eight_releases_in_ten_ms() {
     assert!(took < std::time::Duration::from_millis(10), "{took:?}");
 }
 
-/// The rule against real compilations (h5: pdflatex on the TeX Live 2019
-/// and 2025 images). Where the database built from those images says a
-/// release lacks a use, that release must fail to compile; where a release
-/// fails, the rule must say "no" or "?" for it, never all "ok". Runs with
-/// the database in the satex cache (`satex tlver build`); without one it
-/// has nothing to compare.
+/// The rule against real compilations (h5: pdflatex on the TeX Live 2019 and 2025 images). Where the
+/// database says a release lacks a use, that release must fail to compile. Where a release fails, the
+/// rule says "no" or "?" for it, never all "ok". Runs need the database in the satex cache
+/// (`satex tlver build`), else there is nothing to compare.
 #[test]
 fn verdicts_match_real_compilations() {
     let Some(dir) = satex::caches::format::default_cache_dir() else { return };
@@ -289,9 +282,9 @@ fn verdicts_match_real_compilations() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// `satex compat`'s columns are the releases, which the generic table's column list does not know:
-/// piped, it printed one blank line per use. Its text table must carry every release and the
-/// cells, the same with and without a terminal (the header's style is all that differs).
+/// `satex compat`'s columns are the releases, which the generic table's column list does not know.
+/// Piped, it printed one blank line per use. Its text table must carry every release and the cells,
+/// with and without a terminal (only the header style differs).
 #[test]
 fn the_compat_table_shows_every_release_in_a_pipe() {
     let record = |what: &str, cells: [&str; 3], at: &str| {
@@ -315,9 +308,9 @@ fn the_compat_table_shows_every_release_in_a_pipe() {
     assert_eq!(lines[2], ["\\qty", "?", "no", "ok", "main.tex:5"]);
 }
 
-/// A package the kernel loads itself (`epstopdf-base` from latex.ltx under pdfTeX's graphics
-/// driver) is no use the document makes: `satex compat` listed it at latex.ltx:19670. Only loads
-/// in the document's own files are rows.
+/// A package the kernel loads itself (`epstopdf-base` from latex.ltx under pdfTeX's graphics driver)
+/// is no use the document makes: `satex compat` listed it at latex.ltx:19670. Only loads in the
+/// document's own files are rows.
 #[test]
 fn a_load_the_kernel_makes_is_no_document_use() {
     if !crate::support::installed_file_has("graphicx.sty", "") {

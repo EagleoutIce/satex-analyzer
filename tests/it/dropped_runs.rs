@@ -1,6 +1,6 @@
-//! Runs the analysis may not drop: where it cannot follow every path a
-//! choice makes, it over-approximates them (unknown values, a cut
-//! expansion, paths kept) rather than following one and losing the rest.
+//! Runs the analysis may not drop. Where it cannot follow every path of a
+//! choice, it over-approximates them (unknown values, a cut expansion, kept
+//! paths) instead of following one and losing the rest.
 
 use crate::support::definition;
 use satex::analysis::machine::{Analysis, Machine};
@@ -36,10 +36,9 @@ fn all(analysis: &Analysis) -> Vec<String> {
     analysis.facts.diagnostics.iter().map(|d| format!("{}: {}", d.code, d.message)).collect()
 }
 
-/// An error in the document's own text is kept, past an approximation too:
-/// one arm, past a `\write` to a stream satex cannot pin down, leaves
-/// `\grab`'s argument open to the end of the file (tex.web §§ 336-339), and
-/// says so. The other arm reads both files.
+/// An error in the document's own text survives an approximation too. Past a
+/// `\write` to an unknown stream, one arm leaves `\grab`'s argument open to
+/// the end of the file (tex.web §§ 336-339) and says so. The other arm reads both files.
 #[test]
 fn an_error_only_an_approximation_reaches_leaves_the_files_read() {
     let dir = scratch("approximated-error");
@@ -57,9 +56,9 @@ fn an_error_only_an_approximation_reaches_leaves_the_files_read() {
     );
 }
 
-/// An undefined name of expl3's shape is undefined like any other (tex.web § 370): TeX reports it
-/// and reads no argument for it, so the text after the `\input` runs as the document's. It was
-/// once stepped over by its signature, which hid `\prop_bogus:Nn` from the report (2026-12-17).
+/// An undefined expl3 name reads no argument (tex.web § 370), so the text after
+/// the `\input` runs as the document's. It was once stepped over by its
+/// signature, which hid `\prop_bogus:Nn` from the report (2026-12-17).
 #[test]
 fn an_undefined_expl3_name_reads_no_argument() {
     let dir = scratch("stepped-over");
@@ -70,13 +69,12 @@ fn an_undefined_expl3_name_reads_no_argument() {
     assert!(!all(&analysis).iter().any(|d| d.starts_with("runaway-argument")), "{:#?}", all(&analysis));
 }
 
-/// A count a frame steps up at its start and back at its end, while one
-/// arm of an undecided choice opens an argument a paragraph end runs
-/// into (tex.web § 396): TeX abandons the call, the step back with it,
-/// and the count stays 1 on that arm with an error, 0 on the arm that
-/// compiles (`pdftex -ini`, each arm forced by `\pdfsetrandomseed`).
-/// Whether the arms approximated (`\write` to a stream not known) or
-/// not, the count afterwards is 0 or unknown, never an exact 1.
+/// A frame steps a count up at its start and back at its end. One arm of an
+/// undecided choice opens an argument that a paragraph end runs into (tex.web
+/// § 396): TeX abandons the call and the step back with it. The count stays 1
+/// on that arm (with an error) and is 0 on the arm that compiles (`pdftex -ini`,
+/// each arm forced by `\pdfsetrandomseed`). Approximated (`\write` to an
+/// unknown stream) or not, the count afterwards is 0 or unknown, never an exact 1.
 #[test]
 fn a_runaway_that_abandons_a_frame_end_leaves_no_exact_count_of_its_own() {
     let head =
@@ -95,9 +93,10 @@ fn a_runaway_that_abandons_a_frame_end_leaves_no_exact_count_of_its_own() {
     }
 }
 
-/// A run stopped while it builds the kernel (the playground's cancel when a newer text comes) reads no
-/// document. The stop was once cleared with the kernel's facts: the text ran on the cut kernel, found
-/// `\documentclass` undefined, ended unexhausted, and the next run of the same text took that end as its own.
+/// A run stopped while it builds the kernel (the playground's cancel on a newer
+/// text) reads no document. The stop was once cleared with the kernel's facts:
+/// the text ran on the cut kernel, found `\documentclass` undefined, ended
+/// unexhausted, and the next run took that end as its own.
 #[test]
 fn a_run_stopped_in_its_kernel_build_reads_no_document() {
     let cfg = Config {

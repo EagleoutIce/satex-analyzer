@@ -167,8 +167,8 @@ fn library_code_is_never_read() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Ten numbers differ: no macro takes ten parameters, so the copy is no
-/// clone to report (it was shown as one, with a fix nobody could apply).
+/// Ten differing numbers need more parameters than a macro takes, so this is no clone. It was
+/// once reported with a fix nobody could apply.
 #[test]
 fn more_holes_than_parameters_are_no_clone() {
     if !installed() {
@@ -224,10 +224,9 @@ fn equal_macro_bodies_define_one_through_the_other() {
     assert_eq!(found[0]["edits"][0]["replacement"], "\\strong{#1}", "{found:?}");
 }
 
-/// Intuition: `\\edef` and `\\xdef` store what their text expands to now. Two names that hold the same
-/// number come from different sources, so neither may be defined through the other.
-/// Bug pinned: `\\edef\\last{\\thepage}` was told to become an alias of a counter that held the same
-/// number at the end of the run.
+/// Intuition: `\\edef` and `\\xdef` store their expansion now, so equal values from different
+/// sources are no copy. Bug pinned: `\\edef\\last{\\thepage}` was made an alias of a counter that
+/// held the same number at the run's end.
 #[test]
 fn equal_values_of_two_edefs_are_no_copy() {
     if !installed() {
@@ -296,8 +295,8 @@ fn a_word_a_command_sets_typed_out_is_reported() {
     assert!(!found.iter().any(|m| m.contains('@')), "{found:?}");
     assert!(found.iter().any(|m| m.contains("`\\model{}`")), "{found:?}");
     assert!(found.iter().any(|m| m.contains("`\\gls{cellr}`")), "{found:?}");
-    // in a caption that goes to the list of figures (a moving argument) glossaries advises
-    // `\\glsentrytext`; with a short title only that goes there and `\\gls` stands
+    // In a moving caption (the list of figures) glossaries advises `\\glsentrytext`. With a short
+    // title, only that goes there, so `\\gls` stands.
     let caption = |cap: &str| {
         let source = format!(
             "\\documentclass{{article}}\n\\usepackage{{glossaries}}\n\\makenoidxglossaries\n\\newglossaryentry{{cellr}}{{name={{cellR}},description={{a cell}}}}\n\\begin{{document}}\n\\gls{{cellr}}\n\\begin{{figure}}\\caption{cap}\\end{{figure}}\n\\listoffigures\n\\end{{document}}\n"
@@ -315,11 +314,9 @@ fn a_word_a_command_sets_typed_out_is_reported() {
     assert!(short.len() == 1 && short[0].contains("`\\gls{cellr}`"), "{short:?}");
 }
 
-/// Intuition: the fix of `spelled-out-macro` writes the command in prose,
-/// where `_` and `:` are not letters. Pins silence for an expl3-style name
-/// the document wrote under `\ExplSyntaxOn` (`\my_word:`): the fix
-/// `\my_word:{}` would break the line, the bug was an internal name shown
-/// to the author.
+/// Intuition: the fix writes the command in prose, where `_` and `:` are not letters. Pins
+/// silence for an expl3 name (`\my_word:`) under `\ExplSyntaxOn`: the fix would break the line,
+/// and an internal name must not be shown.
 #[test]
 fn a_word_set_by_a_name_the_prose_cannot_write_is_not_reported() {
     if !crate::support::installed() {
@@ -336,9 +333,9 @@ fn a_word_set_by_a_name_the_prose_cannot_write_is_not_reported() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: a file a script writes, only definitions (`stats.tex`: one number per macro), is data:
-/// its unused names are one finding, its look-alike lines and equal values no clones. Pins 1289
-/// unused-definition and 334 clone findings on one thesis's generated statistics file.
+/// Intuition: a script-written file of definitions (`stats.tex`) is data: its unused names are one
+/// finding, and its look-alike lines and equal values are no clones. Pins 1289 unused-definition
+/// and 334 clone findings on a thesis's generated statistics.
 #[test]
 fn a_file_of_definitions_is_one_finding_and_no_clones() {
     if !installed() {
@@ -358,9 +355,9 @@ fn a_file_of_definitions_is_one_finding_and_no_clones() {
     assert!(!rows.iter().any(|r| r["code"] == "clones"), "{rows:?}");
 }
 
-/// A block never begins inside the arguments of what stands before it: alike content of a `figure`,
-/// a `table` and a `figure*` begins after their `[t]`. Pins a macro that began with `[t]`: the PDF
-/// showed it as text, and the floats lost their placement.
+/// A block never begins inside the option of the environment before it: `figure`, `table` and
+/// `figure*` each begin after their `[t]`. Pins a macro that began with `[t]`: the PDF showed it
+/// as text, and the floats lost their placement.
 #[test]
 fn a_block_does_not_begin_with_an_option_of_the_environment_before_it() {
     if !installed() {

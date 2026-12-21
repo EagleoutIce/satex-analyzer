@@ -1,8 +1,7 @@
-//! The soundness oracle over every plain-TeX program the suite has:
-//! `pdftex -ini -etex` runs each with several seeds for its unknowns, and
-//! SaTeX's end state has to allow what every run ended with
-//! ([`satex::oracle`]). A violation names the program, the seed and the
-//! fact SaTeX ruled out.
+//! The soundness oracle over every plain-TeX program the suite has: `pdftex -ini
+//! -etex` runs each with several seeds for its unknowns, and SaTeX's end state
+//! must allow what every run ended with ([`satex::oracle`]). A violation names
+//! the program, the seed and the fact SaTeX ruled out.
 
 use std::path::PathBuf;
 
@@ -14,8 +13,8 @@ const SEEDS: [u32; 6] = [1, 2, 3, 5, 8, 13];
 /// Generated programs checked by the suite; `satex-oracle` runs more.
 const GENERATED: u64 = 40;
 
-/// `\pdfelapsedtime` is the suite's other unknown; a seed cannot fix it,
-/// so the oracle reads it as a small uniform deviate, the same for SaTeX.
+/// `\pdfelapsedtime` is the other unknown, which a seed cannot fix. The oracle
+/// reads it as a small uniform deviate, the same for SaTeX.
 fn seedable(source: &str) -> String {
     source.replace("\\pdfelapsedtime", "\\pdfuniformdeviate 9 ")
 }

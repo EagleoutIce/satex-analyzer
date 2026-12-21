@@ -297,8 +297,7 @@ fn etoolbox_environment_hooks_are_the_generic_env_hooks() {
 \begin{document}\begin{quote}x\end{quote}\beforequote\afterquote\end{document}",
     );
     assert_eq!(marks(&analysis), ["mark before", "mark begin", "mark end", "mark after"]);
-    // Both hooks run outside the environment's group, so what they define is
-    // still there when the body uses it.
+    // Both hooks run outside the environment's group, so their definitions stay for the body.
     for (name, text) in [("beforequote", "b"), ("afterquote", "a")] {
         assert_eq!(body(&analysis, name), text, "\\{name}");
     }
@@ -434,11 +433,9 @@ fn a_load_at_the_very_end_of_an_input_file_still_happens() {
     if !installed() {
         return;
     }
-    // `\usepackage` and `\documentclass` end in `\@ifnextchar[`, whose
-    // `\futurelet` has to look past the end of the file it stands in.
-    // tex.web §§ 336-339 end only a scan that is in progress there, so the
-    // look-ahead reads on in the file that opened this one.  pdflatex loads
-    // the package in every shape below: `\meaning\numberwithin` is amsmath's
+    // `\usepackage` and `\documentclass` end in `\@ifnextchar[`, whose `\futurelet` looks past the file's end.
+    // tex.web §§ 336-339 end only a scan in progress, so the look-ahead reads on in the file that opened
+    // this one. pdflatex loads the package in every shape below: `\meaning\numberwithin` is amsmath's
     // `\protected macro:->\__cmd_start:nNNnnn …`.
     let dir = crate::support::tmp_root().join(format!("satex-endload-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -499,12 +496,11 @@ fn a_theme_is_read_after_the_class_it_expects() {
     assert!(undefined(&Machine::analyze(source, Some(&path), &off)) > 0);
 }
 
-/// A package analyzed alone is read as a document loads it (`load.alone`): under a class, by
-/// `\usepackage`, before an empty body. Read by itself it ran outside every package, as nothing
-/// in LaTeX does: `\ProcessOptions` and `\@currname` had no package (todonotes: `Unknown option
-/// \opt@.`), no class had set the page (geometry: `\paperwidth (0.0pt) too short`), and the
-/// kernel never took expl3 syntax back at the file's end (siunitx: `expl-syntax-left-on`).
-/// The file stays the run's own: its definitions are no package's, and its findings are reported.
+/// A package analyzed alone is read as a document loads it (`load.alone`): under a class, by `\usepackage`,
+/// before an empty body. Read bare, it ran outside every package, which LaTeX never does: `\ProcessOptions`
+/// and `\@currname` had no package (todonotes: `Unknown option \opt@.`), no class set the page (geometry:
+/// `\paperwidth (0.0pt) too short`), and expl3 syntax stayed on at the file's end (siunitx: `expl-syntax-left-on`).
+/// The file stays the run's own: its definitions are no package's, its findings are reported.
 #[test]
 fn a_package_alone_is_read_as_a_document_loads_it() {
     if !installed() {
@@ -541,10 +537,8 @@ fn a_package_alone_is_read_as_a_document_loads_it() {
     assert!(!errors(&Machine::analyze(source, Some(&path), &bare)).is_empty());
 }
 
-/// A package that uses a command it never loads is read again with the
-/// package on disk that defines it, found by the names their definers
-/// define: the commands the kernel's own definitions are written with,
-/// which satex finds itself.
+/// A package using a command it never loads is read again with the package on disk that defines it,
+/// found by the names definers define, which the kernel's own definitions are written with (satex finds them itself).
 #[test]
 fn an_unloaded_package_is_found_by_what_it_defines() {
     if !installed() {
@@ -561,8 +555,7 @@ fn an_unloaded_package_is_found_by_what_it_defines() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// soul spaces a text word by word, reading `\textbackslash` as one
-/// token of it (soul.sty `\SOUL@splittoken`). pdflatex: no error.
+/// soul spaces text word by word, reading `\textbackslash` as one token (soul.sty `\SOUL@splittoken`). pdflatex: no error.
 #[test]
 fn soul_spaces_a_text_with_a_command_in_it() {
     if !crate::support::installed() {
@@ -573,13 +566,12 @@ fn soul_spaces_a_text_with_a_command_in_it() {
     );
 }
 
-/// Intuition: soul sets each word at `\hsize1sp` and takes the lines apart with `\lastbox`, so
-/// it needs the word's lines; a named operator is `\mathop{…}` around a list, a box like any other
-/// (tex.web § 749). pdflatex: no error.
-/// Bug: a `\mathop{…}` group made the formula's size unknown, so the word had no known lines,
-/// every `\lastbox` and `\ifdim` of soul's loop parted paths (1.5k forks for this one word,
-/// "Reconstruction failed" on some), and a thesis line underlining a quantity in `\min` hit the
-/// line's step limit.
+/// Intuition: soul sets each word at `\hsize1sp` and takes its lines apart with `\lastbox`, so it needs
+/// the word's lines. A named operator is a `\mathop{…}` group, a box like any other (tex.web § 749).
+/// pdflatex: no error.
+/// Bug: an unknown-size `\mathop{…}` left the word's lines unknown, so soul's `\lastbox` and `\ifdim`
+/// parted paths (1.5k forks for one word, "Reconstruction failed" on some), and a thesis line in `\min`
+/// hit its step limit.
 #[test]
 fn soul_underlines_a_named_operator_on_one_path() {
     if !crate::support::installed() {
@@ -593,12 +585,11 @@ fn soul_underlines_a_named_operator_on_one_path() {
     assert!(raised.is_empty(), "{raised:?}");
 }
 
-/// Intuition: soul sets each word at `\hsize1sp` and counts its lines with `\lastbox`. Math in
-/// the word is one `\hbox`, which no line break splits, so the word is one line whatever the
-/// formula's size is (tex.web § 863). satex follows neither a radical nor a list of more
-/// characters than it keeps, and need not: the one line is known. pdflatex: no error.
-/// Bug: a formula of unknown size left the word's lines unknown, so every `\lastbox`/`\ifvoid`
-/// round of soul's loop parted paths (about 1.5k forks per word).
+/// Intuition: soul counts a word's lines with `\lastbox`. Math in the word is one `\hbox`, which no line
+/// break splits, so the word is one line whatever the formula's size (tex.web § 863). satex need not size
+/// a radical or a list: the one line is known. pdflatex: no error.
+/// Bug: a formula of unknown size left the word's lines unknown, so every `\lastbox`/`\ifvoid` round parted
+/// paths (about 1.5k forks per word).
 #[test]
 fn soul_underlines_a_formula_it_cannot_size_in_a_few_paths() {
     if !crate::support::installed() {
@@ -614,12 +605,11 @@ fn soul_underlines_a_formula_it_cannot_size_in_a_few_paths() {
     }
 }
 
-/// Intuition: soul sets each token of a word alone and adds the widths up until they equal the
-/// syllable's (`\ifdim\SOUL@syllwidth=\SOUL@syllgoal`). Both sides hold the formula's width, so
-/// the test decides only where that width is a number: a radical is sized as TeX sizes it
-/// (tex.web § 737). pdflatex: no error.
-/// Bug: `\sqrt` left its formula of unknown size, the test parted paths at every letter beside
-/// it (612 and 1k forks, runs cut short), and "Reconstruction failed" stayed possible.
+/// Intuition: soul sets each token of a word alone and adds widths until they equal the syllable's
+/// (`\ifdim\SOUL@syllwidth=\SOUL@syllgoal`). Both sides hold the formula's width, so the test decides only
+/// where that width is a number: a radical is sized as TeX sizes it (tex.web § 737). pdflatex: no error.
+/// Bug: `\sqrt` left its formula of unknown size, so the test parted paths at every letter beside it
+/// (612 and 1k forks, runs cut short), and "Reconstruction failed" stayed possible.
 #[test]
 fn soul_underlines_letters_around_a_radical_on_one_path() {
     if !crate::support::installed() {
@@ -635,14 +625,12 @@ fn soul_underlines_letters_around_a_radical_on_one_path() {
     }
 }
 
-/// soul's width test `\ifdim\SOUL@syllwidth=\SOUL@syllgoal` stays undecided once per token of the
-/// word and once at its end, each with a few follow-up choices: far below the 1.5k of the bug.
+/// soul's width test stays undecided once per token and once at the word's end: far below the bug's 1.5k forks.
 #[cfg(test)]
 const SOUL_FEW_FORKS: u64 = 32;
 
-/// Only a heading is a section: an index or glossary line written onward,
-/// which has no level of its own, is none (`\mark` is a primitive, so an
-/// empty level would always find its running head).
+/// Only a heading is a section: an index or glossary line written onward has no level and is none
+/// (`\mark` is a primitive, so an empty level would always find its running head).
 #[test]
 fn index_and_glossary_lines_are_no_sections() {
     let analysis = crate::support::analyze_latex(

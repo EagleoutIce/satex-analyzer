@@ -1,6 +1,5 @@
-//! Malformed input: any bytes give a located answer, and the same answer
-//! wherever they stand. A document's bytes are read by one reader, whether
-//! they come as the main file, an `\input` file or stdin, so a NUL, a stray
+//! Malformed input: any bytes give a located answer, the same wherever they stand.
+//! The main file, an `\input` file and stdin share one reader, so a NUL, a stray
 //! byte, a byte order mark or a cut-off file is reported the same in each.
 
 use satex::analysis::machine::{Analysis, Machine};
@@ -18,9 +17,8 @@ const SEEDS: [&[u8]; 3] = [
 /// Bytes put into a line of the body: each is an error pdflatex reports.
 const INSERTS: [&[u8]; 5] = [b"\0", b"\xFF", b"\xC3", b"}", b"\\endinput "];
 
-/// What main.tex holds to read the body from body.tex: the primitive, as TeX reads it with nothing
-/// after it, and LaTeX's `\input`, whose file hooks run after the body and so end a cut-off body
-/// another way: only a whole body goes through it.
+/// How main.tex reads body.tex: TeX's own `\input` with nothing after it, or
+/// LaTeX's, whose file hooks end a cut-off body another way. Only a whole body goes through the latter.
 const WRAPPERS: [&[u8]; 2] = [b"\\csname @@input\\endcsname body %", b"\\input{body}%"];
 
 /// Cut every seed after every `CUT`-th byte.
@@ -82,10 +80,9 @@ fn mutants() -> Vec<(Vec<u8>, bool)> {
     out
 }
 
-/// Intuition: TeX reads every file the same, so a body that errs as the main file errs the same,
-/// at the same line and column, when the main file only `\input`s it, and errs at all. Bugs pinned:
-/// a NUL in the main file stopped the run with "not a text file" while an `\input` file with it went
-/// on, and the NUL of an `\input` file was reported at the `\input` line.
+/// Intuition: TeX reads every file alike, so a body errs the same way, at the same place,
+/// as main file or `\input` file. Bugs pinned: a NUL in the main file stopped the run with
+/// "not a text file" while an `\input` file went on, and an `\input` file's NUL was reported at the `\input` line.
 #[test]
 fn any_bytes_give_the_same_located_findings_in_the_main_file_and_an_input() {
     if !crate::support::installed() {
@@ -118,9 +115,9 @@ fn any_bytes_give_the_same_located_findings_in_the_main_file_and_an_input() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Intuition: TeX names the line it was reading when a byte in it errs, so an error a malformed
-/// byte in an `\input` fragment causes stands in that fragment, never at the `\input` that read it.
-/// Bug pinned: a NUL in a chapter was reported at the main file's `\input{chapter}` line.
+/// Intuition: TeX names the line it was reading, so an error from a malformed byte in an
+/// `\input` fragment stands in that fragment. Bug pinned: a NUL in a chapter was reported at
+/// the main file's `\input{chapter}` line.
 #[test]
 fn a_malformed_byte_in_an_input_fragment_is_reported_there() {
     if !crate::support::installed() {
@@ -140,9 +137,9 @@ fn a_malformed_byte_in_an_input_fragment_is_reported_there() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Intuition: stdin is one more way to hand satex a document's bytes, so a Latin-1 byte piped in
-/// is the same invalid UTF-8 byte LaTeX reports for the file. Bug pinned: stdin was read as UTF-8
-/// text, and the run stopped with "stream did not contain valid UTF-8".
+/// Intuition: stdin is one more way to hand over the bytes, so a piped Latin-1 byte is the
+/// invalid UTF-8 byte LaTeX reports. Bug pinned: stdin was read as UTF-8 and stopped with
+/// "stream did not contain valid UTF-8".
 #[test]
 fn a_latin1_byte_on_stdin_is_reported_as_for_the_file() {
     if !crate::support::installed() {
@@ -174,9 +171,9 @@ fn a_latin1_byte_on_stdin_is_reported_as_for_the_file() {
     assert_eq!(file, piped, "{stderr}");
 }
 
-/// Intuition: a byte order mark is no text, so the caret under a finding on line 1 stands under
-/// the same character with and without one. Bug pinned: the snippet kept U+FEFF and the caret
-/// stood one character left of `\undefinedmacro`.
+/// Intuition: a byte order mark is no text, so a finding on line 1 has its caret under the
+/// same character with or without one. Bug pinned: the snippet kept U+FEFF and the caret sat
+/// one character left of `\undefinedmacro`.
 #[test]
 fn a_byte_order_mark_moves_no_caret() {
     if !crate::support::installed() {
@@ -198,10 +195,10 @@ fn a_byte_order_mark_moves_no_caret() {
     assert_eq!(shown("bom.tex"), shown("plain.tex"));
 }
 
-/// Intuition: pdflatex sets UTF-8 text under an 8-bit input encoding without a word (`München`
-/// comes out `MÃ¼nchen`), so satex says so from what the run set: each byte of the sequence set a
-/// character of its own. The same bytes under `utf8`, and Latin-1 bytes under `latin1`, set one
-/// character each and are quiet. Bug pinned: UTF-8 under `[latin1]inputenc` gave no finding.
+/// Intuition: pdflatex sets UTF-8 under an 8-bit input encoding as mojibake (`München`
+/// comes out `MÃ¼nchen`), so satex reports it: each byte set a character of its own. The same
+/// bytes under `utf8`, and Latin-1 under `latin1`, set one character each and are quiet.
+/// Bug pinned: UTF-8 under `[latin1]inputenc` gave no finding.
 #[test]
 fn utf8_under_an_eight_bit_input_encoding_is_reported() {
     if !crate::support::installed() {
@@ -285,11 +282,10 @@ fn satex_first_error(analysis: &Analysis) -> Option<(String, u64)> {
     found.into_iter().next()
 }
 
-/// Intuition: an error stands where the author has to look: at the document command that raised
-/// it (a runaway argument at its call, a missing unit at the assignment), which is never past the
-/// line TeX's `l.` names and never in another file, and at the same line of the body whether the
-/// body is the main file or an `\input` file. Each error kind is checked against pdflatex's
-/// `-file-line-error` place in both. Bug pinned: an error in an `\input` fragment stood at the
+/// Intuition: an error stands where the author looks: at the command that raised it (a runaway
+/// argument at its call, a missing unit at the assignment), never past the line TeX's `l.` names
+/// nor in another file. Each error kind is checked against pdflatex's `-file-line-error` place,
+/// as main file and as `\input` file. Bug pinned: an error in an `\input` fragment stood at the
 /// `\input` line, in the other file.
 #[test]
 fn an_error_stands_at_its_command_in_the_file_pdflatex_names() {

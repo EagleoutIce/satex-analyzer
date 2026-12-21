@@ -1,8 +1,6 @@
-//! Every command should honor `--format`, not just the ones that happened to
-//! route through the shared renderer already: `--format json` must parse for
-//! every subcommand, and a format a command has no rows for (`--format dot`
-//! on `lint`, say) must fail clearly rather than silently falling back to
-//! text.
+//! Every command honors `--format`, not just those routed through the shared renderer. `--format json`
+//! must parse for every subcommand, and a format a command has no rows for (`--format dot` on `lint`)
+//! must fail clearly rather than fall back to text.
 
 use std::process::Output;
 
@@ -107,9 +105,8 @@ fn newcommand_takes_a_star_before_its_name() {
     assert!(signature.starts_with('s'), "{rows}");
 }
 
-/// The format's environments (`itemize`, `\endtabular`'s pair) are no run's
-/// `\newenvironment`, but `scope` still names them environments: `\X` and
-/// `\endX` both macros.
+/// Format environments (`itemize`, `\endtabular`'s pair) are no `\newenvironment`, yet `scope` names
+/// them: `\X` and `\endX` are both macros.
 #[test]
 fn scope_names_the_format_s_environments() {
     let output = run(&["scope", "-f", SAMPLE, "--format", "json"]);
@@ -122,10 +119,10 @@ fn scope_names_the_format_s_environments() {
     assert_ne!(tag("\\input"), Some(serde_json::json!("environment")));
 }
 
-/// A flag another flag would override is refused, never dropped: `--fix` with a listing
-/// (`--rules`, `--explain`, `--chktex`, `--style`) printed the listing and left the file as it
-/// was, `--unsafe-fixes` alone changed nothing, `--fix --diff` wrote nothing and `--diff` printed
-/// its diff under any `--format`. Each combination fails before a file is touched.
+/// A flag another flag would override is refused, never dropped. `--fix` with a listing (`--rules`,
+/// `--explain`, `--chktex`, `--style`) printed the listing and left the file as it was, `--unsafe-fixes`
+/// alone changed nothing, `--fix --diff` wrote nothing, and `--diff` printed its diff under any
+/// `--format`. Each combination fails before a file is touched.
 #[test]
 fn lint_refuses_flags_that_would_be_ignored() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-lint-flags"));

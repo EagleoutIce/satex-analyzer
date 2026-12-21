@@ -4,8 +4,8 @@ use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Load};
 use satex::queries::query::Record;
 
-/// The findings of `code` on `body` after `\documentclass{article}`, with
-/// `refs.bib` beside it.  Empty without a TeX installation.
+/// The findings of `code` on `body` after `\documentclass{article}`, with `refs.bib` beside it.
+/// Empty without a TeX installation.
 fn records(name: &str, body: &str, bib: &str, code: &str) -> Vec<Record> {
     records_in("article", name, body, bib, code)
 }
@@ -255,9 +255,8 @@ fn a_number_no_item_prints_or_an_item_with_its_own_label_is_left_alone() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: each typed mention finds the one label or item printing its number through an
-/// index, so many mentions give the same findings a scan of every label would.  Bug: that scan
-/// per mention made the rule quadratic (12000 mentions, 25 s).
+/// Intuition: an index finds the one label printing a typed mention's number, so mentions cost no scan
+/// of every label. Bug: that scan per mention made the rule quadratic (12000 mentions, 25 s).
 #[test]
 fn many_typed_numbers_each_find_their_own_target() {
     const N: usize = 30;
@@ -301,8 +300,8 @@ fn an_et_al_author_becomes_the_citation_of_the_loaded_package() {
     assert_eq!(replacements(&biblatex), [r"\textcite{lps20}"], "{biblatex:?}");
 }
 
-/// A cite in a caption after a non-ASCII word: the author check sliced the line before it checked for the
-/// backslash, split the `ä`, and the whole lint panicked, so a thesis lost every finding, its missing file too.
+/// A cite in a caption after a non-ASCII word: the author check sliced the line before checking for the
+/// backslash, split the `ä`, and panicked, so a thesis lost every finding, its missing-file one too.
 #[test]
 fn a_cite_after_a_non_ascii_word_in_a_caption_does_not_stop_the_lint() {
     let body = "\\usepackage[T1]{fontenc}\n\\usepackage[backend=bibtex]{biblatex}\n\\addbibresource{refs.bib}\n\\begin{document}\n\
@@ -389,12 +388,12 @@ fn biblatex_knows_the_month_constants() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: cleveref's `\\cref` reads the name `\\r@⟨key⟩@cref` its `\\label` declared from the
-/// same document key, so the read is a use of that key, with or without hyperref, for every form
-/// (`\\Cref`, `\\crefrange`, `\\labelcref`, lists). Soundness: `unused-label` must never call a used
-/// label unused (its fix deletes the label). Bug pinned: without hyperref the package-made suffix
-/// `@cref` was folded into the key, and a list `f,g` was one part, so no read matched and S050
-/// fired on referenced labels.
+/// Intuition: cleveref's `\\cref` reads the name `\\r@⟨key⟩@cref` its `\\label` declared, from the same
+/// document key, so the read is a use of that key with or without hyperref, for every form (`\\Cref`,
+/// `\\crefrange`, `\\labelcref`, lists). Soundness: `unused-label` must never call a used label unused,
+/// since its fix deletes the label. Bug pinned: without hyperref the package-made suffix `@cref` was
+/// folded into the key, and a list `f,g` was one part, so no read matched and S050 fired on referenced
+/// labels.
 #[test]
 fn a_label_used_only_by_cleveref_is_not_unused() {
     let keys = ["a", "b", "c", "d", "e", "f", "g"];
@@ -409,10 +408,9 @@ fn a_label_used_only_by_cleveref_is_not_unused() {
     }
 }
 
-/// Intuition: a command that looks at the character after it (`\\futurelet`) before it cites is one call per
-/// place in the text, so each place is a citation, and renaming the key changes every one. Bug pinned: the
-/// command run after the look was taken for one read from the file, two calls looked like one, and the
-/// second citation was missing (user 2026-12-15, a footnote-citation command).
+/// Intuition: a command that looks ahead (`\\futurelet`) before it cites is one call per place, so each
+/// place is a citation. Bug pinned: the command run after the look counted as one read, so two calls
+/// looked like one and the second citation was missing (user 2026-12-15, a footnote-citation command).
 #[test]
 fn a_command_that_looks_ahead_cites_at_each_call() {
     if !crate::support::installed() {
@@ -437,10 +435,10 @@ fn a_command_that_looks_ahead_cites_at_each_call() {
 
 /// Intuition: `\label` records `\@currentlabel`, which a float empties until its `\caption`, so a
 /// `\label` before the caption gets an empty number: `\ref` prints nothing, and the label is of no
-/// kind, whatever counter a previous float stepped. Checked over a family: figure and table, alone
-/// or after another float, with and without hyperref, against a `\label` after the caption and a
-/// label only `\pageref` reads. Bug pinned: satex said nothing about the empty `\ref`, and after a
-/// table it claimed `Figure~\ref{fig:a}` named a table.
+/// kind, whatever counter a previous float stepped. Checked over figure and table, alone or after
+/// another float, with and without hyperref, against a `\label` after the caption and one only
+/// `\pageref` reads. Bug pinned: satex said nothing about the empty `\ref`, and after a table it
+/// claimed `Figure~\ref{fig:a}` named a table.
 #[test]
 fn a_label_before_the_caption_has_no_number() {
     let mut n = 0;

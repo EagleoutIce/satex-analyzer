@@ -1,5 +1,4 @@
-//! LuaTeX's `\Umath` parameters: each expected value is what `luatex` (1.24, TeX Live 2026)
-//! printed for the same input.
+//! LuaTeX's `\Umath` parameters. Expected values are what `luatex` (1.24, TeX Live 2026) printed.
 
 use crate::support::{PRELUDE, body, installed};
 use satex::analysis::machine::{Analysis, Machine};
@@ -74,9 +73,9 @@ fn table(section: &str, fonts: &str) {
     assert_eq!(got, rows);
 }
 
-/// mlist.c `fixup_math_parameters`: a family 2 and 3 font of the old kind gives its
-/// `\fontdimen`s, and values made of them, to the parameters of its size's styles. Values
-/// `luatex` printed for plain TeX's fonts.
+/// mlist.c `fixup_math_parameters`: old-kind family 2 and 3 fonts give their `\fontdimen`s,
+/// and values made of them, to the parameters of their size's styles. Values `luatex` printed
+/// for plain TeX's fonts.
 #[test]
 fn old_math_fonts_give_the_parameters_their_fontdimens() {
     if installed() {

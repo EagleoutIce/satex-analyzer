@@ -1,14 +1,10 @@
-//! What a loop of unknown bound may affect, per TeX state class: the
-//! written value covers etex's, everything the loop never touches stays
-//! exact, and the loop ends by a fixpoint, not a limit. Then type
-//! refinement from use, with `analysis.assume_compiles` on and off.
+//! What a loop of unknown bound may affect, per TeX state class. The written value covers etex's, untouched
+//! state stays exact, and the loop ends by a fixpoint, not a limit. Then type refinement from use, with
+//! `analysis.assume_compiles` on and off.
 //!
-//! Every probe runs `\lp` with `\n=\pdfelapsedtime` (unknown); etex runs
-//! the same source with `\n=3` (and `\n=2` where noted). A probe marks
-//! what holds with `\def\okX{}` and what must not hold with `\def\badX{}`:
-//! etex defines every `ok` and no `bad` one. satex must define every `ok`
-//! on some path (cover) and no `bad` on any (untouched stays exact).
-//! Failing rows are the to-do list: never ignore them.
+//! Every probe runs `\lp` with `\n=\pdfelapsedtime` (unknown). etex runs the same source with `\n=3` (`\n=2` where
+//! noted). `\def\okX{}` marks what must hold, `\def\badX{}` what must not: satex defines every `ok` on some path and
+//! no `bad` on any. Failing rows are the to-do list: never ignore them.
 
 use crate::support::PRELUDE;
 use satex::analysis::machine::{Analysis, Machine};
@@ -94,9 +90,8 @@ fn run_rows(rows: &[Row]) {
 
 /// Registers, by number and by computed number.
 pub(crate) const REGISTERS: &[Row] = &[
-    // etex: \count1=6, \count2=5. `\count1<0` is not a `bad`: `\advance`
-    // adds without an overflow check (tex.web § 1238), so 2^30 passes
-    // wrap it negative, and `\n` may be that large.
+    // etex: \count1=6, \count2=5. `\count1<0` is no `bad`: `\advance` has no overflow check (tex.web § 1238),
+    // so 2^30 passes wrap negative, and `\n` may be that large.
     (
         "count",
         r"\count2=5 \count1=0 ",
@@ -110,8 +105,7 @@ pub(crate) const REGISTERS: &[Row] = &[
         r"\count\numexpr10+\i\relax=\i ",
         r"\ifnum\count13=3 \def\okA{}\fi \ifnum\count5=7 \else\def\badA{}\fi ",
     ),
-    // etex: \dimen1=3pt, \dimen2=3pt. `\dimen1<0pt` is reachable as for
-    // `count` (tex.web § 1238): pdftex ends `\n=32768` passes at -32768pt.
+    // etex: \dimen1=3pt, \dimen2=3pt. `\dimen1<0pt` is reachable as for `count` (tex.web § 1238).
     (
         "dimen",
         r"\dimen2=3pt \dimen1=0pt ",
@@ -155,8 +149,7 @@ pub(crate) const REGISTERS: &[Row] = &[
     ),
 ];
 
-/// Meanings: token lists that grow, names built from numbers, callees
-/// chosen by number.
+/// Meanings: token lists that grow, names built from numbers, callees chosen by number.
 pub(crate) const MEANINGS: &[Row] = &[
     // etex: \t=abxxx, \u=cd
     (
@@ -392,17 +385,15 @@ fn modes_and_nesting() {
     run_rows(NESTING);
 }
 
-/// expl3 variables under the real kernel. The bound is unknown and
-/// `\\l_tmpa_tl` grows each pass, so no exact fixpoint exists: the loop is
-/// summarized (`recursion-widened`), which must still cover etex and stay
-/// exact for what the loop leaves alone.
+/// expl3 variables under the real kernel. `\\l_tmpa_tl` grows each pass, so no exact fixpoint exists: the loop is
+/// summarized (`recursion-widened`), which must still cover etex and stay exact for what the loop leaves alone.
 #[test]
 fn expl3_variables() {
     if !crate::support::kernel_has("\\ExplSyntaxOn") {
         return;
     }
     // etex (latex format, \N=3): \l_tmpa_tl=abxxx, \g_tmpa_int=6, the others untouched.
-    // `\g_tmpa_int` may be negative: `\advance` wraps (tex.web § 1238) for a large `\N`.
+    // `\g_tmpa_int` may go negative: `\advance` wraps (tex.web § 1238) for a large `\N`.
     let probe = r"\ExplSyntaxOn
 \tl_set:Nn \l_tmpa_tl {ab} \tl_set:Nn \l_tmpb_tl {keep} \int_gset:Nn \g_tmpb_int {5}
 \int_step_inline:nn {\N} { \tl_put_right:Nn \l_tmpa_tl {x} \int_gadd:Nn \g_tmpa_int {2} }
@@ -421,11 +412,9 @@ fn expl3_variables() {
     }
 }
 
-/// Type refinement from use. Each probe makes `\x` one of several texts
-/// (a join, or a widened loop) and reads it where TeX requires a type.
-/// `\isdig` marks the path where `\x` begins with a digit, `\islet` where it
-/// begins with a letter; etex with `\n=3` takes the first (it compiles),
-/// with `\n=2` the second (it raises "Missing number" and goes on).
+/// Type refinement from use. Each probe makes `\x` one of several texts (a join, or a widened loop) and reads it
+/// where TeX requires a type. `\isdig` marks the path where `\x` begins with a digit, `\islet` one with a letter.
+/// etex with `\n=3` takes the first (it compiles), with `\n=2` the second (it raises "Missing number" and goes on).
 /// (name, setup, loop body, the typed use, whether `\n=2` errs in etex)
 type Refine = (&'static str, &'static str, &'static str, &'static str, bool);
 
@@ -443,13 +432,12 @@ const REFINE: &[Refine] = &[
 const CLASSIFY: &str = r"\def\first#1#2\end{\ifcat#1a\def\islet{}\fi\ifcat#11\def\isdig{}\fi}";
 
 fn refine_source(setup: &str, body: &str, use_: &str) -> String {
-    // The use, then the binding read again: a refinement must stick to it.
+    // The use, then the binding read again: a refinement must stick.
     source(&format!("{CLASSIFY}{setup}"), body, &format!(r"{use_}\expandafter\first\x\end "))
 }
 
-/// Every etex run is covered, the erring one included, and the error is
-/// reported, never assumed away: the probes are the document's own text,
-/// whose errors are kept whether or not library code is assumed to compile.
+/// Every etex run is covered, the erring one included, and its error is reported, never assumed away.
+/// The probes are the document's own text, whose errors are kept whether or not library code is assumed to compile.
 fn refinement_kept(assume_compiles: bool) {
     crate::support::table(
         REFINE,
@@ -472,9 +460,7 @@ fn refinement_kept(assume_compiles: bool) {
                 .facts
                 .diagnostics
                 .iter()
-                // A runaway on an arm over unknown text is the
-                // approximation's, not the document's: only a certain
-                // error of the document's text must stay.
+                // A runaway on an arm over unknown text is the approximation's, not the document's.
                 .filter(|d| d.code == "assumed-compiles" && !d.message.contains("Paragraph ended"))
                 .map(|d| d.message.as_str())
                 .collect();
@@ -496,8 +482,7 @@ fn refinement_without_assume_compiles() {
     refinement_kept(false);
 }
 
-/// An error certain on every concrete run is real: reported and its path
-/// kept, with or without the assumption.
+/// An error certain on every concrete run is real: reported and its path kept, with or without the assumption.
 #[test]
 fn certain_error_is_kept() {
     // etex: Missing number, \count1=0, then \okE is defined

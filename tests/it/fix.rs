@@ -1,6 +1,6 @@
-//! Quick-fixes: every rule with a mechanical fix, applied to a document on
-//! disk.  The fixed text is what the fix promises, linting it again no
-//! longer reports the finding, and the result still compiles.
+//! Quick-fixes: each mechanical fix applied to a document on disk. The fixed
+//! text does what the fix promises: linting again no longer reports the finding,
+//! and the result still compiles.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -38,8 +38,7 @@ fn select(code: &str, all: bool) -> impl Fn(&Record) -> bool + '_ {
     move |record: &Record| record["code"] == code && (all || record["origin"] == "document")
 }
 
-/// Fix the findings of one rule in `doc.tex` of a fresh project, the way
-/// `satex lint --fix` does, and read the file back.
+/// Fixes one rule's findings in `doc.tex` of a fresh project, as `satex lint --fix` does, and reads the file back.
 pub(crate) fn fix_files(name: &str, files: &[(&str, &str)], code: &str, unsafe_fixes: bool, all: bool) -> Fixed {
     let dir = project(name, files);
     let path = dir.join("doc.tex");
@@ -86,8 +85,7 @@ pub(crate) fn check(fixed: &Fixed, expected: &str) {
     compiles(&fixed.dir);
 }
 
-/// Tests that fixing `code` in `source` (`unsafe`: with the unsafe fixes too)
-/// gives exactly the expected text.
+/// Fixing `code` in `source` (`unsafe`: with the unsafe fixes too) gives exactly the expected text.
 macro_rules! fix_cases {
     ($($(#[$doc:meta])* $name:ident($dir:literal, $source:expr, $code:literal, $unsafe:literal, $want:expr);)*) => {$(
         $(#[$doc])*
@@ -107,8 +105,7 @@ pub(crate) const BODY: &str = "\\begin{document}\nx\n\\end{document}\n";
 const PROSE: &str = "Running text that fills the line. ";
 
 fix_cases! {
-    /// A document every path reads to its end without TeX's `\end` gets the
-    /// ending of its kernel appended.
+    /// A document every path reads to its end, without `\end`, gets its kernel's ending.
     missing_end_document_is_appended("missing-end-document", "\\documentclass{article}\n\\begin{document}\nx\n", "missing-end", false, "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n");
     duplicate_package_drops_the_name_from_a_list("duplicate-list", format!(
         "\\documentclass{{article}}\n\\usepackage{{graphicx}}\n\\usepackage{{amsmath,graphicx,amssymb}}\n{BODY}"
@@ -126,8 +123,7 @@ fn unused_package_is_an_unsafe_fix() {
     assert_eq!(safe.text, source, "a safe run leaves an unsafe fix alone");
     drop(safe);
     let fixed = fix("unused-package", &source, "unused-package", true);
-    // Both names are unused: their edits overlap, so the second waits a round
-    // and then deletes what is left of the line.
+    // Both unused: their edits overlap, so the second waits a round, then deletes the rest of the line.
     check(&fixed, &format!("\\documentclass{{article}}\n{BODY}"));
 }
 
@@ -145,10 +141,8 @@ fn reported_with(name: &str, source: &str, files: &[(&str, &str)], code: &str) -
     satex::linter::lint(&analysis).iter().filter(|r| r.get("code").and_then(|c| c.as_str()) == Some(code)).count()
 }
 
-/// Intuition: a run a budget stopped never read the rest: a reference to a label there is "maybe
-/// defined later", a precision note, never "no `\\label` anywhere" (the label is made by a macro: the
-/// source text does not spell its key). Pins 3 false undefined-reference
-/// errors on a 60-section article `limits.seconds` stopped at section 9.
+/// A run stopped by a budget never read the rest, so a reference there is "maybe defined later", not "no `\\label` anywhere"
+/// (a macro may make the label). Pins 3 false undefined-reference errors on a 60-section article `limits.seconds` stopped at section 9.
 #[test]
 fn a_reference_past_a_stopped_run_is_only_a_note() {
     if !installed() {
@@ -170,9 +164,8 @@ fn a_reference_past_a_stopped_run_is_only_a_note() {
     assert!(!found.is_empty() && found.iter().all(|r| r["category"] == "precision"), "{found:?}");
 }
 
-/// Intuition: a part `\\includeonly` leaves out keeps the `.aux` an earlier build wrote, and TeX reads
-/// its labels from there: a reference to one is "maybe defined there", a precision note, never "no
-/// `\\label` anywhere". Pins a false undefined-reference to a label of a left-out chapter.
+/// A part `\\includeonly` leaves out keeps the `.aux` of an earlier build, so its labels are "maybe defined there",
+/// not "no `\\label` anywhere". Pins a false undefined-reference to a label of a left-out chapter.
 #[test]
 fn a_reference_into_a_part_includeonly_leaves_out_is_only_a_note() {
     if !installed() {
@@ -191,9 +184,8 @@ fn a_reference_into_a_part_includeonly_leaves_out_is_only_a_note() {
     assert!(found.iter().all(|r| r["category"] == "precision"), "{found:?}");
 }
 
-/// Intuition: a run that did not read everything may not have met a package's use: "unused" is then a
-/// precision note with no fix that deletes the load. Pins `xlistings` (used past the line a time limit
-/// stopped the run at) offered for deletion.
+/// A run that did not read everything may have missed a package's use, so "unused" is only a precision note,
+/// with no fix that deletes the load. Pins `xlistings` (used past the line a time limit stopped the run at) offered for deletion.
 #[test]
 fn an_unused_package_in_an_incomplete_run_is_only_a_note() {
     if !installed() {
@@ -217,10 +209,9 @@ fn an_unused_package_in_an_incomplete_run_is_only_a_note() {
     );
 }
 
-/// A package that sets a font default the text is set in acts on every character, though no name
-/// it defines is called: `\\usepackage[T1]{fontenc}` (the kernel's `\\normalfont` reads
-/// `\\encodingdefault`). Pins the false finding on nearly every thesis. Without an option fontenc
-/// selects OT1, the default already, and is unused.
+/// A package setting a font default acts on every character, though no name it defines is called:
+/// `\\usepackage[T1]{fontenc}` (the kernel's `\\normalfont` reads `\\encodingdefault`). Pins the false finding on
+/// nearly every thesis. Without an option fontenc selects OT1, the default, and is unused.
 #[test]
 fn a_package_setting_the_text_font_is_used() {
     if !installed() {
@@ -235,9 +226,8 @@ fn a_package_setting_the_text_font_is_used() {
     assert_eq!(reported("unused-package-ot1", &doc(""), "unused-package"), 1);
 }
 
-/// A package whose command the text of a macro the document runs calls is
-/// used, through any number of macros, though the path calling it was not
-/// taken. A macro nothing runs uses nothing.
+/// A package command called from the text of a macro the document runs is used, through any number of macros,
+/// even on paths not taken. A macro nothing runs uses nothing.
 #[test]
 fn a_package_a_running_macro_calls_is_used() {
     if !installed() {
@@ -283,9 +273,8 @@ fn a_package_that_changes_settings_is_used() {
     assert_eq!(reported("unused-package-parskip", &source, "unused-package"), 0);
 }
 
-/// Intuition: `\\subfile` and `\\import` are the document's own calls of the package's commands,
-/// though the rule also knows them as file loads, and its own loads are no use. Pins both packages
-/// offered for deletion, a fix that leaves the document's parts unread.
+/// `\\subfile` and `\\import` are calls of the package's commands, and the rule knows them as file loads.
+/// Pins both packages offered for deletion, which would leave the document's parts unread.
 #[test]
 fn a_package_whose_command_reads_a_file_is_used() {
     if !installed() {
@@ -339,16 +328,13 @@ fix_cases! {
     environment_mismatch_names_the_open_environment("env-mismatch", "\\documentclass{article}\n\\begin{document}\n\\begin{center}\nx\n\\end{flushleft}\n\\end{document}\n", "environment-mismatch", true, "\\documentclass{article}\n\\begin{document}\n\\begin{center}\nx\n\\end{center}\n\\end{document}\n");
     a_solo_end_is_deleted("env-solo", format!("\\documentclass{{article}}\n\\end{{center}}\n{BODY}"), "environment-mismatch", true, &format!("\\documentclass{{article}}\n{BODY}"));
     unused_label_is_deleted_inline_and_as_a_line("unused-label", "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{sec:a}\n\\section{B}\n  \\label{sec:b}\nx\n\\end{document}\n", "unused-label", true, "\\documentclass{article}\n\\begin{document}\n\\section{A}\n\\section{B}\nx\n\\end{document}\n");
-    /// amsmath writes the `\newlabel` at the end of a display, and reads an
-    /// `align` body as one argument: the label is recorded at its own key, so
-    /// the deletion finds the `\label` that carries it. The display has a referenced
-    /// row: one with none is `unreferenced-numbered-display`'s.
+    /// amsmath writes `\newlabel` at the end of a display and reads an `align` body as one argument, so the
+    /// deletion finds the `\label` by its own key. Only a display with no referenced row is `unreferenced-numbered-display`'s.
     unused_label_is_deleted_inside_a_display("unused-label-display", "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\\begin{align}\n  c &= d \\label{eq:a} \\\\\n  e &= f \\label{eq:e}\n\\end{align}\n\\eqref{eq:e}\n\\end{document}\n", "unused-label", true, "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\\begin{align}\n  c &= d  \\\\\n  e &= f \\label{eq:e}\n\\end{align}\n\\eqref{eq:e}\n\\end{document}\n");
     dead_definition_before_a_def_is_a_safe_deletion("dead-definition", "\\documentclass{article}\n\\def\\x#1{[#1]}\n\\def\\x#1{(#1)}\n\\begin{document}\n\\x{a}\n\\end{document}\n", "dead-definition", false, "\\documentclass{article}\n\\def\\x#1{(#1)}\n\\begin{document}\n\\x{a}\n\\end{document}\n");
     unused_definition_deletes_the_whole_newcommand("unused-definition", "\\documentclass{article}\n\\newcommand*{\\unused}[2][d]{%\n  #1 and #2%\n}\n\\begin{document}\nx\n\\end{document}\n", "unused-definition", true, &format!("\\documentclass{{article}}\n{BODY}"));
     csname_becomes_the_etoolbox_command_for_its_role("csname", "\\documentclass{article}\n\\usepackage{etoolbox}\n\\expandafter\\def\\csname my@x\\endcsname{X}\n\\expandafter\\let\\csname my@y\\endcsname\\relax\n\\begin{document}\n\\csname my@x\\endcsname \\csname my@x\\endcsname\n\\end{document}\n", "primitive-tex-command", true, "\\documentclass{article}\n\\usepackage{etoolbox}\n\\csdef{my@x}{X}\n\\cslet{my@y}\\relax\n\\begin{document}\n\\csuse{my@x}\\csuse{my@x}%\n\\end{document}\n");
-    /// Prefixes the `\expandafter` chain reaches past stay in front of the
-    /// replacement: TeX expands after a prefix, so they apply as before.
+    /// Prefixes the `\expandafter` chain passes stay in front of the replacement, as TeX expands after a prefix.
     csname_keeps_the_prefixes_of_its_definition("csname-prefixes", "\\documentclass{article}\n\\usepackage{etoolbox}\n\\expandafter\\protected\\expandafter\\def\\csname my@p\\endcsname{P}\n\\long\\expandafter\\def\\csname my@l\\endcsname#1{#1}\n\\begin{document}\n\\csuse{my@p}\\csuse{my@l}{x}\n\\end{document}\n", "primitive-tex-command", true, "\\documentclass{article}\n\\usepackage{etoolbox}\n\\protected\\csdef{my@p}{P}\n\\long\\csdef{my@l}#1{#1}\n\\begin{document}\n\\csuse{my@p}\\csuse{my@l}{x}\n\\end{document}\n");
     microtype_is_loaded_before_the_document("microtype", format!("\\documentclass{{article}}\n\\begin{{document}}\n{}\n\\end{{document}}\n", PROSE.repeat(150)), "microtype-available", true, &format!("\\documentclass{{article}}\n\\usepackage{{microtype}}\n\\begin{{document}}\n{}\n\\end{{document}}\n", PROSE.repeat(150)));
 }
@@ -437,8 +423,7 @@ fn lsp_positions_count_utf16_code_units() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Two safe fixes of one rule in a file also come as one action that applies
-/// both, for the rule and for the whole file.
+/// Two safe fixes of one rule also come as one action applying both, for the rule and the whole file.
 #[test]
 fn lsp_offers_one_action_for_all_fixes_of_a_rule() {
     let dir = project("lsp-all", &[("doc.tex", "\\label{x}\n\\label{y}\n")]);
@@ -460,8 +445,7 @@ fn lsp_offers_one_action_for_all_fixes_of_a_rule() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `satex::linter::lint`'s findings of one `code`, against a fresh project
-/// holding `doc.tex`.  The caller removes the returned directory.
+/// `satex::linter::lint`'s findings of one `code` in a fresh project holding `doc.tex`. The caller removes the returned directory.
 pub(crate) fn lint_codes(name: &str, source: &str, code: &str) -> (Vec<Record>, PathBuf) {
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
     let dir = project(name, &[("doc.tex", source)]);
@@ -472,8 +456,7 @@ pub(crate) fn lint_codes(name: &str, source: &str, code: &str) -> (Vec<Record>, 
 
 fix_cases! {
     stray_space_fires_and_is_fixed_by_appending_percent("stray-space", "\\documentclass{article}\n\\def\\x{a\n\\textbf{b}}\n\\begin{document}\n\\x\n\\end{document}\n", "stray-space", false, "\\documentclass{article}\n\\def\\x{a%\n\\textbf{b}}\n\\begin{document}\n\\x\n\\end{document}\n");
-    /// A body whose `}` starts the next line gets that `}` moved up, and the
-    /// blanks the line ends with go with the line end.
+    /// A body whose `}` starts the next line gets it moved up, with trailing blanks.
     stray_space_before_a_closing_brace_moves_the_brace_up("stray-brace", "\\documentclass{article}\n\\def\\x{\\textbf{b}  \n  }\n\\begin{document}\n\\x z\n\\end{document}\n", "stray-space", false, "\\documentclass{article}\n\\def\\x{\\textbf{b}}\n\\begin{document}\n\\x z\n\\end{document}\n");
 }
 
@@ -515,9 +498,8 @@ fn stray_space_follows_the_mode_the_space_is_read_in() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A line end before `\end{center}` sets nothing: `\endtrivlist` takes the
-/// space away with `\unskip` (pdflatex's box is the same with a `%` there).
-/// The same line end before more text of the paragraph is a real space.
+/// A line end before `\end{center}` sets nothing (`\endtrivlist` `\unskip`s the space, as a `%` would).
+/// Before more paragraph text it is a real space.
 #[test]
 fn stray_space_needs_material_after_it() {
     if !installed() {
@@ -538,9 +520,7 @@ fn stray_space_needs_material_after_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Primitives are plain TeX's own interface: a document run with plain
-/// TeX's format (`% !TeX program = tex`) gets no primitive-tex-command,
-/// a LaTeX document still does.
+/// A document run with plain TeX (`% !TeX program = tex`) gets no primitive-tex-command; a LaTeX one still does.
 #[test]
 fn primitive_tex_command_is_latex_advice() {
     if !installed() {
@@ -615,8 +595,7 @@ fn unknown_suppress_code_is_a_warning() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `\verb` and verbatim show a directive; they do not give it.  A file that
-/// prints a `satex-disable-file` line must keep its findings.
+/// `\verb` and verbatim text do not give a `satex-disable-file` directive. A file printing one keeps its findings.
 #[test]
 fn a_directive_in_verbatim_or_verb_suppresses_nothing() {
     if !installed() {
@@ -628,8 +607,7 @@ fn a_directive_in_verbatim_or_verb_suppresses_nothing() {
     assert_eq!(records.len(), 1, "{records:?}");
 }
 
-/// A magic comment is read from the leading comment block, as the docs say:
-/// one in the body or in verbatim text is just text and picks no engine.
+/// A magic comment counts only in the leading comment block; in the body or verbatim text it picks no engine.
 #[test]
 fn magic_comments_come_only_from_the_leading_comment_block() {
     use satex::plugins::magic::scan;
@@ -641,8 +619,7 @@ fn magic_comments_come_only_from_the_leading_comment_block() {
     assert_eq!(scan(lead).len(), 1);
 }
 
-/// The list after a directive is every code on the line, comma or space
-/// separated, so the second code is neither dropped nor left unchecked.
+/// Every code after a directive counts, comma or space separated, so none is dropped or left unchecked.
 #[test]
 fn a_directive_takes_every_code_of_its_list() {
     if !installed() {
@@ -670,8 +647,7 @@ fn a_list_in_math_is_not_a_hand_set_quantity() {
     assert!(records.is_empty(), "{records:?}");
 }
 
-/// A quantity only some paths set may be one no real run sets, so it is
-/// left alone; the same text outside the conditional is reported.
+/// A quantity only some paths set may be one no real run sets, so it is left alone. Outside the conditional it is reported.
 #[test]
 fn a_quantity_set_on_only_some_paths_is_not_reported() {
     if !installed() {
@@ -697,13 +673,9 @@ fix_cases! {
     hand_set_quantity_rewrites_a_macro_that_holds_the_unit("hand-set-quantity-macro", "\\documentclass{article}\n\\newcommand{\\ms}{\\,\\mathrm{ms}}\n\\begin{document}\nA delay of \\(3\\ms\\).\n\\end{document}\n", "hand-set-quantity", true, &qty("\\documentclass{article}\n\\usepackage{siunitx}\n\\newcommand{\\ms}{\\,\\mathrm{ms}}\n\\begin{document}\nA delay of \\(\\qty{3}{\\milli\\second}\\).\n\\end{document}\n"));
 }
 
-/// Documents exercising the typography lints that could plausibly disagree
-/// with one another: quotes, dashes, ellipses, spacing, math shifts,
-/// italics and units. `satex lint --fix` applies every rule's fixes
-/// together and re-lints until nothing fixable is left, so a contradiction
-/// between two rules shows up here as either a fixpoint that never settles
-/// (`apply::fixpoint` hits `MAX_ROUNDS`) or a finding still left with an
-/// edit once it does.
+/// Documents for typography lints that could disagree: quotes, dashes, ellipses, spacing, math shifts, italics, units.
+/// `satex lint --fix` applies all fixes and re-lints until none is left. A contradiction shows as a fixpoint that
+/// never settles (`apply::fixpoint` hits `MAX_ROUNDS`) or a finding still left with an edit.
 const TYPOGRAPHY_MWES: &[(&str, &str)] = &[
     (
         "quotes",
@@ -741,9 +713,7 @@ fn typography_fixes_introduce_nothing_new() {
     for (name, body) in TYPOGRAPHY_MWES {
         let source =
             format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\cite{{foo}}\n\\end{{document}}\n");
-        // `\cite{foo}` with no bibliography is its own, unrelated finding;
-        // what matters here is that fixing converges and leaves nothing
-        // with an edit still attached.
+        // `\cite{foo}` with no bibliography is unrelated here. Fixing must converge with no edit left attached.
         let files: &[(&str, &str)] = &[("doc.tex", &source)];
         let dir = project(name, files);
         let path = dir.join("doc.tex");
@@ -806,9 +776,8 @@ fn a_context_document_is_not_held_to_latex_conventions() {
     }
 }
 
-/// Intuition: a category code left changed matters where the character is read afterwards. Bug
-/// pinned: every document with unicode-math was warned about `⨽`, which the package sets and no
-/// document writes.
+/// A category code left changed matters where the character is read later. Bug pinned: every unicode-math document
+/// was warned about `⨽`, which the package sets and no document writes.
 #[test]
 fn a_category_code_left_changed_is_reported_where_it_is_read() {
     if !installed() {
@@ -823,10 +792,9 @@ fn a_category_code_left_changed_is_reported_where_it_is_read() {
     }
 }
 
-/// A name a package defined is named with the package and its line, and the
-/// message warns that renewing it changes the package's own uses: amsmath's
-/// `\text` is what `\newcommand{\text}` most often runs into. The fix is one short
-/// action (`\renewcommand`), so an editor shows it as one button.
+/// A name a package defined is named with the package and its line. The message warns that renewing it changes
+/// the package's uses (amsmath's `\text`, which `\newcommand{\text}` most often hits). The fix is one `\renewcommand`
+/// action, shown as one button.
 #[test]
 fn a_package_s_command_is_named_with_its_package() {
     if !installed() {
@@ -845,7 +813,7 @@ fn a_package_s_command_is_named_with_its_package() {
     assert_eq!(record["fix"].as_str().unwrap_or_default(), "use `\\renewcommand{\\text}`", "{record:?}");
 }
 
-/// Without a LaTeX kernel (plain TeX defines no `\(`) a math-only command in text is set in `$…$`.
+/// Without a LaTeX kernel (plain TeX has no `\(`) a math-only command in text goes in `$…$`.
 /// Pins the fix writing `\(`, undefined there.
 #[test]
 fn math_command_in_plain_tex_takes_dollars() {
@@ -861,8 +829,7 @@ fn article(body: &str) -> String {
     format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n")
 }
 
-// TeX's own errors, each with the edit that repairs it (`raised-error`): the
-// fixed text runs without the error and pdflatex accepts it.
+// TeX's own errors, each with the edit that repairs it (`raised-error`): the fixed text runs and pdflatex accepts it.
 fix_cases! {
     /// An argument that never closes is closed where its paragraph ends,
     /// before the `\end` that ends it here.
@@ -876,9 +843,8 @@ fix_cases! {
     /// A script in text sets its nucleus and argument as a formula, one at a time, in LaTeX's `\(…\)`
     /// where the file has no formula of its own.
     math_only_tokens_become_formulas("err-dollar", article("Let x^{10}_i be and \\alpha too.\n"), "raised-error", true, &article("Let \\(x^{10}_i\\) be and \\(\\alpha\\) too.\n"));
-    /// A math-only command in text is set as a formula with the arguments the run knows it reads, the
-    /// text around it left text: a safe fix. Pins "Let's look at an example \sum" giving pdfTeX's
-    /// `Missing $ inserted` with only a fix to review, and `\frac{1}{2}` wrapped without its arguments.
+    /// A math-only command in text becomes a formula with the arguments the run reads; the text around stays text.
+    /// Pins "Let's look at an example \sum" (pdfTeX's `Missing $ inserted`) and `\frac{1}{2}` wrapped without its arguments.
     math_command_in_text_is_a_safe_formula("err-sum", article("Let's look at an example \\sum here, \\frac{1}{2} too.\n"), "raised-error", false, &article("Let's look at an example \\(\\sum\\) here, \\(\\frac{1}{2}\\) too.\n"));
     /// A file that sets its formulas with `$` and never `\(` gets `$`: the project's own style.
     math_command_follows_a_dollar_file("err-sum-dollar", article("We have $x$ and \\alpha here.\n"), "raised-error", false, &article("We have $x$ and $\\alpha$ here.\n"));
@@ -910,9 +876,8 @@ fix_cases! {
     undefined_command_is_respelled("err-undefined", article("\\textbff{x}\n"), "undefined-control-sequence", true, &article("\\textbf{x}\n"));
 }
 
-/// An argument that may end at its line or its paragraph gets both fixes:
-/// the line's first, which `--fix` applies, the paragraph's as an
-/// alternative, its own code action that no fix-all takes.
+/// An argument that may end at its line or its paragraph gets both fixes: the line's, which `--fix` applies,
+/// and the paragraph's as an alternative code action that no fix-all takes.
 #[test]
 fn runaway_offers_the_line_end_as_an_alternative() {
     if !installed() {
@@ -961,9 +926,8 @@ fix_cases! {
     missing_brace_before_end_closes_the_group("err-end-group", article("\\begin{center}\n{\\bfseries x\n\\end{center}\n"), "raised-error", true, &article("\\begin{center}\n{\\bfseries x\n}\\end{center}\n"));
 }
 
-/// A display closed by one `$` is TeX's `Display math should end with $$` (tex.web § 1197), as a
-/// student's `\[ x $` is; a display closed whole, `$$` from a macro included, is none.
-/// Bug pinned: the missing `$` was made up without a word, lint said "no findings".
+/// A display closed by one `$` is TeX's `Display math should end with $$` (tex.web § 1197), as in `\[ x $`.
+/// A display closed whole, `$$` from a macro included, is fine. Bug pinned: the missing `$` was made up silently, and lint said "no findings".
 #[test]
 fn a_display_closed_by_one_dollar_is_an_error() {
     if !installed() {
@@ -994,12 +958,10 @@ fn single_scripts_per_nucleus_are_no_error() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The paragraph-end fix of a runaway stops before a command that ends a
-/// paragraph through its own code (`\section`, whose `\@startsection` runs
-/// `\par`): the bold text must not take the next heading. Bug pinned: the
-/// scan saw only `\par`, unmatched `\end` and `}`. Now the run's
-/// `paragraph_enders` fact (the first `\section` ended the paragraph before it) ends it. The
-/// second `\section` never runs: the runaway swallows it, and TeX drops what it swallowed.
+/// The paragraph-end fix of a runaway stops before a command that ends a paragraph through its own code
+/// (`\section`, whose `\@startsection` runs `\par`), so bold text does not take the next heading. Bug pinned: the scan
+/// saw only `\par`, unmatched `\end` and `}`. Now the run's `paragraph_enders` fact ends it. The second `\section`
+/// never runs: the runaway swallows it, and TeX drops it.
 #[test]
 fn runaway_paragraph_fix_stops_before_a_heading() {
     if !installed() {
@@ -1014,20 +976,16 @@ fn runaway_paragraph_fix_stops_before_a_heading() {
 }
 
 fix_cases! {
-    /// `\end{document}` while an `itemize` is open: the list lacks its end, so the fix
-    /// closes it before the line. Pinned: the fix renamed `\end{document}` to
-    /// `\end{itemize}`, and the document lost its end.
+    /// An open `itemize` at `\end{document}`: the fix closes it before the line. Pinned: the fix renamed
+    /// `\end{document}` to `\end{itemize}`, and the document lost its end.
     an_open_list_at_the_document_s_end_is_closed_before_it("env-close", "\\documentclass{article}\n\\begin{document}\nText.\n\\begin{itemize}\n\\item one\n\\end{document}\n", "environment-mismatch", true, "\\documentclass{article}\n\\begin{document}\nText.\n\\begin{itemize}\n\\item one\n\\end{itemize}\n\\end{document}\n");
-    /// A misspelled environment gets the defined one nearest to its name
-    /// (an environment is a pair `\X`/`\endX`). Pinned: no suggestion, and the
-    /// lonely `\item` in it was wrapped into a new `itemize`.
+    /// A misspelled environment gets the nearest defined name. Pinned: no suggestion, and the lonely `\item` was wrapped in a new `itemize`.
     a_misspelled_environment_is_renamed("env-typo", "\\documentclass{article}\n\\begin{document}\n\\begin{itemze}\n\\item a\n\\end{itemize}\n\\end{document}\n", "undefined-environment", true, "\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\\item a\n\\end{itemize}\n\\end{document}\n");
 }
 
-/// Every unsafe fix at once: deleting the unused `\label{s:a}` and turning
-/// `\ref{s:b}` into `\ref{s:a}` each hold alone, not together. Pinned: one
-/// round applied both and left a dangling reference; a round whose result
-/// has a finding none had before is undone and its gravest fix goes in alone.
+/// All unsafe fixes at once: deleting the unused `\label{s:a}` and turning `\ref{s:b}` into `\ref{s:a}` each hold alone,
+/// not together. Pinned: one round applied both and left a dangling reference. A round that adds a new finding is undone,
+/// and its gravest fix goes in alone.
 #[test]
 fn fixes_of_one_round_that_clash_go_in_one_at_a_time() {
     if !installed() {
@@ -1054,10 +1012,8 @@ fn fixes_of_one_round_that_clash_go_in_one_at_a_time() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The slow-preamble fix writes a `%&` format line only once the format is
-/// dumped: before, the line names a format TeX cannot find. Pinned: the
-/// line went in on every `--fix --unsafe-fixes`. The message counts the
-/// `\usepackage` lines only, never the class.
+/// The slow-preamble fix writes a `%&` line only once the format is dumped, since before it names a format TeX cannot find.
+/// Pinned: the line went in on every `--fix --unsafe-fixes`. The message counts `\usepackage` lines only, never the class.
 #[test]
 fn a_format_line_waits_for_its_format() {
     if !installed() {
@@ -1073,22 +1029,20 @@ fn a_format_line_waits_for_its_format() {
     let path = dir.join("doc.tex");
     let source = std::fs::read_to_string(&path).unwrap();
     let mut cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
-    // what the preamble costs is the installation's (TeX Live 2019's hyperref reads fewer files):
-    // any that is most of the build counts here
+    // Preamble cost is the installation's (TeX Live 2019's hyperref reads fewer files). Any that is most of the build counts.
     cfg.lints.build_cost.tokens = 0;
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
     let cost: Vec<Record> =
         satex::linter::lint(&analysis).into_iter().filter(|r| r["code"] == "preamble-cost").collect();
     assert!(!cost.is_empty(), "no preamble-cost finding");
-    // The class is no `\usepackage`: two packages, not three. Pinned: the count took the class in.
+    // The class is no `\usepackage`. Pinned: the count took it in.
     assert!(cost.iter().all(|r| r["message"].as_str().is_some_and(|m| m.starts_with("2 packages "))), "{cost:?}");
     assert!(cost.iter().all(|r| r.get("edits").is_none_or(|e| e.as_array().is_none_or(Vec::is_empty))), "{cost:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// An undefined name a package fixes offers the package that defines it, and in its place one that defines all
-/// of that and more (`\textcolor`: xcolor, never color, which the index picks as the provider). Pins the fix
-/// offering color for `\textcolor`, alone and then as a second choice.
+/// An undefined name's fix offers the package that defines it, or one that defines all of that and more
+/// (`\textcolor`: xcolor, never color). Pins the fix offering color for `\textcolor`, alone and then as a second choice.
 #[test]
 fn an_undefined_name_offers_the_wider_package_only() {
     if !installed() {
@@ -1115,9 +1069,8 @@ fn an_undefined_name_offers_the_wider_package_only() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A package offered for an undefined name must define it when loaded: pdfpages writes `\def\foo`
-/// only inside a macro body, which the exports index took for a definition. Pins "load `pdfpages`,
-/// which defines it" for `\foo`, after which pdflatex still failed (2026-12-17).
+/// A package offered for an undefined name must define it on load: pdfpages writes `\def\foo` only inside a macro body,
+/// which the exports index took for a definition. Pins "load `pdfpages`" for `\foo`, after which pdflatex still failed (2026-12-17).
 #[test]
 fn an_undefined_name_offers_no_package_that_leaves_it_undefined() {
     if !installed() {
@@ -1129,9 +1082,8 @@ fn an_undefined_name_offers_no_package_that_leaves_it_undefined() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-// A macro without arguments gets nothing from `\long` but a meaning `\ifx` tells from the same text
-// without it. Pins both ways to write one and the fix of each: `\long\def`, and `\newcommand` as the
-// kernels before November 2025 define it (`\@yargd@f` here), which made it `\long`.
+// A macro without arguments gains nothing from `\long`, but `\ifx` tells the meanings apart. Pins both ways to write one
+// and the fix of each: `\long\def`, and `\newcommand` as kernels before November 2025 defined it (`\@yargd@f`), which made it `\long`.
 fix_cases! {
     long_newcommand_without_arguments_gets_a_star("long-new", "\\documentclass{article}\n\\makeatletter\\long\\def\\@yargd@f#1#2{\\def\\reserved@a##1#1##2##{\\expandafter\\def\\expandafter#2\\reserved@b##1#1}\\l@ngrel@x\\reserved@a0##1##2##3##4##5##6##7##8##9###1}\\makeatother\n\\newcommand{\\ta}{x}\n\\begin{document}\n\\ta\n\\end{document}\n", "long-without-arguments", false, "\\documentclass{article}\n\\makeatletter\\long\\def\\@yargd@f#1#2{\\def\\reserved@a##1#1##2##{\\expandafter\\def\\expandafter#2\\reserved@b##1#1}\\l@ngrel@x\\reserved@a0##1##2##3##4##5##6##7##8##9###1}\\makeatother\n\\newcommand*{\\ta}{x}\n\\begin{document}\n\\ta\n\\end{document}\n");
     long_def_without_arguments_loses_its_prefix("long-def", "\\documentclass{article}\n\\long\\def\\tb{x}\n\\begin{document}\n\\tb\n\\end{document}\n", "long-without-arguments", false, "\\documentclass{article}\n\\def\\tb{x}\n\\begin{document}\n\\tb\n\\end{document}\n");
@@ -1151,8 +1103,8 @@ fn long_without_arguments_flags_only_long_argumentless_macros_of_the_document() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `\\end{documnet}` is the document's end misspelled: one fix, the right name. Pins the safe fix
-/// that appended a second `\\end{document}` and left the typo, and a fix without "did you mean".
+/// `\\end{documnet}` is a misspelled `\\end{document}`: one fix, the right name. Pins the safe fix that appended
+/// a second `\\end{document}` and left the typo, and a fix without "did you mean".
 #[test]
 fn a_misspelled_end_gets_its_name_back() {
     if !installed() {
@@ -1169,8 +1121,8 @@ fn a_misspelled_end_gets_its_name_back() {
     assert!(records.iter().all(|r| !r.contains_key("edits")), "{records:?}");
 }
 
-/// `\\include` goes on without a missing file, so a chapter is gone and nothing stops: the kernel's
-/// `No file x.tex.` is a finding. Pins "no findings" on it. The `.aux` of a first run is none.
+/// `\\include` goes on without a missing file, so a chapter is gone and nothing stops. The kernel's `No file x.tex.`
+/// is a finding. Pins "no findings" on it. A first run's `.aux` is none.
 #[test]
 fn a_missing_included_file_is_reported() {
     if !installed() {
@@ -1199,8 +1151,8 @@ fn an_empty_citation_key_is_reported() {
     assert_eq!(lines, [3, 4], "{records:?}");
 }
 
-/// mathtools builds `\MT_delim_abs_nostar:` for the document's `\abs`: how it is named is not the
-/// author's fault. A function the document names itself is still judged.
+/// mathtools builds `\MT_delim_abs_nostar:` for the document's `\abs`, not the author's fault.
+/// A function the document names itself is still judged.
 #[test]
 fn a_name_a_package_builds_is_not_the_documents_signature() {
     if !installed() {
@@ -1219,9 +1171,8 @@ fn a_name_a_package_builds_is_not_the_documents_signature() {
     assert_eq!(of("branches", branches), [""; 0]);
 }
 
-/// A one-line preamble (`\documentclass{article}\begin{document}`) once got the
-/// package line after `\begin{document}`, where LaTeX refuses it, and every fix
-/// round added another copy. The load goes after the class's group, once.
+/// A one-line preamble (`\documentclass{article}\begin{document}`) once got the package line after `\begin{document}`,
+/// where LaTeX refuses it, and each fix round added a copy. The load now goes after the class's group, once.
 #[test]
 fn a_package_fix_on_a_one_line_preamble_lands_before_begin_document() {
     if !installed() {
@@ -1234,9 +1185,8 @@ fn a_package_fix_on_a_one_line_preamble_lands_before_begin_document() {
     assert!(load < fixed.text.find("\\begin{document}").unwrap(), "{}", fixed.text);
 }
 
-/// A file that already ends with `\bye` but whose run does not end there (a
-/// format the run does not know) once gained a `\bye` per fix round: the fix
-/// appends nothing the file already ends with.
+/// A file ending in `\bye` whose run does not end there (an unknown format) once gained a `\bye` per fix round.
+/// The fix appends nothing the file already ends with.
 #[test]
 fn missing_end_fix_is_idempotent() {
     if !installed() {
@@ -1255,9 +1205,8 @@ fn missing_end_fix_is_idempotent() {
     assert!(text.matches("\\bye").count() <= 1, "{text}");
 }
 
-/// Any quoted name in any error was looked up as a TikZ name: amsmath's `\boxed` clashing with an
-/// environment got a Safe `\usetikzlibrary{…}` (without TikZ), inserted once per fix round. Only a
-/// pgf or TikZ error names a library.
+/// Any quoted name in an error was looked up as a TikZ name: amsmath's `\boxed` clashing with an environment got a
+/// safe `\usetikzlibrary{…}`, inserted once per fix round. Only a pgf or TikZ error names a library.
 #[test]
 fn an_already_defined_error_names_no_tikz_library() {
     if !installed() {
@@ -1269,8 +1218,8 @@ fn an_already_defined_error_names_no_tikz_library() {
     assert!(records.iter().all(|r| !format!("{r:?}").contains("usetikzlibrary")), "{records:?}");
 }
 
-/// `\ref` in a plain TeX file became `\def` through the spelling fix, a definition in place of a
-/// reference: a name of three letters is one letter from too many others to guess.
+/// `\ref` in a plain TeX file became `\def` through the spelling fix, a definition in place of a reference.
+/// Names of three letters are one letter from too many others to guess.
 #[test]
 fn an_unknown_ref_is_not_renamed_to_def() {
     if !installed() {

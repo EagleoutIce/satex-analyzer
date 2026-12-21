@@ -105,9 +105,9 @@ fn a_short_table_keeps_its_rules() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// An `S` column rounds when siunitx's `round-mode` says so, globally or in
-/// the column's own options: only `none` prints numbers as written.  Pins a
-/// false "prints its numbers as written" on a thesis whose `\sisetup` rounds.
+/// An `S` column rounds when siunitx's `round-mode` says so, globally or in the column's own
+/// options: only `none` prints numbers as written. Pins a false "prints its numbers as
+/// written" on a thesis whose `\sisetup` rounds.
 #[test]
 fn an_s_column_that_rounds_is_quiet() {
     // siunitx 3 (it ships `siunitx-v2.sty`); TeX Live 2019 has siunitx 2.
@@ -125,9 +125,9 @@ fn an_s_column_that_rounds_is_quiet() {
     assert_eq!(precision(&found_with("s-column", siunitx, &table("lS[round-mode=places]S"))), 1);
 }
 
-/// siunitx's knowledge lives in its augmentation: with `plugins.augment`
-/// empty, `S` is a type the rule does not know and may round, so it stays
-/// quiet, while an `l` column still mixes precisions.  Pins the switch.
+/// siunitx's knowledge lives in its augmentation: with `plugins.augment` empty, `S` is an
+/// unknown type that may round, so it stays quiet, while an `l` column still mixes precisions.
+/// Pins the switch.
 #[test]
 fn an_s_column_is_not_judged_without_the_siunitx_augmentation() {
     // siunitx 3 (it ships `siunitx-v2.sty`); TeX Live 2019 has siunitx 2.

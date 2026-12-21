@@ -106,9 +106,8 @@ fn an_installed_font_has_unknown_metrics() {
     if !installed() {
         return;
     }
-    // xetex: `"[lmroman10-regular]",3,…`; without an `at` clause its size
-    // is the design size, which satex does not read.  Its `GSUB` scripts
-    // (`DFLT`, `cyrl`, `latn`) it does.
+    // xetex: `"[lmroman10-regular]",3,…`. Without `at` the size is the design
+    // size, which satex does not read; its `GSUB` scripts are read.
     let out = out_in(
         Engine::XeTeX,
         r"\font\x=[lmroman10-regular] \edef\out{\fontname\x,\the\XeTeXOTcountscripts\x,\the\fontdimen6\x}",
@@ -119,10 +118,9 @@ fn an_installed_font_has_unknown_metrics() {
     assert!(out.ends_with("pt"), "{out}");
 }
 
-/// XeTeX reads a native font's parameters, advances and character map
-/// from its OpenType tables (xetex.web `load_native_font`), and so does
-/// satex; `\meaning` of it prints the size clause `\fontname` does, which
-/// satex cannot know without the design size.
+/// Parameters, advances and cmap come from the OpenType tables
+/// (xetex.web `load_native_font`), as in satex. `\meaning` needs the design
+/// size, which satex does not read.
 #[test]
 fn a_native_font_is_measured_from_its_tables() {
     if !installed() {
@@ -140,10 +138,9 @@ fn a_native_font_is_measured_from_its_tables() {
     assert!(meaning.starts_with("select font ") && meaning.contains("unknown"), "{meaning}");
 }
 
-/// A word in a native font measures as XeTeX's HarfBuzz shapes it: advances,
-/// `GPOS` kerns (`AV`, `Te`) and `liga` ligatures (`fi`), rounded once per word, and
-/// glyph bounding boxes for height and depth. Unknown sizes made TikZ nodes in XeTeX
-/// documents fork at every `\ifdim` (a two-node drawing took 109 s against 2 s in pdfTeX).
+/// A native word measures as HarfBuzz shapes it: advances, `GPOS` kerns (`AV`, `Te`),
+/// `liga` ligatures (`fi`), rounded once per word, glyph boxes for height and depth.
+/// Unknown sizes forked every `\ifdim` of XeTeX TikZ nodes (109 s against 2 s in pdfTeX).
 /// Expected values: `xetex` (TeX Live 2026).
 #[test]
 fn xetex_measures_a_native_word_from_its_glyphs() {
@@ -159,10 +156,9 @@ fn xetex_measures_a_native_word_from_its_glyphs() {
     assert_eq!(out, "27.3pt,4.48pt,0.10999pt|33.96pt,7.05pt,2.05998pt|54.86pt");
 }
 
-/// A TikZ node's shift is `-.5\wd`, `-.5\ht+.5\dp` and `.3333em` of the native box,
-/// all exact. `\the` gives `pt` of catcode 12, so `\ifx` against a `\def`'d `-13.65pt`
-/// is false in XeTeX too: a probe comparing so once looked like a wrong node shift.
-/// Expected values: `xetex -ini '*…'` (TeX Live 2026).
+/// Node shifts `-.5\wd`, `-.5\ht+.5\dp`, `.3333em` of a native box are exact.
+/// `\the` gives catcode-12 `pt`, so `\ifx` against a `\def`'d `-13.65pt` is false
+/// in XeTeX too, not a wrong shift. Expected values: `xetex -ini '*…'` (TeX Live 2026).
 #[test]
 fn xetex_node_shift_arithmetic_on_a_native_box_is_exact() {
     if !installed() {
@@ -177,8 +173,7 @@ fn xetex_node_shift_arithmetic_on_a_native_box_is_exact() {
     assert_eq!(out, "-13.65pt,-2.185pt,3.33298pt|N");
 }
 
-/// LuaTeX under luaotfload (which LaTeX's format loads, and then defines
-/// `\ver@luaotfload.sty`) measures the same glyphs, each glyph and kern a node
+/// LuaTeX with luaotfload measures the same glyphs, each glyph and kern a node
 /// rounded on its own. Expected values: `lualatex` (TeX Live 2026).
 #[test]
 fn luatex_measures_a_native_word_from_its_glyphs() {
@@ -193,9 +188,9 @@ fn luatex_measures_a_native_word_from_its_glyphs() {
     assert_eq!(out, "33.95999pt,7.05pt,2.06pt,10.0pt");
 }
 
-/// LuaTeX's `\pdfextension` (pgf's `\pgfsys@invoke` is `\pdfextension literal`) adds a
-/// whatsit or nothing, so a box keeps its size. It made every TikZ node under LuaTeX
-/// of unknown size, and its anchors fork pgfmath (`drawing.tex` 300 s → 7 s).
+/// `\pdfextension` (pgf's `\pgfsys@invoke`) adds a whatsit or nothing, so a box
+/// keeps its size. It made every LuaTeX TikZ node unknown and forked pgfmath
+/// (`drawing.tex` 300 s → 7 s).
 #[test]
 fn a_luatex_pdf_extension_adds_no_size() {
     let out = out_in(
@@ -205,9 +200,8 @@ fn a_luatex_pdf_extension_adds_no_size() {
     assert_eq!(out, "1.0pt");
 }
 
-/// Shaping satex does not follow keeps a size unknown, never a wrong one: `ff`
-/// may start `ffi` (a ligature of three), and `mapping=tex-text` may join `--`
-/// into an en dash. XeTeX: `office` 22.21pt, `x--y` 15.56pt, each in the interval.
+/// Shaping satex does not follow keeps a size unknown, never wrong: `ff` may start
+/// `ffi`, `mapping=tex-text` may join `--`. XeTeX: `office` 22.21pt, `x--y` 15.56pt.
 #[test]
 fn a_native_word_shaping_may_change_is_an_interval() {
     if !installed() {
@@ -219,7 +213,7 @@ fn a_native_word_shaping_may_change_is_an_interval() {
         \setbox0\hbox{office}\edef\a{\the\wd0}\setbox1\hbox{x--y}
         \edef\out{\ifdim\wd0<22.21pt N\fi\ifdim\wd0>22.21pt N\fi\ifdim\wd1<15.56pt N\fi\ifdim\wd1>15.56pt N\fi|\a}"#,
     );
-    // No comparison with the real width holds for certain; the width is no one value.
+    // The width is an interval, not one value.
     let (tests, width) = out.split_once('|').expect("both parts");
     assert!(!tests.contains('N') && width.contains("unknown"), "{out}");
 }
@@ -256,11 +250,9 @@ fn a_character_width_through_macros_is_assigned() {
     );
 }
 
-/// Intuition: `\letterspacefont` makes a copy whose every character is wider by the
-/// TFM quad times amount/1000 (rounded as pdfTeX rounds, a negative amount truncated);
-/// kerns and ligatures stay. Bug pinned: the amount was read and dropped, so microtype's
-/// tracked small caps measured exactly but too narrow (a thesis's list of figures
-/// wrote a number width 0.9pt below pdflatex's into its `.aux`).
+/// Intuition: `\letterspacefont` widens every character by the TFM quad times
+/// amount/1000, rounded as pdfTeX rounds. Bug pinned: the amount was dropped, so
+/// microtype's small caps measured too narrow (a thesis's `.aux` width 0.9pt off pdflatex).
 #[test]
 fn a_letterspaced_copy_widens_every_character() {
     if !installed() {
@@ -278,11 +270,10 @@ fn a_letterspaced_copy_widens_every_character() {
     );
 }
 
-/// Intuition: a character reads its font's metrics, size and `\hyphenchar` together, from one
-/// record the font's field writes keep. A `\hyphenchar` write between two characters of one word,
-/// or between two calls of one macro, reaches the next character: `-` breaks the line only where
-/// it is the hyphen character. Bug this pins: a record kept apart from its fields (or a call
-/// replayed without reading it) would break both paragraphs alike.
+/// Intuition: a character's metrics, size and `\hyphenchar` come from one record
+/// the font's field writes keep. A `\hyphenchar` write between two characters, or
+/// two calls of a macro, reaches the next character. Bug pinned: a record kept
+/// apart from its fields would break both paragraphs alike.
 #[test]
 fn a_hyphenchar_write_reaches_the_next_character() {
     if !installed() {
@@ -302,10 +293,10 @@ fn a_hyphenchar_write_reaches_the_next_character() {
     );
 }
 
-/// Intuition: a `\hyphenchar` that may or may not be `-` leaves a break after `-` possible,
-/// so a paragraph `AAAA-BBBB` too wide for one line may take one line or two. Bug pinned: the
-/// breakpoint a hyphen character adds was counted on a copy of the list that was then dropped,
-/// so where the line breaker could not follow the items, the paragraph surely had one line.
+/// Intuition: a `\hyphenchar` that may or may not be `-` makes a break after `-`
+/// possible, so `AAAA-BBBB` may take one line or two. Bug pinned: the hyphen
+/// breakpoint was counted on a dropped copy, so where the breaker could not follow
+/// the items the paragraph surely had one line.
 #[test]
 fn a_hyphen_character_that_may_break_leaves_the_line_count_open() {
     if !installed() {
@@ -406,11 +397,10 @@ fn a_line_ends_with_the_endlinechar_in_force_when_it_is_read() {
     );
 }
 
-/// XeTeX's OpenType queries (`XeTeX_ext.c`): a script's languages are
-/// `GSUB`'s then `GPOS`'s at the same script index — for LibertinusSans
-/// `hebr` is `GSUB`'s fourth script and `GPOS`'s fourth is `latn` — and
-/// its features `GSUB`'s then `GPOS`'s, language 0 being the default.
-/// Glyph names come from `post` (Andika) or the CFF charset (lmroman).
+/// XeTeX's OpenType queries (`XeTeX_ext.c`): languages and features come from
+/// `GSUB`'s, then `GPOS`'s, at the same script index (LibertinusSans `hebr` is
+/// `GSUB`'s fourth script), language 0 the default. Glyph names come from `post`
+/// (Andika) or the CFF charset (lmroman).
 #[test]
 fn opentype_languages_features_and_glyph_names() {
     if !installed() {
@@ -419,8 +409,7 @@ fn opentype_languages_features_and_glyph_names() {
     // xetex: `3,1096434976,26,1835102827|7,0,0,12,1801810542,0|acute.dup,127,space` and `0,201,.`
     let source = r#"\font\x="[LibertinusSans-Italic.otf]" \font\c="[clarar.otf]" \font\l="[lmroman10-regular]" \font\a="[Andika-Regular.ttf]"
 \l\edef\out{\the\XeTeXOTcountlanguages\x"68656272,\the\XeTeXOTlanguagetag\x"68656272 0,\the\XeTeXOTcountfeatures\x"44464C54 0,\the\XeTeXOTfeaturetag\x"44464C54 0 25|\the\XeTeXOTcountlanguages\c"6C61746E,\the\XeTeXOTlanguagetag\c"6C61746E 5,\the\XeTeXOTlanguagetag\c"6C61746E 6,\the\XeTeXOTcountfeatures\c"6C61746E "454E4720,\the\XeTeXOTfeaturetag\c"6C61746E "454E4720 9,\the\XeTeXOTcountfeatures\c"6C61746E "64666C74|\XeTeXglyphname\l 1,\the\XeTeXglyphindex "Aacute" ,\XeTeXglyphname\a 3}"#;
-    // The installed xetex decides: its fonts differ between releases (TeX Live 2022's
-    // LibertinusSans has no `hebr` languages).
+    // The installed xetex decides: fonts differ by release (TeX Live 2022's LibertinusSans has no `hebr`).
     let want =
         |source: &str, tl2026: &str| crate::support::engine_out("xetex", source).unwrap_or_else(|| tl2026.into());
     assert_eq!(
@@ -431,18 +420,16 @@ fn opentype_languages_features_and_glyph_names() {
     assert_eq!(out_in(Engine::XeTeX, source), want(source, "0,201,."));
 }
 
-/// xetex.web `not_native_font_error`: `\XeTeXglyphname` of a TFM font (or of a
-/// native font that failed to load, so `\nullfont`) answers empty and leaves
-/// the glyph number unread. satex read it, losing a `3` that TeX Live 2019's
-/// missing Andika left in the text.
+/// xetex.web `not_native_font_error`: `\XeTeXglyphname` of a TFM or failed native
+/// font answers empty and leaves the glyph number unread. satex read it, losing a
+/// `3` that TeX Live 2019's missing Andika left in the text.
 #[test]
 fn a_tfm_font_has_no_glyph_names_and_leaves_the_number() {
     assert_eq!(out_in(Engine::XeTeX, r"\edef\out{[\XeTeXglyphname\nullfont 3]}"), "[3]");
 }
 
-/// xetex.web `load_native_font`: a font with a `MATH` table has 65
-/// parameters, the ninth their count and the tenth on its constants
-/// (`get_ot_math_constant`), percentages unscaled.
+/// xetex.web `load_native_font`: a `MATH` font has 65 parameters, the ninth their
+/// count, the tenth on its constants (`get_ot_math_constant`), percentages unscaled.
 #[test]
 fn a_math_font_has_its_constants_as_parameters() {
     if !installed() {
@@ -457,9 +444,8 @@ fn a_math_font_has_its_constants_as_parameters() {
     );
 }
 
-/// `\lastnodetype` reads the list's tail (etex.ch): a ligature is 7, a
-/// character 0, a kern 12.  The EC fonts carry boundary characters, which
-/// kern and ligature with a word's first and last character (tex.web
+/// `\lastnodetype` reads the list's tail (etex.ch): ligature 7, character 0, kern 12.
+/// EC fonts' boundary characters kern and ligate with a word's ends (tex.web
 /// §§ 545, 1034-1040); `\noboundary` suppresses them.
 #[test]
 fn node_types_and_boundaries_follow_the_font() {
@@ -492,13 +478,11 @@ fn a_font_without_metrics_leaves_the_node_type_unknown() {
     assert_eq!(certain, [false, false], "both arms, neither certain");
 }
 
-/// luaotfload finds a font by its family name in the trees, and hands out one
-/// font per face, size and features: `\fontname` is the name of the first
-/// request of that face, so two spellings of a family are the same font and
-/// its bold is another. Expected values: `lualatex` (TeX Live 2022, 2025 and 2026).
-/// Pins every LuaTeX font given by name being of unknown existence and name:
-/// fontspec's `\ifx\font\nullfont` and its bold and italic tests forked on them
-/// without end (`\setmainfont{Libertinus Serif}`).
+/// luaotfload finds a font by family name and hands out one font per face, size
+/// and features; `\fontname` is the first request's name, so two spellings are one
+/// font and the bold is another. Expected values: `lualatex` (TeX Live 2022, 2025, 2026).
+/// Pins LuaTeX fonts given by name being of unknown existence and name: fontspec's
+/// `\ifx\font\nullfont` tests forked without end (`\setmainfont{Libertinus Serif}`).
 #[test]
 fn luatex_finds_a_font_by_name_and_shares_its_face() {
     if !installed() || !crate::support::installed_file_has("LibertinusSerif-Bold.otf", "") {
@@ -515,13 +499,11 @@ fn luatex_finds_a_font_by_name_and_shares_its_face() {
     assert_eq!(out, "found,same,diff");
 }
 
-/// luaotfload's font parameters: the space is known, the x-height lies in the
-/// interval of luaotfload's choices, and `\fontname` carries the size.
-/// `ex` then has a sign, so a glue expression in `ex` keeps it.
+/// luaotfload's parameters: the space is known, the x-height lies in its interval,
+/// and `\fontname` carries the size. `ex` has a sign, so a glue in `ex` keeps it.
 /// Expected values: `lualatex` (TeX Live 2026) prints `[lmroman10-regular]:+tlig;
 /// at 10.0pt`, 3.33pt, 4.31pt, 10.0pt and `-15.08499pt plus -4.31pt`.
-/// Pins `lua_param` multiplying instead of dividing, which left every
-/// parameter unknown: KOMA headings forked on `\ifdim\@tempskipa<\z@`.
+/// Pins `lua_param` multiplying instead of dividing: KOMA headings forked on `\ifdim\@tempskipa<\z@`.
 #[test]
 fn luatex_font_parameters_and_name_are_known() {
     if !installed() || !crate::support::installed_file_has("lmroman10-regular.otf", "") {
@@ -537,10 +519,10 @@ fn luatex_font_parameters_and_name_are_known() {
     assert_eq!(out, "[lmroman10-regular]:+tlig; at 10.0pt,3.33pt,10.0pt,x,neg");
 }
 
-/// Every glyph of the math fonts the kernel and the AMS packages load (cmr, cmmi, cmsy, cmex, msam, msbm)
-/// has a character in the default symbol table the typeset view and the formula hover draw by. A text
-/// font's ASCII slot may stand for itself. Pins `\sqcup` (cmsy slot 0x74) drawn as a missing-glyph box:
-/// the table had 130 of the fonts' 600 glyphs.
+/// Every glyph of the math fonts the kernel and AMS load (cmr, cmmi, cmsy, cmex,
+/// msam, msbm) has a character in the default symbol table. A text font's ASCII
+/// slot may stand for itself. Pins `\sqcup` (cmsy slot 0x74) drawn as a missing-glyph
+/// box: the table had 130 of 600 glyphs.
 #[test]
 fn every_glyph_of_the_math_fonts_has_a_character() {
     if !installed() {
@@ -565,10 +547,10 @@ fn every_glyph_of_the_math_fonts_has_a_character() {
     assert!(missing.is_empty(), "no character for {missing:?}");
 }
 
-/// XeTeX opens a font it finds by name through fontconfig (`"DejaVu Serif"`), and its OpenType
-/// tables are known as for a `[file]` one. `xetex` prints the installed font's script count and 2. Pins every such font's tables being unknown: fontspec's
-/// OpenType checks went unknown into the font's NFSS name, and `\setmainfont{DejaVu Serif}`
-/// raised "Missing \begin{document}" (2026-12-17).
+/// XeTeX opens a font found by name through fontconfig (`"DejaVu Serif"`), and its
+/// OpenType tables are known as for a `[file]` one. Pins them being unknown: fontspec's
+/// checks went unknown into the NFSS name, and `\setmainfont{DejaVu Serif}` raised
+/// "Missing \begin{document}" (2026-12-17).
 #[test]
 fn xetex_opens_a_font_fontconfig_finds_by_name() {
     if !installed() || satex::engine::tfm::installed_font("DejaVu Serif") != Some(true) {
@@ -579,7 +561,7 @@ fn xetex_opens_a_font_fontconfig_finds_by_name() {
         r#"\font\a="DejaVu Serif" at 10pt
         \edef\out{\the\XeTeXOTcountscripts\a,\the\XeTeXfonttype\a}"#,
     );
-    // the script count is the installed DejaVu's (5 in TeX Live 2026's machines, 4 in older ones): known, not unknown
+    // The installed DejaVu's script count (5 in TeX Live 2026, 4 in older): known, not unknown.
     let (scripts, kind) = out.split_once(',').unwrap_or_default();
     assert!(scripts.parse::<u32>().is_ok_and(|n| n > 0) && kind == "2", "{out}");
 }

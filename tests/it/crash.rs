@@ -1,14 +1,11 @@
-//! Crash resistance: no input ends satex by a signal, a panic, an internal
-//! error or a hang. A crash is never a known red: `scripts/ci-test.sh` refuses
-//! a `crash::` line in tests/known-red.txt, and a stack overflow ends the
-//! whole test binary, which fails the shard whatever the ledger says.
+//! Crash resistance: no input ends satex by a signal, a panic, an internal error or a hang.
+//! A crash is never a known red: `scripts/ci-test.sh` refuses a `crash::` line in tests/known-red.txt.
+//! A stack overflow ends the whole test binary, which fails the shard whatever the ledger says.
 //!
-//! Two tiers. In the process, on a 2 MiB thread: hostile shapes (deep nesting,
-//! runaway recursion, huge one-of fan-outs, overflowing arithmetic) and seeded
-//! mutants of small documents, thousands in seconds. As child processes with a
-//! 2 MiB main stack and a memory cap: `satex lint` and a `satex lsp --lines`
-//! session on the site examples, the benchmark documents and the templates.
-//! The source a run died on stays in [`last`]: the anonymous MWE.
+//! Two tiers. In process, on a 2 MiB thread: hostile shapes (deep nesting, runaway recursion,
+//! huge one-of fan-outs, overflowing arithmetic) and seeded mutants, thousands in seconds. As child
+//! processes with a 2 MiB main stack and a memory cap: `satex lint` and `satex lsp --lines` on the
+//! site examples, the benchmark documents and the templates. The source a run died on stays in [`last`].
 
 use crate::support::{PRELUDE, bare, config, installed, satex, tmp_root};
 use satex::analysis::machine::Machine;
@@ -16,8 +13,7 @@ use satex::project::config::{Config, Load};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The stack every run here gets: what a spawned thread has by default, a
-/// quarter of the binary's main thread.
+/// The stack of every run here: a spawned thread's default, a quarter of the main thread's.
 const STACK: usize = 2 << 20;
 /// Steps one in-process run may take: enough to nest as deep as the shapes go.
 const STEPS: u64 = 400_000;
@@ -33,8 +29,7 @@ const SLOW: Duration = Duration::from_secs(1);
 const LIMIT: Duration = Duration::from_secs(600);
 /// What a child may hold: `limits.memory` stops the run cleanly before it.
 const CHILD_MEMORY: &str = "3GiB";
-/// `limits.seconds` of a child's runs: a run that satex stops itself is no
-/// crash, and a document that needs longer is a budget test's matter.
+/// `limits.seconds` for a child's runs: a run satex stops itself is no crash.
 const CHILD_SECONDS: &str = "limits.seconds=60";
 
 /// Where the source being run is kept: it is still there after an abort.
@@ -183,8 +178,7 @@ fn hostile() -> Vec<(&'static str, String)> {
     ]
 }
 
-/// The small documents the mutants are made of: each mixes what a cut or a
-/// stray token can leave open.
+/// The small documents mutants are made of: each mixes what a cut or stray token can leave open.
 const SMALL: [&str; 4] = [
     r"\def\a#1,#2.{(#1|#2)}\a x,y.
 \def\b#1{\ifx#1\relax\else\expandafter\b\fi}\b abc\relax
@@ -209,9 +203,8 @@ $$\left(\frac{a}{b}\right)\eqno(1)$$ \vskip 1pt plus 1fil \penalty-10000",
 \newcommand\w[2][o]{#1#2}\w[\w{x}]{\textbf{y}}\begin{center}\w{z}\end{center}",
 ];
 
-/// Runs `sources` one after another on a 2 MiB thread and fails on the first
-/// that satex could not survive in order (an internal error). An overflowing
-/// stack ends the test binary: the source it ran is in [`last`].
+/// Runs `sources` in order on a 2 MiB thread, failing on the first internal error. An overflowing stack
+/// ends the test binary: the source it ran is in [`last`].
 fn runs_in_process(name: &str, cfg: Config, sources: Vec<(String, String)>) {
     let (path, name) = (last(name), name.to_string());
     let run = move || {
@@ -243,11 +236,10 @@ fn small(cfg: Config) -> Config {
     cfg
 }
 
-/// Intuition: nesting, recursion and growth past every bound satex has must
-/// end at that bound, reported, on a quarter of the usual stack. Pins the
-/// crash classes one shape each: recursion per group, box, conditional,
-/// `\csname` or expansion level; a walk into one-of texts that fan out, nest
-/// or hold themselves; arithmetic past TeX's ranges; memory that doubles.
+/// Intuition: nesting, recursion and growth past every bound must end at that bound, reported, on a
+/// quarter of the usual stack. Pins one crash class per shape: recursion per group, box, conditional,
+/// `\csname` or expansion level; one-of texts that fan out, nest or hold themselves; arithmetic past
+/// TeX's ranges; memory that doubles.
 #[test]
 fn hostile_shapes_end_in_order() {
     let sources: Vec<(String, String)> =
@@ -262,10 +254,9 @@ fn hostile_shapes_end_in_order() {
     runs_in_process("hostile", small(bare()), sources);
 }
 
-/// Intuition: an editor shows satex every half-typed state of a document, so
-/// a text cut anywhere, or with a line or a token too many, must still be
-/// analysed in order. Pins crashes on unbalanced input: `MUTANTS` seeded
-/// mutants of each small plain-TeX document.
+/// Intuition: an editor shows satex every half-typed state, so a text cut anywhere, or with a line
+/// or token too many, must still be analysed in order. Pins crashes on unbalanced input: `MUTANTS`
+/// seeded mutants of each small plain-TeX document.
 #[test]
 fn mutants_of_plain_documents_end_in_order() {
     let mut sources = Vec::new();
@@ -281,24 +272,22 @@ fn mutants_of_plain_documents_end_in_order() {
     runs_in_process("plain", small(bare()), sources);
 }
 
-/// Intuition: the same on the real LaTeX kernel, where a cut lands inside
-/// expl3 loops and `\begin`/`\end` pairs. Pins crashes of the kernel's own
-/// error recovery on unbalanced input.
+/// Intuition: the same on the real LaTeX kernel, where a cut lands inside expl3 loops and
+/// `\begin`/`\end` pairs. Pins crashes in the kernel's own error recovery on unbalanced input.
 fn kernel_mutants(part: usize) {
     if !installed() {
         return;
     }
     // The limits stay the defaults: the kernel's cache is keyed by them.
     let cfg = Config { load: Load { packages: false, classes: false, ..Default::default() }, ..config() };
-    // Built here first: a kernel built on the 2 MiB thread is never stored, so a cold cache
-    // cost every mutant a kernel build of minutes.
+    // Built here first: a kernel built on the 2 MiB thread is never stored, so every mutant would pay minutes.
     crate::support::seed_kernel(&cfg);
     let sources = mutants(SMALL[3], 7).into_iter().enumerate().map(|(k, m)| (format!("kernel/{k}"), m));
     runs_in_process(&format!("kernel-{part}"), cfg, crate::part(sources, part).collect());
 }
 parts!(mutants_of_kernel_documents_end_in_order => kernel_mutants);
 
-/// A stack far above what any run here uses: what `limits.stack` gives the threads satex starts.
+/// A stack far above any run here uses: what `limits.stack` gives satex's threads.
 const ROOMY: usize = 256 << 20;
 
 /// `levels` steps, each inside the scan of the one before, then as many quantities each
@@ -320,12 +309,10 @@ fn on_thread(stack: usize, cfg: &Config, source: &str) -> (String, String, Vec<S
     std::thread::Builder::new().stack_size(stack).spawn(run).expect("a thread").join().expect("no panic")
 }
 
-/// Intuition: how deep a run follows nested expansion is `limits.nesting`, a number in the
-/// configuration, so every thread, shell and build reads the same document the same way. The
-/// run brings its own stack (`limits.stack`) where the thread's is small.
-/// Pins the stack's end deciding: a 2 MiB thread (a test's, a library user's) gave up after about
-/// 80 levels with `nesting-widened` where the command line followed 300, and a build with
-/// larger frames (PGO) followed a quarter of a document's tokens.
+/// Intuition: nesting depth is the configured `limits.nesting`, so every thread, shell and build reads
+/// a document the same way. The run brings its own stack (`limits.stack`) where the thread's is small.
+/// Pins the stack deciding: a 2 MiB thread gave up after about 80 levels with `nesting-widened`, where
+/// the command line followed 300, and a PGO build with larger frames followed a quarter of the tokens.
 #[test]
 fn a_run_nests_as_deep_on_a_small_stack_as_on_a_large_one() {
     let cfg = bare();
@@ -344,10 +331,9 @@ fn a_run_nests_as_deep_on_a_small_stack_as_on_a_large_one() {
     }
 }
 
-/// Intuition: the stack is the backstop behind `limits.nesting`, and says so under its own
-/// name: a run that used a quarter of `limits.stack` is cut with `limit-reached` on
-/// `limits.stack`, which tells the user what to raise. Pins the backstop passing as
-/// `nesting-widened`, which named a bound that was not the one reached.
+/// Intuition: the stack backs up `limits.nesting` and says so: a run using a quarter of `limits.stack`
+/// is cut with `limit-reached` on `limits.stack`, which tells the user what to raise. Pins that the
+/// backstop no longer reports `nesting-widened`, which named a bound that was not the one reached.
 #[test]
 fn the_stack_cuts_under_its_own_name() {
     let mut cfg = bare();
@@ -358,10 +344,9 @@ fn the_stack_cuts_under_its_own_name() {
     assert!(!reported.iter().any(|d| d.contains("nesting-widened")), "{reported:?}");
 }
 
-/// Intuition: the same from the shell: `ulimit -s` is no setting of satex's, so a run reports
-/// the same bytes under 2 MiB and 256 MiB of it, for a nest inside `limits.nesting` and for one
-/// that it cuts. Pins the command line's main thread running on the shell's stack: under
-/// `ulimit -s 2048` a nest of 270 levels took 9 GiB and was killed.
+/// Intuition: `ulimit -s` is no satex setting, so a run reports the same bytes under 2 MiB and 256 MiB
+/// of stack, for a nest inside `limits.nesting` and for one it cuts. Pins the command line's main thread
+/// on the shell's stack: under `ulimit -s 2048` a 270-level nest took 9 GiB and was killed.
 #[test]
 fn a_run_reports_the_same_under_any_ulimit() {
     if !installed() || !cfg!(unix) {
@@ -452,8 +437,7 @@ pub(crate) fn child(dir: &Path, args: &[&str], stdin: &str, stack: Option<usize>
     }
     match DEATHS.iter().find(|d| err.contains(**d) || out.contains(**d)) {
         Some(death) => {
-            // The death's own line and the two after it (the panic's site and message): a backtrace
-            // after them pushes them out of the tail.
+            // The death line and the two after it (panic site and message); a backtrace would push them out of the tail.
             let text = if err.contains(*death) { &err } else { &out };
             let at: String = text.lines().skip_while(|l| !l.contains(*death)).take(3).collect::<Vec<_>>().join("\n");
             Err(format!("`satex {}` said `{death}`:\n{at}\n…\n{}", args.join(" "), tail(&err)))
@@ -556,9 +540,8 @@ pub(crate) fn benchmarks() -> Vec<(String, PathBuf)> {
     paths.map(|p| (p.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string(), p)).collect()
 }
 
-/// Part `k` of every template this installation can write (`satex new`, offline), each
-/// written to a folder of its own under `tag`: its id and that folder. A class the
-/// installation lacks, or a template only its provider has, is left out.
+/// Part `k` of every template this installation can write (`satex new`, offline), each in its own folder under `tag`.
+/// Templates whose class is missing, or that only a provider has, are left out.
 pub(crate) fn templates(tag: &str, k: usize) -> Vec<(String, PathBuf)> {
     let listed = satex().args(["new", "--list", "--format", "json"]).output().expect("satex runs");
     let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).expect("the templates as JSON");
@@ -575,9 +558,8 @@ pub(crate) fn templates(tag: &str, k: usize) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// Builds the caches of `text`'s preamble in `dir` with no time limit. A package recording
-/// cut by [`CHILD_SECONDS`] is never stored, so on a loaded machine every child recorded it
-/// again and was cut again: a minute per child. Plain TeX (no `\begin{document}`) has none.
+/// Builds the caches of `text`'s preamble in `dir` with no time limit: a recording cut by
+/// [`CHILD_SECONDS`] is never stored, so on a loaded machine every child would be cut again.
 fn warm(dir: &Path, text: &str, engine: &[&str]) -> Result<(), String> {
     let Some(at) = text.find("\\begin{document}") else { return Ok(()) };
     let preamble = format!("{}\\begin{{document}}\\end{{document}}\n", &text[..at]);
@@ -612,9 +594,8 @@ fn document_survives(tag: &str, from: Option<&Path>, text: &str, engine: &[&str]
     failed
 }
 
-/// Intuition: the playground's examples are the first documents a visitor
-/// edits. Pins crashes of `lint` and of the language server on them and on
-/// cut or unbalanced variants, on a 2 MiB stack.
+/// Intuition: visitors edit the playground's examples first. Pins crashes of `lint` and the language
+/// server on them and on cut or unbalanced variants, on a 2 MiB stack.
 fn site_examples_survive(k: usize) {
     if !installed() {
         return;
@@ -628,9 +609,8 @@ fn site_examples_survive(k: usize) {
 }
 parts!(the_site_examples_survive_lint_and_a_session => site_examples_survive);
 
-/// Intuition: a new document starts from a provider template, so each must
-/// survive from its first line on. Pins crashes and hangs on every template
-/// the TeX installation ships (`satex new`), cut or unbalanced variants too.
+/// Intuition: a new document starts from a provider template, so each must survive from its first line.
+/// Pins crashes and hangs on every template the TeX installation ships (`satex new`), cut or unbalanced too.
 fn templates_survive(k: usize) {
     if !installed() {
         return;
@@ -644,8 +624,7 @@ fn templates_survive(k: usize) {
 }
 parts!(the_templates_survive_lint_and_a_session => templates_survive);
 
-/// Intuition: the benchmark documents are the breadth of packages satex
-/// meets. Pins crashes of `lint` on each and on its mutants.
+/// Intuition: the benchmark documents cover the breadth of packages satex meets. Pins crashes of `lint` on each and on its mutants.
 fn benchmarks_survive(k: usize) {
     if !installed() {
         return;

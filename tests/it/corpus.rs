@@ -1,10 +1,9 @@
 //! satex must survive any TeX it is pointed at.
 //!
-//! The installation is the corpus: plain TeX macro files, LaTeX classes and
-//! packages, documented sources, expl3 code and ConTeXt modules.  Every file
-//! is analyzed with a bounded budget; what the test asks of each is that the
-//! run ends, that it ends without panicking, and that it reports what it gave
-//! up on rather than silently producing nothing.
+//! The corpus is the installation: plain TeX macros, LaTeX classes and packages,
+//! documented sources, expl3 code and ConTeXt modules. Each file is analyzed with
+//! a bounded budget. The run must end without panicking and report what it gave
+//! up on, never silently produce nothing.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

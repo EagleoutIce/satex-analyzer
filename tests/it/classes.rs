@@ -1,7 +1,7 @@
 //! The basic document classes: a small project in each, with an included
-//! chapter, a float, a cross reference and a `\clearpage`, runs to its end
-//! without a cut, keeps the expl3 map depth, ends on the page pdflatex
-//! ends on, and raises no error of its own.
+//! chapter, a float, a cross reference and a `\clearpage`. Each runs to its end
+//! without a cut, keeps the expl3 map depth, ends on the page pdflatex ends on,
+//! and raises no error of its own.
 
 use crate::support::{analyze_latex, broken_gaps, codes, installed, last_body as body};
 use satex::analysis::machine::{Analysis, Machine};
@@ -78,12 +78,11 @@ fn beamer() {
     assert_eq!(body(&a, "depth"), "0");
 }
 
-/// beamer typesets a frame once per slide by replaying its text. A rounded
-/// shadow box sizes its shadow picture by pgf's bounding-box `\ifdim`s, met
-/// again on slide 2 in the replayed copy. Bug pinned: those meetings counted
-/// as passes of a loop, the box size was summarized to anything, and the
-/// run raised false errors (`extra-else` in beamerbasecolor.sty). pdflatex
-/// compiles it clean.
+/// Beamer replays a frame's text once per slide. A rounded shadow box sizes its
+/// shadow by pgf's bounding-box `\ifdim`s, met again on slide 2. Bug pinned:
+/// those meetings counted as loop passes, the box size was summarized to
+/// anything, and false errors followed (`extra-else` in beamerbasecolor.sty).
+/// pdflatex compiles it clean.
 #[test]
 fn a_rounded_shadow_box_on_a_second_slide_is_sized_as_on_the_first() {
     if !installed() {
@@ -98,10 +97,10 @@ fn a_rounded_shadow_box_on_a_second_slide_is_sized_as_on_the_first() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A scan library code opened that reads on through the rest of the
-/// document (here a library `\iffalse` the document never closes) ran past
-/// `\end{document}` without running it: the run says it ended early, at the
-/// scan's start, never only that the document lacks its end.
+/// A scan library code opened that reads on through the rest of the document
+/// (a library `\iffalse` the document never closes) ran past `\end{document}`
+/// unrun. The run must say it ended early, at the scan's start, not only that
+/// the document lacks its end.
 #[test]
 fn a_library_scan_past_the_end_says_the_analysis_ended_early() {
     if !installed() {
@@ -122,9 +121,9 @@ fn a_library_scan_past_the_end_says_the_analysis_ended_early() {
     assert!(!codes(&a).contains(&"missing-end".to_string()), "{:?}", codes(&a));
 }
 
-/// Only a scan past the main file's end hides the document's end: one a
-/// chapter's end stopped (TeX inserts `\fi` and reads on) leaves a
-/// document that really lacks `\end{document}` said so.
+/// Only a scan past the main file's end hides the document's end. One that a
+/// chapter's end stopped (TeX inserts `\fi` and reads on) leaves a document
+/// that really lacks `\end{document}`, and that is said.
 #[test]
 fn a_scan_a_chapter_end_stopped_hides_no_missing_end() {
     if !installed() {

@@ -1,7 +1,6 @@
-//! kpathsea search-path variables (TEXINPUTS etc.): the fixtures satex reads
-//! them from, in the order `src/project/paths.rs` tries them — environment,
-//! `latexmkrc`, Makefile, `satex.yaml` (`--set` included).  Also the paths a
-//! document writes itself, like the `../template/` a class is kept in.
+//! kpathsea search paths (TEXINPUTS etc.) from the sources `src/project/paths.rs` tries in
+//! order: environment, `latexmkrc`, Makefile, `satex.yaml` (`--set` included). Also paths a
+//! document writes itself, like `../template/`.
 
 use std::path::{Path, PathBuf};
 
@@ -74,9 +73,8 @@ fn set_paths_texinputs_reaches_a_configured_directory() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `satex --version --format json` needs no document, so it is the cheap way
-/// to check the process environment (which the library API cannot safely
-/// fake in a parallel test binary) against a project's own `latexmkrc`.
+/// `satex --version` needs no document, so it checks the process environment against
+/// `latexmkrc`. The library API cannot safely fake the environment in a parallel test binary.
 #[test]
 fn environment_variable_outranks_latexmkrc() {
     let dir = fixture("env");
@@ -177,7 +175,7 @@ fn a_class_found_through_an_if_file_exists_probe_is_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A probe for a file that is not there is an answer, not a gap.
+/// A probe for a missing file is an answer, not a gap.
 #[test]
 fn an_if_file_exists_probe_that_finds_nothing_leaves_no_gap() {
     if !installed() {
@@ -246,7 +244,7 @@ fn aux_fixture(name: &str, build_file: &str, text: &str) -> (PathBuf, Analysis) 
     let doc = dir.join("x.tex");
     let source = "\\documentclass{article}\n\\begin{document}hi\\end{document}\n";
     std::fs::write(&doc, source).unwrap();
-    // The build's own `.aux` on disk, which these tests look for.
+
     let cfg = Config {
         load: satex::project::config::Load { build_files: true, ..Default::default() },
         ..crate::support::config()
@@ -280,12 +278,10 @@ fn latexmkrc_aux_dir_outranks_out_dir() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A build file an earlier engine run left in the output directory (latexmk's
-/// `$aux_dir`) is that run's, not this build's: with `load.build_files` off it is
-/// never read, as the one beside the document is not. Before, only a file beside
-/// the document was hidden, so a thesis built with `$aux_dir = './out'` read
-/// pdflatex's `out/thesis.slnc` in every build run, and the page of its first
-/// chapter flipped between 1 and 2 until the build ran out of runs.
+/// A build file an earlier run left in the output directory (latexmk's `$aux_dir`) is not this
+/// build's, so it is never read, as the one beside the document is not. Once only the file
+/// beside the document was hidden: a thesis with `$aux_dir = './out'` read `out/thesis.slnc`,
+/// and its first chapter's page flipped between 1 and 2 until the build ran out of runs.
 #[test]
 fn a_build_file_left_in_the_output_directory_is_not_read() {
     if !installed() {
@@ -361,10 +357,9 @@ fn a_file_name_does_not_end_at_an_underscore() {
     assert!(defined(&analysis, "found"), "part_two.tex is read");
 }
 
-/// `\immediate\write18` of a program the engine may run makes the file its
-/// `--outfile=` names when its input is there (epstopdf's `repstopdf`), so
-/// `\pdffilesize` of it is not empty; without the input, or with a program
-/// `-shell-restricted` does not allow, nothing is made.
+/// A `\write18` program the engine may run makes its `--outfile=` file when the input exists
+/// (epstopdf's `repstopdf`), so `\pdffilesize` is not empty. Without the input, or with a
+/// program `-shell-restricted` forbids, nothing is made.
 #[test]
 fn a_shell_escape_conversion_makes_its_output_file() {
     let probe = "\\immediate\\write18{PROG --outfile=out.pdf in.eps}\n\
@@ -380,12 +375,10 @@ fn a_shell_escape_conversion_makes_its_output_file() {
     }
 }
 
-/// A program the run starts writes files no document text names (minted's `_minted/`):
-/// read back, they are built, never the document's code, and neither is the file a
-/// `--outfile=` names. A user's file of that name in another folder, and one read before
-/// any program ran, stay the document's. Pinned: `origin` went by folder alone, so 38
-/// findings stood in `_minted/default.style.minted`, and a written `gen.tex` made every
-/// `…/gen.tex` a build file.
+/// Files a program of the run writes (minted's `_minted/`, a `--outfile=`) are built, not the
+/// document's code. A user's file of that name elsewhere, or one read before any program ran,
+/// stays the document's. Pinned: `origin` once went by folder alone, so 38 findings stood in
+/// `_minted/default.style.minted`, and a written `gen.tex` made every `…/gen.tex` a build file.
 #[test]
 fn a_file_a_program_of_the_run_wrote_is_no_document_code() {
     let root =

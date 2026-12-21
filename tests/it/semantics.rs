@@ -70,11 +70,9 @@ const BODIES: &[crate::support::BodyRow] = &[
     ),
     // tex.web § 476: `#{` ends the parameter text and the `{` is put back.
     ("a_brace_delimited_parameter_stops_at_the_group", r"\def\grab#1#{\def\got{#1}}\grab abc{x}", &[("got", "abc")]),
-    // The arm of a conditional is read token by token, so `\fi` is still a
-    // token the macro can match on.
+    // A conditional's arm is read token by token, so `\fi` is a token the macro can match.
     ("a_parameter_may_be_delimited_by_fi", r"\def\grab#1\fi{\def\got{#1}}\iftrue \grab AB\fi", &[("got", "AB")]),
-    // Each arm of an undecided conditional runs on its own copy of the state:
-    // the `\else` arm does not see what the true arm defined.
+    // Each arm of an undecided conditional runs on its own copy of the state.
     (
         "undecided_arms_do_not_see_each_other",
         r"\ifnum\pdfuniformdeviate2=0 \def\x{a}\else\ifx\x\undefined\def\clean{yes}\fi\fi",
@@ -87,18 +85,15 @@ const BODIES: &[crate::support::BodyRow] = &[
 \ifnum\count1=0 \def\x{zero}\else\def\x{nonzero}\fi",
         &[("x", "nonzero")],
     ),
-    // tex.web § 1224: `\Z` is `\relax` while its number is scanned, so it
-    // does not expand to `3` and the register is `\count1`.
+    // tex.web § 1224: `\Z` is `\relax` while its number is scanned, so it stays unexpanded.
     (
         "shorthand_def_name_is_relax_while_its_number_is_scanned",
         r"\def\Z{3}\countdef\Z=1\Z=5 \edef\seen{\the\count1}",
         &[("seen", "5")],
     ),
-    // tex.web § 478: a token a scan reads and finds expandable is expanded, once, by the
-    // main step. Intuition: a scan hands that token to the step as read again, without a
-    // put-back frame, in every scan that does it: a number, a dimension, a token list, a
-    // name, a conditional's tokens. Bug class pinned: a token read again twice (a macro
-    // expanded two times) or not at all, in one of the places that share the shortcut.
+    // tex.web § 478: an expandable token a scan finds is expanded once by the main step.
+    // Every scan (number, dimension, token list, name, conditional) hands it back the same way.
+    // Bug class: a token expanded twice or never, in one of those scans.
     (
         "every_scan_that_finds_an_expandable_token_expands_it_once",
         r"\def\a{12}\def\b{{xy}}\def\c{b}
@@ -161,10 +156,8 @@ fn a_switch_decides_its_conditional() {
     assert_eq!(body(&analysis, "mode"), "final", "\\newif starts false");
 }
 
-/// Capabilities: termination, unknown inputs, progressive recursion. The
-/// empty arm expands the undefined `\stop`, an error in the document's own
-/// text, so that path is kept: the walk reads on into `\fi\def` as pdftex
-/// does, leaving `\rev` as `\def `.
+/// Termination, unknown inputs, progressive recursion. The empty arm expands the undefined `\stop`,
+/// an error in the document's text, so that path is kept and the walk reads on as pdftex does.
 #[test]
 fn a_walk_past_an_undefined_stop_reads_on_as_tex_does() {
     let analysis = analyze(
@@ -186,11 +179,9 @@ fn an_undecidable_conditional_analyzes_both_arms() {
     assert!(!definition(&analysis, "one").expect("one").certain);
 }
 
-/// A name `\csname` builds around unknown digits is one control sequence
-/// (tex.web § 372), read as one undelimited argument. Bug: it was taken for
-/// unknown text of any length, so `#2` became unknown text and the `\relax`
-/// stayed behind; pgf's `\pgfutil@ifundefined` on a point of unknown width
-/// then took the "defined" arm (pgfmoduleshapes 616: missing `\endcsname`).
+/// A `\csname` around unknown digits is one control sequence (tex.web § 372), one argument.
+/// Bug: it was read as unknown text of any length, so `#2` was not the `\relax` after it
+/// (pgfmoduleshapes 616: missing `\endcsname`).
 #[test]
 fn a_name_around_unknown_digits_is_one_argument() {
     let analysis = analyze(
@@ -201,17 +192,14 @@ fn a_name_around_unknown_digits_is_one_argument() {
     assert!(definition(&analysis, "wrong").is_none(), "#2 was not the \\relax after the name");
 }
 
-/// A name that holds an unknown character is a family: the first letter of an unknown roman
-/// numeral may be `i`, and `a@i` is defined as `5`, so the count read after `0` may be 5. Bug
-/// (2026-11-22, digitwalk): past `limits.meaning_set` splits at one `\csname` per line, the names
-/// `a@-` and `a@<unknown char>` stay one token (`one_of_spelled`). It looked the second up as
-/// spelled, found it undefined and made it `\relax`, so the count was 0 on every path.
-/// pgfmath's `pgfmath@operation@<unknown>@arity` became a missing number the same way.
+/// A name with an unknown character is a family: `a@i` may be the name, so the count may be 5.
+/// Bug (2026-11-22, digitwalk): past `limits.meaning_set` the name stayed one token
+/// (`one_of_spelled`), was looked up as spelled, found undefined, and the count was 0 on every path.
 #[test]
 fn a_spelled_name_with_an_unknown_character_may_be_any_name_of_its_family() {
-    // Calls that use up the `\csname`'s splits on this line, over names spelled in full.
+    // Warm calls use up the splits on this line.
     let warm = r"\t{-}{+}".repeat(12);
-    // Summaries off: each call runs, so the last decides by its own name.
+    // No summaries: each call runs and decides by its own name.
     let mut cfg = crate::support::bare();
     cfg.limits.call_summary_after = 0;
     let source = format!(
@@ -225,12 +213,9 @@ fn a_spelled_name_with_an_unknown_character_may_be_any_name_of_its_family() {
     assert!(crate::support::maybe_defined(&a, "yes"), "`a@\\r` may be `a@i`, which gives 5");
 }
 
-/// A name over one unknown digit, defined and then looked up by the same text (a counter per
-/// page, `\csname c@\page\endcsname`). The lookup may find the definition. Bug pinned
-/// (2026-11-26, a thesis's .lof): the definition went to the name spelled with the unknown digit
-/// alone, which no lookup reads; the lookup rebuilt that name as `\relax` from its ten
-/// undefined candidates, certainly, so `\ifx` decided "undefined" and a count read of it
-/// raised a false "Missing number". TeX finds `0` here on every value of the digit.
+/// A name over one unknown digit, defined then looked up (`\csname c@\page\endcsname`), may be found.
+/// Bug (2026-11-26, a thesis's .lof): the definition went to the name with the digit unspelled,
+/// so the lookup read `\relax` and raised a false "Missing number".
 #[test]
 fn a_name_over_an_unknown_digit_defined_then_looked_up_may_be_defined() {
     let analysis = analyze(
@@ -241,11 +226,10 @@ fn a_name_over_an_unknown_digit_defined_then_looked_up_may_be_defined() {
     assert!(crate::support::maybe_defined(&analysis, "found"), "the lookup may see the definition");
 }
 
-/// A counter per page, `\ifcsname c@\page\else ... 0\fi` then `+1`, over two pages that are
-/// unknown numbers. They may be the same page, so the second count may be 2. Bug pinned
-/// (2026-11-26, a thesis's .lof): the second name was defined on the arm that found it undefined,
-/// and the join with the other arm left it "defined as 0, or undefined". Read again, the own
-/// definition won, so the other page's count was lost and the count was 1 on every path.
+/// A counter per page (`\ifcsname c@\page ... 0\fi`, then `+1`) over two unknown pages.
+/// They may be one page, so the second count may be 2.
+/// Bug (2026-11-26, a thesis's .lof): the join left the second name "0 or undefined", and the
+/// other page's count was lost, so the count was 1 on every path.
 #[test]
 fn a_count_under_one_unknown_number_may_be_the_count_under_another() {
     let analysis = analyze(
@@ -260,12 +244,9 @@ fn a_count_under_one_unknown_number_may_be_the_count_under_another() {
     assert!(crate::support::maybe_defined(&analysis, "one"), "or two pages");
 }
 
-/// Digits an earlier run wrote of a number it did not know (a page in the `.aux`, one
-/// character U+100003 standing for digits) read back as a number of its own. A name built
-/// from it is that number's name: what is defined under it is what a lookup finds. Bug
-/// pinned (2026-11-26, a thesis's .lof): the text read back as untyped digits, every such name was
-/// one family, a lookup found `\relax` or any member, and the per-page float numbers became
-/// any text, which the next run typeset in the list of figures over 100+ paths.
+/// Digits an earlier run wrote (U+100003 standing for unknown digits) read back as one number.
+/// A name built from them keeps its definition. Bug (2026-11-26, a thesis's .lof): the digits
+/// read back as untyped text, so every such name was one family and float numbers became text.
 #[test]
 fn written_unknown_digits_read_back_as_a_number_whose_name_keeps_its_definition() {
     let page = char::from_u32(0x10_0003).expect("a written unknown");
@@ -277,11 +258,9 @@ fn written_unknown_digits_read_back_as_a_number_whose_name_keeps_its_definition(
     assert!(!crate::support::maybe_defined(&analysis, "other"), "and nothing else");
 }
 
-/// A count per page where the page is one of two values (a join left `\pa` as `6` or `7`):
-/// the first count under it is 1 on every path, as in TeX. Red (precision, a thesis's .lof): the
-/// paths that split on `\pa` and each defined `c@6` or `c@7` join at the `\fi`, which keeps no
-/// pairing of `\pa`'s value with the name defined; the next `\csname c@\pa` reads `c@6` as
-/// "0 or undefined", so a possible "Missing number" and a count of any text follow.
+/// A page that is `6` or `7` after a join: the first count under it is 1 on every path.
+/// Red (precision, a thesis's .lof): the join at `\fi` kept no pairing of `\pa` with the
+/// defined name, so `c@6` read as "0 or undefined" and a false "Missing number" followed.
 #[test]
 fn a_count_under_a_page_of_two_values_is_one_at_first() {
     let analysis = analyze(
@@ -295,11 +274,9 @@ fn a_count_under_a_page_of_two_values_is_one_at_first() {
     assert!(!crate::support::maybe_defined(&analysis, "other"), "on every path");
 }
 
-/// A line of a build file a join left as "this line or none" (`LINE_OR`): the path
-/// parts there, one reads the line, one reads nothing, and both go on at the next line.
-/// A label defined on the line may be defined, the line after it is read on every path.
-/// Bug pinned (2026-11-26, a thesis): such a line was one line of any text, so every list
-/// and note reader ran unknown code over hundreds of paths.
+/// A line a join left as "this line or none" (`LINE_OR`) parts the path: one reads it, one
+/// skips it, and both meet at the next line. Bug (2026-11-26, a thesis): such a line was
+/// unknown text of any length, so list and note readers ran unknown code over hundreds of paths.
 #[test]
 fn a_line_that_may_be_missing_parts_the_path_and_the_paths_meet_again() {
     let or = char::from_u32(0x10_FFF6).expect("the line choice marker");
@@ -311,11 +288,9 @@ fn a_line_that_may_be_missing_parts_the_path_and_the_paths_meet_again() {
     assert!(crate::support::defined(&analysis, "one"), "either choice defines it");
 }
 
-/// A dimension whose fraction holds an unknown digit, one place as a digit walk leaves it
-/// (pgfmath's `\\pgfmath@number` assembled digit by digit), reads that place as a digit: the
-/// whole `1.?pt` is the dimension, nothing is left to typeset. Bug pinned (2026-11-26, a
-/// tcolorbox of unknown height): the fraction ended at the unknown digit, the unit read as
-/// missing, and the digit and `pt` were typeset as stray text inside the box.
+/// A dimension whose fraction holds an unknown digit (pgfmath's digit-by-digit `\pgfmath@number`)
+/// reads that digit as part of it: the whole `1.?pt` is the dimension. Bug (2026-11-26, a tcolorbox
+/// of unknown height): the fraction ended at the digit, and the digit and `pt` were typeset as stray text.
 #[test]
 fn an_unknown_digit_in_a_fraction_is_one_of_its_places() {
     let digit = char::from_u32(0x10_FFFE).expect("the unknown digit");
@@ -325,11 +300,10 @@ fn an_unknown_digit_in_a_fraction_is_one_of_its_places() {
     assert!(!text.contains('p') && !text.contains(digit), "stray text {text:?}");
 }
 
-/// `\parshape` between a paragraph and a test of `\lastskip` (every LaTeX list sets it before its
-/// first `\item` runs `\addpenalty` and `\addvspace`): an assignment puts nothing on the list, so the
-/// paragraph's last line is still its end and `\lastskip` is 0pt. Bug pinned: any primitive not
-/// named as quiet forgot the main vertical list's tail, so each list forked 14 times there (a thesis:
-/// 300 forks a run at latex.ltx `\addvspace`, `\@xaddvskip`, `\addpenalty`).
+/// An assignment (`\parshape`, as every LaTeX list sets it) between a paragraph and a `\lastskip`
+/// test puts nothing on the list, so `\lastskip` is still 0pt. Bug: a primitive not named as
+/// quiet dropped the vertical list's tail, and each list forked 14 times (a thesis: 300 forks
+/// at latex.ltx `\addvspace`, `\@xaddvskip`, `\addpenalty`).
 #[test]
 fn an_assignment_between_a_paragraph_and_lastskip_keeps_the_list_s_end() {
     let analysis =
@@ -339,13 +313,10 @@ fn an_assignment_between_a_paragraph_and_lastskip_keeps_the_list_s_end() {
     assert_eq!(analysis.forks, 0, "forks");
 }
 
-/// A delimiter that is typed digits (`\def\inn##1#1##2##3\stop` over a printed count, as pgfmath's
-/// `\pgfmath@in@{#1}{+-+0-0}` builds it) matches a digit of the text only where the number is that
-/// digit. The arm that passes the first `0` knows the number is not 0, so the second `0` is no
-/// choice, and the arm that matched knows it is 0. `forks` counts each arm a path takes: one choice
-/// of two arms is 2. Bug pinned: a choice per `0`, and a path per length of the number read as `##2`
-/// behind the second one (12 forks, so pgfmath's `int` of an interval was cut at
-/// `limits.call_learn_forks` and lost its bound).
+/// A delimiter of typed digits (pgfmath's `\pgfmath@in@`) matches a digit only where the number
+/// is that digit, and each arm learns its number. `forks` counts each arm a path takes, so one
+/// choice of two arms is 2. Bug: a choice per `0`, and a path per length of the number (12 forks,
+/// so pgfmath's `int` was cut at `limits.call_learn_forks` and lost its bound).
 #[test]
 fn a_delimiter_of_typed_digits_teaches_each_arm_its_number() {
     let analysis = analyze(
@@ -359,11 +330,9 @@ fn a_delimiter_of_typed_digits_teaches_each_arm_its_number() {
     assert!(definition(&analysis, "hit").is_some(), "0 is");
 }
 
-/// Two arms that set a switch differently and stand before its test stay apart until the test is
-/// read: it is no choice then, each arm takes its side. `forks` counts each arm a path takes.
-/// Bug pinned: the arms joined behind the first `\fi`, so the switch was a second undecided
-/// choice (4 forks), unpaired with what the first test taught each arm (`\ifpgfmath@in@` behind
-/// `\pgfmath@in@`).
+/// Arms that set a switch differently stay apart until its test is read: no choice then.
+/// Bug: the arms joined behind the first `\fi`, so the switch was a second choice (4 forks),
+/// unpaired with what the first test taught each arm.
 #[test]
 fn arms_that_differ_in_the_command_read_next_join_behind_it() {
     let analysis = analyze(
@@ -377,10 +346,9 @@ fn arms_that_differ_in_the_command_read_next_join_behind_it() {
     assert!(definition(&analysis, "zero").is_some() && definition(&analysis, "one").is_some());
 }
 
-/// A printed fraction read digit by digit with zeros behind it as padding (pgfmath's
-/// `\pgfmathreciprocal@@#1.#2#3#4#5#6#7`, l3fp's blocks): each argument is one digit whether the
-/// fraction or the padding gave it, so no path parts on the fraction's length. Bug pinned: a path
-/// per length (10 forks here, 40 for one reciprocal), and two unknown digits scanned as any number.
+/// A printed fraction read digit by digit, zeros behind it as padding (pgfmath's
+/// `\pgfmathreciprocal@@`, l3fp's blocks): each argument is one digit, so no path parts on the
+/// fraction's length. Bug: a path per length (40 forks for one reciprocal).
 #[test]
 fn digits_read_off_a_padded_fraction_part_no_path() {
     let analysis = analyze(
@@ -394,12 +362,10 @@ fn digits_read_off_a_padded_fraction_part_no_path() {
     assert_eq!(analysis.forks, 0, "forks");
 }
 
-/// A `\csname` over one unknown digit asks the same of every name it may build where those names
-/// hold one meaning (a dispatch table, as pgfmath's `pgfmath@token@numeric@0` to `9`): a test of the
-/// built name against `\relax` is decided and no path parts. A digit of ten values parts none, so
-/// one of four values must cost no more. Pins the root of pgfmath's digit forks (2548 for one signed
-/// count): `name_step` parts a path per value of a number in a small interval and
-/// `scan_csname_chars` a path per name, again at every lookup of the same digit.
+/// A `\csname` over one unknown digit whose names all hold one meaning (a dispatch table, as
+/// pgfmath's `pgfmath@token@numeric@0` to `9`) decides a `\relax` test with no path parts.
+/// Ten values must cost no more than four. Root of pgfmath's digit forks (2548 for one count):
+/// `name_step` and `scan_csname_chars` parted a path per value and per name.
 #[test]
 fn a_name_over_a_digit_of_few_values_parts_no_more_paths_than_one_of_ten() {
     let run = |values: u32| {
@@ -416,11 +382,10 @@ fn a_name_over_a_digit_of_few_values_parts_no_more_paths_than_one_of_ten() {
     assert!(few.forks <= ten.forks, "{} forks for a digit of 4 values, {} for one of 10", few.forks, ten.forks);
 }
 
-/// The page lock of a glossary (`\ifcsname gls@lock@<label>@\number<page>\endcsname`, else
-/// `\gdef` it), over a page that is a small interval. `\ifcsname` asks every name the page
-/// spells, on one path: decided where all agree, a path per name only where they differ. Bug
-/// pinned (2026-12-11, thesis 4-impl.tex:84, 9.6k forks):
-/// `name_step` parted a path per value of the number at the `\ifcsname` too, every `\gls` again.
+/// A glossary page lock (`\ifcsname gls@lock@<label>@\number<page>\endcsname`) over a page in a
+/// small interval. `\ifcsname` asks every name on one path: decided where all agree, a path per
+/// name only where they differ. Bug (2026-12-11, thesis 4-impl.tex:84, 9.6k forks): `name_step`
+/// parted a path per value of the number at every `\gls`.
 #[test]
 fn a_name_over_a_number_of_few_values_is_tested_on_one_path() {
     const VALUES: u64 = 3;
@@ -438,7 +403,7 @@ fn a_name_over_a_number_of_few_values_is_tested_on_one_path() {
           \ifcsname l@a@\number\count1\endcsname\gdef\yes{{}}\else\gdef\no{{}}\fi"
     ));
     assert!(crate::support::maybe_defined(&one, "yes") && crate::support::maybe_defined(&one, "no"));
-    // Locks of three labels: each may have locked any page, and page 4's lock may be there or not.
+    // Each label may have locked any page, and page 4's lock may or may not be there.
     let lock = r"\def\lock#1{\ifcsname l@#1@\number\count1\endcsname\else
         \expandafter\gdef\csname l@#1@\number\count1\endcsname{}\fi}";
     let locks = analyze(&format!(
@@ -450,10 +415,8 @@ fn a_name_over_a_number_of_few_values_is_tested_on_one_path() {
     assert!(crate::support::maybe_defined(&locks, "yes") && crate::support::maybe_defined(&locks, "no"));
 }
 
-/// Definitions through names over a number of few values, more on one line than a site may
-/// split for (`limits.meaning_set`). Whatever the splits leave, the last label's name for one
-/// page is neither certainly defined nor certainly not. Pins the soundness of a cap on those
-/// splits (tried 2026-12-11: names kept one of several past it).
+/// Names over few values, more on one line than `limits.meaning_set` splits for: past the cap,
+/// the last label's name is neither certainly defined nor not. Pins that cap's soundness.
 #[test]
 fn names_over_a_number_past_the_site_splits_are_each_maybe_defined() {
     let labels: Vec<char> = ('a'..='p').collect();
@@ -545,13 +508,8 @@ fn undefined_control_sequences_are_reported() {
     );
 }
 
-/// A name one arm of an undecided conditional leaves undefined (`\let` to
-/// `\undefined`, or defined on the other arm only) is "Undefined control
-/// sequence" where it runs on that arm's runs (pdftex, seeds 1 and 3). The
-/// join keeps the defined meaning and the undefined one: a use is a possible
-/// error, a warning; a test that asks first (`\ifx`, `\ifdefined`) parts the
-/// arms and finds nothing. Bug pinned: the join ran the name with its defined
-/// meaning and reported nothing.
+/// A name one arm of an undecided conditional leaves undefined is "Undefined control sequence" on
+/// that arm (pdftex, seeds 1 and 3). The join keeps both meanings: a possible error, not a certain one.
 #[test]
 fn a_name_undefined_on_one_arm_is_a_possible_error_where_it_runs() {
     let undefined = |source: &str| -> Vec<String> {
@@ -584,8 +542,7 @@ fn expl_syntax_makes_colon_and_underscore_letters() {
 
 #[test]
 fn package_options_run_their_code() {
-    // The kernel's own `\DeclareOption` and `\ProcessOptions` (clsguide
-    // § 4.5): only the option the document passed runs.
+    // The kernel's `\DeclareOption` and `\ProcessOptions` (clsguide § 4.5) run only the passed option.
     let directory = crate::support::tmp_root().join(format!("satex-options-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(
@@ -660,11 +617,8 @@ fn dependency_graph_links_a_call_to_its_definition() {
     assert!(edges.iter().any(|(_, kind)| kind.intersects(EdgeKind::READS)));
 }
 
-/// After an edit the language server carries the last run's scope rows over (`carry_scope`),
-/// those of definitions the class made outside the project's files among them. Pins: those
-/// rows were built anew after every edit (5 s per edit on the site's thesis example, which
-/// the playground asks after each run); carried, they must equal a fresh run's in all the run
-/// decides. Flaky before: the manuals index, written by another test meanwhile, changed descriptions.
+/// After an edit the language server carries the last run's scope rows over (`carry_scope`).
+/// Carried rows must equal a fresh run's, or the per-edit cost (5 s on the thesis example) returns.
 #[test]
 fn scope_carried_over_an_edit_equals_a_fresh_runs() {
     let text = |word: &str| {
@@ -676,8 +630,7 @@ fn scope_carried_over_an_edit_equals_a_fresh_runs() {
     let _ = query::scope(&before, None, true);
     let after = analyze_kernel(&text("ho"));
     query::carry_scope(&before, &after);
-    // What a row says of a name's documentation comes from the manuals index, a shared cache another
-    // test may write meanwhile: not the run's, so not compared.
+    // Documentation text comes from the shared manuals index, which another test may write: not compared.
     let run_part = |rows: Vec<satex::queries::query::Record>| -> Vec<_> {
         rows.into_iter()
             .map(|mut r| {
@@ -703,8 +656,7 @@ fn scope_respects_position() {
     assert!(!names.contains(&"\\late"));
 }
 
-/// What the kernel defines while the document runs (`\usepackage` made an
-/// error at `\begin{document}`) holds from where the run did it on.
+/// What the kernel defines while the document runs holds from where the run defined it.
 #[test]
 fn scope_orders_the_kernels_own_definitions_by_the_run() {
     let analysis = analyze_kernel("\\documentclass{article}\n\\usepa\n\\begin{document}\nx\n\\end{document}\n");
@@ -716,8 +668,7 @@ fn scope_orders_the_kernels_own_definitions_by_the_run() {
 
 #[test]
 fn scope_has_one_row_per_name_the_meaning_in_force() {
-    // Redefined once: the meaning at the end of the run is in force, and it
-    // is the only row `\foo` gets, not one per definition.
+    // Redefined: the meaning at the run's end is in force, one row per name.
     let analysis = analyze_kernel("\\newcommand{\\foo}{1}\\renewcommand{\\foo}{2}\n");
     let visible = query::scope(&analysis, None, false);
     let matches: Vec<_> = visible.iter().filter(|r| r["name"] == "\\foo").collect();
@@ -994,10 +945,8 @@ fn analyze_with_library(tag: &str, files: &[(&str, &str)], source: &str) -> Anal
     analysis
 }
 
-/// Whether a skip is sure is told per open conditional: a recursive call
-/// running the same `\ifnum` after an approximation leaves the outer one,
-/// whose test came before it, unsure, so its skip into the document is
-/// said to cross.
+/// Whether a skip is sure is told per open conditional. A recursive call that reruns the same
+/// `\ifnum` after an approximation leaves the outer one unsure, so its skip into the document crosses.
 #[test]
 fn a_recursive_conditional_leaves_the_outer_skip_unsure() {
     let source = format!(
@@ -1019,11 +968,9 @@ fn a_terminal_read_in_nonstop_mode_ends_the_job() {
     assert!(definition(&analysis, "after").is_some());
 }
 
-/// A fatal error is a certain finding: TeX ends the job at a terminal read
-/// in nonstop mode (tex.web § 484), in every run. On one arm of an undecided
-/// conditional it is a possible one. Bug pinned: the stop was only a
-/// diagnostic row, and the linter reported nothing about a run that it
-/// said reached its end.
+/// A fatal error is a certain finding: a terminal read in nonstop mode ends the job (tex.web § 484),
+/// and on one arm of an undecided conditional a possible one. Bug: the stop was only a diagnostic
+/// row, and the linter reported nothing about a run that stopped.
 #[test]
 fn a_fatal_terminal_read_is_a_certain_error_and_on_an_arm_a_possible_one() {
     let fatal = |source: &str| {
@@ -1068,8 +1015,7 @@ fn ifcat_sees_through_noexpand() {
 
 #[test]
 fn an_implicit_brace_opens_and_closes_a_group() {
-    // tex.web § 1063: a control sequence whose meaning is a begin-group or
-    // end-group character acts exactly like the character.
+    // tex.web § 1063: a control sequence that means a begin- or end-group character acts as it.
     let analysis = analyze(r"\let\ob={ \let\cb=} \ob\def\w{1}\cb\def\after{2}");
     assert_eq!(depth_of(&analysis, "w"), Some(1));
     assert_eq!(depth_of(&analysis, "after"), Some(0));
@@ -1084,8 +1030,7 @@ fn bgroup_and_egroup_are_a_group() {
 
 #[test]
 fn math_shift_opens_a_group() {
-    // tex.web § 1145: `init_math` pushes a `math_shift_group`.  IniTeX's `$`
-    // is other (§ 232), so this test sets it to math shift itself.
+    // tex.web § 1145: `init_math` pushes a `math_shift_group`. IniTeX's `$` is other (§ 232), so set it.
     let analysis = analyze(r"\catcode`\$=3 $\def\e{1}$\def\after{2}");
     assert_eq!(depth_of(&analysis, "e"), Some(1));
     assert_eq!(depth_of(&analysis, "after"), Some(0));
@@ -1093,9 +1038,8 @@ fn math_shift_opens_a_group() {
 
 #[test]
 fn display_math_is_one_group() {
-    // tex.web § 1145 reads the second `$` when display math starts and
-    // § 1197 asks for it again at the end, so `$$…$$` is a single group.
-    // IniTeX's `$` is other (§ 232), so this test sets it to math shift itself.
+    // tex.web § 1145 and § 1197 read the second `$` at the start and the end: `$$…$$` is one group.
+    // IniTeX's `$` is other (§ 232), so set it.
     let analysis = analyze(r"\catcode`\$=3 $$\def\dd{1}$$\def\after{2}");
     assert_eq!(depth_of(&analysis, "dd"), Some(1));
     assert_eq!(depth_of(&analysis, "after"), Some(0));
@@ -1103,8 +1047,7 @@ fn display_math_is_one_group() {
 
 #[test]
 fn aftergroup_reinserts_its_tokens_when_the_group_ends() {
-    // tex.web § 326 saves the token; § 282 puts the saved tokens back in the
-    // order they were given.
+    // tex.web § 326 saves the token and § 282 puts the saved tokens back in order.
     let analysis = analyze(r"\begingroup\aftergroup\gdef\aftergroup\tt\aftergroup{\aftergroup2\aftergroup}\endgroup");
     assert_eq!(body(&analysis, "tt"), "2");
     assert!(definition(&analysis, "tt").is_some_and(|d| d.global));
@@ -1112,10 +1055,8 @@ fn aftergroup_reinserts_its_tokens_when_the_group_ends() {
 
 #[test]
 fn a_closer_of_the_wrong_kind_is_reported() {
-    // tex.web § 269 keeps the group kind, § 1069 complains about a `}` that
-    // meets a `\begingroup` group and § 1064 about the other way round: it
-    // inserts the `}` and reads the `\endgroup` again, now at the bottom
-    // level. `tex` says both: "Missing } inserted", "Extra \endgroup".
+    // tex.web § 269 keeps the group kind. A `}` meeting `\begingroup` (§ 1069) inserts the `}`
+    // and rereads `\endgroup` at the bottom level (§ 1064): "Missing } inserted", "Extra \endgroup".
     let simple = analyze(r"{\endgroup");
     assert_eq!(diagnosed(&simple, "mismatched-group").len(), 2, "\\endgroup cannot close `{{`");
     let semi = analyze(r"\begingroup}");
@@ -1206,9 +1147,8 @@ fn a_switch_asked_about_governs_both_arms() {
     assert_eq!(macros.len(), 2, "both arms are recorded: {governed:?}");
 }
 
-/// A switch is asked about by its stem (`draft` for `\\ifdraft`) or by
-/// the option that sets it, whose handler `\\ProcessOptions` has let to
-/// `\\relax` by then: each answers what `\\ifmy@draft` governs.
+/// A switch is asked about by its stem (`draft` for `\\ifdraft`) or by the option that set it;
+/// each answers what `\\ifmy@draft` governs.
 #[test]
 fn a_switch_is_asked_about_by_its_stem_or_its_option() {
     let source = r"\catcode`\@=11 \newif\ifmy@draft \def\ds@draft{\my@drafttrue}\let\ds@draft\relax
@@ -1468,23 +1408,16 @@ fn out_agrees_with_tex() {
     });
 }
 
-/// Which gaps make an expansion give up on the text it assembled, and which
-/// leave it standing.  The two sides are not the same kind of thing, and
-/// `WIDEN_ON` in src/analysis/machine.rs is the list that tells them apart.
+/// Which gaps make an expansion give up on the text it assembled, and which keep it.
+/// `WIDEN_ON` in src/analysis/machine.rs lists them.
 ///
-/// A gap satex invented: the scan for `\stop` meets a `}` after text it
-/// could not follow, so where the argument ended is satex's guess and the
-/// text is not what the engine makes.  What is not known stays unknown.
+/// A gap satex invented (`\stop` meets a `}` after text it could not follow) is a guess, so
+/// the text is unknown.
 ///
-/// An error the engine makes too, whose recovery tex.web defines: `\csname`
-/// that runs into an unexpandable token is "Missing \endcsname inserted"
-/// (tex.web § 373).  The engine inserts the `\endcsname` and reads on, and
-/// satex inserts the same one, so the text satex assembled *is* the text the
-/// engine makes -- `etex -ini` stores `N` here.  An argument that runs into
-/// the `}` of an `\edef` body is "Argument of \d has an extra }" (§ 395):
-/// `\par` is inserted before the brace, the call ends in a runaway (§ 396)
-/// and the `\par` is stored, so `\out` is `\par`.  Widening either would
-/// throw away an answer satex had right.
+/// An error the engine makes too keeps its text: a `\csname` that meets an unexpandable token
+/// inserts `\endcsname` (tex.web § 373), as satex does, and `etex -ini` stores `N`. An argument
+/// that meets the `}` of an `\edef` body inserts `\par` (§ 395, § 396): `\out` is `\par`.
+/// Widening either would discard an answer satex had right.
 #[test]
 fn an_expansion_gives_up_only_over_a_gap_satex_invented() {
     let invented = r"\count0=\pdfuniformdeviate 9 \catcode`\Q=\count0 \def\d#1\stop{[#1]}\edef\out{\d zQ}";
@@ -1505,10 +1438,8 @@ fn an_expansion_gives_up_only_over_a_gap_satex_invented() {
     assert_eq!(out(brace), "\\par ");
 }
 
-/// tex.web § 392: only the text before the first delimiter is free of it.
-/// Unknown text split at `macro:` leaves a rest that may still hold `->`,
-/// so expl3's `\__cs_prefix_arg_replacement:wN` may find a replacement
-/// text in the `\meaning` of an unknown name.
+/// tex.web § 392: only the text before the first delimiter is free of it. Unknown text split at
+/// `macro:` may leave a `->` in the rest, which expl3's `\__cs_prefix_arg_replacement:wN` finds.
 #[test]
 fn the_rest_of_split_unknown_text_may_hold_the_next_delimiter() {
     let source = r"\edef\next{\def\noexpand\parse##1\detokenize{macro:}##2\detokenize{->}##3\noexpand\stop
@@ -1530,10 +1461,8 @@ fn the_rest_of_split_unknown_text_may_hold_the_next_delimiter() {
     assert!(outs.iter().any(|o| o != "E"), "{outs:?}");
 }
 
-/// tex.web § 392: the argument read so far ends in `\mark`, and unknown
-/// digits may begin with the `1` that completes the delimiter `\mark1`.
-/// A path ends the argument before `\mark`; none ends it inside the digits
-/// with the `\mark` kept in the argument.
+/// tex.web § 392: unknown digits may begin with the `1` that completes the delimiter `\mark1`.
+/// A path ends the argument before `\mark`, never inside the digits.
 #[test]
 fn a_delimiter_may_begin_before_unknown_text_and_end_in_it() {
     let source = r"\def\p#1\mark1#2\stop{\edef\out{[\detokenize{#1}]}}
@@ -1581,8 +1510,7 @@ fn undecided_arms_meet_after_the_arguments_they_take() {
     assert_eq!(analysis.facts.defs.iter().filter(|d| analysis.interner.name(d.name) == "after").count(), 1);
 }
 
-/// Macros whose texts begin with tokens of disjoint classes differ: unknown
-/// digits are never `\egroup`, so `\ifx` decides false (pgfmathparser).
+/// Macros whose texts begin with disjoint token classes differ: unknown digits are never `\egroup`.
 #[test]
 fn ifx_on_digits_and_a_control_sequence_decides_false() {
     let analysis = analyze(
@@ -1596,8 +1524,7 @@ fn ifx_on_digits_and_a_control_sequence_decides_false() {
     }
 }
 
-/// A name the arms define differently has no known meaning after the join,
-/// so a test on it is undecided in turn and both of its arms run.
+/// A name the arms define differently has no known meaning after the join, so its test is undecided too.
 #[test]
 fn a_joined_meaning_leaves_later_tests_undecided() {
     let analysis = analyze(
@@ -1625,9 +1552,8 @@ fn analyze_with_splits(source: &str, splits: u16) -> Analysis {
 const DISPATCH: &str = r"\def\a{\def\resA{yes}}\def\b{\def\resB{yes}}
     \def\dispatch{\ifnum\pdfuniformdeviate2=0 \let\next\a\else\let\next\b\fi\next}";
 
-/// `\ifx … \let\next\a \else \let\next\b \fi \next`: after the join `\next`
-/// is `\a` or `\b`, not unknown, and running it runs each on a path of its
-/// own, so what either defines is there.
+/// After `\ifx … \let\next\a \else \let\next\b \fi`, `\next` is `\a` or `\b`, and running it
+/// runs each on its own path, so what either defines is there.
 #[test]
 fn a_let_dispatch_after_an_undecided_test_runs_every_meaning() {
     let analysis = analyze_splitting(&format!(r"{DISPATCH}\dispatch\def\after{{done}}"));
@@ -1636,16 +1562,14 @@ fn a_let_dispatch_after_an_undecided_test_runs_every_meaning() {
     assert_eq!(analysis.facts.defs.iter().filter(|d| analysis.interner.name(d.name) == "after").count(), 1);
 }
 
-/// Without splitting the joined `\next` has an unknown meaning: running
-/// it does what either macro may (`may_run`), so both may be defined.
+/// Unsplit, the joined `\next` has an unknown meaning: running it does what either may (`may_run`).
 #[test]
 fn a_let_dispatch_without_splitting_may_define_both() {
     let names = names(&analyze_with_splits(&format!(r"{DISPATCH}\dispatch"), 0));
     assert!(names.contains(&"resA".to_string()) && names.contains(&"resB".to_string()), "{names:?}");
 }
 
-/// `\ifx` of a name a join left with several meanings is decided for each
-/// of them: `\next` is `\a` or `\b`, never `\relax`.
+/// `\ifx` on a name with several joined meanings is decided for each: `\next` is `\a` or `\b`, never `\relax`.
 #[test]
 fn ifx_on_a_joined_meaning_is_decided_per_meaning() {
     let analysis = analyze_splitting(
@@ -1740,9 +1664,8 @@ fn pdftex_string_utilities_compute_their_result() {
     assert_eq!(out(r"\edef\out{\pdfmdfivesum{abc}}"), "900150983CD24FB0D6963F7D28E17F72");
 }
 
-/// A text with a character is never the empty text, whatever its unknown part: tagpdf's
-/// `\seq_remove_all:Nn {}` on object references (`<n> 0 R`) forked, and the join it left behind
-/// gave a false "sequence misused" error at `\end{document}` (2026-12-17).
+/// A text with a character is never empty, whatever its unknown part. Bug (2026-12-17): tagpdf's
+/// `\seq_remove_all:Nn {}` on object references forked, and the join gave a false "sequence misused".
 #[test]
 fn strcmp_with_the_empty_text_needs_only_one_character() {
     assert_eq!(out(r"\edef\out{\pdfstrcmp{\pdfuniformdeviate 9 0 R}{}\pdfstrcmp{}{\pdfuniformdeviate 9 0 R}}"), "1-1");
@@ -1860,9 +1783,7 @@ fn summary_defines_line_counts_document_concepts_separately() {
     assert!(text.contains("myenv (2×)"), "{text}");
 }
 
-/// A switch joined again with a switch stays a conditional: the join of an
-/// undecided switch with `\iffalse` is undecided, not an unknown token whose
-/// `\else` and `\fi` would be extra (LaTeX's `\if@newlist` through `\par`).
+/// A switch joined with `\iffalse` stays a conditional, not an unknown token whose `\else` and `\fi` are extra.
 #[test]
 fn a_join_of_joined_switches_is_a_conditional() {
     let analysis = analyze(
@@ -1885,9 +1806,8 @@ fn identical_diagnostics_are_counted_not_repeated() {
     assert_eq!(rows[0].count, 4);
 }
 
-/// Unknown text may hold a delimiter: a delimited argument ends in it and
-/// the rest of it is read next, once, instead of running past the end of
-/// the input (TeX reads `a b` or `c d` here and finds both delimiters).
+/// Unknown text may hold a delimiter: a delimited argument ends in it, and the rest is read once,
+/// not past the end of the input.
 #[test]
 fn unknown_text_may_hold_a_delimiter() {
     let analysis = analyze(
@@ -1910,8 +1830,7 @@ fn unknown_text_may_hold_a_delimiter() {
     }
 }
 
-/// A loop that takes unknown text apart at its spaces ends: the rest of
-/// the text is split once (microtype's `\MT@rem@last@space`).
+/// A loop that splits unknown text at its spaces ends: the rest is split once (microtype's `\MT@rem@last@space`).
 #[test]
 fn a_loop_over_unknown_text_ends() {
     let analysis = analyze(
@@ -1925,9 +1844,7 @@ fn a_loop_over_unknown_text_ends() {
     assert!(definition(&analysis, "R").is_some());
 }
 
-/// Token lists a join left a register stay exact through `\the` in an
-/// `\edef` and through `\meaning`: a delimited scan splits them where
-/// TeX would, and finds no unknown text.
+/// Token lists a join left in a register stay exact through `\the` and `\meaning`, so a delimited scan splits them as TeX does.
 #[test]
 fn a_joined_token_register_stays_exact_through_the_and_meaning() {
     let analysis = analyze(
@@ -1938,10 +1855,8 @@ fn a_joined_token_register_stays_exact_through_the_and_meaning() {
     assert!(diagnosed(&analysis, "argument-ends-in-unknown").is_empty());
 }
 
-/// A loop whose exit is undecided and whose counter is unknown: the loop
-/// head joins every pass's state and widens what still grows, so the run
-/// ends and what the loop defines on any pass is there, and the counter
-/// is not claimed to be any one number afterwards.
+/// A loop with an undecided exit and an unknown counter: the head joins each pass's state and
+/// widens what still grows, so the run ends and the counter is no particular number after it.
 #[test]
 fn a_loop_with_an_unknown_bound_reaches_a_widened_fixpoint() {
     let analysis = analyze_splitting(
@@ -2013,11 +1928,8 @@ fn expressions_keep_the_interval_of_a_register() {
     assert!(defined.contains(&"yes".to_string()) && !defined.contains(&"no".to_string()), "{defined:?}");
 }
 
-/// A dimension `\the` printed into a macro is still one dimension on the
-/// path: a test of the macro narrows it, so the same test again is decided
-/// (tcolorbox's `\tcb@check@for@final@box` tests one total twice). Bug
-/// pinned: only registers were narrowed, the second test parted again and
-/// its impossible arm raised an error.
+/// A dimension `\the` printed into a macro narrows like a register: a repeated test is decided
+/// (tcolorbox's `\tcb@check@for@final@box`). Bug: only registers narrowed, so the impossible arm raised an error.
 #[test]
 fn a_printed_dimension_narrows_like_its_register() {
     let analysis = analyze(
@@ -2030,12 +1942,9 @@ fn a_printed_dimension_narrows_like_its_register() {
     assert!(defined.contains(&"yes".to_string()) && !defined.contains(&"no".to_string()), "{defined:?}");
 }
 
-/// Two printed dimensions, both unknown and not negative: a test of one against the other
-/// teaches each arm their difference, so the same test, or one it implies,
-/// is decided there (tcolorbox's `\tcb@check@for@final@box` tests
-/// `\tcb@h@total>\tcb@h@page`, then `>\dimexpr\tcb@h@page+0pt`). Bug pinned:
-/// the second test parted again and its impossible arm called
-/// `\enlargethispage` with any height ("dangerously large").
+/// Two unknown, non-negative printed dimensions: a test of one against the other teaches each arm
+/// their difference, so a later test it implies is decided (tcolorbox's `\tcb@check@for@final@box`).
+/// Bug: the impossible arm called `\enlargethispage` with any height ("dangerously large").
 #[test]
 fn a_test_of_two_unknown_dimensions_decides_what_it_implies() {
     let analysis = analyze(
@@ -2056,9 +1965,8 @@ fn a_test_of_two_unknown_dimensions_decides_what_it_implies() {
     }
 }
 
-/// A macro two arms defined as two dimensions, read where no path may part
-/// (inside `\edef`), is a dimension in their hull, not any text. Bug
-/// pinned: the sum over it was any dimension, also a negative one.
+/// A macro two arms defined as two dimensions, read where no path may part (inside `\edef`), is a
+/// dimension in their hull. Bug: a sum over it could be any dimension, even a negative one.
 #[test]
 fn a_dimension_of_two_arms_reads_as_their_hull() {
     let analysis = analyze(
@@ -2074,10 +1982,8 @@ fn a_dimension_of_two_arms_reads_as_their_hull() {
     assert!(defined.contains(&"some".to_string()), "{defined:?}");
 }
 
-/// A box's length is one length on the path: `\ifnum` reads its interval,
-/// and a test of it narrows what `\the` prints in the arm (tcolorbox's
-/// `\tcb@defToTotalHeightBreakable`). Bug pinned: `\ifnum` took the width
-/// for any number, and no arm kept what its test said of it.
+/// A box's length is one length on the path: `\ifnum` reads its interval, and a test narrows what
+/// `\the` prints in the arm (tcolorbox's `\tcb@defToTotalHeightBreakable`). Bug: a width counted as any number.
 #[test]
 fn a_test_narrows_the_length_of_a_box() {
     let analysis = analyze(
@@ -2105,19 +2011,14 @@ const MIN_MAX: &str = r"\dimen4=100pt \dimen6=100pt \dimen8=-100pt \dimen10=-100
   \def\gobble#1{}
   \def\scan#1{\ifx\stop#1\expandafter\gobble\else\expandafter\handle\fi{#1}}";
 
-/// Intuition: calling a macro again from the next place of one text is a new call, not a
-/// pass of a loop: its tests join their arms and nothing is summarized, so the minimum
-/// and maximum stay within what the points allow and code after it is untouched.
-/// Bug pinned (27a7a3c3, tikz `fit` around two nodes): the head counted every arrival
-/// while the loop entry counted passes along a path, so the eight calls of
-/// `\tikz@lib@fit@adjust` were summarized as a loop that never converges. The summary
-/// lost the font size, and one thesis line then ran out of `limits.line_steps`.
+/// A call from a later place of one text is a new call, not a loop pass: nothing is summarized.
+/// Bug (27a7a3c3, tikz `fit`): the head counted every arrival, so the eight calls of
+/// `\tikz@lib@fit@adjust` were summarized as a loop that never converges.
 #[test]
 fn sibling_calls_of_a_min_max_macro_are_no_loop() {
     let points = ["a", "b"];
     let calls = 4 * points.len() as u64;
-    // Two paths that differ in the code they still run walk the points side by side, as
-    // the paths of a picture do. Call summaries off: each call runs, as with tikz's points.
+    // Paths walk the points side by side, as a picture's paths do. No call summaries.
     let mut cfg = crate::support::bare();
     (cfg.limits.call_summary_after, cfg.analysis.assume_call_learned_effect) = (0, false);
     let scan = format!(r"\scan {}\stop", points.concat());
@@ -2139,16 +2040,12 @@ fn sibling_calls_of_a_min_max_macro_are_no_loop() {
     assert!(analysis.steps < calls * MIN_MAX_CALL_STEPS, "{} steps for {calls} calls", analysis.steps);
 }
 
-/// Intuition: what a `_` awaits of the next token is its own path's. Paths that stand
-/// side by side take turns, so one path's `_` is never the operand another path's `_`
-/// waits for.
-/// Bug pinned (a thesis formula `R_{…}` read by three paths two tikz pictures had left):
-/// the awaited operand was the machine's, not the path's. The second path's `_` was taken
-/// as the first one's operand, "missing { inserted" put a `{` in front of it, and the
-/// path ran on with a group no `}` closed.
+/// What a `_` awaits is its own path's operand, never another path's.
+/// Bug (a thesis formula `R_{…}`): the awaited operand was the machine's, so a false
+/// "missing { inserted" put a `{` before the second path's `_`.
 #[test]
 fn a_script_awaits_its_operand_on_its_own_path() {
-    // Two paths that differ in the code they still run read one formula side by side.
+    // Two paths read one formula side by side.
     let formula = r"$R_{1}+R_{2}$";
     let analysis = analyze_kernel(&format!(
         r"\def\one{{{formula}\def\x{{}}}}\def\two{{{formula}\def\y{{}}}}
@@ -2164,13 +2061,9 @@ fn a_script_awaits_its_operand_on_its_own_path() {
     }
 }
 
-/// Intuition: `\edef` expands what a macro leaves, also where a join left the macro one
-/// of two texts. Each text is read on by the scan, so the stored text holds the values
-/// of that moment, not the code that prints them.
-/// Bug pinned (tikz `fit` in a thesis): the texts were stored unexpanded as one token.
-/// pgfmath then met `\the` in an expression it had expanded, took it for a count
-/// register and raised a false "Missing number". Containing that fault made microtype's
-/// font lists unknown, and every later font change ran its setup loops again.
+/// `\edef` expands what a macro leaves, also where a join left two texts. The stored text holds
+/// the values of that moment. Bug (tikz `fit`): the texts were stored unexpanded, so pgfmath
+/// raised a false "Missing number".
 #[test]
 fn an_edef_expands_each_text_of_a_joined_macro() {
     let (then, later) = (7, 9);
@@ -2187,10 +2080,8 @@ fn an_edef_expands_each_text_of_a_joined_macro() {
     assert!(!defined.contains(&"late".to_string()), "{defined:?}");
 }
 
-/// Unknown digits taken as one token are one digit, 0 to 9: a name built
-/// from it is one of ten names, and `\ifx` against `\relax` is decided
-/// when all ten are defined (pgfmath's number check). The test leaves
-/// the dimension not negative, so it has no sign.
+/// Unknown digits taken as one token are one digit, 0 to 9: a name built from it is one of ten
+/// names, so `\ifx` against `\relax` is decided when all ten are defined (pgfmath's number check).
 #[test]
 fn one_unknown_digit_names_one_of_ten_names() {
     let analysis = analyze(
@@ -2215,10 +2106,8 @@ fn digits_a_test_narrowed_to_zero_are_the_digit_zero() {
     assert!(defined.contains(&"same".to_string()) && !defined.contains(&"differ".to_string()), "{defined:?}");
 }
 
-/// pgfmath's octal test: a number read digit by digit begins with `0`
-/// only when it is 0. The path that took the `0` arm and the one that
-/// read more digits meet at the reading loop, kept apart by what they set
-/// before it, so no path reaches the octal arm with more digits.
+/// pgfmath's octal test: a digit-by-digit number begins with `0` only when it is 0. The paths
+/// that read more digits stay apart at the loop, so none reaches the octal arm with more digits.
 #[test]
 fn a_number_read_digit_by_digit_is_octal_only_when_zero() {
     let analysis = analyze(
@@ -2233,9 +2122,8 @@ fn a_number_read_digit_by_digit_is_octal_only_when_zero() {
     assert!(defined.contains(&"dec".to_string()) && !defined.contains(&"octal".to_string()), "{defined:?}");
 }
 
-/// `\the` never prints a leading zero (tex.web § 103): a dimension of at
-/// least 1pt begins with a digit 1-9, so `\if` against `0` is false
-/// (pgfmath's octal-prefix test).
+/// `\the` never prints a leading zero (tex.web § 103), so a dimension of at least 1pt
+/// is not `\if` against `0` (pgfmath's octal-prefix test).
 #[test]
 fn the_of_a_dimension_of_at_least_1pt_does_not_begin_with_0() {
     let analysis = analyze(
@@ -2246,8 +2134,7 @@ fn the_of_a_dimension_of_at_least_1pt_does_not_begin_with_0() {
     assert!(defined.contains(&"other".to_string()) && !defined.contains(&"zero".to_string()), "{defined:?}");
 }
 
-/// A dimension in (-1pt, 1pt) may print `-0.` (tex.web § 103): the `-`
-/// arm of its typed integer part spells `0` too.
+/// A dimension in (-1pt, 1pt) may print `-0.` (tex.web § 103), so its `-` arm spells `0` too.
 #[test]
 fn the_of_a_small_negative_dimension_may_print_minus_0() {
     let analysis = analyze(
@@ -2258,10 +2145,8 @@ fn the_of_a_small_negative_dimension_may_print_minus_0() {
     assert!(defined.contains(&"negzero".to_string()), "{defined:?}");
 }
 
-/// A printed dimension spells `-?[0-9]+.[0-9]+pt`, so a delimiter of two
-/// `-` never lies in it (graphics' `\GPT@ZapMinusMinus`). Bug: `-` was
-/// taken for a member of every digit token, the scan cut the number at a
-/// `--` it cannot hold and read `\one` short with a wide rest in `\two`.
+/// A printed dimension spells `-?[0-9]+.[0-9]+pt`, so `--` never lies in it (graphics'
+/// `\GPT@ZapMinusMinus`). Bug: `-` counted as a digit, so the scan cut the number at a `--`.
 #[test]
 fn a_two_token_delimiter_passes_printed_digits() {
     let analysis = analyze(
@@ -2272,11 +2157,9 @@ fn a_two_token_delimiter_passes_printed_digits() {
     assert!(body(&analysis, "one").ends_with("pt"), "{}", body(&analysis, "one"));
 }
 
-/// One read of a text that is one of several settles it for the copies
-/// still waiting to be read: a test found `#1` not empty, so the call it
-/// guards never meets `\nil` as its first argument. Bug: the copy held
-/// every text again, and a false arm took the delimiter for an argument
-/// (graphics' `\GPT@Reverse` over a fraction's rest).
+/// One read of one of several texts settles it for the copies still waiting: a test found `#1`
+/// not empty, so the guarded call never meets `\nil`. Bug (graphics' `\GPT@Reverse`): a copy
+/// held every text again, and a false arm took the delimiter for an argument.
 #[test]
 fn a_test_on_one_of_several_texts_holds_for_its_copies() {
     let analysis = analyze(
@@ -2289,10 +2172,8 @@ fn a_test_on_one_of_several_texts_holds_for_its_copies() {
     assert!(!defined.contains(&"bad".to_string()), "{defined:?}");
 }
 
-/// Two choices the same code made spell one token: reading one settles
-/// nothing of the other, so `a` then nothing stays a possible run. Pins
-/// that narrowing copies ([`Machine::narrow_one_of_copies`]) leaves a
-/// token made twice alone.
+/// Two choices spelling one token: reading one settles nothing of the other. Pins that
+/// [`Machine::narrow_one_of_copies`] leaves a token made twice alone.
 #[test]
 fn a_choice_made_twice_is_two_choices() {
     let analysis = analyze(
@@ -2304,16 +2185,13 @@ fn a_choice_made_twice_is_two_choices() {
     assert!(defined.contains(&"onlyone".to_string()), "{defined:?}");
 }
 
-/// `\the` prints integer digits without a leading zero (tex.web §§ 103,
-/// 104): after a sign or alone, a `0` is the whole integer part, so a
-/// dimension's `0` is followed by `.` and a count's `0` by nothing.
+/// `\the` prints no leading zero (tex.web §§ 103, 104): a `0` alone is the whole integer part.
 #[test]
 fn the_of_an_unknown_number_has_nothing_after_a_leading_0() {
     leading_0_with(crate::support::bare());
 }
 
-/// The same with few paths before a join: what the joined code may define
-/// still counts.
+/// Same with few paths before a join: what the joined code may define still counts.
 #[test]
 fn the_of_an_unknown_number_has_nothing_after_a_leading_0_when_joined_early() {
     let mut cfg = crate::support::bare();
@@ -2321,9 +2199,7 @@ fn the_of_an_unknown_number_has_nothing_after_a_leading_0_when_joined_early() {
     leading_0_with(cfg);
 }
 
-/// Joined past `limits.paths`, the code a path had left becomes unknown
-/// text. What it may define is still defined: a name it, or a macro it
-/// calls, may `\def` that had no meaning before.
+/// Joined past `limits.paths`, the left code becomes unknown text, but what it may define stays defined.
 #[test]
 fn joined_code_counts_what_it_may_define() {
     let mut cfg = crate::support::bare();
@@ -2367,10 +2243,9 @@ fn leading_0_with(cfg: Config) {
     assert!(!has("more") && !has("follow"), "{defined:?}");
 }
 
-/// TeX's arithmetic on joined values, member by member: `\advance` wraps,
-/// `\multiply` and `\divide` keep the register on an overflow or a zero
-/// divisor, `\numexpr` rounds (tex.web §§ 1238-1240, etex.ch `fract`), and
-/// `\ifcase` runs only the arms the selector's values reach.
+/// TeX's arithmetic on joined values, member by member (tex.web §§ 1238-1240, etex.ch `fract`):
+/// `\advance` wraps, `\multiply` and `\divide` keep the register on overflow or zero, `\numexpr`
+/// rounds, and `\ifcase` runs only the arms its values reach.
 #[test]
 fn arithmetic_on_joined_values_is_texs_member_by_member() {
     let analysis = analyze(
@@ -2420,14 +2295,10 @@ fn dimexpr_on_an_interval_bounds_its_result() {
 
 // ---- writes and reads through a number satex could not pin down ----------
 
-// Each probe below makes a number satex cannot follow (`\pdfuniformdeviate`
-// is the engine's random generator) and then uses it where the engine would
-// name a stream, a register, a character or a font.  What satex cannot pin
-// down has to widen: never a plausible concrete answer, never a dropped
-// assignment.
+// Each probe uses a number satex cannot follow (`\pdfuniformdeviate`) where the engine names a
+// stream, register, character or font. Such a number must widen: never a concrete guess, never a dropped assignment.
 
-/// tex.web § 510: `\ifeof` asks about one stream, and a number satex could
-/// not pin down names none of them.
+/// tex.web § 510: an unpinned stream number in `\ifeof` names none of them.
 #[test]
 fn an_ifeof_of_a_stream_satex_cannot_pin_down_is_undecided() {
     let analysis = analyze(r"\count0=\pdfuniformdeviate 9\relax \ifeof\count0 \def\yes{}\else\def\no{}\fi");
@@ -2435,8 +2306,7 @@ fn an_ifeof_of_a_stream_satex_cannot_pin_down_is_undecided() {
     assert!(defined.contains(&"yes".to_string()) && defined.contains(&"no".to_string()), "{defined:?}");
 }
 
-/// tex.web § 1275: `\openin` of a missing file through a number satex
-/// could not pin down leaves every stream it may name at end.
+/// tex.web § 1275: an unpinned stream number in `\openin` leaves every stream it may name at end.
 #[test]
 fn an_openin_of_a_missing_file_through_an_unknown_stream_stays_at_end() {
     let analysis = analyze(
@@ -2449,8 +2319,7 @@ fn an_openin_of_a_missing_file_through_an_unknown_stream_stays_at_end() {
     assert!(defined.contains(&"yes".to_string()) && !defined.contains(&"no".to_string()), "{defined:?}");
 }
 
-/// tex.web § 484: a `\read` from the terminal ends the job in nonstop mode,
-/// which a stream satex could not pin down may not be.
+/// tex.web § 484: a `\read` from the terminal ends the job in nonstop mode, which an unpinned stream may not.
 #[test]
 fn a_read_from_a_stream_satex_cannot_pin_down_does_not_end_the_job() {
     let analysis = analyze(r"\count0=\pdfuniformdeviate 9 \read\count0 to\line \def\after{}");
@@ -2459,9 +2328,7 @@ fn a_read_from_a_stream_satex_cannot_pin_down_does_not_end_the_job() {
     assert!(diagnosed(&analysis, "terminal-read-fatal").is_empty());
 }
 
-/// `\toks0=\toks⟨n⟩` copies the other register (tex.web § 1227); a number
-/// satex could not pin down names any of them, which is unknown text and
-/// not the empty list.
+/// `\toks0=\toks⟨n⟩` copies the other register (tex.web § 1227); an unpinned `n` is unknown text, not an empty list.
 #[test]
 fn a_toks_register_satex_cannot_pin_down_reads_as_unknown_text() {
     let analysis = analyze(
@@ -2472,8 +2339,7 @@ fn a_toks_register_satex_cannot_pin_down_reads_as_unknown_text() {
     assert_ne!(body(&analysis, "copied"), "a", "and not what the register held before");
 }
 
-/// A token register never assigned holds the empty list (tex.web § 232),
-/// also where `\toks0=\toks⟨n⟩` or a `\toksdef` name copies it
+/// A never-assigned token register holds the empty list (tex.web § 232), also when copied
 /// (amsart's `\nxandlist` does `\toks@\@emptytoks`).
 #[test]
 fn copying_an_unassigned_toks_register_copies_the_empty_list() {
@@ -2485,10 +2351,8 @@ fn copying_an_unassigned_toks_register_copies_the_empty_list() {
     assert_eq!(body(&analysis, "numbered"), "");
 }
 
-/// `\string` of a name built from unknown text prints characters of
-/// category 12 and spaces (tex.web § 464): the escape and what is known of
-/// the name, and between them text that holds no control sequence. A scan
-/// for a control sequence passes over it (expl3's `\__file_name_expand:n`).
+/// `\string` of a name built from unknown text prints category-12 characters and spaces (tex.web
+/// § 464): no control sequence in it, so a scan for one passes over it (expl3's `\__file_name_expand:n`).
 #[test]
 fn the_string_of_an_unknown_name_holds_no_control_sequence() {
     let analysis = analyze(
@@ -2520,10 +2384,8 @@ fn an_unless_before_an_unknown_meaning_opens_a_conditional() {
     }
 }
 
-/// tex.web § 1232: `\catcode` of a character satex could not pin down may
-/// have changed any category, the structural ones included. Where the
-/// reader meets one that may be structural, the path splits per category,
-/// so the run reads on where it was not hit.
+/// tex.web § 1232: an unpinned character's `\catcode` may change any category, structural ones
+/// included. The path splits per category where the reader meets one that may be structural.
 #[test]
 fn a_catcode_of_a_character_satex_cannot_pin_down_splits_where_the_reader_meets_it() {
     let analysis = analyze(
@@ -2534,9 +2396,7 @@ fn a_catcode_of_a_character_satex_cannot_pin_down_splits_where_the_reader_meets_
     assert!(definition(&analysis, "after").is_some(), "read where `\\` and the braces were not hit");
 }
 
-/// The same where the character's interval is narrow: only the categories
-/// it may name go unknown, so the braces and the letters stay known and
-/// the rest of the file is still read.
+/// With a narrow interval only the categories it may name go unknown, so braces and letters stay known.
 #[test]
 fn a_catcode_of_a_character_in_a_narrow_interval_widens_only_that_interval() {
     let analysis = analyze(
@@ -2558,10 +2418,8 @@ fn a_catcode_of_a_character_in_a_narrow_interval_widens_only_that_interval() {
     assert!(defined.contains(&"stillother".to_string()) && defined.contains(&"changed".to_string()), "{defined:?}");
 }
 
-/// An assignment through an unpinned character number leaves each
-/// character it may name at its old category or the new one: a character
-/// already of the assigned category stays known, the others do not. This
-/// holds for a narrow interval (each character) and a wide one (the reach).
+/// An assignment through an unpinned character number leaves each character it may name at its
+/// old or new category. Holds for a narrow interval and a wide one.
 #[test]
 fn a_catcode_through_an_unpinned_number_keeps_categories_equal_to_the_new_one() {
     for most in ["999", "99999"] {
@@ -2580,10 +2438,8 @@ fn a_catcode_through_an_unpinned_number_keeps_categories_equal_to_the_new_one() 
     }
 }
 
-/// tex.web §§ 232, 498: the arms of an undecided conditional may part
-/// about a category, and what holds past the `\fi` is their join, not the
-/// first arm's table.  `pdftex` with the count pinned to 11 or 12 prints
-/// `11` or `12` for `\the\catcode`\@`.
+/// tex.web §§ 232, 498: past the `\fi` a category is the join of the arms, not the first arm's
+/// table (`pdftex` prints `11` or `12` for `\the\catcode`\@` when the count is 11 or 12).
 #[test]
 fn arms_that_part_about_a_category_leave_it_unknown_past_the_fi() {
     let analysis = analyze(
@@ -2595,8 +2451,7 @@ fn arms_that_part_about_a_category_leave_it_unknown_past_the_fi() {
     assert!(defined.contains(&"other".to_string()) && defined.contains(&"letter".to_string()), "{defined:?}");
 }
 
-/// The same for the code tables `\lccode` and its relatives: the entry is
-/// not read back at the table's default.
+/// Likewise for the code tables (`\lccode` and kin): the entry is not read back at the default.
 #[test]
 fn an_lccode_of_a_character_satex_cannot_pin_down_makes_the_table_unknown() {
     let analysis = analyze(
@@ -2608,8 +2463,7 @@ fn an_lccode_of_a_character_satex_cannot_pin_down_makes_the_table_unknown() {
     assert_ne!(body(&analysis, "after"), "97", "the entry is no longer what it was set to");
 }
 
-/// tex.web § 1077: a `\setbox` through a register satex could not pin down
-/// may have filled any box, so none of them is known to be void.
+/// tex.web § 1077: a `\setbox` through an unpinned register may fill any box, so none is known void.
 #[test]
 fn a_setbox_through_a_register_satex_cannot_pin_down_leaves_every_box_unknown() {
     let analysis = analyze(
@@ -2622,8 +2476,7 @@ fn a_setbox_through_a_register_satex_cannot_pin_down_leaves_every_box_unknown() 
     assert!(defined.contains(&"yes".to_string()) && defined.contains(&"no".to_string()), "{defined:?}");
 }
 
-/// tex.web § 580: a `\fontdimen` assigned a value satex could not follow is
-/// not the font file's parameter any more.
+/// tex.web § 580: a `\fontdimen` assigned an unfollowed value is no longer the font's parameter.
 #[test]
 fn a_fontdimen_assigned_an_unknown_value_is_not_the_font_files() {
     let analysis = analyze(
@@ -2645,10 +2498,8 @@ fn a_parshape_count_satex_cannot_pin_down_leaves_the_shape_unknown() {
     assert!(!diagnosed(&analysis, "unknown-parshape").is_empty());
 }
 
-/// Intuition: the pairs after a `\parshape` count satex cannot pin down are its lines, not
-/// commands. Bug: left unread, wrapfig's `\@@parshape\c@WF@wrappedlines … \z@ \hsize` (TeX
-/// Live 2019, box height unknown) ran `\z@ \hsize` as an assignment: `\z@` became 345pt,
-/// `\prevgraf` then read 22609920, and the next shape asked for 22 million lines.
+/// Pairs after an unpinned `\parshape` count are lines, not commands. Bug: wrapfig's unread
+/// `\z@ \hsize` ran as an assignment, so `\prevgraf` read 22609920 and the next shape asked for 22 million lines.
 #[test]
 fn the_pairs_after_an_unknown_parshape_count_are_read_as_its_lines() {
     let analysis = analyze(
@@ -2665,10 +2516,9 @@ fn the_pairs_after_an_unknown_parshape_count_are_read_as_its_lines() {
     assert_eq!(body(&joined, "x"), "0.0pt");
 }
 
-/// Intuition: TeX reads every line a `\parshape` count names (tex.web § 1248), however many.
-/// satex keeps `limits.parshape_lines` of them and the budgets bound the reading, so a huge
-/// known count ends. Bug: each of 2147483647 lines got two names of its own (wrapfig under
-/// TeX Live 2019): memory ran out before any budget stopped it.
+/// TeX reads every line a `\parshape` count names (tex.web § 1248). satex keeps
+/// `limits.parshape_lines` of them and the budgets bound the rest. Bug: 2147483647 lines each
+/// got two names, so memory ran out first (wrapfig under TeX Live 2019).
 #[test]
 fn a_huge_parshape_count_is_read_within_the_budgets() {
     let analysis = analyze(r"\parshape 2147483647 \def\after{}");
@@ -2691,8 +2541,7 @@ fn a_parshape_line_past_the_kept_ones_is_unknown() {
     assert!(has("first") && !has("notfirst") && has("past") && has("notpast"), "{defined:?}");
 }
 
-/// tex.web § 1370: `\write` to a stream satex could not pin down may reach
-/// the shell, so the run says a shell escape may have happened.
+/// tex.web § 1370: a `\write` to an unpinned stream may reach the shell, so a shell escape is possible.
 #[test]
 fn a_write_to_a_stream_satex_cannot_pin_down_may_be_a_shell_escape() {
     let analysis = analyze(r"\count0=\pdfuniformdeviate 9 \immediate\write\count0{ls}");
@@ -2701,11 +2550,9 @@ fn a_write_to_a_stream_satex_cannot_pin_down_may_be_a_shell_escape() {
     assert!(!diagnosed(&analysis, "unknown-write-stream").is_empty());
 }
 
-/// tex.web §§ 395-396: a delimited argument that runs into the `}` of the
-/// group it was called in gets "Argument of \grab has an extra }", the
-/// `\par` inserted before the brace ends the call as a runaway, and the
-/// call is dropped: `\got` is never defined.  Dropping the argument alone
-/// once said it was empty and ran the body.
+/// tex.web §§ 395-396: an argument that runs into the `}` of its group gets "Argument of \grab has
+/// an extra }", the `\par` ends the call as a runaway, and `\got` is never defined. Dropping only
+/// the argument once ran the body as if it were empty.
 #[test]
 fn an_argument_scan_that_ran_into_a_brace_drops_the_call() {
     let analysis = analyze(r"\def\grab#1\stop{\def\got{#1}}{\grab abc}");
@@ -2716,21 +2563,17 @@ fn an_argument_scan_that_ran_into_a_brace_drops_the_call() {
     assert!(!analysis.facts.defs.iter().any(|d| analysis.interner.name(d.name) == "got"), "the call was dropped");
 }
 
-/// The extra `}` names the macro whose argument is read (TeX's
-/// `warning_index`), not the call the line started: `\grab` called from
-/// `\zcall`'s body is "Argument of \grab". Pins the outer call's name.
+/// The extra `}` names the macro whose argument is read (TeX's `warning_index`), not the line's
+/// call: `\grab` called from `\zcall`'s body is "Argument of \grab".
 #[test]
 fn an_extra_brace_names_the_macro_reading_the_argument() {
     let analysis = analyze(r"\def\grab#1\stop{}\def\zcall{\grab}{\zcall abc}");
     assert_eq!(diagnosed(&analysis, "extra-right-brace"), ["Argument of \\grab has an extra }"]);
 }
 
-/// tex.web § 392: an argument is read by counting braces, and text satex
-/// could not follow may hold a `{` or a `}` of its own.  A scan that met
-/// such text inside a group does not know where the group ends, so the
-/// delimiter it goes on to find is not known to be the one that ends the
-/// argument.  Before, `\got` came out as `{xQy}z` with the braces taken on
-/// trust.
+/// tex.web § 392: an argument counts braces, and unfollowed text may hold a `{` or `}`. Inside
+/// such a group the delimiter found is not known to end the argument. Bug: `\got` came out as
+/// `{xQy}z` with the braces taken on trust.
 #[test]
 fn an_argument_whose_braces_hide_unknown_text_is_not_known() {
     let analysis = analyze(
@@ -2742,13 +2585,9 @@ fn an_argument_whose_braces_hide_unknown_text_is_not_known() {
     assert!(got.contains("unknown"), "what the argument holds is not known: {got:?}");
 }
 
-/// tex.web § 366: a macro call is replaced by its replacement text, and a
-/// call satex stops expanding did not expand to nothing.  A scan that
-/// cannot find the delimiter its argument ends at looks for it in the same
-/// place on every round, so a loop around it is not converging and is
-/// widened where a loop head widens, not run out to the per-site bound.
-/// Before, one `\IfFileExists` on a name satex could not follow raised
-/// `unbalanced-argument` 98297 times inside expl3's file-name scanners.
+/// tex.web § 366: a call satex stops expanding did not expand to nothing. A scan that cannot find
+/// its argument's delimiter looks in the same place every round, so the loop is widened at its
+/// head, not run to the per-site bound. Bug: one `\IfFileExists` raised `unbalanced-argument` 98297 times.
 #[test]
 fn a_scan_that_cannot_find_its_delimiter_does_not_run_out_the_site_budget() {
     // TeX Live 2019's kernel has no expl3, so no file-name scanners
@@ -2767,12 +2606,9 @@ fn a_scan_that_cannot_find_its_delimiter_does_not_run_out_the_site_budget() {
     assert!(raised < 1000, "the loop around it is widened, not run out: {raised}");
 }
 
-/// tex.web § 366: expanding a macro puts its replacement text back for the
-/// same reader, so a recursion that only assigns and re-enters has read
-/// nothing.  The per-site bound counts an assignment as progress, to tell
-/// apart the many calls one site sees between two tokens of a file, so a
-/// recursion that assigns every round used to slip past it and run until
-/// the stall limit.  Reading on is counted separately for that reason.
+/// tex.web § 366: a recursion that only assigns and re-enters has read nothing. The per-site
+/// bound counts assignments as progress, so such a recursion ran to the stall limit. Reading on
+/// is therefore counted separately.
 #[test]
 fn a_recursion_that_only_assigns_is_bounded_before_the_stall() {
     let analysis = analyze(r"\def\spin{\count255=1 \spin}\spin");
@@ -2781,9 +2617,8 @@ fn a_recursion_that_only_assigns_is_bounded_before_the_stall() {
     assert!(!codes.contains(&"line-budget-cut"), "and not left to the line guard: {codes:?}");
 }
 
-/// The same cut must not touch a loop that decides its test: `\@tfor` over
-/// twenty real items assigns its variable every round, reads nothing from
-/// the file and is cut by nothing, and every item it walks reaches the body.
+/// The cut must not touch a loop that decides its test: `\@tfor` assigns its variable each round
+/// and reads nothing, yet reaches every item's body.
 #[test]
 fn an_ordinary_loop_over_twenty_items_is_not_cut() {
     let analysis =
@@ -2793,13 +2628,8 @@ fn an_ordinary_loop_over_twenty_items_is_not_cut() {
     assert_eq!(diagnosed(&analysis, "line-budget-cut").len(), 0);
 }
 
-/// tex.web §§ 232, 344: of the categories a character may have, only 13
-/// runs a meaning of its own, and that meaning is the one bound for the
-/// character.  So what a character satex could not pin down may do is
-/// bounded by the active characters the document has, and executing it
-/// must join in what those could assign.  Nothing else it could be
-/// assigns, so a character nothing binds leaves the run as precise as it
-/// was.
+/// tex.web §§ 232, 344: only category 13 (active) runs a meaning, so an unpinned character can
+/// do only what the document's active characters could. A character nothing binds leaves the run as precise as before.
 #[test]
 fn a_character_whose_category_is_unknown_may_do_what_it_is_bound_to_do() {
     let unbound = names(&analyze(
@@ -2819,10 +2649,8 @@ fn a_character_whose_category_is_unknown_may_do_what_it_is_bound_to_do() {
     );
 }
 
-/// `\pdffilemoddate` of a file that exists has the form `D:` and fourteen
-/// digits and a zone, even where the digits are not read: epstopdf takes
-/// it apart with eight undelimited parameters inside a conditional, and
-/// unknown text of any length let them run past the `\fi`.
+/// `\pdffilemoddate` of an existing file is `D:`, fourteen digits and a zone. epstopdf takes it
+/// apart with eight undelimited parameters, which unknown text of any length ran past the `\fi`.
 #[test]
 fn file_mod_date_keeps_its_form() {
     let analysis = analyze(concat!(
@@ -2837,10 +2665,8 @@ fn file_mod_date_keeps_its_form() {
     assert!(names(&analysis).iter().any(|n| n == "time"), "the time part is parsed");
 }
 
-/// A macro that reverses unknown digits one at a time, its accumulator
-/// growing each pass (graphics' `\GPT@Reverse`): every length is a path
-/// that ends, the passes meet as one loop head, and the result is digits,
-/// never a fixed count of them nor a runaway past the delimiter.
+/// A macro reversing unknown digits one at a time (graphics' `\GPT@Reverse`): each length is a path
+/// that ends, the passes meet at one loop head, and the result is digits, never a runaway.
 #[test]
 fn digit_reversal_over_unknown_digits_converges() {
     let source = concat!(
@@ -2881,11 +2707,9 @@ fn problems(analysis: &Analysis) -> Vec<(String, String, u64, u64, String)> {
         .collect()
 }
 
-/// tex.web §§ 338, 396: a file that ends inside an argument is one certain
-/// error at the call. `\newcommand` makes `\long` macros, so it is not
-/// "Paragraph ended", and the unclosed group is the same cause. TeX drops
-/// what the argument read, the `\end{document}` with it, so the job ends
-/// with no `\end`, as pdflatex says: "*** (job aborted, no legal \end found)".
+/// tex.web §§ 338, 396: a file ending inside an argument is one certain error at the call, not
+/// "Paragraph ended" (`\newcommand` makes `\long` macros), and the unclosed group is the same cause. TeX drops the `\end{document}` it read,
+/// so the job ends with "*** (job aborted, no legal \end found)", as pdflatex says.
 #[test]
 fn an_argument_the_file_ends_in_is_one_error_at_the_call() {
     let analysis =
@@ -2900,9 +2724,8 @@ fn an_argument_the_file_ends_in_is_one_error_at_the_call() {
     assert!(found[1].0 == "missing-end" && found[1].4.contains("no legal \\end found"), "{found:?}");
 }
 
-/// tex.web § 396: `\par` in the argument of a macro not `\long` is an error
-/// at the call, and the `}` left behind is a second one (§ 1068, "Too many
-/// }'s"), as `tex` prints for `\def\g#1{} \g{a\par}`.
+/// tex.web § 396: a `\par` in a non-`\long` argument is an error at the call, and the `}` left
+/// behind is a second one (§ 1068, "Too many }'s").
 #[test]
 fn a_paragraph_end_in_a_short_argument_is_an_error_at_the_call() {
     let analysis = analyze_kernel("\\def\\g#1{}\n\\g{a\\par}\n");
@@ -2914,9 +2737,8 @@ fn a_paragraph_end_in_a_short_argument_is_an_error_at_the_call() {
     assert_eq!(found[1].4, "Too many }'s", "{found:?}");
 }
 
-/// `\the` of an unknown dimension is a sign, digits, `.`, digits and `pt`
-/// of category 12. A loop taking it apart a character at a time, and a
-/// macro delimited by `pt`, leave the text after it intact.
+/// `\the` of an unknown dimension is sign, digits, `.`, digits and `pt` in category 12. Splitting
+/// it per character or by `pt` leaves the text after it intact.
 #[test]
 fn the_of_an_unknown_dimen_read_by_characters_keeps_what_follows() {
     let analysis = analyze(
@@ -2934,9 +2756,8 @@ fn the_of_an_unknown_dimen_read_by_characters_keeps_what_follows() {
     assert_eq!(last_body(&analysis, "after"), "ok");
 }
 
-/// A box of text has the size its font's metrics give (`\showthe\wd0` in
-/// pdflatex: 15.27782pt, 6.94444pt, 0.0pt), and an hbox's height and depth
-/// are never negative (tex.web § 649).
+/// A text box has its font's metrics as size (pdflatex: 15.27782pt, 6.94444pt, 0.0pt), and an
+/// hbox's height and depth are never negative (tex.web § 649).
 #[test]
 fn a_box_of_text_has_the_size_of_its_characters() {
     let analysis = analyze_kernel(
@@ -2953,9 +2774,8 @@ fn a_box_of_text_has_the_size_of_its_characters() {
     assert!(!defined.iter().any(|n| n == "boxnowidth" || n == "boxneg"), "{defined:?}");
 }
 
-/// Inline math of plain characters adds their boxes: `$N$` is 9.12497pt
-/// wide (with its italic correction) and 6.83331pt high in pdflatex.
-/// Math satex does not follow still leaves the height non-negative.
+/// Inline math of plain characters adds their boxes: `$N$` is 9.12497pt wide (with its italic
+/// correction) and 6.83331pt high in pdflatex. Math satex does not follow still leaves the height non-negative.
 #[test]
 fn inline_math_of_characters_has_a_bounded_size() {
     let analysis = analyze_kernel(
@@ -2972,8 +2792,7 @@ fn inline_math_of_characters_has_a_bounded_size() {
     assert!(!defined.iter().any(|n| n == "boxneg"), "{defined:?}");
 }
 
-/// A loop counting the characters of `\the` of an unknown dimension
-/// cannot know the count: it is a range or unknown, never one number.
+/// A loop counting the characters of an unknown dimension's `\the` yields a range, never one number.
 #[test]
 fn a_character_loop_over_an_unknown_dimen_leaves_one_path() {
     let analysis = analyze(
@@ -2987,8 +2806,7 @@ fn a_character_loop_over_an_unknown_dimen_leaves_one_path() {
     assert!(n.parse::<i64>().is_err(), "an exact count: {n}");
 }
 
-/// Two rests printed by one macro are two texts: a test on the first
-/// teaches nothing about the second.
+/// Two rests printed by one macro are two texts: a test on the first teaches nothing of the second.
 #[test]
 fn a_test_on_one_rest_leaves_another_alone() {
     let analysis = analyze(
@@ -3011,19 +2829,15 @@ fn article_sizes(body: &str) -> String {
     last_body(&Machine::analyze(&source, None, &cfg), "out")
 }
 
-/// A paragraph in a `\vbox` is broken into lines (tex.web §§ 813-890) and
-/// stacked with interline glue (§ 679). `\showthe` in pdflatex: 16.30554pt,
-/// 0.0pt, 113.81102pt.
+/// A paragraph in a `\vbox` is broken into lines (tex.web §§ 813-890) and stacked with interline glue (§ 679).
 #[test]
 fn a_paragraph_with_a_forced_break_has_its_lines_height() {
     let out = article_sizes(r"\setbox0\vbox{\hsize=4cm p\\r}\xdef\out{\the\ht0/\the\dp0/\the\wd0}");
     assert_eq!(out, "16.30554pt/0.0pt/113.81102pt");
 }
 
-/// LaTeX's `\par` after `\strut` asks `\lastnodetype` (a character: 0 or
-/// 7, never 11) and may add `\hskip0pt`; § 816 makes a final glue
-/// `\penalty10000`, no breakpoint. With finite stretch (TikZ's `align=center`)
-/// it stays one line. pdflatex: 8.39996pt, 3.60004pt, 56.9055pt.
+/// LaTeX's `\par` after `\strut` asks `\lastnodetype` (a character: 0 or 7, never 11) and may add `\hskip0pt`, and § 816 makes the final glue a
+/// `\penalty10000`, so with finite stretch (TikZ's `align=center`) it stays one line.
 #[test]
 fn a_final_glue_is_no_breakpoint() {
     let skips = r"\leftskip0pt plus2em\rightskip0pt plus2em\parfillskip=0pt ";
@@ -3035,16 +2849,14 @@ fn a_final_glue_is_no_breakpoint() {
         r"\setbox0\vbox{{\hsize=2cm{skips}B\hskip3pt\par}}\xdef\out{{\the\ht0/\the\dp0/\the\wd0}}"
     ));
     assert_eq!(out, "6.83331pt/0.0pt/56.9055pt");
-    // 3pt short of the line with 2em of stretch: badness 0 (§ 108), one
-    // line beats any break (§ 859). pdflatex: 6.94444pt, 0.0pt, 26.88893pt.
+    // 3pt short with 2em of stretch: badness 0 (§ 108), and one line beats any break (§ 859).
     let out = article_sizes(&format!(
         r"\setbox2\hbox{{ab cd}}\setbox0\vbox{{\hsize=\wd2 \advance\hsize 3pt{skips}\noindent ab cd\par}}\xdef\out{{\the\ht0/\the\dp0/\the\wd0}}"
     ));
     assert_eq!(out, "6.94444pt/0.0pt/26.88893pt");
 }
 
-/// pdfTeX's `\pdfendlink` and `\pdfstartlink` append a whatsit (pdfTeX
-/// manual): `\unskip` after a link takes nothing. pdflatex: 9, 7.50002pt.
+/// pdfTeX's `\pdfendlink` and `\pdfstartlink` append a whatsit, so `\unskip` after a link takes nothing.
 #[test]
 fn a_link_ends_in_a_whatsit() {
     let out = article_sizes(
@@ -3053,9 +2865,8 @@ fn a_link_ends_in_a_whatsit() {
     assert_eq!(out, "9/7.50002pt");
 }
 
-/// A font one path loaded is that font or `\relax` after the join: neither
-/// expands, so `\selectfont`'s `\xdef\font@name{\csname…\endcsname}` keeps
-/// the name and the parbox's paragraph stays horizontal. pdflatex: H.
+/// A font one path loaded is that font or `\relax` after the join, and neither expands, so
+/// `\selectfont`'s `\xdef\font@name` keeps the name and the parbox stays horizontal.
 #[test]
 fn a_font_loaded_on_one_path_keeps_its_name() {
     let out = article_sizes(
@@ -3065,8 +2876,7 @@ fn a_font_loaded_on_one_path_keeps_its_name() {
     assert_eq!(out, "H");
 }
 
-/// `\ifx` of a macro of printed digits that may be none against one of
-/// `\relax`: never equal, empty or not (tex.web § 507). pdflatex: F.
+/// `\ifx` of printed digits, possibly none, against `\relax` is never equal (tex.web § 507).
 #[test]
 fn digits_that_may_be_none_never_equal_a_command() {
     let out = article_sizes(
@@ -3076,10 +2886,8 @@ fn digits_that_may_be_none_never_equal_a_command() {
     assert_eq!(out, "F");
 }
 
-/// Expanding `\ifdim\lastkern` inside a word does not end it: `A` and `V`
-/// still kern (tex.web §§ 1034-1036), as csquotes relies on. A `\write`
-/// is a whatsit, nothing after `\immediate` (§§ 1348, 1375); a font
-/// setting is nothing. pdflatex: 13.8889pt twice, -1, 9, -1.
+/// Expanding `\ifdim\lastkern` inside a word does not end it: `A` and `V` still kern (tex.web
+/// §§ 1034-1036, as csquotes relies on). A `\write` is a whatsit (§§ 1348, 1375), a font setting nothing.
 #[test]
 fn expansion_inside_a_word_keeps_its_kerning() {
     let out = article_sizes(
@@ -3091,9 +2899,7 @@ fn expansion_inside_a_word_keeps_its_kerning() {
     assert_eq!(out, "13.8889pt/13.8889pt/-1/9/-1");
 }
 
-/// A centred minipage of two short lines is a `\vcenter` on the axis
-/// (tex.web § 736): pdflatex gives 12.94444pt, 7.94444pt, 85.35826pt. Two
-/// paragraphs stack the same way.
+/// A centred minipage is a `\vcenter` on the axis (tex.web § 736), and two paragraphs stack the same way.
 #[test]
 fn a_minipage_of_two_lines_has_its_exact_size() {
     let out =
@@ -3103,12 +2909,10 @@ fn a_minipage_of_two_lines_has_its_exact_size() {
     assert_eq!(out, "16.30554pt/0.0pt/113.81102pt");
 }
 
-/// Where the line width is not known, the breaks are not either: the
-/// height is a range from one line to one per breakpoint (four words, nine
-/// breakpoints with hyphenation, ten lines), that count rounded up to a power of
-/// two (16 lines of 12pt at most: a word typed into the paragraph then leaves the
-/// bound as it was, see `incremental::letters_typed_into_a_paragraph_of_unknown_lines…`),
-/// never one number and never negative.
+/// With an unknown line width the breaks are unknown too: the height is a range from one line to
+/// one per breakpoint (four words, nine breakpoints with hyphenation, ten lines), rounded up to a power
+/// of two (16 lines of 12pt at most, so a word typed in leaves the bound as it was), never one number and
+/// never negative. See `incremental::letters_typed_into_a_paragraph_of_unknown_lines…`.
 #[test]
 fn a_paragraph_of_uncertain_breaks_has_a_bounded_height() {
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
@@ -3126,8 +2930,7 @@ fn a_paragraph_of_uncertain_breaks_has_a_bounded_height() {
     assert!(!defined.iter().any(|n| n == "negative" || n == "high"), "{defined:?}");
 }
 
-/// Past `limits.choices` the reversal of unknown digits still gives an
-/// over-approximation: never an empty or partial body without notice.
+/// Past `limits.choices` the reversal still over-approximates: never an empty or partial body silently.
 #[test]
 fn digit_reversal_past_the_choices_limit_is_not_empty() {
     for choices in [4, 8] {
@@ -3254,21 +3057,16 @@ fn if_tells_a_control_sequence_from_char_256() {
     assert_eq!(body(&analysis, "r"), "F");
 }
 
-/// An image is its PDF page's crop box, else its media box (the pdfTeX
-/// manual, "Graphics"): pdflatex gives 10.0375pt square.
-/// `\ ` in math is glue, no atom (tex.web § 1045), as `\hskip` is. It lost the
-/// box's width instead: `~` in a TikZ node's formula left the node's size
-/// unknown, and every path drawn from that node forked in pgfmath.
-/// pdflatex: 9.0486pt.
+/// An image is its PDF page's crop box, else its media box (pdfTeX manual, "Graphics").
+/// `\ ` in math is glue, not an atom (tex.web § 1045). Bug: `~` in a TikZ node's formula lost the
+/// box's width, so every path drawn from the node forked in pgfmath.
 #[test]
 fn a_control_space_in_math_keeps_the_width() {
     assert_eq!(article_sizes(r"\setbox0\hbox{$x\ $}\xdef\out{\the\wd0}"), "9.0486pt");
 }
 
-/// `\unhbox` uncovers the box's last node (tex.web § 1110), and whether a
-/// character node is a ligature comes along. It was forgotten, so microtype's
-/// probe on LuaTeX (`\unhbox … \ifnum\lastnodetype=7`) forked at each token of
-/// every list item. pdflatex: 0, then 7.
+/// `\unhbox` uncovers the box's last node (tex.web § 1110), with its ligature flag. Bug: the flag
+/// was dropped, so microtype's `\ifnum\lastnodetype=7` probe forked at each token of every item.
 #[test]
 fn unboxing_keeps_whether_the_last_node_is_a_ligature() {
     let probe = |text: &str| {
@@ -3287,10 +3085,8 @@ fn a_pdf_image_has_its_page_size() {
     assert_eq!(raw, "10.0375pt/10.0375pt/0.0pt");
 }
 
-/// An `\halign`'s rows are packed naturally (tex.web §§ 796, 799), so its
-/// height and depth are never negative, and exact where its entries are
-/// known. pdflatex: 18.30554pt/0.0pt/11.55557pt, 16.30554pt/0.0pt/50.0pt,
-/// 6.94444pt/1.94444pt for two columns.
+/// An `\halign`'s rows are packed naturally (tex.web §§ 796, 799): never negative height or depth,
+/// and exact where the entries are known.
 #[test]
 fn an_halign_of_two_rows_has_its_exact_height() {
     let out = article_sizes(
@@ -3303,9 +3099,8 @@ fn an_halign_of_two_rows_has_its_exact_height() {
     assert_eq!(out, "6.94444pt/1.94444pt");
 }
 
-/// tex.web § 372: `\meaning` of a name built from unknown digits is the
-/// meaning of a name of its family it may spell, or `\relax`: a path each,
-/// so the text is one of those two, never unknown text.
+/// tex.web § 372: `\meaning` of a name built from unknown digits is one of its family's meanings, or `\relax`:
+/// a path each, never unknown text.
 #[test]
 fn meaning_of_a_built_name_is_a_family_member_or_relax() {
     let source = r"\expandafter\def\csname zq1\endcsname#1#2{}
@@ -3329,9 +3124,8 @@ fn a_family_member_defined_later_is_found_at_the_next_build() {
     assert_eq!(members("out"), members("before") + 1, "{}", last_body(&analysis, "out"));
 }
 
-/// tex.web § 294: `\meaning` prints unknown text in a body as characters
-/// of its class, never as the name that stands for it, so a delimited
-/// split of the meaning sees only the real delimiters (xcolor's sanitize).
+/// tex.web § 294: `\meaning` prints unknown text as characters of its class, never as a name, so a
+/// delimited split sees only the real delimiters (xcolor's sanitize).
 #[test]
 fn meaning_of_an_unknown_body_hides_no_delimiter() {
     let analysis = analyze(
@@ -3340,9 +3134,8 @@ fn meaning_of_an_unknown_body_hides_no_delimiter() {
     assert_eq!(last_body(&analysis, "c"), "");
 }
 
-/// tex.web § 392: inside a group of a delimited argument no delimiter
-/// matches, so unknown digits there (a `,` among their class) leave where
-/// the argument ends known. The argument read stays typed, not untyped.
+/// tex.web § 392: inside a group no delimiter matches, so where the argument ends stays known, and
+/// the argument stays typed.
 #[test]
 fn unknown_digits_in_a_group_leave_a_delimited_argument_exact() {
     let analysis = analyze(concat!(
@@ -3356,10 +3149,8 @@ fn unknown_digits_in_a_group_leave_a_delimited_argument_exact() {
     assert_eq!(analysis.untyped, 0, "every unknown is typed");
 }
 
-/// A name `\string` prints under an unknown `\escapechar` is at most one
-/// character and then the name (tex.web §§ 63, 464): a delimited scan for
-/// text the name spells (expl3's file name cleanup) finds it there, and
-/// what follows the delimiter stays known on every path.
+/// A name `\string` prints under an unknown `\escapechar` is at most one character and the name
+/// (tex.web §§ 63, 464), so a delimited scan (expl3's file name cleanup) finds it and what follows stays known.
 #[test]
 fn a_name_printed_under_an_unknown_escapechar_keeps_its_characters() {
     let analysis = analyze(
@@ -3396,9 +3187,8 @@ fn a_script_outside_math_is_an_error() {
     assert!(diagnosed(&boxed, "script-outside-math").is_empty());
 }
 
-/// tex.web §§ 1046-1047: the missing `$` is found for a math-only primitive
-/// in the document's text and for `\par` in math, also from a macro body.
-/// Pins the shortcut that skips the check only for library text outside math.
+/// tex.web §§ 1046-1047: the missing `$` is found for math-only primitives and for `\par` in math,
+/// also from macro bodies. Pins the shortcut that skips the check only for library text outside math.
 #[test]
 fn a_missing_dollar_is_found_in_text_and_in_math() {
     let text = analyze(r#"a\mathchar"141 b"#);
@@ -3429,9 +3219,8 @@ fn a_dimension_without_a_unit_is_an_error() {
     assert!(diagnosed(&fine, "illegal-unit").is_empty());
 }
 
-/// A loop summary widens only the bounds its passes moved: a counter
-/// counted up from 0 stays non-negative, and a name the loop may have
-/// defined stays a digits macro or undefined.
+/// A loop summary widens only the bounds its passes moved: a counter counted up from 0 stays
+/// non-negative, and a name the loop may define stays a digits macro or undefined.
 #[test]
 fn a_summarized_loop_keeps_the_bounds_no_pass_moved() {
     let analysis = analyze(
@@ -3443,12 +3232,9 @@ fn a_summarized_loop_keeps_the_bounds_no_pass_moved() {
     assert!(!defined.contains(&"neg".to_string()), "{defined:?}");
 }
 
-/// Intuition: `\sep 1` after `\sep` and a number of 11000..11999 is met at once: every
-/// value is spelled with a leading `1`, so TeX's match is decided and the argument is `x`.
-/// Bug pinned (H5, l3fp's `\__fp_exp_after_normal:Nwwwww` over `\int_value:w 1 #4`): the
-/// read forked on whether the text begins with `1`. The arm where it does not is no run, and
-/// once the site's forks were spent the read took that arm alone: it read on past the real
-/// end, ran away, and every value of `\fp_eval:n{\a*\b}` was lost.
+/// Every number of 11000..11999 is spelled with a leading `1`, so `\sep 1` matches at once and the
+/// argument is `x`. Bug (H5, l3fp's `\__fp_exp_after_normal:Nwwwww`): the read forked on that `1`,
+/// and once forks ran out it read past the real end, so every `\fp_eval:n` value was lost.
 #[test]
 fn digits_every_value_of_which_begins_a_delimiter_end_the_argument_there() {
     let analysis = analyze(
@@ -3460,12 +3246,9 @@ fn digits_every_value_of_which_begins_a_delimiter_end_the_argument_there() {
     assert!(body(&analysis, "got").starts_with("x/"), "{}", body(&analysis, "got"));
 }
 
-/// Typed text that cannot hold a whole delimiter (other characters, and
-/// `|\End` names a control sequence) meets it only where it ends in its
-/// start: the argument never ends inside the text, so `\End` is not left
-/// behind to run (hyperref's `\HyPsd@RemoveMask` on an unknown page label).
-/// Library code, as there: only its arm that ran away is refuted
-/// (`analysis.assume_compiles`).
+/// Typed text that cannot hold a whole delimiter (`|\End` names a control sequence) meets it only
+/// where the text ends, so `\End` is never left behind to run (hyperref's `\HyPsd@RemoveMask`).
+/// In library code only the arm that ran away is refuted (`analysis.assume_compiles`).
 #[test]
 fn a_delimiter_only_straddles_text_that_cannot_hold_it() {
     let lib =
@@ -3495,8 +3278,7 @@ fn delimited_over_unknown_repeats(fill: &str, delimiter: &str) -> Analysis {
     ))
 }
 
-/// Edge cases: a delimiter of several tokens, a control sequence alone,
-/// text whose class holds none of it: the argument is all the text.
+/// Edge cases (a multi-token delimiter, a lone control sequence, a class without it): the argument is all the text.
 #[test]
 fn a_delimiter_the_text_cannot_hold_is_met_after_it() {
     for (fill, delimiter) in [("a", "\\End"), ("|", "\\End"), ("a", "|\\End"), ("|", "||\\End"), ("a|", "|\\End")] {
@@ -3507,17 +3289,14 @@ fn a_delimiter_the_text_cannot_hold_is_met_after_it() {
     }
 }
 
-/// A delimiter inside braces never matches (tex.web § 392): text whose
-/// texts hold it only in a group is read on to the real one.
+/// A delimiter inside braces never matches (tex.web § 392): the read goes on to the real one.
 #[test]
 fn a_delimiter_in_braces_of_unknown_text_is_no_end() {
     let analysis = delimited_over_unknown_repeats("{|}", "|\\End");
     assert!(crate::support::defined(&analysis, "r"), "the argument ends after the braced texts");
 }
 
-/// A recursion that cuts the rest its own call put back, level after
-/// level, reads that rest on instead of parting again: it ends, and
-/// what follows runs (hyperref's `\HyPsd@GlyphProcess` over unknown text).
+/// A recursion cutting the rest its call put back reads that rest on instead of parting again, so it ends (hyperref's `\HyPsd@GlyphProcess`).
 #[test]
 fn a_recursion_over_its_own_rest_ends() {
     let analysis = analyze(
@@ -3528,9 +3307,8 @@ fn a_recursion_over_its_own_rest_ends() {
     assert!(crate::support::defined(&analysis, "done"), "the recursion ends");
 }
 
-/// Mutation over delimiter and text: wherever TeX ends the argument at
-/// the delimiter after the text for every count, so does satex, and
-/// text that may hold the delimiter still may end it (a path that does).
+/// Mutation over delimiter and text: wherever TeX ends the argument for every count, satex does too,
+/// and text that may hold the delimiter may still end it.
 #[test]
 fn delimiters_over_unknown_text_agree_with_tex() {
     let fills = ["a", "|", "||", "a|", "|a", "!"];
@@ -3547,8 +3325,7 @@ fn delimiters_over_unknown_text_agree_with_tex() {
     }
 }
 
-/// Places the model (semantics/mapping.md, D1-D11) found less sound than
-/// it: each run here must keep the outcome the model keeps.
+/// Places where the model (semantics/mapping.md, D1-D11) was less sound than the code: each keeps the model's outcome.
 mod model_deviations {
     use super::PRELUDE;
     use crate::support::diagnosed;
@@ -3578,8 +3355,7 @@ mod model_deviations {
             .collect()
     }
 
-    /// D6, D9: past the choices, a conditional's arms run as `may_run`.
-    /// What they may assign is no longer the value before.
+    /// D6, D9: past the choices, a conditional's arms run as `may_run`, so what they assign is unknown.
     #[test]
     fn widened_arms_may_assign_every_kind() {
         let rows = [
@@ -3629,10 +3405,8 @@ mod model_deviations {
         assert!(wrong.is_empty(), "kept the value before: {wrong:?}");
     }
 
-    /// D6: a register the arms only read (`\the`, `\number`, a test, the
-    /// value of an assignment) keeps its value, and one they set in a group
-    /// they close gets it back. LaTeX's `\m@ne` havocked so made
-    /// `\escapechar\m@ne` unknown and every `\string` after it.
+    /// D6: a register only read keeps its value, and one set in a closed group gets it back.
+    /// Havocking `\m@ne` made `\escapechar\m@ne` unknown, and every later `\string` with it.
     #[test]
     fn widened_arms_keep_registers_they_only_read() {
         let rows = [
@@ -3665,8 +3439,7 @@ mod model_deviations {
         assert!(wrong.is_empty(), "lost a value the arms only read: {wrong:?}");
     }
 
-    /// D6 (c): macros past `limits.may_run_depth` are reported, and
-    /// followed when the limit allows.
+    /// D6 (c): macros past `limits.may_run_depth` are reported, and followed while the limit allows.
     #[test]
     fn may_run_follows_macros_to_its_depth_and_says_so_past_it() {
         let source = r"\def\a{\b}\def\b{\c}\def\c{\d}\def\d{\count1=5 }\count1=0
@@ -3681,8 +3454,7 @@ mod model_deviations {
         assert!(bodies(&deep).iter().any(|b| b != "0"), "{:?}", bodies(&deep));
     }
 
-    /// D11: a name a join left one of several macros, run where it may not
-    /// split, does what any of them may do.
+    /// D11: a name a join left as one of several macros, run unsplit, does what any of them may do.
     #[test]
     fn a_joined_name_run_unsplit_does_what_its_macros_may() {
         let analysis = run(
@@ -3693,8 +3465,7 @@ mod model_deviations {
         assert!(bodies(&analysis).iter().any(|b| b != "0"), "{:?}", bodies(&analysis));
     }
 
-    /// D8: where no path may part, required text that may begin inside an
-    /// unknown character (a digit or `-`, never empty) begins there.
+    /// D8: where no path may part, required text that may begin inside an unknown character begins there.
     #[test]
     fn an_unforked_literal_begins_inside_unknown_text() {
         let analysis = run(
@@ -3705,8 +3476,7 @@ mod model_deviations {
         assert!(!diagnosed(&analysis, "unforked-argument-end").is_empty());
     }
 
-    /// D2: a loop summary joins a name one pass defined with "undefined"
-    /// on the path that never did, so both answers of `\ifdefined` stay.
+    /// D2: a loop summary joins a name defined on one pass with "undefined" on the path that never did.
     #[test]
     fn a_loop_summary_keeps_a_name_only_some_passes_define() {
         let analysis = run(
@@ -3718,10 +3488,8 @@ mod model_deviations {
         assert!(got.contains(&"yes".to_string()) && got.contains(&"no".to_string()), "{got:?}");
     }
 
-    /// P1, P5 (semantics/PROOF-STATUS.md): a local write in a group whose
-    /// depth a loop left open, or after a summarized loop in the same
-    /// group, is put back by the group's end. The value TeX gives, or
-    /// unknown digits, never another value.
+    /// P1, P5 (semantics/PROOF-STATUS.md): a local write in a group a loop left open, or after a
+    /// summarized loop, is put back at the group's end. Only TeX's value or unknown digits result.
     #[test]
     fn group_ends_restore_after_open_groups_and_summaries() {
         let rows = [
@@ -3755,8 +3523,7 @@ mod model_deviations {
         assert!(wrong.is_empty(), "{wrong:?}");
     }
 
-    /// P6: a cut region's category changes are the old category or the
-    /// new one afterwards, not the old one alone.
+    /// P6: after a cut region a category is the old or the new one, not the old one alone.
     #[test]
     fn a_cut_keeps_the_categories_the_region_set() {
         let analysis = run(
@@ -3767,8 +3534,7 @@ mod model_deviations {
         assert!(!got.is_empty() && got.iter().all(|b| b != "11"), "{got:?}");
     }
 
-    /// P6: groups a cut region opened may be any number afterwards: the
-    /// skipped rest may open more (here TeX opens 60 and the cut sees 20).
+    /// P6: groups a cut region opened may be any number afterwards, since the skipped rest may open more.
     #[test]
     fn a_cut_keeps_the_groups_the_region_opened_open() {
         let closers = r"\endgroup".repeat(30);
@@ -3782,8 +3548,7 @@ mod model_deviations {
         assert!(!got.is_empty() && got.iter().all(|b| b == "31" || b.contains("unknown")), "{got:?}");
     }
 
-    /// D1: a join with a name of any meaning is any meaning, whichever side
-    /// it is on.
+    /// D1: a join with a name of any meaning is any meaning, on either side.
     #[test]
     fn a_join_with_any_meaning_is_any_meaning_both_ways() {
         use satex::engine::env::{Binding, SetLimits, join_slot};
@@ -3825,8 +3590,7 @@ mod model_deviations {
         Machine::analyze(&source, Some(&main), &cfg)
     }
 
-    /// R2-1: a library scan that read the document to its end after a
-    /// refused fork where the argument may end sooner is no refuted run:
+    /// R2-1: a library scan past a refused fork, where the argument may end sooner, is no refuted run:
     /// the text is given back and the document is read on.
     #[test]
     fn a_library_scan_past_a_refused_end_reads_the_document_on() {
@@ -3840,8 +3604,7 @@ mod model_deviations {
         assert!(bodies(&analysis).contains(&"after".to_string()), "{:?}", bodies(&analysis));
     }
 
-    /// R2-2: a path that meets a state it was in before hangs in TeX: it
-    /// ends, but its warning stays, as does the other arm of its fork.
+    /// R2-2: a path meeting a state it was in before hangs in TeX: it ends, its warning stays, and so does the other arm.
     #[test]
     fn a_cycle_on_one_arm_is_reported() {
         let analysis = run(r"\def\r{\r}\ifodd\pdfuniformdeviate 2 \else\r\fi\def\R{done}", |_| {});
@@ -3849,8 +3612,7 @@ mod model_deviations {
         assert!(bodies(&analysis).contains(&"done".to_string()), "{:?}", bodies(&analysis));
     }
 
-    /// R2-3: an unknown digit written to a file is read back under the
-    /// categories in force at the read, not as category 12 always.
+    /// R2-3: an unknown digit written to a file is read back under the categories in force, not always category 12.
     #[test]
     fn a_written_unknown_digit_reads_with_the_categories_of_the_read() {
         let analysis = run_in(
@@ -3864,8 +3626,7 @@ mod model_deviations {
         assert!(bodies(&analysis).contains(&"one".to_string()), "{:?}", bodies(&analysis));
     }
 
-    /// R2-4: `\ifx` against a one-of token with an empty member compares
-    /// first tokens (the next token for the empty one), never macros.
+    /// R2-4: `\ifx` against a one-of token with an empty member compares first tokens, never macros.
     #[test]
     fn ifx_of_a_one_of_with_an_empty_member_compares_first_tokens() {
         let analysis = run(
@@ -3880,11 +3641,9 @@ mod model_deviations {
         assert!(open || got.iter().any(|b| b == "T"), "{got:?}");
     }
 
-    /// `\futurelet` onto a one-of token past `limits.choices`: the name
-    /// means one of the texts' first tokens, here letters, so `\ifcat\noexpand`
-    /// sees a letter. Bug: `\let` copied the token's own meanings, macros
-    /// holding the texts, so the test saw a control sequence (pgfmath took
-    /// `\pgfmathresult+40` for a count register, missing-number).
+    /// `\futurelet` onto a one-of token past `limits.choices` means one of the texts' first tokens,
+    /// so `\ifcat\noexpand` sees a letter. Bug: `\let` copied macros, so the test saw a control
+    /// sequence and pgfmath read `\pgfmathresult+40` as a count (missing number).
     #[test]
     fn futurelet_onto_a_one_of_means_its_first_tokens() {
         let analysis = run(
@@ -3897,9 +3656,7 @@ mod model_deviations {
         assert_eq!(bodies(&analysis), ["letter"]);
     }
 
-    /// R2-5: a box may be wider than `\maxdimen` (hpack does not check,
-    /// tex.web § 656), and a count takes its width as it is (§ 461
-    /// checks dimensions only): the sum is no top.
+    /// R2-5: a box may be wider than `\maxdimen` (tex.web § 656), and a count takes its width as is (§ 461), so the sum is no top.
     #[test]
     fn a_box_wider_than_maxdimen_stays_wider() {
         let analysis = run(
@@ -3911,8 +3668,7 @@ mod model_deviations {
         assert_eq!(bodies(&analysis), ["big"]);
     }
 
-    /// R2-6: a delimiter may run from the end of a one-of member into
-    /// unknown text after it: `za` then digits from `1`, delimiter `a1`.
+    /// R2-6: a delimiter may run from a one-of member's end into unknown text after it: `za`, then digits, delimiter `a1`.
     #[test]
     fn a_delimiter_from_a_one_of_end_into_unknown_text_ends_there() {
         let analysis = run(
@@ -3928,10 +3684,8 @@ mod model_deviations {
     }
 }
 
-/// Each card's text is a sentence that documents the name, and its usage
-/// names every argument, never by a bare number: a kernel internal the
-/// documented source has no prose for says so instead of quoting a change
-/// note (`\@writefile`: "in the THEN case").
+/// A card documents the name in a sentence, and its usage names every argument, never a bare
+/// number. A kernel internal without prose says so, not a change note (`\@writefile`: "in the THEN case").
 #[test]
 fn scope_cards_say_what_a_name_does_and_name_its_arguments() {
     let analysis = crate::support::analyze_latex("\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n");
@@ -3964,8 +3718,7 @@ fn scope_cards_say_what_a_name_does_and_name_its_arguments() {
     }
 }
 
-/// A signature names optional arguments by role, a default only as a
-/// hint, never its value or number as the label; a project's package is
+/// A signature names optional arguments by role, a default only as a hint. A project's package is
 /// named, not "document", and its comment documents its macros.
 #[test]
 fn signatures_name_optional_arguments_and_project_packages() {
@@ -4012,9 +3765,8 @@ fn a_group_local_copy_never_provides_a_name() {
     assert!(records.iter().all(|r| r.get("file").and_then(|f| f.as_str()) != Some("ifthen.sty")), "{records:?}");
 }
 
-/// Typed digits then a one-of fraction (`\strip@pt`'s `\ifnum F>\z@ .F\fi`):
-/// the number reads on into each text, so the unit is `pt` and the
-/// relation is read, never a missing number (graphics' `\Gscale@box`).
+/// Typed digits then a one-of fraction (`\strip@pt`): the number reads on into each text, so the
+/// unit is `pt` and the relation is read, never a missing number (graphics' `\Gscale@box`).
 #[test]
 fn typed_digits_before_a_one_of_fraction_read_on_into_it() {
     let analysis = analyze(
@@ -4026,11 +3778,8 @@ fn typed_digits_before_a_one_of_fraction_read_on_into_it() {
     assert!(crate::support::defined(&analysis, "after"));
 }
 
-/// Digits then typed digits that may be negative (`1\x`, `\x` from
-/// -10^9 to 10^9): TeX reads `1` and stops at the `-`, so under `\numexpr`
-/// `1\x` is 1 minus the magnitude, which may be below 0. Bug pinned:
-/// `scan_digits` read the typed digits as more digits and marked the
-/// number unsigned, so the test `<0` never took its true arm.
+/// Digits then typed digits that may be negative (`1\x`, `\x` from -10^9 to 10^9): TeX stops at
+/// the `-`, so `1\x` may be below 0. Bug: `scan_digits` marked the number unsigned, so `<0` never held.
 #[test]
 fn digits_then_typed_digits_of_either_sign_may_be_negative() {
     let analysis = analyze(
@@ -4041,14 +3790,10 @@ fn digits_then_typed_digits_of_either_sign_may_be_negative() {
     assert!(crate::support::maybe_defined(&analysis, "negative"), "1\\x may be below 0");
 }
 
-/// A `\def` or `\let` to a name of unknown text is assumed to make a fresh
-/// name (`unknown-name-defines-fresh`, `unknown-name`). That assumption
-/// approximates the path: in some runs the random name is `xi` (or `fooxi`),
-/// the `\errmessage` macro is replaced, and TeX raises nothing (pdftex with
-/// `\pdfsetrandomseed 18523` and range 5000 shows it). So `boom` is at most a
-/// possible error. Pins: an `\errmessage` occurrence takes its certainty
-/// from `exact()` alone, which ignores the path's `approximated` mark, so it
-/// was reported as a certain `raised-error`.
+/// A `\def` or `\let` to a name of unknown text is assumed to make a fresh name
+/// (`unknown-name-defines-fresh`). In some runs that name is `xi` and replaces `\errmessage`,
+/// so `boom` is at most a possible error (pdftex with `\pdfsetrandomseed 18523` shows it).
+/// Bug: `exact()` ignored the `approximated` mark, so the error was reported as certain.
 #[test]
 fn an_error_after_a_definition_of_an_unknown_name_is_only_possible() {
     for (what, source) in [
@@ -4071,13 +3816,9 @@ fn an_error_after_a_definition_of_an_unknown_name_is_only_possible() {
     }
 }
 
-/// `\csname foo\romannumeral<0..11>\endcsname` may spell `\fooxi`, a macro
-/// that raises an error, so after the definition `\fooxi` means its old body
-/// or the empty one: the error is possible, never certain. And a macro the
-/// text cannot spell (`\barxi`) keeps its body: its error stays certain.
-/// Pins: a definition of a name with a known prefix and an unknown rest
-/// only marked undefined names as maybe defined. A bound name it may spell
-/// kept its one meaning, so its error was reported as certain.
+/// `\csname foo\romannumeral<0..11>\endcsname` may spell `\fooxi`, so its error is possible, never
+/// certain. A macro the text cannot spell (`\barxi`) keeps its body and its certain error.
+/// Bug: a bound name the text may spell kept its one meaning, so its error was reported as certain.
 #[test]
 fn a_prefixed_unknown_name_may_redefine_a_name_it_spells() {
     let define = "\\expandafter\\def\\csname foo\\romannumeral\\pdfuniformdeviate 12\\endcsname{}\n";
@@ -4089,11 +3830,8 @@ fn a_prefixed_unknown_name_may_redefine_a_name_it_spells() {
     assert!(certain(format!("\\def\\barxi{{\\errmessage{{boom}}}}\n{define}\\barxi\n")));
 }
 
-/// A name of wholly unknown text that may spell more names with a meaning
-/// than `limits.text_names` touches none of them and says so: the row
-/// `unknown-name-defines-fresh` names the assumption. Pins: the weak update
-/// of every name the text may spell must stay bounded, and past the bound
-/// the assumption must be reported, never made silently.
+/// Unknown text that may spell more names than `limits.text_names` touches none of them and says so
+/// (`unknown-name-defines-fresh`). Past the bound the assumption is reported, never silent.
 #[test]
 fn an_unknown_name_past_the_bound_is_assumed_fresh_and_says_so() {
     let source = "\\def\\xi{\\errmessage{boom}}\n\\expandafter\\let\\csname\\romannumeral\\pdfuniformdeviate 12\\endcsname\\relax\n";
@@ -4101,11 +3839,9 @@ fn an_unknown_name_past_the_bound_is_assumed_fresh_and_says_so() {
     assert!(rows.iter().any(|d| d.code == "unknown-name-defines-fresh"), "{rows:?}");
 }
 
-/// A `\write` to a stream drawn from 0..3 never reaches the shell, and a
-/// `\write18` on one arm of an undecided `\if` runs in only some runs.
-/// Neither is a certain shell escape. Pins: the unpinned stream records a
-/// `ShellEscape` occurrence, and the `shell-escape` rule reports every such
-/// occurrence as an error without looking at `certain`.
+/// A `\write` to a stream from 0..3 never reaches the shell, and a `\write18` on one arm runs in
+/// only some runs: neither is a certain escape. An unpinned stream records a `ShellEscape`, reported
+/// as an error whatever `certain` says.
 #[test]
 fn a_shell_escape_no_run_or_only_some_runs_make_is_no_certain_error() {
     for source in
@@ -4117,12 +3853,9 @@ fn a_shell_escape_no_run_or_only_some_runs_make_is_no_certain_error() {
     }
 }
 
-/// `\the` prints a dimension so that reading it back gives the same
-/// dimension (tex.web § 103, print_scaled is exact). A dimension of
-/// whole points in 0..N-1 printed and read back is never past N-1 pt.
-/// Pins the printed dimen's unknown fraction: `\the` of an interval is
-/// its integer part then any five digits, so the top value plus any
-/// fraction leaves the High arm live (pgfmath results go through this:
+/// `\the` prints a dimension that reads back the same (tex.web § 103). Whole points in 0..N-1
+/// printed and read back stay at most N-1 pt. An interval's printed fraction is unknown, so the
+/// top value plus any fraction keeps the High arm live (pgfmath results, see
 /// documents::pgfmath_signed_random_count_plus_a_constant_stays_in_range).
 #[test]
 fn a_printed_interval_dimen_read_back_keeps_its_bound() {
@@ -4135,12 +3868,9 @@ fn a_printed_interval_dimen_read_back_keeps_its_bound() {
     assert!(crate::support::undefined(&analysis, "high"), "\\the\\dimen0 read back may pass {top}pt");
 }
 
-/// The printed fraction belongs to the digits it was printed after
-/// (tex.web § 103): `\the` of a dimension in 3pt to 4.5pt read back is
-/// in that interval, in any unit, with either sign, and on the path a
-/// test left its integer digits. After other digits it is any fraction.
-/// Pins the link's soundness: each row names a test no run takes (`0`)
-/// or some runs take (`?`), never one all take.
+/// The printed fraction belongs to the digits it follows (tex.web § 103): read back, a dimension
+/// in 3pt to 4.5pt stays in that interval on the path a test left its integer digits. After other
+/// digits it is any fraction. Each row is a test no run takes (`0`) or some take (`?`), never all.
 #[test]
 fn a_printed_fraction_keeps_its_bound_only_after_its_own_digits() {
     const FROM_PT: i64 = 3;
@@ -4175,13 +3905,9 @@ fn a_printed_fraction_keeps_its_bound_only_after_its_own_digits() {
     }
 }
 
-/// A number of unknown value typeset in a box is characters: one to five
-/// digits of cmr10, each 5pt wide, so the box is 5pt to 25pt wide (and a
-/// little room for kerns a neighbour may add). Pins:
-/// typed digits were set as one character that may be `-`, which forms a
-/// ligature in cmr10, so the box had any width (even negative): `\the
-/// \dimexpr\wd0+7pt` overflowed and tikz shifts by it raised false errors.
-/// One character also stood for up to five.
+/// An unknown number typeset in a box is one to five digits of cmr10, 5pt each: a box 5pt to
+/// 25pt wide. Bug: the digits were one character that may be `-`, forming a cmr10 ligature, so the
+/// box had any width, even negative, and tikz shifts raised false errors.
 #[test]
 fn typeset_unknown_digits_keep_the_box_width_bounded() {
     let source = "\\font\\r=cmr10 \\r\\setbox0\\hbox{\\number\\pdfuniformdeviate 100000}\n\
@@ -4193,9 +3919,8 @@ fn typeset_unknown_digits_keep_the_box_width_bounded() {
     assert!(raised("five") && raised("one"), "five digits and one digit both happen: {found:?}");
 }
 
-/// tex.web checks each code, register and stream number and goes on with 0: the run reports the
-/// same error, whichever command read the number. Pins "Bad register code", a `\catcode` above 15,
-/// an `\uccode` of no character and the `\or` named `\else`, none of them shown before.
+/// tex.web checks each code, register and stream number and goes on with 0, whichever command read it.
+/// Pins "Bad register code", a `\catcode` above 15, an `\uccode` of no character, and `\or`.
 #[test]
 fn a_number_out_of_its_range_is_tex_s_error() {
     for (text, error) in [

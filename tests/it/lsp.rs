@@ -1,8 +1,6 @@
-//! Drives `satex lsp` over real stdio pipes with hand-framed JSON-RPC, the
-//! way an editor client would: `initialize`, `didOpen`, then a request per
-//! feature. The document skips the kernel (`load.format: false`, as
-//! `tests/it/engine.rs` does) so the run analyzes in milliseconds rather than
-//! waiting on `latex.ltx`.
+//! Drives `satex lsp` over real stdio pipes with hand-framed JSON-RPC, as an editor does: `initialize`, `didOpen`,
+//! then a request per feature. The document skips the kernel (`load.format: false`, as `tests/it/engine.rs`) so runs
+//! take milliseconds, not a `latex.ltx` load.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Stdio};
@@ -80,10 +78,9 @@ impl Server {
         )
     }
 
-    /// Like [`Server::start_in`], with the caller's own flags instead of the
-    /// default `--no-packages --no-classes --set load.format=false --set
-    /// texmf.kpsewhich=false` (a test of `\usepackage`/`\documentclass`
-    /// goto-definition needs the real kernel and a real search).
+    /// Like [`Server::start_in`], with the caller's flags instead of the defaults
+    /// `--no-packages --no-classes --set load.format=false --set texmf.kpsewhich=false`.
+    /// `\usepackage`/`\documentclass` goto-definition needs the real kernel and search.
     fn start_with(cache: &std::path::Path, cwd: &std::path::Path, args: &[&str]) -> Server {
         let mut command = crate::support::satex();
         command.args(["lsp"]).args(args).current_dir(cwd).env("SATEX_CACHE", cache);
@@ -372,9 +369,9 @@ fn open_unsaved(tag: &str, text: &str) -> (Server, String, Value, std::path::Pat
     (server, uri, published, dir)
 }
 
-/// What counts as another repository's file is asked of the folders the client opened, not of where the
-/// server was started: a document opened on its own, or in a workspace's second folder, has its findings
-/// though its repository is not the first one. Bug pinned: the server sent nothing for such a document, ever.
+/// Another repository's file is judged by the folders the client opened, not by the server's start
+/// directory, so a document in a workspace's second folder keeps its findings. Bug pinned: the server sent
+/// nothing for such a document.
 #[test]
 fn a_document_of_another_repository_has_its_findings() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-repository-{}", std::process::id()));
@@ -464,8 +461,8 @@ fn hover_explains_the_line_break_and_glue() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A hover is kept, and the one of a name the document defines is asked
-/// again once an edit redefined it: the diagnostics of the edit come after.
+/// A hover is kept, and a defined name's is asked again once an edit redefined it. The edit's diagnostics come
+/// after.
 #[test]
 fn a_kept_hover_follows_the_document_s_own_definition() {
     let catcodes = "\\catcode`\\{=1 \\catcode`\\}=2 ";
@@ -494,8 +491,8 @@ fn a_kept_hover_follows_the_document_s_own_definition() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The hovers of names the document does not define are kept for the next
-/// session, in the cache, and answered from there.
+/// Hovers of names the document does not define are kept in the cache for the next session and answered from
+/// there.
 #[test]
 fn hovers_are_kept_between_sessions() {
     let text = "\\catcode`\\{=1 \\catcode`\\}=2 \\def\\x{\\hfil}\n\\hfil\n";
@@ -524,9 +521,8 @@ fn hovers_are_kept_between_sessions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A folder opened through a symlink is answered under the symlink, though
-/// the server's working directory is the resolved folder (#17), and an input
-/// file is analyzed with the document that reads it.
+/// A folder opened through a symlink is answered under the symlink, though the server's working directory is the
+/// resolved folder (#17), and an input file is analyzed with the document that reads it.
 #[cfg(unix)]
 #[test]
 fn a_folder_opened_through_a_symlink_keeps_its_name() {
@@ -567,10 +563,8 @@ fn a_folder_opened_through_a_symlink_keeps_its_name() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// #5 (LSP goto-definition on a load site): `\input`, `\include` and
-/// `\usepackage` name a file; the earlier behavior pointed back at the
-/// `\input` line itself as if it defined the name. It should instead open
-/// the file the run resolved, at its start ([`satex::analysis::facts::Load::path`]).
+/// #5: goto-definition on `\input`, `\include` and `\usepackage` opens the file the run resolved, at its
+/// start ([`satex::analysis::facts::Load::path`]). It used to point back at the `\input` line itself.
 mod goto_definition_on_loads {
     use super::*;
 
@@ -630,9 +624,8 @@ mod goto_definition_on_loads {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The run stops at `\endinput`, so it never reads `parts/later.tex`.
-    /// Go-to-definition still finds `\deep` two loads further by scanning
-    /// the source, and hover says the analysis did not reach it.
+    /// The run stops at `\endinput`, so it never reads `parts/later.tex`. Go-to-definition still finds `\deep` two
+    /// loads further by scanning the source, and hover says the analysis did not reach it.
     #[test]
     fn definition_falls_back_to_a_source_scan_past_where_the_run_stopped() {
         let dir = crate::support::tmp_root().join(format!("satex-lsp-unreached-{}", std::process::id()));
@@ -672,11 +665,9 @@ mod goto_definition_on_loads {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `\usepackage`/`\include` are LaTeX macros, not primitives, so this
-    /// needs the real kernel (`load.format: true`, the default) and a real
-    /// `kpsewhich` search for `article.cls`. `satex lsp` starts with no file
-    /// to detect a profile from, so it otherwise defaults to `plain`, which
-    /// does not follow packages or classes at all (see `Profiles::default`).
+    /// `\usepackage`/`\include` are macros, so this needs the real kernel and a real `kpsewhich` search for
+    /// `article.cls`. `satex lsp` has no file to detect a profile from and defaults to `plain`, which follows
+    /// no packages or classes (see `Profiles::default`).
     #[test]
     fn usepackage_and_include_open_the_resolved_file() {
         if !kpsewhich_installed() {
@@ -770,10 +761,9 @@ const COMPLETE_OPTIONS: &str = "\\documentclass{article}
 \\end{document}
 ";
 
-/// What an optional argument takes, from the run: `\newcommand`'s count
-/// from its numeric default, TikZ keys for a picture and a path, never the
-/// keys of an unrelated package the call graph also reaches (xcolor's color
-/// models through scratch macros).
+/// What an optional argument takes comes from the run: `\newcommand`'s count from its numeric default, TikZ
+/// keys for a picture and a path, never the keys of an unrelated package the call graph also reaches (xcolor's
+/// color models through scratch macros).
 #[test]
 fn completion_offers_what_an_optional_argument_takes() {
     let (mut server, uri, _, dir) = open_loaded("options", COMPLETE_OPTIONS);
@@ -812,9 +802,9 @@ fn completion_offers_images_graphics_can_read() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// `\input{}` and `\include{}` with nothing typed list the project's own files first, before the
-/// installation's thousands: the user's chapter must not hide behind `binhex.tex`. Bug pinned: an `\input{chapter}`
-/// the run saw (key `chapter.tex`) made `.tex` a library suffix, and only the installation's files were offered.
+/// `\input{}` and `\include{}` list the project's own files before the installation's, so a chapter does not
+/// hide behind `binhex.tex`. Bug pinned: an `\input{chapter}` the run saw (key `chapter.tex`) made `.tex` a
+/// library suffix, and only the installation's files were offered.
 #[test]
 fn completion_lists_project_files_first_for_input() {
     let text = "\\documentclass{article}\n\\usepackage{tikz}\n\\input{chapter}\n\\begin{document}\n\\end{document}\n\\input{}\n\\include{}\n";
@@ -870,9 +860,9 @@ fn completion_pictures_what_tikz_keys_draw() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a tip's picture in the completion list and the drawing gallery holds the whole tip. A tip declared the
-/// old way (`\\pgfarrowsdeclare`: the `arrows` library's `diamond`, `hooks`, `latex'`) adds nothing to the picture's
-/// bounding box, and its sprite was the line alone (viewBox 0.8 pt high, the gallery drew nothing).
+/// A tip's picture in the completion list and gallery holds the whole tip. Bug pinned: a tip declared the old
+/// way (`\\pgfarrowsdeclare`: `diamond`, `hooks`, `latex'`) adds nothing to the bounding box, so its sprite was
+/// the line alone (viewBox 0.8 pt high, nothing drawn).
 #[test]
 fn an_old_style_tip_s_picture_holds_the_tip() {
     if !crate::support::installed() {
@@ -897,9 +887,8 @@ fn an_old_style_tip_s_picture_holds_the_tip() {
     assert!(sheets.any(|n| n.starts_with("previews-v3-") && n.ends_with(".json")), "no sheet in {}", dir.display());
 }
 
-/// Intuition: the pictures of a project's tips are set by a real TeX run on names the project chose,
-/// so that run may start no program and may not go on for ever. The hole: it was started without
-/// `-no-shell-escape` and waited for without a limit.
+/// The pictures of a project's tips come from a TeX run on names the project chose, so it may start no program
+/// and must end. The hole: it ran without `-no-shell-escape` and was waited for without a limit.
 #[test]
 #[cfg(unix)]
 fn a_preview_run_starts_no_program_and_ends() {
@@ -1050,9 +1039,9 @@ fn open_file(server: &mut Server, dir: &std::path::Path, name: &str) -> (String,
     (uri, published)
 }
 
-/// Without ConTeXt's kernel the server knows no more of `\section` than its name, and says so. Pins: the
-/// hover told LaTeX's `\section` and that it typesets `[`, a component was called read by no document, and
-/// nothing in the editor said that the document was not understood.
+/// Without ConTeXt's kernel the server knows only `\section`'s name, and says so. Bug pinned: the hover told
+/// LaTeX's `\section` and that it typesets `[`, a component showed as read by no document, and the editor never
+/// said the document was not understood.
 #[test]
 fn a_context_document_is_told_what_is_unknown() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-context-{}", std::process::id()));
@@ -1253,10 +1242,10 @@ mod roots {
         def["result"][0]["uri"].as_str().unwrap_or_else(|| panic!("no definition: {def:?}")).to_string()
     }
 
-    /// Intuition: a widget's write in a file the root `\\input`s (a table's column dragged in chapter.tex) that needs a
-    /// package the run lacks (`>{\\raggedleft\\arraybackslash}p{…}` needs array) loads it in the root's preamble, before
-    /// the line where the run met `\\begin{document}`: the included file has none, and the build stopped at "Undefined
-    /// control sequence" in the table (user report 2026-11-21 13:26).
+    /// A widget's write in a file the root `\\input`s (a column dragged in chapter.tex) that needs a package the
+    /// run lacks (`>{\\raggedleft\\arraybackslash}p{…}` needs array) loads it in the root's preamble, before the
+    /// run's `\\begin{document}`. The included file has none, and the build stopped at "Undefined control
+    /// sequence" (user report 2026-11-21 13:26).
     #[test]
     fn a_write_in_an_included_file_loads_its_package_in_the_root() {
         if !crate::support::installed() {
@@ -1310,9 +1299,8 @@ mod roots {
         json!({ "kind": "call", "name": "usetikzlibrary", "args": [{ "open": "{", "text": libs }], "at": { "line": 0, "character": 0 }, "line": true })
     }
 
-    /// Intuition: a TikZ library a widget needs joins the preamble's existing `\\usetikzlibrary` list, comma-separated,
-    /// listed ones not repeated; in an `\\input` file the root's list (user 2026-11-21: one `\\usetikzlibrary` line,
-    /// not a new line per write). Pins the printer's library path for writes from an included file.
+    /// A TikZ library a widget needs joins the preamble's `\\usetikzlibrary` list, comma-separated, without
+    /// repeats. A write from an `\\input` file joins the root's list (user 2026-11-21: one line, not one per write).
     #[test]
     fn a_library_joins_the_root_s_list() {
         if !crate::support::installed() {
@@ -1335,7 +1323,7 @@ mod roots {
         assert_eq!(roots[0]["text"], ",positioning,matrix", "{out}");
     }
 
-    /// Intuition: the same rule in the root itself: the edit joins the list there, and a library listed already
+    /// The same rule in the root itself: the edit joins the list there, and a library listed already
     /// writes nothing (no second `\\usetikzlibrary{calc}`).
     #[test]
     fn a_library_joins_the_file_s_own_list() {
@@ -1364,9 +1352,9 @@ mod roots {
         );
     }
 
-    /// Intuition: "Insert tikzpicture" on a blank line of an `\\input` file read in the body is offered, and its workspace
-    /// edit loads tikz in the root's preamble (before: no action there, the body test only knew the root's
-    /// `\\begin{document}`; a write would have stopped the build at `\\begin{tikzpicture}`).
+    /// "Insert tikzpicture" on a blank line of an `\\input` file read in the body is offered, and its edit loads
+    /// tikz in the root's preamble. Before: no action, since the body test only knew the root's
+    /// `\\begin{document}`, and a write would have stopped the build at `\\begin{tikzpicture}`.
     #[test]
     fn inserting_a_picture_in_an_included_file_loads_tikz_in_the_root() {
         if !crate::support::installed() {
@@ -1444,9 +1432,9 @@ mod roots {
         assert!(!text.contains("only in preamble") && !text.contains("undefined-control-sequence"), "{text}");
     }
 
-    /// A package the root loads is read with `@` a letter (LaTeX's `\\usepackage`): completion in
-    /// it takes the letters of that file at the caret, not the root's at the same line, so `\\my@`
-    /// offers the package's own `\\my@a`. Pins `letters_at` being asked of the main file only.
+    /// A package the root loads is read with `@` a letter, so completion in it uses that file's letters at the
+    /// caret, not the root's: `\\my@` offers the package's `\\my@a`. Pins `letters_at` being asked of the main
+    /// file only.
     #[test]
     fn a_loaded_package_completes_its_at_names() {
         if !crate::support::installed() {
@@ -1462,10 +1450,9 @@ mod roots {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a root emptied (Ctrl+A, Backspace) is no document a while, so no root reads it;
-    /// written again it is its own root. Pins the playground flagging the ROOT "No root document
-    /// reads this file" (unreachable-file) after clearing it and pasting a new document, for good
-    /// (user 2026-11-21, u-root-from-scratch): the orphan mark of the empty text stayed.
+    /// A root emptied (Ctrl+A, Backspace) is no document for a while, so no root reads it. Written again it is its
+    /// own root. Pins the playground flagging the root "No root document reads this file" (unreachable-file)
+    /// for good after clearing and pasting (user 2026-11-21, u-root-from-scratch).
     #[test]
     fn a_root_cleared_and_written_again_is_no_orphan() {
         let main = format!("{PRELUDE}Hi there.\n");
@@ -1528,11 +1515,10 @@ mod roots {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a query about a root no buffer shows (the playground's outline while an
-    /// included file is open) is answered from the run the open buffers' texts made, which an
-    /// edit resumed from a checkpoint, not by a run from the start. Pins the outline's query,
-    /// which ran the whole preamble again after every edit in an included file, and answered
-    /// from the file on disk while the edit waited to be run.
+    /// A query about a root no buffer shows (the playground's outline while an included file is open) is
+    /// answered from the run of the open buffers' texts, resumed from a checkpoint after an edit. Pins the
+    /// outline's query, which ran the whole preamble again after every edit in an included file and answered
+    /// from the file on disk while the edit waited.
     #[test]
     fn a_query_about_the_root_answers_from_the_included_file_s_run() {
         if !crate::support::installed() {
@@ -1555,8 +1541,8 @@ mod roots {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Spaces put before the first command move its finding. The run ended inside the first line
-    /// (`\bye`), which counted as a line no read reached. Pins a finding left at the line's start.
+    /// Spaces before the first command move its finding. The run ended inside the first line (`\bye`), which
+    /// counted as a line no read reached. Pins a finding left at the line's start.
     #[test]
     fn spaces_before_the_first_command_move_its_finding() {
         if !crate::support::installed() {
@@ -1582,9 +1568,9 @@ mod roots {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: an edit in an included file moves what the root's open tab points at. The root's
-    /// next answer comes from the run after the edit, though its own text is the same. Pins a
-    /// definition given at the place it had before lines were added above it, until the root was edited.
+    /// An edit in an included file moves what the root's open tab points at: the next answer comes from the
+    /// run after the edit, though the root's text is the same. Pins a definition given at its old place after
+    /// lines were added above it, until the root was edited.
     #[test]
     fn an_open_root_answers_from_the_run_of_the_included_file_s_edit() {
         if !crate::support::installed() {
@@ -1642,9 +1628,9 @@ mod roots {
         }
     }
 
-    /// The trace widget's trace of a line runs from the open run's last checkpoint before it, not
-    /// from the start, and records what a run from the start records. Pins opening the trace,
-    /// which ran the whole preamble again (14 s in the browser on the thesis example).
+    /// The trace widget's trace of a line runs from the open run's last checkpoint before it and records what
+    /// a run from the start records. Pins opening the trace, which ran the whole preamble again (14 s in the
+    /// browser on the thesis example).
     #[test]
     fn a_trace_from_a_checkpoint_is_the_trace_from_the_start() {
         if !crate::support::installed() {
@@ -2432,9 +2418,9 @@ fn hovering_a_citation_shows_its_entry() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a card quotes the document, it does not obey it. The hole: the comment above a
-/// definition, a bibliography field and a body with a backtick went into the hover as Markdown,
-/// so a document's text could hold a link that runs an editor command, or load an image.
+/// A card quotes the document, it does not obey it. The hole: a definition's comment, a bibliography field and a
+/// body with a backtick went into the hover as Markdown, so a document could hold a link that runs an editor
+/// command or loads an image.
 #[test]
 fn a_hover_quotes_the_document_s_text() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-quoted-{}", std::process::id()));
@@ -2759,12 +2745,11 @@ fn completion_offers_at_names_only_where_at_is_a_letter() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The name typed at the caret ends where the catcodes in force there say (tex.web §356), and
-/// only names typeable there are offered. In the body `_` is a subscript (catcode 8): after
-/// `\(\sum_` no name is being typed, so nothing completes, and `\c` offers no name with `_`,
-/// `:`, `@` or `/`. Under `\ExplSyntaxOn` `_` and `:` are letters: `\c__` goes on as a name and
-/// offers expl3 internals, still none with `/` (no catcode makes it a letter). Pins the playground
-/// listing `\c__socket_tagsupport/mc_args_int` after `\(\sum_`.
+/// The name typed at the caret ends where the catcodes there say (tex.web §356), and only names typeable there
+/// are offered. In the body `_` is a subscript (catcode 8): after `\(\sum_` nothing completes, and `\c` offers
+/// no name with `_`, `:`, `@` or `/`. Under `\ExplSyntaxOn` `_` and `:` are letters, so `\c__` offers expl3
+/// internals, still none with `/`. Pins the playground listing `\c__socket_tagsupport/mc_args_int` after
+/// `\(\sum_`.
 #[test]
 fn a_name_ends_where_the_catcodes_say() {
     let lines = [
@@ -2798,9 +2783,9 @@ fn a_name_ends_where_the_catcodes_say() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `\\usepackage` completes with its braces and the caret in them, as `\\textbf` does: its
-/// item's snippet holds the mandatory `{…}` (the options as an optional field). Pins the playground
-/// writing a bare `\\usepackage` after `\\usepa` + Enter (user 2026-11-21).
+/// `\\usepackage` completes with its braces and the caret in them, as `\\textbf` does: the snippet holds the
+/// mandatory `{…}` (options as an optional field). Pins the playground writing a bare `\\usepackage` after
+/// `\\usepa` + Enter (user 2026-11-21).
 #[test]
 fn usepackage_completes_with_its_braces() {
     let text = "\\documentclass{article}\n\\usepa\n\\begin{document}\n\\textb\n\\end{document}\n";
@@ -2815,10 +2800,9 @@ fn usepackage_completes_with_its_braces() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: among names equally close to what is typed, the document's uses rank first, then the commands authors
-/// type most (`completion.common`), and the rank travels with each item (`data.prior`) for lists the client keeps.
-/// Pins `\\textb` in a paper that never uses `\\textbf` listing `textbackslash`, `textbaht`, `textbar` first (e2e
-/// u-textb-first).
+/// Among equally close names, the document's uses rank first, then the commands authors type most
+/// (`completion.common`), and the rank travels with each item (`data.prior`). Pins `\\textb` in a paper that
+/// never uses `\\textbf` listing `textbackslash`, `textbaht`, `textbar` first (e2e u-textb-first).
 #[test]
 fn a_common_command_leads_among_equally_close_names() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\textb\n\\end{document}\n";
@@ -2842,10 +2826,9 @@ fn a_common_command_leads_among_equally_close_names() {
     );
 }
 
-/// A hover shows what the defining package's manual says (src/plugins/docs):
-/// mined in the background, so a later hover shows it. The kernel's
-/// internals link to source2e, expl3 to interface3, a package to its own PDF,
-/// each with the section and source line that document it; an environment too.
+/// A hover shows what the defining package's manual says (src/plugins/docs), mined in the background, so a
+/// later hover shows it. Kernel internals link to source2e, expl3 to interface3, a package to its own PDF,
+/// each with the section and source line; environments too.
 #[test]
 fn hover_shows_the_mined_manual() {
     let lines = [
@@ -2905,10 +2888,10 @@ fn hover_shows_the_mined_manual() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Hover documentation falls back along one chain (src/queries/said.rs): an alias speaks with
-/// the manual of what it copies, a name only another package's `\\let` touches with the manual
-/// that documents it (TikZ's `\\draw`, which tikz-timing aliases), a user macro with the comment
-/// above it, and a name nothing documents says which sources were tried.
+/// Hover documentation falls back along one chain (src/queries/said.rs): an alias speaks with the manual of
+/// what it copies, a name only another package's `\\let` touches with the manual that documents it (TikZ's
+/// `\\draw`, aliased by tikz-timing), a user macro with its comment, and an undocumented name says which
+/// sources were tried.
 #[test]
 fn hover_documentation_falls_back_along_one_chain() {
     let lines = [
@@ -3025,7 +3008,7 @@ fn show_first_opens_the_first_finding_and_asks_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a project's style is its root document's. Bug pinned: `satex gui` ran another document of the folder
+/// A project's style is its root document's. Bug pinned: `satex gui` ran another document of the folder
 /// beside the chosen root, and asked whether that document's pale colors were the project's style.
 #[test]
 fn another_document_of_the_folder_is_not_asked_about() {
@@ -3085,10 +3068,8 @@ fn a_hover_over_a_finding_shows_its_rule() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Hovers kept between sessions never carry one project's names into
-/// another: a name defined in a file of the project (a `.aux` the run
-/// writes, a style file beside the document) is the project's own, so the
-/// second project's hover names its own definition, not the first's.
+/// Hovers kept between sessions never carry one project's names into another: a name defined in a project file
+/// (a `.aux` the run writes, a style file beside the document) is that project's own.
 #[test]
 fn kept_hovers_stay_with_their_project() {
     let base = crate::support::tmp_root().join(format!("satex-lsp-projects-{}", std::process::id()));
@@ -3304,10 +3285,9 @@ fn document_colors_cover_named_and_defined_colors() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A swatch covers all the document wrote for a color: a definition's spec (`0B3D91`,
-/// `0.1,0.2,0.3`) with the color it defined, and a used expression (`accent!50`) with its
-/// mix, and the spec opens the color's widget. Pins the swatch only on the name, and the
-/// spec's `0` read as a number.
+/// A swatch covers all the document wrote for a color: a definition's spec (`0B3D91`, `0.1,0.2,0.3`) and a used
+/// expression (`accent!50`) with its mix, and the spec opens the color's widget. Pins the swatch only on the
+/// name, and the spec's `0` read as a number.
 #[test]
 fn document_colors_cover_specs_and_expressions() {
     let lines = [
@@ -3426,10 +3406,9 @@ fn a_loading_commands_last_optional_argument_is_a_release_date() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// In an argument the run looked a color up for (`\textcolor{…}`), completion offers the colors
-/// the run defined, each a color item whose documentation is its `#rrggbb` value.
-/// A command the document never called yet: one probe call shows which
-/// argument it looks up as a color.
+/// In an argument the run looked a color up for (`\textcolor{…}`), completion offers the defined colors, each a
+/// color item whose documentation is its `#rrggbb` value. For a command never called, one probe call shows which
+/// argument looks up a color.
 #[test]
 fn a_color_argument_completes_before_any_call() {
     let text = "\\documentclass{article}\n\\usepackage{xcolor}\n\\definecolor{mine}{rgb}{0,0,1}\n\\begin{document}\nx\n\\end{document}\n\\textcolor{}{}\n";
@@ -3612,10 +3591,9 @@ fn a_half_typed_name_does_not_rank_itself() {
     assert!(!before("rank-used", "Hello \\t oo."));
 }
 
-/// Go to definition answers every place that defines a name (a
-/// redefinition, the kernel's and the document's), a primitive with its
-/// documentation, an environment name with its command's places; an
-/// environment's hover is its command's.
+/// Go to definition answers every place that defines a name (a redefinition, the kernel's and the document's), a
+/// primitive with its documentation, and an environment name with its command's places. An environment's hover is
+/// its command's.
 #[test]
 fn definition_answers_every_place_primitives_and_environments() {
     if !crate::support::installed() {
@@ -3669,8 +3647,7 @@ fn definition_answers_every_place_primitives_and_environments() {
 /// the kernel, generous for a loaded machine.
 const COMPLETION_BOUND: Duration = Duration::from_secs(3);
 
-/// The completion at `line`:`character` and how long it took.
-/// A completion and how long it took, and whether a run published its findings before the answer came:
+/// A completion at `line`:`character`, how long it took, and whether a run published its findings before the answer came:
 /// an answer before that was given while the run went on, however slow a loaded machine made it.
 fn timed_complete(server: &mut Server, uri: &str, line: u32, character: u32) -> (Vec<Value>, Duration, bool) {
     let start = std::time::Instant::now();
@@ -3761,11 +3738,10 @@ fn completion_answers_while_a_run_goes_on() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A request the engine holds until the run ends (a code action: its edits are of the new text)
-/// never holds the requests sent after it. A widget list and a completion asked during the
-/// run are answered from the last finished run, before the code action. The bug it pins: the
-/// connection thread waited for each answer in turn, so "Open widget" and every completion
-/// waited for the whole run behind the code action VS Code asks on each cursor move.
+/// A request the engine holds until the run ends (a code action: its edits are of the new text) never holds the
+/// requests sent after it: a widget list and a completion asked meanwhile answer from the last finished run. Bug
+/// pinned: the connection thread waited for each answer in turn, so "Open widget" and every completion waited for the
+/// run behind the code action VS Code asks on each cursor move.
 #[test]
 fn a_held_request_does_not_hold_the_ones_after_it() {
     if !crate::support::installed() {
@@ -3855,11 +3831,9 @@ fn names_after(server: &mut Server, uri: &str, text: &str, line: usize, marker: 
     labels(&items).into_iter().map(str::to_string).collect()
 }
 
-/// Completion offers the names of the type the text at the cursor has, per
-/// type: labels, citations, colors, nodes and anchors, units; none where the
-/// text defines a name, in a comment, in verbatim text, after the argument
-/// closed, or in prose. A command the run never called is probed, and
-/// another file of the project is typed the same.
+/// Completion offers the names of the type at the cursor: labels, citations, colors, nodes and anchors, units.
+/// None where the text defines a name, in a comment, in verbatim, after the argument closed, or in prose. A command
+/// the run never called is probed, and another file of the project is typed the same.
 #[test]
 fn completion_follows_the_type_at_the_cursor() {
     if !crate::support::installed() {
@@ -4188,9 +4162,9 @@ fn managers_open_from_their_commands() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A line holding an `\index` call and a `\gls` use offers both managers: the gutter's mark is a
-/// choice of the line's lenses, and a use of a glossary key is a place to open the glossary from,
-/// not only its print command (a line with `\index` showed the index alone).
+/// A line holding an `\index` call and a `\gls` use offers both managers: the gutter's mark is a choice of the
+/// line's lenses, and a glossary key use is a place to open the glossary from, not only its print command. Bug
+/// pinned: a line with `\index` showed the index alone.
 #[test]
 fn a_line_with_two_managers_offers_both() {
     let text = GLOSSARY
@@ -4358,9 +4332,9 @@ fn page_plugin_reads_the_run_geometry() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The page view's snapshots printed by the server: `\usepackage{geometry}` suggested and written
-/// for a basic class and memoir, typearea's `DIV` and `BCOR` kept as class options in a KOMA
-/// class, `\newgeometry` around a part loading geometry with `pass`, a stale snapshot refused.
+/// The page view's snapshots printed by the server: `\usepackage{geometry}` suggested and written for a basic
+/// class and memoir, typearea's `DIV` and `BCOR` kept as class options in KOMA, `\newgeometry` around a part loading
+/// geometry with `pass`, a stale snapshot refused.
 #[test]
 fn page_snapshots_print_per_class_family() {
     let page = |server: &mut Server, uri: &str| {
@@ -4446,10 +4420,10 @@ fn page_snapshots_print_per_class_family() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Page options and heading styles: what the run ends with per level (KOMA's fonts, titlesec's
-/// or the class's `\@startsection` format), the preamble's call a change edits, `secnumdepth`,
-/// `\pagecolor` with the defined colors, columns; classes with their own headings refused; the
-/// printer loads titlesec and xcolor for what it writes.
+/// Page options and heading styles: what the run ends with per level (KOMA's fonts, titlesec's or the class's
+/// `\@startsection` format), the preamble call a change edits, `secnumdepth`, `\pagecolor` with the defined colors,
+/// columns. Classes with their own headings are refused, and the printer loads titlesec and xcolor for what it
+/// writes.
 #[test]
 fn page_styles_read_the_run_and_print() {
     let page = |server: &mut Server, uri: &str| {
@@ -4559,10 +4533,10 @@ fn page_styles_read_the_run_and_print() {
     }
 }
 
-/// Intuition: a write that adds a name the run lacks loads the package whose definition takes the
-/// call as written. `\includegraphics[width=…]` needs graphicx: graphics defines the command, and is
-/// the most loaded, but its `[llx,lly]` reads to the document's end for a comma (the playground's
-/// Insert ▸ Figure built with 2 errors). A plain `\includegraphics{x}` keeps graphics.
+/// A write that adds a name the run lacks loads the package whose definition takes the call as written.
+/// `\includegraphics[width=…]` needs graphicx: graphics defines the command and is the most loaded, but its
+/// `[llx,lly]` reads to the document's end for a comma (the playground's Insert ▸ Figure built with 2 errors). A
+/// plain `\includegraphics{x}` keeps graphics.
 #[test]
 fn snapshot_load_follows_the_call_shape() {
     let text = "\\documentclass{article}\n\\begin{document}\nHello.\n\n\\end{document}\n";
@@ -4581,9 +4555,9 @@ fn snapshot_load_follows_the_call_shape() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: prepareRename answers from the name under the cursor alone (the editor asks it on every
-/// menu; the sites wait for the rename): the word's range and its key, nothing for a word the project
-/// neither declares nor spells as a key. Pins the editor menu waiting a second on a thesis (sweep 2026-11-19).
+/// prepareRename answers from the name under the cursor alone (the editor asks it on every menu, the sites wait
+/// for the rename): the word's range and key, nothing for a word the project neither declares nor spells as a key.
+/// Pins the editor menu waiting a second on a thesis (sweep 2026-11-19).
 #[test]
 fn prepare_rename_is_the_word_and_its_key() {
     let line = "\\section{A}\\label{seca} Hello \\greet{x} and \\ref{seca}.";
@@ -4617,10 +4591,10 @@ fn snapshot_write(server: &mut Server, uri: &str, text: &str, body: &str) -> Str
     applied(text, uri, &json!({ "changes": { uri: out["edits"] } }), &[])
 }
 
-/// Intuition: a write that defines a name itself (Extract to \newcommand writes the definition and its use)
-/// loads no package for it, though the run lacks the name: the run's definers read the written text. Pins
-/// `\usepackage{cclicenses}` written above an extracted `\newcommand{\nd}` (sweep 2026-11-19). The control:
-/// the same call alone loads its package.
+/// A write that defines a name itself (Extract to \newcommand writes the definition and its use) loads no package
+/// for it though the run lacks the name: the run's definers read the written text. Pins `\usepackage{cclicenses}`
+/// written above an extracted `\newcommand{\nd}` (sweep 2026-11-19). Control: the same call alone loads its
+/// package.
 #[test]
 fn snapshot_loads_nothing_for_a_name_it_defines() {
     let text = "\\documentclass{article}\n\\begin{document}\nHello.\n\n\\end{document}\n";
@@ -4636,9 +4610,9 @@ fn snapshot_loads_nothing_for_a_name_it_defines() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Page numbering: the page view lists where numbering may restart (`\frontmatter`, `\mainmatter`,
-/// each `\pagenumbering` as written) and whether `page` restarts per chapter. A new style goes on
-/// the line after its mark, since the mark sets its own first; the chapter reset goes in the preamble.
+/// Page numbering: the page view lists where numbering may restart (`\frontmatter`, `\mainmatter`, each
+/// `\pagenumbering`) and whether `page` restarts per chapter. A new style goes on the line after its mark, which sets
+/// its own first, and the chapter reset goes in the preamble.
 #[test]
 fn page_numbering_points_and_print() {
     let text = "\\documentclass{book}\n\\begin{document}\n\\frontmatter\n\\pagenumbering{alph}\nFront\n\\mainmatter\n\\chapter{One}\nText\n\\end{document}\n";
@@ -4667,9 +4641,9 @@ fn page_numbering_points_and_print() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Colors with xcolor: items with their hex, hover in every model, an expression mixed, a picker
-/// that writes `[model]{spec}` into `\color`, a `\definecolor` in a TikZ-like key, VS Code's
-/// presentation, and `\definecolor` model conversions.
+/// Colors with xcolor: items with their hex, hover in every model, mixed expressions, a picker writing
+/// `[model]{spec}` into `\color`, `\definecolor` in a TikZ-like key, VS Code's presentation, and `\definecolor` model
+/// conversions.
 #[test]
 fn color_plugin_with_xcolor() {
     let text = "\\documentclass{article}\n\\usepackage{xcolor}\n\\definecolor{brand}{rgb}{0,0.5,0.5}\n\\begin{document}\n\\color{brand} \\textcolor{red!40!blue}{x} \\color{}\n\\end{document}\n";
@@ -4720,7 +4694,7 @@ fn color_plugin_with_xcolor() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a color is named as its file writes it, also under an engine that reads bytes. Pins `Käse` shown grey as
+/// A color is named as its file writes it, also under an engine that reads bytes. Pins `Käse` shown grey as
 /// `KÃ¤se`, and one click that wrote the grey over the author's color.
 #[test]
 fn a_color_s_name_with_an_umlaut_is_the_written_one() {
@@ -4738,8 +4712,8 @@ fn a_color_s_name_with_an_umlaut_is_the_written_one() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: the picker changes the color and nothing else. On a definition it rewrites model and spec, never the name
-/// (every use would point at an undefined color), and at a use the text the color applies to stays. Pins
+/// The picker changes the color and nothing else. On a definition it rewrites model and spec, never the name
+/// (every use would point at an undefined color), and at a use the colored text stays. Pins
 /// `\definecolor[rgb]{…}{}{}` and `\textcolor[rgb]{…}{}`, both written by an Apply of 2026-12-19.
 #[test]
 fn color_plugin_keeps_what_it_does_not_change() {
@@ -4856,10 +4830,10 @@ fn hovering_inline_math_shows_the_formula_set() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A symbol of the kernel's math fonts and of the AMS ones shows as its character in the formula the
-/// run set, never as the missing-glyph box. Pins `\sqcup` and `\sqcap` (cmsy slots 0x74, 0x75, missing
-/// from the default symbol table) drawn as a box in the hover and the Typeset view, and an AMS symbol
-/// (`\lessdot`, msbm) whose family number the document decides.
+/// A symbol of the kernel's or AMS math fonts shows as its character in the run's formula, never as the
+/// missing-glyph box. Pins `\sqcup` and `\sqcap` (cmsy slots 0x74, 0x75, missing from the default symbol table)
+/// drawn as a box in the hover and Typeset view, and an AMS symbol (`\lessdot`, msbm) whose family number the
+/// document decides.
 #[test]
 fn hovering_a_formula_shows_every_font_symbol() {
     let text = "\\documentclass{article}\n\\usepackage{amssymb}\n\\begin{document}\n$p \\sqcup q \\sqcap r \\lessdot s \\circlearrowleft t \\mathbb{R}$\n\\end{document}\n";
@@ -4945,9 +4919,9 @@ fn ranged(text: &str, range: &Value) -> String {
     text[at(&range["start"])..at(&range["end"])].to_string()
 }
 
-/// A float's placement: the hover says what each letter lets LaTeX do (the class's default when
-/// none is written), completion offers the letters not written yet, float.sty adds `H`, and the
-/// dialog writes the brackets back, dropped when empty, an unknown letter refused.
+/// A float's placement: the hover says what each letter lets LaTeX do (the class default when none is written),
+/// completion offers the letters not yet written, float.sty adds `H`, and the dialog writes the brackets back,
+/// dropped when empty, an unknown letter refused.
 #[test]
 fn a_float_placement_hovers_completes_and_writes() {
     let text = "\\documentclass{article}\n\\usepackage{float}\n\\begin{document}\n\\begin{figure}[ht]\nx\n\\end{figure}\n\\begin{table}\ny\n\\end{table}\n\\end{document}\n";
@@ -5058,9 +5032,9 @@ fn a_table_column_keeps_and_writes_its_injections() {
     }
 }
 
-/// The dialog's booktabs conversion loads booktabs in the same edit when the run lacks it, once; a
-/// run that has it gets no second load. Pins the user's conversion that wrote `\toprule` with nothing
-/// loading it (the browser has no package index to ask: the dialog's own hint loads it).
+/// The dialog's booktabs conversion loads booktabs in the same edit when the run lacks it, once. Pins the
+/// conversion that wrote `\toprule` with nothing loading it (the browser has no package index, so the dialog's own
+/// hint loads it).
 #[test]
 fn a_booktabs_conversion_loads_booktabs() {
     for (tag, pre, loads) in [("bt-none", "", 1), ("bt-have", "\\usepackage{booktabs}\n", 0)] {
@@ -5126,10 +5100,10 @@ fn an_s_column_braces_its_text_and_loads_siunitx() {
     }
 }
 
-/// The image dialog's answer is the document's next text. Intuition: graphicx applies keys in order, so
-/// turning a figure that has a `width` must write `angle` before it ("the rotated figure"), and a figure
-/// with sizes on both sides of the angle stays as it is until edited. Before, the new `angle` went to
-/// the end of the list, the next Apply moved it again, and a lone `}` broke the document.
+/// The image dialog's answer is the document's next text. graphicx applies keys in order, so turning a figure
+/// with a `width` must write `angle` before it, and a figure with sizes on both sides of the angle stays as it is
+/// until edited. Bug pinned: the new `angle` went to the end of the list, the next Apply moved it again, and a lone
+/// `}` broke the document.
 #[test]
 fn the_image_dialog_writes_the_order_it_shows_and_no_lone_brace() {
     let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegraphics[width=0.6\\linewidth]{example-image}\n\\includegraphics[width=5cm, angle=90,height=4cm]{example-image}\n\\end{document}\n";
@@ -5156,10 +5130,9 @@ fn the_image_dialog_writes_the_order_it_shows_and_no_lone_brace() {
     assert!(out.to_string().contains("braces") && out["result"]["edits"].is_null(), "{out}");
 }
 
-/// A table and each figure get a code lens and a hover link to their
-/// dialog; the dialog's state, unchanged, writes the text it came from; the
-/// code actions rewrite the table for booktabs and siunitx, adding the
-/// packages the preamble lacks, and rotate or fit the figure.
+/// A table and each figure get a code lens and a hover link to their dialog. The dialog's unchanged state writes
+/// the text it came from. Code actions rewrite the table for booktabs and siunitx, adding the missing packages, and
+/// rotate or fit the figure.
 #[test]
 fn tables_and_figures_open_dialogs_that_write_them_back() {
     let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\begin{tabular}{|l|c|}\n  \\hline\n  Method & Score \\\\ \\hline\n  Ours & 0.92 \\\\ % best\n  \\multicolumn{2}{c}{a {&} b} \\\\\n  Base & 11.5 \\\\\n  \\hline\n\\end{tabular}\n\\includegraphics[trim=1cm 2 3 4,clip,angle=90,width=3cm]{fig}\n\\includegraphics[viewport=0 0 100 50, clip]{fig}\n\\end{document}\n";
@@ -5303,11 +5276,10 @@ fn switched_off_dialog_plugins_offer_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: tabularray's tables are tables to the widget though no `\@array` runs: the run's calls
-/// from `\tblr` reach the code that splits its body at `&`. The dialog reads the key-list spec's
-/// `colspec`, and the conversions write tabularray and back through the printer: booktabs' rules get
-/// one `\UseTblrLibrary` line after the package, `X[r]` becomes tabularx's ragged `X`. Pins the tblr
-/// lens and dialog (none before: no `\@array`) and both conversions' text.
+/// tabularray's tables are tables to the widget though no `\@array` runs: the run's calls from `\tblr` reach the
+/// code splitting its body at `&`. The dialog reads the key-list spec's `colspec`, and conversions write tabularray
+/// and back through the printer: booktabs' rules get one `\UseTblrLibrary` line after the package, `X[r]` becomes
+/// tabularx's ragged `X`. Pins the tblr lens and dialog (none before: no `\@array`) and both conversions' text.
 #[test]
 fn tblr_tables_open_the_dialog_and_convert() {
     if !crate::support::installed_file_has("tabularray.sty", "") {
@@ -5404,9 +5376,9 @@ fn a_finding_s_hover_keeps_the_word_s_hover() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A command item carries its signature beside the label, its optional argument included, a tab stop
-/// per mandatory argument (the optional one is left to the writer, so no `[options]` text stays behind),
-/// opens the signature help once accepted, and resolves to its card.
+/// A command item carries its signature beside the label, optional argument included, and a tab stop per
+/// mandatory argument (the optional one is left to the writer, so no `[options]` text stays). Accepting it opens the
+/// signature help, and it resolves to its card.
 #[test]
 fn command_items_carry_their_signature() {
     let text = "\\documentclass{article}\n\\newcommand\\greet[2][hi]{#1 #2}\n\\begin{document}\n\\greet{you}\n\\gre\n\\end{document}\n";
@@ -5428,9 +5400,9 @@ fn command_items_carry_their_signature() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A kernel command's item carries a tab stop per mandatory argument although the document
-/// defines nothing: `\\emph` takes its text in braces. Pins: kernel and package commands
-/// had no definition fact, so `\\emph` came without braces and `{` typed after it was text.
+/// A kernel command's item carries a tab stop per mandatory argument though the document defines nothing:
+/// `\\emph` takes its text in braces. Bug pinned: kernel and package commands had no definition fact, so `\\emph`
+/// came without braces and a typed `{` was text.
 #[test]
 fn kernel_command_items_carry_their_braces() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\em\n\\end{document}\n";
@@ -5514,9 +5486,9 @@ fn lenses_of_a_relative_root_run_through_its_input() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Each widget target has its lens: the figure's placement, its image, and a table, an environment whose
-/// code reaches `\@array`: the tabular in a float gets the table lens,
-/// the tikzpicture the drawing's only, though its code saves amsmath's `\matrix` (`\let\tikz@origmatrix=\matrix`).
+/// Each widget target has its lens: the figure's placement, its image, and a table (an environment whose code
+/// reaches `\@array`). The tabular in a float gets the table lens, the tikzpicture only the drawing's, though its code
+/// saves amsmath's `\matrix` (`\let\tikz@origmatrix=\matrix`).
 #[test]
 fn table_lens_marks_tables_not_drawings() {
     let text = "\\documentclass{article}\n\\usepackage{listings}\n\\usepackage{tikz}\n\\usepackage{glossaries}\n\\usepackage{graphicx}\n\\begin{document}\n\\begin{figure}[h]\n\\includegraphics{example-image}\n\\end{figure}\n\\begin{table}[ht]\\begin{tabular}{lc}\na & b \\\\\n\\end{tabular}\n\\end{table}\n\\begin{tikzpicture}[node distance=2cm, every node/.style={draw}]\n\\node (a) {x};\n\\end{tikzpicture}\n\\end{document}\n";
@@ -5551,10 +5523,9 @@ fn table_lens_marks_tables_not_drawings() {
 }
 
 /// The way VS Code asks: lenses right at `didOpen`, before any analysis, then again on
-/// `workspace/codeLens/refresh`, which the server sends once the run is in. The table, the
-/// figure's placement and image, and the drawing get theirs without an edit of the document.
-/// An `equation` gets no table lens though amsmath's code reaches `\@array` (user 2026-11-22): its body has no
-/// cells; an `align`'s has.
+/// `workspace/codeLens/refresh`, which the server sends once the run is in. Table, figure placement, image and
+/// drawing get theirs without an edit. An `equation` gets no table lens though amsmath's code reaches `\@array` (user
+/// 2026-11-22): its body has no cells, an `align`'s has.
 #[test]
 fn lenses_asked_before_the_run_come_with_its_refresh() {
     let text = "\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage{tikz}\n\\usepackage{graphicx}\n\\begin{document}\n\\begin{equation}\nx = 1\n\\end{equation}\n\\begin{align}\na &= b\n\\end{align}\n\\begin{figure}[ht]\n\\includegraphics{example-image}\n\\end{figure}\n\\begin{tabular}{lr}\na & b \\\\\n\\end{tabular}\n\\begin{tikzpicture}\n\\node (a) {x};\n\\end{tikzpicture}\n\\end{document}\n";
@@ -5657,9 +5628,9 @@ fn forest_plugin_new_tree_and_off() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// In a tree: each node's level as forest computed it, the anchors of its nodes' shape (never pgf's
-/// own `border`), and "Strut every node" adding TikZ's strut key to the tree's `for tree` once.
-/// Pins the edge editor's anchor list and the level styles: both come from the run, not a table.
+/// In a tree: each node's level as forest computed it, the anchors of its nodes' shape (never pgf's own
+/// `border`), and "Strut every node" adding TikZ's strut key to the tree's `for tree` once. Pins the edge editor's
+/// anchor list and level styles coming from the run, not a table.
 #[test]
 fn forest_plugin_levels_anchors_and_strut() {
     let (mut server, uri, dir) = open_set("forest-strut", TREE, &[]);
@@ -5698,10 +5669,9 @@ fn forest_plugin_levels_anchors_and_strut() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A feature model's styles found by their names in the run: abstract, mandatory, optional, or and
-/// alternative from the document's `\\forestset` (prefixed or not), none of forest's own keys, and
-/// nothing for a role no style names (concrete). Pins the widget's feature toggles: they come from
-/// the document's styles, not a table of one preset.
+/// A feature model's styles are found by name in the run: abstract, mandatory, optional, or and alternative from
+/// the document's `\\forestset` (prefixed or not), none of forest's own keys, nothing for a role no style names
+/// (concrete). Pins the widget's toggles coming from the document's styles, not one preset's table.
 #[test]
 fn forest_plugin_finds_feature_styles() {
     let text = "\\documentclass{article}\n\\usepackage{forest}\n\\forestset{fm abstract/.style={fill=black!8}, mandatory/.style={edge={thick}}, fm optional/.style={edge={dashed}}, or/.style={}, fm alternative/.style={}}\n\\begin{document}\n\\begin{forest}\n  [Car, fm abstract [Body, mandatory] [Extras, fm optional, or [Radio] [Navigation]]]\n\\end{forest}\n\\end{document}\n";
@@ -5836,9 +5806,9 @@ fn tikz_plugin_offers_what_the_run_declared() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Every shape pgf knows: the run's (`pgf@sh@s@⟨name⟩`), each with the `/pgf/` keys its code reads
-/// that `rectangle`'s does not and the run's value, then those the installation's libraries
-/// declare with the load that brings each, which the printer writes before `\\begin{document}`.
+/// Every shape pgf knows: the run's (`pgf@sh@s@⟨name⟩`), each with the `/pgf/` keys its code reads that
+/// `rectangle`'s does not and the run's value, then the installation's library shapes with the load each needs,
+/// which the printer writes before `\\begin{document}`.
 #[test]
 fn tikz_plugin_offers_every_shape() {
     let text = "\\documentclass{article}\n\\usepackage{tikz}\n\\usetikzlibrary{shapes.geometric}\n\\begin{document}\n\\begin{tikzpicture}\n  \\node[draw, star] (a) {A};\n\\end{tikzpicture}\n\\end{document}\n";
@@ -5878,9 +5848,8 @@ fn tikz_plugin_offers_every_shape() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The property editor's keys come from the run: each `/tikz/` key with the value type its
-/// handler and code give, choices with their values; a style the document defines with its body
-/// and the snapshot of the call that defines it.
+/// The property editor's keys come from the run: each `/tikz/` key with the value type its handler and code give,
+/// choices with their values, and a document style with its body and the snapshot of its defining call.
 #[test]
 fn tikz_plugin_offers_the_runs_keys_and_styles() {
     let text = "\\documentclass{article}\n\\usepackage{tikz}\n\\tikzset{box/.style={draw, rounded corners}, hot/.style={fill=red!20}}\n\\tikzset{pace/.is choice, pace/fast/.code={}, pace/slow/.code={}}\n\\begin{document}\n\\begin{tikzpicture}\n  \\node[box] (a) {A};\n\\end{tikzpicture}\n\\end{document}\n";
@@ -5911,9 +5880,9 @@ fn tikz_plugin_offers_the_runs_keys_and_styles() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The canvas writes through the snapshot printer: the picture's options and body, a document
-/// style edited and one removed in its `\\tikzset`, a library and a style added before
-/// `\\begin{document}`. What the canvas did not touch stays byte for byte.
+/// The canvas writes through the snapshot printer: the picture's options and body, a document style edited or
+/// removed in its `\\tikzset`, a library and a style added before `\\begin{document}`. Untouched text stays byte for
+/// byte.
 #[test]
 fn tikz_plugin_prints_through_snapshots() {
     let text = "\\documentclass{article}\n\\usepackage{tikz}\n\\tikzset{box/.style={draw}, % boxes\n  hot/.style={fill=red!20}}\n\\begin{document}\n\\begin{tikzpicture}[x=1cm, % wide\n  y=1cm]\n  \\node[box] (a) {A};\n\\end{tikzpicture}\n\\end{document}\n";
@@ -6170,9 +6139,9 @@ fn field_of<'a>(record: &'a Value, name: &str) -> &'a Value {
 
 const GLOSSARY: &str = "\\documentclass{article}\n\\usepackage{glossaries}\n\\newglossaryentry{graph}{name={graph},description={a set of nodes and edges},plural={graphs}}\n\\newglossaryentry{tree}{name=tree,description={a connected acyclic graph}}\n\\newacronym{cfg}{CFG}{control flow graph}\n\\begin{document}\nA \\gls{graph} and \\glspl{graph}, a \\gls{cfg}.\n\\end{document}\n";
 
-/// Intuition: a key-value family a document sets up (`\pgfkeys{/demo/.cd, width/.initial=2cm}`)
-/// is an option path for the key tools, no glossary entry. Pins the glossary manager that listed
-/// `/demo` as an unused entry and offered to edit its `.code` handlers (2026-12-17).
+/// A key-value family a document sets up (`\pgfkeys{/demo/.cd, width/.initial=2cm}`) is an option path for the
+/// key tools, no glossary entry. Bug pinned: the glossary manager listed `/demo` as an unused entry and offered to
+/// edit its `.code` handlers (2026-12-17).
 #[test]
 fn a_key_family_is_no_glossary_entry() {
     let doc = "\\documentclass{article}\n\\usepackage{tikz}\n\\usepackage{glossaries}\n\\makeglossaries\n\
@@ -6186,7 +6155,7 @@ fn a_key_family_is_no_glossary_entry() {
     assert!(text.contains("graph") && !text.contains("/demo"), "{text}");
 }
 
-/// Intuition: TikZ nodes and libraries are names the document declares, but no list of terms. Pins the
+/// TikZ nodes and libraries are names the document declares, but no list of terms. Pins the
 /// "Edit glossary" icon beside every `\\node` line and the manager listing `alpha` and `positioning` (2026-12-19).
 #[test]
 fn tikz_nodes_are_no_glossary_entries() {
@@ -6201,9 +6170,9 @@ fn tikz_nodes_are_no_glossary_entries() {
     assert!(!text.contains("alpha") && !text.contains("positioning"), "{text}");
 }
 
-/// The glossary manager: every declared key with its fields, uses and the run's stored forms;
-/// editing a field writes the call, a new entry is made like the document's, deleting refuses
-/// while used and replacing the uses first moves them.
+/// The glossary manager: every declared key with its fields, uses and the run's stored forms. Editing a field
+/// writes the call, a new entry is made like the document's, and deleting refuses while used unless the uses are
+/// replaced first.
 #[test]
 fn glossary_manager_round_trips() {
     let (mut server, uri, dir) = open_set("glossary", GLOSSARY, &[]);
@@ -6308,11 +6277,10 @@ fn bib_op(server: &mut Server, uri: &str, payload: Value) -> Value {
     r["result"].clone()
 }
 
-/// The bibliography manager as a reference manager: each entry's snapshot printed back (a
-/// value, a new field, a renamed key with its `\cite`s, a deletion), checks by the data
-/// model's datatypes, a type converted with its fields mapped, references imported (new from
-/// RIS, an update matched by title that keeps local values), a constant made and renamed.
-/// The index manager: terms with subentries, rename.
+/// The bibliography manager as a reference manager: each entry's snapshot printed back (a value, a new field, a
+/// renamed key with its `\cite`s, a deletion), datatype checks, a type converted with fields mapped, references
+/// imported (new from RIS, an update matched by title keeping local values), a constant made and renamed. The index
+/// manager: terms with subentries, rename.
 #[test]
 fn bibliography_and_index_managers_round_trip() {
     let (mut server, uri, dir) = open_with("bibmgr", CITES, &[("refs.bib", REFS)], &[]);
@@ -6422,9 +6390,9 @@ fn bibliography_and_index_managers_round_trip() {
 
 const INDEX: &str = "\\documentclass{article}\n\\usepackage{makeidx}\n\\makeindex\n\\begin{document}\nA\\index{alpha!beta} B\\index{x@$x$|seealso{alpha}} C\\index{eps|see{alpha}}\nD\\index{Beta@\\textbf{Beta}} E\\index{zeta|(} F\\index{zeta|)} G\\index{delta|textbf}\n\\printindex\n\\end{document}\n";
 
-/// Every index entry path is a record with its levels, sort key, page format and cross
-/// reference as fields: subentries, `@` keys and `|see` edit too, an emptied format goes
-/// with its `|`, a range keeps its parentheses; deleting removes the calls.
+/// Every index entry path is a record with levels, sort key, page format and cross reference as fields.
+/// Subentries, `@` keys and `|see` edit too, an emptied format goes with its `|`, a range keeps its parentheses, and
+/// deleting removes the calls.
 #[test]
 fn index_manager_edits_every_part() {
     let (mut server, uri, dir) = open_set("idxmgr", INDEX, &[]);
@@ -6473,9 +6441,9 @@ fn index_manager_edits_every_part() {
 
 const BIBITEMS: &str = "\\documentclass{article}\n\\begin{document}\nSee \\cite{knuth84} and \\cite{lamport94,knuth84}.\n\\begin{thebibliography}{9}\n\\bibitem{knuth84} D.~E. Knuth.\n\\newblock Literate programming.\n\\newblock {\\em The Computer Journal}, 27(2):97--111, 1984.\n\\bibitem[Lam94]{lamport94} Leslie Lamport. {\\LaTeX}: A Document Preparation System. Addison-Wesley, 1994.\n\\bibitem{old} U. Nused. Text.\n\\end{thebibliography}\n\\end{document}\n";
 
-/// Without a `.bib` file the manager lists `thebibliography`'s items: label, text and key edit
-/// in place (the key in its `\\cite`s too), a new item goes before `\\end`, and converting writes a
-/// database of guessed `@misc` entries and `\\bibliography` in the list's place.
+/// Without a `.bib` file the manager lists `thebibliography`'s items: label, text and key edit in place (the key
+/// in its `\\cite`s too), a new item goes before `\\end`, and converting writes a database of guessed `@misc` entries
+/// and `\\bibliography` in the list's place.
 #[test]
 fn bibliography_manager_reads_thebibliography() {
     let (mut server, uri, dir) = open_set("bibitems", BIBITEMS, &[]);
@@ -6529,9 +6497,9 @@ fn bibliography_manager_reads_thebibliography() {
 
 const THEOREMS: &str = "\\documentclass{article}\n\\usepackage{amsthm}\n\\newtheorem{theorem}{Theorem}[section]\n\\newtheorem{lemma}[theorem]{Lemma}\n\\theoremstyle{definition}\n\\newtheorem{definition}{Definition}\n\\begin{document}\n\\section{A}\n\\begin{theorem}\\label{thm:a}\nX.\n\\end{theorem}\n\\begin{lemma}\nY.\n\\end{lemma}\nSee \\ref{thm:a}.\n\\end{document}\n";
 
-/// The theorem manager: the kinds the run defined with a number, their counters, instances
-/// with labels and references; renaming rewrites the definition, both ends and the kinds
-/// sharing the counter; numbering writes the group the document's own calls use.
+/// The theorem manager: the kinds the run defined with a number, their counters, instances with labels and
+/// references. Renaming rewrites the definition, both ends and the kinds sharing the counter, and numbering writes
+/// the group the document's own calls use.
 #[test]
 fn theorem_manager_round_trips() {
     let (mut server, uri, dir) = open_set("thmmgr", THEOREMS, &[]);
@@ -6581,9 +6549,9 @@ fn theorem_manager_round_trips() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: the gutter marks a widget where a lens stands, so each theorem kind's definition
-/// and each instance's `\\begin` gets one, at the kind's name, and it opens the manager there.
-/// Pins the bug where amsthm documents had no lens: the theorem manager had no way in from the editor.
+/// The gutter marks a widget where a lens stands, so each theorem kind's definition and each instance's `\\begin`
+/// gets one, at the kind's name, opening the manager there. Bug pinned: amsthm documents had no lens, so the
+/// manager had no way in from the editor.
 #[test]
 fn theorem_lenses_mark_definitions_and_instances() {
     let (mut server, uri, dir) = open_set("thmlens", THEOREMS, &[]);
@@ -6631,7 +6599,7 @@ fn theorem_lenses_mark_definitions_and_instances() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a reference's completion ends with "Browse all labels…", which opens the labels
+/// A reference's completion ends with "Browse all labels…", which opens the labels
 /// view at the reference; each label there says what it points at and writes itself into
 /// the reference's braces.
 #[test]
@@ -6658,9 +6626,9 @@ fn reference_completion_browses_labels() {
 
 const SAVEBOX: &str = "\\documentclass{article}\n\\usepackage{tikz}\n\\usepackage{listings}\n\\begin{document}\n\\begin{tikzpicture}\n\\draw (0,0) -- (1,1);\n\\end{tikzpicture}\n\\begin{tikzpicture}\n\\draw (0,0) -- (1,1);\n\\end{tikzpicture}\n\\begin{lstlisting}\nx = {a % b}\n\\end{lstlisting}\n\\begin{tikzpicture}\n\\node {\\thepage};\n\\end{tikzpicture}\n\\begin{minipage}{2cm}Hi\\end{minipage}\n\\end{document}\n";
 
-/// "Store in a box": a picture moves to the preamble in an `lrbox` (tikz changes catcodes),
-/// identical copies share one box, a listing gets a minipage, a picture reading `\thepage` is
-/// refused, and a box of plain text goes through `\sbox`.
+/// "Store in a box": a picture moves to the preamble in an `lrbox` (tikz changes catcodes), identical copies
+/// share one box, a listing gets a minipage, a picture reading `\thepage` is refused, and plain text goes through
+/// `\sbox`.
 #[test]
 fn savebox_stores_and_refuses() {
     let (mut server, uri, dir) = open_set("savebox", SAVEBOX, &[]);
@@ -6806,10 +6774,10 @@ fn ship(dir: &std::path::Path, text: &str) -> Vec<u8> {
     std::fs::read(dir.join("ship.pdf")).unwrap()
 }
 
-/// The playground skips a build when `satex/holds` names a plugin: the edit lies where no read of
-/// the run tokenized it. Pins that each such edit gives pdfTeX's very PDF, and that the edits it
-/// refuses (a `%` of category 12, a changed word, a new paragraph, a file read by `\openin`) are refused, two of them
-/// changing the PDF, so the comparison bites.
+/// The playground skips a build when `satex/holds` names a plugin: the edit lies where no read of the run
+/// tokenized it. Pins that each such edit gives pdfTeX's very PDF, and that edits it refuses (a `%` of category 12, a
+/// changed word, a new paragraph, a file read by `\openin`) are refused, two of them changing the PDF, so the
+/// comparison bites.
 #[test]
 fn a_build_is_skipped_only_where_pdftex_gives_the_same_pdf() {
     let skipped = [
@@ -6899,9 +6867,9 @@ fn incremental_typing_an_undefined_name_waits_for_the_pause() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `-f main.tex` names the root the editor opens as an absolute URI: one root, one set of
-/// checkpoints, so a body edit after an input file's first run resumes past the preamble
-/// (the playground passes `-f` and opened the input first: every edit ran the preamble).
+/// `-f main.tex` names the root the editor opens as an absolute URI: one root, one set of checkpoints, so a body
+/// edit after an input file's first run resumes past the preamble (the playground passes `-f` and opened the input
+/// first: every edit ran the preamble).
 #[test]
 fn a_root_named_relative_resumes_after_a_body_edit() {
     let dir =
@@ -7047,9 +7015,9 @@ fn overlay_hover_lists_the_slides_material_shows_on() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The text's own look is no proof of a call: a heading in a skipped arm or in a listing, an image there, and a length
-/// the run set as words are text. Pins "Move section down" that swapped with a `\section` inside `\iffalse`, the image
-/// dialog on a figure in a listing, and the unit converter on "(5in)".
+/// The text's own look is no proof of a call: a heading in a skipped arm or a listing, an image there, and a
+/// length the run set as words are text. Pins "Move section down" swapping with a `\section` inside `\iffalse`, the
+/// image dialog on a figure in a listing, and the unit converter on "(5in)".
 #[test]
 fn widgets_open_only_on_what_ran() {
     let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\section{One}\n(5in) wide.\n\\iffalse\n\\section{Off}\n\\includegraphics{example-image-a}\n\\fi\n\\section{Two}\n\\includegraphics{example-image-a}\n\\hspace{3cm}\n\\begin{verbatim}\n\\section{Verb}\n\\includegraphics{example-image-a}\n\\end{verbatim}\n\\end{document}\n";
@@ -7149,9 +7117,9 @@ fn overlay_and_frame_plugins_switch_off() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A code language completes where listings reads one (`language=`, its dialects written
-/// `[LaTeX]TeX`, a language the document defines) and where minted reads one (Pygments' lexers,
-/// or the seed without Pygments); hover says where it is defined; listings' unknown name is a finding.
+/// A code language completes where listings reads one (`language=`, dialects written `[LaTeX]TeX`, a language
+/// the document defines) and where minted reads one (Pygments' lexers, or the seed without Pygments). Hover says where
+/// it is defined, and listings' unknown name is a finding.
 #[test]
 fn code_languages_complete_hover_and_lint() {
     // minted 3 (`latexminted`): minted 2 runs `pygmentize`, which needs `-shell-escape`.
@@ -7236,9 +7204,8 @@ fn every_plugin_has_integration_support() {
     assert_eq!(works_in(&["view"]).iter().find(|(k, _)| *k == "intellij").unwrap().1, "partial");
 }
 
-/// Each `textDocument/publishDiagnostics` of a run of `uri` until the one of `version` and a quiet
-/// while after it, as `(rule, message, source)` per finding. The early set a first open publishes
-/// ([`Server::published`]) is no run's: it is passed over.
+/// Each `publishDiagnostics` of a run of `uri` until the one of `version` and a quiet while after it, as
+/// `(rule, message, source)` per finding. The early set of a first open ([`Server::published`]) is passed over.
 fn publishes(server: &mut Server, uri: &str, version: i64) -> Vec<Vec<(String, String, String)>> {
     const QUIET: Duration = Duration::from_secs(2);
     let mut sequence = Vec::new();
@@ -7279,9 +7246,8 @@ fn returning(sequence: &[Vec<(String, String, String)>]) -> Option<String> {
     })
 }
 
-/// Intuition: the build runs like latexmk, so `\ref{later}` is undefined on pass 1 and fine on
-/// pass 2. The editor only ever hears about the settled pass, and a rerun keeps what stays true.
-/// Bug pinned: a finding flickering across a document's passes (gone, then back) in the publishes.
+/// The build runs like latexmk: `\ref{later}` is undefined on pass 1 and fine on pass 2, and the editor hears
+/// only the settled pass. Bug pinned: a finding flickering across passes in the publishes.
 #[test]
 fn a_multi_pass_document_never_drops_a_finding_it_publishes_again() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\section{One}\nSee \\S~\\ref{later} and \\ref{never}.\n\\section{Two}\\label{later}\n";
@@ -7312,10 +7278,9 @@ fn a_multi_pass_document_never_drops_a_finding_it_publishes_again() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Intuition: a build's unfinished run already knows what no later pass changes, so that alone
-/// comes early, on its own channel. `publishDiagnostics` stays complete, and a run's end is heard
-/// after its findings, so a client hiding the rest swaps once.
-/// Bug pinned: the status overtook the findings, so the old set came back before the new one.
+/// A build's unfinished run already knows what no later pass changes, so that comes early on its own channel.
+/// `publishDiagnostics` stays complete and a run's end follows its findings. Bug pinned: the status overtook the
+/// findings, so the old set came back before the new one.
 #[test]
 fn settled_findings_come_early_and_the_end_comes_after_the_findings() {
     let text = "\\documentclass{article}\n\\begin{document}\n% TODO note\n\\tableofcontents\n\\section{One}\n\\ref{never}\n\\end{document}\n";
@@ -7348,12 +7313,9 @@ fn settled_findings_come_early_and_the_end_comes_after_the_findings() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Intuition: a big build's first run already knows most findings, so with `lsp.provisional` each
-/// run that another follows sends all of them on the settled channel, `run` said, each a later
-/// run may change marked provisional (a `\ref` to a label the run had not yet read back), the
-/// text-only ones not. `publishDiagnostics` then brings the build's last run, the same set as a
-/// server that sends nothing provisional.
-/// Bug pinned: on a 700-page document the editor showed nothing for the minutes of four runs.
+/// With `lsp.provisional`, each run another follows sends all its findings on the settled channel (`run`), the
+/// ones a later run may change (a `\ref` to a label not yet read) marked provisional. `publishDiagnostics` then
+/// brings the last run's set. Bug pinned: a 700-page document showed nothing for the minutes of four runs.
 #[test]
 fn a_build_publishes_each_run_provisionally_then_the_final_set() {
     let text = "\\documentclass{article}\n\\begin{document}\n% TODO note\n\\tableofcontents\n\\section{One}\nSee \\ref{later} and \\ref{never}.\n\\section{Two}\\label{later}\n\\end{document}\n";
@@ -7409,13 +7371,10 @@ fn a_build_publishes_each_run_provisionally_then_the_final_set() {
     }
 }
 
-/// Intuition: a run reads the document front to back, so the server sends what it found on the
-/// lines read so far while it goes on (`stream`): on the settled channel, `partial` and `run`
-/// said, each finding of the run marked provisional. A client that reads only diagnostics gets
-/// the first such set too. The run's own publish replaces them, and is the set a server sends
-/// that streams nothing.
-/// Bug pinned: a 700-page document showed no finding of its run for minutes, though the error
-/// on its first page was known after a second.
+/// While a run goes on, the server sends the findings of the lines read so far on the settled channel (`stream`,
+/// `partial` and `run`), each marked provisional. A diagnostics-only client gets the first such set too, and the
+/// run's own publish replaces them. Bug pinned: a 700-page document showed nothing for minutes, though its first
+/// page's error was known after a second.
 #[test]
 fn a_run_sends_the_findings_of_the_lines_it_read_while_it_goes_on() {
     let text = "\\documentclass{article}\n\\begin{document}\nOne \\undefinedone.\n\nTwo.\n\nThree \\undefinedtwo.\n\\end{document}\n";
@@ -7467,11 +7426,9 @@ fn a_run_sends_the_findings_of_the_lines_it_read_while_it_goes_on() {
     }
 }
 
-/// Intuition: while a run reads on, it has no word yet on the lines it did not reach. There the
-/// findings the last run showed stand, marked provisional, so a long rerun never empties the
-/// list down to its first lines. On the lines it read, its own findings replace the old ones.
-/// Bug pinned: the first cut sent only the prefix's findings, so an edit at the top of a long
-/// document dropped every finding below until the run reached it.
+/// On lines a running run has not reached, the last run's findings stand, marked provisional. On lines it read,
+/// its own replace the old ones. Bug pinned: the first cut sent only the prefix's findings, so an edit at the top of
+/// a long document dropped every finding below until the run reached it.
 #[test]
 fn findings_of_lines_not_read_yet_stand_while_the_run_goes_on() {
     let text = "\\documentclass{article}\n\\begin{document}\nOne \\undefinedone.\n\nTwo.\n\nThree.\n\nFour.\n\nFive \\undefinedtwo.\n\\end{document}\n";
@@ -7520,12 +7477,9 @@ fn findings_of_lines_not_read_yet_stand_while_the_run_goes_on() {
     assert!(!has(read, "undefinedone"), "once the fixed line was read, its old finding is gone: {read}");
 }
 
-/// Intuition: a build's second run starts at the top again. What its first run found further
-/// down still shows until the second run reads those lines, and what only the whole document
-/// decides (a name never used) shows until the run's end says otherwise: the editor's list
-/// only grows more certain, it never falls back to the first lines.
-/// Bug pinned: on a 2000-page document the first set of run 2 dropped the list from 8 findings
-/// to the 2 of the preamble, 166 s into the build.
+/// A build's second run keeps what the first found further down until it reads those lines, and what only the
+/// whole document decides (a name never used) until its end. The list only grows more certain. Bug pinned: on a
+/// 2000-page document run 2's first set dropped the list from 8 findings to the preamble's 2.
 #[test]
 fn a_later_run_of_the_build_keeps_the_earlier_run_s_findings_on_unread_lines() {
     let text = "\\documentclass{article}\n\\newcommand\\unusedhere{x}\n\\begin{document}\n\\tableofcontents\n\\section{One}\\label{one}\nOne.\n\nTwo.\n\nThree \\undefinedlast.\n\\end{document}\n";
@@ -7563,11 +7517,9 @@ fn a_later_run_of_the_build_keeps_the_earlier_run_s_findings_on_unread_lines() {
     }
 }
 
-/// Intuition: what a run found on a line it read can still fall: the build's first run has no
-/// `.aux`, so a name the `.aux` defines is undefined in it and defined in the next. A set sent
-/// while a run goes on is therefore marked provisional, the build's end replaces it, and the
-/// server names each finding the end took back in its log: never contradicted silently.
-/// Bug pinned: none yet. It guards the one way a streamed finding can be wrong.
+/// A finding of a running run can still fall: the first run has no `.aux`, so a name the `.aux` defines is
+/// undefined in it. Such sets are provisional, the build's end replaces them, and the log names each finding the end
+/// took back. Guards the one way a streamed finding can be wrong.
 #[test]
 fn a_finding_sent_while_the_run_went_on_and_taken_back_is_named() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\makeatletter\n\\ifcsname r@two\\endcsname\\else\\onlyinthefirstrun\\fi\n\nText.\n\n\\section{Two}\\label{two}\n\\end{document}\n";
@@ -7605,10 +7557,9 @@ fn a_finding_sent_while_the_run_went_on_and_taken_back_is_named() {
     assert!(back.contains("main.tex:4 undefined-control-sequence"), "{back}");
 }
 
-/// Intuition: the rules that need no run report on a sketch before the run starts, on the settled
-/// channel and marked provisional. `publishDiagnostics` then brings the run's findings, the same
-/// marker among them without the mark, so the editor swaps once and nothing moves.
-/// Bug pinned: an editor saw nothing until the whole run ended, minutes on a thesis.
+/// Rules that need no run report on a sketch before the run starts, provisional on the settled channel. The run's
+/// `publishDiagnostics` then repeats them unmarked, so the editor swaps once. Bug pinned: nothing showed until the
+/// run ended, minutes on a thesis.
 #[test]
 fn early_findings_come_before_the_run_s() {
     let text = "\\documentclass{article}\n\\begin{document}\n% TODO early\n\\newcommand\\unused{x}\n\\end{document}\n";
@@ -7640,10 +7591,9 @@ fn early_findings_come_before_the_run_s() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Intuition: a file opened for the first time has nothing to show while its run goes, so its
-/// early findings come as its diagnostics at once, each marked provisional, and the run's
-/// replace them. A generic client sees them without knowing `satex/settled`.
-/// Bug pinned: the editor showed nothing for minutes on a thesis's first open.
+/// A file opened for the first time gets its early findings as diagnostics at once, each provisional, replaced by
+/// the run's. A generic client sees them without knowing `satex/settled`. Bug pinned: nothing showed for minutes on a
+/// thesis's first open.
 #[test]
 fn a_first_open_publishes_the_early_findings_first() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-first-early-{}", std::process::id()));
@@ -7656,9 +7606,8 @@ fn a_first_open_publishes_the_early_findings_first() {
         "textDocument/didOpen",
         json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
     );
-    // Up to the run's own set, the first with a finding not marked. A run longer than
-    // `stream.after_ms` (any first open on a loaded machine) publishes its prefixes' sets in
-    // between, all provisional: the test took the second set for the run's and failed 9 of 10.
+    // A run longer than `stream.after_ms` (any first open on a loaded machine) publishes its prefixes' sets first,
+    // all provisional. The test took the second set for the run's and failed 9 of 10.
     let provisional = |set: &[Value]| set.iter().all(|d| d["data"]["provisional"] == true);
     let mut sets: Vec<Vec<Value>> = Vec::new();
     while sets.last().is_none_or(|set| provisional(set)) {
@@ -7677,10 +7626,9 @@ fn a_first_open_publishes_the_early_findings_first() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Intuition: a run that a budget stopped read part of the document, so it knows nothing about the
-/// rest. What the whole run before it found stays, marked as unfinished, and the views stay those
-/// of the whole run. The next whole run replaces it all.
-/// Bug pinned: a stopped run's short list replaced the findings, which came back on the next edit.
+/// A run a budget stopped knows nothing of the rest. The whole run before it keeps its findings, marked
+/// unfinished, and the views stay its. The next whole run replaces all. Bug pinned: a stopped run's short list
+/// replaced the findings, which came back on the next edit.
 #[test]
 fn a_stopped_run_keeps_the_findings_of_the_last_whole_one() {
     const FACTS: usize = 200;
@@ -7760,11 +7708,9 @@ fn accept(server: &mut Server, uri: &str, text: &str, line: u32, character: u32,
     out
 }
 
-/// Accepting an environment name never loses what is around it. Closing: `\end{ta` after
-/// `\begin{tabular}{ll}` keeps `{ll}` (with or without arguments, `[ht]`, `{5cm}`). Opening: a
-/// `\begin{tab}` whose `{ll}` is already written gets its `\end` behind those arguments, not
-/// between name and arguments, which left `{ll}` on the `\end{tabular}` line and the
-/// `\begin` without its specification.
+/// Accepting an environment name never loses what surrounds it. Closing: `\end{ta` after `\begin{tabular}{ll}`
+/// keeps `{ll}` (also `[ht]`, `{5cm}`). Opening: `\begin{tab}` with `{ll}` written gets its `\end` behind those
+/// arguments. Bug pinned: `{ll}` was left on the `\end{tabular}` line and the `\begin` lost its specification.
 #[test]
 fn accepting_an_environment_keeps_what_was_typed() {
     let head = "\\documentclass{article}\n\\begin{document}\n";
@@ -7818,10 +7764,9 @@ fn an_empty_table_has_its_widget() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Go to definition on a package command and on the key it takes, and the glossary's list opened
-/// from its print command. `\gls` has no definition site the page can show when only the package's
-/// own file defines it, and the key `graph` must reach its `\newglossaryentry`. The print command
-/// carries the same lens as the index's, whose gutter icon is the list, not the settings sliders.
+/// Go to definition works on a package command and on the key it takes, and opens the glossary's list from its
+/// print command. `\gls` has no definition site when only the package's file defines it, and the key `graph` must
+/// reach its `\newglossaryentry`. The print command carries the index's lens, whose gutter icon is the list.
 #[test]
 fn definition_reaches_a_package_command_and_its_key() {
     let text = GLOSSARY.replace("\\end{document}", "\\printnoidxglossaries\n\\end{document}");
@@ -7847,10 +7792,10 @@ fn definition_reaches_a_package_command_and_its_key() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The PDF's column handles (`doc/site/pdfedit.ts`): `columns` names each table's widths as text
-/// snapshots, with array.sty loaded (its `\@tabarray` calls `\@array` as `\@@array`), a `tabularx`
-/// too; a table nested in a cell is not one of the outer's columns. A dragged width, a column letter retyped and a
-/// text typed in the PDF print through the snapshot printer as edits of those bytes alone. A node whose text moved is refused.
+/// The PDF's column handles (`doc/site/pdfedit.ts`): `columns` names each table's widths as text snapshots, with
+/// array.sty loaded (its `\@tabarray` calls `\@array` as `\@@array`) and for `tabularx`. A nested table is no column
+/// of the outer. Dragged widths, retyped column letters and typed text print through the snapshot printer as edits
+/// of those bytes alone, and a node whose text moved is refused.
 #[test]
 fn pdf_widths_and_typing_print_through_snapshots() {
     let text = "\\documentclass{article}\n\\usepackage{tabularx}\n\\begin{document}\nSome words here.\n\\begin{tabular}{lp{3.26cm}|p{\\dimexpr 2cm+1pt}}\na & \\begin{tabular}{p{1cm}}x\\end{tabular} & y \\\\\n\\end{tabular}\n\\begin{tabularx}{.9\\linewidth}{lX}\nc & d \\\\\n\\end{tabularx}\n\\end{document}\n";
@@ -7911,9 +7856,9 @@ fn pdf_widths_and_typing_print_through_snapshots() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A table typed into the editor, never saved, has its columns: the environments are checked against the
-/// open buffer, not the file on disk. Pins the playground, whose files on disk keep the text they opened with,
-/// so the PDF's column layer found no table in an edited document.
+/// A table typed into the editor, never saved, has its columns: environments are checked against the open
+/// buffer, not the disk. Bug pinned: the playground's files keep their opened text, so the PDF's column layer found
+/// no table in an edited document.
 #[test]
 fn an_unsaved_table_has_columns() {
     let (mut server, uri, dir) =
@@ -7947,10 +7892,8 @@ fn an_undefined_array_makes_no_environment_a_table() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The editor gets the first-start question once, as a
-/// `window/showMessageRequest` any client shows, and the answer lands in
-/// the user's global config, so neither the editor nor the terminal asks
-/// again. No starts nothing.
+/// The editor gets the first-start question once, as a `window/showMessageRequest`, and the answer lands in the
+/// user's global config, so neither editor nor terminal asks again. No starts nothing.
 #[test]
 fn the_editor_asks_the_setup_question_and_records_no() {
     let dir = crate::support::scratch_dir(
@@ -8046,11 +7989,9 @@ fn catalogued(file: &str) -> Option<String> {
     })
 }
 
-/// A package is found by a word of what it is, not only by its name: the
-/// catalogue's line for amsmath names a word amsmath's name lacks, and
-/// typing that word, or a typo of it, offers amsmath with the line beside
-/// it. A name starting with what was typed still comes before every match
-/// by description, and the editor asks again as more is typed.
+/// A package is found by a word of its description, or a typo of it: `amsmath` is offered with its catalogue
+/// line. A name starting with the typed text still ranks before description matches, and the editor asks again as
+/// more is typed.
 #[test]
 fn packages_are_found_by_their_description() {
     let Some(about) = catalogued("amsmath.sty") else { return };
@@ -8087,10 +8028,8 @@ fn packages_are_found_by_their_description() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A label shows what it points at, read from what the run wrote: a
-/// figure's kind, number and caption, a section's number and heading, an
-/// equation's number. A word of the caption, or a typo of it, finds the
-/// label although its key has none of it.
+/// A label shows what it points at, from what the run wrote: a figure's kind, number and caption, a section's
+/// number and heading, an equation's number. A word of the caption, or a typo of it, finds the label.
 #[test]
 fn labels_show_and_are_found_by_what_they_point_at() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\section{Introduction}\\label{sec:a}\n\\begin{figure}\\centering x\\caption{Delivery routes}\\label{fig:b}\\end{figure}\n\\begin{equation}x\\label{eq:c}\\end{equation}\n\\ref{}\n\\ref{delivery}\n\\ref{delivrey}\n\\end{document}\n";
@@ -8134,9 +8073,9 @@ fn citations_are_found_by_author_and_show_their_title() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a chapter `\input` by the main file is completed from the main file's run:
-/// labels after `\ref{`, environments after `\begin{` and listings keys after
-/// `\begin{lstlisting}[`. Pins: the playground's thesis chapter got empty lists there.
+/// A chapter `\input` by the main file completes from the main file's run: labels after `\ref{`, environments
+/// after `\begin{`, listings keys after `\begin{lstlisting}[`. Bug pinned: the playground's thesis chapter got empty
+/// lists.
 #[test]
 fn an_input_chapter_completes_refs_environments_and_listing_keys() {
     let main =
@@ -8158,7 +8097,7 @@ fn an_input_chapter_completes_refs_environments_and_listing_keys() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a float's `[…]` is a placement, not a key list: `h`, `t`, `b`, `p`, `!` are
+/// A float's `[…]` is a placement, not a key list: `h`, `t`, `b`, `p`, `!` are
 /// offered, each letter once. Pins: `\begin{table}[ht]` completed nothing.
 #[test]
 fn a_float_placement_completes_the_letters_not_yet_typed() {
@@ -8181,7 +8120,7 @@ fn ask_at(server: &mut Server, method: &str, uri: &str, line: u32, character: u3
     server.response(id)["result"].clone()
 }
 
-/// Intuition: a citation key is defined by its database entry; the `.bbl`
+/// A citation key is defined by its database entry; the `.bbl`
 /// `\bibitem` is derived from it by the build. Pins: go to definition on
 /// `\cite{knuth86}` landed only in the `.bbl` the run wrote.
 #[test]
@@ -8209,7 +8148,7 @@ fn a_citation_s_definition_is_its_database_entry_not_the_bbl() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: `\gls[⟨options⟩]{⟨label⟩}` takes glslink keys in `[…]` and an
+/// `\gls[⟨options⟩]{⟨label⟩}` takes glslink keys in `[…]` and an
 /// entry label in `{…}`. Pins: `\gls{` offered the glslink keys
 /// (`format=`, `hyper`) instead of the `\newglossaryentry` labels.
 #[test]
@@ -8229,10 +8168,8 @@ fn gls_completes_entries_in_braces_and_keys_in_brackets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: inside a verbatim body (`lstlisting`) a backslash word is
-/// text, not a command: it neither defines nor uses anything. Pins: go to
-/// definition on `\twice` in a listing jumped to the `\def` shown one line
-/// above in the same listing.
+/// Inside a verbatim body (`lstlisting`) a backslash word is text: it neither defines nor uses anything. Bug
+/// pinned: go to definition on `\twice` in a listing jumped to the `\def` shown one line above in it.
 #[test]
 fn verbatim_text_is_neither_definition_nor_use() {
     let lines = [
@@ -8256,9 +8193,9 @@ fn verbatim_text_is_neither_definition_nor_use() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `satex/hyphenate` (the PDF echo's hyphenation of typed words): each word's points are the ones the run's own
-/// `mark_hyphens` marks for it in a set paragraph (the `·` of its typeset row), from the same patterns, exceptions
-/// and hyphen mins. Pins a client that hyphenates new words differently from pdfTeX: the build then lands with a jump.
+/// `satex/hyphenate` (the PDF echo's hyphenation of typed words): each word's points are those the run's
+/// `mark_hyphens` marks in a set paragraph (the `·` of its typeset row), from the same patterns, exceptions and
+/// hyphen mins. Pins a client hyphenating differently from pdfTeX: the build then lands with a jump.
 #[test]
 fn hyphenate_gives_the_points_the_run_marks() {
     let words =
@@ -8297,11 +8234,10 @@ fn hyphenate_gives_the_points_the_run_marks() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `satex/mathwidths` (the PDF echo's typed math): a symbol's box comes from the run's math fonts, through its math
-/// code (`a`: family 1, cmmi10), a `\mathchardef` (`\alpha`, `\le`: cmmi10, cmsy10) and the family's `\textfont`;
-/// cmmi10's `a` is 0.52859 em wide (its TFM), `=` cmr10's 0.77779 em. A name that is no math character (`\frac`)
-/// and an active math code have none. Pins the echo measuring a fallback font wider than cmmi10, whose formula then
-/// broke a part early (e2e math-break-inline).
+/// `satex/mathwidths` (the PDF echo's typed math): a symbol's box comes from the run's math fonts through its math
+/// code (`a`: family 1, cmmi10), a `\mathchardef` (`\alpha`, `\le`) and the family's `\textfont`. cmmi10's `a` is
+/// 0.52859 em wide, `=` in cmr10 0.77779 em. A non-math name (`\frac`) and an active math code have none. Pins a
+/// fallback font wider than cmmi10 breaking a formula a part early (e2e math-break-inline).
 #[test]
 fn mathwidths_reads_the_run_s_math_fonts() {
     let text = "\\documentclass{article}\n\\begin{document}\nSo $a=\\alpha\\le b$ holds.\n\\end{document}\n";
@@ -8324,10 +8260,9 @@ fn mathwidths_reads_the_run_s_math_fonts() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `satex/fontAt` (the PDF echo's font of letters typed in a command's argument): the font the run set the character
-/// before the place in. `\textbf{Quokka}` is bold, a user's `\kw{…}` (sans, italic) as its definition sets it, which
-/// no source model of `\textbf` and friends knows; a place the run set no such character at (text it has not seen
-/// yet) is `null`, so the echo falls back to the source's font model.
+/// `satex/fontAt` (the PDF echo's font of letters typed in an argument): the font the run set the character
+/// before the place in. `\textbf{Quokka}` is bold and a user's `\kw{…}` as its definition sets it, which no source
+/// model knows. A place with no such character is `null`, so the echo falls back to the source's font model.
 #[test]
 fn font_at_reads_the_run_s_font_before_a_place() {
     let text = "\\documentclass{article}\n\\newcommand\\kw[1]{\\textsf{\\textit{#1}}}\n\\begin{document}\nSome \\textbf{Quokka} and \\kw{Wombat} here.\n\\end{document}\n";
@@ -8356,11 +8291,10 @@ fn font_at_reads_the_run_s_font_before_a_place() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `satex/commandText` (the PDF echo of a command typed): what a control word sets alone, from a sandbox of the
-/// run. `\TeX` is T, a kern back, an E lowered by half an ex in an `\hbox`, X (latex.ltx): the E below the baseline
-/// and left of where T's width ends. `\LaTeX`'s A is set smaller, in a `\vbox` as high as T. A user's logo `\Me`
-/// raises its second letter. `\textbf` reads an argument and `\relax` sets nothing: none. Pins the echo dropping
-/// every text macro until the build (it knew math symbols only).
+/// `satex/commandText` (the PDF echo of a typed command): what a control word sets alone, from a sandbox of the
+/// run. `\TeX` is T, a kern back, an E lowered half an ex in an `\hbox`, X (latex.ltx). `\LaTeX`'s A is set smaller
+/// in a `\vbox` as high as T, and a user's logo `\Me` raises its second letter. `\textbf` reads an argument and
+/// `\relax` sets nothing: none. Pins the echo dropping every text macro until the build.
 #[test]
 fn command_text_sets_a_logo_with_its_kerns_and_shifts() {
     let text =
@@ -8392,11 +8326,10 @@ fn command_text_sets_a_logo_with_its_kerns_and_shifts() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `satex/break` (the PDF echo's line breaking): the thesis example's paragraphs, their words as the page shows
-/// them, break where pdfTeX broke them (doc/site/tests/fixtures/thesis-paragraphs.json holds pdfTeX's rows). The
-/// breaker is the run's own Knuth–Plass over a list of the run's TFM widths, ligatures and kerns, interword glue by
-/// space factor and the parameters the run broke that paragraph with. Pins a server breaker that drifts from TeX:
-/// the build then lands with a jump.
+/// `satex/break` (the PDF echo's line breaking): the thesis example's paragraphs break where pdfTeX broke them
+/// (doc/site/tests/fixtures/thesis-paragraphs.json). The breaker is the run's Knuth–Plass over its TFM widths,
+/// ligatures, kerns, interword glue by space factor and the paragraph's own parameters. Pins a breaker drifting from
+/// TeX: the build then lands with a jump.
 #[test]
 fn break_puts_the_thesis_paragraphs_where_pdftex_did() {
     let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("doc/site/examples");
@@ -8446,11 +8379,10 @@ fn break_puts_the_thesis_paragraphs_where_pdftex_did() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `satex/break` over paragraphs pdfTeX hyphenated: tests/fixtures/linebreak/narrow.tex at a 180pt text width,
-/// its rows as `pdftotext -layout` read them from pdfTeX's PDF (narrow.json; a row ending in `-` broke inside a
-/// word). Each paragraph's words, unhyphenated, must break at the same words and the same hyphens: the second pass
-/// with the run's patterns, ligatures (`fi`, `ff`, `ffl`) and kerns in the widths, the first line after
-/// `\parindent`. Pins a breaker whose hyphenation or widths drift from pdfTeX's.
+/// `satex/break` over paragraphs pdfTeX hyphenated: tests/fixtures/linebreak/narrow.tex at 180pt, against
+/// `pdftotext -layout` rows of pdfTeX's PDF (narrow.json; a row ending in `-` broke inside a word). Each unhyphenated
+/// paragraph must break at the same words and hyphens: second pass with the run's patterns, ligatures (`fi`, `ff`,
+/// `ffl`) and kerns in the widths, first line after `\parindent`.
 #[test]
 fn break_hyphenates_where_pdftex_did() {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linebreak");
@@ -8492,12 +8424,10 @@ fn break_hyphenates_where_pdftex_did() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The run's own lines: narrow.tex's paragraphs as the typeset rows' `linebreaks`, which the run's
-/// breaker made while it set them (no request rebuilds the list), against pdfTeX's rows (narrow.json,
-/// `pdftotext -layout` of pdfTeX's PDF). Intuition: a paragraph whose list, fonts and parameters the run
-/// knows is broken as pdfTeX breaks it, hyphens included, and the view reads those lines, not a fit of
-/// its own. Pins line ends mapped to the wrong characters (a ligature's letters, a hyphen point, the
-/// `\parfillskip` the breaker appends) and lines missing where all was known.
+/// The run's own lines: narrow.tex's paragraphs as the typeset rows' `linebreaks`, made by the run's breaker while
+/// setting them, against pdfTeX's rows (narrow.json). A paragraph whose list, fonts and parameters the run knows
+/// breaks as pdfTeX does, hyphens included, and the view reads those lines. Pins line ends on the wrong characters (a
+/// ligature's letters, a hyphen point, the appended `\parfillskip`) and missing lines.
 #[test]
 fn typeset_rows_carry_the_lines_pdftex_set() {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linebreak");
@@ -8518,12 +8448,10 @@ fn typeset_rows_carry_the_lines_pdftex_set() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The lean scope a busy playground completes from: `\textbf` reads one braced argument
-/// (`args` `m`, through the robust partner it hands off to), `\frac` two, math commands carry
-/// `math` (`\sum`, `\alpha`, `\frac`) and text ones do not, and a math character constant is
-/// listed at all. A row whose full record was made carries its short `doc`. Pins `\emph` from
-/// the kept list inserted without braces and `\sum` missing from it (a `\mathchardef` is no
-/// macro), so `\sum` in math offered `\NeedsDocumentMetadata` first.
+/// The lean scope a busy playground completes from: `\textbf` reads one braced argument (`args` `m`, through its
+/// robust partner), `\frac` two, math commands carry `math` and text ones do not, and a math character constant is
+/// listed. A row with a full record carries its short `doc`. Pins `\emph` inserted without braces and `\sum`
+/// missing (a `\mathchardef` is no macro), so `\sum` in math offered `\NeedsDocumentMetadata` first.
 #[test]
 fn lean_scope_records_carry_arguments_math_and_doc() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\(x \\su \\)\n\\tex\n\\end{document}\n";
@@ -8554,9 +8482,9 @@ fn lean_scope_records_carry_arguments_math_and_doc() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// In math the command items rank math commands first and carry `math`; `\textbf` brings its
-/// braces and a short `doc`. Pins `\sum` in `\( … \)` listing `\NeedsDocumentMetadata` first
-/// and `\textbf` accepted without its argument (its robust definition takes none itself).
+/// In math, command items rank math commands first and carry `math`. `\textbf` brings its braces and a short
+/// `doc`. Pins `\sum` in `\( … \)` listing `\NeedsDocumentMetadata` first and `\textbf` accepted without its
+/// argument (its robust definition takes none itself).
 #[test]
 fn command_items_rank_math_first_in_math_and_carry_braces() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\(x - \\s \\)\n\\textb\n\\begin{equation}\n\\s\n\\end{equation}\n$x$ 50\\% $y - \\s$\n\\end{document}\n";
@@ -8593,10 +8521,10 @@ fn completed_edit(server: &mut Server, uri: &str, line: u32, col: u32, label: &s
     (text, edit["range"]["start"]["character"].as_u64().unwrap_or(u64::MAX))
 }
 
-/// A math-only command completed where the run set text gets math's delimiters, the caret inside: LaTeX's
-/// `\(…\)`, its edit taking the `\` typed. A text command, a command in a formula, in a math environment
-/// only the run knows is one (`\newenvironment` over `\[`), or right after a `$` typed is left alone. Pins
-/// "Let's look at an example \sum" in the playground giving pdfTeX's `Missing $ inserted`.
+/// A math-only command completed where the run set text gets math's delimiters, caret inside: `\(…\)`, its edit
+/// taking the typed `\`. A text command, a command in a formula, in a math environment only the run knows (a
+/// `\newenvironment` over `\[`), or right after a typed `$` is left alone. Pins "Let's look at an example \sum"
+/// giving pdfTeX's `Missing $ inserted`.
 #[test]
 fn a_math_command_completed_in_text_is_set_in_math() {
     let text = "\\documentclass{article}\n\\newenvironment{eq}{\\[}{\\]}\n\\begin{document}\nLet's look at an example \\su then \\fr\n\n\\(x + \\su\\)\n\n\\begin{eq}\nx = \\su\n\\end{eq}\n\nAn \\text and $\\su\n\\end{document}\n";
@@ -8617,9 +8545,8 @@ fn a_math_command_completed_in_text_is_set_in_math() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A math command typed whole in text is still set in math: the run has read it by then, TeX's inserted `$` set
-/// it and the rest of the paragraph in math, which says nothing of the place it was typed at. Nor does a formula
-/// that ended before it.
+/// A math command typed whole in text is still set in math: TeX's inserted `$` set it and the rest of the
+/// paragraph in math, which says nothing of where it was typed. Nor does a formula that ended before it.
 #[test]
 fn a_math_command_typed_whole_in_text_is_set_in_math() {
     let lines = ["Let's look at \\sum and more", "In \\(x\\) the \\sum", "Then \\(y\\) \\sum"];
@@ -8634,9 +8561,9 @@ fn a_math_command_typed_whole_in_text_is_set_in_math() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Plain TeX defines no `\(`, and a LaTeX file that sets its formulas with `$` alone keeps to it: a math
-/// command completed in text there is set in `$…$`. `completion.wrap_math: false` leaves it as typed.
-/// Pins the LaTeX spelling written into a plain TeX file, where it is undefined.
+/// Plain TeX defines no `\(`, and a LaTeX file that sets formulas with `$` alone keeps to it: a math command is
+/// completed in `$…$`. `completion.wrap_math: false` leaves it as typed. Pins the LaTeX spelling written into plain
+/// TeX, where it is undefined.
 #[test]
 fn a_math_command_in_text_follows_the_kernel_and_the_file() {
     let plain = "% !TeX program = tex\nLook at \\su\n\\bye\n";
@@ -8656,10 +8583,9 @@ fn a_math_command_in_text_follows_the_kernel_and_the_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A name a package not loaded yet defines is offered below those in scope, says the package it
-/// adds and loads it when taken: `\begin{tikzpic` offers `tikzpicture` with `\usepackage{tikz}`
-/// before `\begin{document}`, from the installation's index of what each package defines. Pins
-/// `\begin{tikzpic}` in a document without tikz offering nothing (user 2026-11-19).
+/// A name a not yet loaded package defines is offered below those in scope, names the package and loads it when
+/// taken: `\begin{tikzpic` offers `tikzpicture` with `\usepackage{tikz}` before `\begin{document}`, from the
+/// installation's index. Pins `\begin{tikzpic}` offering nothing without tikz (user 2026-11-19).
 #[test]
 fn names_of_packages_not_loaded_are_offered_with_their_load() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\begin{tikzpic}\n\\end{document}\n";
@@ -8675,9 +8601,9 @@ fn names_of_packages_not_loaded_are_offered_with_their_load() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A package the preamble loads that the last run has not read (an edit since, its run under way) brings its names:
-/// completion offers `\textcolor` without loading a package beside the `xcolor` just added. Where none is loaded it
-/// loads xcolor, which has all of color. Pins `\usepackage{color}` written, also under a fresh `\usepackage{xcolor}`.
+/// A package the preamble loads that the last run has not read (edit since, run under way) brings its names:
+/// `\textcolor` is offered without loading a package beside the `xcolor` just added. With none loaded it loads xcolor,
+/// which has all of color. Pins `\usepackage{color}` written beside a fresh `\usepackage{xcolor}`.
 #[test]
 fn a_package_the_text_loads_already_is_not_added_again() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\textcol\n\\end{document}\n";
@@ -8705,10 +8631,10 @@ fn a_package_the_text_loads_already_is_not_added_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// An environment a package defines with `\newenvironment{align}` (amsmath) is in the installation's index: the
-/// index learns `newenvironment` and its `end` partner from runs, so `\begin{alig` offers `align` with
-/// `\usepackage{amsmath}`. Pins the index knowing only amstex's `\def\align`: align came with the obsolete amstex,
-/// whose load is an error (user 2026-11-19).
+/// An environment a package defines with `\newenvironment{align}` (amsmath) is in the installation's index: it
+/// learns `newenvironment` and its `end` partner from runs, so `\begin{alig` offers `align` with
+/// `\usepackage{amsmath}`. Pins the index knowing only amstex's `\def\align`, whose load is an error (user
+/// 2026-11-19).
 #[test]
 fn an_environment_of_a_package_not_loaded_loads_the_package_that_defines_it() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\begin{alig}\n\\end{document}\n";
@@ -8720,9 +8646,9 @@ fn an_environment_of_a_package_not_loaded_loads_the_package_that_defines_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// After a whole control symbol the name typed is that symbol: `\\` at a row's end offers the forced line break
-/// `\\` (the kernel's, back in the scope list: its one-character name read as an internal one), replacing the
-/// character after its `\`, and no other command. Pins `\\` offering every command with `\greet` first.
+/// After a whole control symbol the name typed is that symbol: `\\` at a row's end offers the kernel's forced line
+/// break `\\` (its one-character name was read as internal), replacing the character after its `\`, and no other
+/// command. Pins `\\` offering every command with `\greet` first.
 #[test]
 fn a_control_symbol_is_the_name_typed() {
     let text = "\\documentclass{article}\n\\newcommand{\\greet}[1]{Hello, #1!}\n\\begin{document}\n\\begin{tabular}{ll}\na & b \\\\\n\\end{tabular}\n\\end{document}\n";
@@ -8735,10 +8661,9 @@ fn a_control_symbol_is_the_name_typed() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A command typed char by char into the preamble, with runs in between:
-/// the run of the last version resumes from a checkpoint taken before the
-/// edit and must read the line as it is now. Pins a resume that kept the
-/// half-typed `\use` and set the rest as text.
+/// A command typed char by char into the preamble, with runs in between: the last version's run resumes from a
+/// checkpoint before the edit and must read the line as it is now. Pins a resume that kept the half-typed `\use` and
+/// set the rest as text.
 #[test]
 fn typing_a_command_ends_with_the_fresh_run_s_findings() {
     let text = |line3: &str| {
@@ -8807,9 +8732,8 @@ fn a_stray_brace_is_published() {
     assert!(typed.to_string().contains("Too many }'s"), "{typed}");
 }
 
-/// A TikZ option list offers the document's own styles first, saying where they are defined
-/// and with the comment above them. Pins `\draw[` listing the document's `myline` style among
-/// TikZ's hundreds of keys with no hint that it is the document's.
+/// A TikZ option list offers the document's own styles first, with where they are defined and the comment above
+/// them. Pins `\draw[` listing `myline` among TikZ's hundreds of keys with no hint it is the document's.
 #[test]
 fn own_tikz_styles_come_first_with_their_place_and_comment() {
     if !crate::support::installed() {
@@ -8826,11 +8750,9 @@ fn own_tikz_styles_come_first_with_their_place_and_comment() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Words a LaTeX user can follow: `\document` is environment `document`'s
-/// own code (`\enddocument` pairs with it), so a bare `\` does not offer it
-/// among the first commands; `\t`'s hover names an encoding-specific text
-/// command instead of the kernel's dispatch `\?-cmd \t \?\t`. Pinned: both
-/// showed the kernel's internals (cex3 typing sessions).
+/// Words a LaTeX user can follow: `\document` is environment `document`'s own code (`\enddocument` pairs with
+/// it), so a bare `\` does not offer it first. `\t`'s hover names an encoding-specific text command, not the kernel's
+/// dispatch `\?-cmd \t \?\t`. Pinned: both showed kernel internals (cex3 typing sessions).
 #[test]
 fn completion_and_hover_speak_latex_not_kernel_internals() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\t{oo} \\\n\\end{document}\n";
@@ -8872,11 +8794,10 @@ fn font_pick(text: &str, uri: &str, section: &Value, title: &str) -> String {
     applied(text, uri, &json!({ "changes": { uri: item["edits"] } }), &[])
 }
 
-/// The font view marks what the run set, not what a regex finds: 11pt from `\f@size` (10.95)
-/// and Pagella from the package the run loaded. A new font replaces the old one's load in its
-/// place and adds the T1 encoding pdfLaTeX fonts want; a size rewrites the class's option.
-/// Pins the base size and font being read from the run and written through the printer, the
-/// offers being the installed packages, and each offer's sample TeX set (the preview sheet).
+/// The font view marks what the run set, not what a regex finds: 11pt from `\f@size` (10.95), Pagella from the
+/// loaded package. A new font replaces the old one's load in place and adds the T1 encoding pdfLaTeX fonts want, and
+/// a size rewrites the class's option. Pins base size and font read from the run and written through the printer,
+/// the offers being the installed packages, and each offer's sample set (the preview sheet).
 #[test]
 fn font_view_reads_the_run_and_writes_packages() {
     let text = "\\documentclass[11pt]{article}\n\\usepackage{tgpagella}\n\\begin{document}\nText\n\\end{document}\n";
@@ -8923,10 +8844,10 @@ fn font_view_reads_the_run_and_writes_packages() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The font view's math fonts come from the installation, not a list: on pdfLaTeX the packages that declare the
-/// math symbol fonts (newtxmath, eulervm), loaded beside what the document loads (a text font's package stays);
-/// with unicode-math the OpenType fonts with a `MATH` table, one per family, written as `\setmathfont`.
-/// Pins the playground's math Font ▸ Custom… (user 2026-11-25: math fonts other than Computer Modern).
+/// The font view's math fonts come from the installation: on pdfLaTeX the packages declaring math symbol fonts
+/// (newtxmath, eulervm), loaded beside the document's (a text font's package stays). With unicode-math, OpenType
+/// fonts with a `MATH` table, one per family, written as `\setmathfont`. Pins the playground's math Font ▸ Custom…
+/// (user 2026-11-25).
 #[test]
 fn font_view_offers_the_installation_s_math_fonts() {
     if !crate::support::installed() {
@@ -8971,9 +8892,9 @@ fn font_view_offers_the_installation_s_math_fonts() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// KOMA-Script takes the size as `fontsize=`, LuaLaTeX a font as fontspec's `\setmainfont`: the
-/// current font is the run's main family (`LibertinusSerif(0)`), the new one edits that call.
-/// `enabled: false` takes lens and view away.
+/// KOMA-Script takes the size as `fontsize=`, LuaLaTeX a font as fontspec's `\setmainfont`: the current font is
+/// the run's main family (`LibertinusSerif(0)`) and the new one edits that call. `enabled: false` removes lens and
+/// view.
 #[test]
 fn font_view_koma_and_fontspec() {
     let text = "% !TeX program = lualatex\n\\documentclass{scrartcl}\n\\usepackage{fontspec}\n\\setmainfont{Libertinus Serif}\n\\begin{document}\nText\n\\end{document}\n";
@@ -9003,12 +8924,10 @@ fn font_view_koma_and_fontspec() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// What the printer writes reuses the document's own commands, decided by run facts: an
-/// inserted `TinyNet`, the whole body of `\model`, becomes `\model` only where plain text leads
-/// back to a character the run typeset as word prose (a sentence, `\textbf`'s argument). It stays
-/// in verbatim (`\verb`, `verbatim`), a URL (typewriter), math, a comment, an argument the run
-/// never typeset (`\label`, a command dropping its argument), and where it already stood (only
-/// inserted text changes). Pins the source-shape scan that rewrote all of these.
+/// What the printer writes reuses the document's commands, decided by run facts: an inserted `TinyNet`, the whole
+/// body of `\model`, becomes `\model` only where plain text leads back to a character the run typeset as word prose
+/// (a sentence, `\textbf`'s argument). It stays in verbatim, a URL (typewriter), math, a comment, an argument the run
+/// never typeset (`\label`), and where it already stood. Pins the source-shape scan that rewrote all of these.
 #[test]
 fn printer_writes_the_documents_macros() {
     let lines = [
@@ -9097,10 +9016,9 @@ fn printer_notes_a_written_repeat() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: closing a buffer without saving discards its text, so the
-/// runs of the documents that read the file read the disk again. Pins the
-/// overlay keeping the closed buffer: `\foo` stayed defined by text the
-/// editor had thrown away, a finding a fresh run reports went missing.
+/// Closing a buffer without saving discards its text, so runs of documents reading the file read the disk again.
+/// Bug pinned: the overlay kept the closed buffer, so `\foo` stayed defined by text the editor had thrown away and a
+/// fresh run's finding went missing.
 #[test]
 fn closing_an_unsaved_buffer_reads_the_file_from_disk_again() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-close-unsaved-{}", std::process::id()));
@@ -9132,10 +9050,8 @@ fn closing_an_unsaved_buffer_reads_the_file_from_disk_again() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a document closed and opened again with the same text gets
-/// its diagnostics again, even when the run is the one kept for that text.
-/// Pins the kept-run path republishing only diagnostics it had sent before:
-/// close dropped them, so the reopened document showed no findings at all.
+/// A document closed and reopened with the same text gets its diagnostics again, even when the run is the kept
+/// one. Bug pinned: the kept-run path republished only diagnostics it had sent before, and close dropped them.
 #[test]
 fn a_reopened_document_gets_its_diagnostics_again() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\foo\n\\end{document}\n";
@@ -9154,10 +9070,9 @@ fn a_reopened_document_gets_its_diagnostics_again() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a finished run kept for the open texts stands only while the
-/// files it read from disk stand too. Pins the run memo keyed by the open
-/// texts alone: `chap.tex` lost `\def\foo{}` on disk, the reopened document
-/// got the old run back and missed the `\foo` finding a fresh run reports.
+/// A finished run kept for the open texts stands only while the files it read from disk stand. Bug pinned: the run
+/// memo keyed by open texts alone: `chap.tex` lost `\def\foo{}` on disk and the reopened document got the old run,
+/// missing the `\foo` finding a fresh run reports.
 #[test]
 fn a_kept_run_reads_a_file_changed_on_disk_again() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-kept-disk-{}", std::process::id()));
@@ -9181,10 +9096,9 @@ fn a_kept_run_reads_a_file_changed_on_disk_again() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a run that looked for a file and did not find it stands only
-/// while the file stays missing. Pins the kept run checking only the files it
-/// read: `chap.tex` appears on disk with `\def\foo{}`, the reopened document
-/// got the old run back, whose `\IfFileExists` took the missing branch.
+/// A run that looked for a file and did not find it stands only while the file stays missing. Bug pinned: the kept
+/// run checked only files it read, so `chap.tex` appearing with `\def\foo{}` left the old run, whose `\IfFileExists`
+/// took the missing branch.
 #[test]
 fn a_kept_run_looks_again_for_a_file_now_there() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-kept-absent-{}", std::process::id()));
@@ -9207,7 +9121,7 @@ fn a_kept_run_looks_again_for_a_file_now_there() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a reopen with nothing changed, the open texts nor the files
+/// A reopen with nothing changed, the open texts nor the files
 /// read from disk, gets the kept run back: checking the reads costs a stat
 /// per file, no analysis. Pins the check of the reads rerunning every reopen.
 #[test]
@@ -9238,10 +9152,9 @@ fn an_unchanged_reopen_runs_nothing() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: an open file the document stops reading (its `\input` is
-/// commented out) is no longer that run's: it runs again, as no root's, the
-/// way a fresh server sees it. Pins the open file keeping the findings of the
-/// last run that read it, a stale set no fresh run would publish.
+/// An open file the document stops reading (its `\input` is commented out) is no longer that run's: it runs again
+/// as no root's, as a fresh server sees it. Bug pinned: the file kept the findings of the last run that read it, a
+/// stale set no fresh run publishes.
 #[test]
 fn an_open_file_the_document_stops_reading_runs_again() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-unread-{}", std::process::id()));
@@ -9271,10 +9184,9 @@ fn an_open_file_the_document_stops_reading_runs_again() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a chapter's root that read it before and stops at a budget this time
-/// (an edit put a long loop before `\input{chap}`) still owns the chapter. Pins the
-/// fallback: the session ran the chapter alone in a made-up document, with no `.aux`,
-/// and published a certain undefined reference for `\ref{sec:a}` (lspsync).
+/// A chapter's root that read it before and stops at a budget this time (a long loop before `\input{chap}`) still
+/// owns the chapter. Bug pinned: the session ran the chapter alone in a made-up document without `.aux` and published
+/// a certain undefined reference for `\ref{sec:a}` (lspsync).
 #[test]
 fn a_chapter_whose_root_stopped_at_a_budget_keeps_its_root() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-stopped-root-{}", std::process::id()));
@@ -9332,10 +9244,9 @@ fn a_chapter_whose_root_stopped_at_a_budget_keeps_its_root() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a file no root reads runs inside a root, read where the
-/// root's preamble ends, so that run's findings of the root are not the
-/// root's. Pins the run publishing them for the root as well: `loose.tex`
-/// defines `\foo` there, and the root's undefined `\foo` went missing.
+/// A file no root reads runs inside a root, read where the root's preamble ends, so that run's findings of the root
+/// are not the root's. Bug pinned: the run published them for the root too: `loose.tex` defines `\foo` there, and the
+/// root's undefined `\foo` went missing.
 #[test]
 fn a_file_no_root_reads_publishes_only_its_own_findings() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-orphan-own-{}", std::process::id()));
@@ -9373,11 +9284,9 @@ fn a_file_no_root_reads_publishes_only_its_own_findings() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: the editor's build runs bibtex again when an open `.bib`
-/// changes, as latexmk does: an entry removed there leaves its `\cite`
-/// undefined. Pins the build keeping the last `.bbl` after a `.bib` edit:
-/// the session reported the new entry uncited but not `knuth` undefined,
-/// which a fresh `satex lint` reports.
+/// The editor's build runs bibtex again when an open `.bib` changes, as latexmk does: an entry removed there
+/// leaves its `\cite` undefined. Bug pinned: the build kept the last `.bbl`, so the session reported the new entry
+/// uncited but not `knuth` undefined, which a fresh `satex lint` reports.
 #[test]
 fn an_entry_removed_from_an_open_bib_file_leaves_its_citation_undefined() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-bib-edit-{}", std::process::id()));
@@ -9411,10 +9320,9 @@ fn an_entry_removed_from_an_open_bib_file_leaves_its_citation_undefined() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: an `\include` commented out no longer brings its chapter's `.aux` in, so
-/// a reference to a label there is undefined, as a fresh `satex lint` says. Pins the
-/// editor's build keeping the last build's files as they were: a reference to the
-/// chapter's label stayed defined (big40: 32 undefined references missing).
+/// An `\include` commented out no longer brings its chapter's `.aux` in, so a reference to a label there is
+/// undefined, as a fresh `satex lint` says. Bug pinned: the build kept the last build's files, so the label stayed
+/// defined (big40: 32 undefined references missing).
 #[test]
 fn an_include_commented_out_leaves_its_labels_undefined() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-include-off-{}", std::process::id()));
@@ -9441,11 +9349,9 @@ fn an_include_commented_out_leaves_its_labels_undefined() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a definition history names the `\let` copy a package keeps of
-/// the meaning it replaces, whether the package ran or was replayed from its
-/// cache. Pins the copy found by pointer identity only: replayed bodies are
-/// copies of their own, so a fresh server's hover of `\maketitle` lost
-/// "saves the old meaning as `\HyOrg@maketitle`" that a long session showed.
+/// A definition history names the `\let` copy a package keeps of the meaning it replaces, whether the package ran
+/// or was replayed from its cache. Bug pinned: the copy was found by pointer identity only, so a fresh server's hover
+/// of `\maketitle` lost "saves the old meaning as `\HyOrg@maketitle`".
 #[test]
 fn a_definition_history_names_the_saved_copy_from_a_cached_package() {
     let text = "\\documentclass{article}\n\\usepackage{hyperref}\n\\begin{document}\n\\maketitle\n\\end{document}\n";
@@ -9460,11 +9366,9 @@ fn a_definition_history_names_the_saved_copy_from_a_cached_package() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: in the page's server (`satex lsp --lines`, the browser's one thread) a question
-/// about the text gives way to a newer text: the newer text's run never waits for it. Pins
-/// `probe::abandonable` in the batch server: a scope query of a text a newer one replaced answers
-/// `null` (begun, it would unwind at its next pause: in the playground a hover or a completion
-/// held the next keystroke's run up to 0.3 s), and the same query after the newest text's run
+/// In the page's server (`satex lsp --lines`, the browser's one thread) a question about the text gives way to a
+/// newer text. Pins `probe::abandonable`: a scope query of a replaced text answers `null` (begun, it would unwind at
+/// its next pause and hold the next keystroke's run up to 0.3 s), and the same query after the newest text's run
 /// answers in full.
 #[test]
 fn a_question_gives_way_to_a_newer_text_in_the_page_server() {
@@ -9554,10 +9458,10 @@ fn shapes_of(tag: &str, text: &str, labels: &[&str]) -> Vec<(String, String)> {
     found
 }
 
-/// `\\section` reads its `*`, `[…]` and `{…}` only later, through `\\@startsection`, `\\secdef` and
-/// `\\@dblarg`: its item shows that whole shape and writes the braces with the caret inside. Pins: the
-/// signature came from the macro's own (empty) parameter text, so `\\section` came bare while
-/// `\\sectionmark{⟨arg⟩}` beside it had one (the screenshot of 2026-11-21).
+/// `\\section` reads its `*`, `[…]` and `{…}` only later, through `\\@startsection`, `\\secdef` and `\\@dblarg`:
+/// its item shows that whole shape and writes the braces with the caret inside. Bug pinned: the signature came from
+/// the macro's own empty parameter text, so `\\section` came bare while `\\sectionmark{⟨arg⟩}` had one (screenshot of
+/// 2026-11-21).
 #[test]
 fn sectioning_items_carry_star_optional_and_title() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\secti\n\\subsecti\n\\end{document}\n";
@@ -9568,9 +9472,9 @@ fn sectioning_items_carry_star_optional_and_title() {
     }
 }
 
-/// `\\includegraphics` of graphicx takes a star and two optional arguments (its keys, or graphics'
-/// lower-left/upper-right pair) before its file: all shown, the snippet writes the file argument, named
-/// by the role the run gives it. Pins: the optional items were lost with the hand-off to `\\Gin@ii`.
+/// graphicx's `\\includegraphics` takes a star and two optional arguments (keys, or graphics' lower-left/upper-right
+/// pair) before its file: all shown, and the snippet writes the file argument, named by its role in the run. Bug
+/// pinned: the optional items were lost with the hand-off to `\\Gin@ii`.
 #[test]
 fn includegraphics_item_carries_its_optional_arguments() {
     let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegr\n\\end{document}\n";
@@ -9580,9 +9484,9 @@ fn includegraphics_item_carries_its_optional_arguments() {
     assert!(snippet.starts_with("includegraphics{${1:") && !snippet.contains('['), "{snippet}");
 }
 
-/// An ltcmd command's arguments, each kind in its own brackets: `s O{…} m d() r<>` shows
-/// `*[⟨options⟩]{⟨arg⟩}(⟨arg⟩)<⟨arg⟩>`, and the snippet writes the mandatory and the required delimited
-/// ones. Pins: the probe took `d()`'s `(` for a flag (`t(`), since alone it reads to the end of the text.
+/// An ltcmd command's arguments show each kind in its own brackets: `s O{…} m d() r<>` is
+/// `*[⟨options⟩]{⟨arg⟩}(⟨arg⟩)<⟨arg⟩>`, and the snippet writes the mandatory and required delimited ones. Bug pinned:
+/// the probe took `d()`'s `(` for a flag (`t(`), since alone it reads to the text's end.
 #[test]
 fn document_command_items_carry_their_delimiters() {
     if !crate::support::kernel_has("\\NewDocumentCommand") {
@@ -9593,9 +9497,9 @@ fn document_command_items_carry_their_delimiters() {
     assert_eq!(found[0], ("*[⟨options⟩]{⟨arg⟩}(⟨arg⟩)<⟨arg⟩>".to_string(), "qx{${1:arg}}<${2:arg}>$0".to_string()));
 }
 
-/// A `\\def` with delimiters reads exactly its parameter text: the item shows `(⟨arg⟩,⟨arg⟩)` and writes
-/// the parentheses and the comma, a tab stop per argument. Pins: a delimited usage had no signature and
-/// the snippet was `pt{$1}{$2}`, braces the macro never reads.
+/// A `\\def` with delimiters reads exactly its parameter text: the item shows `(⟨arg⟩,⟨arg⟩)` and writes the
+/// parentheses and comma, a tab stop per argument. Bug pinned: a delimited usage had no signature and the snippet
+/// was `pt{$1}{$2}`, braces the macro never reads.
 #[test]
 fn delimited_def_items_write_their_delimiters() {
     let text = "\\documentclass{article}\n\\def\\pt(#1,#2){#1#2}\n\\begin{document}\n\\pt\n\\end{document}\n";
@@ -9603,11 +9507,10 @@ fn delimited_def_items_write_their_delimiters() {
     assert_eq!(found[0], ("(⟨arg⟩,⟨arg⟩)".to_string(), "pt(${1:arg},${2:arg})$0".to_string()));
 }
 
-/// `\\caption` outside a float raises an error and gobbles its own arguments, so a probe at the end of
-/// the run sees it read nothing; inside a figure it reads `[…]{…}`. Its item should show that shape.
-/// Red (owner complshape): the probe's environments (`candidate_environments`, by call-graph overlap)
-/// never include `figure`, and the observed call shape ends at `\\refstepcounter`'s definition
-/// (`Machine::define` calls `finish_shape`) before `\\@dblarg` reads.
+/// `\\caption` outside a float errors and gobbles its arguments, so a probe at the run's end sees it read nothing,
+/// while inside a figure it reads `[…]{…}`. Its item should show that shape. Red (owner complshape): the probe's
+/// environments (`candidate_environments`, by call-graph overlap) never include `figure`, and the observed call
+/// shape ends at `\\refstepcounter`'s definition (`Machine::define` calls `finish_shape`) before `\\@dblarg` reads.
 #[test]
 fn caption_item_carries_its_shape() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\begin{figure}\\caption[s]{x}\\end{figure}\n\\capti\n\\end{document}\n";
@@ -9615,10 +9518,9 @@ fn caption_item_carries_its_shape() {
     assert_eq!(found[0].0, "[⟨options⟩]{⟨arg⟩}");
 }
 
-/// Intuition: the class dialog offers what the class's own code declares (`\DeclareOption`), says
-/// the version its file gives, and the header line it shows is what the snapshot printer writes;
-/// written, the class runs with the option. Pins the round trip options in, header line out,
-/// class seeing them (src/lsp/plugins/class.rs).
+/// The class dialog offers what the class's code declares (`\DeclareOption`), says the version its file gives, and
+/// shows the header line the snapshot printer writes. Written, the class runs with the option. Pins the round trip
+/// options in, header line out, class seeing them (src/lsp/plugins/class.rs).
 #[test]
 fn class_options_round_trip() {
     if !crate::support::installed() {
@@ -9655,9 +9557,9 @@ fn class_options_round_trip() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: an editor's New document command lists the templates, prints the header line for
-/// chosen options with the snapshot printer, and writes the project where it is told to. Pins
-/// `satex/templates` and `satex/newDocument` (as a request and as an executed command).
+/// An editor's New document command lists the templates, prints the header line for chosen options with the
+/// snapshot printer, and writes the project where told. Pins `satex/templates` and `satex/newDocument` (request and
+/// executed command).
 #[test]
 fn new_document_command() {
     if !crate::support::installed() {
@@ -9683,12 +9585,10 @@ fn new_document_command() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: the caret tells where the next edit comes. A request at the caret (a code action,
-/// as an editor sends when it moves) has the idle server place that line's checkpoints, so
-/// the first word typed there runs none of the text before it (`placedSteps` of
-/// `satex/runInfo` is 0, the run resumed at the edited line). Without the request the same
-/// edit first runs the text from the last checkpoint before it.
-/// Pins: the first edit at a place paid for that run while the user waited (5 s on a thesis).
+/// The caret tells where the next edit comes. A request at the caret (a code action, as an editor sends on
+/// moving) has the idle server place that line's checkpoints, so the first word typed there runs none of the text
+/// before it (`placedSteps` of `satex/runInfo` is 0). Without it the same edit first runs from the last checkpoint.
+/// Pins the first edit at a place paying for that run while the user waited (5 s on a thesis).
 #[test]
 fn a_request_at_the_caret_places_the_checkpoints_of_the_next_edit() {
     let words = "Some words that fill a paragraph of text across a few lines on the page here";
@@ -9730,9 +9630,8 @@ fn a_request_at_the_caret_places_the_checkpoints_of_the_next_edit() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a column spec with `>{…}` (array's per-column code) and a paragraph column is still a
-/// table: the editor offers "Edit table…" on it. Pins the lens missing on
-/// `l>{\centering\arraybackslash}p{.45\linewidth}` (user 2026-11-22).
+/// A column spec with `>{…}` (array's per-column code) and a paragraph column is still a table: the editor offers
+/// "Edit table…". Pins the lens missing on `l>{\centering\arraybackslash}p{.45\linewidth}` (user 2026-11-22).
 #[test]
 fn a_table_with_array_column_code_has_the_table_lens() {
     for array in ["\\usepackage{array}\n", ""] {
@@ -9749,10 +9648,9 @@ fn a_table_with_array_column_code_has_the_table_lens() {
     }
 }
 
-/// Intuition: the names of one write are resolved together. `\node` and `\draw` exist only inside
-/// the `tikzpicture` tikz is loaded for: the call runs clean under tikz, so they load nothing of
-/// their own. Pins Insert ▸ TikZ picture loading `pgflibraryplotmarks` beside tikz, after seconds of
-/// probes for `\node` alone.
+/// The names of one write are resolved together. `\node` and `\draw` exist only inside the `tikzpicture` tikz is
+/// loaded for: the call runs clean under tikz, so they load nothing of their own. Pins Insert ▸ TikZ picture loading
+/// `pgflibraryplotmarks` beside tikz after seconds of probes for `\node` alone.
 #[test]
 fn snapshot_load_of_a_picture_is_its_package_only() {
     let text = "\\documentclass{article}\n\\begin{document}\nHello.\n\n\\end{document}\n";
@@ -9767,10 +9665,10 @@ fn snapshot_load_of_a_picture_is_its_package_only() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: an insert's text never waits for probe runs. With `later`, the printer writes the picture
-/// at once and hands back the names it would ask the installation for; a second request chooses their
-/// loads by the same probes. Pins Insert ▸ TikZ picture writing nothing for 3-9 s in the playground while
-/// `provider_for` ran tikz with the call, twice.
+/// An insert's text never waits for probe runs. With `later`, the printer writes the picture at once and returns
+/// the names it would ask the installation for, and a second request chooses their loads by the same probes. Pins
+/// Insert ▸ TikZ picture writing nothing for 3-9 s in the playground while `provider_for` ran tikz with the call,
+/// twice.
 #[test]
 fn snapshot_later_writes_the_text_before_its_probed_loads() {
     let text = "\\documentclass{article}\n\\begin{document}\nHello.\n\n\\end{document}\n";
@@ -9803,10 +9701,9 @@ fn snapshot_later_writes_the_text_before_its_probed_loads() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The document information manager edits the title page and the PDF's properties in one place.
-/// A field edits the last call of its command, and a command the document lacks gets a new call before
-/// `\begin{document}`: here the date, and a `\hypersetup` that loads hyperref. The PDF properties left
-/// empty show what the run's metadata gives instead.
+/// The document information manager edits the title page and the PDF's properties in one place. A field edits
+/// the last call of its command, and a missing command gets a new call before `\begin{document}`: here the date and a
+/// `\hypersetup` that loads hyperref. Empty PDF properties show what the run's metadata gives.
 #[test]
 fn information_manager_writes_the_title_page_and_the_pdf_properties() {
     let text = "\\documentclass{article}\n\\title{Old}\n\\author{A. Name}\n\\begin{document}\n\\maketitle\nText\n\\end{document}\n";
@@ -9829,9 +9726,9 @@ fn information_manager_writes_the_title_page_and_the_pdf_properties() {
 }
 
 /// The accessibility manager's record of a graphic in a figure with acmart's `\Description`
-/// (`tests/fixtures/documents/acmart_description`): the description, whose text never reaches
-/// the tagged PDF, shows in the detail, and an action writes it as the call's `alt`. The figure
-/// without one offers no such action. Before, the record said only "no alternative text".
+/// (`tests/fixtures/documents/acmart_description`): the description, which never reaches the tagged PDF, shows in the
+/// detail, and an action writes it as the call's `alt`. A figure without one offers no such action. Before, the
+/// record said only "no alternative text".
 #[test]
 fn tagging_manager_offers_the_description_as_alt_text() {
     if !crate::support::tagging_installed() {
@@ -9862,9 +9759,8 @@ fn tagging_manager_offers_the_description_as_alt_text() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a server whose editor is gone exits by itself, though its input pipe stays
-/// open (an editor killed hard, or a window whose extension host outlived it).
-/// Bug it pins: stale `satex lsp` processes of closed or replaced editors lived on for days
+/// A server whose editor is gone exits by itself though its input pipe stays open (an editor killed hard, or a
+/// window whose extension host outlived it). Bug pinned: stale `satex lsp` processes of closed editors lived for days
 /// and held gigabytes of swap.
 #[cfg(unix)]
 #[test]
@@ -9950,11 +9846,10 @@ fn hover_shows_the_comment_of_the_documents_own_macro() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a jump into the kernel opens `latex.ltx` as a document of its own, and a jump from
-/// there means what the document's run made of the name. Pins: every Ctrl+click inside
-/// `latex.ltx` found nothing, as the file was asked of its own run (2026-12-17). Also: opened while
-/// a run went on it was not known to the answers given meanwhile, and between runs the jump waited
-/// for a run of `latex.ltx` as a document, nearly two minutes.
+/// A jump into the kernel opens `latex.ltx` as a document of its own, and a jump from there means what the
+/// document's run made of the name. Bug pinned: every Ctrl+click inside `latex.ltx` found nothing, as the file was
+/// asked of its own run (2026-12-17). Also, opened mid-run it was unknown to answers given meanwhile, and between
+/// runs the jump waited nearly two minutes for a run of `latex.ltx` as a document.
 #[test]
 fn a_definition_inside_a_file_the_document_read_jumps_on() {
     let doc = "\\documentclass{article}\n\\begin{document}\n\\textbf{b}\n\\end{document}\n";
@@ -9976,10 +9871,9 @@ fn a_definition_inside_a_file_the_document_read_jumps_on() {
     assert!(next.as_array().is_some_and(|a| !a.is_empty()), "\\bfseries from {kernel}:{line}: {next}");
 }
 
-/// Intuition: brackets after `\begin{…}` are a placement only when they hold `\@xfloat`'s letters;
-/// a key list (tcolorbox's `[title=Hi, colframe=red]`, a float only with its `float` key) gets no
-/// placement card, so no toggle rewrites it. Pins: the `h` toggle wrote `[title=i, colframe=redh]`
-/// (2026-12-17).
+/// Brackets after `\begin{…}` are a placement only when they hold `\@xfloat`'s letters. A key list (tcolorbox's
+/// `[title=Hi, colframe=red]`, a float only with `float`) gets no placement card, so no toggle rewrites it. Bug
+/// pinned: the `h` toggle wrote `[title=i, colframe=redh]` (2026-12-17).
 #[test]
 fn a_key_list_after_a_float_begin_is_no_placement() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\begin{figure}[title=Hi, colframe=red]\nx\n\\end{figure}\n\\end{document}\n";
@@ -9992,10 +9886,9 @@ fn a_key_list_after_a_float_begin_is_no_placement() {
     assert!(!md.contains("Placement") && !md.contains("satex.applyEdit"), "{md}");
 }
 
-/// Intuition: a package option is declared by any of LaTeX's option mechanisms: `\DeclareOption`,
-/// a keyval key processed as options (hyperref's `\KV@Hyp@colorlinks`) or an l3keys key
-/// (xcolor's `xcolor/dvipsnames`). Pins hovers on real options saying "not declared by hyperref:
-/// passed to its handler" (2026-12-17).
+/// A package option is declared by any of LaTeX's option mechanisms: `\DeclareOption`, a keyval key processed as
+/// options (hyperref's `\KV@Hyp@colorlinks`) or an l3keys key (xcolor's `xcolor/dvipsnames`). Bug pinned: hovers on
+/// real options said "not declared by hyperref: passed to its handler" (2026-12-17).
 #[test]
 fn an_option_declared_as_a_key_is_declared() {
     if !crate::support::installed() {
@@ -10026,10 +9919,9 @@ fn units(s: &str) -> u64 {
     s.encode_utf16().count() as u64
 }
 
-/// Intuition: satex columns are bytes under pdfLaTeX and characters under XeTeX and LuaTeX, an LSP
-/// column counts UTF-16 units. Pins the document link, the colour swatch and a label completion
-/// after an umlaut and an emoji, which were shifted by the difference, and the signature help with
-/// the caret before a closing brace, which was empty.
+/// satex columns are bytes under pdfLaTeX and characters under XeTeX and LuaTeX, an LSP column counts UTF-16
+/// units. Bug pinned: the document link, colour swatch and label completion after an umlaut and an emoji were
+/// shifted by the difference, and signature help with the caret before a closing brace was empty.
 fn columns_case(engine: &str) {
     let text = columns_text(engine);
     let (mut server, uri, _, dir) = open_loaded(&format!("cols-{engine}"), &text);
@@ -10069,9 +9961,9 @@ fn columns_after_non_ascii_text_under_lualatex() {
     columns_case("lualatex");
 }
 
-/// Intuition: a manager's lens, hover link and action promise a manager with something in it, and
-/// the cheap test behind them (`has_manager`) must agree with the manager itself. Pins an index
-/// lens on `\printindex` with no `\index` entry and the lens missing with one.
+/// A manager's lens, hover link and action promise a manager with something in it, and the cheap test behind
+/// them (`has_manager`) must agree with the manager itself. Bug pinned: an index lens on `\printindex` with no
+/// `\index` entry, and the lens missing with one.
 #[test]
 fn a_manager_lens_agrees_with_the_manager() {
     let doc = |body: &str| {

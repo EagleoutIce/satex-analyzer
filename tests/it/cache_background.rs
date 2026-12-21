@@ -16,8 +16,7 @@ fn scratch(name: &str) -> PathBuf {
     )
 }
 
-/// The mini tree, with the commands of the preamble a package is prepared
-/// in (`\\documentclass{article}` … `\\begin{document}`) doing nothing.
+/// The mini tree, with `\documentclass`, `\begin` and `\end` made no-ops for a package's preamble.
 pub(crate) fn tree(dir: &Path) -> PathBuf {
     let tree = crate::support::mini_texmf(dir);
     let kernel = tree.join("tex/latex/base/latex.ltx");
@@ -43,12 +42,9 @@ fn files(dir: &Path, part: &str) -> Vec<String> {
     found
 }
 
-/// The builder prepares the kernel and then the packages, and stamps the
-/// directory done; run again it finds everything fresh, which is what makes
-/// it resumable after a stop or a crash. It takes no build lock at all, so
-/// a foreground run missing the same cache has nothing to wait on (it
-/// builds the cache itself); a foreground run leaves its build lock behind,
-/// which shows the check would see one.
+/// The builder prepares the kernel, then the packages, and stamps the directory done. A rerun
+/// finds all fresh, so a stop or crash resumes. The builder takes no build lock. A foreground
+/// run does, which shows the check would see one.
 #[test]
 fn the_builder_prepares_kernel_and_packages_resumes_and_takes_no_build_lock() {
     let (dir, cfg) = setup("build");
@@ -78,11 +74,9 @@ fn the_builder_prepares_kernel_and_packages_resumes_and_takes_no_build_lock() {
     assert!(!files(&dir.join("foreground"), "building.lock").is_empty(), "the contrast: a foreground run locks");
 }
 
-/// One builder per cache directory: a second one, while the first holds the
-/// background lock, ends at once without building anything, so a builder
-/// started twice (two terminals, the editor) never doubles the work.
-/// `satex cache stop` then marks it stopped, and the next builder run by
-/// hand clears the mark and resumes.
+/// One builder per cache directory: a second one ends at once while the first holds the lock,
+/// so a builder started twice never doubles the work. `satex cache stop` marks it stopped, and
+/// the next run by hand clears the mark.
 #[test]
 fn a_second_builder_ends_at_once_and_stop_holds_until_resumed() {
     let (dir, cfg) = setup("single");
@@ -104,11 +98,9 @@ fn a_second_builder_ends_at_once_and_stop_holds_until_resumed() {
     assert_eq!(background::status(&cache).0, "done");
 }
 
-/// Intuition: builders for the default cache directory share one lock per user on the machine,
-/// so runs under many `XDG_CACHE_HOME`s (scripts, probes) start one builder, not one each.
-/// With that lock held, a run that would start one starts none and leaves no state, so a later
-/// run starts it. Pins one detached builder per cache directory: 29 of them at once took the
-/// machine's cores.
+/// Intuition: default-directory builders share one machine lock, so runs under many
+/// `XDG_CACHE_HOME`s start one builder, not one each. Pins that: 29 detached builders at once
+/// took the machine's cores.
 #[test]
 fn builders_of_other_default_directories_wait_for_the_one_that_runs() {
     let dir = scratch("machine");
@@ -151,8 +143,7 @@ fn command(dir: &Path, global: &str) -> std::process::Command {
     let config = dir.join("config");
     std::fs::create_dir_all(config.join("satex")).unwrap();
     std::fs::write(config.join("satex/satex.yaml"), global).unwrap();
-    // The same in the run's folder, over the satex.yaml of this repository
-    // above it; the builder, at the root, reads the global one alone.
+    // Also in the run's folder, over this repository's satex.yaml. The builder at the root reads the global one alone.
     std::fs::write(dir.join("satex.yaml"), global).unwrap();
     let mut command = crate::support::satex();
     command
@@ -191,11 +182,9 @@ pub(crate) fn settle(cache: &Path) -> String {
     background::status(cache).0
 }
 
-/// With `cache.background: yes` an ordinary run spawns the detached
-/// builder and returns without waiting for it; the builder then prepares
-/// the kernel and `demo` into the cache directory and stamps it done. A
-/// later run with the stamp starts nothing. Without a terminal the
-/// question (`ask`) is never put and the config never written.
+/// With `cache.background: yes` a run spawns the detached builder without waiting, and the
+/// builder stamps the cache done. A later run starts nothing. Without a terminal, `ask` is
+/// never put and the config never written.
 #[test]
 fn a_run_starts_the_builder_without_waiting_and_never_asks_off_a_terminal() {
     let dir = scratch("spawn");
@@ -225,9 +214,8 @@ fn a_run_starts_the_builder_without_waiting_and_never_asks_off_a_terminal() {
     assert!(text.contains("background") && text.contains("done · cache.background: yes"), "{text}");
 }
 
-/// The size bound: with the directory at `limits.cache_size` the builder
-/// stores no package and ends `full`, not `done`, and it evicts nothing to
-/// make room: a cache a document left stays.
+/// At `limits.cache_size` the builder stores nothing and ends `full`, evicting nothing: a
+/// document's cache stays.
 #[test]
 fn a_full_directory_ends_the_builder_full_and_evicts_nothing() {
     let (dir, mut cfg) = setup("bound");
@@ -245,8 +233,8 @@ fn a_full_directory_ends_the_builder_full_and_evicts_nothing() {
     assert!(files(&cache, "package-demo").is_empty(), "stored past the bound");
 }
 
-/// A stop given while a run starts the builder is not lost: the builder a
-/// run started ends at once on it, and only one run by hand clears it.
+/// A stop given while a run starts the builder holds: the started builder ends at once, until
+/// a run by hand clears it.
 #[test]
 fn a_stop_during_start_holds() {
     let (dir, cfg) = setup("stop-start");
@@ -262,8 +250,7 @@ fn a_stop_during_start_holds() {
     assert!(String::from_utf8(out).unwrap().contains("done:"));
 }
 
-/// `SATEX_CACHE` relative to the run's folder: the builder, which runs at
-/// the root, still builds into that folder's cache, not one below `/`.
+/// A relative `SATEX_CACHE` reaches the builder, which runs at the root, as this folder's cache.
 #[test]
 fn a_relative_cache_directory_reaches_the_builder_absolute() {
     let dir = scratch("relative");

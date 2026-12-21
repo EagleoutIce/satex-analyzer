@@ -1,5 +1,5 @@
-//! `satex::queries::rename`: a rename has to move every name one declaration made
-//! from one key, and every site that spells it, or refuse.
+//! `satex::queries::rename`: a rename moves every name one declaration made from
+//! a key, and every site spelling it, or refuses.
 
 use crate::support::installed;
 use satex::analysis::machine::{Analysis, Machine};
@@ -119,8 +119,8 @@ fn a_counter_moves_with_the_names_it_allocates() {
     }
 }
 
-/// An environment the kernel defines is no key of the project: a rename would change only its
-/// uses, so it is refused, saying who defines it.
+/// An environment the kernel defines is no project key: a rename would change
+/// only its uses, so it is refused, naming its definer.
 #[test]
 fn a_kernel_environment_is_refused() {
     if !installed() {
@@ -138,10 +138,9 @@ fn a_kernel_environment_is_refused() {
     }
 }
 
-/// A `\ref` inside another command's argument is a site of the key too.
-/// Pins that its occurrence stands at the `\ref`, not at the outer call
-/// (`\footnote`, `\textbf`) whose own argument is not the key: the rename
-/// used to skip both and leave the references dangling.
+/// A `\ref` inside another command's argument is a site of the key too. Its
+/// occurrence stands at the `\ref`, not at the outer call (`\footnote`,
+/// `\textbf`). The rename used to skip both and leave the references dangling.
 #[test]
 fn a_label_moves_with_references_in_arguments() {
     if !installed() {
@@ -157,9 +156,10 @@ fn a_label_moves_with_references_in_arguments() {
     assert_eq!(sites, ["3:19=s:two", "4:22=s:two", "5:17=s:two"]);
 }
 
-/// A key moves wherever it is written: in a display (amsmath reads the label late), in a list, in
-/// the body of a macro that ran. Bug pinned: those sites were left out without a word and the
-/// references dangled. A key no one wrote, as `\figref{c}` builds it, refuses the rename.
+/// A key moves wherever it is written: in a display (amsmath reads the label
+/// late), in a list, in a macro body that ran. Bug pinned: those sites were
+/// skipped silently and the references dangled. A key no one wrote, as
+/// `\figref{c}` builds it, refuses the rename.
 #[test]
 fn a_key_moves_at_every_site_or_is_refused() {
     if !installed() || !crate::support::installed_file_has("cleveref.sty", "") {
@@ -193,10 +193,11 @@ fn a_longer_key_in_a_body_stays() {
     assert_eq!(rename(&fixture, 2, 13, "step", false, "phase").unwrap(), ["2:13=phase", "3:49=phase", "5:14=phase"]);
 }
 
-/// Labels, citations and counters are namespaces of their own: one word may name one of each, and
-/// a rename moves only the one under the cursor. A citation moves with its database entry and the
-/// fields that name it. Bugs pinned: renaming a label moved the citations of that name, and the
-/// entry kept the old key, so every `\cite` became undefined without a word.
+/// Labels, citations and counters are separate namespaces: one word may name one
+/// of each, and a rename moves only the one under the cursor. A citation moves
+/// with its database entry and the fields naming it. Bugs pinned: renaming a
+/// label moved the citations of that name, and the entry kept the old key, so
+/// every `\cite` became undefined silently.
 #[test]
 fn a_rename_stays_in_its_namespace_and_reaches_the_database() {
     if !installed() {

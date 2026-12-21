@@ -1,6 +1,5 @@
-//! Layering: a module may only use modules of its own layer or below. The
-//! violations that exist today are listed; a new one fails, a fixed one must
-//! leave the list (so it only shrinks).
+//! Layering: a module may use only modules of its own layer or below. Existing
+//! violations are listed: a new one fails, a fixed one must leave the list.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -100,10 +99,10 @@ fn modules_use_only_their_own_layer_or_below() {
     );
 }
 
-/// Intuition: a workflow's token may do what its job needs and no more, and no job runs code that
-/// may have changed since it was reviewed. The hole: the release's builds could write to the
-/// repository, the site's build ran a script from another project's branch, and released binaries
-/// were built without the lock file.
+/// Intuition: a workflow token does what its job needs and no more, and no job
+/// runs code changed since review. The holes: release builds could write to the
+/// repository, the site build ran a script from another project's branch, and
+/// released binaries skipped the lock file.
 #[test]
 fn workflows_have_least_rights_and_run_fixed_code() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");

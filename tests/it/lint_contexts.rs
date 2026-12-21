@@ -1,11 +1,10 @@
-//! Every prose rule against the contexts that are not prose.  Each rule's
-//! trigger (`lint_triggers.txt`) is set once per context: in plain prose and
-//! in a footnote it must be found, wrapped in math, code, a key, a URL or a
-//! comment it must not, and neither where the word the rule decides by (`@`)
-//! is a formula, code or a key.  One document per context holds every
-//! trigger as a paragraph of its own, so a finding belongs to the trigger
-//! whose line it stands on.  `scripts/lint-sweep.py` runs the same table
-//! through the CLI and prints it per rule.
+//! Every prose rule against the contexts that are not prose. Each rule's trigger
+//! (`lint_triggers.txt`) is set once per context: in prose and in a footnote it must
+//! be found; wrapped in math, code, a key, a URL or a comment it must not be, and
+//! neither where the word the rule decides by (`@`) is a formula, code or a key.
+//! One document per context holds each trigger as its own paragraph, so a finding
+//! belongs to the trigger whose line it stands on. `scripts/lint-sweep.py` runs the
+//! same table through the CLI and prints it per rule.
 
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Load};
@@ -22,18 +21,16 @@ fn triggers() -> Vec<(&'static str, &'static str, &'static str)> {
         .collect()
 }
 
-/// Rules that read formulas, a hand-set quantity (worst in math) and a dash
-/// (minus signs in math): inside math they are right to speak.
+/// Rules that read formulas, a hand-set quantity or a dash: inside math they are right to speak.
 const MATH_RULES: &[&str] =
     &["math-operator-name", "math-punctuation", "dimension-times", "ellipsis-dots", "hand-set-quantity", "wrong-dash"];
-/// Rules that measure the font: an italic correction or an accent on a
-/// dotted letter is wrong in math and in typewriter type too.
+/// Rules that measure the font: an italic correction or an accent on a dotted letter is wrong in math and typewriter type too.
 const FONT_RULES: &[&str] =
     &["accent-on-dotted-letter", "missing-italic-correction", "stray-italic-correction", "zero-italic-correction"];
 /// Triggers that are a formula themselves: inside `\texttt` still math.
 const FORMULA: &[&str] = &["math-operator-name", "math-punctuation"];
-/// A filler that is itself the mistake (`\cref` at a sentence start, a
-/// `\ref` with a space in front), or a number a range rightly reads.
+/// A filler that is itself the mistake (`\cref` at a sentence start, a `\ref` with a space in front),
+/// or a number a range rightly reads.
 const INTENDED: &[(&str, &str)] = &[
     ("sentence-capital", "w-cref"),
     ("missing-nonbreaking-space", "w-ref"),
@@ -42,8 +39,7 @@ const INTENDED: &[(&str, &str)] = &[
     ("wrong-dash", "w-cref"),
 ];
 
-/// A context: its name and how it sets a trigger `<T>`.  A name starting
-/// with `w-` replaces the trigger's `@` word instead.
+/// A context: its name and how it sets a trigger `<T>`. A name starting with `w-` replaces the `@` word instead.
 type Context = (&'static str, &'static str);
 
 /// Whether `rule` may speak in `context` about the trigger of `trigger`.
@@ -53,8 +49,7 @@ fn allowed(rule: &str, trigger: &str, context: &str) -> bool {
         || rule == trigger && FORMULA.contains(&rule) && context == "texttt"
 }
 
-/// The document setting every trigger in `context`, and the lines each
-/// trigger's paragraph covers.
+/// The document setting every trigger in `context`, and the lines each trigger's paragraph covers.
 fn document(context: Context, cases: &[(&str, &str, &str)]) -> (String, Vec<(u64, u64)>) {
     let mut text = "\\documentclass{article}\n\\usepackage[english]{babel}\n\\usepackage{listings}\n\
                     \\usepackage{url}\n\\usepackage{cleveref}\n\\begin{document}\n\\section{One}\\label{sec:a}\n"
@@ -82,9 +77,8 @@ fn document(context: Context, cases: &[(&str, &str, &str)]) -> (String, Vec<(u64
     (text, blocks)
 }
 
-/// Runs every trigger through each context and checks what the prose rules
-/// found: `must` contexts need the trigger's own rule on its paragraph,
-/// the others no prose rule at all (beside a filler, not the trigger's).
+/// Runs every trigger through each context and checks what the prose rules found:
+/// `must` contexts need the trigger's own rule on its paragraph, the others no prose rule at all.
 fn check(contexts: &[Context], must: bool) {
     if satex::project::paths::which("kpsewhich").is_err() {
         return;
@@ -134,31 +128,28 @@ fn check(contexts: &[Context], must: bool) {
     );
 }
 
-/// The baseline: each trigger is a mistake in prose.  A rule that misses
-/// it here makes the silent rows below prove nothing.
+/// The baseline: each trigger is a mistake in prose. A rule that misses it here makes the silent rows below prove nothing.
 #[test]
 fn prose_rules_find_their_trigger_in_prose() {
     check(&[("plain", "<T>")], true);
 }
 
-/// A footnote is prose too, read as a class macro's argument.  Pins that
-/// the facts reach into it: a `\ref` there records no reference
-/// occurrence (so `bare-reference` misses it and `unused-label` reports a
-/// label only footnotes use), and the accent occurrence there is missed.
+/// A footnote is prose too, read as a class macro's argument. Pins that the facts reach into it: a `\ref`
+/// there records no reference occurrence (so `bare-reference` misses it and `unused-label` reports a label
+/// only footnotes use), and the accent occurrence there is missed.
 #[test]
 fn prose_rules_find_their_trigger_in_footnotes() {
     check(&[("footnote", "Text.\\footnote{<T>}")], true);
 }
 
-/// Math is no prose: `$x_{42}$` after `?` starts no sentence (the bug that
-/// started this table), and `etc..` in a formula is no doubled period.
+/// Math is no prose: `$x_{42}$` after `?` starts no sentence (the bug that started this table),
+/// and `etc..` in a formula is no doubled period.
 #[test]
 fn prose_rules_stay_silent_in_math() {
     check(&[("math", "$<T>$"), ("display", "\\[<T>\\]"), ("w-math", "$x_{42}$"), ("w-paren", "\\(x\\)")], false);
 }
 
-/// Code shown as text, verbatim or in the typewriter family, is no prose:
-/// `\texttt{a , b}` is a program's spacing, not a slip.
+/// Code shown as text, verbatim or in typewriter type, is no prose: `\texttt{a , b}` is a program's spacing.
 #[test]
 fn prose_rules_stay_silent_in_code() {
     check(
@@ -174,8 +165,7 @@ fn prose_rules_stay_silent_in_code() {
     );
 }
 
-/// Keys and URLs are names, not words: `\label{a , b}` sets nothing, and
-/// `\url` sets its text in typewriter type.
+/// Keys and URLs are names, not words: `\label{a , b}` sets nothing, and `\url` sets its text in typewriter type.
 #[test]
 fn prose_rules_stay_silent_in_keys_and_urls() {
     check(

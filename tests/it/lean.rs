@@ -384,7 +384,8 @@ fn tex_lex(cases: &[&Case]) -> Vec<String> {
             .filter_map(|kv| kv.split_once('='))
             .map(|(k, v)| if k == "endlinechar" { format!("\\endlinechar={v} ") } else { format!("\\catcode{k}={v} ") })
             .collect();
-        // All inside one macro: its tokens are made before the codes change. PRELUDE's own go back to INITEX's.
+        // All inside one macro: its tokens are made before the codes change.
+        // PRELUDE's own go back to INITEX's.
         source.push_str(&format!(
             "\n\\def\\go{{\\begingroup\\catcode123=12 \\catcode125=12 \\catcode35=12 \\catcode94=12 {codes}\
              \\immediate\\write-1{{T:n}}\\expandafter\\step\\input l{i}.tex \\endgroup}}\\go"

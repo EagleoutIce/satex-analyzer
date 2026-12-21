@@ -1,8 +1,6 @@
-//! Package rules. `package-successor`: a package that a successor continues
-//! is named with what moving changes, and the fix loads the successor in its
-//! place; the rule stays quiet where the move would break. Then the rules on
-//! how loads relate: `package-load-order`, `redundant-package-load` and
-//! `unknown-package-name`.
+//! Package rules. `package-successor` names a package a successor continues, and the fix loads the
+//! successor in its place, unless the move would break. The rules on how loads relate are
+//! `package-load-order`, `redundant-package-load` and `unknown-package-name`.
 
 use crate::support::installed;
 use satex::analysis::machine::Machine;
@@ -58,8 +56,8 @@ fn wrapfig_is_continued_by_wrapfig2() {
     assert_eq!(found[0].1, ["wrapfig2"]);
 }
 
-/// A package that loads wrapfig itself keeps it loaded, and wrapfig2 refuses
-/// to load next to it: no finding. A document without wrapfig gets none either.
+/// A package that loads wrapfig itself keeps it, and wrapfig2 refuses to load beside it: no finding.
+/// A document without wrapfig gets none either.
 #[test]
 fn no_successor_where_the_move_breaks() {
     if !installed() {
@@ -71,8 +69,8 @@ fn no_successor_where_the_move_breaks() {
     assert!(self::found("none", "\\usepackage{graphicx}\n", &[]).is_empty());
 }
 
-/// Each pair beyond wrapfig: named, and only its name is replaced. The old
-/// packages that TeX Live no longer ships are stubbed beside the document.
+/// Each pair beyond wrapfig: named, and only its name is replaced. Packages TeX Live no longer
+/// ships are stubbed beside the document.
 #[test]
 fn old_packages_are_continued_by_their_successors() {
     if !installed() {
@@ -103,9 +101,8 @@ fn load_order(name: &str, a: &str, b: &str, body: &str) -> Vec<(String, String, 
     lint(name, &["package-load-order"], "\\usepackage{pkga}\n\\usepackage{pkgb}\n", body, &files)
 }
 
-/// pkgb's `\def` silently replaces the `\greet` pkga made, and the document
-/// uses it. pkga's `\def` does not check, so loading pkgb first keeps pkga's
-/// version: the fix moves pkgb's line above pkga's.
+/// pkgb's `\def` silently replaces the `\greet` pkga made, and the document uses it. pkga's `\def`
+/// does not check, so loading pkgb first keeps pkga's version: the fix moves pkgb's line above pkga's.
 #[test]
 fn a_later_package_overriding_a_used_command_is_reported() {
     if !installed() {
@@ -133,8 +130,8 @@ fn a_checked_definition_gets_no_move() {
     assert!(found[0].2.is_empty(), "{found:?}");
 }
 
-/// No finding where pkgb adapts pkga on purpose (it asks
-/// `\@ifpackageloaded{pkga}`), and none for a name the document never uses.
+/// No finding where pkgb adapts pkga on purpose (it asks `\@ifpackageloaded{pkga}`), nor for a
+/// name the document never uses.
 #[test]
 fn intended_patches_and_unused_names_stay_quiet() {
     if !installed() {
@@ -145,9 +142,9 @@ fn intended_patches_and_unused_names_stay_quiet() {
     assert!(load_order("unused", "\\def\\greet{A}", "\\def\\greet{B}", "x").is_empty());
 }
 
-/// pkgb redefines `\greet` but restores pkga's version, and changes it again
-/// only inside a group: the document's `\greet` reads pkga's meaning, so the
-/// order changes nothing (babel and amsmath's `\[`, c3-4). The real pair too.
+/// pkgb redefines `\greet` but restores pkga's version, changing it again only inside a group. The
+/// document's `\greet` reads pkga's meaning, so the order changes nothing (babel and amsmath's `\[`,
+/// c3-4). The real pair too.
 #[test]
 fn a_redefinition_the_use_does_not_read_is_no_load_order() {
     if !installed() {
@@ -160,9 +157,8 @@ fn a_redefinition_the_use_does_not_read_is_no_load_order() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// cleveref checks itself that it comes after hyperref and raises an error at
-/// `\begin{document}` otherwise: the error carries the move as a safe fix, so
-/// `--fix` repairs it (c3-4, it stayed after `--fix`).
+/// cleveref checks that it comes after hyperref and raises an error at `\begin{document}`
+/// otherwise. The error carries the move as a safe fix, so `--fix` repairs it (c3-4, it stayed after `--fix`).
 #[test]
 fn a_package_order_check_gets_the_move_fix() {
     if !installed() {
@@ -175,10 +171,9 @@ fn a_package_order_check_gets_the_move_fix() {
     assert_eq!(found[0].2, ["\\usepackage{cleveref}\n", ""], "{found:?}");
 }
 
-/// graphicx loads graphics, so the document's own `\\usepackage{graphics}`
-/// after it does nothing: reported once, as redundant, not also as a
-/// duplicate. The document's own load twice and a load with a new option are
-/// not redundant.
+/// graphicx loads graphics, so the document's own `\\usepackage{graphics}` after it does nothing:
+/// reported once, as redundant, not also as a duplicate. The document's own load twice and a load
+/// with a new option are not redundant.
 #[test]
 fn a_load_a_package_made_already_is_redundant() {
     if !installed() {
@@ -196,10 +191,9 @@ fn a_load_a_package_made_already_is_redundant() {
     assert!(draft.is_empty(), "{draft:?}");
 }
 
-/// A package that stores a request in a macro and calls it later (amsart.cls
-/// `\def`s `\@tempa` to `\RequirePackage{amsmath}`, then runs `\@tempa`)
-/// loads at that call in its own file. The load stood at the kernel's
-/// `\@@input` inside `\RequirePackage`, as the call's own text names no file.
+/// A package that stores a request in a macro and calls it later (amsart.cls `\def`s `\@tempa` to
+/// `\RequirePackage{amsmath}`, then runs `\@tempa`) loads at that call in its own file. The load
+/// stood at the kernel's `\@@input` inside `\RequirePackage`, as the call's text names no file.
 #[test]
 fn a_load_a_package_stored_in_a_macro_stands_at_the_call() {
     if !installed() {
@@ -215,9 +209,8 @@ fn a_load_a_package_stored_in_a_macro_stands_at_the_call() {
     assert_eq!(found[0].1, "pkgc is already loaded by pkgb at pkgb.sty:3:1", "{found:?}");
 }
 
-/// `graphix` is one letter from the installed `graphicx`: reported as a typo
-/// with the name replaced, and not again as an unresolved file. A name far
-/// from every package stays `unresolved-file`.
+/// `graphix` is one letter from the installed `graphicx`: reported as a typo with the name replaced,
+/// not again as an unresolved file. A name far from every package stays `unresolved-file`.
 #[test]
 fn a_misspelled_package_names_the_installed_one() {
     if !installed() {
@@ -233,8 +226,8 @@ fn a_misspelled_package_names_the_installed_one() {
     assert_eq!(far.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["unresolved-file"], "{far:?}");
 }
 
-/// The LaTeX team's advice (LaTeX News 42): enumitem for enumerate, amsthm for theorem and
-/// fancyvrb for verbatim. enumitem reads `[(a)]` only with `shortlabels`, which the fix adds.
+/// The LaTeX team's advice (LaTeX News 42): enumitem for enumerate, amsthm for theorem, fancyvrb
+/// for verbatim. enumitem reads `[(a)]` only with `shortlabels`, which the fix adds.
 #[test]
 fn the_latex_teams_advice_is_followed() {
     if !installed() {
@@ -260,7 +253,7 @@ fn xcolor_takes_the_place_of_color() {
 }
 
 /// A command the successor lacks keeps the finding but drops the fix, which would leave it
-/// undefined. So does a list of packages, which has no place for the successor's option.
+/// undefined. So does a package list, which has no place for the successor's option.
 #[test]
 fn a_successor_that_lacks_a_used_command_gets_no_fix() {
     if !installed() {

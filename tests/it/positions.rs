@@ -47,10 +47,9 @@ fn scope_at_a_position_in_a_subfile() {
     assert!(run(&dir, &["scope", "--at", "nowhere.tex:1:1"]).is_err());
 }
 
-/// A completion list needs a name's tag, shape and package only, so a `lean` scope answers
-/// with just those: the same names in the same order as the full scope, each its full row's
-/// lean part. Pins the slow `scope` request: every row built its usage and documentation
-/// (5 s and 5 MB on the thesis example) when a completion read two fields of each.
+/// A completion needs only a name's tag, shape and package, so a `lean` scope returns those: same names,
+/// order and lean parts as the full scope. Pins the slow `scope` request, which built every row's usage and
+/// documentation (5 s and 5 MB on the thesis example) for two fields.
 #[test]
 fn a_lean_scope_is_the_full_scope_cut_to_what_completion_shows() {
     use std::io::Write;
@@ -128,10 +127,8 @@ fn lint_after_umlaut(tag: &str, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// The terminal view marks a finding's source under its column.  Under
-/// pdfTeX a column counts bytes, so after `ü` the column is one past the
-/// character it names; the renderer counted characters with it and put the
-/// carets under `oo` instead of under `\foo`.
+/// The terminal view marks a finding's source under its column. pdfTeX counts bytes, so after `ü` the column
+/// is one past the named character. The renderer counted characters and put the carets under `oo`, not `\foo`.
 #[test]
 fn the_text_view_marks_a_command_after_a_non_ascii_letter() {
     let text = lint_after_umlaut("caret", &[]);
@@ -143,8 +140,7 @@ fn the_text_view_marks_a_command_after_a_non_ascii_letter() {
     assert_eq!(column(marks, "^^^^"), column(shown, "\\foo"), "{text}");
 }
 
-/// GitHub annotations and SARIF (`columnKind: unicodeCodePoints`) count a
-/// column in characters, as editors do.
+/// GitHub annotations and SARIF (`columnKind: unicodeCodePoints`) count columns in characters, as editors do.
 /// Bug pinned: they carried pdfTeX's byte column, two past `\foo`.
 #[test]
 fn github_and_sarif_count_columns_in_characters() {
@@ -158,11 +154,10 @@ fn github_and_sarif_count_columns_in_characters() {
     assert_eq!(region["startColumn"], column, "{sarif}");
 }
 
-/// What reads GitHub annotations and SARIF looks a path up in the repository, whatever folder satex
-/// ran in and however `-f` spelled the document. Both formats have signs of their own a name must
-/// not break: `,` and `:` end a property of a GitHub command, a SARIF path is a URI.
-/// Bug pinned: an included file's path was the machine's absolute one, a subfolder's was that
-/// folder's own, and a name with a comma or a space was written as it is.
+/// GitHub annotations and SARIF paths are relative to the repository, whatever folder satex ran in and however
+/// `-f` spelled the document. `,` and `:` end a property of a GitHub command, and a SARIF path is a URI.
+/// Bug pinned: an included file's path was absolute, or relative to its own subfolder, and a name with a
+/// comma or a space went unescaped.
 #[test]
 fn github_and_sarif_name_files_from_the_repository() {
     let repo = crate::support::scratch_dir(crate::support::tmp_root().join("satex-report-paths"));
@@ -197,10 +192,8 @@ fn github_and_sarif_name_files_from_the_repository() {
     }
 }
 
-/// A query's name and the flags only some queries take are checked before
-/// the document is read, as `--format` is.
-/// Bug pinned: `satex query nosuch` and `query options` without `--for` ran
-/// the whole analysis first and only then said what was wrong.
+/// A query's name and its flags are checked before the document is read, as `--format` is.
+/// Bug pinned: `satex query nosuch` and `query options` without `--for` ran the whole analysis first.
 #[test]
 fn a_query_s_arguments_are_checked_before_the_document_is_read() {
     let missing = crate::support::tmp_root().join("no-such-document.tex");
@@ -218,10 +211,8 @@ fn a_query_s_arguments_are_checked_before_the_document_is_read() {
     }
 }
 
-/// A CSV or Markdown table names where each row stands, as the text table's
-/// `@ file:line:col` does.
-/// Bug pinned: both kept the text table's columns only, so a CSV of
-/// findings named the file but not the line.
+/// A CSV or Markdown table names where each row stands, as the text table's `@ file:line:col` does.
+/// Bug pinned: both kept only the file, so a CSV named the file but not the line.
 #[test]
 fn csv_and_markdown_findings_carry_their_line_and_column() {
     let csv = lint_after_umlaut("csv", &["--format", "csv"]);
@@ -249,11 +240,10 @@ fn non_ascii_project() -> std::path::PathBuf {
     dir
 }
 
-/// Every format and the LSP place a finding at one file, line, column and rule, and list
-/// findings in source order. Column units drifted per format: bytes in text, JSON, CSV,
-/// Markdown, compact and the TeX log, code points in GitHub and SARIF, UTF-16 in LSP, so one
-/// finding stood at three columns; the TeX log cut its line inside `\undefinedcmd`; compact named
-/// `sub/part.tex` `part.tex`, which no editor opens from the document's folder.
+/// Every format and the LSP place a finding at one file, line, column and rule, in source order.
+/// Column units drifted (bytes in text, JSON, CSV, Markdown, compact and the TeX log; code points in GitHub
+/// and SARIF; UTF-16 in LSP), so one finding had three columns. The TeX log cut its line inside `\undefinedcmd`,
+/// and compact named `sub/part.tex` as `part.tex`, which no editor opens from the document's folder.
 #[test]
 fn every_format_places_a_finding_alike() {
     let dir = non_ascii_project();
@@ -415,10 +405,9 @@ fn every_format_places_a_finding_alike() {
     assert_eq!(shown, places(&wanted), "text\n{text}");
 }
 
-/// TeX looks for an `\input` name in the folder it runs in and the installation, never in the
-/// folder of the file that asks: `\input{zqpart}` in `sub/a.tex` is missing even with
-/// `sub/zqpart.tex` there. Either way the miss is the same error a miss in the main file gives,
-/// at `sub/a.tex`, whatever folder satex runs from.
+/// TeX looks for an `\input` name in its run folder and the installation, never in the asking file's folder:
+/// `\input{zqpart}` in `sub/a.tex` is missing even with `sub/zqpart.tex` there. The miss is the same error
+/// a miss in the main file gives, at `sub/a.tex`, whatever folder satex runs from.
 #[test]
 fn a_missing_input_in_a_subfolder_file_is_an_error() {
     for beside in [false, true] {
@@ -456,10 +445,9 @@ fn a_missing_input_in_a_subfolder_file_is_an_error() {
     }
 }
 
-/// An error a package raises while the project's own class or package loads it stands at that
-/// load in the project's file, wherever the load is: also on the file's last line, where the look
-/// for `[date]` after `\RequirePackage{xcolor}` has ended the file's input level before xcolor is
-/// read. Bug pinned: the load then stood in latex.ltx, library code, and the error was dropped.
+/// An error a package raises while the project's own class or package loads it stands at that load in the
+/// project's file, also on its last line, where the `[date]` look after `\RequirePackage{xcolor}` ends the input level.
+/// Bug pinned: the error then stood in latex.ltx, library code, and was dropped.
 #[test]
 fn an_error_of_a_package_the_project_loads_stands_at_the_load() {
     for (last, kind) in [(true, "cls"), (false, "cls"), (true, "sty"), (false, "sty")] {
@@ -490,9 +478,9 @@ fn an_error_of_a_package_the_project_loads_stands_at_the_load() {
     }
 }
 
-/// A file is read through a root only when that root's run reads it. A root that merely spells
-/// the file's name (in a comment, or naming `sub/intro` beside an `intro.tex`) took its place,
-/// and the file's own errors vanished behind "read through its root".
+/// A file is read through a root only when that root's run reads it. A root that merely spells the file's
+/// name (in a comment, or `sub/intro` beside an `intro.tex`) took its place, and the file's own errors
+/// vanished behind 'read through its root'.
 #[test]
 fn a_root_that_does_not_read_a_file_does_not_stand_for_it() {
     type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
@@ -538,9 +526,8 @@ fn a_root_that_does_not_read_a_file_does_not_stand_for_it() {
     }
 }
 
-/// TeX raises "Extra alignment tab" on reading the `&` with no template left, and its log line
-/// stops right after that `&` (`l.11 a & b &`). The error stood one token early, on the space or
-/// letter before the `&`, in every alignment kind.
+/// TeX raises 'Extra alignment tab' on reading the `&` with no template left, and its log line stops right after it
+/// (`l.11 a & b &`). The error stood one token early, on the space or letter before the `&`, in every alignment kind.
 #[test]
 fn an_extra_tab_stands_at_its_own_ampersand() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-extra-tab"));
@@ -574,11 +561,10 @@ fn an_extra_tab_stands_at_its_own_ampersand() {
     assert_eq!(extra, want, "{found:?}");
 }
 
-/// A file that ends inside a macro's argument ends the call, and TeX drops what the argument
-/// read: `\verb|50%|` in a footnote comments out its `}`, the argument swallows `\end{document}`,
-/// and pdflatex stops without running it. Satex read the swallowed text again, ran
-/// `\end{document}`, wrote an `.aux` and then reported errors in that `.aux`, a file the author
-/// never wrote. The same holds where the file is an `\input` chapter.
+/// A file ending inside a macro's argument ends the call, and TeX drops what the argument read:
+/// `\verb|50%|` in a footnote comments out its `}`, the argument swallows `\end{document}`, and pdflatex stops
+/// without running it. Satex read the swallowed text again, ran `\end{document}`, wrote an `.aux` and reported
+/// errors in it, a file the author never wrote. The same holds for an `\input` chapter.
 #[test]
 fn a_file_ending_inside_an_argument_runs_none_of_it() {
     let note = "Note\\footnote{Use \\verb|50%| here.} and more text.\n";

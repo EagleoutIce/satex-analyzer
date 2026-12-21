@@ -1,10 +1,7 @@
-//! satex must work with no TeX installation at all — not even found by
-//! well-known-path probing. `texmf.kpsewhich: false` alone is not enough to
-//! test that on a machine that actually has one installed: `roots_for`
-//! still falls back to well-known paths (`/usr/local/texlive`, ...)
-//! regardless of `provider`/`texmf.kpsewhich`. `texmf.fallback: false`
-//! turns that fallback off too, so the two together simulate "nothing
-//! installed" without uninstalling anything.
+//! No TeX installation at all, not even via well-known-path probing.
+//! `texmf.kpsewhich: false` alone is not enough: `roots_for` still falls back
+//! to `/usr/local/texlive` and friends. `texmf.fallback: false` disables that
+//! too, so both together simulate "nothing installed".
 
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -20,11 +17,9 @@ struct Run {
     stderr: String,
 }
 
-/// Runs `satex` with `args` plus [`NO_INSTALL`], on an isolated cache
-/// directory, and fails the test if it does not finish within [`LIMIT`].
-/// `stdout`/`stderr` are drained on a background thread while waiting, so a
-/// command with a lot of output (`tokens`, `trace`) cannot deadlock on a
-/// full pipe the way polling `try_wait` without reading would.
+/// Runs `satex` with `args` plus [`NO_INSTALL`] on an isolated cache, failing
+/// if it does not finish within [`LIMIT`]. Output is drained on a thread, so a
+/// chatty command (`tokens`, `trace`) cannot deadlock on a full pipe.
 fn run(args: &[&str]) -> Run {
     let cache = crate::support::tmp_root().join(format!("satex-no-install-{}-{}", std::process::id(), fastrand()));
     let full: Vec<&str> = args.iter().chain(NO_INSTALL.iter()).copied().collect();
@@ -53,8 +48,7 @@ fn run(args: &[&str]) -> Run {
     }
 }
 
-/// Cheap process-local uniqueness for the cache directory name; no crate
-/// dependency needed for it.
+/// Process-local uniqueness for the cache directory name, without a crate dependency.
 fn fastrand() -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -84,9 +78,7 @@ fn every_command_survives_with_no_installation() {
         let full: Vec<&str> = args.iter().chain(FILE.iter()).copied().collect();
         let out = run(&full);
         assert_clean(&out, &full);
-        // `cache` reads the cache files only and says there is no kernel cache;
-        // everything else must still succeed with document-level results even
-        // though only engine primitives are known.
+        // Without a kernel, `cache` reports that; the rest must still succeed on document-level results.
         if args == ["cache"] {
             assert!(out.status.success(), "`satex cache` failed: {}", out.stderr);
             assert!(out.stdout.contains("none for this satex build"), "stdout: {}", out.stdout);
@@ -141,23 +133,18 @@ fn version_reports_no_installation() {
     assert_eq!(value["installation"], "no installation", "json: {}", json.stdout);
 }
 
-/// The document itself still analyzes: with no kernel, `\section` etc. are
-/// unknown, but the document's own structure (here, a lone `\section`) is
-/// still read and reported, not silently dropped.
+/// With no kernel, `\section` is unknown, yet the document's own structure (a lone `\section`) must still be reported, not dropped.
 #[test]
 fn document_still_analyzes_as_initex() {
     let out = run(&["lint", "-f", "tests/fixtures/project/paper.tex"]);
     assert!(out.status.success(), "stderr: {}", out.stderr);
-    // The kernel not being loaded is reported exactly once, under the
-    // precision category, not once per undefined kernel command.
+    // The missing kernel is reported once, as precision, not once per undefined command.
     let mentions = out.stdout.matches("no-format").count();
     assert!(mentions <= 1, "no-format should be reported once, not {mentions}:\n{}", out.stdout);
 }
 
-/// A run that actually has a distribution to find (real `kpsewhich` on this
-/// machine) still finds it through `kpsewhich` alone, `texmf.fallback`
-/// left on: this is a control for the two tests above, so a bug that always
-/// reports "no installation" would be caught too.
+/// Control for the tests above: with `kpsewhich` allowed, an installation must be found.
+/// Catches a bug that always reports "no installation".
 #[test]
 fn version_reports_an_installation_when_kpsewhich_is_allowed() {
     let has_kpsewhich = Command::new("kpsewhich").arg("--version").output().is_ok();
@@ -179,10 +166,8 @@ fn version_reports_an_installation_when_kpsewhich_is_allowed() {
     );
 }
 
-/// Intuition: LaTeX's Lua code asks `tex.luatexversion > 81` at the start of every LuaTeX job, so
-/// the version has a value on a machine (or in a browser) without a `luatex`, as pdfTeX's and
-/// XeTeX's have. Pins: it was unknown there, `ltluatex.lua` stopped, and the kernel ran on
-/// unknown Lua results into an expl3 message and "gave up or approximated" on every document.
+/// Intuition: LuaTeX's kernel code reads `tex.luatexversion` at every job start, so the version must be known without a `luatex`, as for pdfTeX and XeTeX.
+/// Pins: it was unknown, `ltluatex.lua` stopped, and every document was approximated on unknown Lua results.
 #[test]
 fn luatex_has_a_version_without_a_luatex() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("no-luatex"));

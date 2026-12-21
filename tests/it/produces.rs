@@ -8,8 +8,7 @@ use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Load};
 use satex::queries::query::{self, Record};
 
-/// No format, no packages: enough for anything the modeled primitives
-/// answer without a real TeX installation.
+/// No format, no packages: all the modeled primitives need, no TeX installation.
 fn analyze(source: &str) -> Analysis {
     Machine::analyze(source, None, &crate::support::bare())
 }
@@ -23,9 +22,8 @@ fn sample() -> (Analysis, String) {
     (analysis, source)
 }
 
-// `PRELUDE` (INITEX catcodes, tex.web § 232) is kept out of
-// `analyze()` itself since `query::produces` below needs the exact same
-// `source` text it was passed, columns included.
+// `PRELUDE` (INITEX catcodes, tex.web § 232) stays out of `analyze()`:
+// `query::produces` needs the exact `source` text, columns included.
 
 fn field<'a>(record: &'a Record, name: &str) -> &'a str {
     record.get(name).and_then(Json::as_str).unwrap_or_default()
@@ -74,8 +72,7 @@ fn text_that_only_exists_after_expansion_is_still_answered() {
         return;
     }
     let (analysis, source) = sample();
-    // The title reads `A Sample \DocName{} for sa\TeX`, so the expanded text
-    // stands nowhere in the source.
+    // The title expands `\DocName`, so the text stands nowhere in the source.
     let found = query::produces(&analysis, &source, "A Sample Document");
     assert_eq!(kinds(&found), vec!["metadata"], "{found:?}");
     assert_eq!(field(&found[0], "name"), r"\title");
@@ -111,8 +108,8 @@ fn the_search_text_is_a_literal_not_a_pattern() {
     let analysis = analyze(&source);
     let found = query::produces(&analysis, &source, "(a|b)");
     assert_eq!(kinds(&found), vec!["macro body", "source"], "{found:?}");
-    // `a.b` as a regular expression would match `a|b` in that same body; as
-    // a literal it matches nothing, and neither does a character class.
+    // As a regex `a.b` matches `a|b` in that body. As a literal it matches
+    // nothing, nor does a class.
     assert!(query::produces(&analysis, &source, "a.b").is_empty());
     assert!(query::produces(&analysis, &source, r"[ab]").is_empty());
 }

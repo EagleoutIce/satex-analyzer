@@ -1,10 +1,8 @@
-//! One pinned case per TeX (tex.web) and e-TeX (etex.ch) primitive that no
-//! other test pins.  Each row runs a primitive-only snippet on the bare
-//! machine and compares the text of `\R` (set with `\edef`/`\xdef`, white
-//! space ignored) with what `etex -ini` computes for the same snippet; the
-//! expectations are TeX's own values, checked by `target/scratch/pin/verify.sh`.
-//! Unobservable primitives (tracing, `\show...`, math spacing) are pinned by
-//! their parameter value or by the group structure they leave.
+//! One pinned case per TeX (tex.web) and e-TeX (etex.ch) primitive that no other test pins. A row runs a
+//! primitive-only snippet on the bare machine and compares `\R` (set with `\edef`/`\xdef`, white space
+//! ignored) with what `etex -ini` computes. The expectations are TeX's own values, checked by
+//! `target/scratch/pin/verify.sh`. Unobservable primitives (tracing, `\show...`, math spacing) are pinned
+//! by their parameter value or by the group structure they leave.
 
 use crate::support::{analyze_plain, assert_r};
 
@@ -294,10 +292,9 @@ pin! {
     p_omit: r#"\count1=0 \halign{\global\advance\count1 1 #\cr\omit a\cr b\cr}\edef\R{\the\count1}"# => "1";
     /// `\everycr` (tex.web § 785): inserted after the preamble and after every `\cr`.
     p_everycr_effect: r#"\count1=0 \everycr={\noalign{\global\advance\count1 1 }}\halign{#\cr a\cr b\cr}\edef\R{\the\count1}"# => "3";
-    /// The `u` part (tex.web § 791) is read with `align_state` 1000000: a `\cr` its
-    /// expansion reads ends no cell, also after the `{` a LaTeX-style `u` part opens.
-    /// Pins siunitx 3.2 (TeX Live 2022), whose cell code lets `\cr` mean more: the `\cr`
-    /// ended the cell there, its `v` part ran in its place.
+    /// The `u` part (tex.web § 791) reads with `align_state` 1000000: a `\cr` its expansion reads ends no cell,
+    /// also after a LaTeX-style `u` part's `{`. Pins siunitx 3.2 (TeX Live 2022), whose cell code lets a `\cr`
+    /// end the cell, so its `v` part runs in its place.
     p_cr_in_u_part: r#"\def\setup{\global\let\x\cr}\count1=0 \halign{{\setup\global\advance\count1 1 #}\cr a\cr b\cr}\edef\R{\the\count1\ifx\x\cr=\fi}"# => "2=";
 }
 
@@ -499,8 +496,7 @@ pin! {
     p_moveleft: r#"\setbox0\vbox{\moveleft5pt\hbox to 8pt{}}\edef\R{\the\wd0}"# => "3.0pt";
 }
 
-// Behaviours checked against tex.web one by one (rf). Each expectation is the
-// `R=[...]` line `pdftex -ini -etex` logs for the snippet after the prelude,
+// Each expectation is the `R=[...]` line `pdftex -ini -etex` logs for the snippet after the prelude,
 // with `\immediate\write16{R=[\meaning\R]}` appended.
 pin! {
     /// A single `^` stays a superscript character: only a second identical one starts `^^` ([tex.web § 352](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7371), [tex.web § 355](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7436)).
@@ -693,8 +689,7 @@ pin! {
 
 /// `resume_after_display` scans one optional space ([tex.web § 1200](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22526)).
 /// Log: `R=[macro:->-1]`.
-/// SaTeX does not follow the list after a display, so `\lastnodetype` reads
-/// unknown there: sound, never the 11 of a space left on the list.
+/// After a display SaTeX does not follow the list, so `\lastnodetype` is unknown there: sound, never the 11 of a space left on the list.
 #[test]
 fn rf_display_space() {
     let analysis = crate::support::analyze_plain(r#"\catcode`\$=3 \noindent$$$$ \edef\R{\the\lastnodetype}"#);
@@ -780,9 +775,8 @@ fn rf_file_name_other_space() {
     assert_eq!(with_c8("space", r#"\def\R{OUT}\def\n{c8}{\catcode32=12 \input\n \relax}"#), "INSIDE");
 }
 
-/// A loop that `\let`s a name to `\ignorespaces` on odd and `\relax` on
-/// even passes, run a number of times SaTeX does not know, leaves the name
-/// one of both: pdftex (`\pdfsetrandomseed 1`, `3`, `\the\count2` prepended)
+/// A loop `\let`s a name to `\ignorespaces` on odd and `\relax` on even passes, run a count SaTeX does not know: the name
+/// ends as one of both. pdftex (`\pdfsetrandomseed 1`, `3`, `\the\count2` prepended)
 /// logs `R=[macro:->71o]` and `R=[macro:->64r]` ([tex.web § 1221](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22838), [§ 507](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9840)). Audit D3: a summary
 /// must not keep one meaning.
 #[test]
@@ -827,8 +821,8 @@ fn covers(src: &str, expected: i64) {
     );
 }
 
-// Scans that look at a character given back and read it again (tex.web §§ 325, 407, 453-458):
-// the mouth reads and puts it back without a new frame, so these pin the values such reads give.
+// Scans reading a character given back, and reading it again (tex.web §§ 325, 407, 453-458): the mouth puts it
+// back without a new frame, so these pin the values such reads give.
 pin! {
     /// The unit after digits that ended a macro's text: the frame below the put-back token is used up.
     mo_unit_after_list_end: r#"\def\a{1}\dimen0=\a pt \edef\R{\the\dimen0}"# => "1.0pt";
@@ -874,13 +868,13 @@ pin! {
     mo_delim_cond: r#"\def\f#1.{\def\R{#1}}\def\g{\f\iftrue x\fi.}\g"# => r#"\iftrue x\fi "#;
 }
 
-/// What runs before each `\partokencontext` row: a `\par` that notes the group it ran in,
-/// and `\h`, which starts a paragraph without a font.
+/// What runs before each `\partokencontext` row: a `\par` noting the group it ran in, and `\h`, which starts a
+/// paragraph without a font.
 const NOTED_PAR: &str = r"\let\e\par \def\R{} \def\par{\xdef\R{\R p\the\currentgrouptype.}\e}\def\h{\noindent\hbox{}}";
 
-/// `\partokencontext` (pdfTeX manual, § 4.21.5) says which groups end an open paragraph by the
-/// `\par` token, so that a redefined `\par` runs: 0 none, 1 vertical boxes, 2 also insertions
-/// and `\noalign`. A group restores it. LaTeX's kernel sets 2, and satex ran no `\par` at all.
+/// `\partokencontext` (pdfTeX manual, § 4.21.5) says which groups end an open paragraph on a `\par` token, so a
+/// redefined `\par` runs: 0 none, 1 vertical boxes, 2 also insertions and `\noalign`. A group restores it. LaTeX's
+/// kernel sets 2, and satex ran no `\par` at all.
 #[test]
 fn partokencontext_runs_par_where_a_group_ends_a_paragraph() {
     let groups = r"\setbox0\vbox{\h}\setbox0\vtop{\h}\insert100{\h}\setbox0\vbox{\halign{#\cr\noalign{\h}\cr}}\setbox0\vbox{}\setbox0\vbox{\h\par}";
@@ -891,9 +885,8 @@ fn partokencontext_runs_par_where_a_group_ends_a_paragraph() {
     assert_r(&format!("{NOTED_PAR}{local}"), "p4.");
 }
 
-/// `\partokenname` (pdfTeX manual, § 4.21.6) names the token an empty line and a vertical
-/// command put in, for the whole run. The old `\par` is then an ordinary macro, which an
-/// argument that is not `\long` may hold. satex read the name and did nothing with it.
+/// `\partokenname` (pdfTeX manual, § 4.21.6) names the token an empty line puts in, for the whole run. The old
+/// `\par` is then an ordinary macro, which a non-`\long` argument may hold. satex read the name and ignored it.
 #[test]
 fn partokenname_names_the_token_of_an_empty_line() {
     let source = r"\let\e\par \def\R{}\def\par{\xdef\R{\R p}\e}\def\mine{\xdef\R{\R m}\e}{\partokenname\mine}\noindent\hbox{}
@@ -902,9 +895,8 @@ fn partokenname_names_the_token_of_an_empty_line() {
     assert_r(source, "mmpx");
 }
 
-/// Infinite shrinkage (tex.web §§ 826, 976) is an error, and TeX goes on with it made finite:
-/// the split is known. `\ignoreprimitiveerror=1` silences it for a split box, not for a
-/// paragraph. satex gave up on the list and said nothing.
+/// Infinite shrinkage (tex.web §§ 826, 976) is an error; TeX goes on with it made finite, so the split is known.
+/// `\ignoreprimitiveerror=1` silences it for a split box, not a paragraph. satex gave up on the list silently.
 #[test]
 fn infinite_shrinkage_is_an_error_that_a_split_may_ignore() {
     let split = r"\setbox0\vbox{\hrule height10pt\vskip0pt minus 1fil\hrule height10pt\vskip0pt minus1fil\hrule height10pt}\setbox1\vsplit0 to25pt \edef\R{\the\badness,\the\ht1,\the\ht0}";

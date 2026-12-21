@@ -1,8 +1,6 @@
-//! Parameters an engine range-checks, refuses to change, or starts away from
-//! zero (`builtins::limit`), and quantities the current list or the page
-//! builder owns rather than the parameter table (`builtins::owned`).  Every
-//! value here was measured with `\showthe` on the TeX Live 2026 binaries,
-//! engine by engine, not read off a manual.
+//! Parameters an engine range-checks, refuses to change, or starts away from zero (`builtins::limit`),
+//! and quantities the current list or the page builder owns (`builtins::owned`). Every value was
+//! measured with `\showthe` on TeX Live 2026, engine by engine.
 
 use crate::support::PRELUDE;
 use crate::support::body;
@@ -299,10 +297,9 @@ fn a_negative_math_code_whose_character_fits_is_taken() {
     assert_eq!(raised(Engine::LuaTeX, source, "invalid-code"), 0);
 }
 
-/// LuaTeX splits an assigned code into a family, a class and a character and
-/// stores it recomposed, so a negative one comes back changed.  XeTeX stores
-/// the code whole.  Neither is an error, and a non-negative code is
-/// untouched.
+/// LuaTeX splits an assigned code into a family, a class and a character and stores it recomposed, so a
+/// negative one comes back changed. XeTeX stores the code whole. Neither is an error, and a
+/// non-negative code is untouched.
 #[test]
 fn luatex_stores_a_negative_math_code_recomposed() {
     for (code, lua) in [
@@ -524,8 +521,7 @@ fn spacefactor_takes_one_to_32767() {
 #[test]
 fn prevdepth_is_the_vertical_lists_own() {
     for engine in ENGINES {
-        // tex.web § 212: a vertical list with nothing on it has
-        // `ignore_depth`, which is -1000pt.
+        // tex.web § 212: a vertical list with nothing on it has `ignore_depth`, which is -1000pt.
         assert_eq!(the(engine, "", "\\prevdepth"), "-1000.0pt", "{engine:?} main vertical");
         assert_eq!(the(engine, "\\prevdepth=3pt ", "\\prevdepth"), "3.0pt", "{engine:?}");
         // A box's list is fresh, and the `}` gives the enclosing one back.
@@ -885,10 +881,10 @@ fn a_run_degrades_its_precision_once_past_the_soft_limit() {
     assert_eq!(run(100), 0);
 }
 
-/// Intuition: a recursion satex cuts drops the text its open calls still hold, counting the groups and
-/// conditionals that text would close, through parameterless macros. Each macro is counted once: a
-/// tower whose every level names the one below twice was walked 2^40 times per dropped call. Pins a
-/// hang past `limits.seconds` on a cut acmart title (`\@currentaffiliation` grows per `\and`).
+/// Intuition: a cut recursion drops the text its open calls hold, counting the groups and conditionals
+/// that text would close, through parameterless macros. Each macro is counted once: a tower whose every
+/// level names the one below twice was walked 2^40 times. Pins a hang past `limits.seconds` on a cut
+/// acmart title (`\@currentaffiliation` grows per `\and`).
 #[test]
 fn a_cut_call_counts_each_macro_of_the_dropped_text_once() {
     let name = |k: usize| format!("\\csname zt{k}\\endcsname");
@@ -908,11 +904,11 @@ fn a_cut_call_counts_each_macro_of_the_dropped_text_once() {
     assert!(took.as_secs() < 30, "took {took:?}");
 }
 
-/// Intuition: a walk into one-of tokens (balanced, printed, classified, first meanings) follows the
-/// texts each one stands for, and a text may name the one-of of the pass before many times. Such a
-/// tower is a small graph but a huge tree: every level names the one below twenty times, so a walk
-/// that follows each name visits 20^8 texts inside one step, where no budget check runs. Pins walks
-/// that count each one-of they open against a per-step walk budget, past which it reads as nested too deep.
+/// Intuition: a walk into one-of tokens follows the texts each stands for, and a text may name the
+/// one-of of the pass before many times. Such a tower is a small graph but a huge tree: each level names
+/// the one below twenty times, so following each name visits 20^8 texts in one step, where no budget
+/// check runs. Pins walks that count each one-of against a per-step walk budget, past which it reads as
+/// nested too deep.
 #[test]
 fn a_walk_into_one_of_texts_stops_at_the_walk_budget() {
     let copies = "\\y".repeat(20);
@@ -927,10 +923,10 @@ fn a_walk_into_one_of_texts_stops_at_the_walk_budget() {
     assert!(took.as_secs() < 30, "took {took:?}");
 }
 
-/// `limits.expansion_tokens` cuts an expanding scan in the middle of its text, inside a brace its
-/// own text opened and one an expansion opened. What is stored is unknown and the limit is
-/// recorded: text cut short would claim an end it does not have, and its rest would run as code
-/// (a false `Too many }'s`). Both ways to run the scan, and each command that expands a text.
+/// `limits.expansion_tokens` cuts an expanding scan mid-text, inside a brace its own text or an expansion
+/// opened. What is stored is unknown and the limit is recorded: cut text would claim an end it lacks and
+/// its rest would run as code (a false `Too many }'s`). Both ways to run the scan, and each command that
+/// expands a text.
 #[test]
 fn a_full_expanding_scan_is_unknown_and_not_cut_short() {
     const SMALL: usize = 300;

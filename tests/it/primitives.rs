@@ -582,10 +582,9 @@ fn directlua_reads_its_body_as_lua() {
 
 #[test]
 fn per_engine_counts_meet_the_documented_floor() {
-    // Only the engine's own primitives count: everything the formats define
-    // comes from their code.  tex.web has 322 primitives (plus the frozen
-    // ones), e-TeX adds its 60-odd, pdfTeX, XeTeX and LuaTeX theirs: at
-    // least what doc/primitive-facts/*.tsv counts.
+    // Only the engine's own primitives count; formats define the rest in their code. tex.web has 322
+    // (plus the frozen ones), e-TeX 60-odd, and pdfTeX, XeTeX and LuaTeX theirs: at least what
+    // doc/primitive-facts/*.tsv counts.
     let floors = [(Engine::Tex, 322), (Engine::PdfTeX, 545), (Engine::XeTeX, 498), (Engine::LuaTeX, 722)];
     for (engine, floor) in floors {
         let (_, table) = table(engine);
@@ -789,8 +788,8 @@ fn the_jobs_log_exists_while_the_job_runs() {
 
 /// Intuition: `\openin` of a file the run surely wrote, its text unknown (the job's log), opens it:
 /// `\ifeof` right after it is false (tex.web § 1275), whatever the file holds.
-/// Bug: satex left such a stream unknown, so TeX Live 2022's `\IfFileExists`, an `\openin`
-/// and `\ifeof`, could not tell that `\jobname.log` exists.
+/// Bug: satex left such a stream unknown, so TeX Live 2022's `\IfFileExists` (through `\openin` and
+/// `\ifeof`) could not tell that `\jobname.log` exists.
 #[test]
 fn openin_of_the_jobs_log_is_not_at_its_end() {
     let analysis = crate::support::analyze_plain("\\openin1=\\jobname.log \\ifeof1 \\else\\def\\haslog{}\\fi\n");

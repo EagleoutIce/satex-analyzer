@@ -1,6 +1,5 @@
-//! Several satex processes sharing one cache directory report what one
-//! process alone reports. The cache is written by whoever gets there
-//! first, and the answer never depends on who that was.
+//! Processes sharing one cache directory report what one process alone
+//! reports, whoever writes the cache first.
 
 use crate::support::installed;
 use std::path::{Path, PathBuf};
@@ -42,9 +41,8 @@ fn wait(child: std::process::Child) -> String {
     String::from_utf8(out.stdout).expect("json is utf-8")
 }
 
-/// Every document, written into `dir`, so the processes analyze different
-/// preambles over one cache: a package read after two different preambles
-/// is what puts two trees in one cache file.
+/// Each document uses a different preamble, so a package read after two
+/// preambles puts two trees in one cache file.
 fn documents(dir: &Path) -> Vec<&'static str> {
     let files: [(&str, &str); 3] = [
         ("plain.tex", "\\documentclass{article}\n\\begin{document}\nHello.\n\\end{document}\n"),
@@ -81,14 +79,13 @@ fn processes_racing_on_one_cache_agree_with_a_serial_run() {
     if !installed() {
         return;
     }
-    // What one process alone reports, with nothing else touching the cache.
+    // One process alone, nothing else touching the cache.
     let alone = project("serial");
     let names = documents(&alone);
     let serial: Vec<String> = names.iter().map(|name| wait(run(&alone, name))).collect();
 
-    // The same documents again, three processes at once on a fresh cache:
-    // every one of them builds the kernel and the packages, and they race
-    // to store what they built.
+    // Three processes at once on a fresh cache: each builds the kernel and the
+    // packages and races to store them.
     let shared = project("racing");
     documents(&shared);
     let racing: Vec<std::process::Child> = names.iter().map(|name| run(&shared, name)).collect();
@@ -97,8 +94,8 @@ fn processes_racing_on_one_cache_agree_with_a_serial_run() {
         assert_eq!(raced[i], serial[i], "{name} read differently while three processes shared a cache");
     }
 
-    // The cache they left behind is readable, and a run against it still
-    // reports the same: a torn or mis-grafted entry would show here.
+    // The cache left behind is readable and gives the same report: a torn or
+    // mis-grafted entry would show here.
     for (i, name) in names.iter().enumerate() {
         assert_eq!(wait(run(&shared, name)), serial[i], "{name} after the race");
     }
@@ -111,8 +108,7 @@ fn processes_racing_on_one_cache_agree_with_a_serial_run() {
         left.iter().any(|n| n.starts_with("package-") && n.ends_with(".postcard")),
         "a package cache was stored: {left:?}"
     );
-    // No temporary is left: every write either renamed into place or died
-    // with its process.
+    // No temporary is left: each write renamed into place or died with its process.
     assert_eq!(left.iter().filter(|n| n.ends_with(".tmp")).count(), 0, "{left:?}");
 }
 
@@ -123,22 +119,21 @@ fn one_document_in_many_processes_at_once_reports_one_answer() {
     }
     let source = "\\documentclass{article}\n\\usepackage{xcolor}\n\\begin{document}\n\
                   \\definecolor{mine}{rgb}{1,0,0}\\textcolor{mine}{x}\n\\end{document}\n";
-    // What the document reports with a cache of its own and nobody else in
-    // it, which every racing process has to match exactly.
+    // The report of a document with a cache of its own, which every racing
+    // process must match.
     let alone = project("same-alone");
     std::fs::write(alone.join("doc.tex"), source).expect("doc.tex");
     let expected = wait(run(&alone, "doc.tex"));
 
     let dir = project("same");
     std::fs::write(dir.join("doc.tex"), source).expect("doc.tex");
-    // Four processes, one fresh cache, the same document: all four build
-    // it, one store wins, and none of them may disagree.
+    // Four processes on one fresh cache, one document: one store wins, and none may disagree.
     let racing: Vec<std::process::Child> = (0..4).map(|_| run(&dir, "doc.tex")).collect();
     let answers: Vec<String> = racing.into_iter().map(wait).collect();
     for (i, answer) in answers.iter().enumerate() {
         assert_eq!(*answer, expected, "process {i} of four disagreed with a run of its own");
     }
-    // And the cache they left says the same thing again.
+    // The cache they left gives the same answer again.
     assert_eq!(wait(run(&dir, "doc.tex")), expected, "the cache they left");
     // One package cache file, not one per process.
     let left = caches(&dir);

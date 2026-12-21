@@ -1,8 +1,7 @@
-//! Counterexamples taken from the engine: every input here was run through
-//! `pdftex` (TeX Live 2026) with `-interaction=nonstopmode` and
-//! `\message`/`\meaning`, and each test asserts the answer it gave.
+//! Inputs whose answers were read from `pdftex` (TeX Live 2026) runs with
+//! `-interaction=nonstopmode`. Each test asserts the answer the engine gave.
 //!
-//! Follows the `analyze()`/`body()` helper pattern from `tests/it/semantics.rs`.
+//! Helpers follow `analyze()`/`body()` in `tests/it/semantics.rs`.
 
 use crate::support::{analyze_plain as analyze, last_body, names};
 use crate::support::{body, installed};
@@ -11,8 +10,7 @@ use satex::project::config::{Config, Load};
 
 /// Probes that each define macros, with the body TeX gives each one.
 const BODIES: &[crate::support::BodyRow] = &[
-    // tex.web §§ 461-475: a `\skip` register's value is a ⟨glue⟩, scanned
-    // without needing braces. `pdftex`: `\the\skip0` after
+    // tex.web §§ 461-475: a glue value scans without braces. `pdftex`: `\the\skip0` after
     // `\skip0=1pt plus 2pt` is `1.0pt plus 2.0pt`.
     (
         "unbraced_skip_register_is_scanned_as_glue",
@@ -33,38 +31,32 @@ const BODIES: &[crate::support::BodyRow] = &[
         r"\futurelet\test=XY \edef\z{\meaning\test}",
         &[("z", "the letter X")],
     ),
-    // TeXbook ch. 7 (`\lowercase`/`\uppercase`): every character token is
-    // case-shifted through `\lccode`/`\uccode`; control sequence names are not
-    // touched. `pdftex`: `\lowercase{\def\lo{X}}` defines `\lo` as `x`.
+    // TeXbook ch. 7: character tokens are case-shifted through `\lccode`/`\uccode`.
+    // Control sequence names are not. `pdftex`: `\lowercase{\def\lo{X}}` defines `\lo` as `x`.
     ("lowercase_shifts_characters_via_lccode", r"\lowercase{\def\lo{X}}", &[("lo", "x")]),
     // `\uppercase`/`\lowercase` are not expandable, so an `\edef` leaves them
     // untouched. `pdftex`: `\meaning\z` is `macro:->\uppercase {ab}`, literal.
     ("uppercase_is_not_expandable_inside_edef", r"\edef\z{\uppercase{ab}}", &[("z", r"\uppercase {ab}")]),
-    // TeXbook ch. 24: TeX integers stay within `±(2^31-1)`; the reference
-    // engine's 32-bit registers wrap on overflow. `pdftex`: `\the\count0` after
-    // `\count0=2147483647 \advance\count0 by 1` is `-2147483648`.
+    // TeXbook ch. 24: the reference engine's 32-bit registers wrap on overflow.
+    // `pdftex`: `\the\count0` after `\count0=2147483647 \advance\count0 by 1` is `-2147483648`.
     (
         "count_register_arithmetic_wraps_at_32_bits",
         r"\count0=2147483647 \advance\count0 by 1 \edef\v{\the\count0}",
         &[("v", "-2147483648")],
     ),
-    // tex.web § 1221: an active character is, once tokenized, a reference into
-    // the same `eqtb` a control sequence uses, so `\let` to it copies its
-    // *current* meaning. `pdftex`: after `\def~{TILDE}`, `\let\altTilde~` makes
-    // `\meaning\altTilde` read `macro:->TILDE`.
+    // tex.web § 1221: an active character is a reference into `eqtb`, like a control
+    // sequence, so `\let` copies its *current* meaning. `pdftex`: after `\def~{TILDE}`,
+    // `\let\altTilde~` makes `\meaning\altTilde` read `macro:->TILDE`.
     (
         "let_of_an_active_character_copies_its_bound_meaning",
         r"\catcode`\~=13 \def~{TILDE} \let\altTilde~ \edef\altmeaning{\meaning\altTilde}",
         &[("altmeaning", "macro:->TILDE")],
     ),
-    // tex.web § 298 (`print_meaning`): `\meaning` of a `\let`-to-character
-    // binding names its category by TeX's own word — "the letter" for
-    // catcode 11 — not a generic "of category N". `pdftex`: `\meaning\a` after
-    // `\let\a=X` is `the letter X`.
+    // tex.web § 298 (`print_meaning`): a `\let` to a letter says "the letter", not a
+    // generic "of category N". `pdftex`: `\meaning\a` after `\let\a=X` is `the letter X`.
     ("meaning_of_a_letter_says_the_letter", r"\let\a=X \edef\am{\meaning\a}", &[("am", "the letter X")]),
-    // tex.web § 367: `\expandafter t1 t2` expands `t2` exactly one step and
-    // reinserts `t1`; chained `\expandafter`s nest that rule recursively, so
-    // only the token right after the *last* `\expandafter` gets expanded.
+    // tex.web § 367: `\expandafter t1 t2` expands `t2` one step and reinserts `t1`.
+    // Chained `\expandafter`s nest that rule, so only the token after the *last* one expands.
     (
         "expandafter_chain_expands_only_the_last_token",
         r"\def\a{A}\def\b{B}\expandafter\def\expandafter\c\expandafter{\a\b}",
@@ -73,12 +65,9 @@ const BODIES: &[crate::support::BodyRow] = &[
     // tex.web § 369: `\noexpand⟨token⟩` inside `\edef` passes that one token
     // through untouched.
     ("noexpand_survives_edef", r"\def\foo{FOO}\edef\z{\noexpand\foo bar}", &[("z", r"\foo bar")]),
-    // `\let` skips leading spaces, then an optional `=`, then at most one more
-    // optional space, before reading the source token — even for a
-    // control-*symbol* target (`\!`), which does not itself eat trailing
-    // spaces the way a control word does. Checked with `\ifx` rather than
-    // `\meaning` so the comparison is independent of the "the letter" wording
-    // bug (see `meaning_of_a_letter_says_the_letter` above).
+    // `\let` skips leading spaces, an optional `=` and one more optional space, even for a
+    // control-*symbol* target (`\!`). Checked with `\ifx`, not `\meaning`, to be independent of the
+    // "the letter" wording (see `meaning_of_a_letter_says_the_letter` above).
     ("let_skips_the_optional_equals_and_space", r"\let\! = X \edef\z{\ifx\!X yes\else no\fi}", &[("z", " yes")]),
     // tex.web § 509: a negative `\ifcase` selector matches no `\or`-delimited
     // arm, so the `\else` branch runs.
@@ -94,10 +83,8 @@ const BODIES: &[crate::support::BodyRow] = &[
         r"\def\name{foo}\expandafter\def\csname\name\endcsname{BAR}",
         &[("foo", "BAR")],
     ),
-    // TeXbook ch. 6: `\global` inside a group makes even a plain register
-    // assignment survive the group's end.  `\countdef` (not `\newcount`, a
-    // `plain.tex` macro this bare-initex `analyze()` does not have) names the
-    // register (pdftex -ini confirms `\newcount` is undefined without a format).
+    // TeXbook ch. 6: `\global` makes a register assignment survive the group's end.
+    // `\countdef` names the register: `\newcount` is a `plain.tex` macro, undefined in initex.
     (
         "global_register_assignment_survives_its_group",
         r"\countdef\mycount=5 \mycount=0 {\global\mycount=5 } \edef\v{\the\mycount}",
@@ -138,10 +125,9 @@ const BODIES: &[crate::support::BodyRow] = &[
           \skip1=1pt plus 2pt \multiply\skip1 by 3 \edef\w{\the\skip1}",
         &[("v", "2.0pt plus 2.0pt"), ("w", "3.0pt plus 6.0pt")],
     ),
-    // tex.web § 1240: `\multiply` and `\divide` go through `mult_integers` and
-    // `x_over_n`, which report "Arithmetic overflow" and leave the register
-    // alone — unlike `\advance`, which has no such check. `pdftex`:
-    // `\count0=2147483647 \multiply\count0 by 2` leaves `2147483647`.
+    // tex.web § 1240: `\multiply` and `\divide` report "Arithmetic overflow" and leave the
+    // register alone, unlike `\advance`. `pdftex`: `\count0=2147483647 \multiply\count0 by 2`
+    // leaves `2147483647`.
     (
         "multiply_leaves_the_register_alone_when_it_overflows",
         r"\count0=2147483647 \multiply\count0 by 2 \edef\v{\the\count0}
@@ -224,19 +210,14 @@ fn macro_bodies_agree_with_tex() {
     crate::support::body_rows(BODIES, analyze);
 }
 
-/// tex.web § 400/479-480: `\par` inside a non-`\long` macro's argument
-/// aborts the argument scan ("Paragraph ended before ... was complete");
-/// the call is never completed with `\par` inside it. Reproduced with
-/// `pdftex -interaction=nonstopmode` on the two lines below, which also
-/// raises "Too many }'s" as part of the same recovery; the net text that
-/// ends up in `\result` is what tex.web's runaway recovery leaves behind.
+/// tex.web § 400/479-480: `\par` in a non-`\long` macro's argument aborts the scan
+/// ("Paragraph ended before ... was complete"), so the call never completes. `pdftex`'s
+/// recovery ("Too many }'s") leaves the net text in `\result`; reproduced under nonstopmode.
 #[test]
-// TeX scans an `\edef` body while expanding it, so a `{` that an abandoned
-// argument consumed never counts toward the body's balance (tex.web § 477).
-// satex reads the body as a balanced group first, because a conditional it
-// cannot decide is analyzed arm by arm: interleaved scanning would make those
-// arms reach into the rest of the file instead of into the body.  The `\long`
-// rule itself is enforced and tested; only TeX's error recovery differs here.
+// TeX scans an `\edef` body while expanding it, so a `{` an abandoned argument consumed never
+// counts toward the body's balance (tex.web § 477). satex reads the body as a balanced group first,
+// since an undecided conditional is analyzed arm by arm and interleaved scanning would reach past
+// the body. Only TeX's error recovery differs; the `\long` rule is enforced and tested.
 fn par_is_forbidden_in_a_non_long_macro_argument() {
     let analysis = analyze(r"\def\eat#1{GOT:[#1]}\edef\result{\eat{a\par b}}");
     assert_eq!(body(&analysis, "result"), r"\par b");
@@ -252,9 +233,8 @@ fn aftergroup_tokens_run_in_the_order_they_were_saved() {
     assert_eq!(last_body(&analysis, "seen"), "12");
 }
 
-// Found while fixing the table above, each checked the same way: a
-// minimal plain-format file run through `pdftex -interaction=nonstopmode`
-// with the answer read back out of the log.
+// Found while fixing the table above. Each was checked with a minimal plain-format file under
+// `pdftex`, the answer read back from the log.
 
 /// tex.web § 445: after `"` only the *uppercase* `A`-`F` are hexadecimal
 /// digits. `pdftex`: `\count0="7FFF` is 32767, while `\count0="7fff` stops
@@ -292,9 +272,7 @@ fn par_aborts_an_unbraced_argument_of_a_non_long_macro() {
     assert_eq!(body(&analysis, "v"), "\\par ");
 }
 
-// Tables of inputs whose answer was read out of a `pdftex` log, grouped by
-// the scanner or expander they exercise. `\v` is the macro each input
-// leaves the answer in.
+// Input tables, grouped by the scanner or expander they exercise. Each input leaves its answer in `\v`.
 
 fn agrees(cases: &[(&str, &str)]) {
     let mut wrong = Vec::new();
@@ -432,8 +410,7 @@ fn expansion_and_conditionals_agree_with_the_engine() {
     ]);
 }
 
-// LaTeX documents.  Each was compiled with `pdflatex -interaction=nonstopmode`
-// (TeX Live 2026); the comment gives what the log or a `\typeout` showed.
+// LaTeX documents compiled with `pdflatex` (TeX Live 2026); each comment gives what the log showed.
 
 fn document(source: &str) -> Analysis {
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
@@ -513,12 +490,8 @@ fn recursion_findings(analysis: &Analysis) -> Vec<(String, String, u64, u64)> {
         .collect()
 }
 
-/// `\newcommand\foo[n][default]{body}` does not define `\foo` as `body`:
-/// ltdefns' `\@xargdef` defines it as a dispatcher that hands the optional
-/// argument to `\foo`'s own internal counterpart —
-/// `\def\foo{\@protected@testopt \foo \\foo {default}}` — so `\foo` names
-/// itself in its own replacement text for every optional-argument command
-/// that exists.  None of that is a real call.
+/// `\newcommand\foo[n][default]{body}` defines `\foo` as a dispatcher (ltdefns' `\@xargdef`) that
+/// names `\foo` in its own text, so every optional-argument command self-references. That is no real call.
 #[test]
 fn optional_argument_wrappers_are_not_unguarded_recursion() {
     if !installed() {
@@ -539,10 +512,8 @@ fn optional_argument_wrappers_are_not_unguarded_recursion() {
     }
 }
 
-/// `\NewDocumentCommand` (ltcmd) never puts `\foo` itself, unqualified, into
-/// its own replacement text for an optional argument: its dispatch macro
-/// carries the *space-suffixed* internal name instead, a different control
-/// sequence, so no self-reference to detect in the first place.
+/// `\NewDocumentCommand` (ltcmd) dispatches to a space-suffixed internal name, a different
+/// control sequence, so its text never names `\foo` itself.
 #[test]
 fn newdocumentcommand_with_optional_argument_is_not_unguarded_recursion() {
     if !installed() {
@@ -620,13 +591,12 @@ fn a_cycle_one_of_whose_macros_tests_is_guarded() {
     assert!(findings.is_empty(), "a test on the cycle ends it: {findings:?}");
 }
 
-/// A text calls a name only where the name stands to be expanded. Not where it redefines the
-/// name: `\global\let\once\relax` is how a warning is given once (hyperref's
-/// `\Hy@WarningPageColor`), and amsmath's `\eqno` and `\leqno` each disable both. Not after
-/// `\string`, in a message (caption's `\flushsubcaptionlistentries`), nor inside braces, where
-/// another command is handed it (minted's `\FVExtraAlwaysUnexpanded{\minted@read…}`). And a
-/// cycle of names is one of calls only if each name calls the next (`\flush` calls `\addsub`,
-/// which only prints `\flush`'s name). A text that also calls the name is still reported.
+/// A text calls a name only where the name is expanded: not where it redefines the name
+/// (hyperref's `\global\let\once\relax`; amsmath's `\eqno` and `\leqno` disable both), not after
+/// `\string`, not in a message (caption's `\flushsubcaptionlistentries`), nor inside braces another
+/// command is handed (minted's `\FVExtraAlwaysUnexpanded{...}`). A cycle is one of calls only if each
+/// name calls the next (`\flush` calls `\addsub`, which only prints `\flush`'s name). A text that
+/// also calls the name is still reported.
 #[test]
 fn a_macro_that_only_names_itself_is_no_recursion() {
     if !installed() {
@@ -649,11 +619,9 @@ fn a_macro_that_only_names_itself_is_no_recursion() {
     assert_eq!(findings.iter().map(|f| f.1.as_str()).collect::<Vec<_>>(), ["\\twice"], "{findings:?}");
 }
 
-/// A quark is a macro that expands to itself, compared and never expanded (the TeXbook's
-/// `\def\q{\q}`, forest's `\def\Q@END{\Q@END}` and `\def\forest@spacegen{ \forest@spacegen}`,
-/// expl3's `\quark_new:N`): another macro's text
-/// or parameter text holds it. The same definition nothing else names is a loop waiting for its
-/// first call ([`a_directly_recursive_def_is_still_reported`]).
+/// A quark expands to itself: compared, never expanded (the TeXbook's `\def\q{\q}`, forest's
+/// `\Q@END`, expl3's `\quark_new:N`). Another macro's text or parameter text may hold it. The same
+/// definition nothing else names is a loop waiting for its first call ([`a_directly_recursive_def_is_still_reported`]).
 #[test]
 fn a_quark_is_no_recursion() {
     if !installed() {
@@ -1199,12 +1167,10 @@ fn covers(analysis: &Analysis, name: &str, value: &str) -> bool {
         .any(|b| b == value || within(b).unwrap_or(b.contains('\u{2}') && !b.contains("digits:")))
 }
 
-/// tex.web § 1211: a prefix waits for the next assignment. An arm of an
-/// undecided conditional that leaves `\global`, `\long` or `\protected`
-/// waiting stands at another point than the arm without it: joined at the
-/// `\fi`, one arm's prefix applied to both, and `\count2` was 5 for certain
-/// where pdfTeX gives 1 on half its runs (the local assignment ends with
-/// its group). Each row: what pdfTeX gives over its random seeds.
+/// tex.web § 1211: a prefix waits for the next assignment. Joined at the `\fi` of an undecided
+/// conditional, one arm's waiting `\global`, `\long` or `\protected` applied to both arms, so `\count2`
+/// was 5 for certain where pdfTeX gives 1 on half its runs (the local assignment ends with its group).
+/// Each row: what pdfTeX gives over its random seeds.
 #[test]
 fn a_prefix_on_one_arm_only_keeps_both_assignments() {
     let rows: [(&str, &[&str]); 5] = [
@@ -1283,11 +1249,10 @@ A\par\xdef\one{\the\deadcycles}
     }
 }
 
-/// A test undecided while a page is made takes its first arm, no path parted
-/// (`page-one-arm`). The arm must not learn the test's outcome as a value: `\n` is any of
-/// 0..4 after the page, and it read 3 for certain. LaTeX's shipout compares the page count
-/// with `\@abspage@last` this way: a count a loop had widened became 2^30 and was written
-/// to the `.aux` as that, a build run after the other.
+/// A test undecided while a page is made takes its first arm (`page-one-arm`). The arm must not
+/// learn the test's outcome as a value: `\n` is any of 0..4 after the page, and it read 3 for certain.
+/// LaTeX's shipout compares the page count with `\@abspage@last` this way: a count a loop had widened
+/// became 2^30 and was written to the `.aux`, a build run after the other.
 #[test]
 fn an_arm_taken_by_assumption_learns_no_value() {
     if !installed() {
@@ -1308,11 +1273,10 @@ fn an_arm_taken_by_assumption_learns_no_value() {
     }
 }
 
-/// tex.web § 1026: what an output routine leaves on its list goes before the
-/// contributions, and the page builder goes on over it, so a forced penalty there
-/// fires `\output` again. LaTeX's `\@doclearpage` leaves `\vbox{}\clearpage` in the
-/// second column, and that ships the page. It never fired: page 1 and no page
-/// shipped after `\clearpage`, where pdflatex has 2 and 1 (2 and 2 at the end).
+/// tex.web § 1026: what an output routine leaves on its list goes before the contributions, so a
+/// forced penalty there fires `\output` again. LaTeX's `\@doclearpage` leaves `\vbox{}\clearpage` in
+/// the second column, which ships the page. It never fired: page 1 and no page shipped after
+/// `\clearpage`, where pdflatex has 2 and 1 (2 and 2 at the end).
 #[test]
 fn a_forced_break_the_output_routine_leaves_fires_it_again() {
     if !crate::support::kernel_has("\\AddToHook") {
@@ -1361,13 +1325,11 @@ g\par\hrule height 2pt depth 30pt \xdef\total{\the\pagetotal}
     assert!(covers(&analysis, "total", "10.0pt"), "\\total is {:?}", last_body(&analysis, "total"));
 }
 
-/// latex.ltx sets the control characters' category codes in loops
-/// (`\catcode0=15`, 1 to 31 active on pdfTeX, tab a space, `^^J` other,
-/// `^^L` active). A fixed table replaces the kernel run's own, so they
-/// read INITEX's: `9,12,12,12` where `pdflatex` gives `15,13,13,13`.
-/// Taking the run's ASCII half is not enough: with the control characters
-/// active, later definitions of the document read as undefined (the
-/// characters satex marks unknown text with are control characters).
+/// latex.ltx sets the control characters' category codes in loops (`\catcode0=15`, 1 to 31 active
+/// on pdfTeX, tab a space, `^^J` other, `^^L` active). A fixed table replaces the run's own, so they
+/// read INITEX's: `9,12,12,12` where `pdflatex` gives `15,13,13,13`. Taking the run's ASCII half is
+/// not enough: with the control characters active, later definitions read as undefined (satex marks
+/// unknown text with control characters).
 #[test]
 fn control_characters_have_the_kernel_s_category_codes() {
     if !installed() {
@@ -1393,12 +1355,10 @@ fn a_brace_inserted_where_a_scantokens_file_ends_is_read_on() {
     assert_eq!(body(&analysis, "R"), "O");
 }
 
-/// e-TeX `\scantokens` of text satex does not know (`\pdftexbanner` is the
-/// engine's own): it reads back as unknown text, as from a file the run
-/// wrote, and the known text around it is read as written. Pinned: the
-/// unknown-text token's own name was printed and read back as letters, so the
-/// delimited macro after it "did not match its definition" (hyperxmp's
-/// `\hyxmp@remove@this`: a false certain error in every acmart document).
+/// e-TeX `\scantokens` of text satex does not know (`\pdftexbanner`): it reads back as unknown text,
+/// as from a file the run wrote, and the known text around it is read as written. Pinned: the unknown
+/// token's name was printed and read back as letters, so the delimited macro after it "did not match
+/// its definition" (hyperxmp's `\hyxmp@remove@this`: a false certain error in every acmart document).
 #[test]
 fn scantokens_of_unknown_text_reads_it_back_as_unknown_text() {
     let analysis = analyze(
@@ -1431,10 +1391,9 @@ fn a_primitive_behind_pdfprimitive_runs_once() {
     assert_eq!(body(&analysis, "R"), "3.0pt");
 }
 
-/// memoize's extern loop in plain TeX (memoize.sty `\mmz@shipout@externs`):
-/// `\lastbox` takes each box back until `\lastskip` sees the skip under
-/// them, and each is shipped with `\pdfprimitive\shipout`. Pinned: the
-/// shipout never ran, the run looped until limits.memory stopped it.
+/// memoize's extern loop in plain TeX (memoize.sty `\mmz@shipout@externs`): `\lastbox` takes each box
+/// back until `\lastskip` sees the skip under them, and each is shipped with `\pdfprimitive\shipout`.
+/// Pinned: the shipout never ran, and the run looped until limits.memory stopped it.
 #[test]
 fn a_lastbox_loop_shipping_through_pdfprimitive_ends() {
     let analysis = analyze(
@@ -1462,12 +1421,10 @@ fn texts(analysis: &Analysis, name: &str) -> Vec<String> {
     crate::support::last_definition(analysis, name).map_or_else(Vec::new, |d| crate::support::site_bodies(analysis, d))
 }
 
-/// l3fp parses `1/x` in a tower of nested value scans whose arms do not join, so
-/// each scan reruns its enclosing one per arm. `pdftex` over random seeds: `\Ra`
-/// is `-1`, `1`, or (x = 0) an error and a long number. Pinned: a nested scan whose
-/// last rerun was refuted left that run's "infeasible" on the path it went on with,
-/// so the enclosing run of the other sign counted as refuted and was dropped
-/// unmarked: `\Ra` was exactly `-1`.
+/// l3fp parses `1/x` in a tower of nested value scans whose arms do not join, so each scan reruns its
+/// enclosing one per arm. `pdftex` over random seeds: `\Ra` is `-1`, `1`, or (x = 0) an error and a long
+/// number. Pinned: a nested scan whose last rerun was refuted left that run's "infeasible" on the path
+/// it went on with, so the enclosing run of the other sign was dropped: `\Ra` was exactly `-1`.
 #[test]
 fn an_fp_quotient_over_an_unknown_sign_keeps_both_signs() {
     if !installed() {

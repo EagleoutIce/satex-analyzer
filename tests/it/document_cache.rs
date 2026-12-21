@@ -1,6 +1,5 @@
-//! A document's whole analysis is kept between runs: a rerun of an
-//! unchanged document is served, with facts byte for byte those of the run
-//! that stored them, and any change to what the run read reads again.
+//! A document's analysis is kept between runs: a rerun of an unchanged document is served,
+//! with facts byte for byte those of the run that stored them. A change to anything the run read runs it again.
 
 use std::path::{Path, PathBuf};
 
@@ -55,7 +54,7 @@ fn differs(a: &Analysis, b: &Analysis) -> Option<&'static str> {
 }
 
 /// `t` written with names spelled and files by path ([`satex::engine::tex::codec::Mode::Hash`]):
-/// equal bytes mean equal values whichever numbers each run gave its names and files.
+/// equal bytes mean equal values, whichever numbers each run gave names and files.
 fn named(x: &Analysis, t: &impl serde::Serialize) -> Vec<u8> {
     use satex::engine::tex::codec::{self, Mode};
     let files = x.files.iter().map(|f| std::rc::Rc::from(f.path.as_str())).collect();
@@ -63,10 +62,10 @@ fn named(x: &Analysis, t: &impl serde::Serialize) -> Vec<u8> {
     codec::with(mode, || postcard::to_allocvec(t).expect("encodable")).0
 }
 
-/// [`facts`], each part [`named`], and the bindings by name: a build's rerun numbers names
-/// like the run before it (its own new ones after), a fresh run in the order it meets them.
-/// Numbers only name: what runs say is the same either way. The names themselves are not
-/// compared: a rerun holds the last run's too, and a name never met is one never bound.
+/// [`facts`], each part [`named`], and the bindings by name: a rerun numbers names like the run
+/// before it (new ones after), a fresh run in the order it meets them. Numbers only name, so the
+/// runs say the same either way. Names are not compared: a rerun holds the last run's, and a name
+/// never met is never bound.
 fn facts_named(x: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
     // The tables beside the slots, one entry per name too: its group level, last write, trail.
     let mut env = serde_json::to_value(&x.env).expect("encodable");
@@ -120,10 +119,9 @@ fn facts_named(x: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// [`differs`] for two runs that were not served from one another: the maps
-/// of facts filled per site hold the same entries, in the order each run met
-/// them (a run that resumes at a checkpoint meets them in another order), and
-/// names are compared by their text ([`facts_named`]).
+/// [`differs`] for runs not served from one another: the maps of facts per site hold the same
+/// entries, in the order each run met them (a run resuming at a checkpoint meets them in another
+/// order), and names compare by their text ([`facts_named`]).
 fn differs_unordered(a: &Analysis, b: &Analysis) -> Option<&'static str> {
     fn sorted<K: std::fmt::Debug, V: std::fmt::Debug>(map: impl IntoIterator<Item = (K, V)>) -> Vec<String> {
         let mut entries: Vec<String> = map.into_iter().map(|e| format!("{e:?}")).collect();
@@ -145,9 +143,8 @@ fn differs_unordered(a: &Analysis, b: &Analysis) -> Option<&'static str> {
     if maps_a != maps_b {
         return Some("the maps of facts");
     }
-    // The bindings by value: a hash map serializes in the order its entries came in.
-    // Equal bytes are equal values; only bytes that differ are compared as JSON
-    // values (maps sorted), which hold some 3.5 GiB per side (OOM-killed shards).
+    // The bindings by value: a hash map serializes in insertion order. Equal bytes are equal values.
+    // Only differing bytes are compared as JSON (maps sorted), which holds some 3.5 GiB per side (OOM-killed shards).
     let bytes = |x: &Analysis| postcard::to_allocvec(&(&x.env, &x.catcodes, &x.preamble)).expect("encodable");
     let env = |x: &Analysis| serde_json::to_value((&x.env, &x.catcodes, &x.preamble)).expect("encodable");
     let by_name = |x: &Analysis| facts_named(x).into_iter().find(|(name, _)| *name == "env").map(|(_, b)| b);
@@ -216,9 +213,8 @@ fn a_rerun_rebuilds_and_runs_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: the report says what this run built. Pins a document served from its stored run
-/// after that run had built the kernel: it said `kernel: rebuilt` again in every run, though
-/// nothing was read, and counted the document as a package segment.
+/// Intuition: the report says what this run built. Pins a document served from its stored run after
+/// that run built the kernel: it said `kernel: rebuilt` in every run and counted the document as a package segment.
 #[test]
 fn a_served_document_names_no_kernel_as_built() {
     let dir = project("kernel-said");
@@ -265,10 +261,10 @@ fn a_changed_input_is_read_again() {
 }
 
 /// Intuition: l3file takes `\pdffilesize` apart token by token (`\tl_if_blank:nF`), so the run must
-/// know how long the size of a project file is. It knows the number of digits and no more: typing in
-/// the file leaves what looked for it standing, and an edit that changes the digits is read again.
-/// Bug pinned: the size was any number from 1 up, so each look for a project file (`\input`,
-/// `\includegraphics`, `\file_if_exist:nTF`) forked on the number of digits (a thesis: 360 of 2k forks a run).
+/// know how long a project file's size is. It knows the digit count and no more: an edit changing the
+/// digits is read again, and typing in the file keeps what looked for it standing. Bug pinned: the
+/// size was any number from 1 up, so each look for a project file (`\input`, `\includegraphics`,
+/// `\file_if_exist:nTF`) forked on the digit count (a thesis: 360 of 2k forks a run).
 #[test]
 fn a_project_file_is_looked_for_on_one_path() {
     if !installed() {
@@ -295,11 +291,11 @@ fn a_project_file_is_looked_for_on_one_path() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: `limits.seconds` ends a build between two runs when one more as long as the last
-/// would not fit. How many runs a build takes then hangs on the machine's load, and each count
-/// is another state of the build. `--stats-json` names the limit that stopped it, so a
-/// benchmark does not take such a build for one that reached its end. Bug pinned: a thesis built
-/// in 3 runs or in 4 by the load, and `scripts/bench.py` compared both as whole builds.
+/// Intuition: `limits.seconds` ends a build between two runs when another run as long as the last
+/// would not fit. How many runs a build takes then depends on the machine's load, and each count is
+/// another state of the build. `--stats-json` names the limit that stopped it, so a benchmark does not
+/// take it for a build that reached its end. Bug pinned: a thesis built in 3 or 4 runs by load, and
+/// `scripts/bench.py` compared both as whole builds.
 #[test]
 fn stats_name_the_limit_that_ended_a_build_between_two_runs() {
     if !installed() {
@@ -324,10 +320,9 @@ fn stats_name_the_limit_that_ended_a_build_between_two_runs() {
     assert_eq!((cut["runs"].as_u64(), cut["stopped"].as_str()), (Some(1), Some("seconds")), "{cut}");
 }
 
-/// A build that `limits.seconds` cut between two runs is kept with the files
-/// its next run reads. The next process goes on with that run instead of run
-/// 1, ends with the facts of a build nothing cut, and the one after is served.
-/// Before, such a build was never stored: every process began again.
+/// A build `limits.seconds` cut between two runs is kept with the files its next run reads. The next
+/// process goes on from that run, not run 1, and ends with the facts of a build nothing cut. Before,
+/// such a build was never stored.
 #[test]
 fn a_build_cut_between_runs_goes_on_in_the_next_process() {
     if !installed() {
@@ -360,10 +355,9 @@ fn a_build_cut_between_runs_goes_on_in_the_next_process() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A build whose run `limits.seconds` cut is kept as its last whole run with the files the
-/// cut run read. The next process starts that run again instead of run 1, and ends with the
-/// facts of a build nothing cut. Before, only a cut between two runs was kept: a build whose
-/// runs are long (a thesis) began at run 1 in every process and never ended.
+/// A build whose run `limits.seconds` cut is kept as its last whole run with the files that run read.
+/// The next process starts that run again, not run 1, and ends with the facts of a build nothing cut.
+/// Before, only cuts between two runs were kept: a thesis with long runs began at run 1 every time and never ended.
 #[test]
 fn a_build_cut_inside_a_run_goes_on_with_that_run_in_the_next_process() {
     if !installed() {
@@ -392,10 +386,10 @@ fn a_build_cut_inside_a_run_goes_on_with_that_run_in_the_next_process() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A finished build is kept with the files it left. The next process builds an edited text
-/// from them: an edit that changes no build file settles in one run, one that adds a label
-/// takes the runs that change needs, and both end with the facts of a build from nothing.
-/// Before, every process built from nothing: three runs of the whole body for a typed word.
+/// A finished build is kept with the files it left. The next process builds an edited text from them:
+/// an edit changing no build file settles in one run, one adding a label takes the runs that change
+/// needs, and both end with the facts of a build from nothing. Before, every process built from
+/// nothing: three runs of the whole body for a typed word.
 #[test]
 fn an_edited_document_builds_from_the_last_builds_files() {
     if !installed() {
@@ -431,12 +425,12 @@ fn an_edited_document_builds_from_the_last_builds_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a build ends on the first run whose files lie in the ones it read. Where the runs
-/// kept moving a line, that line is a join when the build ends (`\qd` is 0, 0, 2, 3 over four runs,
-/// changed in two runs past the widening, so the last run reads "2 or 3"). The next build starts from these files. Its first run reads the join
-/// and writes a text the join holds, which is the same end. The bug it pins: the new build
-/// compared its exact text with the join, called the file changed and ran the whole body again
-/// (a thesis: 150 s more for a typed word, and for opening a chapter in the editor). It also ended
+/// Intuition: a build ends on the first run whose files lie in the ones it read. Where the runs kept
+/// moving a line, that line is a join when the build ends (`\qd` is 0, 0, 2, 3 over four runs, changed
+/// in two runs past the widening, so the last run reads "2 or 3"). The next build starts from these
+/// files: its first run reads the join and writes a text the join holds, the same end. Pinned bug: the
+/// new build compared its exact text with the join, called the file changed and ran the whole body
+/// again (a thesis: 150 s more for a typed word, and for opening a chapter in the editor). It also ended
 /// on other values than a build from nothing, so the result hung on what was built before.
 #[test]
 fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
@@ -477,10 +471,9 @@ fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A run a budget stopped is stored once it built no cache: the next run
-/// would stop at the same place, so it is served, and the limit's note says
-/// so. The run that built the class's cache is not stored, since the next
-/// one gets further in the same time. Before, a stopped run ran again each time.
+/// A run a budget stopped is stored once it built no cache: the next run would stop at the same place,
+/// so it is served, and the limit's note says so. The run that built the class's cache is not stored,
+/// since the next one gets further in the same time. Before, a stopped run ran again each time.
 #[test]
 fn a_stopped_run_is_served_once_no_cache_is_left_to_build() {
     if !installed() {
@@ -522,9 +515,9 @@ fn checkpoint_files(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Intuition: writing a state and reading it back costs the same for the shortest document, whose
-/// whole run costs less. Pins a one-line document that spent most of its time on checkpoints:
-/// a run below `limits.checkpoint_disk_steps` leaves none, one at it does.
+/// Intuition: writing and reading a state costs the same for the shortest document, whose whole run costs
+/// less. Pins a one-line document spending most of its time on checkpoints: a run below
+/// `limits.checkpoint_disk_steps` leaves none, one at it does.
 #[test]
 fn a_run_shorter_than_its_checkpoints_take_leaves_none_on_disk() {
     if !installed() {
@@ -544,10 +537,9 @@ fn a_run_shorter_than_its_checkpoints_take_leaves_none_on_disk() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A run a budget cut leaves its checkpoints for the next process: each is an exact state,
-/// so the next run goes on from there with a budget of its own. One file serves runs that
-/// differ only in how they report or what they may spend. Before, a cut run wrote none, and
-/// a `-vv` run never found a `-v` run's file.
+/// A run a budget cut leaves its checkpoints for the next process: each is an exact state, so the next
+/// run goes on from there with a budget of its own. One file serves runs differing only in how they
+/// report or what they may spend. Before, a cut run wrote none, and a `-vv` run never found a `-v` run's file.
 #[test]
 fn a_cut_run_leaves_its_checkpoints_for_any_verbosity() {
     if !installed() {
@@ -585,12 +577,12 @@ fn counts(a: &Analysis) -> Vec<u64> {
     all
 }
 
-/// A run `limits.seconds` cut goes on in the next process from the last checkpoint it left:
-/// that process runs the document's rest only, and ends with the facts and the `--stats`
-/// counts of a run nothing cut, and with all a resume in the same process ends with. The loop keeps its passes apart by the address of the text
-/// it reads, so the checkpoint must read back the lists it shares as one list.
-/// Before, nothing tested a resume from disk: a state came back with every shared list
-/// copied (a thesis: 763 MB for five states, 12 s to read) and a pattern's meanings dropped.
+/// A run `limits.seconds` cut goes on in the next process from its last checkpoint: that process runs
+/// only the document's rest and ends with the facts and `--stats` counts of a run nothing cut, as a
+/// resume in the same process does. The loop keeps its passes apart by the address of the text it reads,
+/// so a checkpoint must read back the lists it shares as one list. Before, nothing tested a resume from
+/// disk: a state came back with every shared list copied (a thesis: 763 MB for five states, 12 s to read)
+/// and a pattern's meanings dropped.
 #[test]
 fn a_cut_run_goes_on_from_its_last_checkpoint_in_the_next_process() {
     use satex::analysis::machine::{Checkpoints, RUN_CUT, RUN_CUT_AFTER};
@@ -643,9 +635,8 @@ fn a_cut_run_goes_on_from_its_last_checkpoint_in_the_next_process() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// One cache file per document: runs of its edited text, and a run under
-/// another setting, replace the entry, and the listing names the document.
-/// Before, each text and setting left its own file behind for good.
+/// One cache file per document: runs of its edited text, and runs under another setting, replace the
+/// entry, and the listing names the document. Before, each text and setting left its own file for good.
 #[test]
 fn an_edited_document_keeps_one_entry() {
     if !installed() {
@@ -672,11 +663,10 @@ fn an_edited_document_keeps_one_entry() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `--stats` measures a run, so it is never served. Intuition: it still starts from the files
-/// the last build left, as an edit does, so an unchanged document takes one run whose files are
-/// what it read, with the findings of a build from nothing. The bug it pins: `--stats` turned the
-/// document cache off, so every call built from an empty `.aux` and took two runs (4.9 s for a
-/// tagged document where one run takes 3 s).
+/// `--stats` measures a run, so it is never served. Intuition: it still starts from the files the last
+/// build left, as an edit does, so an unchanged document takes one run whose files are what it read,
+/// with the findings of a build from nothing. Pinned bug: `--stats` turned the document cache off, so
+/// each call built from an empty `.aux` in two runs (4.9 s for a tagged document where one run takes 3 s).
 #[test]
 fn stats_builds_from_the_last_builds_files() {
     if !installed() {
@@ -707,12 +697,11 @@ fn stats_builds_from_the_last_builds_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a cache keeps what its key decides. `limits.nesting` is in the key, so a run it
-/// cut is the same run everywhere and is stored. Where the Rust stack ends depends on the
-/// build's frames, so a run `limits.stack` cut is not stored: a build with smaller frames reads
-/// the document itself.
-/// Pins: kernel and document caches kept what a test thread's stack cut, and later tests in the
-/// same process read that widened state (order-dependent reds on TeX Live 2019 and 2022).
+/// Intuition: a cache keeps what its key decides. `limits.nesting` is in the key, so a run it cut is the
+/// same everywhere and is stored. Where the Rust stack ends depends on the build's frames, so a run
+/// `limits.stack` cut is not stored: a build with smaller frames reads the document itself. Pins: kernel
+/// and document caches kept what a test thread's stack cut, and later tests in the same process read
+/// that widened state (order-dependent reds on TeX Live 2019 and 2022).
 #[test]
 fn a_run_the_stack_cut_is_not_stored() {
     if !installed() {
@@ -735,11 +724,10 @@ fn a_run_the_stack_cut_is_not_stored() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a build's report is the run of its last inputs. A build that ends after 1, 2
-/// or 3 runs shows what one fresh run shows that starts from the files the build left, with
-/// no checkpoint, rejoin or kept effect of an earlier run. Pinned for lean build runs (runs
-/// that only make build files): the shown run may then be run again whole, which is sound
-/// only where this holds.
+/// Intuition: a build's report is the run of its last inputs. A build ending after 1, 2 or 3 runs shows
+/// what one fresh run shows, starting from the files the build left, with no checkpoint, rejoin or kept
+/// effect of an earlier run. Pinned for lean build runs (runs that only make build files): the shown run
+/// may then be run again whole, which is sound only where this holds.
 #[test]
 fn a_builds_report_is_a_fresh_run_of_its_last_files() {
     if !installed() {
@@ -808,10 +796,10 @@ fn graph_by_name(x: &Analysis) -> (Vec<String>, Vec<String>, Vec<String>) {
     (edges, makers, counts)
 }
 
-/// Intuition: a build's rerun holds names only the run before met, so it numbers names otherwise
-/// than a fresh run of the same files, and a run may go on from a stored one or be served. What the graph says must not
-/// depend on that: the same edges, the same maker of each definition, the same count per name.
-/// Bug class pinned: a table kept by bare numbers, read or compared under another numbering.
+/// Intuition: a build's rerun knows only names the run before met, so it numbers names otherwise than a
+/// fresh run of the same files, and a run may resume from a stored one or be served. The graph must not
+/// depend on that: same edges, same maker of each definition, same count per name. Bug class pinned: a
+/// table kept by bare numbers, read or compared under another numbering.
 #[test]
 fn a_stored_graph_says_what_a_fresh_runs_does_under_other_numbers() {
     if !installed() {
@@ -821,9 +809,9 @@ fn a_stored_graph_says_what_a_fresh_runs_does_under_other_numbers() {
     let mut cfg = config(&dir);
     cfg.limits.seconds = 3600;
     let doc = dir.join("doc.tex");
-    // `\stage` grows through the `.aux`: a second run. The names defined after it was read (one often, one by two
-    // calls) come after `\r@a` in a run that finds the file filled, before it in a build that began without:
-    // its rerun resumes after the preamble with the names of the run before.
+    // `\stage` grows through the `.aux`: a second run. Names defined after it is read come after `\r@a`
+    // in a run that finds the file filled, before it in a build that began without, so a rerun resumes
+    // after the preamble with the names of the run before.
     let source = "\\documentclass{article}\\providecommand\\stage{0}\\makeatletter\
         \\AtEndDocument{\\immediate\\write\\@auxout{\\gdef\\string\\stage{\\ifnum\\stage<1 \
         \\the\\numexpr\\stage+1\\relax\\else1\\fi}}}\\makeatother\n\
@@ -886,13 +874,12 @@ fn after_edit(dir: &Path, cfg: &Config, edit: impl Fn(&str) -> String) -> (bool,
     (served(&edited), edited)
 }
 
-/// Intuition: TeX drops the rest of a line behind a comment character unread (tex.web § 354), so
-/// a run that read the line as a comment stands for any text there, in the main file and in an
-/// input alike. A rerun after such an edit costs the read of the stored run, not the run. What
-/// reads comments (magic comments, `\satex@` directives, verbatim text where `%` is a letter,
-/// a line moved by the edit, the first line the setup reads) must still make a run.
-/// Bug pinned: the stored run was keyed on every byte of the text, so changing a word in a
-/// comment of a thesis ran its whole build again (minutes) and the report was the same.
+/// Intuition: TeX drops the rest of a line behind a comment character unread (tex.web § 354), so a run
+/// that read the line as a comment stands for any text there, in the main file and in inputs. A rerun
+/// after such an edit costs the read of the stored run, not the run. What reads comments (magic comments,
+/// `\satex@` directives, verbatim text where `%` is a letter, a line moved by the edit, the first line the
+/// setup reads) must still make a run. Bug pinned: the stored run was keyed on every byte, so changing a
+/// word in a comment of a thesis ran its whole build again (minutes) with the same report.
 #[test]
 fn an_edit_inside_a_comment_serves_the_stored_run() {
     if !installed() {
@@ -941,10 +928,10 @@ fn an_edit_inside_a_comment_serves_the_stored_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: the rules that read comments (`comment-marker`) read the files as they are when they
-/// run, not the stored run, so a stored run standing for an edited comment must still show what
-/// the new text says. The report after the edit is that of a run without the cache, byte for byte.
-/// Bug pinned: serving a stored run could keep the findings of the text it was made from.
+/// Intuition: rules that read comments (`comment-marker`) read the files as they are when they run, not
+/// the stored run, so a stored run standing for an edited comment must still show what the new text says.
+/// The report after the edit is that of a run without the cache, byte for byte. Bug pinned: serving a
+/// stored run could keep the findings of the text it was made from.
 #[test]
 fn a_served_edit_of_a_comment_reports_what_a_fresh_run_does() {
     if !installed() {
@@ -1012,10 +999,10 @@ fn borrowed<'a>(files: &'a [(&'a str, String)]) -> Vec<(&'a str, &'a str)> {
     files.iter().map(|(n, t)| (*n, t.as_str())).collect()
 }
 
-/// Intuition: a suppression is a comment the RULES read, from the files as they are when they run,
-/// so adding, changing and removing one inside an existing comment moves the findings while the run
-/// stands. Bug pinned: a stored run keeping the findings (or their suppression) of the old comment.
-/// Each step's report is a fresh run's, byte for byte.
+/// Intuition: a suppression is a comment the RULES read, from the files as they are when they run, so
+/// adding, changing or removing one inside an existing comment moves the findings while the run stands.
+/// Bug pinned: a stored run keeping the findings (or their suppression) of the old comment. Each step's
+/// report is a fresh run's, byte for byte.
 #[test]
 fn a_suppression_edited_inside_a_comment_moves_the_findings_of_a_served_run() {
     if !installed() {
@@ -1041,10 +1028,10 @@ fn a_suppression_edited_inside_a_comment_moves_the_findings_of_a_served_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: only text the run read as a comment may change under a stored run. A `%` that
-/// the run read as a character (verbatim, `\url`, a listing read by `\lstinputlisting`, a file read
-/// a second time under another `\catcode`) is text: an edit behind it needs a run.
-/// Bug pinned: judging an edit by the `%` in the text instead of by how the run read the line.
+/// Intuition: only text the run read as a comment may change under a stored run. A `%` the run read as a
+/// character (verbatim, `\url`, `\lstinputlisting`, a file read again under another `\catcode`) is text:
+/// an edit behind it needs a run. Bug pinned: judging an edit by the `%` in the text instead of how the
+/// run read the line.
 #[test]
 fn an_edit_behind_a_percent_the_run_read_as_text_makes_a_run() {
     if !installed() {
@@ -1074,11 +1061,10 @@ fn an_edit_behind_a_percent_the_run_read_as_text_makes_a_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a run knows how many digits a project file's size has (`\pdffilesize`, l3file takes
-/// the number apart), recorded as a read of the file that no longer holds when the digits change.
-/// So a comment that grows a file from 999 to 1001 bytes is no comment edit for the stored run,
-/// while one that keeps the digits is.
-/// Bug pinned: a stored run standing for a size it never saw.
+/// Intuition: a run knows how many digits a project file's size has (`\pdffilesize`, l3file takes the
+/// number apart), recorded as a read of the file that stops holding when the digits change. So a comment
+/// that grows a file from 999 to 1001 bytes is no comment edit for the stored run, while one keeping the
+/// digits is. Bug pinned: a stored run standing for a size it never saw.
 #[test]
 fn a_comment_that_changes_the_digits_of_a_files_size_makes_a_run() {
     if !installed() {
@@ -1098,11 +1084,10 @@ fn a_comment_that_changes_the_digits_of_a_files_size_makes_a_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A word edit's findings are on the screen before the checkpoints for the next run are written
-/// (`Machine::analyze_later`, stored by `satex lint` once its output is flushed). Both streams go
-/// to one pipe, so their order is the order they were said in.
-/// Bug pinned: the findings of a small edit came out only after the 0.2-0.6 s it takes to encode
-/// and write the checkpoints.
+/// A word edit's findings are on screen before the checkpoints for the next run are written
+/// (`Machine::analyze_later`, stored by `satex lint` once its output is flushed). Both streams go to one
+/// pipe, so their order is the order they were said in. Bug pinned: a small edit's findings came out only
+/// after the 0.2-0.6 s it takes to encode and write the checkpoints.
 #[test]
 fn the_findings_come_before_the_checkpoints_are_written() {
     if !installed() {
@@ -1183,10 +1168,10 @@ impl Tree {
     }
 }
 
-/// Intuition: a tree without an `ls-R` is what its directories hold now, so a file that comes or
-/// goes deep in it counts at the next run. `tex/latex` goes before `tex/generic`.
-/// Pins an index and a stored run trusted while `tex/` itself had its old time: a package put
-/// into an existing folder of `~/texmf` stayed missing, and one removed hid its namesake.
+/// Intuition: a tree without an `ls-R` is what its directories hold now, so a file coming or going deep in
+/// it counts at the next run. `tex/latex` goes before `tex/generic`. Pins an index and a stored run trusted
+/// while `tex/` kept its old time: a package put into an existing folder of `~/texmf` stayed missing, and
+/// one removed hid its namesake.
 #[test]
 fn a_tree_without_ls_r_is_read_as_it_is_now() {
     let tree = Tree::new("tree-walked");
@@ -1202,8 +1187,8 @@ fn a_tree_without_ls_r_is_read_as_it_is_now() {
     assert_eq!(tree.read(), "none", "a file that went is still read");
 }
 
-/// Intuition: kpathsea trusts an `ls-R`: what it does not name is not there, whatever the
-/// directories hold, until `mktexlsr` writes it again. An `ls-R` that comes takes over.
+/// Intuition: kpathsea trusts an `ls-R`: what it does not name is absent, whatever the directories hold,
+/// until `mktexlsr` writes it again. An `ls-R` that comes takes over.
 #[test]
 fn a_tree_with_ls_r_is_what_it_lists() {
     let tree = Tree::new("tree-listed");
@@ -1219,9 +1204,9 @@ fn a_tree_with_ls_r_is_what_it_lists() {
     assert_eq!(tree.read(), "latex", "the tree lost its ls-R and was not walked");
 }
 
-/// Intuition: a bundle (the playground) holds only the files that were fetched, so a font it lacks
-/// may still be installed where TeX runs. Bug pinned: `tcrm1095` from blindtext was "not loadable"
-/// in the playground, a false error pdflatex never gives.
+/// Intuition: a bundle (the playground) holds only the fetched files, so a font it lacks may still be
+/// installed where TeX runs. Bug pinned: `tcrm1095` from blindtext was "not loadable" in the playground,
+/// a false error pdflatex never gives.
 #[test]
 fn a_font_a_bundle_lacks_is_not_missing() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("bundle-font"));

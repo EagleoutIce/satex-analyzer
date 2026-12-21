@@ -120,10 +120,9 @@ fn an_ignored_percent_stops_being_a_comment() {
     if !installed() {
         return;
     }
-    // doc.sty typesets a `.dtx` by making `%` catcode 9 (`\MakePercentIgnore`,
-    // doc.sty), so the leading `%` of a documentation line disappears rather
-    // than hiding the line.  satex reads the catcode table for every
-    // character it tokenizes, so the change takes effect where it is made.
+    // doc.sty makes `%` catcode 9 (`\MakePercentIgnore`), so a documentation line's
+    // leading `%` disappears rather than hiding the line. satex reads the catcode
+    // table per character it tokenizes, so the change takes effect where made.
     let cfg = crate::support::config();
     let analysis =
         Machine::analyze("\\catcode`\\%=9 %\\def\\shown{1}\n\\catcode`\\%=14 %\\def\\hidden{2}\n", None, &cfg);

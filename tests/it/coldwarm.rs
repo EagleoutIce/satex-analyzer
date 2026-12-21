@@ -146,11 +146,9 @@ fn sweep() {
     assert!(failed.is_empty(), "cold and warm differ: {failed:?}");
 }
 
-/// A package that runs Lua while it loads, then a document that reads what that Lua set. No
-/// cache holds the Lua state, so a load served from its cache must leave the state as reading
-/// it does: both runs know `pkgvalue`.
-/// Pins: the served load skipped the package's `\directlua`, the document's chunk then read a
-/// global the state never got, and the two runs disagreed on `\seven`.
+/// A package runs Lua while it loads and a document reads what that Lua set. No cache holds the
+/// Lua state, so a served load must leave it as a read one does. Pins: the served load skipped
+/// `\directlua`, and the document read a global the state never got (`\seven` differed).
 #[test]
 fn a_package_that_runs_lua_says_the_same_built_and_served() {
     if !installed() {
@@ -181,11 +179,10 @@ fn a_package_that_runs_lua_says_the_same_built_and_served() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A kept call effect is found by the definition's text, not by where it lives in memory: a
-/// run that reads two packages shares one definition between `\work` and the `\let` copy the
-/// second makes, a run served from their caches holds two equal ones apart.
-/// Pins: the third call replayed the second's kept effect when built and ran again when served,
-/// so the two runs took different steps (a beamer title page also said its fonts elsewhere).
+/// A kept call effect is found by the definition's text, not its place in memory: two packages
+/// share one definition between `\work` and its `\let` copy, served from caches they hold two equal
+/// ones apart. Pins: the third call replayed the second's kept effect when built, ran again when
+/// served, so the steps differed (a beamer title page also said its fonts elsewhere).
 #[test]
 fn a_let_copy_of_a_cached_definition_replays_kept_calls_built_and_served() {
     if !installed() {
@@ -213,10 +210,9 @@ fn a_let_copy_of_a_cached_definition_replays_kept_calls_built_and_served() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A build runs the document again once its `.aux` settles, from a checkpoint of the first
-/// run. The Lua state is not part of a checkpoint: it has gone on to the first run's end. A
-/// run from a checkpoint before a Lua chunk would run that chunk a second time on it.
-/// Pins: the counter stepped once per run read 2 in the second run, so `\one` was lost.
+/// A build reruns the document from a checkpoint of its first run, but the Lua state has gone on to
+/// that run's end, so a checkpoint before a Lua chunk would run the chunk twice.
+/// Pins: a counter stepped once per run read 2 in the second run, so `\one` was lost.
 #[test]
 fn a_rerun_of_a_build_does_not_run_lua_on_the_first_runs_state() {
     if !installed() {
@@ -240,12 +236,10 @@ fn a_rerun_of_a_build_does_not_run_lua_on_the_first_runs_state() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A package loaded with an option, read and then served from its cache. Reading it runs
-/// the option's tokens, which stand in the `\usepackage` call, so the run's "last place"
-/// was inside the option list; a served load never ran them. What the loader does after the
-/// file (`\catcode` of `@` back to other) is a row raised at that last place.
-/// Pins: the built run raised it at the option (a row of its own), the served run at the
-/// call (the same row as the loader's first `\catcode`): one row more built than served.
+/// A package loaded with an option, read and then served. Reading runs the option's tokens, which
+/// stand in the `\usepackage` call, so the run's "last place" was the option list; a served load
+/// never ran them. The loader's `\catcode` reset after the file is raised at that last place.
+/// Pins: the built run raised a row at the option, the served one at the call: one row more built.
 #[test]
 fn a_row_raised_after_a_load_stands_at_the_same_place_built_and_served() {
     if !installed() {
@@ -267,12 +261,9 @@ fn a_row_raised_after_a_load_stands_at_the_same_place_built_and_served() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A line that overruns `limits.line_steps` is cut at a check of the line guard, and the
-/// guard checks every so many steps. Three loops on one line, each past the budget: the cut
-/// must fall on the same step whether the class was read or served from its cache.
-/// Pins: a read load was checked along its way and a served one not at all, so the checks
-/// after it fell on other steps, the loops were cut some passes apart, and the step count
-/// and use counts of the two runs differed.
+/// A line over `limits.line_steps` is cut at a guard check, run every so many steps. Three loops
+/// past the budget on one line must be cut on the same step whether the class was read or served.
+/// Pins: a read class was checked along its way and a served one not at all, so the cuts fell apart.
 #[test]
 fn a_line_cut_falls_on_the_same_step_built_and_served() {
     if !installed() {
@@ -282,12 +273,10 @@ fn a_line_cut_falls_on_the_same_step_built_and_served() {
     assert_eq!(three_ways(&root, "cut-built-served"), "");
 }
 
-/// Intuition: `\the\font` gives the name a font was loaded under, whatever the run numbered
-/// its names. A package cache writes names by their spelling, so a run that made other names
-/// first installs it all the same.
-/// Bug pinned: the font kept its name's number, which the cache copied as it was: served in a
-/// run that had made two names more before the load, `\the\font` named another control
-/// sequence (csquotes' `\enquote` then ran that as its font, and a thesis lost its chapters).
+/// `\the\font` gives the name a font was loaded under, whatever number the run gave its names.
+/// A package cache writes names by spelling, so a run that made other names first must still agree.
+/// Pins: the cache copied the font's number; served after two more names, `\the\font` named another
+/// control sequence (csquotes' `\enquote`), and a thesis lost its chapters.
 #[test]
 fn a_font_served_from_a_cache_keeps_its_identifier() {
     if !installed() {
@@ -344,10 +333,9 @@ fn built_and_served(tag: &str, package: &str, body: &str, line_steps: u64) -> (V
 /// Steps one line of the package below may take: far fewer than its loop needs.
 const SHORT_LINE: u64 = 20_000;
 
-/// A package whose loop overruns the line budget is cut while it loads: what the cut code
-/// assigned is unknown from there on. The run that reads the package and the run served from
-/// what was stored of it must both know that: an error the document then raises is no more
-/// certain in one than in the other.
+/// A package whose loop overruns the line budget is cut while it loads: what the cut code assigned is
+/// unknown from there on. Read and served runs must both know it, or an error the document raises is
+/// more certain in one than in the other.
 #[test]
 fn a_load_that_was_cut_leaves_the_same_doubt_built_and_served() {
     if !installed() {
@@ -431,13 +419,11 @@ fn at_two_clocks(tag: &str, package: &str, body: &str, built: &str, served: &str
     runs
 }
 
-/// A package reads the job's clock, as in TeX: what it makes of `\time` and `\year` while it
-/// loads is the date of the run, read or served. A cache built at one date must not replay
-/// that date at another: the product is stored as arithmetic on the clock and computed again
-/// where it is served.
-/// Pins: a load stored the minute the cache was built and a warm run replayed it at another
-/// minute; and (clockfix land-02) loads that read an unknown clock left datetime2's date and
-/// pgfmath's seed unknown, so hyperref's `\pdfstringdef` ran away and theses lost their end.
+/// A package reads the job's clock (`\time`, `\year`) while it loads. A cache built at one date must
+/// not replay that date elsewhere: the product is stored as arithmetic on the clock and computed again
+/// where it is served. Pins: a warm run replayed the minute the cache was built, and loads reading an
+/// unknown clock left datetime2's date and pgfmath's seed unknown, so hyperref's `\pdfstringdef` ran
+/// away and theses lost their end (clockfix land-02).
 #[test]
 fn a_package_that_reads_the_clock_reads_the_date_it_runs_at() {
     if !installed() {
@@ -465,13 +451,11 @@ fn own_cache(analysis: &Analysis) -> String {
     state.map(|(.., state)| state.clone()).unwrap_or_default()
 }
 
-/// datetime2 takes the job's start date apart by macro arguments while it loads (after tikz,
-/// whose loads leave the long lists it edits). The date's characters only move into the
-/// macros it defines: served at another second, the whole load is served, those filled in.
-/// Pins: (1) a branch recorded after served segments compared a text it edited with the one
-/// from before the load, not with what the served segments left, so every run read the rest
-/// again and stored one more branch; (2) the load keyed on the exact date to the second and
-/// was read again on every run.
+/// datetime2 takes the job's start date apart by macro arguments while it loads (after tikz, whose
+/// loads leave the lists it edits). Its date characters only move into the macros it defines, so a
+/// load served at another second is served whole. Pins: (1) a branch recorded after served segments
+/// compared its edited text with the text from before the load, not with what the served segments
+/// left, so every run stored one more branch; (2) the load keyed on the exact date and was read again.
 #[test]
 fn a_branch_read_after_a_served_part_is_served_the_next_time() {
     if !installed() {
@@ -506,12 +490,10 @@ fn a_branch_read_after_a_served_part_is_served_the_next_time() {
     assert_eq!(difference(&said(&runs[1]), &said(&runs[2])), "", "read at that date vs served at it");
 }
 
-/// A package that only stores the date (datetime2 without `\pdfcreationdate` does so: the
-/// hour and minute by arithmetic on `\time`, the year printed into a macro) does nothing
-/// that depends on which date it is. Its cache is a function of the clock: built at one
-/// date it is served whole at another, with that date's values filled in.
-/// Pins: every segment that read the clock was keyed on its value, so with `clock: now`
-/// such a load was read again every minute and stored once more each time.
+/// A package that only stores the date (datetime2 without `\pdfcreationdate`: hour and minute by
+/// arithmetic on `\time`, the year printed into a macro) depends on no particular date. Built at one
+/// date it is served whole at another. Pins: each segment that read the clock was keyed on its value,
+/// so with `clock: now` the load was read again every minute.
 #[test]
 fn a_date_a_package_only_stores_is_filled_in_where_it_is_served() {
     if !installed() {
@@ -533,12 +515,10 @@ fn a_date_a_package_only_stores_is_filled_in_where_it_is_served() {
     assert_eq!(difference(&said(&alone), &said(&served)), "", "served at another date vs read at it");
 }
 
-/// pgfmath's seed, as its file has it: in a group, `\time` times `\year`, 1 when that is 0,
-/// printed into a global macro. The test on the product is a decision: the cache keeps how
-/// it came out, not the minute. Any minute with a product that is not 0 is served, and
-/// midnight (product 0, the other arm) is read again.
-/// Pins: the seed's segment was keyed on `\time`, so every tikz document read the rest of
-/// pgfmath again once a minute; unknown instead, the test parted every such run in two.
+/// pgfmath's seed, as its file has it: `\time` times `\year` (1 when 0), printed into a global. The
+/// cache keeps how the test came out, not the minute: any nonzero product is served, midnight (product
+/// 0) is read again. Pins: the seed's segment was keyed on `\time`, so every tikz document reread
+/// pgfmath once a minute.
 #[test]
 fn a_seed_made_of_the_clock_is_served_while_its_test_comes_out_alike() {
     if !installed() {
@@ -558,10 +538,9 @@ fn a_seed_made_of_the_clock_is_served_while_its_test_comes_out_alike() {
     assert_eq!(difference(&said(&alone), &said(&served)), "", "served at midnight vs read at it");
 }
 
-/// A package that looks at the date (a name built from the year, a test on it) is served
-/// only where it would do the same: the name keys the load on the year, the test on its
-/// outcome. Same year, other day: served. Next year: read again, with that year's name.
-/// Pins the fallback: whatever is not stored or tested as arithmetic keys on the exact value.
+/// A package that looks at the date (a name built from the year, a test on it) is served only where it
+/// would do the same: the name keys on the year, the test on its outcome. Pins the fallback: anything
+/// not stored or tested as arithmetic keys on the exact value.
 #[test]
 fn a_date_a_package_looks_at_is_read_again_where_it_differs() {
     if !installed() {
@@ -590,11 +569,10 @@ fn cache_state(analysis: &Analysis, package: &str) -> String {
     state.map(|(.., state)| state.clone()).unwrap_or_default()
 }
 
-/// datetime2 takes `\pdfcreationdate` apart by macro arguments and stores year, month, day and
-/// time in macros of their own. Its cache is a function of the date's characters: built at one
-/// clock it is served whole at another, and the macros hold the serving date exactly.
-/// Pins: datetime2 was rebuilt on every run ("digest changed: creation date"), its segment keyed
-/// on the date to the second.
+/// datetime2 takes `\pdfcreationdate` apart by macro arguments and stores its parts in macros. Its
+/// cache is a function of the date's characters: built at one clock it is served whole at another,
+/// the macros holding the serving date. Pins: datetime2 was rebuilt on every run ("digest changed:
+/// creation date").
 #[test]
 fn datetime2_is_served_at_another_clock_with_that_clock_s_date() {
     if !installed() {
@@ -618,11 +596,10 @@ fn datetime2_is_served_at_another_clock_with_that_clock_s_date() {
     assert_eq!(difference(&said(&alone), &said(&served)), "", "served at another date vs read at it");
 }
 
-/// A package that parses the date by macro arguments, stores the year and branches on the day's
-/// first digit and on `\day`. The digit is read exactly, `\day`'s test is a guard, the year's
-/// digits are holes. Served where the digit is the same and the test comes out alike, with the
-/// serving year filled in; read again where either differs.
-/// Pins: token-level flow must not hide a decision: a character a test looks at keys the segment.
+/// A package that parses the date by macro arguments, stores the year and branches on the day's first
+/// digit and on `\day`. The digit is read exactly, `\day`'s test is a guard, the year's digits are
+/// holes: served where the digit and test agree, read again otherwise. Pins: token-level flow must
+/// not hide a decision; a character a test looks at keys the segment.
 #[test]
 fn a_date_taken_apart_is_served_where_its_tests_come_out_alike() {
     if !installed() {
@@ -648,10 +625,9 @@ fn a_date_taken_apart_is_served_where_its_tests_come_out_alike() {
     }
 }
 
-/// pgfmath seeds its random generator from the clock while it loads (`\pgfmathsetseed`).
-/// Built at one date and served at another, a random number the document draws must take the
-/// same course as in a run that read pgfmath at that date.
-/// Pins: the served run replayed the seed of the minute the cache was built.
+/// pgfmath seeds its random generator from the clock while it loads (`\pgfmathsetseed`). Built at one
+/// date and served at another, a random number must take the course it takes in a run that read pgfmath
+/// then. Pins: the served run replayed the seed of the minute the cache was built.
 #[test]
 fn pgfmath_draws_the_same_built_at_one_date_and_served_at_another() {
     if !installed() {
@@ -712,12 +688,10 @@ fn one_cache(tag: &str, package: &str, runs: &[Run]) -> (Vec<Analysis>, Analysis
     (shared, alone)
 }
 
-/// `\jobname` is the run's, not any file's: a package that expands it while it loads did
-/// something else in another job. Two documents load the same package on one cache, and the
-/// second must see its own job name in all that the package made of it: an `\edef`, an `\xdef`,
-/// a name built from it, a file written by it and a file looked up by it.
-/// Pins: the segment read no binding for `\jobname`, so the second document replayed the first
-/// one's load: `\JobAtLoad` was `a` in `b` (memoize's `\mmzPrefix` was `main.memo.dir/`).
+/// `\jobname` is the run's, not any file's: a package expanding it while it loads must give the second
+/// document its own job name in all it makes of it (`\edef`, `\xdef`, names, written and looked-up
+/// files). Pins: the segment read no binding for `\jobname`, so the second document replayed the first's
+/// load (`\JobAtLoad` was `a` in `b`; memoize's `\mmzPrefix` was `main.memo.dir/`).
 #[test]
 fn a_package_that_expands_the_job_name_sees_each_documents_own() {
     if !installed() {
@@ -739,11 +713,9 @@ fn a_package_that_expands_the_job_name_sees_each_documents_own() {
     assert_eq!(difference(&said(&alone), &said(&runs[1])), "", "b alone vs b after a");
 }
 
-/// A file read for its bytes (`\pdfmdfivesum file`, `\pdffilesize`) while a package loads is
-/// as much a part of what the load did as a file it reads as TeX. Its content changes between
-/// two runs of one document: the second must hash what the file holds then.
-/// Pins: only the name's lookup was kept, not the file's content, so the second run replayed
-/// the first one's digest and `\Sum` no longer matched the file.
+/// A file read for its bytes (`\pdfmdfivesum`, `\pdffilesize`) while a package loads is part of what the
+/// load did. Its content can change between runs, so the second must hash what the file holds then.
+/// Pins: only the name's lookup was kept, so the second run replayed the first one's digest.
 #[test]
 fn a_file_a_package_hashes_is_stamped_like_one_it_reads() {
     if !installed() {
@@ -760,11 +732,9 @@ fn a_file_a_package_hashes_is_stamped_like_one_it_reads() {
     assert_eq!(difference(&said(&alone), &said(&runs[1])), "", "alone vs after the edit");
 }
 
-/// A package that only stores the job name (`\edef\auxname{\jobname.aux}`) does the same in
-/// every job. On one cache the second document is served the load whole, with its own name
-/// filled in.
-/// Pins: keyed on the job name alone, such a load would be read again in every document
-/// (and unkeyed, as before, it replayed the first document's name).
+/// A package that stores the job name (`\edef\auxname{\jobname.aux}`) does the same in every job. On
+/// one cache the second document is served the load whole, with its own name filled in. Pins: keyed on
+/// the job name alone, it was read again in every document; unkeyed, it replayed the first name.
 #[test]
 fn a_job_name_a_package_only_stores_is_filled_in_where_it_is_served() {
     if !installed() {
@@ -789,9 +759,8 @@ fn graph_of(a: &Analysis) -> (String, Vec<u8>) {
     (format!("{edges:?}"), postcard::to_allocvec(g).expect("encodes"))
 }
 
-/// A run that builds the kernel drops the kernel's graph once the format is installed. The
-/// graph that replaces it must keep `limits.vertices`: a default one has no cap, so the
-/// document's graph grew without bound once the kernel was built in the run itself.
+/// A run that builds the kernel drops the kernel's graph once the format is installed. The graph that
+/// replaces it must keep `limits.vertices`: a default one has no cap, so the graph grew without bound.
 #[test]
 fn a_run_that_builds_the_kernel_keeps_the_vertex_cap() {
     if !installed() {
@@ -804,10 +773,9 @@ fn a_run_that_builds_the_kernel_keeps_the_vertex_cap() {
     assert_eq!(a.graph.cap, cfg.limits.vertices);
 }
 
-/// Two runs of one document make one graph, whatever the cache holds: the first builds the
-/// kernel and the package caches, the later ones are served from them. The run that built the
-/// kernel lost `limits.vertices` with the kernel's graph, so its bytes differed, and on a
-/// document past the cap so did its edges: only the served run shared an overflow vertex.
+/// Two runs of one document make one graph, whatever the cache holds. The run that built the kernel
+/// lost `limits.vertices` with the kernel's graph, so its bytes differed, and past the cap its edges
+/// did too: only the served run shared an overflow vertex.
 #[test]
 fn a_graph_does_not_depend_on_what_the_cache_holds() {
     if !installed() {
@@ -872,12 +840,10 @@ fn files_read_and_served(tag: &str, files: &[(&str, &str)], main: &str) -> (Vec<
 /// references in it.
 const PART: &str = "First paragraph with \\shared{emphasis} and math $x^2$.\n\n\\newcommand\\partmade{made in the part}\n\\stepcounter{mine}\nSecond paragraph, \\undefinedmacro{} and \\ref{sec:before} and \\ref{nowhere}.\n\n\\begin{itemize}\n\\item One item.\n\\item Another with \\textbf{bold}.\n\\end{itemize}\n\n\\def\\unusedhere{never used}\nLast paragraph \\themine.\n\n";
 
-/// With `cache.files`, a file the body `\input`s is kept as a package is: its reads and its
-/// effect in segments. The run served from them must say and find what the run that read the
-/// file did, row for row, lints included.
-/// Pins: a served definition lost what only a document's own file gives it (spelled there,
-/// stated on the file's path, the environments open), so `unused-definition` for a `\def` in
-/// the file was gone in the served run. Served occurrences lost their call and site alike.
+/// With `cache.files`, an `\input`ed file is kept as a package is: its reads and effects in segments.
+/// The served run must say and find what the reading run did, lints included. Pins: a served definition
+/// lost what only the document's own file gives it (spelling, the path, the open environments), so
+/// `unused-definition` vanished and served occurrences lost their call and site.
 #[test]
 fn a_file_the_body_inputs_says_the_same_read_and_served() {
     if !installed() {
@@ -893,9 +859,9 @@ fn a_file_the_body_inputs_says_the_same_read_and_served() {
     );
 }
 
-/// Intuition: an `\if` in a document's file is a fact of the document whichever run read it.
-/// Pins the conditionals a file met (the arms taken, where they end) missing from the run that
-/// was served the file: some met only there, and one met before it with another arm (`\pick`).
+/// An `\if` in a document's file is a fact of the document whichever run read it. Pins the conditionals
+/// a file met (arms taken, where they end) missing from a run served the file, including one met before
+/// it with another arm (`\pick`).
 #[test]
 fn a_served_file_keeps_the_conditionals_it_met() {
     if !installed() {
@@ -934,11 +900,9 @@ fn a_served_file_keeps_the_conditionals_it_met() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Chapters read by `\include` write their headings and labels to their own `.aux` files,
-/// which the next build run reads back. Served or read, the document says the same.
-/// Pins: the `.aux` files a run wrote were taken for files of the document and kept as loads.
-/// Their text is the run's, not the file's on disk, and a served `.aux` lost the labels it
-/// declares (`unused-label` was gone). A file the run writes is never kept.
+/// Chapters read by `\include` write headings and labels to their own `.aux` files, which the next run
+/// reads back. Served or read, the document must say the same. Pins: a written `.aux` was kept as a load,
+/// with the run's text, not the disk's, so `unused-label` vanished. A file the run writes is never kept.
 #[test]
 fn chapters_that_write_labels_say_the_same_read_and_served() {
     if !installed() {

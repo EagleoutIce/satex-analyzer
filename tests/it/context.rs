@@ -1,6 +1,6 @@
-//! ConTeXt documents: what satex says of them, and that it claims nothing it did not read. The
-//! fixtures are small typical documents which `context` (TeX Live 2026, LMTX) typesets without an
-//! error, but for `missing.tex`, whose one command is undefined.
+//! ConTeXt documents: what satex says of them, and that it claims nothing it did
+//! not read. The fixtures are small documents that `context` (TeX Live 2026, LMTX)
+//! typesets without error, except `missing.tex`, whose one command is undefined.
 
 use std::path::{Path, PathBuf};
 

@@ -33,9 +33,9 @@ fn the_build_log_is_explained_where_it_arose() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: `satex compile` lists what `satex lint` finds, not only what TeX's log says: a
-/// straight quote TeX sets without a word is a finding of the build. `compile.lint=false` drops it.
-/// Pins: the build showed the analysis only where it explained a log message.
+/// Intuition: `satex compile` also lists the lint findings, such as a straight quote TeX sets
+/// without a word. `compile.lint=false` drops them. Pins: the build showed the analysis only where
+/// it explained a log message.
 #[test]
 fn the_build_lists_the_lint_findings() {
     if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
@@ -112,8 +112,8 @@ fn a_read_only_folder_says_what_it_could_not_create() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A plain TeX file (`% !TeX program = tex`) is built with the plain format by pdfTeX, not
-/// with latexmk's LaTeX: the playground's leapyear example and its slices.
+/// A plain TeX file (`% !TeX program = tex`) is built by pdfTeX with the plain format, not with
+/// latexmk's LaTeX: the playground's leapyear example and its slices.
 #[test]
 fn a_plain_tex_file_builds_with_pdftex() {
     if !crate::support::installed() || satex::project::paths::which("pdftex").is_err() {
@@ -152,9 +152,8 @@ fn a_plain_tex_file_builds_with_pdftex() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Directives in the main file pick arara, as `arara` itself would read them:
-/// `satex compile` runs it, not latexmk. A project that names a build system
-/// satex does not know gets an error naming the ones it knows.
+/// Directives in the main file pick arara, as `arara` reads them. `satex compile` runs arara, not
+/// latexmk. An unknown build system is an error naming the known ones.
 #[test]
 fn arara_directives_pick_arara_and_unknown_systems_are_named() {
     if !crate::support::installed()
@@ -190,8 +189,8 @@ fn arara_directives_pick_arara_and_unknown_systems_are_named() {
     assert!(!out.status.success() && stderr.contains("latexmk, arara, tectonic"), "{stderr}");
 }
 
-/// A cache of the project's own under its keep, gone with the project: its formats are made anew
-/// each test run (the suite's cache would keep them across runs).
+/// The project's own cache under its keep, gone with the project. Its formats are made anew each
+/// test run, since the suite's cache would keep them across runs.
 fn own_cache(dir: &std::path::Path) -> std::path::PathBuf {
     dir.join(".satex-build/cache")
 }
@@ -219,9 +218,9 @@ fn satex_build_under(
     (serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {said}")), said)
 }
 
-/// Waits until the format a build of `job` in `dir` had dumped aside is there: its key is written
-/// when the dump and its proof are done. No build waits for it, so a test that wants the next
-/// build to read the format does.
+/// Waits until the format a build of `job` in `dir` dumped aside has its key, written once the dump
+/// and its proof are done. Builds do not wait for it: a test that wants the next build to read the
+/// format waits here.
 fn dumped(dir: &std::path::Path, job: &str) {
     // the build names its format's place (satex's cache) in the keep
     let at = std::fs::read_to_string(dir.join(".satex-build").join(format!("{job}.format"))).unwrap();
@@ -241,8 +240,8 @@ fn pdf_text(pdf: &std::path::Path) -> String {
 
 /// satex's own build reads the preamble from a format dumped aside once per preamble, reruns only
 /// while the build files move, and runs BibTeX and makeindex where their inputs changed. Its PDF
-/// must equal latexmk's, also after an edit of the body and of a file the preamble reads (the
-/// format is dumped again then, and the build that starts the dump reads the preamble itself).
+/// must equal latexmk's, also after an edit of the body or of a file the preamble reads (the format
+/// is dumped again then, by the build that reads the preamble itself).
 /// Pins: an incremental build that is faster but different, and a build that waits for a dump.
 #[test]
 fn the_satex_build_equals_latexmk_across_edits() {
@@ -320,9 +319,9 @@ fn a_build_leaves_another_documents_bibliography_alone() {
     assert!(!bbl.exists() && !said.contains("bibtex"), "{said}");
 }
 
-/// Intuition: a glossary is set from the file makeglossaries writes, as a bibliography from
-/// BibTeX's; both are due after the first pass and read different files, so they run side by
-/// side. Pins: satex's own build never ran makeglossaries, so `\printglossaries` stayed empty.
+/// Intuition: a glossary is set from makeglossaries' file, as a bibliography from BibTeX's. Both are
+/// due after the first pass and read different files, so they run side by side. Pins: satex's own
+/// build never ran makeglossaries, so `\printglossaries` stayed empty.
 #[test]
 fn the_satex_build_runs_the_glossary_tool_beside_bibtex() {
     let tools = ["pdflatex", "bibtex", "pdftotext"];
@@ -344,9 +343,9 @@ fn the_satex_build_runs_the_glossary_tool_beside_bibtex() {
     assert!(text.contains("a typesetting program") && text.contains("TeXbook"), "{text}\n{said}");
 }
 
-/// Intuition: every tool a pass asks for runs, each on its own files: nomencl's list through
-/// makeindex with its style, and each index of imakeidx under its own name. Pins: satex's own
-/// build ran makeindex for the main index only, so a nomenclature and a second index stayed empty.
+/// Intuition: every tool a pass asks for runs on its own files: nomencl's list through makeindex
+/// with its style, each imakeidx index under its own name. Pins: satex's own build ran makeindex for
+/// the main index only, so a nomenclature and a second index stayed empty.
 #[test]
 fn the_satex_build_runs_nomencl_and_every_index() {
     let tools = ["pdflatex", "makeindex", "pdftotext"];
@@ -368,8 +367,8 @@ fn the_satex_build_runs_nomencl_and_every_index() {
 }
 
 /// A build without an `.aux` starts from the `.aux` of a one-page document without references, as
-/// latexmk does: a pass that writes that very file again is at rest, so such a document is one pass,
-/// and one with a table of contents is more. The pass writes its SyncTeX data uncompressed and satex
+/// latexmk does: a pass that rewrites that file is at rest, so such a document takes one pass, and
+/// one with a table of contents takes more. The pass writes its SyncTeX data uncompressed; satex
 /// compresses it beside the pass. Pins: a second pass that can change nothing, a first build that
 /// stops before its references rest, and SyncTeX data cut short or left in two files.
 #[test]
@@ -400,11 +399,10 @@ fn a_fresh_build_passes_once_where_nothing_is_referred_to() {
     assert!(pdf_text(&dir.join("toc.pdf")).matches("Listed").count() == 2, "{said}");
 }
 
-/// XeTeX hands its pages to xdvipdfmx, which takes a third to a half of a pass: satex's build
-/// keeps the pages of every pass (`-no-pdf`) and runs the driver once after the last, as latexmk
-/// does. The PDF's text is latexmk's, an edit builds it again, and a PDF that is gone is built
-/// again though no source changed. Pins: a driver run per pass, and a build that calls itself up
-/// to date without its PDF.
+/// XeTeX hands its pages to xdvipdfmx, a third to a half of a pass. satex keeps the pages of every
+/// pass (`-no-pdf`) and runs the driver once after the last, as latexmk does. An edit builds the PDF
+/// again, and a missing PDF is built again though no source changed. Pins: a driver run per pass,
+/// and a build that calls itself up to date without its PDF.
 #[test]
 fn the_satex_build_drives_xetex_pages_once() {
     let tools = ["xelatex", "xdvipdfmx", "latexmk", "pdftotext"];
@@ -452,10 +450,9 @@ fn the_satex_build_drives_xetex_pages_once() {
     assert!(ours.join("doc.pdf").is_file() && !said.contains("up to date"), "{said}");
 }
 
-/// A build whose read files, the directories it looked in and the clock are as the last rested
-/// build left them runs no pass, as latexmk skips one. A file the document looked for and did not
-/// find is in no `.fls`: its appearing must rebuild, as must an edit of it. Pins: a skip that
-/// keeps a PDF a plain build would not give.
+/// A build whose read files, searched directories and clock are as the last rested build left them
+/// runs no pass, as latexmk skips one. A file the document looked for and did not find is in no
+/// `.fls`, so its appearing must rebuild. Pins: a skip that keeps a PDF a plain build would not give.
 #[test]
 fn the_satex_build_skips_only_what_cannot_change() {
     if !crate::support::installed()
@@ -495,9 +492,9 @@ fn the_satex_build_skips_only_what_cannot_change() {
     assert!(!ran, "{said}");
 }
 
-/// An explained build whose logs, source, settings and every file the analysis read are as the
-/// last explained build left them gives that build's records without an analysis; an edit of an
-/// `\input` file explains anew. Pins: a stored explanation served past a change it depends on.
+/// An explained build whose logs, source, settings and analysed files are unchanged reuses that
+/// build's records; an edit of an `\input` file explains anew. Pins: a stored explanation served
+/// past a change it depends on.
 #[test]
 fn an_unchanged_build_reuses_its_explanation_only() {
     if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
@@ -540,11 +537,10 @@ fn an_unchanged_build_reuses_its_explanation_only() {
 }
 
 /// `satex compile` returns with the PDF: its messages are explained by rule at once, and a detached
-/// satex analyzes the document and stores what its findings say. The next call of the same text
-/// gives those records; a call after an edit that leaves a message as it was repeats what the last
-/// analysis said of it, marked as of an earlier text, while a new analysis runs. Pins: a build that
-/// waits for the analysis, an explanation that never arrives, and one of an earlier text passed
-/// off as of this one.
+/// satex analyzes the document and stores its findings. The next call with the same text gets those
+/// records. After an edit that leaves a message as it was, the call repeats the last analysis' words
+/// for it, marked as of an earlier text, while a new analysis runs. Pins: a build that waits for the
+/// analysis, an explanation that never arrives, and one of an earlier text passed off as this one's.
 #[test]
 fn a_build_returns_before_its_explanation_and_shows_it_later() {
     if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
@@ -571,9 +567,9 @@ fn a_build_returns_before_its_explanation_and_shows_it_later() {
             .to_string();
         (fix, said)
     };
-    // the explanation of the text as it is now: its key is written last. The satex aside runs at
-    // the lowest priority, so on a busy machine it may wait long for the processor: the test waits
-    // while it lives (its pid in `doc.explaining`), and fails once it ended without explaining.
+    // The explanation of the current text: its key is written last. The aside runs at the lowest
+    // priority and may wait long on a busy machine, so the test waits while it lives (its pid in
+    // `doc.explaining`) and fails once it ended without explaining.
     let explained = |since: std::time::SystemTime| {
         let (key, pid) = (dir.join(".satex-build/doc.explained"), dir.join(".satex-build/doc.explaining"));
         let fresh = || std::fs::metadata(&key).and_then(|m| m.modified()).is_ok_and(|t| t >= since);
@@ -621,13 +617,12 @@ fn a_build_returns_before_its_explanation_and_shows_it_later() {
     assert_eq!(fix, found);
 }
 
-/// mylatexformat replays the preamble's `\\openout`s at `\\begin{document}`, and glossaries'
-/// `\\makeglossaries` before another package breaks that replay ("Extra \\fi" in `\\MYLATEX@opens`),
-/// though a plain run has no error. The dump proves its format on an empty body before any pass
-/// reads it; the whole preamble fails, so the format holds the lines before the one that breaks
-/// and the passes read on from there. The board says where and why. Pins: the format build
-/// reporting errors pdflatex has not, a pass lost to finding out, and a preamble whose format is
-/// all or nothing.
+/// mylatexformat replays the preamble's `\\openout`s at `\\begin{document}`. A `\\makeglossaries`
+/// before another package breaks that replay ("Extra \\fi" in `\\MYLATEX@opens`), though a plain run
+/// has no error. The dump proves its format on an empty body; the format then holds the lines before
+/// the breaking one, and the passes read on from there. The board says where and why. Pins: the
+/// format build reporting errors pdflatex has not, a pass lost to finding out, and a preamble whose
+/// format is all or nothing.
 #[test]
 fn a_preamble_the_format_breaks_is_read_by_the_run() {
     let tools = ["pdflatex", "kpsewhich"];
@@ -659,9 +654,9 @@ fn a_preamble_the_format_breaks_is_read_by_the_run() {
     assert!(dir.join("m.glo").is_file());
 }
 
-/// A preamble may end with `@` as a letter, also from a file it reads, so that the text can say
-/// `\\@title`. The format reads such a text as the preamble left it, whole or cut. Pins: mylatexformat's
-/// `\\makeatother` before its dump, after which the PDF said "title" in math where its title belongs.
+/// A preamble may end with `@` as a letter, also when a file it reads does, so the text can say
+/// `\\@title`. The format reads such text as the preamble left it. Pins: a `\\makeatother` before the
+/// dump, after which the PDF said "title" in math where its title belongs.
 #[test]
 fn a_format_keeps_the_at_sign_as_the_preamble_left_it() {
     let tools = ["pdflatex", "pdftotext", "kpsewhich"];
@@ -691,10 +686,9 @@ fn a_format_keeps_the_at_sign_as_the_preamble_left_it() {
     }
 }
 
-/// A page built on the format is the page LaTeX sets: the same places, the same colors. The first
-/// build reads the preamble, the second the format. Pins: the empty line and fill TeX adds to a
-/// page before a dump, which moved an `[h]` figure down the page, and a color of the preamble
-/// held back until the first float.
+/// A page built on the format is the page LaTeX sets, with the same places and colors. The first
+/// build reads the preamble, the second the format. Pins: the empty line and fill TeX adds to a page
+/// before a dump, which moved an `[h]` figure down, and a preamble color held back until the first float.
 #[test]
 fn a_page_built_on_the_format_is_the_page_latex_sets() {
     let tools = ["pdflatex", "pdftoppm", "kpsewhich"];
@@ -724,9 +718,9 @@ fn a_page_built_on_the_format_is_the_page_latex_sets() {
     }
 }
 
-/// An error and a warning in the preamble are reported though the preamble comes from a
-/// format: the error keeps the format from being used, the warning is read from the dump's
-/// log, also in a later build that reuses the format. Pins: messages lost to the format.
+/// A preamble error and warning are reported even when the preamble comes from a format: the error
+/// keeps the format unused, the warning is read from the dump's log, also in later builds that reuse
+/// it. Pins: messages lost to the format.
 #[test]
 fn the_satex_build_reports_what_the_preamble_says() {
     if !crate::support::installed()
@@ -767,9 +761,9 @@ fn the_satex_build_reports_what_the_preamble_says() {
     }
 }
 
-/// The playground keeps a page's image across builds when its key (`pagekeys`) is the one the
-/// image was drawn from. Pins that equal keys draw equal pixels (pdftocairo) and that a changed
-/// page gets another key: two pages of rules (INITEX has no font map), the second widened.
+/// The playground keeps a page's image across builds while its key (`pagekeys`) is unchanged.
+/// Pins: equal keys draw equal pixels (pdftocairo), and a changed page gets another key: two pages
+/// of rules (INITEX has no font map), the second widened.
 #[test]
 fn a_page_keeps_its_key_only_while_it_draws_alike() {
     let tools = ["pdftex", "qpdf", "pdftocairo"];
@@ -819,11 +813,11 @@ fn a_page_keeps_its_key_only_while_it_draws_alike() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// What a warm engine (pre-started on its format, blocked opening the main file) needs: pdfTeX
-/// started on a named pipe in the main file's place, fed the text once a build asks, writes the PDF,
-/// SyncTeX and log a fresh run writes, byte for byte. Pins that the pipe leaves no trace: TeX opens
-/// the name it was given (tex.web § 537), and the real file is put in the pipe's place before TeX
-/// reads a line, for any later open by name.
+/// A warm engine (pre-started on its format, blocked opening the main file) is pdfTeX started on a
+/// named pipe in the main file's place. Fed the text when a build asks, it writes the PDF, SyncTeX
+/// and log a fresh run writes, byte for byte. Pins that the pipe leaves no trace: TeX opens the name
+/// it was given (tex.web § 537), and the real file takes the pipe's place before TeX reads a line,
+/// for any later open by name.
 #[cfg(unix)]
 #[test]
 fn an_engine_fed_through_a_pipe_writes_what_a_fresh_one_writes() {
@@ -905,10 +899,11 @@ fn a_run_by_hand_never_waits_on_the_warm_engines_pipe() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a warm engine no build took is ended after its minute, even when its build directory is gone, and
-/// takes the recorder's file with it. Pins the reaper giving up once the engine's record vanished with a removed
-/// `.satex-build` (test builds left pdflatex waiting on its pipe for days), and a thousand `hello⟨pid⟩.fls` of ended
-/// engines copied with every build of `satex gui`. `cat` waits in the open of the pipe, as pdfTeX does.
+/// Intuition: a warm engine no build took ends after its minute, even when its build directory is
+/// gone, and takes the recorder's file with it. Pins the reaper giving up once the engine's record
+/// vanished with a removed `.satex-build` (test builds left pdflatex waiting on its pipe for days),
+/// and a thousand `hello⟨pid⟩.fls` of ended engines copied with every build of `satex gui`. `cat`
+/// waits in the open of the pipe, as pdfTeX does.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_warm_engine_whose_build_directory_is_removed_still_ends() {
@@ -959,12 +954,12 @@ fn warm_engine(warm: &std::path::Path) -> u32 {
     }
 }
 
-/// memoize in satex's own build: memoize extracts nothing (`extract=no` before the document),
-/// the build extracts each new extern with memoize's own TeX method between passes, so no shell
-/// escape and no Perl or Python module is needed. The PDF then shows each picture once and no
-/// extern page, and the next build includes every extern, compiling no picture again. Pins the
-/// compile half of memoize support: a TeX Live without Perl's PDF::API2 errors on every pdflatex
-/// run with memoize's default `extract=perl`, and pictures were compiled on every build.
+/// memoize in satex's own build: `extract=no` is set before the document, and the build extracts
+/// each new extern with memoize's own TeX method between passes. No shell escape and no Perl or
+/// Python module is needed. The PDF shows each picture once and no extern page; the next build
+/// includes every extern and compiles no picture again. Pins: a TeX Live without Perl's PDF::API2
+/// errors on every pdflatex run with memoize's default `extract=perl`, and pictures were compiled on
+/// every build.
 #[test]
 fn the_satex_build_extracts_memoize_externs_itself() {
     let tools = ["pdflatex", "pdftex", "pdftotext", "kpsewhich"];
@@ -1000,14 +995,13 @@ fn the_satex_build_extracts_memoize_externs_itself() {
 }
 
 /// `compile.warm` from the command line: the next build's pass goes to the engine the last one left
-/// waiting on a pipe under `.satex-build`, given to it in the main file's stead. The engine runs in
-/// the project's directory, so a name means what it means to a fresh engine: `\input{../shared}`,
-/// a file behind a symbolic link, the main file opened again by its own name. The project's main
-/// file is never a pipe. With the clock fixed, the PDF, the log (but its memory statistics) and the
-/// SyncTeX data of a warm pass are those of a fresh pass on the same text, byte for byte. Pins: a warm build that ran in a copy
-/// of the project and found no `../shared.tex`, the CLI stopping its own warm engine, the pipe's
-/// name left in the log or the SyncTeX data, and an engine started under another `TEXINPUTS` taken
-/// for the one a pass would start.
+/// waiting on a pipe under `.satex-build`, given the main file's place. The engine runs in the
+/// project's directory, so names mean what they mean to a fresh engine: `\input{../shared}`, a file
+/// behind a symbolic link, the main file opened by its own name. The main file is never a pipe. With
+/// the clock fixed, the PDF, log (but its memory statistics) and SyncTeX data of a warm pass are a
+/// fresh pass's, byte for byte. Pins: a warm build in a copy of the project that found no
+/// `../shared.tex`, the CLI stopping its own warm engine, the pipe's name left in the log or SyncTeX
+/// data, and an engine started under another `TEXINPUTS` taken for the one a pass would start.
 #[test]
 #[cfg(target_os = "linux")]
 fn a_warm_build_writes_what_a_fresh_build_writes() {
@@ -1053,8 +1047,8 @@ fn a_warm_build_writes_what_a_fresh_build_writes() {
     std::fs::write(dir.join("doc.tex"), doc("First text.")).unwrap();
     assert!(!build("true").contains("(warm)"), "a first build has no engine waiting");
     dumped(&dir, "doc");
-    // an edit each time, so no build is skipped; the engine reads the clock's minute as it starts
-    // Under load the engine may still be loading its format: wait until it is seen in its open.
+    // An edit each time, so no build is skipped. The engine reads the clock's minute as it starts.
+    // Under load it may still load its format: wait until it is seen in its open.
     let record = dir.join(".satex-build/warm/engine");
     let waits = || {
         for _ in 0..300 {
@@ -1108,9 +1102,9 @@ fn a_warm_build_writes_what_a_fresh_build_writes() {
 }
 
 /// Off a terminal the board says each step as `satex: label: text`: the plan, the format's state,
-/// every pass. The format lives in satex's cache, keyed by project and preamble: fresh it is
-/// dumped aside, then used, and a preamble edit dumps another beside it (a preamble switched back
-/// to finds its own). Each pass's output counts are stored for the next build's progress bar.
+/// and every pass. The format lives in satex's cache, keyed by project and preamble. A fresh one is
+/// dumped aside and used; a preamble edit dumps another beside it (a switched-back preamble finds
+/// its own). Each pass's output counts are stored for the next progress bar.
 /// Pins a format said to be used where it is not, one shared by two preambles, and lost stats.
 #[test]
 fn the_board_says_the_formats_state_build_by_build() {
@@ -1224,16 +1218,15 @@ fn a_watch_recovers_from_a_failing_build() {
     let watch = Watching::start(&dir, &[]);
     let at = watch.wait(0, "watch: watching");
     std::fs::write(dir.join("doc.tex"), doc("Broken \\undefinedcommand.")).unwrap();
-    // the first rebuild shows its findings: the error, explained by its rule
-    // and the status: two streams, so either may be read first
+    // The first rebuild shows its findings and the status. Two streams: either may come first.
     let at = watch.wait(at, "Undefined control sequence").max(watch.wait(at, "watch: watching"));
     std::fs::write(dir.join("doc.tex"), doc("Fixed.")).unwrap();
     watch.wait(at, "satex: findings: 0 (+0 new, −1 fixed)");
 }
 
-/// The satex a watch starts aside explains one build and ends. Nothing else ends it: it is out of
-/// the terminal's Ctrl+C. Pins a helper that took the watch's own `--watch` and went on building
-/// the document after the watch was closed, one more with each watch.
+/// The satex a watch starts aside explains one build and ends. Nothing else ends it: it is out of the
+/// terminal's Ctrl+C. Pins a helper that took the watch's `--watch` and kept building after the watch
+/// closed, one more per watch.
 #[cfg(unix)]
 #[test]
 fn what_a_watch_starts_aside_ends_by_itself() {
@@ -1346,9 +1339,9 @@ fn a_build_has_the_terminal_to_itself() {
     }
 }
 
-/// `satex compile --tui` takes the terminal's alternate screen and gives it back at `q`: run
-/// in a pseudo-terminal (`script`, which reports no size), the screen shows its header, and the output ends on the
-/// main screen. Pins a terminal left in raw mode or on the alternate screen.
+/// `satex compile --tui` takes the alternate screen and gives it back at `q`. Run in a
+/// pseudo-terminal (`script`, which reports no size), the screen shows its header and the output ends
+/// on the main screen. Pins a terminal left in raw mode or on the alternate screen.
 #[test]
 #[cfg(target_os = "linux")]
 fn the_full_screen_gives_the_terminal_back_at_q() {
@@ -1375,7 +1368,7 @@ fn the_full_screen_gives_the_terminal_back_at_q() {
     let (enter, leave) = ("\x1b[?1049h", "\x1b[?1049l");
     let mut seen = Vec::new();
     let mut chunk = [0u8; 4096];
-    // the output file on the screen (the screen redraws changed cells only, so a longer text is not one run), then q
+    // The output file on screen (redraws change cells only, so a longer text is not one run), then q
     while !String::from_utf8_lossy(&seen).contains("doc.pdf") {
         let n = out.read(&mut chunk).unwrap();
         assert!(n > 0, "the screen ended early: {}", String::from_utf8_lossy(&seen));
@@ -1415,13 +1408,13 @@ fn dumped_in_cache(dir: &std::path::Path, job: &str) -> String {
     }
 }
 
-/// A latexmkrc's `ensure_path('TEXINPUTS', …)` finds a package of the project's own: the dump
-/// runs in latexmk's environment, so the format holds the package. Each latexmk pass asks for the
-/// format as it starts (`--compile-format`): the build after the dump reads the preamble from it.
-/// The passes write to an aux directory: `-progname` keeps web2c from naming the program after the
-/// format's path, whose recorder file under `-output-directory` could not be opened. Pins the dump
-/// failing on `File … not found` where latexmk's passes find the file (a bare "dump failed"), a
-/// format used only from the build after the one that saw it done, and a pass lost to the recorder.
+/// A latexmkrc's `ensure_path('TEXINPUTS', …)` finds a package of the project's own, and the dump runs
+/// in latexmk's environment, so the format holds the package. Each latexmk pass asks for the format
+/// as it starts (`--compile-format`). The passes write to an aux directory; `-progname` keeps web2c
+/// from naming the program after the format's path, whose recorder file under `-output-directory`
+/// could not be opened. Pins: the dump failing on `File … not found` where latexmk's passes find it
+/// (a bare "dump failed"), a format used only from the build after the one that saw it done, and a
+/// pass lost to the recorder.
 #[test]
 fn a_latexmk_build_dumps_with_its_rc_paths_and_asks_for_the_format_each_pass() {
     if !crate::support::installed()
@@ -1561,13 +1554,12 @@ fn a_preamble_that_does_not_dump_whole_dumps_its_prefix() {
     assert!(logs.into_iter().any(|e| e.path().join("p.failed.log").is_file()), "the failed dump's log is gone");
 }
 
-/// The `\\@writefile` lines of the `.aux` go to their lists (`.toc`, `.lof`) when the pass reads
-/// its own `.aux` at its end; the next pass's read writes nothing (no list is open then). A
-/// caption edit in a document without a list of figures changes only such a line: the build
-/// rests after one pass, and its `.aux` and PDF are byte for byte those of a full latexmk build
-/// (dates fixed; a `%&` line keeps the preamble format out, whose preloaded fonts number the
-/// PDF's font resources otherwise). Pins a second pass for a change no pass reads, and a rest the
-/// full build would not reach.
+/// The `\\@writefile` lines of the `.aux` go to their lists (`.toc`, `.lof`) when the pass reads its
+/// own `.aux` at its end; the next pass's read writes nothing (no list is open then). A caption edit
+/// in a document without a list of figures changes only such a line, so the build rests after one
+/// pass. Its `.aux` and PDF are byte for byte those of a full latexmk build (dates fixed; a `%&` line
+/// keeps the preamble format out, whose preloaded fonts number the PDF's font resources otherwise).
+/// Pins a second pass for a change no pass reads, and a rest the full build would not reach.
 #[test]
 fn a_change_only_the_writing_pass_reads_needs_no_second_pass() {
     if !crate::support::installed() || ["pdflatex", "latexmk"].iter().any(|t| satex::project::paths::which(t).is_err())
@@ -1628,13 +1620,12 @@ fn chapters(dir: &std::path::Path, edits: [&str; 3], tail: &str) {
     }
 }
 
-/// Engine snapshots (`compile.snapshots`, src/cli/snap.rs): a build after an edit resumes the
-/// engine forked as it opened the edited chapter's `.aux` (its `\include`), or the last `.aux` before
-/// an edit of the main file, and puts back what the pass had written there. With the clock fixed
-/// its PDF, log (up to the memory statistics) and SyncTeX data are a fresh build's, byte for byte.
-/// Pins: an input resumed at the wrong length, a snapshot resumed past a changed file, chapters
-/// saved again with the same text taken as changed, and holders that kept a descriptor of the
-/// caller (a `flock` lock held for hours).
+/// Engine snapshots (`compile.snapshots`, src/cli/snap.rs): a build after an edit resumes the engine
+/// forked as it opened the edited chapter's `.aux` (its `\include`), or the last `.aux` before an edit
+/// of the main file, and restores what the pass had written there. With the clock fixed, its PDF, log
+/// (up to the memory statistics) and SyncTeX data match a fresh build's, byte for byte. Pins: an input
+/// resumed at the wrong length, a snapshot resumed past a changed file, chapters saved again with the
+/// same text taken as changed, and holders keeping a caller's descriptor (a `flock` lock held for hours).
 #[test]
 #[cfg(satex_snap)]
 fn a_build_resumed_from_a_snapshot_writes_what_a_fresh_build_writes() {
@@ -1749,13 +1740,12 @@ fn plain_pdf(dir: &std::path::Path) -> Vec<u8> {
     pdf
 }
 
-/// Intuition: most theses `\input` their chapters, so the engine pauses at each project `.tex`
-/// it opens (after tenkana), not only at `.aux` files. An edit of the second chapter resumes at
-/// the pause before it, an edit of the first no later than before the first; each PDF is a
-/// plain build's, byte for byte. Pins: a file reopened by a resumed run and closed before a later
-/// pause never compared again (an edit of chapter 1 resumed past chapter 1), a pause at an
-/// `\input` resumed past its edit, and the recorder's `.fls` written by its old name after web2c
-/// renamed it (the skip then missed the files read after the pause).
+/// Intuition: most theses `\input` their chapters, so the engine pauses at each project `.tex` it
+/// opens (after tenkana), not only at `.aux` files. An edit of the second chapter resumes at the
+/// pause before it, an edit of the first at or before the first pause; each PDF is a plain build's,
+/// byte for byte. Pins: a file reopened by a resumed run and closed before a later pause never
+/// compared again, a pause at an `\input` resumed past its edit, and the recorder's `.fls` written
+/// under its old name after web2c renamed it (the skip then missed files read after the pause).
 #[test]
 #[cfg(satex_snap)]
 fn an_input_chapter_edit_resumes_at_the_pause_before_it() {

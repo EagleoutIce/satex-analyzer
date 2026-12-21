@@ -1,6 +1,6 @@
-//! What satex says where a run ends must be what TeX says there: the message TeX prints, at the
-//! line TeX names, and nothing from past a fatal stop. Each case's expectation is pdfLaTeX's log
-//! (TeX Live 2026) for the same input.
+//! What satex says where a run ends must be what TeX says there: the message TeX
+//! prints, at the line TeX names, and nothing from past a fatal stop. Each case's
+//! expectation is pdfLaTeX's log (TeX Live 2026) for the same input.
 
 /// `satex lint` of `source` as a LaTeX document on disk: each finding as `line code message`.
 pub(crate) fn lint(tag: &str, source: &str) -> Vec<String> {

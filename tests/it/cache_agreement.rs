@@ -1,7 +1,5 @@
-//! The answer does not depend on what is cached. A run that builds the
-//! kernel and package caches and a run that reads them report the same
-//! diagnostics, in the same order, with the same spans, messages and
-//! counts.
+//! The answer does not depend on what is cached: a building run and a reading run report the same
+//! diagnostics, in the same order, with the same spans, messages and counts.
 
 use std::path::{Path, PathBuf};
 
@@ -13,8 +11,7 @@ use satex::project::config::{Cache, Config, Stub, StubKind, StubResult};
 /// A named change to the configuration.
 type Edit<'a> = (&'a str, &'a dyn Fn(&mut Config));
 
-/// A project directory with its own empty cache: nothing this test reads
-/// was built by another.
+/// A project directory with its own empty cache, so nothing it reads was built by another run.
 fn project(name: &str) -> PathBuf {
     let dir = crate::support::tmp_root().join(format!("satex-cache-agreement-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -22,8 +19,8 @@ fn project(name: &str) -> PathBuf {
     dir
 }
 
-/// `project` with the kernel cache already there: for tests about packages,
-/// whose kernel agreement `twice` and the others below already cover cold.
+/// `project` with the kernel cache already there, for package tests: `twice` and the others below
+/// cover the kernel cold.
 fn seeded(name: &str) -> PathBuf {
     let dir = project(name);
     crate::support::seed_kernel(&config(&dir));
@@ -47,8 +44,7 @@ fn run(dir: &Path, source: &str) -> Analysis {
     analyze(dir, source, &config(dir))
 }
 
-/// Every diagnostic as `query diagnostics` prints it: code, severity,
-/// place, count and message, in the order the run raised them.
+/// Every diagnostic as `query diagnostics` prints it: code, severity, place, count, message.
 fn rows(analysis: &Analysis) -> Vec<String> {
     analysis
         .facts
@@ -99,8 +95,8 @@ const GAPPY: &str = "\\ProvidesPackage{gappy}[2020/01/01 v1]\n\
 const GAPS: &str = "\\documentclass{article}\n\\usepackage{gappy}\n\
 \\begin{document}\\gappymacro\\end{document}\n";
 
-/// A run with no cache, one that builds the caches and ones that read them report the same.
-/// Pins cache-only facts: a kernel or package replay that loses or adds a diagnostic or a color.
+/// A run with no cache, one that builds the caches and ones that read them agree. Pins cache-only
+/// facts: a kernel or package replay that loses or adds a diagnostic or color.
 #[test]
 fn a_run_that_builds_the_caches_and_one_that_reads_them_agree() {
     if !installed() {
@@ -112,8 +108,7 @@ fn a_run_that_builds_the_caches_and_one_that_reads_them_agree() {
     let uncached =
         analyze(&dir, PACKAGES, &Config { cache: Cache { enabled: false, ..Default::default() }, ..config(&dir) });
     assert!(uncached.format.as_ref().is_some_and(|f| !f.cached), "the uncached run interpreted the kernel");
-    // The first document pays for the kernel; the later ones still read
-    // their packages for the first time.
+    // The first document pays for the kernel; later ones read their packages first time.
     for (what, source) in [("plain", PLAIN), ("packages", PACKAGES), ("gaps", GAPS)] {
         let cold = run(&dir, source);
         let warm = run(&dir, source);
@@ -127,8 +122,7 @@ fn a_run_that_builds_the_caches_and_one_that_reads_them_agree() {
             assert!(warm.format.as_ref().is_some_and(|f| f.cached), "the warm run installed the cached kernel");
         }
     }
-    // The packages really were served the second time, or the test would
-    // compare two cold runs.
+    // Packages must be served the second time, else this compares two cold runs.
     let warm = run(&dir, PACKAGES);
     let served = |package: &str| {
         warm.package_caches
@@ -139,8 +133,7 @@ fn a_run_that_builds_the_caches_and_one_that_reads_them_agree() {
     assert!(served("etoolbox"), "etoolbox was replayed: {:?}", warm.package_caches);
 }
 
-/// Every color fact, rendered so two runs compare: the definitions, the
-/// `\color@⟨name⟩` uses and the `\pdfcolorstack` operations.
+/// Every color fact, rendered so runs compare: definitions, `\color@⟨name⟩` uses and `\pdfcolorstack` operations.
 fn colors(analysis: &Analysis) -> Vec<String> {
     let mut out: Vec<String> = analysis
         .facts
@@ -191,10 +184,9 @@ fn colors_a_package_defines_are_reported_cached_or_not() {
     assert_eq!(colors(&cold), colors(&warm));
 }
 
-/// A preamble interpreted as the project's format, so the diagnostics it
-/// raises are the kernel build's and not the document's. The count is
-/// exact: three bad `\lccode`s, each two errors of pdfTeX (the character and the code),
-/// whether the kernel was interpreted or installed from its cache.
+/// A preamble interpreted as the project's format, so its diagnostics are the kernel build's, not the
+/// document's. The count is exact: three bad `\lccode`s, each two pdfTeX errors (the character and the
+/// code), whether the kernel was interpreted or installed from its cache.
 const PRELOAD: &str = "\\lccode\"2019=\"2019\n\\lccode\"201C=\"201C\n\\lccode\"201D=\"201D\n";
 
 #[test]
@@ -210,8 +202,7 @@ fn what_the_kernel_build_diagnosed_is_reported_on_both_paths() {
     let installed = analyze(&dir, PLAIN, &with);
     assert!(built.format.as_ref().is_some_and(|f| !f.cached), "the first run interpreted the kernel");
     assert!(installed.format.as_ref().is_some_and(|f| f.cached), "the second run installed it");
-    // Two for each line of the preload, whether the kernel was interpreted here or
-    // installed from its cache.
+    // Two per preload line, whether the kernel was interpreted here or installed.
     let from_preload = |a: &Analysis| {
         a.facts
             .diagnostics
@@ -225,8 +216,8 @@ fn what_the_kernel_build_diagnosed_is_reported_on_both_paths() {
     same_rows(&built, &installed, "a preloaded format");
 }
 
-/// A package and its documentation in one project: the kernel is the same
-/// for both, so the second run must install the cache the first built.
+/// A package and its documentation in one project: both share the kernel, so the second run must
+/// install the cache the first built.
 #[test]
 fn a_package_and_a_document_in_one_project_share_the_kernel_cache() {
     if !installed() {
@@ -274,9 +265,9 @@ fn a_package_and_a_document_in_one_project_share_the_kernel_cache() {
 }
 
 /// A package opens a file beside the document and leaves it unread, as note packages do with
-/// `\jobname.…`. Two projects hold the same package and file. The second is served what the first
-/// stored, and its `\read` must take its own file. Pins a stream stored with the first one's
-/// absolute path: the second project read a file of another.
+/// `\jobname.…`. Two projects hold the same package and file, and the second is served what the first
+/// stored, yet its `\read` must take its own file. Pins a stream stored with the first one's absolute
+/// path: the second project read another's file.
 #[test]
 fn an_unread_stream_served_from_a_cache_reads_this_projects_file() {
     if !installed() {
@@ -306,10 +297,9 @@ fn an_unread_stream_served_from_a_cache_reads_this_projects_file() {
     assert_eq!(keys, ["same"]);
 }
 
-/// A class that turns tagging on and then loads a package, with no package cached yet. The copy
-/// of the run that reads on to fill the caches stands at the main loop, so nothing runs it again.
-/// Pins a copy that took itself for a part of the command that asked: it split without end and
-/// a build with an empty cache never finished.
+/// A class that turns tagging on and then loads a package, with no package cached yet. The copy of the
+/// run that reads on to fill the caches stands at the main loop, so nothing runs it again. Pins a copy
+/// that took itself for part of the asking command: it split without end and a build never finished.
 #[test]
 fn a_tagged_class_fills_an_empty_cache_and_ends() {
     if !crate::support::tagging_installed() {
@@ -334,8 +324,8 @@ fn a_tagged_class_fills_an_empty_cache_and_ends() {
     }
 }
 
-/// Reads what the main vertical list holds after the class: whether the
-/// kernel and the class were read or replayed, a job reads the same.
+/// What the main vertical list holds after the class: a job reads the same whether the kernel and
+/// class were read or replayed.
 const LISTS: &str = "\\documentclass{article}\n\
 \\ifnum\\lastnodetype=-1 \\gdef\\listmark{empty}\\else\\gdef\\listmark{items}\\fi\n\
 \\begin{document}x\\end{document}\n";
@@ -367,8 +357,8 @@ fn the_lists_a_job_reads_are_the_same_whether_the_kernel_was_read_or_loaded() {
 /// conditionals fork at a few hot sites.
 const METADATA: &str = "\\DocumentMetadata{lang=en}\n\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
 
-/// The fork counts that widen a hot site are kept per load, so a load read
-/// and the same load replayed in part widen at the same choices.
+/// Fork counts that widen a hot site are kept per load, so a read load and a partly replayed one widen
+/// at the same choices.
 #[test]
 fn a_tagged_document_reads_the_same_with_its_loads_replayed() {
     if !installed() {
@@ -380,12 +370,11 @@ fn a_tagged_document_reads_the_same_with_its_loads_replayed() {
     same_rows(&cold, &warm, "a tagged document");
 }
 
-/// xcolor loaded inside a group (LaTeX errors, then reads it anyway, its
-/// local definitions one level deeper). A cold run and a run whose xcolor
-/// cache was built by a top-level load must agree. Pins: the replay keeps
-/// each definition's group depth from the run that built the cache (0 and 1
-/// instead of 1 and 2), so `unused-package` counted 17 names cold and 19
-/// names warm, and warm alone said `^^A` keeps category code 14 at the end.
+/// xcolor loaded inside a group (LaTeX errors, then reads it anyway, its local definitions one level
+/// deeper). A cold run and a run whose xcolor cache came from a top-level load must agree. Pins: the
+/// replay kept each definition's group depth from the building run (0 and 1 instead of 1 and 2), so
+/// `unused-package` counted 17 names cold and 19 warm, and warm alone said `^^A` keeps category code 14
+/// at the end.
 #[test]
 fn a_load_in_a_group_reports_the_same_cold_and_from_a_top_level_cache() {
     if !installed() {
@@ -409,10 +398,9 @@ fn a_load_in_a_group_reports_the_same_cold_and_from_a_top_level_cache() {
     same_rows(&cold, &warm, "group load");
 }
 
-/// Which files a project takes as given (`project.frozen`) only steers reports, and its globs
-/// are made absolute to the project folder. A package cache keyed by them was built anew for
-/// every folder: the same project checked out elsewhere, or a second project with such a
-/// setting, never reused a package the machine had already analyzed.
+/// Which files a project takes as given (`project.frozen`) only steers reports, and its globs are made
+/// absolute to the project folder. A package cache keyed on them was rebuilt for every folder, so a
+/// checkout elsewhere never reused a package the machine had analyzed.
 #[test]
 fn a_package_cache_is_shared_by_projects_that_freeze_different_files() {
     if !installed() {
@@ -436,9 +424,8 @@ fn a_package_cache_is_shared_by_projects_that_freeze_different_files() {
     same_rows(&first, &second, "frozen globs");
 }
 
-/// Runs `group` in one project: cold, then once after each of `firsts` (with
-/// the package's own caches dropped first, so `first` builds them). Each warm
-/// run must say what the cold one said; returns the last warm run.
+/// Runs `group` in one project: cold, then once after each of `firsts` (with the package's own caches
+/// dropped first, so `first` builds them). Each warm run must match the cold one; returns the last.
 fn in_group_runs(name: &str, package: &str, sty: &str, group: &str, firsts: &[&str]) -> Analysis {
     let dir = seeded(name);
     let said = |a: &Analysis| {
@@ -476,14 +463,12 @@ fn in_group_runs(name: &str, package: &str, sty: &str, group: &str, firsts: &[&s
     last
 }
 
-/// A tiny package that writes a macro, a `\let`, a global macro, a scratch
-/// register and a category code, loaded inside a group. Cold, from a cache a
-/// top-level load built, and from a cache a load in a group built, the runs
-/// must say the same, and after the group only the global macro is left.
-/// Pins: a top-level recording replayed in a group left the load's locals in
-/// place (the tree's key had no group level), and a replay wrote a local by
-/// the binding's sticky `global` flag (a local `\dimen@=` keeps the flag that
-/// the register's `\newdimen` set), so the register kept its value past the group.
+/// A tiny package that writes a macro, a `\let`, a global macro, a scratch register and a category code,
+/// loaded inside a group. Cold, from a top-level cache and from a cache built in a group, the runs must
+/// agree, and after the group only the global macro is left. Pins: a top-level recording replayed in a
+/// group left the load's locals in place (the tree's key had no group level), and a replay wrote a local
+/// through the binding's sticky `global` flag (set by `\newdimen`), so the register kept its value past
+/// the group.
 #[test]
 fn a_tiny_package_in_a_group_says_the_same_cold_and_from_either_cache() {
     if !installed() {
@@ -501,12 +486,10 @@ fn a_tiny_package_in_a_group_says_the_same_cold_and_from_either_cache() {
     in_group_runs("tiny-group", "grp", STY, GROUP, &[TOP, GROUP]);
 }
 
-/// A package in a group writes a name globally, then locally. At the group's
-/// end TeX restores the global value, not the one from before the load
-/// (tex.web § 283: a save entry made after a global write holds that value).
-/// Guards the open case of the write kind a replay takes from the save stack:
-/// one local write would make the group's end restore the value from before
-/// the load. Green so far (the case was not reached by this replay).
+/// A package in a group writes a name globally, then locally. At the group's end TeX restores the global
+/// value, not the one from before the load (tex.web § 283: a save entry made after a global write holds
+/// that value). Guards the open case of the write kind a replay takes from the save stack, which one
+/// local write would break. Green so far, as this replay does not reach the case.
 #[test]
 fn a_global_then_local_write_in_a_group_load_leaves_the_global_value() {
     if !installed() {
@@ -519,11 +502,11 @@ fn a_global_then_local_write_in_a_group_load_leaves_the_global_value() {
     in_group_runs("mix-group", "mix", STY, GROUP, &[GROUP]);
 }
 
-/// Intuition: the key of a kernel or package cache holds what changes the interpretation and
-/// nothing else, or a setting of a tool around the run costs a kernel build (a minute). The
-/// update check, the editor's plugins and probes, the edge worker and which checkpoints are
-/// kept are such tools; a limit of the run is not. Pins the fast tier building 79 kernels,
-/// 20 of them for these settings, five more in every run for the update tests' folders.
+/// Intuition: a cache key holds what changes the interpretation and nothing else, else a setting of a
+/// tool around the run costs a kernel build (a minute). The update check, the editor's plugins and
+/// probes, the edge worker and the kept checkpoints are such tools; a limit of the run is not. Pins the
+/// fast tier building 79 kernels, 20 of them for these settings, and five more per run for the update
+/// tests' folders.
 #[test]
 fn a_tool_setting_is_no_part_of_a_cache_key() {
     let key = |edit: &dyn Fn(&mut Config)| {
@@ -546,11 +529,11 @@ fn a_tool_setting_is_no_part_of_a_cache_key() {
     assert_ne!(key(&|c| c.limits.choices += 1), plain, "a limit of the run keys the caches");
 }
 
-/// Intuition: how many runs a build makes (`limits.build_runs`) and after which it widens what
-/// still changes (`limits.build_widen_after`) are the build driver's: a package load in any run
-/// sees the files the run before left, which each segment checks by its lookups and stamps. So
-/// they key no package cache. Bug pinned: a lint under `--set limits.build_runs=1` built all 151
-/// of a thesis's package caches again ("root differs: configuration").
+/// Intuition: build runs (`limits.build_runs`) and when the build widens what still changes
+/// (`limits.build_widen_after`) belong to the build driver. A package load sees the files the run before
+/// left, which each segment checks by its lookups and stamps, so these key no package cache. Bug pinned:
+/// a lint under `--set limits.build_runs=1` rebuilt all 151 of a thesis's package caches ("root differs:
+/// configuration").
 #[test]
 fn a_build_setting_is_no_part_of_a_package_cache_key() {
     let key = |edit: &dyn Fn(&mut Config)| {
@@ -563,11 +546,10 @@ fn a_build_setting_is_no_part_of_a_package_cache_key() {
     assert_eq!(key(&|c| c.limits.build_widen_after += 1), plain, "limits.build_widen_after keys the caches");
 }
 
-/// Intuition: a replayed call leaves what its run left, so how many calls keep their effect, and
-/// for how long, changes no package and no kernel. Every `limits.call_memo_*` is such a setting:
-/// they are listed from the configuration, so a new one is covered.
-/// Bug pinned: another `limits.call_memo_carry` built the kernel and all 203 package caches of a
-/// thesis again ("root differs: configuration").
+/// Intuition: a replayed call leaves what its run left, so how many calls keep their effect, and for how
+/// long, changes no package or kernel. Every `limits.call_memo_*` is such a setting, listed from the
+/// configuration so a new one is covered. Bug pinned: `limits.call_memo_carry` rebuilt the kernel and all
+/// 203 package caches of a thesis ("root differs: configuration").
 #[test]
 fn a_replay_setting_is_no_part_of_a_cache_key() {
     let key =
@@ -585,15 +567,14 @@ fn a_replay_setting_is_no_part_of_a_cache_key() {
     }
 }
 
-/// Intuition: the kernel is read before the document, so what only the document's run reads
-/// cannot change it, and one kernel serves every such setting: stubs, opaque switches, the
-/// load switches, `pretex`, what a file expects, the build's runs. Nor can a limit that trades
-/// precision for work: they bound the document, and the kernel is read under their defaults.
-/// Where files are searched is left out only where the cache checks the kernel's lookups itself.
-/// `@`'s category is the document's, set over the kernel's, and what `\write18` may do and the
-/// assumptions are asked for by name, so a kernel that never asked serves every answer. What can
-/// cut a kernel short (`limits.nesting`) and `load.skip` still key it. Pins the fast tier building 55 kernels,
-/// about 30 of them for such settings, a minute each, and later one per limit a test sets.
+/// Intuition: the kernel is read before the document, so what only the document's run reads cannot
+/// change it. One kernel serves every such setting: stubs, opaque switches, load switches, `pretex`, what
+/// a file expects, the build's runs. Limits that trade precision for work bound the document, and the
+/// kernel is read under their defaults. Where files are searched is left out only where the cache checks
+/// the kernel's lookups itself. `@`'s category is the document's, set over the kernel's, and `\write18`
+/// and the assumptions are named, so a kernel that never asked serves every answer. What can cut a kernel
+/// short (`limits.nesting`) and `load.skip` still key it. Pins the fast tier building 55 kernels, about 30
+/// of them for such settings, a minute each, and later one per limit a test sets.
 #[test]
 fn a_document_setting_is_no_part_of_the_kernel_s_key() {
     let key = |lookups: bool, edit: &dyn Fn(&mut Config)| {
@@ -650,15 +631,13 @@ fn a_document_setting_is_no_part_of_the_kernel_s_key() {
     }
 }
 
-/// Intuition: a kernel cache is what the kernel's files made, and a run may install it only
-/// where it would read the same files. First a run whose every document setting would bite
-/// the kernel if its build read it (a stub for `\@gobble`, `\if@tempswa` opaque, no loads,
-/// `pretex`, a search folder) builds the kernel: byte for byte the suite's default one, and a
-/// default run installs it. Then a project with its own `fonttext.cfg`, which `latex.ltx`
-/// inputs: it reads a kernel of its own, stored apart, and the first project still gets the
-/// shared one. Pins two things: a kernel per document setting, and a kernel cache handed to a
-/// project whose own file the kernel reads (`\shadowed` was undefined there, and a kernel
-/// built there was every other project's kernel).
+/// Intuition: a kernel cache is what the kernel's files made, so a run may install it only where it would
+/// read the same files. A run whose document settings all bite the kernel (a stub for `\@gobble`,
+/// `\if@tempswa` opaque, no loads, `pretex`, a search folder) builds the kernel, byte for byte the suite's
+/// default one, and a default run installs it. A project with its own `fonttext.cfg`, which `latex.ltx`
+/// inputs, reads a kernel of its own, stored apart; the first project still gets the shared one. Pins a
+/// kernel per document setting, and a kernel cache never handed to a project whose own file the kernel
+/// reads (`\shadowed` was undefined there, and that build was every other project's kernel).
 #[test]
 fn a_kernel_cache_serves_every_document_setting_and_only_where_its_files_are_found() {
     if !installed() {
@@ -748,11 +727,10 @@ fn an_engine_has_one_kernel_however_a_run_names_it() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Intuition: a kernel whose build asked for a setting is only as good as the answer. Here a
-/// kernel in a TeX tree stores `\pdfshellescape`: each `\write18` access reads its own value, a
-/// second run of either is served its own cache, and a setting the build never asked for
-/// (`analysis.assume_positions`) shares the default's. Pins a kernel cache that leaves the access
-/// out of its key and serves one project's answer to the other.
+/// Intuition: a kernel built with a setting is only as good as its answer. Here a kernel in a TeX tree
+/// stores `\pdfshellescape`: each `\write18` access reads its own value, so each run gets its own cache,
+/// while a setting the build never asked for (`analysis.assume_positions`) shares the default's. Pins a
+/// kernel cache that leaves the access out of its key and serves one project's answer to the other.
 #[test]
 fn a_kernel_that_asked_for_a_setting_is_served_only_where_the_answer_is_the_same() {
     use satex::project::config::ShellEscape;
@@ -778,11 +756,10 @@ fn a_kernel_that_asked_for_a_setting_is_served_only_where_the_answer_is_the_same
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Intuition: the fast path is TeX on concrete input, which is what the full machine does
-/// there, so the kernel is the same kernel whichever read it: byte for byte the same cache
-/// file. Both count the tokens TeX reads: a token the full machine gives back only to read it
-/// again for expansion is one step, as in TeX. Pins a fast path that binds an argument or
-/// leaves a name otherwise than the full machine, and a step count that depends on which one ran.
+/// Intuition: the fast path is TeX on concrete input, as the full machine is, so both tiers build the same
+/// kernel file byte for byte. Both count the tokens TeX reads: a token given back only to be read again for
+/// expansion is one step, as in TeX. Pins a fast path that binds an argument or leaves a name otherwise
+/// than the full machine, and a step count that depends on which tier ran.
 #[test]
 fn the_fast_path_builds_the_kernel_the_full_machine_builds() {
     if !installed() {
@@ -799,9 +776,8 @@ fn the_fast_path_builds_the_kernel_the_full_machine_builds() {
     let _ = (std::fs::remove_dir_all(fast), std::fs::remove_dir_all(full));
 }
 
-/// A kernel of the test's own, read as `plain.tex` from the project: `defs`, `\pieces` defined
-/// as `piece` `n` times, then `used` `uses` times. The tier reads token lists, not files, so
-/// the pieces stand in a macro. What the full machine read of the build, and the fast tier.
+/// A kernel of the test's own, read as `plain.tex`: `defs`, `\pieces` defined as `piece` `n` times, then
+/// `used` `uses` times. The tier reads token lists, not files, so the pieces stand in a macro.
 fn own_kernel(defs: &str, piece: &str, n: usize, used: &str, uses: usize) -> (u64, u64) {
     own_kernel_by(defs, piece, n, used, uses, true)
 }
@@ -827,16 +803,13 @@ fn own_kernel_by(defs: &str, piece: &str, n: usize, used: &str, uses: usize, fas
 /// How often the tests below repeat their piece.
 const PIECES: usize = 8;
 
-/// Intuition: TeX reads each token once, and both tiers count what TeX reads, so a kernel
-/// built with the fast tier or without it takes the same steps. Each piece once cost one tier
-/// a step more per use: an operand test's own step counted twice (`\ifdefined`, `\ifnum`,
-/// `\ifcsname`), a token given back by the tier and read again, a general text's brace read
-/// again, the `\relax` ending `\numexpr` read three times, `\the`'s operand read twice, an
-/// `\if` operand that expands read twice, the full machine's look past `\endcsname` (is
-/// `\ifx` comparing with `\relax`?) counted again once tokens went back in front of it, a
-/// macro in a `\csname` name read twice, and a test the tier gives back keeping the step of a
-/// token its scan read twice (`\numexpr` looking for `(`). Run as commands, `\xdef\l{\l,x}`
-/// once counted `\l` twice and its copied text not at all.
+/// Intuition: TeX reads each token once, and both tiers count what TeX reads, so a kernel built with the
+/// fast tier or without takes the same steps. Each of these once cost the tier a step per use: an operand
+/// test's own step counted twice (`\ifdefined`, `\ifnum`, `\ifcsname`), a token given back and read again,
+/// a general text's brace read again, the `\relax` ending `\numexpr` read three times, `\the`'s and an
+/// expanding `\if` operand read twice, the look past `\endcsname` counted again once tokens went back in
+/// front of it, a macro in a `\csname` name read twice, and a token a scan read twice (`\numexpr` looking
+/// for `(`) kept its step. Run as commands, `\xdef\l{\l,x}` counted `\l` twice and its copied text not at all.
 #[test]
 fn the_fast_path_counts_the_tokens_tex_reads() {
     if !installed() {
@@ -868,14 +841,11 @@ fn the_fast_path_counts_the_tokens_tex_reads() {
     }
 }
 
-/// Intuition: `\string` and `\detokenize` are expansion as a macro call is: on concrete
-/// input the fast tier does what TeX does (tex.web §§ 472, 1370). So an `\edef` over
-/// pieces that print a name and a text and drop both costs the full machine the same
-/// however many pieces there are: a second such `\edef` adds as many tokens to its count
-/// over twice the pieces. Pins the tier handing `\string` and
-/// `\detokenize` to the full machine, which then ran every `\if` and `\expandafter` around
-/// them too (expl3's `\tl_if_empty:oTF` and `\tl_if_head_is_group:nTF`: most of the full
-/// machine's commands in the kernel build).
+/// Intuition: `\string` and `\detokenize` expand as a macro call does, and on concrete input the fast tier
+/// does what TeX does (tex.web §§ 472, 1370). An `\edef` over pieces that print a name and a text and drop
+/// both costs the full machine the same however many pieces there are. Pins the tier handing `\string` and
+/// `\detokenize` to the full machine, which then ran every `\if` and `\expandafter` around them too (expl3's
+/// `\tl_if_empty:oTF` and `\tl_if_head_is_group:nTF`: most of the kernel build's full-machine commands).
 #[test]
 fn the_fast_path_prints_names_and_texts() {
     if !installed() {
@@ -889,12 +859,10 @@ fn the_fast_path_prints_names_and_texts() {
     assert_eq!(more.1.0 - more.0.0, twice.0 - once.0, "the full machine read part of a piece");
 }
 
-/// Intuition: before the `{` of a general text TeX expands (tex.web § 403), and that is
-/// expansion as anywhere else. Each piece is `\unexpanded\expandafter{\x}` in an `\edef`:
-/// its `\expandafter` and `\x` are the fast tier's, piece for piece the same tokens, so
-/// its count grows evenly with the pieces. Pins the tier declining whatever a scan in the
-/// absorbing state hands it (`\detokenize\expandafter{…}`, `\unexpanded\expandafter{…}`:
-/// millions of single commands of the full machine in the kernel build).
+/// Intuition: TeX expands before the `{` of a general text (tex.web § 403), as anywhere else. Each piece is
+/// `\unexpanded\expandafter{\x}` in an `\edef`, its tokens the fast tier's, so its count grows evenly with
+/// the pieces. Pins the tier declining what a scan in the absorbing state hands it (`\detokenize\expandafter{…}`,
+/// `\unexpanded\expandafter{…}`: millions of full-machine commands in the kernel build).
 #[test]
 fn the_fast_path_expands_before_a_general_text() {
     if !installed() {
@@ -906,20 +874,17 @@ fn the_fast_path_expands_before_a_general_text() {
     assert_eq!(three - two, two - one, "pieces alike are not read alike");
 }
 
-/// Intuition: a call's arguments may lie across token lists (the rest of an expansion,
-/// then the text it stood in). The fast tier copies a short stretch to match them and a
-/// long one only where the short one does not hold them, so a call whose delimiter lies
-/// far behind is still the tier's. Here `\take` reads up to `\stop` through a text much
-/// longer than a short stretch, which `\expandafter` put in front of it, and the tier
-/// reads all of it: an `\edef` over the pieces costs the full machine the same however
-/// many they are. Pins the two-stage copy losing a match that ends in the second stage.
+/// Intuition: a call's arguments may lie across token lists (the rest of an expansion, then the text it
+/// stood in). The fast tier copies a short stretch to match them, and a long one only where the short one
+/// does not hold them, so a far delimiter is still the tier's. Here `\take` reads up to `\stop` through a
+/// text much longer than a short stretch, which `\expandafter` put in front of it, and the tier reads all
+/// of it. Pins the two-stage copy losing a match that ends in the second stage.
 #[test]
 fn the_fast_path_binds_arguments_that_end_far_behind() {
     if !installed() {
         return;
     }
-    /// Characters between the call and its delimiter: more than a short stretch, few enough
-    /// that one run of the tier reads all the pieces.
+    /// Characters between the call and its delimiter: more than a short stretch, few enough for one tier run to read all pieces.
     const FAR: usize = 100;
     let defs = format!("\\def\\x{{{}}}\\def\\take#1\\stop{{}}", "a".repeat(FAR));
     let build = |n, uses| own_kernel(&defs, "\\expandafter\\take\\x\\stop", n, "\\edef\\y{\\pieces}", uses);
@@ -928,12 +893,11 @@ fn the_fast_path_binds_arguments_that_end_far_behind() {
     assert_eq!(more.1.0 - more.0.0, twice.0 - once.0, "the full machine read part of a piece");
 }
 
-/// Intuition: the limits bound the document, and the kernel is read under their defaults
-/// whatever the run sets. A kernel built under `limits.choices: 1` and `limits.site_forks: 1`
-/// is byte for byte the default one, and a default run over the same cache gives what a fresh
-/// default run gives. Pins the kernel cache keyed without its configuration while its build
-/// still followed the run's limits: the first test of a CI shard to build it decided what
-/// every later one loaded (a cut l3fp loop took 5.96M steps there, 1.89M alone).
+/// Intuition: limits bound the document, and the kernel is read under their defaults whatever the run sets.
+/// A kernel built under `limits.choices: 1` and `limits.site_forks: 1` is byte for byte the default one, and
+/// a default run over that cache matches a fresh one. Pins a kernel cache keyed without its configuration
+/// while its build followed the run's limits: the first test of a CI shard to build it decided what every
+/// later one loaded (a cut l3fp loop took 5.96M steps there, 1.89M alone).
 #[test]
 fn a_kernel_is_the_same_under_every_limit_of_the_document() {
     if !installed() {

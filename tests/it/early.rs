@@ -1,5 +1,5 @@
-//! Early lints: the rules that need no run report on a sketch first, and the run confirms or
-//! retracts each finding (`satex::linter::early`).
+//! Early lints: rules that need no run report on a sketch first, and the run
+//! confirms or retracts each finding (`satex::linter::early`).
 
 use satex::analysis::machine::{Analysis, Machine};
 use satex::linter::early;
@@ -8,8 +8,8 @@ use satex::queries::query::Record;
 
 const PART: &str = "% FIXME: say more\nText of the part.\n";
 
-/// A document whose early-tier findings are all certain: a marker in the main file and in an
-/// input, a marker inside a verbatim body (no comment), a user pattern, and a latexmkrc.
+/// A document whose early findings are all certain: a marker in the main file and in an
+/// input, one in a verbatim body (no comment), a user pattern, and a latexmkrc.
 fn document(body: &str) -> String {
     format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n")
 }
@@ -59,8 +59,8 @@ fn messages(records: &[Record]) -> Vec<String> {
     out
 }
 
-/// Intuition: a rule that needs only the text and a few standard names finds on the sketch what
-/// it finds on the run, so the editor's early findings are its final ones and nothing flickers.
+/// Intuition: a rule needing only the text and a few standard names finds on the sketch what
+/// it finds on the run, so the editor's early findings are the final ones and nothing flickers.
 /// Bug pinned: the sketch missed inputs or verbatim bodies, or read a verbatim `%` as a comment.
 #[test]
 fn early_findings_are_the_run_s() {
@@ -84,9 +84,9 @@ fn early_findings_are_the_run_s() {
     assert!(early::retracted(&early, &last, &analysis).is_empty());
 }
 
-/// Intuition: the sketch follows every `\input` it sees. Where the run cut an endless loop short it
-/// cannot rule on the part after it: the finding there stays, unconfirmed, and the one it did read
-/// is confirmed. A part TeX itself skips is none of the document: its finding is withdrawn.
+/// Intuition: the sketch follows every `\input` it sees. Where the run cut an endless loop short
+/// it cannot rule on the part after it, so that finding stays unconfirmed, and the part it did
+/// read is confirmed. A part TeX skips is none of the document: its finding is withdrawn.
 /// Bug pinned: a finding in a part the run never read was retracted as if the run had judged it.
 #[test]
 fn a_file_the_run_leaves_unread_keeps_its_early_finding_unconfirmed() {
@@ -104,8 +104,8 @@ fn a_file_the_run_leaves_unread_keeps_its_early_finding_unconfirmed() {
     }
 }
 
-/// Intuition: a run a budget stopped read part of the document only, so it cannot tell a wrong
-/// guess from a part it never reached. It retracts nothing: the early findings stay unconfirmed.
+/// Intuition: a run a budget stopped read only part of the document, so it cannot tell a wrong
+/// guess from a part it never reached. It retracts nothing.
 /// Bug pinned: a thesis run cut by `limits.seconds` retracted every early finding.
 #[test]
 fn a_stopped_run_retracts_nothing() {
@@ -120,9 +120,9 @@ fn a_stopped_run_retracts_nothing() {
     assert!(early::verdict(&early, &last, &analysis).unwrap().contains("unchecked"));
 }
 
-/// Intuition: `satex lint` prints the early findings on stderr before the run's output, and with
-/// `-v` says at the end which the run retracted. stdout stays the run's alone and ends with
-/// whether the run reached the end.
+/// Intuition: `satex lint` prints early findings on stderr before the run's output, and with
+/// `-v` says at the end which the run retracted. stdout is the run's alone and ends with whether
+/// the run reached the end.
 /// Bug pinned: early findings went to stdout, so scripts read them twice.
 #[test]
 fn the_cli_prints_early_findings_and_the_verdict() {
@@ -147,10 +147,9 @@ fn the_cli_prints_early_findings_and_the_verdict() {
     assert!(stdout.ends_with("complete: the run reached the end\n"), "{stdout}");
 }
 
-/// Intuition: `satex lint` shows what the run found on the lines read so far on stderr while it
-/// goes on, as it shows the early findings, and stdout stays the end's alone. What a later run
-/// of the build takes back (a name the `.aux` defines, undefined in the first run) is named
-/// at the end: never contradicted silently.
+/// Intuition: `satex lint` shows what the run found on the lines read so far, on stderr while it
+/// goes on; stdout stays the end's alone. What a later build run takes back (a name the `.aux`
+/// defines, undefined in the first run) is named at the end, never contradicted silently.
 /// Bug pinned: a long `satex lint` printed nothing of its run until its end.
 #[test]
 fn the_cli_shows_findings_while_the_run_goes_on_and_names_what_its_end_took_back() {
@@ -175,10 +174,10 @@ fn the_cli_shows_findings_while_the_run_goes_on_and_names_what_its_end_took_back
     assert!(stdout.contains("stays") && !stdout.contains("onlyinthefirstrun"), "{stdout}");
 }
 
-/// Intuition: the rules of a lint on the command line run once, when the build's last run has
-/// ended: no run is linted on the way, unless `stream.command_line` asks for it, and the
-/// result is the same. Each such set is a copy of the run concluded and
-/// linted. Bug pinned: they cost a thesis 37.5 s of a 709 s lint with stdout in a file.
+/// Intuition: a lint on the command line runs its rules once, when the build's last run has
+/// ended, unless `stream.command_line` asks for streaming; the result is the same. A streamed
+/// set lints a copy of the concluded run.
+/// Bug pinned: streaming cost a thesis 37.5 s of a 709 s lint with stdout in a file.
 #[test]
 fn a_lint_runs_its_rules_once_the_build_has_ended() {
     if !crate::support::installed() {
@@ -230,7 +229,7 @@ fn of_codes(name: &str, body: &str, extra: &[(&str, &str)], codes: &[&str]) -> O
     Some((keep(&early), keep(&last)))
 }
 
-/// [`both`], the run's side holding every rule's findings, not only the settled ones.
+/// [`both`], with the run's side holding every rule's findings, not only the settled ones.
 fn both_all(project: &Project, cfg: &Config) -> (Vec<Record>, Vec<Record>) {
     let path = project.0.join("doc.tex");
     let source = std::fs::read_to_string(&path).unwrap();
@@ -242,11 +241,11 @@ fn both_all(project: &Project, cfg: &Config) -> (Vec<Record>, Vec<Record>) {
 const KEYS: [&str; 3] = ["missing-graphic", "unresolved-file", "duplicate-package"];
 
 /// Intuition: `\usepackage`, `\input` and `\includegraphics` mean what the kernel and graphicx
-/// make them, so the files they name in the text are the run's, and each rule of the `keys`
-/// tier finds early what it finds at the end. Labels and citations stay with the run: their
-/// keys come from too many places (`label=` options of listings and floats) to guess.
+/// make them, so the files they name are the run's, and each rule of the `keys` tier finds early
+/// what it finds at the end. Labels and citations stay with the run: their keys come from too many
+/// places (`label=` options of listings and floats) to guess.
 /// Bug pinned: a guessed key differed from the run's (a list of keys, a trailing space), so an
-/// editor's early finding moved or vanished when the run ended.
+/// early finding moved or vanished when the run ended.
 #[test]
 fn keys_findings_are_the_run_s() {
     let body = "\\section{A}\\label{a}\\label{a}\nSee \\ref{a}, \\ref{gone} and \\cite{known,unknown}.\n\\input{nothere}\n\\includegraphics{pic}\\includegraphics{nofile}\n";
@@ -258,8 +257,8 @@ fn keys_findings_are_the_run_s() {
     assert_eq!(early, last);
 }
 
-/// Intuition: a graphic that only a skipped branch includes is missing only to the sketch.
-/// The run retracts it.
+/// Intuition: a graphic only a skipped branch includes is missing only to the sketch, and the run
+/// retracts it.
 /// Bug pinned: a provisional guess the run disagrees with stayed in the output.
 #[test]
 fn keys_guesses_the_run_disagrees_with_are_retracted() {
@@ -269,10 +268,10 @@ fn keys_guesses_the_run_disagrees_with_are_retracted() {
     assert!(!last.iter().any(|m| m.contains("nofile")), "{last:#?}");
 }
 
-/// Intuition: graphics finds a name through `\IfFileExists`, which searches TeX's input path,
-/// so a graphic the installation has (`example-image` of mwe) is no missing file early either.
+/// Intuition: graphics finds a name through `\IfFileExists`, which searches TeX's input path, so a
+/// graphic the installation has (`example-image` of mwe) is no missing file early either.
 /// Bug pinned: the sketch looked only beside the document and in `\graphicspath`, so every MWE
-/// with `example-image` opened with an early error the run then dropped without a word.
+/// with `example-image` opened with an early error the run then dropped silently.
 #[test]
 fn an_installed_graphic_is_not_missing_early() {
     let installed = std::process::Command::new("kpsewhich").arg("example-image.pdf").output();
@@ -286,9 +285,9 @@ fn an_installed_graphic_is_not_missing_early() {
 }
 
 /// Intuition: `\input` searches TeX's input path (kpathsea) as well as the document's folder, so
-/// a file the installation has is no missing file early either. Bug pinned: linting
-/// `hyperref.sty` itself opened with "File `pd1enc.def' not found" for its own `\input{pd1enc.def}`,
-/// which the run then read from hyperref's tree.
+/// a file the installation has is no missing file early either.
+/// Bug pinned: linting `hyperref.sty` itself opened with "File `pd1enc.def' not found" for its own
+/// `\input{pd1enc.def}`, which the run read from hyperref's tree.
 #[test]
 fn an_installed_input_is_not_missing_early() {
     let installed = std::process::Command::new("kpsewhich").arg("size10.clo").output();
@@ -299,11 +298,11 @@ fn an_installed_input_is_not_missing_early() {
     assert!(!early.iter().any(|m| m.contains("size10.clo")), "{early:#?}");
 }
 
-/// Intuition: a verdict of `complete` is a claim, so a run that gave up on a conditional or lost an
-/// argument to unknown text says where, in the file:line it happened, not that it reached the end.
+/// Intuition: a verdict of `complete` is a claim. A run that gave up on a conditional, or lost an
+/// argument to unknown text, says where (file:line), not that it reached the end.
 /// Bug pinned: `satex lint` said "complete: the run reached the end" while the run raised
 /// unsupported gaps, which the default `lint_off: analysis-imprecision` keeps out of the findings.
-/// The document ends inside a conditional of its own, a gap no later precision closes.
+/// The document ends inside a conditional, a gap no later precision closes.
 #[test]
 fn the_cli_verdict_names_where_the_run_gave_up() {
     if !crate::support::installed() {
@@ -323,7 +322,7 @@ fn the_cli_verdict_names_where_the_run_gave_up() {
 }
 
 /// Intuition: an early finding the run could not check is still a finding: the full list at the
-/// end of `satex lint` keeps it, provisional, instead of dropping what stderr showed first.
+/// end of `satex lint` keeps it, provisional, rather than dropping what stderr showed first.
 /// Bug pinned: a run a budget stopped printed early findings on stderr and none in its final list.
 #[test]
 fn unchecked_early_findings_stay_in_the_full_list() {
@@ -346,7 +345,7 @@ fn unchecked_early_findings_stay_in_the_full_list() {
 }
 
 /// The prefixes a run of `doc.tex` hands on, as often as it can (`stream`), with the run's end:
-/// per prefix its findings on the lines it read, the precision notes aside.
+/// per prefix, its findings on the lines it read, precision notes aside.
 fn prefixes(project: &Project, mut cfg: Config) -> (Vec<Vec<Record>>, Analysis) {
     let path = project.0.join("doc.tex");
     let source = std::fs::read_to_string(&path).unwrap();
@@ -384,10 +383,10 @@ fn said_too_early(source: &str, path: &std::path::Path, cfg: &Config) -> Vec<Str
     if end.stopped() { Vec::new() } else { early }
 }
 
-/// Sweep tool: `SATEX_PREFIX_SWEEP=<substring or all>` runs every fixture document whose name
-/// holds it in one run (no later run of a build takes anything back), a prefix every 50 ms,
-/// and fails with each finding a prefix made that the run's end does not make: a rule that is
-/// not sound on a stopped run. Without the variable it does nothing.
+/// Sweep tool: `SATEX_PREFIX_SWEEP=<substring or all>` runs each fixture document whose name holds
+/// it in one run (no later build run takes anything back), a prefix every 50 ms. It fails with each
+/// finding a prefix made that the run's end does not: a rule unsound on a stopped run.
+/// Without the variable it does nothing.
 #[test]
 fn prefix_sweep() {
     let Ok(filter) = std::env::var("SATEX_PREFIX_SWEEP") else { return };
@@ -411,14 +410,13 @@ fn prefix_sweep() {
     assert!(failed.is_empty(), "prefixes said what their runs do not:\n{}", failed.join("\n"));
 }
 
-/// Intuition: some rules speak of the run's end: math still open, a category code not put
-/// back, expl3 syntax left on, a PDF graphics state never closed. A run stopped between the
-/// opener and its closer has not seen the end, so it says none of them: the lines it did not
-/// read may close each. A prefix is such a run.
-/// Bug pinned: a prefix inside a `tikzpicture` said `\pdfliteral` never closes its `q`, one
-/// inside `\[ … \]` said math was still on at the document's end, and one after
-/// `\catcode` said the code still held at the end of the run. A run that `limits.seconds`
-/// stopped there said the same.
+/// Intuition: some rules speak of the run's end: math still open, a category code not put back,
+/// expl3 syntax left on, a PDF graphics state never closed. A run stopped between an opener and
+/// its closer has not seen the end, so it says none of them: the lines it did not read may close
+/// each. A prefix is such a run.
+/// Bug pinned: a prefix inside a `tikzpicture` said `\pdfliteral` never closes its `q`, one inside
+/// `\[ … \]` said math was still on at the document's end, and one after `\catcode` said the code
+/// still held at the end of the run. A run that `limits.seconds` stopped there said the same.
 #[test]
 fn a_prefix_does_not_say_open_what_a_later_line_closes() {
     if !crate::support::installed() {
@@ -434,9 +432,9 @@ fn a_prefix_does_not_say_open_what_a_later_line_closes() {
     assert!(early.is_empty(), "prefixes said what the run does not:\n{}", early.join("\n"));
 }
 
-/// Intuition: a real paper, with packages, floats, a bibliography and cross references, is
-/// where a rule would say too early what only the rest of the document decides. Each of its
-/// prefixes says only what its run says.
+/// Intuition: a real paper, with packages, floats, a bibliography and cross references, is where a
+/// rule would say too early what only the rest of the document decides. Each of its prefixes says
+/// only what its run says.
 /// Bug pinned: none yet. It is the soundness check of streamed findings on a whole document.
 #[test]
 fn the_sample_paper_s_prefixes_say_only_what_its_run_says() {
@@ -449,14 +447,14 @@ fn the_sample_paper_s_prefixes_say_only_what_its_run_says() {
     assert!(early.is_empty(), "prefixes said what the run does not:\n{}", early.join("\n"));
 }
 
-/// What the whole document decides, each on a line long before the one that decides it: a name
-/// used only at the end, a label referenced only at the end, a reference to a label set at the end.
+/// What the whole document decides, each on a line long before the one that decides it: a name used
+/// only at the end, a label referenced only at the end, a reference to a label set at the end.
 const DECIDED_LATE: &str = "\\newcommand\\late{late}\n\\section{One}\\label{one}\nSee \\ref{two}.\n\nMiddle \\undefinedone.\n\n\\section{Two}\\label{two}\n\\late{} \\ref{one} \\undefinedtwo\n";
 
 /// Intuition: a run reads the document front to back, so what it found on the lines it read is
-/// known long before its end. A prefix is the run stopped there: it says a finding only if the
-/// end says it too, and what only the rest of the document decides (a name never used, a label
-/// never referenced) it does not say. So an editor can show a prefix's findings at once.
+/// known long before its end. A prefix is the run stopped there: it says a finding only if the end
+/// says it too, and not what only the rest of the document decides (a name never used, a label
+/// never referenced). So an editor can show a prefix's findings at once.
 /// Bug pinned: a 700-page document showed nothing of its run until the run's end, minutes later.
 #[test]
 fn a_prefix_says_what_the_run_says_of_the_lines_it_read() {
@@ -478,10 +476,10 @@ fn a_prefix_says_what_the_run_says_of_the_lines_it_read() {
     }
 }
 
-/// Intuition: handing on prefixes is work beside the run. The run reads, records and ends as
-/// it does without them, so switching `stream.enabled` never changes a result.
-/// Bug pinned: none yet. It guards the copy, the conclusion and the reads of a prefix
-/// (`overlay::aside`) against leaking into the run they are taken from.
+/// Intuition: prefixes are work beside the run. The run reads, records and ends as it does without
+/// them, so switching `stream.enabled` never changes a result.
+/// Bug pinned: none yet. It guards the copy, conclusion and reads of a prefix (`overlay::aside`)
+/// against leaking into the run they come from.
 #[test]
 fn prefixes_leave_the_run_as_it_is() {
     let project = project("prefix-same", &[("doc.tex", &document(DECIDED_LATE))]);
@@ -495,9 +493,9 @@ fn prefixes_leave_the_run_as_it_is() {
     assert_eq!(with.steps, without.steps);
 }
 
-/// Intuition: nothing a document holds may drive the reader's terminal, wherever it is printed. The
-/// hole: the findings on standard output were cleaned, the early ones on standard error were not,
-/// and U+009B alone starts a terminal command as `ESC [` does.
+/// Intuition: nothing a document holds may drive the reader's terminal, wherever it is printed.
+/// The hole: stdout findings were cleaned, the early ones on stderr were not, and U+009B alone
+/// starts a terminal command as `ESC [` does.
 #[test]
 fn control_characters_stay_out_of_everything_printed() {
     let name = "n\u{1b}[2J\u{9b}2Jo";

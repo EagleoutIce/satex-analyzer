@@ -3,17 +3,16 @@
 #[global_allocator]
 static ALLOCATOR: satex::analysis::budget::Counted = satex::analysis::budget::Counted;
 
-// Integration test crate: every module below was a standalone file in
-// tests/ before the merge into one binary, so libtest schedules every
-// test across all cores and cargo links one test binary instead of 49.
+// One integration test binary: the modules below were standalone files before
+// the merge, so libtest schedules every test across all cores, and cargo links one binary, not 49.
 
 /// Parts a long list of documents splits into: `parts!` makes one test per part.
 pub const PARTS: usize = 8;
 
 /// `$name::part_0` … `part_7`: one test per part `k` of [`PARTS`], each calling `$run(k)`.
-/// A test that runs many documents one after the other ran minutes alone at the end of
-/// the suite; its parts run side by side, together on the same documents.
-/// Filters by the old name still match every part.
+/// Run one after another, a test of many documents took minutes alone at the
+/// end of the suite, so its parts run side by side. Filters by the old name
+/// still match every part.
 macro_rules! parts {
     ($(#[$meta:meta])* $name:ident => $run:ident) => {
         $(#[$meta])*

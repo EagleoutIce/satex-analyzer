@@ -1,7 +1,6 @@
-//! `profiles.*` in `satex.yaml`: sensible defaults chosen from the kind of
-//! input (`src/project/config.rs`'s `Profile`), and `--profile` overriding that
-//! choice (`configure` in `src/main.rs`, exercised here through
-//! `Config::apply_profile` directly, which is what it calls).
+//! `profiles.*` in `satex.yaml`: input-kind defaults (`Profile` in
+//! `src/project/config.rs`) and `--profile` overriding them. `configure` in
+//! `src/main.rs` calls `Config::apply_profile`, which is tested here directly.
 
 use std::path::Path;
 
@@ -80,8 +79,7 @@ fn the_document_profile_changes_nothing() {
 
 #[test]
 fn explicit_config_still_wins_over_the_profile() {
-    // `configure` in main.rs applies the profile before `--config`/`--set`,
-    // so a later `--set` on the same key overrides what the profile chose.
+    // `configure` applies the profile before `--config`/`--set`, so `--set` wins.
     let mut cfg = Config::default();
     cfg.apply_profile(Profile::Package).unwrap();
     cfg.set("at_letter", "false").unwrap();
@@ -117,11 +115,10 @@ fn unused_private(source: &str) -> Vec<String> {
     names
 }
 
-/// A package read alone calls none of its commands, so no run expands their texts. A private
-/// name a public command's text holds is used all the same, also one defined after that text
-/// (hyperref's `\MakeLinkTarget` names `\__hyp_target_manual:nn` nine lines before it is
-/// defined), and through another private name. So is one a public name copies (`\let`,
-/// `\cs_new_eq:NN`). One nothing names is still reported.
+/// No run expands a package's texts, so a private name a public command's text holds counts
+/// as used, also one defined after that text (hyperref's `\MakeLinkTarget` names
+/// `\__hyp_target_manual:nn` nine lines early), or through another private name. So does one
+/// a public name copies (`\let`, `\cs_new_eq:NN`). One nothing names is still reported.
 #[test]
 fn a_package_s_private_name_its_public_command_names_is_used() {
     let names = unused_private(
@@ -139,9 +136,8 @@ fn a_package_s_private_name_its_public_command_names_is_used() {
     assert_eq!(names, ["\\demo@orphan", "\\demo@orphaned"]);
 }
 
-/// A name a text builds from a parameter is any name of that shape: `\csname demo@get@#1\endcsname`
-/// and expl3's `\use:c { __demo_get_#1:n }` (hyperref's `\hyperget`) use every name they can
-/// build. A name of another shape is still reported.
+/// A name built from a parameter uses every name of its shape: `\csname demo@get@#1\endcsname`
+/// and expl3's `\use:c { __demo_get_#1:n }` (hyperref's `\hyperget`). Other shapes are reported.
 #[test]
 fn a_name_built_from_a_parameter_uses_every_name_of_its_shape() {
     let names = unused_private(
@@ -160,11 +156,10 @@ fn a_name_built_from_a_parameter_uses_every_name_of_its_shape() {
     assert_eq!(names, ["\\__demo_put_anchor:n", "\\demo@put@a"]);
 }
 
-/// What reads a library as a document is off for it, by the profile's own settings: it programs
-/// in primitives, requires packages for the macros its users call, states each requirement
-/// itself, defines colors for its users, lists control symbols (`\do\.`) where prose has a
-/// typo, and repeats code where a macro would expand differently.
-/// hyperref.sty alone gave 31 `primitive-tex-command`, 8 `unused-package` and 89 `clones`.
+/// Document-only lints are off for libraries: they program in primitives, require packages
+/// their users call, define colors for users, list control symbols (`\do\.`), and repeat code
+/// a macro would expand differently. hyperref.sty alone gave 31 `primitive-tex-command`,
+/// 8 `unused-package` and 89 `clones`.
 #[test]
 fn the_library_profiles_turn_off_what_reads_a_library_as_a_document() {
     for profile in [Profile::Package, Profile::Class, Profile::Literate] {
@@ -190,18 +185,15 @@ fn a_document_s_unused_definition_is_reported_regardless() {
     let analysis = analyze_as(Profile::Document, source, "demo.tex");
     let findings = satex::linter::lint(&analysis);
     assert!(findings.iter().any(|r| r["code"] == "unused-definition" && r["origin"] == "document"), "{findings:?}");
-    // What LaTeX writes to the `.aux` file (`\@abspage@last`) is not the
-    // author's to delete.
+    // What LaTeX writes to the `.aux` (`\@abspage@last`) is not the author's to delete.
     let aux = |r: &satex::queries::query::Record| {
         r["code"] == "unused-definition" && r["file"].as_str().is_some_and(|f| f.ends_with(".aux"))
     };
     assert!(!findings.iter().any(aux), "{findings:?}");
 }
 
-/// A project's satex.yaml may not set what only the user's own config sets
-/// (`plugins.packages` reaches the network). One that writes the value in
-/// effect, as a fully written reference config does, changes nothing and
-/// must not warn on every run; one that tries to change it is told.
+/// A project's satex.yaml may not set user-only keys (`plugins.packages` reaches the network).
+/// Repeating the effective value is silent, changing it is warned.
 #[test]
 fn a_project_repeating_a_user_setting_is_not_warned() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("user-keys"));
@@ -219,10 +211,9 @@ fn a_project_repeating_a_user_setting_is_not_warned() {
     assert!(warned("plugins:\n  packages: true\n"));
 }
 
-/// Intuition: a package is analyzed like a library of functions: each command it defines is
-/// called once on unknown arguments, and an error certain for every argument is reported at the
-/// definition. Unknown text may be a number, so `\count0=#1` raises nothing (sound, no guess).
-/// Pins: package commands were only checked where the package itself called them.
+/// Intuition: each package command is called once on unknown arguments, so an error certain for
+/// every argument is reported at its definition. `\count0=#1` raises nothing: the text may be a
+/// number. Pins: package commands were checked only where the package called them.
 #[test]
 fn a_package_command_failing_on_every_call_is_reported() {
     let source = "\\def\\good#1{#1}\n\\def\\bad#1{\\undefinedthing #1}\n\\def\\num#1{\\count0=#1\\relax}\n";

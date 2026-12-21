@@ -171,11 +171,9 @@ fn satex_predicts_what_the_engine_does() {
     assert!(disagreements.is_empty(), "{}", disagreements.join("\n"));
 }
 
-/// What a document reads back for a box dimension, the space factor or the
-/// tail of the current list (tex.web § 420, § 418, § 424).  Each case is
-/// run through `pdftex -ini -etex` and through satex with no format, so
-/// both see INITEX's catcodes and parameters.  Each puts its answer in
-/// `\r`.
+/// What a document reads back: a box dimension, the space factor or the list tail
+/// (tex.web § 420, § 418, § 424). Each case runs through `pdftex -ini -etex` and satex
+/// with no format, so both see INITEX's catcodes and parameters. Each puts its answer in `\r`.
 const PRELUDE: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\catcode`\\^=7 \\font\\f=cmr10 \\f ";
 
 /// The Computer Modern math fonts in families 0-3, text and script size.
@@ -225,9 +223,8 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r"\setbox0=\hbox{$f^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"
         ),
     ),
-    // tex.web §§ 1145, 1199-1205: a display in a paragraph: the line before it, the glue
-    // around it and its box; `\prevgraf` counts it as three lines. The short skips equal
-    // the normal ones, so the size does not hang on `\predisplaysize`.
+    // tex.web §§ 1145, 1199-1205: a display counts as three lines to `\prevgraf`: the line before it,
+    // its glue and box. Equal short and normal skips keep the size off `\predisplaysize`.
     (
         "display-in-paragraph",
         concat!(
@@ -266,9 +263,8 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r#"\setbox0=\hbox{$\displaystyle\mathchar"1350_{x=1}^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#
         ),
     ),
-    // §§ 749, 1186: `\mathop{…}` around a list is the list's box: no axis, no italic correction;
-    // its scripts sit by the box's drops. Once the whole formula went unknown here, and a
-    // paragraph with `$\min$` had no known lines.
+    // §§ 749, 1186: `\mathop{…}` around a list is that list's box: no axis, no italic correction.
+    // Its scripts sit by the box's drops. Unknown here once, a paragraph with `$\min$` had no known lines.
     (
         "math-op-group",
         concat!(math_setup!(), r#"\setbox0=\hbox{$\mathop{xy}_1^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
@@ -411,9 +407,8 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r"\xdef\r{\a,\b,\the\lastpenalty}}"
         ),
     ),
-    // tex.web §§ 801, 809, 811: the last row of an alignment, and each cell `\lastbox` takes off
-    // it, as amsmath's `\measure@` walks it: columns as wide as their widest cell, tabskip glue
-    // between them, a later row that widens an earlier one, a short row, a packed width, a span.
+    // tex.web §§ 801, 809, 811: the last row and each cell `\lastbox` takes off, as amsmath's `\measure@` walks them:
+    // a column is as wide as its widest cell, a later row may widen earlier ones, short rows and spans included.
     (
         "row-cells",
         concat!(
@@ -445,8 +440,7 @@ const TYPESET_CASES: &[(&str, &str)] = &[
         ),
     ),
     // tex.web §§ 863, 889, 1080: a paragraph with no legal break is one line, whatever it holds.
-    // A formula satex does not follow (`\radical`) sits in an `\hbox`; set at `\hsize1sp` as
-    // soul sets a word, the list is that one line: `\lastbox` takes it, and the list is empty.
+    // A formula satex does not follow (`\radical`) sits in an `\hbox`, set as soul sets a word: `\lastbox` takes the one line.
     // Bug pinned: the line was not known, so every `\ifvoid` after `\lastbox` parted paths.
     (
         "one-line-of-unknown-size-is-one-box",
@@ -492,10 +486,8 @@ const TYPESET_CASES: &[(&str, &str)] = &[
     ("lastskip-par-start", "\\noindent\\xdef\\r{\\the\\lastskip}\\par"),
     ("lastkern-par", "\\noindent a\\kern3pt\\xdef\\r{\\the\\lastkern}\\par"),
     ("lastpenalty-par", "\\noindent a\\penalty7 \\xdef\\r{\\the\\lastpenalty}\\par"),
-    // tex.web § 737 `make_radical`: the sign is the delimiter that covers the cramped nucleus and
-    // its clearance, raised to hang from the rule; the rule is as thick as the sign is high.
-    // Once a radical was no noad at all: its formula had no size, and a word with `$\sqrt{x}$`
-    // under soul parted paths per letter.
+    // tex.web § 737 `make_radical`: the sign covers the cramped nucleus and its clearance, hangs from the rule,
+    // and the rule is as thick as the sign is high. A radical was once no noad: `$\sqrt{x}$` under soul parted paths per letter.
     (
         "math-radical",
         concat!(math_setup!(), r#"\setbox0=\hbox{$\radical"270370{x}$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
@@ -678,9 +670,8 @@ fn box_dimensions_never_disagree_with_the_engine() {
     assert!(vague.is_empty(), "satex could not follow: {vague:?}");
 }
 
-/// The text satex computes a challenge typesets equals or covers what one
-/// pdflatex run set (kept beside it as `.pdflatex.txt`). `DIFFERS` is
-/// unsound.
+/// The text satex computes for a challenge equals or covers what one pdflatex run set (`.pdflatex.txt`).
+/// `DIFFERS` is unsound.
 fn typeset_covers(stem: &str) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("doc/src/wiki/challenges");
     let engine = std::fs::read_to_string(dir.join(format!("{stem}.pdflatex.txt"))).expect("kept pdflatex text");
@@ -758,9 +749,8 @@ fn a_filled_page_is_marked_where_it_breaks() {
     assert_eq!(pages, ["page 1 → 2 by here", "page 2"]);
 }
 
-/// The sample paper with `\\drafttrue` and `booktabs`, as pdflatex sets it (pdftotext): the
-/// title, the figure (its rule stays in it) and the table fill page 1, so the conclusion's heading
-/// opens page 2.
+/// The sample paper with `\\drafttrue` and `booktabs` as pdflatex sets it (pdftotext): the title, figure and
+/// table fill page 1, so the conclusion's heading opens page 2.
 #[test]
 fn the_sample_paper_breaks_its_pages_where_pdflatex_does() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-sample-pages");
@@ -851,13 +841,10 @@ fn float_pages(tag: &str, body: &str) -> Vec<String> {
 const HERE_FIGURE: &str =
     "\\begin{figure}[ht]\n\\centering\n\\rule{0.4\\linewidth}{0.3pt}\n\\caption{A figure.}\n\\end{figure}";
 
-/// The sample paper's figure, small: an `[ht]` figure of a rule after a short lead-in fits on page 1,
-/// so `\\@addtocurcol` places it here and `\\end{document}` ships no float page after it. Rows:
-/// a paragraph, a display, and a display with limits, `\\left`/`\\right` and an accent (the sample
-/// paper's formula, pdflatex sets all on page 1). The displays were red while satex dropped the paragraph's
-/// size at a display (`math_shift_token` keeps no list for it), so `\\pagetotal` is unknown and the
-/// fit test in `\\@addtocurcol` is undecided (the sample paper's extra pages). The limits row needs
-/// the formula's sizes, which were not modelled: its height was any.
+/// The sample paper's small figure: an `[ht]` rule after a short lead-in fits on page 1, so `\\@addtocurcol`
+/// places it here and no float page follows. Rows: a paragraph, a display, and a display with limits, `\\left`/`\\right`
+/// and an accent. The displays were red: satex dropped the paragraph's size at a display (`math_shift_token`), so
+/// `\\pagetotal` was unknown and the fit test undecided. The limits row needs the formula's sizes, not modelled yet.
 #[test]
 fn a_here_figure_after_a_lead_in_stays_on_its_page() {
     let rows: [(&str, &str, [&str; 1]); 3] = [
@@ -926,9 +913,8 @@ fn math_symbols_are_typeset() {
     }
 }
 
-/// A graphic set at the start of a float is a row of the float: it names the figure (`env`,
-/// `envs`), not a row with no environment above the float (the figure example's
-/// `\\includegraphics` above the FIGURE chip).
+/// A graphic at a float's start is a row of the float, naming the figure (`env`, `envs`), not a row with no
+/// environment (the figure example's `\\includegraphics` above the FIGURE chip).
 #[test]
 fn a_graphic_stays_in_its_float() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-graphic-float");
@@ -949,10 +935,8 @@ fn a_graphic_stays_in_its_float() {
     assert_eq!(row["envs"][0]["env"], "figure", "{row}");
 }
 
-/// Capability: typesetting feedback. A table's `|` and `\\hline` and a
-/// `\\rule` bar are drawn between the text (tex.web § 463). Struts, rules
-/// of no width (`\\strut`, array's `\\@arstrut`), are not. Its cells
-/// and rows are marked, so a view can draw the grid.
+/// Capability: typesetting feedback. Table bars (`|`, `\\hline`, `\\rule`) are drawn between the text (tex.web § 463);
+/// struts and rules of no width (`\\strut`, `\\@arstrut`) are not. Cells and rows are marked, so a view can draw the grid.
 #[test]
 fn rules_are_typeset_between_the_text() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-rules");
@@ -985,9 +969,8 @@ fn rules_are_typeset_between_the_text() {
     assert_eq!(marks, ["begin", "cell", "row", "end"]);
 }
 
-/// Capability: typesetting feedback. The hyphenation points satex marks
-/// are the ones pdflatex's `\showhyphens` shows (tex.web § 923), from the
-/// format's own `\patterns` and `\hyphenation`.
+/// Capability: typesetting feedback. The hyphenation points marked are those `\\showhyphens` shows (tex.web § 923),
+/// from the format's own `\\patterns` and `\\hyphenation`.
 #[test]
 fn hyphenation_points_match_showhyphens() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hyphenation");
@@ -1010,8 +993,8 @@ fn hyphenation_points_match_showhyphens() {
     assert_eq!(text, ["de·pen·den·cies hy·phen·ation type·set·ting para·graph anal·y·sis Un·cer·tainty as·so·ciate"]);
 }
 
-/// Each arm of an undecided conditional is a word of its own. The two stand side by side in the recorded text and were
-/// hyphenated as one (`oddeven`), which marked a break after the first letter of `odd` and before that of `even`.
+/// Each arm of an undecided conditional is a word of its own: `odd` and `even` side by side were hyphenated as one
+/// (`oddeven`), which broke after the first letter of `odd` and before that of `even`.
 #[test]
 fn the_arms_of_a_conditional_are_hyphenated_apart() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hyphenation-arms");
@@ -1034,9 +1017,8 @@ A \ifodd\pdfuniformdeviate 2 odd\else even\fi. The \ifodd\pdfuniformdeviate 2 hy
     assert!(text.contains("de·pen·den") && text.contains("hy·phen"), "{text}");
 }
 
-/// Capability: typesetting feedback. Knuth-Plass (tex.web §§ 813-890):
-/// a paragraph whose items are all known breaks into the lines pdflatex
-/// makes, so `\ht`, `\dp` and `\prevgraf` of its `\vbox` are exact.
+/// Capability: typesetting feedback. Knuth-Plass (tex.web §§ 813-890): a paragraph with all items known breaks into the
+/// lines pdflatex makes, so `\ht`, `\dp` and `\prevgraf` of its `\vbox` are exact.
 #[test]
 fn paragraph_lines_match_pdflatex() {
     let par = |t: &str, r: &str| {
@@ -1064,13 +1046,11 @@ fn paragraph_lines_match_pdflatex() {
     );
 }
 
-/// Intuition: TeX tries to hyphenate one word after each glue, and gives it up when a box, a
-/// rule or a formula follows the characters with nothing between (tex.web §§ 894-899). Set as
-/// soul sets a word (`\hsize1sp`, every hyphen a forced break), the lines count the hyphens.
-/// The box holds a formula satex does not size, so the count comes from the breakpoints alone.
-/// Bug pinned: every character after glue counted as a breakpoint whatever followed, so a word
-/// with a formula in it had an unknown number of lines, and soul's `\lastbox` loop parted paths.
-/// The cases that do hyphenate (a whatsit or kern ends the word first) must never read as one line.
+/// Intuition: TeX hyphenates one word after each glue, and gives up when a box, rule or formula follows its characters
+/// with nothing between (tex.web §§ 894-899). Set as soul sets a word (`\hsize1sp`, every hyphen a forced break), the
+/// lines count the hyphens. A formula satex does not size leaves the count to the breakpoints alone.
+/// Bug pinned: every character after glue counted as a breakpoint, so a word with a formula had an unknown line count
+/// and soul's `\lastbox` loop parted paths. A word that does hyphenate (a whatsit or kern ends it first) must never read as one line.
 #[test]
 fn a_word_a_box_follows_is_not_hyphenated() {
     if !crate::support::installed() {
@@ -1302,9 +1282,8 @@ fn names_one_call_defines_are_defined_together() {
     assert!(!field("\\pick", "together_internal").is_empty(), "{rows:?}");
 }
 
-/// Paths that part after a conditional or at a name with several meanings
-/// each set their own text: the typeset text holds the alternatives side by
-/// side instead of the characters of both interleaved.
+/// Paths parting after a conditional or at a name with several meanings each set their own text: the typeset text holds
+/// the alternatives side by side, not the characters of both interleaved.
 #[test]
 fn text_of_parted_paths_stays_alternatives() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-parted");
@@ -1336,11 +1315,9 @@ fn text_past_an_undecided_arm_is_set_on_every_path() {
     }
 }
 
-/// A `\par` that ends a paragraph on one path only: pdflatex sets "Here."
-/// on both. The path left in vertical mode and the one still in the
-/// paragraph join after `\fi` as if their lists were one, and "Here." is
-/// lost on every path. Red: keeping them apart until their modes agree
-/// (`partner`) multiplied paths (budgets, notecolumn).
+/// A `\par` ending a paragraph on one path only: pdflatex sets "Here." on both. The paths join after `\fi` as one list,
+/// so "Here." is lost on every path. Red: keeping them apart until their modes agree (`partner`) multiplied paths
+/// (budgets, notecolumn).
 #[test]
 fn text_past_a_par_ending_a_paragraph_on_one_path_is_set_on_every_path() {
     set_on_every_path("par-ends", r"Ab \ifnum\pdfuniformdeviate2=0 \par\fi Here.");
@@ -1787,11 +1764,10 @@ fn middle(p: &serde_json::Value) -> ([f64; 2], f64) {
     ([x, y], points.iter().map(|p| (p[0] - x).hypot(p[1] - y)).fold(0.0, f64::max))
 }
 
-/// Intuition: a node turned, scaled, or both by a scope is drawn so in the PDF, its frame and its text. The
-/// run's picture puts each text in its own frame and names its matrix (`a b c d` of PDF's `cm`), so the Typeset
-/// view can draw it there; an upright node names none. A scope does not split its picture into two rows.
-/// Pins every turned or scaled label drawn at the picture's origin (pgf writes 30° as `0.86603 0.5 …`, no exact
-/// rotation), and the whole picture drawn again for each scope in it.
+/// Intuition: a node turned or scaled by a scope is drawn so in the PDF, frame and text alike. Its run picture names its
+/// matrix (`a b c d` of PDF's `cm`) so the Typeset view can draw it there; an upright node names none. A scope does not
+/// split its picture into two rows. Pins turned or scaled labels drawn at the origin (pgf writes 30° as `0.86603 0.5 …`),
+/// and the whole picture drawn again for each scope in it.
 #[test]
 fn a_posed_nodes_text_stands_in_its_frame() {
     if !crate::support::installed() {
@@ -1908,11 +1884,9 @@ fn a_path_names_its_dash_opacity_and_clip() {
     assert!((reach - 28.35 / 2f64.sqrt()).abs() < 1.0, "a square of 1 cm: {disc}");
 }
 
-/// Intuition: a `forest` tree is a picture its package's code draws, so it is drawn like a
-/// `tikzpicture`: its edges and each node's text where the run put the node's box.
-/// Pins two bugs: only an environment named `tikzpicture` was drawn, and a box set while
-/// another was open took that one's boxes with it, so every node's text moved with each
-/// node placed after it.
+/// Intuition: a `forest` tree is a picture its package draws, so it is drawn like a `tikzpicture`: its edges and each
+/// node's text where the run put the node's box. Pins two bugs: only an environment named `tikzpicture` was drawn, and a
+/// box set while another was open took that one's boxes with it, so every node's text moved with each node placed after it.
 #[test]
 fn a_forest_tree_is_drawn_with_its_nodes_and_edges() {
     if !crate::support::installed() {
@@ -1939,10 +1913,9 @@ fn a_forest_tree_is_drawn_with_its_nodes_and_edges() {
     assert_eq!(tree["approximate"], false);
 }
 
-/// Intuition: forest draws each node into a box first and places the boxes later, so a
-/// node's frame goes where its box goes, around its text.
-/// Pins the bug where `for tree={draw}` drew every frame where the boxes were made, stacked
-/// on the root, and no node elsewhere had one.
+/// Intuition: forest draws each node into a box first and places the boxes later, so a node's frame goes around its
+/// text where the box goes. Pins the bug where `for tree={draw}` drew every frame stacked on the root, where the boxes
+/// were made, and no node elsewhere had one.
 #[test]
 fn a_forest_node_frame_moves_with_its_box() {
     if !crate::support::installed() {
@@ -2055,10 +2028,8 @@ fn a_footnote_follows_its_paragraph() {
     assert!(detail(foot).contains("Aside"), "{foot}");
 }
 
-/// A label whose page flips every run (challenge 11): the build widens its
-/// `.aux`, and a run that writes one line fewer keeps that text apart
-/// instead of reading one line of unknown text. The text before the
-/// flip is still typeset.
+/// A label whose page flips every run (challenge 11): the build widens its `.aux`, and a run writing one line fewer keeps
+/// that text apart instead of reading one unknown line. The text before the flip is still typeset.
 #[test]
 fn a_page_that_flips_every_run_keeps_the_text_before_it() {
     let rows = typeset_rows(
@@ -2318,11 +2289,10 @@ fn library_text_names_its_source_and_math_its_mode() {
     assert!(origin_at(short, at(short, "Short")).get("source").is_none_or(|s| s == "document"), "{short}");
 }
 
-/// amsart upper-cases its title block with `\\MakeUppercase`: expl3 keeps a letter already upper-case
-/// as the token read (`S` of `Some`) and makes a fresh one for each other (`OME`), read nowhere in the
-/// files, so only the kept letters name where they were read (the editor matches the rest up to case).
-/// Its `\\thanks` and `\\date` go to the foot and name where they were read. Pins the amsart rows whose
-/// foot had no sites at all: every word there was refused.
+/// amsart upper-cases its title with `\\MakeUppercase`. expl3 keeps the token read for a letter already upper-case (`S`
+/// of `Some`) and makes fresh ones for the rest (`OME`), read nowhere in the files, so only kept letters name a place
+/// (the editor matches up to case). Its `\\thanks` and `\\date` go to the foot. Pins the amsart rows whose foot had no
+/// sites: every word there was refused.
 #[test]
 fn amsart_title_block_knows_where_it_was_read() {
     if !crate::support::installed() {
@@ -2401,9 +2371,8 @@ fn macro_text_knows_its_definition() {
     assert!(origin_of("Alpha").is_none_or(|o| o["def"].is_null()), "{rows:?}");
 }
 
-/// Contents lines are read back from the `.toc` the run wrote: their origin names that file as `build`, not
-/// `package` or the document, so the origins layer marks them as read from build files. Pins the screenshot
-/// where the contents and list-of-figures lines carried no such mark.
+/// Contents lines are read back from the `.toc` the run wrote: their origin names that file as `build`, so the origins
+/// layer marks them as read from build files. Pins the screenshot where contents and list-of-figures lines had no such mark.
 #[test]
 fn contents_lines_name_the_build_file_they_are_read_from() {
     if !crate::support::installed() {

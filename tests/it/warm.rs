@@ -1,8 +1,8 @@
 //! The kernels every engine's tests start from, built in one place.
 //!
-//! Interpreting `latex.ltx` or `plain.tex` takes minutes, so its result is cached (a format cache) and every
-//! later run starts from it. CI builds these once per change (the `build` job runs this test), keeps them in
-//! GitHub's cache and hands them to every shard: a shard then only reads them, never builds one again.
+//! Interpreting `latex.ltx` or `plain.tex` takes minutes, so the result is cached as a format and
+//! every later run starts from it. CI builds these once per change (the `build` job runs this test),
+//! keeps them in GitHub's cache and hands them to every shard, which only reads them.
 
 use satex::analysis::machine::Machine;
 use satex::plugins::Kernel;

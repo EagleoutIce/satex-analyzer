@@ -56,8 +56,7 @@ fn a_colour_defined_and_used_raises_nothing() {
     assert!(f.is_empty(), "{f:?}");
 }
 
-/// xcolor looks a mix (`green!50!blue`) up as a name before it parses it as an expression: that
-/// lookup is no use of an undefined color.
+/// xcolor looks a mix (`green!50!blue`) up as a name first, so that lookup is no undefined color.
 #[test]
 fn a_colour_mix_is_no_undefined_colour() {
     if !installed() {
@@ -67,16 +66,12 @@ fn a_colour_mix_is_no_undefined_colour() {
     assert!(f.is_empty(), "{f:?}");
 }
 
-/// A mix of unknown percentage makes the color spec text that is one of several, or typed text,
-/// past the paths one command may part into. `\@gobbletwo` in `\XC@clean` once took such a
-/// token whole as its second argument, so the spec came out empty and `\c@lor@@rgb`'s delimited
-/// scan read the rest of the document to its end: `missing-end`. An undelimited argument takes
-/// the first token and puts the rest back.
-/// `\colorlet` sanitizes the spec with `\meaning`: a spec that is one of
-/// several exact triples (the mix of an unknown percentage after a loop's
-/// paths join) was printed as untyped text. Its components then split into
-/// arms TeX never takes, one with a single number, and `\c@lor@@rgb` read
-/// that one past the document's end. Each text is now printed apart.
+/// A mix of unknown percentage, after a loop's paths join, leaves the spec one of several triples,
+/// or typed text, past the paths one command may split into. `\@gobbletwo` in `\XC@clean` once took
+/// such a token whole, so the spec came out empty and `\c@lor@@rgb`'s scan read to the document's end:
+/// `missing-end`. An undelimited argument takes the first token and puts the rest back.
+/// `\colorlet` printed such a spec as untyped text, so its components split into arms TeX never takes.
+/// Each text is now printed apart.
 #[test]
 fn a_colour_mix_in_a_loop_keeps_the_document_end() {
     if !installed() {
@@ -173,8 +168,7 @@ fn a_balanced_pdfcolorstack_raises_nothing() {
     assert!(f.is_empty(), "{f:?}");
 }
 
-/// beamer's color themes look their colors up (`fg`, `itemize/enumerate body.fg`) without any of
-/// them being an error: no undefined color.
+/// beamer's themes look up `fg` and `itemize/enumerate body.fg` without these being errors.
 #[test]
 fn beamers_color_lookups_are_no_undefined_colours() {
     if !installed() {
@@ -194,8 +188,8 @@ fn beamers_color_lookups_are_no_undefined_colours() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// A color named after a role and given an existing color's name is an alias on purpose, also
-/// through a package's wrapper whose internal name the document never wrote.
+/// A role color given an existing color's name is an alias on purpose, also when a package wraps it
+/// under a name the document never wrote.
 #[test]
 fn a_colour_aliased_to_an_existing_name_is_no_duplicate() {
     if !installed() {
@@ -261,8 +255,8 @@ fn replacement(record: &satex::queries::query::Record) -> String {
 
 const XCOLOR: &str = "\\usepackage{xcolor}";
 
-/// Intuition: light gray on the white page is hard to read. Pins the WCAG ratio read off the
-/// color the run computed, and the fix that darkens the user's own `\definecolor` in its model.
+/// Intuition: light gray on white is hard to read. Pins the WCAG ratio of the computed color and the
+/// fix that darkens the user's own `\definecolor` in its model.
 #[test]
 fn pale_text_on_the_page_is_low_contrast() {
     if !installed() {
@@ -280,8 +274,7 @@ fn pale_text_on_the_page_is_low_contrast() {
     assert!(darker < pale, "{found:?}");
 }
 
-/// Intuition: plain black text and a dark named color read well. Pins that ordinary text raises
-/// nothing.
+/// Intuition: black text and a dark named color read well. Pins that ordinary text raises nothing.
 #[test]
 fn dark_text_is_no_low_contrast() {
     if !installed() {
@@ -291,8 +284,8 @@ fn dark_text_is_no_low_contrast() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: white text in a black `\colorbox` is fine, on a yellow one it is not. Pins that the
-/// box's fill rule (`\color@block`) is the background of the characters the box holds.
+/// Intuition: white text in a black `\colorbox` is fine, on yellow it is not. Pins that the box's
+/// fill (`\color@block`) is the background of its characters.
 #[test]
 fn a_colorbox_is_the_background_of_its_text() {
     if !installed() {
@@ -306,9 +299,9 @@ fn a_colorbox_is_the_background_of_its_text() {
 }
 
 /// Intuition: a box measured and never used is not on the page, whatever its colors. Pins that
-/// text which never reached a shipped page is not compared to the page. Bug (2026-11-26, a thesis's
-/// tcolorbox titles): a title set on a path the run then joined away was never placed, had no
-/// background, and was reported as white text on the white page.
+/// text that never reached a shipped page is not compared to the page. Bug (2026-11-26, a thesis's
+/// tcolorbox titles): a title on a path the run joined away was never placed, had no background,
+/// and was reported as white text on the white page.
 #[test]
 fn text_that_never_reaches_the_page_has_no_contrast() {
     if !installed() {
@@ -414,9 +407,8 @@ fn only_colors_side_by_side_are_compared() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
-/// Intuition: a page background drawn at shipout (beamer's canvas, eso-pic) is not white, and
-/// satex does not read its color. Pins that white text there is left alone, not judged against
-/// a white page.
+/// Intuition: a page background drawn at shipout (beamer's canvas, eso-pic) is not white, and satex
+/// does not read it. Pins that white text there is left alone.
 #[test]
 fn a_page_drawn_at_shipout_is_an_unknown_background() {
     if !crate::support::kernel_has("\\AddToHook") {
@@ -441,9 +433,9 @@ fn colors_defined_after_the_first_character_are_still_read() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
-/// Intuition: the rules about fonts and marks ask once per run of equal text, so a page of black prose costs
-/// nothing. Pins that the one odd word of each paragraph is still met, behind characters of more than one byte:
-/// a pale word, a slanted letter without its correction and a straight quote.
+/// Intuition: font and mark rules ask once per run of equal text, so black prose costs nothing.
+/// Pins that each paragraph's one odd word is still met, behind multi-byte characters: a pale word,
+/// a slanted letter without its correction and a straight quote.
 #[test]
 fn one_odd_word_in_a_page_of_prose_is_found() {
     if !installed() {
@@ -463,9 +455,10 @@ fn one_odd_word_in_a_page_of_prose_is_found() {
     }
 }
 
-/// Intuition: the author mends a pale color once, where it is defined, so it is one finding however often it
-/// is used, and a second color is a second one. Bug pinned: a paper with one orange macro had 53 findings, and
-/// the editor asked whether pale text was its style. What ends a place: a word the reader can read, no space.
+/// Intuition: a pale color is mended once, where defined, so it is one finding however often used,
+/// and a second color is a second finding. Bug pinned: a paper with one orange macro had 53 findings,
+/// and the editor asked whether pale text was its style. What ends a place: a word the reader can
+/// read, no space.
 #[test]
 fn a_pale_color_is_told_once() {
     if !installed() {

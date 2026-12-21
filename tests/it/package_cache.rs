@@ -1,5 +1,4 @@
-//! A package read once is replayed from its cache on the next run, and the
-//! replay reports what reading it would have.
+//! A package read once is replayed from its cache on later runs, with the same report as a read.
 
 use std::path::{Path, PathBuf};
 
@@ -45,9 +44,8 @@ fn analyze(dir: &Path, source: &str, cfg: &Config) -> Analysis {
     Machine::analyze(source, Some(&path), cfg)
 }
 
-/// The installation's LaTeX, with the kernel already interpreted: every test
-/// directory starts from one shared kernel cache, and keeps its own package
-/// caches.
+/// The installation's LaTeX with the kernel interpreted. Each test directory starts from one
+/// shared kernel cache and keeps its own package caches.
 fn latex(dir: &Path) -> Config {
     let cfg = Config {
         cache: Cache { dir: Some(dir.join("cache")), document: false, ..Default::default() },
@@ -64,8 +62,7 @@ fn preamble(lines: &str) -> String {
     DOCUMENT.replacen("\\usepackage", &format!("{lines}\n\\usepackage"), 1)
 }
 
-/// Whether the package came from its cache (`Some(true)`) or was read and
-/// stored (`Some(false)`).
+/// `Some(true)` if the package came from its cache, `Some(false)` if it was read and stored.
 fn served(analysis: &Analysis, package: &str) -> Option<bool> {
     analysis.package_caches.iter().rev().find(|(name, ..)| name == package).and_then(|(.., state)| {
         match state.as_str() {
@@ -294,9 +291,8 @@ fn same_facts(a: &Analysis, b: &Analysis) {
     }
 }
 
-/// A package of the user's own directory records what the user's files do
-/// (expl3 variables, letters, argument types, groups): its replay reports
-/// every such fact reading it did.
+/// A package in the user's own directory records what the user's files do (expl3 variables,
+/// letters, argument types, groups). Its replay reports every such fact.
 #[test]
 fn an_own_package_replays_every_fact_reading_it_records() {
     if !installed() {
@@ -320,9 +316,9 @@ fn an_own_package_replays_every_fact_reading_it_records() {
     assert_eq!(differing_facts(&read, &replayed), Vec::<String>::new());
 }
 
-/// A package the document opened with `\\openin` before loading it is still a package: older
-/// kernels' `\\IfFileExists` open each file so, and the load kept the kind of that first read
-/// (input), so the run stopped charging the load's lines to it and no segment was ever stored.
+/// A package the document opened with `\\openin` before loading it is still a package. Older
+/// kernels' `\\IfFileExists` open each file so, and the load kept that first read's kind (input),
+/// so no segment was ever stored.
 #[test]
 fn a_package_opened_before_its_load_is_cached() {
     if !installed() {
@@ -336,8 +332,8 @@ fn a_package_opened_before_its_load_is_cached() {
     assert_eq!(served(&replayed, "outer"), Some(true), "{:?}", replayed.package_caches);
 }
 
-/// A replayed load that set nothing on the main vertical list keeps its tail: `\\lastkern`
-/// after it reads the kern before it, served or read.
+/// A replayed load that sets nothing on the main vertical list keeps its tail: `\\lastkern`
+/// reads the kern before it, served or read.
 #[test]
 fn a_replayed_load_that_appends_nothing_keeps_the_main_list_tail() {
     if !installed() {
@@ -355,10 +351,8 @@ fn a_replayed_load_that_appends_nothing_keeps_the_main_list_tail() {
     }
 }
 
-/// A register the package allocates and assigns, then assigns again past a
-/// line the preamble decides: a run that serves the front and records the
-/// rest keys it as it stands, so the next run serves all of it and reports
-/// what reading it does.
+/// A register the package assigns, then assigns again past a line the preamble decides. A run
+/// that serves the front and records the rest keys it as it stands, so the next run serves all.
 #[test]
 fn a_register_assigned_in_the_served_front_keys_the_recorded_rest_as_it_stands() {
     if !installed() {
@@ -382,14 +376,12 @@ fn a_register_assigned_in_the_served_front_keys_the_recorded_rest_as_it_stands()
     assert_eq!(differing_facts(&run_cold(&dir, &flagged), &replayed), Vec::<String>::new());
 }
 
-/// A replay may serve the segment over a nested load, then go on in a chain
-/// that resumed after a live read of that load: the chain's reads are keyed
-/// on the state at the resume line, not on what the served segment wrote.
-/// The bug it pins: a run that recorded past such a jump took the served
-/// segment's writes as its own (no read of `\qval`), and hung the rest under
-/// the resumed chain. A later run that read the nested load with another
-/// result reached that chain and replayed a stale `\pout`. Seen as KOMA's
-/// scrkbase (line 671 over scrlogo) poisoned in the fast tier.
+/// A replay may serve the segment over a nested load, then go on in a chain that resumed after
+/// a live read of that load. The chain's reads are keyed on the state at the resume line, not on
+/// the served segment's writes. Bug pinned: a run that recorded past such a jump took the served
+/// segment's writes as its own (no read of `\\qval`) and hung the rest under the resumed chain.
+/// A later run that read the nested load with another result replayed a stale `\\pout`. Seen as
+/// KOMA's scrkbase (line 671 over scrlogo) poisoned in the fast tier.
 #[test]
 fn a_chain_recorded_past_a_jump_to_a_resumed_chain_keys_what_the_jump_left_behind() {
     if !installed() {
@@ -416,13 +408,11 @@ fn a_chain_recorded_past_a_jump_to_a_resumed_chain_keys_what_the_jump_left_behin
     assert_eq!(differing_facts(&run_cold(&dir, &other), &replayed), Vec::<String>::new());
 }
 
-/// tagpdf replays whole: the random ids (`\\int_rand:n`) its namespaces
-/// get fork, and their paths leave fewer finished input levels below the
-/// file than it opened on. The replay reports what reading it did. Run 2
-/// still reads the request lines of tagpdf's nested loads (their caches
-/// only exist from run 1 on) and stores them with the loads they serve, so
-/// run 3 is the one that serves nearly all of it (TeX Live 2019's tagpdf
-/// requests more packages than a newer one).
+/// tagpdf replays whole. Its namespaces get random ids (`\\int_rand:n`) forked, and their paths
+/// leave fewer finished input levels below the file than it opened on. Run 2 still reads the
+/// request lines of tagpdf's nested loads (their caches only exist from run 1 on) and stores them
+/// with the loads they serve, so run 3 serves nearly all of it (TeX Live 2019's tagpdf requests
+/// more packages than a newer one).
 #[test]
 fn tagpdf_replays_whole_and_reports_the_same() {
     if !installed() {
@@ -445,9 +435,9 @@ fn tagpdf_replays_whole_and_reports_the_same() {
 /// Intuition: TeX counts errors (tex.web § 82) and gives up at the hundredth, so a replayed
 /// load leaves the count a read leaves. A package of 60 errors, then 60 in the document: the
 /// document's 40th is the hundredth, cold and warm alike. Bug: a replay left the count where
-/// it was, so the warm run never reached a hundred (TeX Live 2022's tagpdf without
-/// `\DocumentMetadata`: 51 errors in pdflatex, and its warm run loaded two packages the cold
-/// run never reached).
+/// it was, so the warm run never reached a hundred. TeX Live 2022's tagpdf without
+/// `\\DocumentMetadata` gave 51 errors in pdflatex, and its warm run loaded two packages the
+/// cold run never reached.
 #[test]
 fn a_replayed_load_counts_its_errors_toward_the_hundred() {
     if !installed() {
@@ -475,9 +465,9 @@ fn rebuilds_nothing_warm(name: &str, document: &str) -> Option<(PathBuf, Analysi
     }
     let dir = project(name);
     run(&dir, document);
-    // A file TeX itself writes into the user's TEXMFVAR keys a rebuild rightly once it changed. On
-    // an image that lacks a format, another test's TeX run regenerates `language.dat` there (its
-    // date line), and a satex that read the old one may write its cache after this one.
+    // TeX writes `language.dat` into the user's TEXMFVAR, so a rebuild is right once it changed.
+    // On an image without a format, another test's TeX run regenerates it (its date line), and a
+    // satex that read the old one may write its cache after this one.
     let var = std::process::Command::new("kpsewhich").arg("-var-value=TEXMFVAR").output();
     let var = var.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     let generated = |line: &str| {
@@ -503,8 +493,7 @@ fn document_metadata_rebuilds_nothing_warm() {
     );
 }
 
-/// beamer's `\mode<presentation>` reads its theme files ahead: they are
-/// stored all the same.
+/// beamer's `\\mode<presentation>` reads its theme files ahead, and they are stored all the same.
 #[test]
 fn beamer_rebuilds_nothing_warm() {
     rebuilds_nothing_warm("warm-beamer", BEAMER);
@@ -521,9 +510,8 @@ fn beamer_replays_what_reading_it_reports() {
     }
 }
 
-/// Lines a lookahead reads ahead, as beamer's `\mode` does (the last one of
-/// a package it loads too), start at rest once the tokens are given back:
-/// the package is stored, and its replay reports what reading it did.
+/// Lines a lookahead reads ahead, as beamer's `\\mode` does (the last one of a package it loads
+/// too), start at rest once the tokens are given back. The package is stored and replays as a read.
 #[test]
 fn a_package_read_ahead_by_a_lookahead_is_stored_and_replays_the_same() {
     if !installed() {
@@ -548,14 +536,13 @@ fn a_package_read_ahead_by_a_lookahead_is_stored_and_replays_the_same() {
     same_facts(&read, &replayed);
 }
 
-/// A package's cache is a summary of the package, not of where it was loaded from: a
-/// document that loads it from a file it `\\input`s is served the cache another document
-/// stored loading it directly, with the definitions a cold read gives. Pins three keys
-/// that held the loader's state whole: the expansions open around the load (`\\input`'s
-/// tokens wait below the file), the calls enclosing it, and the call sites recently
-/// expanded; each now counts only where the package looks at it. Also pins the lines a
-/// package read: keyed by bare file numbers, they were served onto whatever file the
-/// serving run numbered so (`pre.tex` took `plainy.sty`'s lines).
+/// A package's cache summarizes the package, not where it was loaded from. A document that loads
+/// it from a file it `\\input`s is served the cache another document stored by loading it directly,
+/// with the definitions a cold read gives. Pins three keys that held the loader's state whole: the
+/// expansions open around the load (`\\input`'s tokens wait below the file), the enclosing calls,
+/// and the recently expanded call sites. Each now counts only where the package looks at it. Also
+/// pins the lines a package read: keyed by bare file numbers, they were served onto whatever file
+/// the serving run numbered so (`pre.tex` took `plainy.sty`'s lines).
 #[test]
 fn a_package_loaded_from_an_input_file_is_served_the_direct_load_cache() {
     if !installed() {
@@ -581,12 +568,12 @@ fn a_package_loaded_from_an_input_file_is_served_the_direct_load_cache() {
     assert_eq!(differing_facts(&cold, &warm), Vec::<String>::new());
 }
 
-/// Intuition: what a package does hangs on neither the name of the document that loads it nor on how
-/// deep in `\input` files the load stands. The kernel's stack of open files holds both, and a load
-/// inside the package pushes on it and pops again. So the cache one document fills serves any other
+/// Intuition: what a package does depends neither on the name of the document loading it nor on
+/// how deep in `\\input` files the load stands. The kernel's stack of open files holds both, and a
+/// load inside the package pushes on it and pops again. So one document's cache serves any other
 /// whole, with every fact a read gives.
-/// Bug pinned: the stack's text was a key of each load that loads another, so every document but the
-/// first read those packages again, on every run.
+/// Bug pinned: the stack's text was a key of each load that loads another, so every document but
+/// the first read those packages again, on every run.
 #[test]
 fn a_document_of_another_name_is_served_what_the_first_one_stored() {
     if !installed() {
@@ -629,11 +616,11 @@ fn a_document_of_another_name_is_served_what_the_first_one_stored() {
 }
 
 /// Intuition: a line that asks for a package does other work in another document, as other
-/// packages came before it. The first run there stores that work beside the first document's,
-/// and the next run is served it, with the facts and the files of a read.
+/// packages came before it. The first run stores that work beside the first document's, and the
+/// next run is served it, with the facts and files of a read.
 /// Bugs pinned: a request line whose stored work did not fit was read live on every run and never
-/// stored again. And a stored step given up as unfit left the files it named registered, so the
-/// step stored next took them as known and a served run listed fewer files.
+/// stored again. A stored step given up as unfit left its files registered, so the step stored
+/// next took them as known and a served run listed fewer files.
 #[test]
 fn request_lines_are_stored_again_for_another_document() {
     if !installed() {
@@ -687,10 +674,9 @@ fn biblatex_rebuilds_nothing_warm() {
     );
 }
 
-/// expl3's `\seq_map_inline:Nn` gsets `\__seq_map_<level>:w`, whose
-/// `\csname` asks whether the name exists only to make it `\relax`. A package
-/// recorded where earlier maps left those functions is served where none
-/// did, and the replay reports what reading it does.
+/// expl3's `\\seq_map_inline:Nn` gsets `\\__seq_map_<level>:w`, and its `\\csname` asks whether the
+/// name exists only to make it `\\relax`. A package recorded where earlier maps left those functions
+/// is served where none did, and the replay reports what reading it does.
 #[test]
 fn a_map_function_some_earlier_package_left_does_not_key_the_cache() {
     if !installed() {
@@ -806,10 +792,9 @@ fn a_changed_package_file_is_read_again() {
     assert!(defined(&again, "added"));
 }
 
-/// A package loaded from a file `\input` by a class, and one from a file the
-/// document `\input`s: each has its own entry, the class resumes after the
-/// input, a second run serves all three and reports what reading does, and
-/// an edit to the package reads only it again.
+/// A package loaded from a file `\\input`ed by a class, and one from a file the document
+/// `\\input`s: each has its own entry. The class resumes after the input. A second run serves all
+/// three, and an edit to the package reads only it again.
 #[test]
 fn a_package_loaded_from_an_input_file_is_cached() {
     if !installed() {
@@ -844,8 +829,8 @@ fn a_package_loaded_from_an_input_file_is_cached() {
     same_facts(&run_cold(&dir, document), &edited);
 }
 
-/// An edit that keeps the size and the modification time (a save within
-/// the same second, `cp -p`) still makes the cache stale.
+/// An edit that keeps size and modification time (a save within the same second, `cp -p`)
+/// still makes the cache stale.
 #[test]
 fn a_same_size_edit_in_the_same_second_is_read_again() {
     let dir = project("same-size");
@@ -854,8 +839,7 @@ fn a_same_size_edit_in_the_same_second_is_read_again() {
     let edited = text.replacen("innermacro", "innermacrx", 1);
     assert_eq!(edited.len(), text.len());
     run(&dir, DOCUMENT);
-    // The old modification time put back, as a save within the same second
-    // or `cp -p` leaves it.
+    // The old modification time restored, as a same-second save or `cp -p` leaves it.
     let modified = std::fs::metadata(&path).and_then(|m| m.modified()).expect("a modification time");
     std::fs::write(&path, &edited).expect("inner.sty");
     std::fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(modified)).expect("set mtime");
@@ -864,9 +848,8 @@ fn a_same_size_edit_in_the_same_second_is_read_again() {
     assert!(defined(&again, "innermacrx"));
 }
 
-/// A name the cached package defined, gone from the edited file, is
-/// undefined where the document uses it: the replay carries no stale
-/// definition.
+/// A name the cached package defined, now gone from the edited file, is undefined where the
+/// document uses it. The replay carries no stale definition.
 #[test]
 fn a_name_the_package_no_longer_defines_is_undefined() {
     let dir = project("gone");
@@ -901,10 +884,9 @@ fn the_same_package_after_a_different_preamble_is_served_and_reports_what_readin
     same_facts(&cold, &warm);
 }
 
-/// A `\read` stream the document left open is no state a package that never
-/// touches a stream depends on: its cache serves the run, and reports as a
-/// read would. Before, the open stream keyed every later package apart
-/// (datatool-base held three identical 20 MB variants).
+/// A `\\read` stream the document left open is no state for a package that never touches a
+/// stream. Its cache serves the run and reports as a read would. Before, the open stream keyed
+/// every later package apart (datatool-base held three identical 20 MB variants).
 #[test]
 fn a_stream_the_package_never_reads_does_not_key_its_cache() {
     let dir = project("open-stream");
@@ -915,8 +897,8 @@ fn a_stream_the_package_never_reads_does_not_key_its_cache() {
     same_facts(&run_cold(&dir, &other), &warm);
 }
 
-/// Intuition: a package that opens, tests and closes a stream of its own (TeX Live 2022's
-/// `\IfFileExists` is `\openin`+`\ifeof`) reads only what it set itself, so another stream the
+/// Intuition: a package that opens, tests and closes its own stream (TeX Live 2022's
+/// `\\IfFileExists` is `\\openin`+`\\ifeof`) reads only what it set itself. Another stream the
 /// document holds open does not key its cache, and the replay closes its stream as reading does.
 /// Bug: any use of any stream keyed the load on every stream's state.
 #[test]
@@ -946,8 +928,8 @@ fn a_package_testing_its_own_stream_is_served_where_another_is_open() {
     same_facts(&run_cold(&dir, &reopened), &again);
 }
 
-/// The other side: a package that tests a stream recorded with every stream
-/// closed is never replayed where one is open, it reads it again.
+/// The other side: a package that tests a stream, recorded with every stream closed, is never
+/// replayed where one is open. It reads it again.
 #[test]
 fn a_package_that_tests_a_stream_is_keyed_by_it() {
     let dir = project("tested-stream");
@@ -1027,11 +1009,9 @@ fn a_file_that_now_shadows_a_lookup_makes_the_cache_stale() {
     assert!(defined(&second, "shadowed"));
 }
 
-/// Two different repositories can each ship their own `outer.sty` with the
-/// same package name. A cache shared between them (the ordinary case: the
-/// platform cache directory is one per machine, not one per project) must
-/// not let one project's analysis stand for the other's: the key has to
-/// include the resolved path, not just the name.
+/// Two repositories can each ship an `outer.sty` with the same name. A cache shared between them
+/// (the platform cache directory is one per machine) must not let one project's analysis stand
+/// for the other's. The key includes the resolved path, not just the name.
 #[test]
 fn two_projects_sharing_a_cache_do_not_shadow_each_others_package() {
     let shared_cache = crate::support::tmp_root().join(format!("satex-package-cache-shared-{}", std::process::id()));
@@ -1141,8 +1121,8 @@ fn a_register_the_package_allocates_is_allocated_again_after_other_allocations()
         return;
     }
     let dir = project("registers");
-    // The kernel is cached first, as `satex cache build` does: a run that
-    // interprets latex.ltx itself leaves a state no later run starts from.
+    // Cache the kernel first, as `satex cache build` does. A run that interprets latex.ltx
+    // itself leaves a state no later run starts from.
     run_latex(&dir, "\\relax\n", true);
     let first =
         run_latex(&dir, "\\documentclass{article}\n\\usepackage{outer}\n\\begin{document}\\end{document}\n", true);
@@ -1179,10 +1159,9 @@ const BASE: &[&str] = &[
     "\\begin{document}x\\end{document}",
 ];
 
-/// Warm the caches with `base`, then run `edited` and check which packages
-/// are served whole from their cache and which are read and stored again (a miss
-/// must show as stored: a package missing from the report would pass a weaker check), and that the run reports exactly what
-/// a run that reads every package does.
+/// Warm the caches with `base`, then run `edited`. Check which packages are served whole and which
+/// are read and stored again (a miss must show as stored, or a weaker check would pass). The run must
+/// report exactly what a run that reads every package reports.
 fn after_edit(name: &str, base: &[String], edited: &[String], hit: &[&str], miss: &[&str]) {
     if !installed() {
         return;
@@ -1233,10 +1212,9 @@ fn an_unrelated_package_removed_or_moved_keeps_the_others_served() {
     after_edit("moved", &with, &moved, &["article", "amsmath", "graphicx", "xcolor"], &[]);
 }
 
-/// The kernel's `\ProcessOptions` looks for each declared option in the
-/// class options (`\in@` over `\@classoptionslist`), so a package that
-/// declares options reads the list and is read again when it changes; one
-/// that declares none never looks at it and stays served.
+/// The kernel's `\\ProcessOptions` looks for each declared option in the class options (`\\in@`
+/// over `\\@classoptionslist`). A package that declares options is read again when the list changes.
+/// One that declares none stays served.
 #[test]
 fn class_options_are_read_by_the_packages_that_declare_options() {
     let base = edit(BASE, 1, 0, &["\\usepackage{etoolbox}"]);
@@ -1306,8 +1284,8 @@ fn the_examples_report_the_same_cold_and_warm() {
     }
 }
 
-/// A group that wrote a name locally, then globally, then locally again
-/// leaves the global meaning (tex.web § 283): the replay restores it too.
+/// A group that sets a name locally, then globally, then locally again leaves the global meaning
+/// (tex.web § 283). The replay restores it too.
 #[test]
 fn a_global_definition_between_local_ones_in_a_group_is_replayed() {
     if !installed() {
@@ -1328,9 +1306,8 @@ fn a_global_definition_between_local_ones_in_a_group_is_replayed() {
     same_facts(&cold, &warm);
 }
 
-/// A package that appends to a list with `\xdef\list{\list,…}` copies the
-/// list's old text through without looking at it: after a different list,
-/// it is served, and the list is what reading the package makes of it.
+/// A package that appends to a list with `\\xdef\\list{\\list,…}` copies the old text through
+/// unread. After a different list it is served, and the list is what reading makes of it.
 #[test]
 fn a_list_the_package_appends_to_unread_keeps_it_served() {
     if !installed() {
@@ -1358,8 +1335,7 @@ fn a_list_the_package_appends_to_unread_keeps_it_served() {
     same_facts(&cold, &warm);
 }
 
-/// A package that looks at the list's old text before appending to it reads
-/// it: after a different list, it is read again.
+/// A package that reads the list's old text before appending to it is read again after a different list.
 #[test]
 fn a_list_the_package_inspects_before_appending_makes_it_miss() {
     if !installed() {
@@ -1387,12 +1363,10 @@ fn a_list_the_package_inspects_before_appending_makes_it_miss() {
     same_facts(&run_cold(&dir, &source), &warm);
 }
 
-/// A `\input` name that only exists on disk under different case is a
-/// `LoadStatus::CaseMismatch { on_disk }`, and `unresolved-file` reports it
-/// with the exact name found on disk, not just "not found". (`\usepackage`
-/// checks existence with `\IfFileExists`/`\openin` first, exactly like a
-/// real case-sensitive engine would, so it never reaches `\input` for a
-/// case-mismatched name at all; a bare `\input` has no such gate.)
+/// A `\\input` name that exists on disk only under other case is a
+/// `LoadStatus::CaseMismatch { on_disk }`. `unresolved-file` reports the exact name found on disk,
+/// not just "not found". (`\\usepackage` checks existence with `\\IfFileExists`/`\\openin` first, as a
+/// case-sensitive engine does, so it never reaches `\\input`. A bare `\\input` has no such gate.)
 #[test]
 fn a_case_mismatched_load_reports_the_disk_name_in_the_lint() {
     if !installed() {
@@ -1401,13 +1375,10 @@ fn a_case_mismatched_load_reports_the_disk_name_in_the_lint() {
     let dir = project("case-mismatch-lint");
     std::fs::write(dir.join("Mismatch.sty"), "\\ProvidesPackage{Mismatch}[2020/01/01 v1]\n\\def\\mismatchmacro{}\n")
         .expect("Mismatch.sty");
-    // `\input{mismatch}` (braced) goes through the kernel's `\@iinput`,
-    // which checks existence with `\IfFileExists`/`\openin` first, exactly
-    // like `\usepackage` does; on this host that check is honestly
-    // case-sensitive and so genuinely fails, matching a real engine, and
-    // `\input` is never reached. `\@@input` is the raw primitive latex.ltx
-    // keeps aside (`\let\@@input\input`) precisely for this unconditional
-    // form, so it is what exercises the loader's own case-fold detection.
+    // `\\input{mismatch}` goes through the kernel's `\\@iinput`, which checks existence like
+    // `\\usepackage` does. This host is case-sensitive, so the check fails and `\\input` is never
+    // reached. `\\@@input` (kept aside by latex.ltx) is the unconditional form, so it exercises
+    // the loader's own case-fold detection.
     let analysis =
         run(&dir, "\\documentclass{article}\n\\makeatletter\n\\begin{document}\\@@input mismatch \\end{document}\n");
 
@@ -1432,11 +1403,9 @@ fn a_case_mismatched_load_reports_the_disk_name_in_the_lint() {
     );
 }
 
-/// The case-mismatch payload is carried on the side in `CachedLoad`
-/// (`case_mismatch_on_disk`), not inside the index-based `STATUSES` array,
-/// so it must survive a package-cache round trip: cache a package whose
-/// body case-mismatches a load, replay it, and check the disk name the
-/// replay reports is still exactly right.
+/// The case-mismatch name lives beside the index-based `STATUSES` array, in `CachedLoad`
+/// (`case_mismatch_on_disk`). It must survive a cache round trip: cache a package whose body
+/// case-mismatches a load, replay it, and check the reported disk name.
 #[test]
 fn a_case_mismatch_survives_a_package_cache_round_trip() {
     if !installed() {
@@ -1471,10 +1440,9 @@ fn a_case_mismatch_survives_a_package_cache_round_trip() {
     }
 }
 
-/// A cache is keyed by what changes the interpretation only: a run that
-/// reports, lints or traces differently, keeps call arguments (the
-/// language server does), has other resource limits, or names the engine
-/// it would pick anyway reads the same cache.
+/// A cache is keyed by what changes the interpretation only. A run that reports, lints or traces
+/// differently, keeps call arguments (the language server does), has other resource limits, or
+/// names the engine it would pick anyway reads the same cache.
 #[test]
 fn settings_that_do_not_change_the_interpretation_share_a_cache() {
     let dir = project("key");
@@ -1522,9 +1490,8 @@ fn a_local_class_is_reused_by_a_second_run_and_the_report_says_so() {
     );
 }
 
-/// A package that reads the clock is replayed from its cache with the
-/// cached date. The replay says so in the one clock assumption, not in a
-/// diagnostic of its own, so the cached run diagnoses as the cold one.
+/// A package that reads the clock is replayed from its cache with the cached date. The replay
+/// records this in the one clock assumption, not in a diagnostic, so the cached run diagnoses as the cold one.
 #[test]
 fn a_cached_package_that_read_the_clock_diagnoses_as_the_cold_run() {
     if !installed() {
@@ -1640,14 +1607,13 @@ fn the_cache_directory_stays_within_its_size_bound() {
     );
 }
 
-/// Intuition: a warm run of an unchanged document reads no package again. Each
-/// package here asks for the next on its own line, as scrbase asks for scrlfile
-/// and then keyval. Bug pinned: the cold run reads the nested loads live, so the
-/// parent's recording stops at each request line and goes on a line later; the
-/// next run serves the nested load whole, asks for the request line, finds no
-/// segment for it and recorded one more. So caches grew one nesting level a run
-/// (a thesis: 76, 22, 8, 3 caches stored in warm runs 1-4). Now a copy of the run from
-/// the request records that segment once the nested loads are stored.
+/// Intuition: a warm run of an unchanged document reads no package again. Each package asks for
+/// the next on its own line, as scrbase asks for scrlfile and then keyval. Bug pinned: the cold run
+/// reads the nested loads live, so the parent's recording stops at each request line and goes on a
+/// line later. The next run serves the nested load whole, finds no segment for its request line,
+/// and records one more. Caches grew one nesting level a run (a thesis: 76, 22, 8, 3 caches stored
+/// in warm runs 1-4). Now a copy of the run from the request records that segment once the nested
+/// loads are stored.
 #[test]
 fn a_second_run_of_nested_loads_stores_no_cache() {
     let dir = project("nested-requests");
@@ -1667,12 +1633,10 @@ fn a_second_run_of_nested_loads_stores_no_cache() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A class that assigns only the value of a register (a box, an uccode) is
-/// read again by the next segment from the state replayed so far: the
-/// replay agrees with the live run, so runs after the first reuse the cache
-/// whole and the caches stop growing. The first run records the request lines of
-/// the nested loads it reads, too (a copy of the run from each request serves them
-/// once they are stored): the caches stop growing after it.
+/// A class that assigns only the value of a register (a box, an uccode) is read again by the next
+/// segment from the state replayed so far. The replay agrees with the live run, so runs after the
+/// first reuse the cache whole and the caches stop growing. The first run also records the request
+/// lines of the nested loads it reads (a copy of the run from each request serves them once stored).
 #[test]
 fn a_class_assigning_register_values_is_reused_whole() {
     let dir = project("register-values");
@@ -1700,9 +1664,8 @@ fn a_class_assigning_register_values_is_reused_whole() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Caches carry paths relative to their tree and check file contents, not
-/// times: a tree copied elsewhere, with new modification times, reuses them,
-/// and an edit in the copy is still seen.
+/// Caches carry paths relative to their tree and check file contents, not times. A copied tree
+/// with new modification times reuses them, and an edit in the copy is still seen.
 #[test]
 fn caches_built_against_one_tree_are_reused_from_a_copy_and_an_edit_rebuilds_them() {
     let dir = crate::support::scratch_dir(
@@ -1840,8 +1803,8 @@ fn an_imported_cache_is_rebuilt_when_the_tree_differs() {
     assert!(report.iter().any(|l| l.contains("package demo: rebuilt (content changed: ")), "{report:?}");
 }
 
-/// An archive in another layout (one written before keys replaced versions, or a damaged one)
-/// is skipped whole with a line saying so, never a crash, and the kernel is built again.
+/// An archive in another layout (older, or damaged) is skipped whole with a line saying so, never a
+/// crash, and the kernel is built again.
 #[test]
 fn an_archive_in_another_layout_is_skipped() {
     let p = Portable::new("archive-version");
@@ -1860,9 +1823,9 @@ fn an_archive_in_another_layout_is_skipped() {
     assert!(report.iter().any(|l| l.contains("kernel pdftex: rebuilt")), "{report:?}");
 }
 
-/// An archive of another satex build (another key: what a site build
-/// shipped from a last bundle after the interpreter changed) is skipped whole, never loaded; the
-/// kernel is built again. The bug: the playground built its kernel for minutes on a first visit.
+/// An archive of another satex build (another key, as after an interpreter change) is skipped
+/// whole, never loaded, and the kernel is built again. Bug: the playground built its kernel for
+/// minutes on a first visit.
 #[test]
 fn an_archive_of_another_key_is_skipped() {
     let p = Portable::new("archive-key");
@@ -1901,8 +1864,8 @@ fn a_bundle_is_the_only_root_and_reuses_the_imported_caches() {
     assert!(defined(&analysis, "demomacro") && defined(&analysis, "kernelend"));
 }
 
-/// Caches built against an installation of several trees serve a bundle that
-/// holds the same files: roots and their tags are no part of the input.
+/// Caches built against several trees serve a bundle holding the same files. Roots and their tags
+/// are no part of the input.
 #[test]
 fn caches_built_against_several_trees_serve_a_bundle_alone() {
     let p = Portable::new("archive-trees");
@@ -1976,10 +1939,9 @@ fn a_cache_file_cut_short_by_a_killed_run_is_replaced() {
     same_facts(&first, &third);
 }
 
-/// A replayed package is the work of its own lines, not of the line that
-/// loads it: the termination guard (`limits.line_steps`) charges the
-/// replay to no line, so a package whose every line is cheap never cuts
-/// the `\usepackage` line that replays it.
+/// A replayed package is the work of its own lines, not of the line that loads it. The termination
+/// guard (`limits.line_steps`) charges the replay to no line, so a cheap package never cuts the
+/// `\\usepackage` line that replays it.
 #[test]
 fn a_replay_is_not_charged_to_the_line_that_loads_it() {
     let dir = project("guard");
@@ -2075,9 +2037,8 @@ fn an_export_can_be_limited_to_a_package() {
     assert!(held.iter().all(|n| !n.starts_with("package-demo-")), "{held:?}");
 }
 
-/// `\RequirePackage` on a package's last line looks past its end for `[`
-/// while the load is still running: the package it names is read, on a
-/// run that stores the cache and on one that replays it.
+/// `\\RequirePackage` on a package's last line looks past its end for `[` while the load still runs.
+/// The package it names is read, both on a run that stores the cache and on one that replays it.
 #[test]
 fn a_package_loaded_on_the_last_line_is_read_cold_and_warm() {
     if !installed() {
@@ -2096,9 +2057,8 @@ fn a_package_loaded_on_the_last_line_is_read_cold_and_warm() {
     }
 }
 
-/// A name partly built from unknown text may be any name of its shape, so a
-/// package that asks whether such a name is defined must not be served the
-/// answer a run without that name gave.
+/// A name partly built from unknown text may be any name of its shape. A package asking whether such
+/// a name is defined must not be served the answer of a run without it.
 #[test]
 fn a_package_read_after_a_name_of_unknown_spelling_is_not_served_the_plain_answer() {
     if !installed() {
@@ -2119,11 +2079,9 @@ fn a_package_read_after_a_name_of_unknown_spelling_is_not_served_the_plain_answe
     assert!(!defined(&warm, "wpseen") && !undefined(&warm, "wpseen"), "{:?}", warm.package_caches);
 }
 
-/// A package loaded once the aux file is open (graphics loads epstopdf-base
-/// at `\begin{document}`) replays in a document of another name: the files
-/// written so far count by their name past `\jobname`. Keyed by `a.aux`,
-/// the playground rebuilt epstopdf-base for every example but the one the
-/// bundle was built with.
+/// A package loaded once the aux file is open (graphics loads epstopdf-base at `\\begin{document}`)
+/// replays in a document of another name. Files written so far count by their name past `\\jobname`.
+/// Keyed by `a.aux`, the playground rebuilt epstopdf-base for every example but the bundle's own.
 #[test]
 fn a_package_loaded_after_the_aux_opened_replays_under_another_job_name() {
     if !installed() {
@@ -2145,10 +2103,9 @@ fn a_package_loaded_after_the_aux_opened_replays_under_another_job_name() {
     assert_eq!(served(&other, "late"), Some(true), "{:?}", other.package_caches);
 }
 
-/// A load in a paragraph runs in that mode: what a load in vertical mode
-/// stored does not stand for it, nor the other way round.
-/// Real: a document with text before its `\usepackage` lost its pages to
-/// an entry another document had stored.
+/// A load in a paragraph runs in that mode, so what a load in vertical mode stored does not stand
+/// for it, nor the other way round. Real: a document with text before its `\\usepackage` lost its
+/// pages to an entry another document had stored.
 #[test]
 fn a_package_loaded_in_a_paragraph_stays_out_of_the_cache() {
     if !installed() {
@@ -2160,9 +2117,8 @@ fn a_package_loaded_in_a_paragraph_stays_out_of_the_cache() {
     assert_eq!(served(&run(&dir, &preamble("")), "outer"), Some(true));
 }
 
-/// A `.cfg` in the document's folder overrides the installed one: a package
-/// served from its cache must read it, not replay the installed file's effect.
-/// `color.cfg` is what `color.sty` loads with `\InputIfFileExists`.
+/// A `.cfg` in the document's folder overrides the installed one, so a cached package must read it
+/// rather than replay the installed file's effect. `color.cfg` is what `color.sty` loads with `\\InputIfFileExists`.
 #[test]
 fn a_cfg_the_document_s_folder_overrides_is_not_served_stale() {
     if !installed() {
@@ -2177,12 +2133,11 @@ fn a_cfg_the_document_s_folder_overrides_is_not_served_stale() {
     assert!(defined(&second, "localcfgmark"), "{:?}", second.package_caches);
 }
 
-/// `\begin{document}` loads `l3backend-pdftex.def` (latex.ltx `\document`,
-/// `\@expl@sys@load@backend@@`), about a quarter of the line's steps on a
-/// minimal article. A second run should serve it from a cache, as a package.
-/// RED: a `.def` is no package or class (`cacheable_at_push` takes only those);
-/// the group `\begin` opens first (latex.ltx `\begin`: `\begingroup`) no longer
-/// refuses it (tests/known-red.txt).
+/// `\\begin{document}` loads `l3backend-pdftex.def` (latex.ltx `\\document`, `\\@expl@sys@load@backend@@`),
+/// about a quarter of the line's steps on a minimal article. A second run should serve it from a
+/// cache, as a package. RED: a `.def` is no package or class (`cacheable_at_push` takes only those).
+/// The group `\\begin` opens first (latex.ltx `\\begin`: `\\begingroup`) no longer refuses it
+/// (tests/known-red.txt).
 #[test]
 fn the_backend_loaded_by_begin_document_is_served_from_a_cache() {
     if !installed() {
@@ -2322,12 +2277,11 @@ fn a_file_the_document_looked_for_first_still_keys_the_package_that_looks_again(
     assert_eq!(text_of(&run(&dir, &document), "late").as_deref(), Some("yes"));
 }
 
-/// A package loaded inside a group is served from a cache by what it does,
-/// its local assignments local to that group: after the group its `\def` is
-/// gone and its `\gdef` stays, on the fresh run and on the cached one alike.
-/// Pinned: caching refused every load inside a group; a replay sets a local as
-/// a local (tex.web § 279), and a checkpoint needs the group's `\aftergroup`
-/// tokens and category codes as at the load's start.
+/// A package loaded inside a group is cached by what it does, its local assignments local to that
+/// group. After the group its `\\def` is gone and its `\\gdef` stays, fresh or cached alike.
+/// Pinned: caching refused every load inside a group. A replay sets a local as a local (tex.web
+/// § 279), and a checkpoint needs the group's `\\aftergroup` tokens and category codes as at the
+/// load's start.
 #[test]
 fn a_package_loaded_in_a_group_is_cached_with_its_locals_local() {
     if !installed() {
@@ -2346,11 +2300,11 @@ fn a_package_loaded_in_a_group_is_cached_with_its_locals_local() {
     assert_eq!(served(&second, "grouped"), Some(true), "{:?}", second.package_caches);
 }
 
-/// A kernel cut short by `limits.format_steps` is never cached, and the run starts the document
-/// from the same state with a cache directory or without one: the same call graph and facts.
-/// Pins the kernel's graph built as vertices only whenever a cache directory was set, but
-/// dropped and its calls replayed only when the kernel was stored, so a truncated kernel with a
-/// cache directory lost every kernel call the uncached run kept.
+/// A kernel cut short by `limits.format_steps` is never cached. The run starts the document from the
+/// same state with a cache directory or without one: the same call graph and facts. Pins the
+/// kernel's graph built as vertices only whenever a cache directory was set, but dropped and its
+/// calls replayed only when the kernel was stored. So a truncated kernel with a cache directory
+/// lost every kernel call the uncached run kept.
 #[test]
 fn a_truncated_kernel_starts_the_document_alike_with_or_without_a_cache() {
     if !installed() {
@@ -2390,11 +2344,10 @@ fn cache_state<'a>(analysis: &'a Analysis, package: &str) -> Option<&'a str> {
     analysis.package_caches.iter().rfind(|(name, ..)| name == package).map(|(.., state)| state.as_str())
 }
 
-/// A package copies a preamble macro, whose tokens stand in the document.
-/// Lines added above both move that text, not what it says: the copy is
-/// served, and its tokens point where the text stands now. Pins the cache
-/// keyed by the positions of document tokens a package read (TeX Live
-/// 2019's `\@currname` is such a copy, so every edit above a load missed).
+/// A package copies a preamble macro, whose tokens stand in the document. Lines added above move
+/// that text, not what it says: the copy is served, and its tokens point where the text stands now.
+/// Pins the cache keyed by the positions of document tokens a package read (TeX Live 2019's
+/// `\\@currname` is such a copy, so every edit above a load missed).
 #[test]
 fn a_package_copying_document_text_that_moved_is_served_where_it_stands() {
     if !installed() {
@@ -2415,11 +2368,10 @@ fn a_package_copying_document_text_that_moved_is_served_where_it_stands() {
     assert_eq!(differing_facts(&run_cold(&dir, &moved), &warm), Vec::<String>::new());
 }
 
-/// A package whose last line inputs a project file through a macro: the
-/// file's commands are read on no call's behalf, so the package ends with
-/// no call charged. Its end is at rest all the same and the package replays
-/// whole. Pins the end-of-file checkpoint that wanted the charged call of
-/// the load's start back (TeX Live 2019's `\InputIfFileExists`).
+/// A package whose last line inputs a project file through a macro. The file's commands are read on
+/// no call's behalf, so the package ends with no call charged. Its end is at rest and the package
+/// replays whole. Pins the end-of-file checkpoint that wanted the load's charged call back (TeX Live
+/// 2019's `\\InputIfFileExists`).
 #[test]
 fn a_package_ending_in_an_input_file_replays_whole() {
     if !installed() {
@@ -2436,10 +2388,10 @@ fn a_package_ending_in_an_input_file_replays_whole() {
     assert_eq!(differing_facts(&run_cold(&dir, document), &warm), Vec::<String>::new());
 }
 
-/// A package that requests cached packages from its own lines: each request line is the
-/// kernel's work around a served load. The second run records each line with the load it
-/// serves (the nested caches only exist from the first run on), the third replays the
-/// package whole and serves nearly all of the load.
+/// A package that requests cached packages from its own lines. Each request line is the kernel's
+/// work around a served load. The second run records each line with the load it serves (the nested
+/// caches only exist from the first run on). The third replays the package whole and serves nearly
+/// all of the load.
 #[test]
 fn request_lines_of_cached_children_replay_with_their_parent() {
     if !installed() {
@@ -2465,13 +2417,12 @@ fn request_lines_of_cached_children_replay_with_their_parent() {
     assert_eq!(differing_facts(&run_cold(&dir, document), &third), Vec::<String>::new());
 }
 
-/// Intuition: a package that reads a file its build writes (scrlayer-notecolumn sums and opens
-/// the `.slnc`) is stamped by the text it read, which is the build's own, held beside the disk.
-/// So the next build, which writes the same file, serves the package in every run. Bug pinned:
-/// the stamp was hashed from the disk, where the build's file is not, so no segment past the
-/// read could be written ("a segment could not be written"): every rerun read the package on
-/// from there, and a thesis built 17 package caches again in every warm lint. A stale copy on disk
-/// would have stamped text the run never read.
+/// Intuition: a package that reads a file its build writes (scrlayer-notecolumn sums and opens the
+/// `.slnc`) is stamped by the text it read, the build's own, held beside the disk. The next build,
+/// which writes the same file, serves the package in every run. Bug pinned: the stamp was hashed
+/// from the disk, where the build's file is not, so no segment past the read could be written ("a
+/// segment could not be written"). Every rerun read the package again, and a thesis built 17 package
+/// caches in every warm lint. A stale copy on disk would have stamped text the run never read.
 #[test]
 fn a_package_that_reads_a_build_file_is_served_in_every_run() {
     if !installed() {
@@ -2509,11 +2460,11 @@ fn a_package_that_reads_a_build_file_is_served_in_every_run() {
     assert!(!second.contains("notes: ") && !second.contains(" built ("), "{second}");
 }
 
-/// Intuition: a load served from its cache stands for reading the files its segments stamped,
-/// so a later run that resumes past it holds only while they do. A build file the package sums
-/// in the preamble changes from run to run: the rerun must sum it anew. Bug pinned: a served
-/// segment checked the stamp but logged no read, so the third run of a warm build resumed in the
-/// body with the second run's sum of a file that had changed since.
+/// Intuition: a load served from its cache stands for reading the files its segments stamped, so a
+/// later run that resumes past it holds only while they do. A build file the package sums in the
+/// preamble changes from run to run, so the rerun must sum it anew. Bug pinned: a served segment
+/// checked the stamp but logged no read, so the third run of a warm build resumed in the body with
+/// the second run's sum of a changed file.
 #[test]
 fn a_served_load_counts_as_a_read_of_what_it_stamped() {
     if !installed() {
@@ -2552,12 +2503,12 @@ fn a_served_load_counts_as_a_read_of_what_it_stamped() {
 }
 
 /// Intuition: package caching is one-time work outside `limits.seconds`, for the whole build. A
-/// rerun starts with the caching its build has done, so the budget and its own time count it
-/// once. Pins a rerun that knew only its own caching (none: run 1 cached all) and so charged run
-/// 1's caching to the budget, and a resumed rerun whose cloned caching made `build run 2 took
-/// 0.0s` (bug 2026-11-25). And counts it once: a resumed rerun held the build's caching and was
-/// given it again, so each run doubled it and a thesis's fourth run of 124 s showed as `took 0.0s`
-/// (bug 2026-11-30).
+/// rerun starts with the caching its build has done, so the budget and its own time count it once.
+/// Pins a rerun that knew only its own caching (none: run 1 cached all) and so charged run 1's
+/// caching to the budget. Also pins a resumed rerun whose cloned caching made `build run 2 took
+/// 0.0s` (bug 2026-11-25). It counts the caching once: a resumed rerun held the build's caching and
+/// was given it again, so each run doubled it, and a thesis's fourth run of 124 s showed as
+/// `took 0.0s` (bug 2026-11-30).
 #[test]
 fn a_rerun_counts_the_caching_of_the_runs_before() {
     if !installed() {
@@ -2585,8 +2536,8 @@ fn a_rerun_counts_the_caching_of_the_runs_before() {
     assert!(last.caching < first * 3 / 2, "the rerun counts {:?} for run 1's {first:?}", last.caching);
 }
 
-/// Warm runs until no package cache is stored any more, so every request line of a
-/// nested load has its bridge: a segment over the line that serves the load whole.
+/// Warm runs until no package cache is stored, so every request line of a nested load has its
+/// bridge: a segment over the line that serves the load whole.
 fn converge(dir: &Path, source: &str) -> Analysis {
     for _ in 0..8 {
         let warm = run(dir, source);
@@ -2597,12 +2548,11 @@ fn converge(dir: &Path, source: &str) -> Analysis {
     panic!("the caches still grow after 8 runs");
 }
 
-/// Intuition: a bridge serves a nested load inside its parent's segment, so it
-/// must key on every read of the segments it serves. Bug pinned: graphics asks
-/// `\providecommand\Gin@driver{}`, a read of whether a name no run had made yet is
-/// defined. The bridge dropped reads of names this run had not made, so a preamble
-/// that defines `\Gin@driver` first still served graphicx whole, and the run defined
-/// `\Gin@driver` at graphics.sty as if it had been undefined.
+/// Intuition: a bridge serves a nested load inside its parent's segment, so it must key on every
+/// read of the segments it serves. Bug pinned: graphics asks `\\providecommand\\Gin@driver{}`, a read
+/// of whether a name no run had made yet is defined. The bridge dropped reads of names this run had
+/// not made, so a preamble that defines `\\Gin@driver` first still served graphicx whole, and the run
+/// defined `\\Gin@driver` at graphics.sty as if it had been undefined.
 #[test]
 fn a_bridge_keys_on_the_reads_of_the_load_it_serves() {
     if !installed() {
@@ -2621,13 +2571,12 @@ fn a_bridge_keys_on_the_reads_of_the_load_it_serves() {
     same_facts(&run_cold(&dir, &source), &warm);
 }
 
-/// Intuition: a document whose class reads a file that asks for a package, and
-/// whose preamble inputs a file that asks for another, reports the same once every
-/// request line has its bridge as when it reads every file. Bug pinned: a segment
-/// over the class's `\input` line ends charging a call made in the input file (the
-/// kernel's file-hook pop), not the load's. The replay charged the load's call, so
-/// the pop lost its edges to `\@currname`, `\@currext` and the rest it assigns, and
-/// the later `\RequirePackage` in the document's input file gained edges to it.
+/// Intuition: a document whose class reads a file that asks for a package, and whose preamble inputs
+/// a file that asks for another, reports the same once every request line has its bridge as when it
+/// reads every file. Bug pinned: a segment over the class's `\\input` line ends charging a call made
+/// in the input file (the kernel's file-hook pop), not the load's. The replay charged the load's call,
+/// so the pop lost its edges to `\\@currname`, `\\@currext` and the rest it assigns, and the later
+/// `\\RequirePackage` in the document's input file gained edges to it.
 #[test]
 fn bridges_over_input_lines_keep_the_edges_of_the_read() {
     if !installed() {
@@ -2650,10 +2599,9 @@ fn bridges_over_input_lines_keep_the_edges_of_the_read() {
 }
 
 /// Intuition: a load says what it says whatever the document said before it, for its cache serves
-/// documents that said nothing. Bug class pinned: a repeat of the last few rows makes no new row,
-/// and a row from before the recording counted too, so a package the first document had also read by
-/// `\input` was stored without its message, and the next document served
-/// from that cache lacked them.
+/// documents that said nothing. Bug class pinned: a repeat of the last few rows makes no new row, and
+/// a row from before the recording counted too. So a package the first document had also read by
+/// `\\input` was stored without its message, and the next document served from that cache lacked them.
 #[test]
 fn a_load_keeps_what_the_document_said_before_it() {
     if !installed() {

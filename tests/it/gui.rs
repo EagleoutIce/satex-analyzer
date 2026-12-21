@@ -1,5 +1,4 @@
-//! `satex gui`: the server on a project directory, driven as the page's
-//! worker drives it (`doc/site/worker.js`, `LocalEngine`).
+//! `satex gui` on a project, driven as the page's worker drives it (`doc/site/worker.js`, `LocalEngine`).
 
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -195,10 +194,9 @@ fn gui_language_server_answers_through_the_page_transport() {
     assert!(said.contains("undefinedname"), "{said}");
 }
 
-/// Files landing outside the documents (a package bundle) keep the checkpoints whose lookups they
-/// leave alone, but a name a run looked for and missed is looked for again: an `\\input` of a file
-/// that came since reads it. Pins the checkpoint reuse after a bundle lands, which used to drop
-/// every checkpoint and rerun the preamble after each background fetch.
+/// Files landing outside the documents (a package bundle) keep the checkpoints whose lookups they leave alone.
+/// A name looked for and missed is looked for again, so an `\\input` of a file that came since reads it.
+/// Pins the checkpoint reuse after a bundle lands, which used to rerun the preamble after each fetch.
 #[test]
 fn gui_reads_a_file_that_landed_since_the_last_run() {
     let text = "\\input late\n\\latemacro\n";
@@ -243,8 +241,8 @@ fn gui_runs_the_shown_document_first_and_no_other_unasked() {
         gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": doc } }));
     };
     // The files published, in the order their runs ended: streamed lines first, then the replies.
-    // `satex/more` says other files wait: the page asks for them in a message of their own, so the shown file's
-    // findings and the questions on them never wait for an input no root reads any more (a minute in the browser).
+    // `satex/more` says other files wait: the page asks for them apart, so the shown file's findings never wait
+    // for an input no root reads any more (a minute in the browser).
     let analyze = |first: &str| -> Vec<String> {
         let mut all = gui
             .lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": { "first": uri(first) } }));
@@ -259,8 +257,8 @@ fn gui_runs_the_shown_document_first_and_no_other_unasked() {
     };
     open("main.tex");
     assert_eq!(analyze("main.tex"), ["main.tex"], "only the opened document runs");
-    // Nothing to run (the page switched back to a file): its findings come again, which ends the
-    // page's run. Without them the status line said "Analyzing" for 10 s after each file switch.
+    // Nothing to run (the page went back to a file): its findings come again, ending the page's run.
+    // Without them the status said "Analyzing" for 10 s after a file switch.
     assert_eq!(analyze("main.tex"), ["main.tex"], "a run with nothing to do still answers the shown file");
     // opened in turn, the shown one named: it runs first, then the latest opened
     for n in ["a.tex", "b.tex", "c.tex"] {
@@ -269,9 +267,9 @@ fn gui_runs_the_shown_document_first_and_no_other_unasked() {
     assert_eq!(analyze("a.tex"), ["a.tex", "c.tex", "b.tex"]);
 }
 
-/// The Typeset view does not wait for the lints: `satex/analyze` with `typeset` sends the shown document's rows as
-/// `satex/typesetRows` before its findings, of the text's version, equal to what `satex/typeset` answers after the run.
-/// Pins the early rows (2026-11-17): they must be the run's own, not a guess, and come before publishDiagnostics.
+/// The Typeset view does not wait for the lints: `satex/analyze` with `typeset` sends `satex/typesetRows`, of the text's version, before the findings,
+/// equal to what `satex/typeset` answers after the run.
+/// The rows must be the run's own, not a guess, and come before publishDiagnostics (2026-11-17).
 #[test]
 fn gui_sends_the_typeset_rows_before_the_findings() {
     let text = "\\documentclass{article}\\begin{document}\nSome words\\undefinedname{} here.\n\\end{document}\n";
@@ -300,11 +298,9 @@ fn gui_sends_the_typeset_rows_before_the_findings() {
     assert!(answer["result"].to_string().contains("Some words"), "{answer:?}");
 }
 
-/// A run's Typeset rows go out in parts of `lsp.rows_per_message`, whole with the last one, a paragraph preview as a
-/// patch of the final rows it names, and the next run's rows without those that stand before the edit: no message
-/// holds the document's rows, and none sends them again per key.
-/// Pins the playground's out-of-memory at 737 pages (2026-11-21): the rows went out as one message (one JSON tree of
-/// the document, copied twice to send it, 4.5 GB there), and every paragraph preview sent all of them again.
+/// Rows go out in parts of `lsp.rows_per_message`, whole with the last one, a paragraph preview as a patch, and the next
+/// run's rows without those before the edit: no message holds the document's rows, none resends them per key.
+/// Pins the playground's out-of-memory at 737 pages (2026-11-21): one message held every row (copied twice, 4.5 GB), and each preview resent them all.
 #[test]
 fn gui_sends_the_typeset_rows_in_parts_and_a_preview_as_a_patch() {
     if !crate::support::installed() {
@@ -372,7 +368,7 @@ fn gui_sends_the_typeset_rows_in_parts_and_a_preview_as_a_patch() {
             && drop.iter().all(|&k| base[k]["detail"].to_string().contains("second")),
         "{patch}"
     );
-    // laid over the base it gives the edited run's own rows (a place on a page aside: the preview's run shipped none)
+    // laid over the base it gives the edited run's own rows (the preview's run shipped none)
     let unplaced = |rows: Vec<serde_json::Value>| -> Vec<serde_json::Value> {
         let strip = |mut r: serde_json::Value| {
             r.as_object_mut().map(|o| o.remove("placed"));
@@ -393,10 +389,9 @@ fn gui_sends_the_typeset_rows_in_parts_and_a_preview_as_a_patch() {
     assert_eq!(unplaced(patched), unplaced(now), "{sent:?}");
 }
 
-/// A gui build copies what TeX may read, ignored files too: a style a script generates (here
-/// `.gitignore`d) went missing, and the build stopped at "File `lib/gen.sty' not found" while
-/// the analysis, reading the folder itself, found it. Hidden folders and ignored build files stay
-/// out; a tracked `.bbl` (a project without its `.bib`) stays in.
+/// A gui build copies what TeX may read, ignored files too: a generated, `.gitignore`d style went missing
+/// and the build stopped at "File `lib/gen.sty' not found" while the analysis found it.
+/// Hidden folders and ignored build files stay out; a tracked `.bbl` stays in.
 #[test]
 fn gui_builds_copy_ignored_inputs_but_no_build_files() {
     let dir = crate::support::scratch_dir(
@@ -428,9 +423,9 @@ fn gui_builds_copy_ignored_inputs_but_no_build_files() {
     assert_eq!(got, [".gitignore", ".latexmkrc", "fig/plot.pdf", "lib/gen.sty", "main.bbl", "main.tex"]);
 }
 
-/// Intuition: a build runs what a project's files say (a `latexmkrc` is a Perl program), so a
-/// folder opened for the first time builds only on the user's click, and is remembered after it.
-/// The hole: a page with automatic builds on built any project the moment it was opened.
+/// A build runs what a project's files say (a `latexmkrc` is a Perl program), so a folder builds only on the user's first click,
+/// which is remembered.
+/// Otherwise a page with automatic builds would run any project the moment it was opened.
 #[test]
 fn the_first_build_of_a_folder_needs_the_users_click() {
     let sets = ["--set", "compile.max_request=1MiB"];
@@ -448,9 +443,8 @@ fn the_first_build_of_a_folder_needs_the_users_click() {
     assert!(page().contains("\"trusted\":true"), "{}", page());
 }
 
-/// Intuition: a build that gives no PDF must not pass another's pages off as its own.
-/// The hole: a build reads the project's files, the PDF of an earlier build among them, and TeX that
-/// dies or sets no page leaves it in place: the page showed the old pages as this build's.
+/// A build that gives no PDF must not pass an earlier build's pages off as its own.
+/// TeX that dies or sets no page leaves the old PDF in place, and the page showed it as this build's.
 #[test]
 fn a_build_without_pages_does_not_show_the_folders_pdf() {
     let gui = Gui::start("fatal", &[("main.tex", ""), ("main.pdf", "%PDF-1.4 of last week")]);
@@ -473,9 +467,8 @@ fn a_build_without_pages_does_not_show_the_folders_pdf() {
     assert!(one["pdf"] == "main.pdf" && one["older"].is_null(), "{} {}", one["pdf"], one["older"]);
 }
 
-/// Intuition: the two page servers run programs, so they answer their own page only. `accept` is
-/// the one door both go through. The hole: the playground's server took a build from any web page
-/// the developer had open, and either server set memory aside for whatever length a head named.
+/// The two page servers run programs, so each answers its own page only, through the one door `accept`.
+/// Otherwise the playground took a build from any web page the developer had open, and either server reserved memory for any length a request named.
 #[test]
 fn a_page_server_refuses_other_pages_and_oversized_requests() {
     use satex::cli::gui::http;
@@ -515,9 +508,8 @@ fn a_page_server_refuses_other_pages_and_oversized_requests() {
     server.join().unwrap();
 }
 
-/// Intuition: `satex gui` says one `cargo playground` in a checkout is enough, so it finds the
-/// pages that build left, wherever its own binary was built.
-/// Pins: an installed satex built in another folder that looked for the pages only there.
+/// One `cargo playground` in a checkout serves `satex gui`, wherever its own binary was built.
+/// Pins an installed satex that searched only its own build folder for the pages.
 #[test]
 fn gui_finds_the_site_the_last_playground_build_left() {
     // the checkout's own site goes first
@@ -552,9 +544,8 @@ fn gui_finds_the_site_the_last_playground_build_left() {
     assert!(start(), "the site of the last build is not found");
 }
 
-/// "Set as root" in the page is kept in the project's `satex.yaml`, its comments left alone, and the next
-/// load of the page starts there. Only a file of the project can be one. Pins a root the page forgot on
-/// reload and the command line never heard of.
+/// "Set as root" is kept in the project's `satex.yaml`, comments left alone, and the next load starts there.
+/// Only a file of the project can be one. Pins a root the page forgot on reload.
 #[test]
 fn gui_keeps_the_chosen_root_in_the_projects_config() {
     let document = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
@@ -578,10 +569,9 @@ fn gui_keeps_the_chosen_root_in_the_projects_config() {
     assert_eq!(root(&gui), "main.tex");
 }
 
-/// Intuition: a save is of the text the page read. A file another editor changed since is never
-/// overwritten: the save is refused (409) with the disk's text, and once the page has that text
-/// its saves go through again. Pins the J22 data loss: a line written on disk outside the gui was
-/// overwritten by the next autosave (2026-12-17).
+/// A save is of the text the page read: a file another editor changed since is never overwritten.
+/// The save is refused (409) with the disk's text, and later saves go through once the page has it.
+/// Pins the J22 data loss: an autosave overwrote a line written on disk outside the gui (2026-12-17).
 #[test]
 fn gui_never_saves_over_a_file_changed_on_disk() {
     let gui = Gui::start("disk-changed", &[("chap.tex", "Hello.\n")]);

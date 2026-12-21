@@ -28,8 +28,8 @@ fn found(name: &str, body: &str) -> Vec<(String, u64, String)> {
     out
 }
 
-/// A document can put any file you can read into its PDF. However the file is named (a path, up and over, a name
-/// built by a macro) and whatever reads it, the run opened it. Pins such reads going unreported.
+/// Any file a document can read is in its PDF, however the name is written (a path, up and over, a
+/// macro-built name) and whatever reads it. Pins such reads going unreported.
 #[test]
 fn a_read_outside_the_project_is_reported() {
     if !crate::support::installed() {

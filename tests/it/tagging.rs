@@ -47,8 +47,8 @@ fn fixes(analysis: &Analysis, code: &str) -> Vec<String> {
         .collect()
 }
 
-/// A body as documents have one: text and a figure with its alternative text. (A body of one
-/// word ends in a joined state under tagging, where the title and language are unknown.)
+/// A body as documents have one: text and a figure with alt text. (A one-word body ends joined
+/// under tagging, where title and language are unknown.)
 const BODY: &str = "Text about ducks.\n\n\\includegraphics[alt={A duck}]{a}";
 
 fn metadata(options: &str, preamble: &str, body: &str) -> String {
@@ -57,10 +57,10 @@ fn metadata(options: &str, preamble: &str, body: &str) -> String {
     )
 }
 
-/// The facts come from the document properties `\DocumentMetadata` records, read with
-/// `\GetDocumentProperties` where the run ended: tagging, the standard (UA's part from
-/// `{2}{2024}`), the language, the PDF version the standard forces, and an empty title.
-/// The class's status comes from the installation's `latex-tagging-status.ltx`, run as TeX.
+/// Facts from the properties `\DocumentMetadata` records, read by `\GetDocumentProperties` at the
+/// run's end: tagging, the standard (UA's part from `{2}{2024}`), language, the PDF version the
+/// standard forces, and an empty title. The status comes from the installation's
+/// `latex-tagging-status.ltx`, run as TeX.
 #[test]
 fn the_run_says_what_tagging_it_set_up() {
     if !crate::support::tagging_installed() {
@@ -73,8 +73,8 @@ fn the_run_says_what_tagging_it_set_up() {
     assert_eq!(t.lang, Val::Text("de-DE".into()));
     assert_eq!(t.lang_set, Val::Text("de-DE".into()));
     assert_eq!(t.pdfversion, Val::Text("2.0".into()));
-    // no `\title`, no pdftitle: never a title; unknown where the run's end is joined (the
-    // fault at `\end{document}` under tagging, see ~/satex-learnings.md 2026-11-16)
+    // No `\title`: never a title. Unknown where the run joins at `\end{document}` under tagging
+    // (~/satex-learnings.md 2026-11-16).
     assert!(matches!(t.title, Val::Empty | Val::Unknown), "{:?}", t.title);
     let class = t.statuses.iter().find(|s| s.file == "article.cls").expect("article.cls in the status list");
     assert_eq!(class.meaning(), "compatible");
@@ -82,8 +82,7 @@ fn the_run_says_what_tagging_it_set_up() {
     assert!(t.statuses.iter().all(|s| !s.file.starts_with("tagpdf")), "{:?}", t.statuses);
 }
 
-/// A document without `\DocumentMetadata` has no tagging facts and no tagging findings:
-/// the rules are silent on the documents they are not about.
+/// Without `\DocumentMetadata` there are no tagging facts and no tagging findings.
 #[test]
 fn without_document_metadata_there_is_nothing_to_tag() {
     if !crate::support::installed() {
@@ -94,8 +93,7 @@ fn without_document_metadata_there_is_nothing_to_tag() {
     assert_eq!(found(&a, "tagging-incompatible-package"), Vec::<String>::new());
 }
 
-/// `\DocumentMetadata{}` turns pdfmanagement on but not tagging: `document/tagging` is
-/// `inactive`, and a package the status list marks incompatible breaks nothing.
+/// `\DocumentMetadata{}` enables pdfmanagement, not tagging: a package marked incompatible breaks nothing.
 #[test]
 fn metadata_without_tagging_is_inactive() {
     if !crate::support::tagging_installed() {
@@ -107,7 +105,7 @@ fn metadata_without_tagging_is_inactive() {
     assert_eq!(found(&a, "tagging-incompatible-package"), Vec::<String>::new());
 }
 
-/// `phase-I` to `phase-III` load nothing in a LaTeX from 2025-11-01 on: they are reported, and the
+/// `phase-I` to `phase-III` load nothing in LaTeX from 2025-11-01 on: they are reported, and the
 /// fix writes `tagging=on`. Which values load nothing is asked of the run. Bug pinned: satex said
 /// nothing of the deprecated key.
 #[test]
@@ -154,11 +152,10 @@ fn an_incompatible_package_is_reported_from_the_status_list() {
     assert!(msgs[0].contains("`listings.sty` is currently incompatible"), "{msgs:?}");
 }
 
-/// PDF/UA needs `dc:title`. Under tagging latex-lab's title code copies `\title` into
-/// `hyperref/pdftitle` at the last page, so `\title{Hello}` alone gives the PDF its title
-/// (pdflatex's XMP holds `Hello`): no finding. Without `\title` the PDF has none: one. Red
-/// while every tagged run faulted at `\end{document}` (`\the` of an `\int_const:Nn` of an
-/// unknown object number printed nothing, `useobjnum` read no number), joining the end.
+/// PDF/UA needs `dc:title`. Under tagging, latex-lab copies `\title` into `hyperref/pdftitle` at
+/// the last page, so `\title{Hello}` alone gives the title: no finding. Without `\title` there is
+/// one finding. Red while every tagged run faulted at `\end{document}` (`\the` of an unknown
+/// object number printed nothing), joining the end.
 #[test]
 fn pdfua_without_any_title_is_reported() {
     if !crate::support::tagging_installed() {
@@ -174,9 +171,9 @@ fn pdfua_without_any_title_is_reported() {
     assert_eq!(found(&a, "tagged-math-without-mathml"), Vec::<String>::new());
 }
 
-/// A title written as `\title[pdftitle=…]` is no finding. The MathML rule needs a formula
-/// the run set: it once fired on a document without math, from the math module's search for
-/// the MathML file alone; with `$x$` under pdfLaTeX and no `main-mathml.html` it fires.
+/// A title written as `\title[pdftitle=…]` is no finding. The MathML rule needs a formula the run
+/// set: a math module's search for its file alone once fired on a document without math. `$x$`
+/// under pdfLaTeX without `main-mathml.html` fires.
 #[test]
 fn a_pdf_title_is_no_finding_and_a_formula_wants_mathml() {
     if !crate::support::tagging_installed() {
@@ -191,9 +188,9 @@ fn a_pdf_title_is_no_finding_and_a_formula_wants_mathml() {
     assert_eq!(found(&a, "tagged-math-without-mathml").len(), 1);
 }
 
-/// Without `lang=`, LaTeX guesses the language at `\begin{document}` (`en` without babel).
-/// The rule tells the guess from a written key by the state at `\begin{document}`, and its
-/// fix writes the guess, which leaves the PDF as it is.
+/// Without `lang=`, LaTeX guesses the language at `\begin{document}` (`en` without babel). The
+/// rule tells the guess from a written key by that state. Its fix writes the guess, which leaves
+/// the PDF as is.
 #[test]
 fn a_guessed_language_is_reported_and_written() {
     if !crate::support::tagging_installed() {
@@ -207,8 +204,8 @@ fn a_guessed_language_is_reported_and_written() {
     assert_eq!(fixes(&a, "tagging-without-language"), [", lang=en"]);
 }
 
-/// A later `\DocumentMetadata` sets the language, as a class does that asks babel in a
-/// `begindocument` hook. Pins the rule looking at the first call alone.
+/// A later `\DocumentMetadata` sets the language, as a class does via a `begindocument` hook.
+/// Pins the rule to the first call alone.
 #[test]
 fn a_language_set_by_a_later_call_is_no_finding() {
     if !crate::support::tagging_installed() {
@@ -219,8 +216,8 @@ fn a_language_set_by_a_later_call_is_no_finding() {
     assert_eq!(found(&a, "tagging-without-language"), Vec::<String>::new());
 }
 
-/// `\DocumentMetadata` loads its code before any package can load, so `float` after it is in
-/// the one order there is. Pins the advice to load `float` first.
+/// `\DocumentMetadata` loads its code first, so `float` after it is the only order. Pins the
+/// advice to load `float` first.
 #[test]
 fn what_the_metadata_loads_has_no_order_to_choose() {
     if !crate::support::tagging_installed() || !crate::support::installed_file_has("float.sty", "") {
@@ -231,9 +228,9 @@ fn what_the_metadata_loads_has_no_order_to_choose() {
     assert_eq!(found(&a, "package-load-order"), Vec::<String>::new());
 }
 
-/// `\DocumentMetadata` after `\documentclass` is an error that leaves tagging off, found by
-/// where the run expanded it. A later call after a first one before the class is allowed
-/// (the first redefines it to set keys), so it is no finding.
+/// `\DocumentMetadata` after `\documentclass` is an error that leaves tagging off. A second call
+/// after a first one before the class is allowed (the first redefines it to set keys), so it is
+/// no finding.
 #[test]
 fn metadata_after_the_class_is_reported() {
     if !crate::support::installed() {
@@ -249,9 +246,8 @@ fn metadata_after_the_class_is_reported() {
     assert_eq!(found(&a, "metadata-after-class"), Vec::<String>::new());
 }
 
-/// With tagging on, `\includegraphics` without `alt`, `artifact` or `actualtext` is reported;
-/// one with them is not. One whose options come from a macro is reported too: the run knows
-/// its keys (latex-lab warns there), where the source text did not.
+/// With tagging on, `\includegraphics` without `alt`, `artifact` or `actualtext` is reported, also
+/// when a macro supplies the options: the run knows its keys, the source text did not.
 #[test]
 fn a_graphic_without_alternative_text_is_reported() {
     if !crate::support::tagging_installed() {
@@ -271,13 +267,12 @@ const PNG: &[u8] = &[
     0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-/// `\newcount` with an allocation counter the run knows only as an interval (paths that
-/// allocated different numbers of registers, as tagpdf's loading leaves) names a register
-/// whose `\meaning` prints that interval as typed digits. supp-pdf strips that meaning a
-/// character at a time (`\ifnum10<9#1`) until the number, then compares it with 20: `9`
-/// followed by a digit of the interval is itself an interval, so both tests decide. Before,
-/// the meaning ended in unknown digits, the loop never decided, and every tagged document
-/// with graphicx stalled at `\begin{document}`.
+/// `\newcount` with a counter known only as an interval (paths allocated different numbers, as
+/// tagpdf's loading leaves) names a register whose `\meaning` prints that interval as typed digits.
+/// supp-pdf strips that meaning a character at a time (`\ifnum10<9#1`) until the number, then
+/// compares it with 20: `9` followed by an interval digit is an interval too, so both tests decide.
+/// Before, the loop never decided, and every tagged document with graphicx stalled at
+/// `\begin{document}`.
 #[test]
 fn an_allocated_register_of_an_interval_number_decides_supp_pdfs_loop() {
     if !crate::support::installed() {
@@ -291,12 +286,11 @@ fn an_allocated_register_of_an_interval_number_decides_supp_pdfs_loop() {
     assert_eq!(crate::support::body(&a, "z"), "big");
 }
 
-/// A register allocated while the counter is an interval is one of the registers in that
-/// interval, so it holds what they hold: zero when none was written, and a candidate's own
-/// value when one was. tagpdf's
-/// `\l__tag_loglevel_int` is such a register. Before, it read as any number, so every
-/// `\int_compare:nNnT {\l__tag_loglevel_int} > {2}` forked into tagpdf's debug code (the
-/// `mc-used` intarray), and a tagged `\maketitle` or tabular ran 8 paths to the end (300 s).
+/// A register allocated while its counter is an interval is one of the registers in that interval,
+/// so it holds what they hold: zero when none was written, a candidate's own value when one was.
+/// tagpdf's `\l__tag_loglevel_int` is such a register. Before, every
+/// `\int_compare:nNnT {\l__tag_loglevel_int} > {2}` forked into tagpdf's debug code (the `mc-used`
+/// intarray), and a tagged `\maketitle` or tabular ran 8 paths to the end (300 s).
 #[test]
 fn a_register_of_an_interval_number_holds_what_its_candidates_hold() {
     if !crate::support::installed() {
@@ -311,18 +305,16 @@ fn a_register_of_an_interval_number_holds_what_its_candidates_hold() {
     assert_ne!(crate::support::body(&a, "v"), "small");
 }
 
-/// The body after a tagged `\maketitle` is followed on one path. The title's tabular and
-/// struct code read tagpdf's log level, a register allocated while `\count10` was an
-/// interval; while that read as any number, the title forked into tagpdf's debug code and
-/// up to 40 paths ran on (300 s, body unread). Now the run ends on few paths and reaches
-/// the definition after the title.
+/// The body after a tagged `\maketitle` is followed on one path. The title's code reads tagpdf's
+/// log level, a register allocated while `\count10` was an interval. Read as any number, it forked
+/// into tagpdf's debug code, and up to 40 paths ran on (300 s, body unread).
 #[test]
 fn the_body_after_a_tagged_title_is_followed() {
     if !crate::support::installed() {
         return;
     }
-    // The run that reads tagpdf first peaks while loading it (14 paths at tagpdf.sty's random ids); a
-    // warm run replays the package cache. So warm it, then compare two warm runs.
+    // The first run peaks while loading tagpdf (14 paths at its random ids). Warm the cache, then
+    // compare two warm runs.
     let untitled_source = metadata("lang=en-US,tagging=on", "\\title{Ducks}\n", "\\gdef\\after{reached}\nText.");
     analyze(&untitled_source);
     let a =
@@ -340,32 +332,30 @@ fn the_body_after_a_tagged_title_is_followed() {
     assert!(found(&a, "missing-end").is_empty());
 }
 
-/// `\fp_eval:n` over a position read back from the aux (unknown digits), as latex-lab's
-/// tagged graphic computes its BBox. Bug pinned: the l3fp parser inspected the typed unknown
-/// digit by digit and forked 92k times (37 s for two sums); a tagged `\includegraphics` of an
-/// existing file hit the time limit there.
+/// `\fp_eval:n` over a position read back from the aux (unknown digits), as latex-lab's tagged
+/// graphic computes its BBox. Bug pinned: l3fp inspected the unknown digits one by one and forked
+/// 92k times (37 s for two sums); a tagged `\includegraphics` hit the time limit.
 #[test]
 fn an_fp_sum_over_an_unknown_position_stays_on_few_paths() {
     if !crate::support::installed() {
         return;
     }
     let source = "\\documentclass{article}\n\\begin{document}\n\\ExplSyntaxOn\n\\tl_gset:Ne \\x {\\dim_to_decimal_in_bp:n {\\the\\pdflastxpos sp}}\n\\tl_gset:Ne \\y {\\fp_eval:n {\\x + 10}}\n\\tl_gset:Ne \\z {\\fp_eval:n {\\y + \\x}}\n\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
-    // the first run of a fresh cache peaks while it loads the packages; the body is what counts
+    // A fresh cache's first run peaks while it loads the packages: only the body counts.
     let cfg = crate::support::unknown_positions(crate::support::config());
     satex::analysis::machine::Machine::analyze(source, None, &cfg);
     let a = satex::analysis::machine::Machine::analyze(source, None, &cfg);
     assert_eq!(crate::support::body(&a, "after"), "reached");
-    // The bug forked per digit: 112.6k forks. A scan that runs out of choices now ends as one
-    // unknown, so its arms (a few at once, never the document's paths) stay a handful.
+    // The bug forked per digit: 112.6k forks. A scan out of choices now ends as one unknown, so its
+    // arms stay a handful.
     const FEW_FORKS: u64 = 1_000;
     assert!(a.forks <= FEW_FORKS, "{} forks", a.forks);
 }
 
-/// The smallest form of the root above: an unknown integer position, no decimals.
-/// The first run peaks while it loads the packages, so the cache is warmed and the body's
-/// forks are bounded, as in the sum above. Bug pinned: `part_digits` keeps unbounded typed
-/// digits as one token, so each char test in l3fp is undecided again per arm (67.7k forks, 18 s).
-/// Splitting them fixes this but breaks the pgfmath canaries (fp-work.patch).
+/// The smallest form of the root above: an unknown integer position, no decimals. The cache is
+/// warmed first, as in the sum above. Bug pinned: `part_digits` keeps unbounded typed digits as one
+/// token, so each char test in l3fp is undecided again per arm (67.7k forks, 18 s). Splitting them
+/// fixes this but breaks the pgfmath canaries (fp-work.patch).
 #[test]
 fn an_fp_eval_of_an_unknown_integer_stays_on_few_paths() {
     if !crate::support::installed() {
@@ -381,12 +371,11 @@ fn an_fp_eval_of_an_unknown_integer_stays_on_few_paths() {
     assert_eq!(crate::support::body(&a, "after"), "reached");
 }
 
-/// The integer form above, held to the bound its sign split reaches. l3fp reads the first
-/// character of `\x` (`9 < 1\token_to_str:N #2`, `\if:w 0`, `` `#2 ``), so a whole token of
-/// unknown sign forked per test (7.6k forks). Now a read parts it into `-` and its magnitude (1 or more),
-/// `0`, or whole digits beginning with 1 to 9, and `\int_value:w 1 #1` prints `1` then the same
-/// token, so `1 #1` takes it off again. What forks still is the length inside l3fp's 4-digit
-/// blocks (`\__fp_parse_pack_leading:NNNNNww`), which the target above wants gone too.
+/// The integer form above, held to the bound its sign split reaches. l3fp reads the first character
+/// of `\x` (`9 < 1\token_to_str:N #2`, `\if:w 0`, `` `#2 ``), so a token of unknown sign forked per
+/// test (7.6k forks). A read now parts it into `-` and its magnitude (1 or more), `0`, or digits
+/// starting 1 to 9 (`\int_value:w 1 #1` then takes the sign off again). What still forks is the length inside l3fp's 4-digit blocks
+/// (`\__fp_parse_pack_leading:NNNNNww`), which the target above wants gone too.
 #[test]
 fn an_fp_eval_of_an_unknown_integer_forks_only_on_its_length() {
     if !crate::support::installed() {
@@ -403,12 +392,10 @@ fn an_fp_eval_of_an_unknown_integer_forks_only_on_its_length() {
 }
 
 /// `\fp_eval:n` of a random quotient set in the text. l3fp runs the whole computation inside one
-/// `\romannumeral`, here on unknown digits: every nested number scan parts within its own budget.
-/// Past `limits.scan_forks` choices the expansion around the outermost number scan is cut: what
-/// takes the number would run on text no arm made. The run reads on after it. Bug pinned: 1.68M
-/// forks and 1154 s for this line. An earlier cut of the number scan alone left one unknown token
-/// to l3fp's dispatch, whose runaways in library code refuted every path: the rest of the
-/// document went unread.
+/// `\romannumeral`, here on unknown digits, and every nested number scan parts within its own budget. Past `limits.scan_forks` choices, the expansion around
+/// the outermost number scan is cut and the run reads on. Bug pinned: 1.68M forks and 1154 s for
+/// this line. A cut of the number scan alone left one unknown token to l3fp's dispatch, whose
+/// runaways refuted every path: the rest of the document went unread.
 #[test]
 fn an_fp_eval_of_a_random_quotient_ends_as_unknown_text() {
     if !crate::support::installed() {
@@ -425,12 +412,11 @@ fn an_fp_eval_of_a_random_quotient_ends_as_unknown_text() {
     assert!(!a.facts.diagnostics.iter().any(|d| d.code == "analysis-ended-early"), "every path was dropped");
 }
 
-/// Soundness of the same document: `\fp_eval:n` of an unknown integer gives that integer's
-/// digits (up to ten, perhaps a sign), so what `\y` ends with must cover them, and the
-/// `\tl_gset:Ne` ends at its own `}`. Bug pinned: past the site's fork budget a widened `\if`
-/// inside the expansion skipped arms that read the input after them, so `\y` ended as one of
-/// a single unknown character, a single unknown letter, or the token `\ExplSyntaxOff` from
-/// behind the brace: no text of several digits, and one arm read past the body.
+/// Soundness of the same document: `\fp_eval:n` of an unknown integer gives its digits (up to ten,
+/// perhaps a sign), so `\y` must end with a text covering them. Bug pinned: past the site's fork
+/// budget, a widened `\if` skipped arms that read the input after them, so `\y` ended as one unknown
+/// character, one unknown letter, or `\ExplSyntaxOff` from behind the brace: no text of several
+/// digits, and one arm read past the body.
 #[test]
 fn an_fp_eval_of_an_unknown_integer_covers_its_digits() {
     // expl3 without e-type variants (TeX Live 2022) has no `\tl_gset:Ne`.
@@ -452,11 +438,11 @@ fn an_fp_eval_of_an_unknown_integer_covers_its_digits() {
     assert!(!texts.iter().all(|t| one_char(t)), "no text covers several digits: {spelled:?}");
 }
 
-/// LuaLaTeX makes MathML only through luamml, which latex-lab loads when unicode-math is
-/// loaded (`latex-lab-math.ltx`, else the warning `unicode-math-missing`). Without it the
-/// formulas get no MathML just as under pdfLaTeX: one finding. With unicode-math luamml opens
-/// `main-luamml-mathml.html` for writing, which the next run reads: no finding. Before, the
-/// rule asked for pdfLaTeX and missed the first case.
+/// LuaLaTeX makes MathML only through luamml, which latex-lab loads with unicode-math
+/// (`latex-lab-math.ltx`, else the warning `unicode-math-missing`). Without it the formulas get no
+/// MathML, as under pdfLaTeX: one finding. With unicode-math luamml writes
+/// `main-luamml-mathml.html`, which the next run reads: no finding. Before, the rule asked for
+/// pdfLaTeX and missed the first case.
 #[test]
 fn lualatex_without_unicode_math_writes_no_mathml() {
     if !crate::support::installed() {
@@ -476,13 +462,12 @@ fn lualatex_without_unicode_math_writes_no_mathml() {
     assert_eq!(found(&unicode, "tagged-math-without-mathml"), Vec::<String>::new());
 }
 
-/// latex-lab keeps one mode per graphic, the last mode key winning, and warns
-/// `alt-text-missing` in mode `alt` (the default, and `tag=⟨struct⟩`) when `alt` is empty.
-/// lualatex warns for the first three below and not for the rest (TeX Live 2026). Before,
-/// any key named `alt` or `tag` counted as alternative text, so `alt={}`, `tag=Figure` and
-/// `artifact,alt=` were missed. Also pinned: pdftex.def loads a file once (`\pdfximage`) and
-/// places it again by `\pdfrefximage`, and only the load was an occurrence, so every include
-/// of `a` after the first one had none and was never checked.
+/// latex-lab keeps one mode per graphic, the last mode key winning, and warns `alt-text-missing` in
+/// mode `alt` (the default, and `tag=⟨struct⟩`) when `alt` is empty. lualatex warns for the first
+/// three below and not the rest (TeX Live 2026). Before, any key named `alt` or `tag` counted as alt
+/// text, so `alt={}`, `tag=Figure` and `artifact,alt=` were missed. Also pinned: pdftex.def loads a
+/// file once (`\pdfximage`) and places it again by `\pdfrefximage`, and only the load was an
+/// occurrence, so every later include of `a` was never checked.
 #[test]
 fn a_graphic_is_tagged_by_its_last_mode_key() {
     if !crate::support::tagging_installed() {
@@ -502,12 +487,12 @@ fn a_graphic_is_tagged_by_its_last_mode_key() {
     assert_eq!(msgs.len(), warned.len(), "{msgs:?}");
 }
 
-/// A tagged `\includegraphics` raises no certain error at `\end{document}`: TeX runs it cleanly. The
-/// output routine maps tagpdf's MC mark (`\tex_splitfirstmarks:D`, one of several clists like
-/// `e+,3,6`) with `\clist_map_function:nN`. `\__clist_trim_next:w` ended its `,`-delimited
-/// argument in that token but kept the whole token, comma included. The next scan split the
-/// same text at its comma, `\__seq_wrap_item:n` met the group's `}`, and satex reported C013
-/// and C007 as certain. `clip` skips latex-lab's BBox trim fp and its forks.
+/// A tagged `\includegraphics` raises no certain error at `\end{document}`: TeX runs it cleanly.
+/// The output routine maps tagpdf's MC mark (`\tex_splitfirstmarks:D`, a clist like `e+,3,6`) with
+/// `\clist_map_function:nN`. `\__clist_trim_next:w` ended its `,`-delimited argument in that token
+/// but kept the comma. The next scan split the same text at its comma, `\__seq_wrap_item:n` met the
+/// group's `}`, and satex reported C013 and C007 as certain. `clip` skips latex-lab's BBox trim fp
+/// and its forks.
 #[test]
 fn a_tagged_graphic_raises_no_error_at_the_end() {
     if !crate::support::kernel_has("\\DocumentMetadata") {
@@ -525,10 +510,9 @@ fn a_tagged_graphic_raises_no_error_at_the_end() {
 }
 
 /// A tagged here-figure, then a list. The l3 code tagging them meets unknown text, and on an
-/// approximated path an expandable error's `\???` scan runs off (a runaway). Bug pinned: that
-/// path read past `\end{document}`, and the run gave `missing-end` as a certain error, though
-/// pdflatex ends the document. An end the run approximated on the way to is the analysis' end:
-/// the document has its `\end{document}`, so nothing is reported and no second one is offered.
+/// approximated path an expandable error's `\???` scan runs off (a runaway). Bug pinned: that path
+/// read past `\end{document}` and gave `missing-end` as a certain error, though pdflatex ends the
+/// document. An end reached only through approximation is the analysis' end: nothing is reported.
 #[test]
 fn an_approximated_tagged_float_is_no_missing_end() {
     if !crate::support::installed() {
@@ -541,10 +525,10 @@ fn an_approximated_tagged_float_is_no_missing_end() {
     assert!(bad.is_empty(), "{bad:?}");
 }
 
-/// `tagging=on` declares tagging (`document/tagging` is `active`), but `\tagpdfsetup` after the
-/// class switches it off again: pdflatex prints `\tag_if_active:TF` as false and writes no
-/// structure tree. Bug pinned: satex read only the declaration, called the document tagged and
-/// reported listings as incompatible with a tagging that never runs.
+/// `tagging=on` declares tagging, but a later `\tagpdfsetup` switches it off: pdflatex prints
+/// `\tag_if_active:TF` as false and writes no structure tree. Bug pinned: satex read only the
+/// declaration, called the document tagged, and reported listings as incompatible with a tagging
+/// that never runs.
 #[test]
 fn the_tagging_code_says_whether_it_tags() {
     if !crate::support::tagging_installed() {
@@ -564,10 +548,10 @@ fn the_tagging_code_says_whether_it_tags() {
 }
 
 /// Four graphics without `alt`: one under `\SuspendTagging`, one tagged, one in a group after
-/// `\tag_stop:`, one an artifact. pdflatex warns `alt-text-missing` once, for the second. Bug
-/// pinned: the rule read the keys of each call from the source and knew nothing of the tagging
-/// state where the graphic stands, so it reported three. Now it reports where the run raised
-/// latex-lab's warning. The run's marked content says the same: one `Figure` sequence.
+/// `\tag_stop:`, one an artifact. pdflatex warns `alt-text-missing` once, for the second. Bug pinned:
+/// the rule read the keys from the source and ignored the tagging state at each graphic, so it
+/// reported three. It now reports where the run raised latex-lab's warning. The marked content
+/// agrees: one `Figure` sequence.
 #[test]
 fn a_graphic_set_while_tagging_is_suspended_is_no_finding() {
     if !crate::support::tagging_installed() {
@@ -589,9 +573,9 @@ fn status_list_installed() -> bool {
     crate::support::installed_file_has("latex-tagging-status.ltx", "")
 }
 
-/// A package the status list has no entry for (the document's own `mine.sty`) is `unlisted`,
-/// not left out: nobody checked it. The tagging code's own files (status 8) are the modules
-/// the run loaded, not packages to judge. Before, an unlisted file was silently missing.
+/// A package without a status entry (the document's own `mine.sty`) is `unlisted`, not left out:
+/// nobody checked it. The tagging code's own files (status 8) are not packages to judge. Before,
+/// unlisted files were silently missing.
 #[test]
 fn an_unlisted_package_is_named_and_the_tagging_code_is_a_module() {
     if !crate::support::tagging_installed() || !status_list_installed() {
@@ -610,10 +594,10 @@ fn an_unlisted_package_is_named_and_the_tagging_code_is_a_module() {
     assert!(t.statuses.iter().all(|s| !t.modules.contains(&s.file)));
 }
 
-/// A document without `\DocumentMetadata` has no tagging state, but its packages have a status:
-/// what turning tagging on would meet (listings is incompatible). Before, the statuses were
-/// only there once tagging was set up. Where the installation has no status list (TeX Live
-/// 2022), there are no statuses at all, and no file is called unlisted.
+/// Without `\DocumentMetadata` there is no tagging state, but packages still have a status: what
+/// turning tagging on would meet (listings is incompatible). Before, statuses existed only once
+/// tagging was set up. Without a status list (TeX Live 2022) there are no statuses, and no file is
+/// called unlisted.
 #[test]
 fn packages_have_a_status_before_tagging_is_set_up() {
     if !crate::support::installed() {
@@ -633,10 +617,10 @@ fn packages_have_a_status_before_tagging_is_set_up() {
     assert!(!rows.is_empty() && rows.iter().all(|r| r["kind"] == "status"), "{rows:?}");
 }
 
-/// `tests/fixtures/documents/acmart_description`: a class with acmart's `\Description` code, and
-/// two figures, the first with `\Description`, the second without. `tagged` keeps the
-/// `\DocumentMetadata` line. (acmart itself loads too much for a test: the fixture's
-/// `acmart.tex` is the real document.)
+/// `tests/fixtures/documents/acmart_description`: a class with acmart's `\Description` code and two
+/// figures, the first with `\Description`, the second without. `tagged` keeps the
+/// `\DocumentMetadata` line. (Real acmart loads too much for a test, so the fixture's `acmart.tex`
+/// stands in.)
 fn described(tagged: bool) -> Option<Analysis> {
     if !crate::support::tagging_installed() {
         return None;
@@ -654,10 +638,10 @@ fn described(tagged: bool) -> Option<Analysis> {
     Some(satex::analysis::machine::Machine::analyze(&source, Some(&main), &crate::support::config()))
 }
 
-/// acmart's `\Description` takes its text and drops it, so tagging warns for the graphic in the
-/// described figure as for the other. The finding there says the description does not reach
-/// the PDF, and its fix writes the text, on one line, as `alt`. Before, both findings read the
-/// same and the fix only said to add `alt`, though the text was there in the source.
+/// acmart's `\Description` takes its text and drops it, so tagging warns for the described graphic
+/// too. That finding says the description does not reach the PDF, and its fix writes the text on one
+/// line as `alt`. Before, both findings read the same and the fix only said to add `alt`, though the
+/// text was in the source.
 #[test]
 fn an_acmart_description_is_offered_as_alternative_text() {
     let Some(a) = described(true) else { return };
@@ -669,8 +653,8 @@ fn an_acmart_description_is_offered_as_alternative_text() {
 }
 
 /// acmart warns `A possible image without description` at the end of a figure without
-/// `\Description`, with tagging or without. The rule reports that warning once, for the
-/// second figure only. Before, the run raised it and no rule said so.
+/// `\Description`, tagged or not. The rule reports that warning once, for the second figure only.
+/// Before, no rule said so.
 #[test]
 fn an_acmart_figure_without_description_is_reported() {
     for tagged in [false, true] {
@@ -680,8 +664,8 @@ fn an_acmart_figure_without_description_is_reported() {
     }
 }
 
-/// A `\Description` the document defines itself is not acmart's: the finding and its advice stay
-/// as for any graphic. Pins that the convention reads the class's macro, not any of that name.
+/// A `\Description` the document defines itself is not acmart's: the finding stays as for any
+/// graphic. Pins that the convention reads the class's macro, not any macro of that name.
 #[test]
 fn a_description_of_the_document_is_not_acmarts() {
     if !crate::support::tagging_installed() {
@@ -697,9 +681,8 @@ fn a_description_of_the_document_is_not_acmarts() {
 }
 
 /// LaTeX (pdfLaTeX and LuaLaTeX, TeX Live 2026) warns `Alternative text for graphic is missing` for
-/// `\includegraphics` only, and only under tagging: an untagged document has no structure tree
-/// to hold alt text, and a `tikzpicture` without `alt` is silently an artifact (its text nodes
-/// stay tagged), with no warning. The rule follows the run, so it reports the tagged graphic
+/// `\includegraphics` only, and only under tagging. A `tikzpicture` without `alt` is silently an
+/// artifact (its text nodes stay tagged). The rule follows the run, so it reports the tagged graphic
 /// and neither of the others. Pins the decision that C057 is no TikZ lint.
 #[test]
 fn only_a_tagged_graphic_needs_alt_a_tikz_picture_and_untagged_graphic_do_not() {
@@ -714,10 +697,10 @@ fn only_a_tagged_graphic_needs_alt_a_tikz_picture_and_untagged_graphic_do_not() 
     assert_eq!(found(&plain, "graphic-without-alt"), Vec::<String>::new());
 }
 
-/// Intuition: tagpdf names its namespace by random digits while it loads. They are an id, so one draw
-/// stands for all and the paragraphs of a tagged document stay known.
-/// Pins: the digits were unknown text. Every structure element that holds them became unknown, a second
-/// paragraph was read by its end only, and the playground's tagging example lost its alt text finding.
+/// Intuition: tagpdf names its namespace by random digits, which are an id, so one draw stands for
+/// all and a tagged document's paragraphs stay known. Pins: unknown digits made every structure
+/// element holding them unknown, so a second paragraph was read by its end only and the playground's
+/// tagging example lost its alt text finding.
 #[test]
 fn the_random_namespace_of_tagpdf_leaves_the_paragraphs_known() {
     let analysis =

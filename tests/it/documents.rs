@@ -10,36 +10,35 @@ use satex::engine::builtins::OccKind;
 
 /// Steps a fixture may take.
 const STEP_BUDGET: u64 = 20_000_000;
-/// Target 20M; measured 43.2M on 2026-11-04 (rerun-checked), see plan.
-/// Three of the fixture's line budgets (1M); measured 1.89M on 2026-11-24 on TL2025 and TL2026,
+/// Target 20M. Measured 43.2M on 2026-11-04 and 1.89M on 2026-11-24 (TL2025, TL2026),
 /// reaching the end with no library error (4.01M on TL2026 while a cut kept l3fp's lists).
 const CUT_LIBRARY_STEPS: u64 = 3_000_000;
 const NOTEBOOK_A4_STEPS: u64 = 53_952_069;
-/// Target 20M; measured 44.2M on 2026-11-04 (rerun-checked), see plan.
+/// Target 20M. Measured 44.2M on 2026-11-04.
 const FLOAT_AFTER_TITLE_STEPS: u64 = 55_299_093;
-/// Target 20M; measured 32.5M on 2026-11-04 (rerun-checked), see plan.
+/// Target 20M. Measured 32.5M on 2026-11-04.
 const NOTECOLUMN_MA_STEPS: u64 = 40_597_274;
-/// Target 20M; measured 22.7M on 2026-11-15 with no diagnostics; 1.25 times that.
+/// Target 20M. Measured 22.7M on 2026-11-15 with no diagnostics; budget 1.25 times that.
 const NOTECOLUMN_SLNC_STEPS: u64 = 28_375_000;
 
-/// Target 20M; measured 32.7M on 2026-11-04 (seven forest trees, about 4.7M each).
+/// Target 20M. Measured 32.7M on 2026-11-04 (seven forest trees, about 4.7M each).
 const FOREST_OPTIONS_STEPS: u64 = 40_919_660;
-/// Target 20M; measured 22.9M on 2026-11-04 (six forest trees).
+/// Target 20M. Measured 22.9M on 2026-11-04 (six forest trees).
 const FOREST_NAMES_STEPS: u64 = 28_658_778;
-/// xint 2.0 (calx) computes its trig and log tables while loading: 57M steps,
-/// ten times xint 1.4, as pdflatex also takes about nine times as long.
+/// xint 2.0 (calx) builds its trig and log tables on load: 57M steps, ten times
+/// xint 1.4, as pdflatex takes about nine times as long too.
 const XINT_CALX_STEPS: u64 = 80_000_000;
 
-/// Paths a breakable box of unknown height may hold at once: 12 on the
-/// fixture (the arms of tcolorbox's split tests, each inside pgf's node code), with room.
+/// Paths a breakable box of unknown height may hold: 12 on the fixture
+/// (tcolorbox's split test arms, each in pgf's node code), plus room.
 const SPLIT_BOX_PATHS: usize = 16;
 
-/// Forks of the soul fixture: the article variant with `\\clearpage` takes
-/// a few hundred (soul's word loop); room for the scrbook page code.
+/// Soul fixture forks: the `\\clearpage` article variant takes a few hundred
+/// (soul's word loop); room for scrbook's page code.
 const SOUL_CLEARPAGE_FORKS: u64 = 2_000;
 
-/// Forks of the pointer fixture: 14 measured on 2026-12-12, with room. A storm
-/// over an unknown file name runs to the line budget.
+/// Pointer fixture forks: 14 measured on 2026-12-12, with room. An unknown
+/// file name storms to the line budget.
 const CUT_POINTER_FORKS: u64 = 50;
 
 /// Diagnostics that mean the run was cut short.
@@ -55,18 +54,17 @@ fn check(id: &str, main: &str, also: &[&str]) -> Option<Analysis> {
     check_allowing(id, main, also, &[])
 }
 
-/// `check`, where the diagnostics coded `allowed` are what the fixture
-/// should raise, not failures.
+/// `check`, where the diagnostics coded `allowed` are expected, not failures.
 fn check_allowing(id: &str, main: &str, also: &[&str], allowed: &[&str]) -> Option<Analysis> {
     check_within(id, main, also, allowed, STEP_BUDGET)
 }
 
-/// `check_allowing`, with a step budget of the fixture's own.
+/// `check_allowing` with a per-fixture step budget.
 fn check_within(id: &str, main: &str, also: &[&str], allowed: &[&str], budget: u64) -> Option<Analysis> {
     check_with(id, main, also, allowed, budget, |_| {})
 }
 
-/// `check_within`, the discovered configuration changed by `edit` first.
+/// `check_within` with the discovered config changed by `edit` first.
 fn check_with(
     id: &str,
     main: &str,
@@ -77,7 +75,7 @@ fn check_with(
 ) -> Option<Analysis> {
     let (analysis, source, root) = analyzed(id, main, edit)?;
     let mut failures = Vec::new();
-    // every path reaches the end: one that ended early leaves the marker only maybe defined
+    // Every path must reach the end: one that stops early leaves the marker maybe-defined.
     if !defined(&analysis, "SatexReachedEnd") {
         failures.push(format!(
             "\\SatexReachedEnd is {}: the end was not reached on every path",
@@ -231,20 +229,17 @@ fixtures! {
     /// Floats of unknown height before a forced break: `\@xnext` reads the
     /// first `\@elt` of a list that is one of several, past the fork budget.
     three_floats_before_a_pagebreak_end_cleanly("float_three_pagebreak", "main.tex");
-    /// A random count parsed by pgfmath: each digit place of the printed
-    /// number is read on its own path, and paths at different places never
-    /// join while the read runs (explore.rs `digits_apart`).
+    /// pgfmath parsing a random count: each digit place is read on its own path,
+    /// and those paths never join during the read (explore.rs `digits_apart`).
     pgfmath_parses_a_random_count_below_twenty("pgfmath_count_small", "main.tex");
     pgfmath_parses_a_random_count_of_five_digits("pgfmath_count_wide", "main.tex");
     pgfmath_parses_a_signed_random_count_and_adds("pgfmath_count_signed", "main.tex");
-    /// `\the` of a box width nothing bounds prints typed digits, a point,
-    /// fraction digits and `pt`: pgfmath reads it without taking the
-    /// octal arm (exec.rs `printed_dimen`).
+    /// `\the` of an unbounded box width prints typed digits, a point, fraction
+    /// digits and `pt`: pgfmath reads it without the octal arm (exec.rs `printed_dimen`).
     pgfmath_parses_a_printed_box_width("pgfmath_printed_box_width", "main.tex");
-    /// A number before an operator and a printed width after it: the parser
-    /// walks the width digit by digit with `+` on its stack. Bug: the one
-    /// digit arm kept the whole number's token, so a join brought back its
-    /// interval and a token that spells many digits stood as one character.
+    /// A number, an operator, then a printed width: pgfmath walks the width digit
+    /// by digit with `+` on its stack. Bug: the one-digit arm kept the whole
+    /// number's token, so a join restored its interval and a multi-digit token stood as one character.
     pgfmath_adds_to_a_printed_width("pgfmath_adds_to_a_printed_width", "main.tex");
     /// A `-` before typed digits: the number's `-` arm reads its magnitude.
     pgfmath_negates_a_box_width("pgfmath_negated_box_width", "main.tex");
@@ -276,10 +271,9 @@ fixtures! {
     /// build run wrote: the read loop takes each line exactly, so no note
     /// text runs as code inside it.
     notecolumn_notes_read_back("notecolumn_read_back", "main.tex");
-    /// Intuition: a shipout runs `\pdfstringdef` on `\thepage`, and a page number nothing bounds
-    /// above is still digits. Bug: hyperref's string pipeline (`\HyPsd@RemoveBraces`, then
-    /// `\HyPsd@DoConvert`) reported runaway arguments that pdflatex never has; a note column's second
-    /// run gets its page numbers this way.
+    /// A shipout runs `\pdfstringdef` on `\thepage`, and a page number nothing bounds
+    /// above is still digits. Bug: hyperref's string pipeline (`\HyPsd@RemoveBraces`,
+    /// `\HyPsd@DoConvert`) reported runaway arguments pdflatex never has; a note column's second run hits this.
     hyperref_page_number_nothing_bounds("hyperref_unknown_page", "mwe.tex");
     /// An arrow tip toward a point with an unknown coordinate.
     tikz_arrow_to_an_unknown_point("tikz_arrow_to_unknown_point", "mwe.tex");
@@ -314,11 +308,10 @@ fn forest_names_and_relative_nodes() {
     check_within("forest_names", "mwe.tex", &[], &[], FOREST_NAMES_STEPS);
 }
 
-/// memoize writes a picture's source to its `.memo` file and ships the
-/// extern with `\pdf@primitive\shipout` (memoize.sty `\mmz@shipout@extern`).
-/// Pinned: the frozen `\pdfprimitive` froze `\shipout` again without end
-/// until limits.memory stopped the run; and the `.memo` line, which starts
-/// with `\begin` itself, made `tikzpicture` look like a citation.
+/// memoize ships its extern with `\pdf@primitive\shipout` (memoize.sty
+/// `\mmz@shipout@extern`). Pins: a frozen `\pdfprimitive` re-froze `\shipout`
+/// until limits.memory stopped the run, and a `.memo` line starting with `\begin`
+/// made `tikzpicture` look like a citation.
 #[test]
 fn memoize_ships_an_extern_and_cites_nothing() {
     let Some(analysis) = check("memoize_extern", "main.tex", &[]) else { return };
@@ -340,10 +333,10 @@ fn memo_width(md5: &str) -> String {
     text.split("\\hbox {").nth(1).and_then(|rest| rest.split('}').next()).expect("the extern's width").to_string()
 }
 
-/// The `memoize_pictures` fixture in a scratch copy named `name`, its source with `edits` applied
-/// and the memo files whose names hold one of `drop` deleted, analyzed. Gives the analysis, each
-/// picture's width (`\FirstWidth`, `\SecondWidth`) and the code memos the run wrote, which memoize
-/// writes only for a picture it compiled (memoize.sty `\mmz@write@cmemo`).
+/// Analyzes the `memoize_pictures` fixture in scratch copy `name`, with `edits` applied
+/// and the memos whose names contain a `drop` entry deleted. Returns the analysis, each
+/// picture's width (`\FirstWidth`, `\SecondWidth`), and the code memos written
+/// (memoize writes one only for a compiled picture, memoize.sty `\mmz@write@cmemo`).
 fn memoize_pictures(name: &str, edits: &[(&str, &str)], drop: &[&str]) -> Option<(Analysis, [String; 2], Vec<String>)> {
     if !installed() {
         return None;
@@ -367,8 +360,8 @@ fn memoize_pictures(name: &str, edits: &[(&str, &str)], drop: &[&str]) -> Option
     let path = root.join("main.tex");
     std::fs::write(&path, &source).unwrap();
     let mut cfg = crate::support::config();
-    // one cache for all cases: the packages are the same, the document cache keys on the source
-    // Wiped once per process: the cases run in parallel and share it.
+    // One cache for all cases (same packages; the document cache keys on the source),
+    // wiped once per process since the cases run in parallel.
     static CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     cfg.cache.dir = Some(
         CACHE
@@ -394,9 +387,9 @@ fn memoize_pictures(name: &str, edits: &[(&str, &str)], drop: &[&str]) -> Option
 }
 
 /// memoize names a picture's memo by the md5 sum of its code (memoize.sty `\Memoize`,
-/// `\mmz@cmemo@path`). With the memos and externs the last pdflatex build left, the next build
-/// reads each memo and includes the extern at the size the memo records, and so does satex: no
-/// picture's code runs, each box has its recorded width. Pins: an unchanged picture costs its memo.
+/// `\mmz@cmemo@path`). Given the memos and externs of the last pdflatex build, satex, like
+/// pdflatex, includes each extern at its recorded width and runs no picture's code.
+/// Pins: an unchanged picture costs only its memo.
 #[test]
 fn a_memoized_picture_is_read_from_its_memo() {
     let Some((_, widths, written)) = memoize_pictures("memoize-present", &[], &[]) else { return };
@@ -404,9 +397,9 @@ fn a_memoized_picture_is_read_from_its_memo() {
     assert!(written.is_empty(), "compiled although memoized: {written:?}");
 }
 
-/// A stale memo: the first picture edited, the md5 sum of its code names no memo, so memoize
-/// compiles it, and so does satex. The memo of the old code is never read (its width is not the
-/// box's). Pins the md5 check: a memo is trusted only for the code satex itself sees.
+/// A stale memo: the edited first picture's md5 names no memo, so memoize and satex
+/// both compile it, and the old memo is never read. Pins the md5 check: a memo is
+/// trusted only for the code satex sees.
 #[test]
 fn an_edited_picture_is_compiled_not_read_from_the_old_memo() {
     let edit = [("rectangle (2,1)", "rectangle (3,1)")];
@@ -416,9 +409,8 @@ fn an_edited_picture_is_compiled_not_read_from_the_old_memo() {
     assert!(!written[0].starts_with(MEMO_PICTURES[0]), "the old memo was written again");
 }
 
-/// Memos missing (the externs deleted with them): memoize compiles both pictures and writes
-/// their memos, which are named by the same md5 sums the last build used. Pins the no-memo path:
-/// it reaches the end and memoizes each picture under its code's md5 sum.
+/// Memos missing (externs deleted too): memoize compiles both pictures and writes their
+/// memos under the same md5 sums. Pins the no-memo path.
 #[test]
 fn pictures_without_memos_are_compiled_and_memoized() {
     let Some((_, _, written)) = memoize_pictures("memoize-missing", &[], &MEMO_PICTURES) else { return };
@@ -426,8 +418,8 @@ fn pictures_without_memos_are_compiled_and_memoized() {
     assert_eq!(written, expected);
 }
 
-/// An edit to one picture leaves the other memoized: only the second picture's code changes, so
-/// only it is compiled, the first keeps its recorded width. Pins that the memo key is per picture.
+/// An edit to one picture leaves the other memoized: only the edited one compiles.
+/// Pins that the memo key is per picture.
 #[test]
 fn an_edit_to_one_picture_leaves_the_others_memoized() {
     let edit = [("circle (1)", "circle (2)")];
@@ -437,8 +429,8 @@ fn an_edit_to_one_picture_leaves_the_others_memoized() {
     assert!(!MEMO_PICTURES.iter().any(|m| written[0].starts_with(m)), "an old memo was written: {written:?}");
 }
 
-/// Math nodes (`\frac`, a subscript): the tree typesets its contents and nothing else, as
-/// pdftotext reads `x2 1 2 yi`. Unknown packing typesets stray `pt` text (open root R1).
+/// Math nodes typeset only their contents, as pdftotext reads `x2 1 2 yi`.
+/// Unknown packing typesets stray `pt` text (open root R1).
 #[test]
 fn forest_math_nodes_typeset_only_their_contents() {
     let Some(analysis) = check("forest_math_nodes", "mwe.tex", &[]) else { return };
@@ -451,10 +443,9 @@ fn forest_math_nodes_typeset_only_their_contents() {
     assert!(texts.iter().all(|t| !t.contains("pt")), "{texts:?}");
 }
 
-/// Capabilities: unknown inputs, typesetting feedback, package interpreters.
 /// A footnote in the box: its mark, a script with no nucleus (tex.web
 /// § 1176), and its insert, no breakpoint (§ 866), keep the box's size
-/// known, so pgfmath draws the frame on known values and misreads nothing.
+/// known, so pgfmath misreads nothing.
 #[test]
 fn tcolorbox_with_a_footnote_in_a_list_item_ends() {
     let found = check_allowing("tcolorbox_footnote_in_list", "mwe.tex", &[], &[]);
@@ -462,7 +453,6 @@ fn tcolorbox_with_a_footnote_in_a_list_item_ends() {
     assert_eq!(count(&analysis, "fault-contained"), 0);
 }
 
-/// Capabilities: unknown inputs, global state, typesetting feedback.
 /// A breakable box of unknown height closes every group it opens, so a
 /// node's saved anchors stay local (fse: later figures summarized on them).
 #[test]
@@ -471,13 +461,12 @@ fn tcolorbox_of_unknown_height_keeps_its_anchors_local() {
     assert!(undefined(&analysis, "southwest"), "\\southwest leaked out of the box's groups");
 }
 
-/// Unknown text in a pgfkeys key name: pgfkeys splits the key at its `/`s
-/// and strips the path's last `/` with `#1/\relax`, so for no text without
-/// control sequences does a key name hold `\relax`. Bug pinned: the split
-/// loop runs out of paths, the strip reads on past `\relax\fi` to cover
-/// both ends (`unforked-argument-end`), and `\ifcsname pgfk@…` meets that
-/// `\relax`: missing-endcsname at pgfkeys.code.tex:214, the gap of the
-/// unknown-height tcolorbox reds (their key is `skin@` and a widened state).
+/// Unknown text in a pgfkeys key name: pgfkeys strips the path's last `/`
+/// with `#1/\relax`, so a key holds `\relax` only with control sequences in its
+/// text. Bug pinned: the split loop runs out of paths, the strip reads on past
+/// `\relax\fi` (`unforked-argument-end`), and `\ifcsname pgfk@…` meets that
+/// `\relax` (missing-endcsname at pgfkeys.code.tex:214). Gap of the
+/// unknown-height tcolorbox reds (key `skin@`, a widened state).
 /// RED (owner: Root X, pgfkeys key of unknown text).
 #[test]
 fn a_pgfkeys_key_of_unknown_text_keeps_its_name_whole() {
@@ -509,13 +498,12 @@ fn pictures_around_a_tcolorbox_keep_their_anchors_local() {
 }
 
 /// Several paths, split before a macro by how many groups they opened, meet
-/// one undecided `\ifdim` inside it at the same place. Loop detection counts
-/// such siblings as passes (the second root of the unknown-height tcolorbox:
-/// node anchor code met by sibling paths was summarized there and its anchors
-/// leaked). Pins that the siblings converge without losing the code after
-/// the conditional or the macro's group: their stacks widen below the
-/// macro's own group, and the call site does not count a sibling's call as
-/// a round nested deeper (which cut `\clamp`).
+/// one undecided `\ifdim` inside it. Loop detection counts such siblings as
+/// passes (the second root of the unknown-height tcolorbox: node anchor code
+/// they met was summarized there, and its anchors leaked). Pins that the
+/// siblings converge without losing the code after the conditional or the
+/// macro's group: their stacks widen below the macro's own group, and a
+/// sibling's call is not counted as a deeper round (which cut `\clamp`).
 #[test]
 fn sibling_paths_meeting_one_conditional_keep_the_code_after_it() {
     let Some(analysis) = check("sibling_paths_meet_one_head", "main.tex", &[]) else { return };
@@ -677,13 +665,11 @@ fn repeated_undecided_ifx_stays_within_the_path_limit() {
     assert_eq!(count(&a, "undecided-loop"), 0);
 }
 
-/// soul's `\ul` on a hyphenated word leaves `\pagetotal` any, so the
-/// `\cleardoublepage` in `\AtEndDocument` runs the output routine on a
-/// page satex does not know, and `page_arm` assumes arms there. A loop the
-/// assumed arm repeats (`\@killglue` in `\put`) takes its exit instead
-/// of a cut, and a cut later on the one line of `\end{document}` widens
-/// only its own rounds. Before, the page counters, expl3's map depth and the
-/// font size went any, fonts forked per path and the run timed out.
+/// soul's `\ul` on a hyphenated word leaves `\pagetotal` any, so `\cleardoublepage`
+/// in `\AtEndDocument` runs the output routine on an unknown page, and `page_arm`
+/// assumes arms there. A loop the arm repeats (`\@killglue` in `\put`) exits
+/// instead of cutting, and a later cut widens only its own rounds. Before, the page
+/// counters, expl3's map depth and the font size went any, and the run timed out.
 #[test]
 fn soul_hyphenated_word_then_clearpage_ends() {
     let Some(a) = check("soul_hyphenated_then_clearpage", "main.tex", &[]) else { return };
@@ -707,8 +693,8 @@ fn rule_of_unknown_height_before_clearpage() {
 
 /// `\catcode<unknown>=11` from a summarized loop is assumed to miss
 /// `\ { }` (`unknown-char-catcode`), so the `\include` reads its file.
-/// Both `\u` and `\z` loop forever in TeX (pdflatex never gets past
-/// them), so each is reported as an `endless-loop` before it is summarized.
+/// Both `\u` and `\z` loop forever in TeX, so each is reported as
+/// `endless-loop` before it is summarized.
 #[test]
 fn include_after_unknown_char_catcode_loop_is_read() {
     check_allowing("catcode_loop_include", "main.tex", &["ch1"], &["endless-loop"]);
@@ -736,9 +722,8 @@ fn include_after_endless_macro_is_read() {
     check_allowing("include_after_loop", "main.tex", &["ch1"], &["endless-loop"]);
 }
 
-/// `\catcode<unknown>=11` from a summarized loop is assumed to miss the
-/// structural characters (`unknown-char-catcode`): `{` and `}` keep their
-/// categories, so no `}` closes a group a letter `{` never opened.
+/// Unknown catcodes from a summarized loop miss `{` and `}`
+/// (`unknown-char-catcode`), so no `}` closes a group never opened.
 #[test]
 fn unknown_char_catcode_keeps_braces() {
     check_allowing("catcode_loop_braces", "main.tex", &[], &["endless-loop"]);
@@ -774,14 +759,12 @@ fn loop_entry_met_deeper_keeps_caller_groups() {
     assert_eq!((count(&a, "endless-loop"), count(&a, "mismatched-group")), (0, 0));
 }
 
-/// A chapter line of long `\loop`s overruns the line budget twice, inside
-/// `\include{ch1}`. Each cut drops the loop it stands in, even though its
-/// lists hold the document's loop body, so no loop runs on past its cut
-/// and no conditional it opened stays open. `\include`'s own `\fi` and
-/// resets then run in a sound state, and the later chapters are read.
-/// The bug: the cut kept `\iterate`'s list (library code holding the
-/// document's text) as the document's command, mid-command, so the loop
-/// ran on, `\include`'s `\fi` came extra and later file names were garbage.
+/// A chapter of long `\loop`s overruns the line budget twice, inside
+/// `\include{ch1}`. The cut drops the loop it stands in, even though its lists
+/// hold the loop body: no loop runs past its cut and no conditional stays open,
+/// and the later chapters are read. Bug: the cut kept `\iterate`'s list (library
+/// code holding the document's text) as the document's command, mid-command, so
+/// the loop ran on, `\include`'s `\fi` came extra and later file names were garbage.
 #[test]
 fn cut_inside_include_reads_the_later_chapters() {
     if !installed() {
@@ -805,9 +788,9 @@ fn cut_inside_include_reads_the_later_chapters() {
         .map(|d| format!("{} {}", d.code, d.message))
         .collect();
     assert!(bad.is_empty(), "{bad:#?}");
-    // The build's second run reads the chapters' `.aux` the cut left unknown,
-    // so `\include{ch2}` walks a file name of unknown text. An arm over it on
-    // which expl3 errs is satex's split: no certain error of the document.
+    // The second build run reads the `.aux` the cut left unknown, so `\include{ch2}`
+    // walks a file name of unknown text. An arm where expl3 errs is satex's split,
+    // not a certain error.
     let build = Machine::analyze_build(&source, Some(&path), &crate::support::discover(&root));
     let errors: Vec<_> = satex::linter::lint(&build)
         .into_iter()
@@ -817,14 +800,13 @@ fn cut_inside_include_reads_the_later_chapters() {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
-/// A line of 300 `\fp_set:Nn` runs past the line budget inside a figure,
-/// so it is cut while l3fp's parser holds the document's `1.5` and `0.5`
-/// as data. The cut drops the whole call: only a list that called the
-/// document's text (`\include`) reads on. The bug: a library list was kept
-/// for merely holding document tokens, so satex read on in the middle of
-/// `\__fp_parse:n` with its outer calls gone, and the parser ran over the
-/// leftovers for thousands of forks and false library errors (a tikz-sankey
-/// diagram past the budget took 164k forks).
+/// A 300-long `\fp_set:Nn` line runs past the line budget inside a figure, cut
+/// while l3fp's parser holds the document's `1.5` and `0.5` as data. The cut
+/// drops the whole call; only a list that called the document's text (`\include`)
+/// reads on. Bug: a library list was kept for merely holding document tokens, so
+/// satex read on inside `\__fp_parse:n` with its outer calls gone, and the parser
+/// ran over the leftovers for thousands of forks and false library errors (a
+/// tikz-sankey diagram past the budget took 164k forks).
 #[test]
 fn cut_inside_library_call_drops_the_call() {
     if !installed() {
@@ -841,15 +823,13 @@ fn cut_inside_library_call_drops_the_call() {
     assert!(steps < CUT_LIBRARY_STEPS, "{steps} analysis steps, budget {CUT_LIBRARY_STEPS}");
 }
 
-/// A `\clist_map_inline:nn` over 400 of the document's items runs past the
-/// line budget. Wherever the cut lands, l3clist's list below it holds the
-/// items not mapped yet beside its own tokens. The cut drops the whole map,
-/// so its line costs one budget. The bug: a library list holding document
-/// tokens was kept as if it called the document's text, so the map read on
-/// with its outer calls gone, over the rest of the items, until the budget
-/// cut it a second time (on TL2026 the l3fp parser of
-/// [`cut_inside_library_call_drops_the_call`] went the same way: 4.0M steps
-/// and 36 paths, where TL2025 cut elsewhere and took 1.9M).
+/// A `\clist_map_inline:nn` over 400 of the document's items runs past the line
+/// budget. Wherever the cut lands, l3clist's list below it holds the unmapped items
+/// beside its own tokens. The cut drops the whole map, so its line costs one budget.
+/// Bug: a library list holding document tokens was kept as if it called the
+/// document's text, so the map read on over the rest of the items until the budget
+/// cut it again (on TL2026 the l3fp parser of [`cut_inside_library_call_drops_the_call`]
+/// went the same way: 4.0M steps and 36 paths, where TL2025 cut elsewhere and took 1.9M).
 #[test]
 fn cut_inside_a_map_over_document_items_drops_the_map() {
     if !installed() {
@@ -873,13 +853,12 @@ fn cut_inside_a_map_over_document_items_drops_the_map() {
     );
 }
 
-/// [`cut_inside_library_call_drops_the_call`], then `\fp_use:N` of the fp
-/// variable the cut widened. Its hull is text of a class, with none of
-/// l3fp's delimiters, so `\__fp_to_decimal:w` runs away to the end of the
-/// file on every arm, each refuted as an arm over unknown text: no path
-/// is left, `\end{document}` was eaten, and `missing-end` is false. The
-/// widened fp keeps its kind's shape (`variable-kind-shape`): the ends
-/// l3fp's constants share around typed text.
+/// [`cut_inside_library_call_drops_the_call`], then `\fp_use:N` of the fp variable
+/// the cut widened. Its hull is class text without l3fp's delimiters, so
+/// `\__fp_to_decimal:w` runs away to the end of the file on every arm: no path is
+/// left, `\end{document}` was eaten, and `missing-end` is false. The widened fp
+/// keeps its kind's shape (`variable-kind-shape`): the ends l3fp's constants share
+/// around typed text.
 #[test]
 fn cut_widened_fp_read_back_reaches_the_end() {
     if !installed() {
@@ -897,14 +876,13 @@ fn cut_widened_fp_read_back_reaches_the_end() {
     assert!(fp.starts_with("\\s__fp \\__fp_chk:w "), "the fp lost its shape: {fp}");
 }
 
-/// Intuition: a cut widens what its region wrote, but a macro whose text
-/// is exactly one known name (microtype's `\MT@font`) stays exactly one of
-/// those names, as a widened text keeps a length all its texts share. So
-/// `\string` of it under `\escapechar=-1` spells the name, and the file
-/// tests read known names (for two names, their shared start). Bug (a thesis, a pgf picture in a
-/// `\savebox` argument cut mid-way): the pointer became "these names, any
-/// number", `\string` printed unknown text, and `\IfFileExists{mt-…}`
-/// forked at every step of l3file (110k forks, cut at the line budget).
+/// Intuition: a cut widens what its region wrote, but a macro whose text is exactly
+/// one known name (microtype's `\MT@font`) stays one of those names, as a widened
+/// text keeps a length all its texts share. So `\string` of it under `\escapechar=-1`
+/// spells the name, and file tests read known names (for two names, their shared
+/// start). Bug (a thesis, a pgf picture in a `\savebox` argument cut mid-way): the
+/// pointer became "these names, any number", `\string` printed unknown text, and
+/// `\IfFileExists{mt-…}` forked at every step of l3file (110k forks, cut at the line budget).
 #[test]
 fn a_cut_keeps_a_pointer_to_one_name() {
     if !installed() {
@@ -937,14 +915,12 @@ fn codes(a: &Analysis) -> Vec<String> {
 
 fixtures! {
     local_package_after_rounded_node_in_box_is_read("input_after_rounded_node", "mwe.tex", "zzlocal.sty");
-    /// Capabilities: typesetting feedback, unknown inputs, termination.
     /// A rounded node around a broken paragraph: no limit, no fork explosion.
     rounded_node_around_a_broken_paragraph_ends("rounded_node_broken_paragraph", "mwe.tex");
     /// pgfmath on a node of unknown width: summarized, never exploding.
     rounded_node_of_unknown_width_ends("rounded_node_unknown_width", "mwe.tex");
-    /// Capabilities: termination, engine.
-    /// A loop over a data file read with `\read`: each data line has its own
-    /// step budget, so cheap lines that add up past one budget are never cut.
+    /// A `\read` loop over a data file: each line has its own step budget, so cheap
+    /// lines that add up past one budget are never cut.
     read_loop_has_a_budget_per_data_line("read_loop_line_budget", "mwe.tex");
 }
 
@@ -982,16 +958,14 @@ fixtures! {
     tikz_halign_node_with_rounded_corners("tikz_halign_node_rounded", "main.tex");
 }
 
-/// Forks the twenty-node loop may take: the upper bound once the learned summaries
-/// replace the digit arms (Root L, W2). Measured on main (2026-11-17): 3869 forks, so
-/// the test is red until then (owner: Root L (W2)).
+/// Fork bound for the twenty-node loop once learned summaries replace the digit arms
+/// (Root L, W2). Main measured 3869 forks on 2026-11-17: red until then (owner: Root L (W2)).
 const TIKZ_LOOP_FORKS: u64 = 543;
 
-/// Twenty nodes of unknown height in a `\foreach`: calls met again with
-/// unknown operands are summarized, at most once each. Bug pinned: pgfmath's
-/// calls were never learned as summaries, so every pass forked its digit arms
-/// again. The fork count is the budget, not seconds: wall clock flips with
-/// the machine's load.
+/// Twenty nodes of unknown height in a `\foreach`: calls met again with unknown
+/// operands are summarized, at most once each. Bug pinned: pgfmath's calls were
+/// never learned, so every pass forked its digit arms again. Budgets are forks,
+/// not seconds: wall clock flips with machine load.
 #[test]
 fn tikz_loop_of_unknown_height_nodes_converges() {
     let Some(a) = check("call_summary_tikz_loop", "main.tex", &[]) else { return };
@@ -999,45 +973,41 @@ fn tikz_loop_of_unknown_height_nodes_converges() {
     assert!(count(&a, "call-summarized") <= 20, "{}", count(&a, "call-summarized"));
 }
 
-/// Nodes of a set text width whose text is inline math, in a picture saved
-/// in a box: the paragraphs keep their height (tex.web §§ 866, 1196), so
-/// no anchor of the picture is unknown and no path parts on one.
+/// Nodes of a set text width with inline math, in a picture saved in a box: the
+/// paragraphs keep their height (tex.web §§ 866, 1196), so no anchor is unknown.
 #[test]
 fn inline_math_nodes_in_a_saved_box_stay_known() {
     let Some(a) = check("inline_math_nodes_in_a_saved_box", "main.tex", &[]) else { return };
     assert_eq!(a.peak_paths, 1, "paths parted");
 }
 
-/// An enumitem inline list in a node of text width: each item is boxed
-/// and unboxed, and `\unhbox` puts its items back (tex.web § 1110), so
-/// the paragraph keeps its height and the fit node no path parts on.
+/// An enumitem inline list in a text-width node: `\unhbox` puts the boxed items
+/// back (tex.web § 1110), so the paragraph keeps its height and no path parts on the fit node.
 #[test]
 fn inline_list_in_a_framed_node_stays_known() {
     let Some(a) = check("inline_list_in_a_framed_node", "main.tex", &[]) else { return };
     assert!(a.peak_paths <= 2, "{} paths", a.peak_paths);
 }
 
-/// Two nodes of text width with siunitx quantities and words whose
-/// ligatures the hyphenating pass breaks by their letters (tex.web § 898):
-/// the paragraphs keep their height, no path parts on the anchors.
+/// Two text-width nodes with siunitx quantities and words whose ligatures the
+/// hyphenating pass breaks by their letters (tex.web § 898): the paragraphs keep their height.
 #[test]
 fn ligature_words_in_framed_nodes_stay_known() {
     let Some(a) = check("ligature_words_in_framed_nodes", "main.tex", &[]) else { return };
     assert!(a.peak_paths <= 2, "{} paths", a.peak_paths);
 }
 
-/// The same with sub- and superscripts, nested and in pairs: the formulas
-/// are rigid, so their paragraphs keep their height (tex.web §§ 756-759).
+/// The same with sub- and superscripts, nested and in pairs: the formulas are rigid,
+/// so their paragraphs keep their height (tex.web §§ 756-759).
 #[test]
 fn inline_math_scripts_in_a_saved_box_stay_known() {
     let Some(a) = check("inline_math_scripts_in_a_saved_box", "main.tex", &[]) else { return };
     assert_eq!(a.peak_paths, 1, "paths parted");
 }
 
-/// A picture in a `center` environment in a parbox, saved in a box: the
-/// paragraph hooks put the indent box back, `\item` takes it with
-/// `\lastbox` (tex.web § 1080), and the box's size is exact, as `pdflatex`
-/// prints it, so the scaled node showing it parses known numbers.
+/// A picture centred in a parbox, saved in a box: `\item` takes the indent box back
+/// with `\lastbox` (tex.web § 1080), so the box's size is exact, as pdflatex prints
+/// it, and the scaled node parses known numbers.
 #[test]
 fn centered_picture_in_a_saved_parbox_has_its_exact_size() {
     let Some(a) = check("centered_picture_in_a_saved_parbox", "main.tex", &[]) else { return };
@@ -1056,34 +1026,30 @@ fixtures! {
 }
 
 peak_fixtures! {
-    /// An inline listing with a two-character literate, through a macro
-    /// argument, whose break mark and literate load math fonts at a new size:
-    /// its lost space stays exact, so no conditional on it parts paths.
+    /// An inline listing with a two-character literate passed through a macro argument:
+    /// its break mark and literate load math fonts at a new size, so its lost space
+    /// stays exact and no conditional on it parts paths.
     inline_listing_with_two_char_literate_converges("inline_listing_two_char_literate", "main.tex");
 }
 
 fixtures! {
-    /// A quotation in a small-font node with a frame fitted around it: its
-    /// size stays known (tex.web §§ 1034-1036, 1375).
+    /// A quotation in a small-font node with a fitted frame: its size stays known (tex.web §§ 1034-1036, 1375).
     tikz_fit_around_quotation_node("tikz_fit_enquote_small_node", "main.tex");
-    /// A rounded node of finite-stretch centred lines that may break more than
-    /// one way: pgfmath runs on its uncertain height and must not explode.
+    /// A rounded node of finite-stretch lines that may break more than one way:
+    /// pgfmath runs on an uncertain height and must not explode.
     tikz_rounded_node_of_uncertain_lines("tikz_rounded_node_uncertain_lines", "main.tex");
-    /// `\date{\today}` in the body with hyperref and siunitx raises no error:
-    /// satex's own rendering of the date is no part of the run.
+    /// `\date{\today}` with hyperref and siunitx raises no error: satex's rendering of the date is no part of the run.
     date_today_with_siunitx_units("date_today_siunitx", "main.tex");
 }
 
-/// Rounding never stalls: pgfmath's `round`, `floor` and `int`, and
-/// `\pgfprocessround` on a rounded-corner path, over a dimension of any
-/// sign and over one in an interval. Each costs at most a million steps
-/// over the same preamble, keeps at most 3 paths, and a bounded operand
-/// gives a bounded result (`\the` of a dimension in an interval keeps it
-/// through text, tex.web §§ 103, 448). One test per document, so the
-/// failing one is named.
 /// Steps one rounding document may take over its control.
 const ROUND_STEPS: u64 = 1_000_000;
 
+/// Rounding never stalls: pgfmath's `round`, `floor` and `int`, and `\pgfprocessround`
+/// on a rounded-corner path, over a dimension of any sign or in an interval. Each
+/// stays within `ROUND_STEPS` over its control and 3 paths, and a bounded operand
+/// gives a bounded result (`\the` of an interval dimension keeps it through text,
+/// tex.web §§ 103, 448). One test per document, so the failing one is named.
 fn rounding_ends_bounded(main: &str) {
     let Some(control) = check("round_unknown_dimension", "control.tex", &[]) else { return };
     let Some(a) = check("round_unknown_dimension", main, &[]) else { return };
@@ -1132,9 +1098,9 @@ fn rounding_corners_at_unknown_points_raises_nothing() {
     check("round_unknown_dimension", "round_unknown.tex", &[]);
 }
 
-/// Forks an arrow to a node of unknown width may take: on 2026-11-10 it
-/// took 2.7k (`\draw`) and 10.2k (`\graph`). Letting a running arm join
-/// once no arm of its split waits elsewhere gave 1.4k and 1.6k.
+/// Forks an arrow to a node of unknown width may take: on 2026-11-10 it took 2.7k
+/// (`\draw`) and 10.2k (`\graph`). Letting a running arm join once no arm of its split
+/// waits elsewhere gave 1.4k and 1.6k.
 const ARROW_FORKS: u64 = 2_000;
 
 /// An arrow to a node of unknown width ends at the node's border:
@@ -1162,16 +1128,16 @@ fn graph_arrow_to_a_node_of_unknown_width_joins_its_digit_arms() {
     arrow_joins_its_digit_arms("graph.tex");
 }
 
-/// Forks one `\pgfmathdivide@` of two intervals may take. Its digit arms split on the
-/// quotient's digits: 227 forks today (Root L, W2). A single division is a handful of arms.
+/// Forks one `\pgfmathdivide@` of two intervals may take: its digit arms split on the
+/// quotient's digits, 227 today (Root L, W2). A single division should take a handful.
 const DIVIDE_FORKS: u64 = 20;
 
 /// Forks one `\pgfmathreciprocal@` of an interval may take (6: its zero and size tests).
 const RECIPROCAL_FORKS: u64 = 10;
 
 /// One `\pgfmathdivide@` of two random dimensions in a box. Bug pinned: the long
-/// division walks the dividend's unknown digits and forks per arm (227 forks); the
-/// result should be one typed number. RED (owner: Root L (W2)).
+/// division walks the dividend's unknown digits and forks per arm (227); the result
+/// should be one typed number. RED (owner: Root L (W2)).
 #[test]
 fn one_pgfmath_divide_of_two_intervals_stays_on_few_forks() {
     let Some(a) = check("pgfmath_divide_of_intervals", "div1.tex", &[]) else { return };
@@ -1217,12 +1183,11 @@ fn a_breakable_blanker_box_around_a_rule_of_unknown_height_ends() {
     check("tcolorbox_unknown_height_hang", "main.tex", &[]);
 }
 
-/// The same box, for termination alone. Its drawing forks at tcolorbox's own
-/// tests, and every such sibling path meets the conditionals of pgf's node
-/// code once. Bug pinned: each arrival counted as a pass of a loop there, so
-/// node code was summarized mid-picture: 229 paths, `limits.line_steps` at
-/// `\end{sbx}`, then an endless `\clearpage` at the end. A pass is now
-/// counted along the path that made it.
+/// The same box, for termination alone. Its drawing forks at tcolorbox's tests,
+/// and each sibling path meets pgf's node conditionals once. Bug pinned: each
+/// arrival counted as a loop pass, so node code was summarized mid-picture (229
+/// paths, `limits.line_steps` at `\end{sbx}`, then an endless `\clearpage`). A
+/// pass is now counted along the path that made it.
 #[test]
 fn a_breakable_blanker_box_of_unknown_height_is_no_loop_of_its_sibling_paths() {
     let Some((a, ..)) = analyzed("tcolorbox_unknown_height_hang", "main.tex", |_| {}) else { return };
@@ -1232,7 +1197,6 @@ fn a_breakable_blanker_box_of_unknown_height_is_no_loop_of_its_sibling_paths() {
     assert!(a.peak_paths <= SPLIT_BOX_PATHS, "{} paths", a.peak_paths);
 }
 
-/// Capabilities: typesetting feedback, global state, termination.
 /// `\clearnotecolumns` loops over `\clearpage` while a note may be left:
 /// the paths must not grow with the number of notes in the `.slnc` file.
 #[test]
@@ -1371,9 +1335,9 @@ fn a_choice_while_a_page_is_made_takes_one_arm_past_its_budget() {
 
 /// Intuition: where a mark lands on the page is layout, so a saved position is assumed
 /// (`position-assumed`): marks compare as one point and soulpos finds each underline on one line.
-/// Bug: positions were any number. Run 1 parted a path per pair of marks soulpos compared, its
-/// `.upb` held one of several segment lists, and run 2 parted a path per underline that read it:
-/// 1.3k forks against 22, at a thesis 287 paths at once and the time limit.
+/// Bug: positions were any number. Run 1 parted a path per pair of marks soulpos compared, and
+/// run 2 one per underline that read the `.upb`: 1.3k forks against 22, at a thesis 287 paths
+/// at once and the time limit.
 #[test]
 fn underlines_at_saved_positions_cost_no_more_in_the_second_run() {
     if !installed() {
@@ -1553,13 +1517,12 @@ fn pgfmath_rand_under_an_unknown_clock_reaches_the_end() {
     assert!(dropped.is_empty(), "{dropped:?}");
 }
 
-/// Pages that move in the third run become intervals, and biblatex's back
-/// reference lists of pages that may be equal fork. A build that cannot
-/// settle says so: it ends where a run wrote `.aux` lines it does not know
-/// (a later run would read less). A cut that widens only its own recursion
-/// keeps the pages known, and the build settles within `limits.build_runs`. Bug pinned: the
-/// fifth run read the unknown tail and a thesis spent its whole budget there,
-/// and a build stopped at its run limit without a word.
+/// Pages that move in the third run become intervals, and biblatex's back reference
+/// lists of possibly equal pages fork. A build that cannot settle says so: it ends where
+/// a run wrote `.aux` lines it does not know. A cut that widens only its own recursion
+/// keeps pages known, so the build settles within `limits.build_runs`. Bug pinned: the
+/// fifth run read the unknown tail, a thesis spent its whole budget there, and a build
+/// hit its run limit without a word.
 #[test]
 fn a_build_ends_where_its_files_get_less_known() {
     if !installed() {
@@ -1584,11 +1547,10 @@ fn back_references_of_moving_pages_raise_no_error() {
     check("biblatex_backref_moving_pages", "main.tex", &[]);
 }
 
-/// A note column computes each note's room from the page's height minus the
-/// note's saved position. The assumed position is the page's middle, so the
-/// notes fit and the build settles. Bug pinned: positions read as 0 put every
-/// note at the page's foot, the column carried a note to the next page, and
-/// each build run added a page (a thesis never settled and widened its pages).
+/// A note column computes each note's room from the page's height minus the note's
+/// saved position. The assumed position is the page's middle, so notes fit and the
+/// build settles. Bug pinned: positions read as 0 put every note at the page's foot,
+/// the column carried a note to the next page, and each build run added a page.
 #[test]
 fn note_column_pages_settle() {
     if !installed() {

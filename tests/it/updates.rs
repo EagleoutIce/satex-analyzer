@@ -120,10 +120,9 @@ fn a_stale_record_is_never_current() {
     assert_eq!(field(&row, "status"), "unknown", "{row:?}");
 }
 
-/// Intuition: both releases run alone with the package, and their definitions are compared by
-/// meaning: a new command and option are added, a dropped one removed, a new body or arity
-/// changed, an unchanged environment absent. Pins: changes from runs, not from a text diff
-/// (both files differ on every `\ProvidesPackage` line).
+/// Intuition: both releases run alone with the package, and their definitions are compared by meaning:
+/// added or dropped commands and options, changed bodies or arities, an unchanged environment absent.
+/// Pins: changes come from runs, not a text diff (both files differ on every `\ProvidesPackage` line).
 #[test]
 fn changes_come_from_running_both_releases() {
     if !crate::support::installed() {

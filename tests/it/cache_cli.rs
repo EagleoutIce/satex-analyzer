@@ -13,8 +13,8 @@ fn project(tag: &str) -> std::path::PathBuf {
     dir
 }
 
-/// `satex cache` and `satex cache status` report the kernel and the caches;
-/// a project's own document is never read for that. Bug pinned: in a thesis
+/// `satex cache` and `satex cache status` report the kernel and the caches. A
+/// project's own document is never read for that. Bug pinned: in a thesis
 /// folder `satex cache` analyzed the whole thesis first, and `cache status`
 /// failed with "no format was read".
 #[test]
@@ -57,11 +57,11 @@ fn cache_status_builds_no_kernel_cache() {
     assert!(built.filter(|e| e.file_name().to_string_lossy().starts_with("format-")).count() == 0);
 }
 
-/// `satex cache status` names the kernel caches it finds by their file names: those of this
-/// build, with their size, in text and in JSON, and no kernel of another build. Bug pinned:
-/// status described the kernel the run had interpreted, so it said nothing of what the
-/// directory held and built what it lacked. The files here are stand-ins: status must not
-/// open them.
+/// `satex cache status` names the kernel caches it finds by their file names:
+/// those of this build, with their size, in text and in JSON, and no kernel of
+/// another build. Bug pinned: status described the kernel the run had
+/// interpreted, so it said nothing of what the directory held and built what it
+/// lacked. The files here are stand-ins: status must not open them.
 #[test]
 fn cache_status_lists_the_kernel_caches_of_this_build_by_file_name() {
     let dir = project("status-found");
@@ -90,8 +90,8 @@ fn cache_status_lists_the_kernel_caches_of_this_build_by_file_name() {
     assert_eq!(json["key"], key);
 }
 
-/// Intuition: asking for a package that has no cache says so once, about that package. Bug pinned:
-/// `satex cache show nopkg` first said "no package cached" while other packages were cached.
+/// Asking for a package without a cache says so once, about that package. Bug
+/// pinned: `satex cache show nopkg` said "no package cached" while other packages were cached.
 #[test]
 fn cache_show_of_a_missing_package_names_only_it() {
     let dir = project("show-missing");

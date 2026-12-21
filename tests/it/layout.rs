@@ -1,6 +1,5 @@
-//! The preflight rules: lines, boxes and pictures TeX packs wider than they
-//! may be, reported by the amount TeX writes to its log, and quiet wherever
-//! a width is not known.
+//! Preflight rules for lines, boxes and pictures wider than allowed. The
+//! amounts match TeX's log; silent where a width is unknown.
 
 use crate::support::installed;
 use satex::analysis::machine::Machine;
@@ -38,9 +37,8 @@ fn found(name: &str, body: &str) -> Vec<String> {
     out
 }
 
-/// An `\hbox to` whose kern passes its width by `excess` (the pdflatex log's
-/// `Overfull \hbox (12.0pt too wide) detected at line 4`); shrinkable glue
-/// takes its shrink off. Pins the § 664 arithmetic: natural less shrink.
+/// An `\hbox to` overfull by `excess` (pdflatex: `Overfull \hbox (12.0pt too
+/// wide)`). Shrink is taken off first, per § 664.
 #[test]
 fn an_hbox_too_narrow_for_its_material_is_reported_by_its_excess() {
     if !installed() {
@@ -55,9 +53,8 @@ fn an_hbox_too_narrow_for_its_material_is_reported_by_its_excess() {
     );
 }
 
-/// What TeX does not report stays quiet: infinite shrink (`\hss`, as
-/// `\makebox[w]` uses), an excess within `\hfuzz`, and a box that fits.
-/// Mutations of the case above, each of which flips TeX's verdict.
+/// Quiet where TeX is quiet: infinite shrink (`\hss`), excess within
+/// `\hfuzz`, a fitting box. Each is a mutation of the case above.
 #[test]
 fn boxes_tex_does_not_report_are_quiet() {
     if !installed() {
@@ -73,9 +70,8 @@ fn boxes_tex_does_not_report_are_quiet() {
     }
 }
 
-/// A rule wider than the line: the rule itself sticks out by how far it
-/// passes `\linewidth`. The overfull line it makes is the same finding, so
-/// it is not reported again; a line overfull by a kern still is.
+/// A rule wider than the line sticks out by its excess. Its overfull line is
+/// the same finding, reported once; a kern-made overfull line still counts.
 #[test]
 fn a_rule_wider_than_the_line_is_reported_once() {
     if !installed() {
@@ -87,12 +83,11 @@ fn a_rule_wider_than_the_line_is_reported_once() {
     assert_eq!(kern, ["overfull-line 5: a line of the paragraph ending here is 12.0pt too wide for its 345.0pt line"]);
 }
 
-/// Paragraph shapes (pdflatex logs each as noted): a uniform `\parshape`
-/// packs to its one length (12.0pt), and so does the line breaker here.
-/// `\hangindent` and a `\parshape` of differing lines (5.0pt, 50.0pt in
-/// the log) are not followed, so quiet. A final `\hss` goes before the
-/// break (§ 816): 5.0pt. One mid-line is infinite shrink, an error after
-/// which TeX takes it as finite (§ 826): 9.2778pt.
+/// Paragraph shapes, checked against pdflatex's log. A uniform `\parshape`
+/// is followed (12.0pt). `\hangindent` and differing `\parshape` lines (5.0pt,
+/// 50.0pt in the log) are not, so quiet. A final `\hss` ends the line (§ 816:
+/// 5.0pt). A mid-line one is infinite shrink, which TeX takes as finite after
+/// an error (§ 826: 9.2778pt).
 #[test]
 fn shaped_paragraphs_report_only_what_is_followed() {
     if !installed() {
@@ -114,10 +109,9 @@ fn shaped_paragraphs_report_only_what_is_followed() {
     }
 }
 
-/// TeX hyphenates a long word at the line's end rather than letting it
-/// stick out (its second pass, § 863): pdflatex logs nothing for this
-/// paragraph, and satex, hyphenating with the same patterns or not
-/// following the word, stays quiet.
+/// TeX hyphenates a long word at the line end (its second pass, § 863), so
+/// pdflatex logs nothing. satex, hyphenating with the same patterns or not
+/// following the word, stays quiet too.
 #[test]
 fn a_word_tex_hyphenates_is_quiet() {
     if !installed() {
@@ -127,9 +121,8 @@ fn a_word_tex_hyphenates_is_quiet() {
     assert_eq!(found("hyphen", body), Vec::<String>::new());
 }
 
-/// § 664: a box is overfull only where its finite shrink falls short, so
-/// a negative `\hfuzz` reports neither a box of infinite shrink nor an
-/// empty one, which pdflatex leaves out of its log too.
+/// § 664: a box is overfull only where its finite shrink falls short. A
+/// negative `\hfuzz` reports no infinite-shrink or empty box, as pdflatex.
 #[test]
 fn a_negative_hfuzz_reports_no_box_that_fits() {
     if !installed() {
@@ -160,8 +153,8 @@ fn overfull_facts_survive_the_cache_encoding() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// A width satex cannot know, a random one, or a wide arm of a conditional
-/// it cannot decide: no report, never a guess. Pins the soundness gate.
+/// Unknown widths, or a wide arm of an undecided conditional: no report,
+/// never a guess. Pins the soundness gate.
 #[test]
 fn unknown_widths_are_never_guessed() {
     if !installed() {
@@ -176,8 +169,8 @@ fn unknown_widths_are_never_guessed() {
     }
 }
 
-/// An `\includegraphics` whose `width=` passes the line gets the edit to
-/// `width=\linewidth`, over the value alone; other keys get advice only.
+/// A too-wide `\includegraphics` gets the edit `width=\linewidth` on the
+/// value alone. Other keys get advice only.
 #[test]
 fn a_too_wide_picture_gets_linewidth() {
     if !installed() {
@@ -195,8 +188,7 @@ fn a_too_wide_picture_gets_linewidth() {
     let start = edit["start"]["col"].as_u64().unwrap();
     let end = edit["end"]["col"].as_u64().unwrap();
     assert_eq!(end - start, width.len() as u64, "{edit}");
-    // Keys that change what `width=` means, or that satex does not know, and
-    // a comment that could hide a key: advice only.
+    // Keys that change what `width=` means, unknown keys, a hiding comment: advice only.
     for options in ["angle=0,", "xscale=1,", "% height=1cm\n"] {
         let body = format!("\\noindent\\includegraphics[{options}width={width}]{{example-image}}\n");
         let turned = records("turned", &body);

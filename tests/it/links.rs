@@ -1,6 +1,5 @@
-//! The link rules: DOIs in every spelling, URLs as written, what the bibliography style
-//! prints of an entry's links (learnt from the run: biblatex's options, the `.bst`'s
-//! functions), and whether a link still leads somewhere, against a local HTTP server.
+//! Link rules: DOI spellings, URLs as written, the links a bibliography style prints (read from the run),
+//! and whether a link still leads somewhere, checked against a local HTTP server.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -12,10 +11,8 @@ use satex::plugins::links::{doi, doi_key, doi_of_url, valid_doi};
 use satex::project::config::{Config, Load};
 use satex::queries::query::Record;
 
-/// Intuition: a DOI is one name however a database or a document writes it. Every spelling
-/// of one DOI, built from each prefix, encoding, case, bracing and trailing mark, reads as
-/// the same DOI. Pins the old reader, which kept `%2F`, braces, `doi:` with a space after it
-/// and a closing parenthesis, so that one work under two spellings was two works.
+/// Every spelling of one DOI (each prefix, encoding, case, bracing, trailing mark) reads as the same DOI.
+/// Pins the old reader, which kept `%2F`, braces, `doi:` with a space and a closing parenthesis, so one work was two.
 #[test]
 fn every_spelling_of_a_doi_reads_as_that_doi() {
     let dois = [
@@ -61,8 +58,8 @@ fn every_spelling_of_a_doi_reads_as_that_doi() {
     }
 }
 
-/// Intuition: what is no DOI is not read as one, and what reads as one but breaks the
-/// syntax is invalid. Pins `10.` inside a host or a number taken for a DOI.
+/// What is no DOI is not read as one, and what reads as one but breaks the syntax is invalid.
+/// Pins `10.` inside a host or a number taken for a DOI.
 #[test]
 fn what_is_no_doi() {
     for text in ["", "10.1000", "see 210.1000/x", "https://example.org/a10.1000/x", "10./x", "10.1000/"] {
@@ -73,8 +70,8 @@ fn what_is_no_doi() {
     }
 }
 
-/// Intuition: a URL is a DOI's link on the resolver's host or a subdomain of it, never on a
-/// host that merely contains its name. Pins `notdoi.org` read as the resolver.
+/// A URL is a DOI's link only on the resolver's host or a subdomain of it, never on a host that merely contains its name.
+/// Pins `notdoi.org` read as the resolver.
 #[test]
 fn resolver_links_name_their_doi() {
     let r = "https://doi.org/";
@@ -104,8 +101,8 @@ fn lint_at(dir: &std::path::Path, preamble: &str, body: &str, bib: &str, adjust:
     let source = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
     std::fs::write(&path, &source).unwrap();
     std::fs::write(dir.join("refs.bib"), bib).unwrap();
-    // The suite's caches: a cache of the test's own built the kernel, article and biblatex
-    // anew for every call, minutes of each test, and no rule here is about caching.
+    // The suite's caches: a cache of the test's own would rebuild the kernel, article and biblatex per call (minutes).
+    // No rule here is about caching.
     let mut cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
     adjust(&mut cfg);
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
@@ -124,9 +121,8 @@ fn biblatex(options: &str) -> String {
     format!("\\usepackage[{options}]{{biblatex}}\n\\addbibresource{{refs.bib}}")
 }
 
-/// Intuition: the same link printed twice is found where the style prints both. biblatex
-/// prints `doi` and `url` by default: reported, and the fix deletes the `url`. With
-/// `url=false` or `doi=false`, globally or per entry type, it prints one: not reported.
+/// The same link printed twice is reported where the style prints both (biblatex prints `doi` and `url` by default,
+/// and the fix deletes the `url`). With `url=false` or `doi=false`, globally or per entry type, it is not reported.
 /// Pins reading the options from the run (etoolbox's `bbx:url` toggle, the type options).
 #[test]
 fn biblatex_prints_doi_and_url_twice_only_when_both_options_are_on() {
@@ -151,9 +147,9 @@ fn biblatex_prints_doi_and_url_twice_only_when_both_options_are_on() {
     assert!(messages(&found, "redundant-url").is_empty(), "{found:#?}");
 }
 
-/// Intuition: a link the style never prints is lost, and the finding names the option that
-/// shows it. biblatex with `doi=false,url=false`: one note naming both options. With them
-/// on: none. Pins a `url`/`doi` silently dropped from the bibliography.
+/// A link the style never prints is lost, and the finding names the option that shows it: with
+/// `doi=false,url=false` one note names both options, with them on there is none.
+/// Pins a `url`/`doi` silently dropped from the bibliography.
 #[test]
 fn biblatex_with_link_options_off_loses_the_link() {
     let cite = "\\cite{a}\n\\printbibliography";
@@ -175,10 +171,9 @@ fn bibtex(name: &str, style: &str, bib: &str) -> Vec<Record> {
     lint(name, "", &body, bib, |_| {})
 }
 
-/// Intuition: what a `.bst` prints is what its function for the type reads. `plain.bst`
-/// reads neither `doi` nor `url`: the links are lost. `plainnat.bst` and `abbrvnat.bst`
-/// read both: the resolver link in `url` is printed twice. Pins naming styles instead of
-/// reading the style the run used. Skipped where the installation lacks a style.
+/// What a `.bst` prints is what its function for the type reads: `plain.bst` reads neither `doi` nor `url`,
+/// `plainnat.bst` and `abbrvnat.bst` both (the resolver link printed twice).
+/// Pins naming styles instead of reading the style the run used. Skipped where the installation lacks a style.
 #[test]
 fn a_bst_prints_what_its_functions_read() {
     for style in ["plain", "unsrt"] {
@@ -199,9 +194,8 @@ fn a_bst_prints_what_its_functions_read() {
     }
 }
 
-/// Intuition: a `doi` holding a link and a `url` holding the only DOI are both fixed toward
-/// the field the style prints. Pins the doubled resolver (`https://doi.org/https://doi.org/…`)
-/// and a DOI printed as a plain URL.
+/// A `doi` holding a link and a `url` holding the only DOI are both fixed toward the field the style prints.
+/// Pins the doubled resolver (`https://doi.org/https://doi.org/…`) and a DOI printed as a plain URL.
 #[test]
 fn doi_fields_hold_the_bare_doi() {
     let cite = "\\cite{a}\n\\printbibliography";
@@ -223,9 +217,9 @@ fn doi_fields_hold_the_bare_doi() {
     assert_eq!(edits, ["doi", "{10.1000/xyz}"]);
 }
 
-/// Intuition: a URL that cannot link where it reads is found where it is written. Pins
-/// `www.` links made relative file links, spaces, `\_` in a verbatim `url` field, and a `%`
-/// in `\url` inside a footnote, where TeX takes it for a comment before `\url` runs.
+/// A URL that cannot link where it reads is found where it is written.
+/// Pins `www.` links made relative file links, spaces, `\_` in a verbatim `url` field, and a `%` in `\url`
+/// inside a footnote (TeX takes it for a comment before `\url` runs).
 #[test]
 fn malformed_urls_in_the_document_and_the_database() {
     let body = "\\url{www.example.org}\n\\url{https://example.org/a b}\n\\footnote{\\url{https://example.org/100%25}}\n}}\n\\footnote{\\url{https://example.org/#top}}\n\\url{https://example.org/100%25}\n\\cite{a}\n\\printbibliography";
@@ -255,9 +249,8 @@ fn a_link_given_by_a_macro_is_not_judged_by_its_source() {
     assert!(messages(&found, "malformed-url").is_empty(), "{found:#?}");
 }
 
-/// Intuition: a link may go on over a line end that a `%` takes away, and its second line is as
-/// little a formula as its first. Bug pinned: such a link was said to hold a space, and the `_` of
-/// its second line to need braces.
+/// A link may run over a line end that a `%` takes away, and its second line is as little a formula as its first.
+/// Pins a link wrongly said to hold a space, and the `_` of its second line wrongly said to need braces.
 #[test]
 fn a_link_goes_on_over_a_commented_line_end() {
     let body =
@@ -271,9 +264,8 @@ fn a_link_goes_on_over_a_commented_line_end() {
     assert_eq!(scripts.len(), 1, "only the formula's: {scripts:#?}");
 }
 
-/// Intuition: `#1` of a macro's own text is its parameter, and TeX puts the link the caller wrote
-/// there. Pins `\url{#1}` inside another command's argument in a `\newcommand`, reported as an
-/// unescaped `#`. A link written out in such a macro is still checked.
+/// `#1` of a macro's own text is its parameter, and TeX puts the link the caller wrote there.
+/// Pins `\url{#1}` in a `\newcommand` argument, reported as an unescaped `#`. A link written out in such a macro is still checked.
 #[test]
 fn a_macros_parameter_is_no_part_of_a_link() {
     let preamble = "\\usepackage{hyperref}\n\\newcommand*\\wrapped[2]{\\emph{#1 (#2)}}\n\
@@ -292,12 +284,11 @@ fn a_macros_parameter_is_no_part_of_a_link() {
     assert_eq!(said.len(), 2, "{said:#?}");
 }
 
-/// Intuition: whether `\url` reads its link verbatim is a fact of the run, not of the bytes before
-/// it: TeX tokenized the link before `\url` ran exactly when the call stands in a token list (an
-/// argument). The same `#` link is put after every neighbour that fooled a byte scan (a `{` or
-/// `%` inside `\verb`, an open group, `\item`'s lookahead, a non-ASCII line, an `\input` file) and
-/// is clean there, and into arguments (`\emph`, `\footnote`, `\section`) where it is reported.
-/// Bug pinned: a `{` in `\verb|\textbf{|` kept a later top-level `\url` "in an argument".
+/// Whether `\url` reads its link verbatim is a fact of the run, not of the bytes before it:
+/// TeX tokenized the link before `\url` ran only when the call stands in an argument.
+/// The same `#` link after each neighbour that fooled a byte scan (`\verb`, an open group, `\item`, a non-ASCII line,
+/// an `\input`) is clean there, and reported in arguments (`\emph`, `\footnote`, `\section`).
+/// Pins a `{` in `\verb|\textbf{|` keeping a later top-level `\url` "in an argument".
 #[test]
 fn a_url_is_nested_only_where_the_run_read_it_as_an_argument() {
     let link = "\\url{https://d.org/x#y}";
@@ -400,10 +391,9 @@ fn linked(server: &Server) -> (String, String) {
     (body, bib)
 }
 
-/// Intuition: with the network on, each link gets what its host says: dead at 404, moved (with a fix to the end of the chain) only through
-/// permanent redirects, fine through a temporary one or a GET where HEAD is refused, a note
-/// where no answer comes in time. A DOI is dead where the resolver says 404. Pins every
-/// branch of the checker against a server on this machine, never the internet.
+/// With the network on, each link gets what its host says: dead at 404, moved (fix to the chain's end) only through
+/// permanent redirects, fine through a temporary one or a GET where HEAD is refused, a note when no answer comes in time.
+/// A DOI is dead where the resolver says 404. Pins every branch against a server on this machine, never the internet.
 #[test]
 fn the_hosts_answers_make_the_findings() {
     let server = serve();
@@ -443,9 +433,8 @@ fn the_hosts_answers_make_the_findings() {
     assert_eq!(fix["applicability"], "unsafe");
 }
 
-/// Intuition: with `lints.links.network` off, as by default, the link rules ask no host and
-/// say nothing, and a project's `satex.yaml` cannot turn the switch on. Pins a lint that
-/// reaches the network unasked: the server counts every connection.
+/// With `lints.links.network` off (the default), the link rules ask no host, and a project's `satex.yaml` cannot turn it on.
+/// Pins a lint that reaches the network unasked: the server counts every connection.
 #[test]
 fn with_the_network_off_no_host_is_asked() {
     let server = serve();

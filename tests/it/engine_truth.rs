@@ -1,8 +1,7 @@
-//! Engine truth for the classes behind unicode-math under XeTeX: the engine
-//! a magic comment names brings only its own primitives, `\everyeof` ends an
-//! `\input` file, and a name built from partly unknown text is known by its
-//! prefix and suffix.  Each expectation is what `pdftex -ini -etex` and
-//! `xetex -ini -etex` print for the same input.
+//! Engine truth for the classes behind unicode-math under XeTeX: a magic
+//! comment's engine brings only its own primitives, `\everyeof` ends an
+//! `\input` file, and a name from partly unknown text is known by its prefix
+//! and suffix. Expectations are what `pdftex -ini -etex` and `xetex -ini -etex` print.
 
 use crate::support::PRELUDE;
 use crate::support::defined;
@@ -15,9 +14,8 @@ fn run(source: &str, path: Option<&std::path::Path>, engine: Option<Engine>) -> 
     Machine::analyze(source, path, &cfg)
 }
 
-// `PRELUDE` (INITEX catcodes, tex.web § 232): each probe
-// below carries this prelude in its own source, so a probe stays
-// byte-identical to what `pdftex -ini -etex`/`xetex -ini -etex` would see.
+// `PRELUDE` is the INITEX catcodes (tex.web § 232). Each probe carries it, so
+// the probe is byte-identical to what `pdftex`/`xetex -ini -etex` sees.
 
 fn body(analysis: &Analysis, name: &str) -> String {
     let def = analysis.facts.defs.iter().rev().find(|d| analysis.interner.name(d.name) == name).unwrap();
@@ -26,8 +24,8 @@ fn body(analysis: &Analysis, name: &str) -> String {
 
 #[test]
 fn a_magic_comment_engine_has_only_its_own_primitives() {
-    // xetex: `\pdftexversion` is undefined.  The magic comment must stay the
-    // first thing on its own line, so the prelude gets a line of its own.
+    // xetex: `\pdftexversion` is undefined. The magic comment must be the first
+    // thing on its line, so the prelude gets its own.
     let source = format!(
         "% !TEX program = xetex\n{PRELUDE}\\ifdefined\\pdftexversion\\def\\bad{{}}\\fi\\ifdefined\\XeTeXversion\\def\\good{{}}\\fi\n"
     );
@@ -55,9 +53,8 @@ fn everyeof_is_read_before_an_input_file_ends() {
 
 #[test]
 fn a_name_from_unknown_text_keeps_its_prefix_and_suffix() {
-    // `\pdfuniformdeviate` is unknown to satex; the name it helps build
-    // begins `MT@inh@` and ends `@x`, so `\zzz` stays undefined while
-    // `\MT@inh@3@x` may be defined.
+    // `\pdfuniformdeviate` is unknown to satex, so the name begins `MT@inh@`
+    // and ends `@x`: `\zzz` stays undefined, `\MT@inh@3@x` may be defined.
     let source = format!(
         "{PRELUDE}\\catcode`@=11 \\expandafter\\def\\csname MT@inh@\\the\\pdfelapsedtime @x\\endcsname{{}}\
 \\ifdefined\\zzz\\def\\bad{{}}\\fi\\ifdefined\\@nil\\def\\bad{{}}\\fi\
@@ -93,9 +90,8 @@ fn the_last_line_of_a_file_without_a_newline_gets_the_endlinechar() {
 
 #[test]
 fn a_command_lua_defines_runs_its_function() {
-    // luatex -ini: `\a=macro:->10-1:4::`.  expl3.lua's shape: a forwarding
-    // `luacmd`, module-level locals bound to the token library, and a local
-    // function asking kpathsea and LuaFileSystem for a file's size.
+    // luatex -ini: `\a=macro:->10-1:4::`. The shape of expl3.lua: a forwarding
+    // `luacmd`, token locals, and a file size from kpathsea and LuaFileSystem.
     let dir = crate::support::tmp_root().join(format!("satex-luacmd-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -373,8 +369,7 @@ b}\endlinechar=13 %
         ),
     ];
     let main = dir.join("main.tex");
-    // The prelude runs before `\input`, so its catcodes reach probe.tex too
-    // (a catcode change is not scoped to the file it is made in).
+    // The prelude's catcodes reach probe.tex too: catcode changes are not scoped to a file.
     let source = format!("{PRELUDE}\\input probe \\relax\n");
     std::fs::write(&main, &source).unwrap();
     for (probe, expected) in cases {
@@ -386,11 +381,10 @@ b}\endlinechar=13 %
 
 #[test]
 fn an_unknown_dimension_prints_as_digits_point_digits_pt() {
-    // pdftex and xetex: `\the` of a dimension is `⟨digits⟩.⟨digits⟩pt`
-    // (tex.web § 103), so `#1.#2\relax` splits it at the point, `#2` ends
-    // in `pt`, and it reads back as a dimension; with `\dimen0=5pt` in place
-    // of `\wd0`: `\one=5`, `\two=0pt`, `\r=5.0pt`.  SaTeX does not typeset, so the
-    // width is unknown, but the shape is the same and nothing runs away.
+    // `\the` of a dimension is `⟨digits⟩.⟨digits⟩pt` (tex.web § 103), so
+    // `#1.#2\relax` splits it at the point. With `\dimen0=5pt` for `\wd0`:
+    // `\one=5`, `\two=0pt`, `\r=5.0pt`. SaTeX does not typeset, so the width is
+    // unknown, but the shape holds and nothing runs away.
     let source = format!(
         "{PRELUDE}\\setbox0\\hbox{{x}}\\dimen0=\\wd0 \\dimen2=\\the\\dimen0 \\edef\\r{{\\the\\dimen2}}\
 \\def\\look#1.#2\\relax{{\\def\\one{{#1}}\\def\\two{{#2}}\\count2=#1 \\dimen4=#1.#2\\relax}}\
@@ -412,8 +406,7 @@ fn an_unknown_dimension_prints_as_digits_point_digits_pt() {
     );
 }
 
-/// What `pdftex -ini -etex` prints as `[…]` messages for `source`, when it
-/// is installed.
+/// The `[…]` messages `pdftex -ini -etex` prints for `source`, if installed.
 fn pdftex_messages(source: &str) -> Option<String> {
     let dir = crate::support::tmp_root().join(format!("satex-truth-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
@@ -431,9 +424,9 @@ fn pdftex_messages(source: &str) -> Option<String> {
 
 #[test]
 fn initex_catcodes_and_unknown_digits_as_characters() {
-    // pdftex: `[12,1,12,12][a][B][c]` — without a format a tab, `$` and `~`
-    // are other; the digits of a number are characters of category 12 to
-    // `\futurelet`, `\ifx`, `\ifcat` and `\if`, whatever the number.
+    // pdftex: `[12,1,12,12][a][B][c]`. Without a format a tab, `$` and `~` are
+    // other, and a number's digits are category 12 characters to `\futurelet`,
+    // `\ifx`, `\ifcat` and `\if`.
     let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \
 \\edef\\A{[\\the\\catcode9,\\the\\catcode`\\{,\\the\\catcode`\\$,\\the\\catcode`\\~]}\
 \\count1=\\pdfuniformdeviate 999 \\edef\\x{\\the\\count1}\
@@ -451,14 +444,13 @@ fn initex_catcodes_and_unknown_digits_as_characters() {
     assert_eq!(got, expected);
 }
 
-/// What `pdftex -ini -etex` writes to its log as `R:…` for `source`, when
-/// it is installed; errors (as "Arithmetic overflow") do not stop it.
+/// The `R:…` log line `pdftex -ini -etex` writes for `source`, if installed.
+/// Errors such as "Arithmetic overflow" do not stop it.
 fn pdftex_result(source: &str) -> Option<String> {
     pdftex_result_in("arith", source)
 }
 
-/// [`pdftex_result`] in a directory of its own, so that probes running side
-/// by side do not read each other's log.
+/// [`pdftex_result`] in its own directory, so parallel probes do not read each other's log.
 fn pdftex_result_in(tag: &str, source: &str) -> Option<String> {
     let dir = crate::support::tmp_root().join(format!("satex-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
@@ -472,15 +464,12 @@ fn pdftex_result_in(tag: &str, source: &str) -> Option<String> {
     Some(log.lines().find_map(|l| l.strip_prefix("R:"))?.to_string())
 }
 
-/// TeX's arithmetic at its edges: `\advance` wraps at 32 bits (counts and
-/// dimensions alike), `\multiply` is `mult_integers`/`nx_plus_y` and
-/// `\divide` `x_over_n` (tex.web §§ 105-106, 1238-1240; an overflow keeps the
-/// register), `trap_zero_glue` (§ 1229), `scan_dimen`'s rounding, units,
-/// `true`, internal units and "Dimension too large" (§§ 102, 448-461), and
-/// e-TeX's `\numexpr`/`\dimexpr`/`\glueexpr` (`add_or_sub`, `quotient`,
-/// `fract`, `nx_plus_y`, overflow making the whole expression 0).  Each
-/// probe sets `\r`; the expectation is what `pdftex -ini -etex` writes for
-/// the same input.
+/// TeX's arithmetic at its edges: `\advance` wraps at 32 bits, `\multiply` and
+/// `\divide` overflow as in tex.web §§ 105-106, 1238-1240 (an overflow keeps
+/// the register), `trap_zero_glue` (§ 1229), `scan_dimen`'s rounding, units,
+/// `true`, "Dimension too large" (§§ 102, 448-461), and e-TeX's `\numexpr`,
+/// `\dimexpr` and `\glueexpr` (overflow makes the whole expression 0). Each
+/// probe sets `\r` to what `pdftex -ini -etex` writes.
 const ARITHMETIC: &[(&str, &str)] = &[
     ("\\count1=2147483647 \\advance\\count1 by 1 \\edef\\r{\\the\\count1}", "-2147483648"),
     ("\\count1=-2147483647 \\advance\\count1 by -2 \\edef\\r{\\the\\count1}", "2147483647"),
@@ -639,8 +628,8 @@ fn arithmetic_is_texs_at_every_edge() {
     let mut wrong = Vec::new();
     for (probe, expected) in ARITHMETIC {
         let source = format!("{PRELUDE}{probe}\\immediate\\write-1{{R:\\r}}\n");
-        // Negating -2^31 overflows in pdftex's C, which each compiler
-        // resolves its own way (clang on macOS: 1073741824 for -2^31/2).
+        // Negating -2^31 overflows in pdftex's C, which compilers resolve differently
+        // (clang on macOS: 1073741824 for -2^31/2).
         if let Some(real) = pdftex_result(&source).filter(|_| !probe.contains("-2147483647 \\advance\\count1")) {
             assert_eq!(real, *expected, "pdftex: {probe}");
         }
@@ -674,10 +663,10 @@ fn a_stream_number_outside_the_four_bit_range_names_stream_zero() {
 }
 
 /// tex.web § 509 (`if_case_code`): while `\ifcase` skips to its arm, a `\fi`
-/// of a conditional the number scan left open pops that one and the skip
-/// goes on, rather than ending the `\ifcase`.  expl3's `\__fp_sanitize:Nw`
-/// depends on it, and without it `\fp_set:Nn \l_tmpa_fp {0}` parses as a
-/// normal number instead of `\c_zero_fp`.
+/// of a conditional the number scan left open pops that one, and the skip
+/// goes on rather than ending the `\ifcase`. expl3's `\__fp_sanitize:Nw`
+/// depends on it: without it, `\fp_set:Nn \l_tmpa_fp {0}` parses as a normal
+/// number, not `\c_zero_fp`.
 #[test]
 fn an_ifcase_pops_the_conditionals_its_number_scan_left_open() {
     // pdftex -ini -etex: `R:three`.
@@ -693,8 +682,8 @@ fn an_ifcase_pops_the_conditionals_its_number_scan_left_open() {
     assert_eq!(body(&analysis, "r"), "three");
 }
 
-/// The Unicode engines read `^^^^0041` and `^^^^^^01f600` as one character, an extension of
-/// tex.web § 352. pdfTeX does not. Each is what the engine gives.
+/// The Unicode engines read `^^^^0041` and `^^^^^^01f600` as one character, an
+/// extension of tex.web § 352. pdfTeX does not.
 #[test]
 fn unicode_engines_read_long_caret_notation() {
     let source = format!("{PRELUDE}\\edef\\R{{\\number`^^^^0041 ,\\number`^^^^^^01f600 ,\\string\\a^^^^0062c}}\n");
@@ -705,9 +694,9 @@ fn unicode_engines_read_long_caret_notation() {
     assert_eq!(body(&run(&source, None, Some(Engine::PdfTeX)), "R"), "30^41 ");
 }
 
-/// `px` is `\pdfpxdimen` in pdfTeX and `\pxdimen` in LuaTeX, which also have `nd` and `nc`. XeTeX
-/// has none of the three and reads points after an error (tex.web § 459). Each is what the engine
-/// gives.
+/// `px` is `\pdfpxdimen` in pdfTeX and `\pxdimen` in LuaTeX, which also have
+/// `nd` and `nc`. XeTeX has none of the three and reads points after an error
+/// (tex.web § 459).
 #[test]
 fn units_are_those_of_the_engine() {
     let source = format!(
@@ -724,8 +713,7 @@ fn units_are_those_of_the_engine() {
     }
 }
 
-/// A job name with a space is quoted in `\jobname`, but not by LuaTeX. Each is what the engine
-/// gives.
+/// A job name with a space is quoted in `\jobname`, but not by LuaTeX.
 #[test]
 fn luatex_leaves_the_job_name_unquoted() {
     let source = format!("{PRELUDE}\\edef\\R{{\\jobname}}\n");

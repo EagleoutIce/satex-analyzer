@@ -1,7 +1,6 @@
-//! Small, single-rule tests for the TeX and e-TeX semantics the interpreter
-//! (`src/engine/exec.rs`, `src/analysis/machine.rs`) models. Each test pins one rule by
-//! defining a macro on one branch and a different one on the other, then
-//! reading the body back.
+//! Single-rule tests for the TeX and e-TeX semantics the interpreter models
+//! (`src/engine/exec.rs`, `src/analysis/machine.rs`). Each defines a macro on one
+//! branch and another on the other, then reads the body back.
 
 use crate::support::{PRELUDE, analyze_plain as analyze, depth_of};
 use crate::support::{body, definition};
@@ -249,12 +248,10 @@ const BODIES: &[crate::support::BodyRow] = &[
         r"\count5=1 {\count5=2 }\edef\a{\the\count5}",
         &[("a", "1")],
     ),
-    // eTeX manual § 3.9: the text is read as a file, so without
-    // `\endlinechar=-1` its line would end in a space, and without the
-    // `\everyeof{\noexpand}` idiom the `\edef` would meet the file's end.
-    // `\def~{active}` must itself run through `\scantokens`: written plainly
-    // in `\test`'s body it would tokenize `~` at `\def\test` time, while it
-    // is still catcode-other (pdftex -ini -etex confirms).
+    // eTeX manual § 3.9: without `\endlinechar=-1` the line ends in a space, and without
+    // `\everyeof{\noexpand}` the `\edef` meets the file's end. `\def~{active}` must run
+    // through `\scantokens` too: plainly in `\test`'s body, `~` tokenizes at `\def\test`
+    // time, while still catcode-other (pdftex -ini -etex confirms).
     (
         "scantokens_retokenizes_under_the_current_catcodes",
         r"\catcode`\~=12 \def\test#1#2{\catcode`\~=13 \endlinechar=-1 \everyeof{\noexpand}\scantokens{#2}\edef\a{\scantokens{#1}}}\test{x~y}{\def~{active}}",
@@ -427,10 +424,8 @@ fn bgroup_egroup_form_a_group() {
 
 #[test]
 fn aftergroup_reinserts_a_token_when_the_group_ends() {
-    // tex.web § 326: the token is read back once the group has already
-    // closed, so it runs at the enclosing depth.
-    // The token is saved, not its meaning: a definition made inside the group
-    // is gone by the time it runs.
+    // tex.web § 326: the saved token runs once the group has closed, at the enclosing depth.
+    // The token is saved, not its meaning: a definition made inside the group is gone by then.
     let analysis = analyze(r"\def\a{\def\seen{yes}}\begingroup\aftergroup\a\endgroup");
     assert_eq!(body(&analysis, "seen"), "yes");
     assert_eq!(depth_of(&analysis, "seen"), Some(0));
@@ -627,9 +622,8 @@ fn engine_only_names(engine: Engine) -> Vec<String> {
     names
 }
 
-/// Ask the engine itself which of `names` it defines as a primitive:
-/// `\meaning` of a primitive is the primitive's own name (The TeXbook,
-/// ch. 20).  Returns `None` when the engine is not installed.
+/// Asks the engine which of `names` it defines as a primitive: `\meaning` of a primitive
+/// is its own name (The TeXbook, ch. 20). Returns `None` when the engine is not installed.
 fn engine_primitives(engine: &str, names: &[String]) -> Option<std::collections::BTreeSet<String>> {
     let binary = engine_binary(engine)?;
     let dir = crate::support::tmp_root().join("satex-engine-probe").join(engine);

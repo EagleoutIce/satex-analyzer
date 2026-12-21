@@ -86,9 +86,8 @@ fn change_notes(source: &str) -> Vec<String> {
         .collect()
 }
 
-/// A description is a sentence of the documentation's prose: it starts and
-/// ends as one, and it is no part of a `\changes`
-/// note (`\changes{v1.0z}{1995/07/13}{… use \cs{relax} in the THEN case}`).
+/// A description is a prose sentence, not a `\changes` note
+/// (`\changes{v1.0z}{1995/07/13}{… use \cs{relax} in the THEN case}`).
 #[test]
 fn descriptions_are_sentences_of_the_prose() {
     let words = |s: &str| {
@@ -109,8 +108,7 @@ fn descriptions_are_sentences_of_the_prose() {
             let Some(at) = &entry.at else { continue };
             let (notes, prose) = notes.entry(at.path.clone()).or_insert_with(|| {
                 let source = std::fs::read_to_string(&at.path).unwrap_or_default();
-                // the prose without its `\changes` lines and command names: a sentence the prose says
-                // itself may repeat its change note
+                // Prose without `\changes` lines and command names: a sentence the prose says may repeat its note.
                 let prose: String = source.lines().filter(|l| !l.contains("\\changes")).collect::<Vec<_>>().join(" ");
                 let prose = prose
                     .split('\\')
@@ -131,9 +129,9 @@ fn descriptions_are_sentences_of_the_prose() {
     }
 }
 
-/// The site's hover cards read `scope --all` of a document loading every package its pages name
-/// (doc/site/build.py `scope_cards`): `\draw` there is tikz-timing's `\let`, yet TikZ owns it and
-/// pgf's manual documents it.
+/// Site hover cards read `scope --all` of a document loading every package its pages name
+/// (doc/site/build.py `scope_cards`). `\draw` there is tikz-timing's `\let`, yet TikZ owns it
+/// and pgf's manual documents it.
 #[test]
 fn site_card_of_draw_names_tikz_and_its_manual() {
     // the manual's source, which TeX Live's docker image leaves out
@@ -163,10 +161,8 @@ fn site_card_of_draw_names_tikz_and_its_manual() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// pgf runs from `tex/latex/pgf` and `tex/generic/pgf`, its manual stands
-/// in `doc/generic/pgf`: a package's documentation may sit under another
-/// format folder. Its `command` and `key` entries document commands and
-/// keys by their pgfkeys path, a key's `(initially …)` note left out.
+/// pgf's manual sits in `doc/generic/pgf`, not beside its code: docs may live under another
+/// format folder. `command` and `key` entries use their pgfkeys path, without `(initially …)`.
 #[test]
 fn pgf_manual_documents_commands_and_keys() {
     let Some(e) = mined("tikz.sty") else { return };
@@ -215,9 +211,8 @@ fn engine_manuals_document_primitives() {
     }
 }
 
-/// tcolorbox documents with `\begin{docCommand}{name}{args}` and its siblings
-/// (also pgfplots-addons, many tcolorbox libraries): the installed manual gives
-/// a command, an environment and a key with their prose.
+/// tcolorbox documents with `\begin{docCommand}{name}{args}` and siblings (also pgfplots-addons
+/// and tcolorbox libraries): commands, environments and keys with their prose.
 #[test]
 fn tcolorbox_manual_documents_commands_environments_keys() {
     let Some(e) = mined("tcolorbox.sty") else { return };
@@ -227,8 +222,7 @@ fn tcolorbox_manual_documents_commands_environments_keys() {
     assert!(e.get("tcbexternal").is_some_and(|x| x.text.is_some()), "{:?}", e.get("tcbexternal"));
 }
 
-/// Packages whose manuals use other common markup are documented too: no
-/// per-package rules, only the markup families the miner knows.
+/// Other common manual markup is mined too, with no per-package rules.
 #[test]
 fn common_packages_get_docs() {
     for (file, name) in

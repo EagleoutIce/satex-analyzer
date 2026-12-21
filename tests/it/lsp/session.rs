@@ -1,5 +1,5 @@
-//! The session itself: the server outlives a client's mistakes, ends as the protocol says, and what
-//! it says at rest is what a fresh server and `satex lint` say of the same files.
+//! The session itself: the server outlives a client's mistakes, ends as the protocol says,
+//! and at rest says what a fresh server and `satex lint` say of the same files.
 
 use super::*;
 use std::collections::BTreeMap;
@@ -115,9 +115,8 @@ fn listed(diagnostics: &Value, name: impl Fn(&Value) -> &Value) -> Vec<String> {
     all
 }
 
-/// Intuition: a frame that can be skipped is the client's mistake, not the end of the session: it is
-/// answered with the protocol's error and the next request is served. Bug it pins: the first bad
-/// frame ended the process with code 1 and nothing after it was answered.
+/// Intuition: a skippable frame is the client's mistake, not the end of the session: it gets the
+/// protocol's error and the next request is served. Bug pinned: the first bad frame ended the process with code 1.
 #[test]
 fn a_bad_frame_is_refused_and_the_session_goes_on() {
     let dir = folder("frames");
@@ -156,9 +155,8 @@ fn a_stream_without_a_frame_border_ends_with_the_reason() {
 }
 
 /// Intuition: the protocol's life cycle. A request outside the session gets an error in plain words,
-/// and the exit code says whether `shutdown` came first. Bugs it pins: a request after `shutdown` was
-/// never answered and ended the server with 1, `exit` alone gave 0, and the error before `initialize`
-/// showed Rust's debug form of the request.
+/// and the exit code says whether `shutdown` came first. Bugs pinned: a request after `shutdown` was
+/// never answered, `exit` alone gave 0, and an error before `initialize` showed Rust's debug form.
 #[test]
 fn a_session_begins_and_ends_as_the_protocol_says() {
     let dir = folder("cycle");
@@ -231,8 +229,8 @@ fn the_settings_are_followed() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: a root runs under the settings of its own folder, as `satex lint` of it does, not under
-/// those of the folder the server started in.
+/// Intuition: a root runs under the settings of its own folder, as `satex lint` of it does, not
+/// under those of the folder the server started in.
 #[test]
 fn each_folder_has_its_own_settings() {
     let dir = folder("folders");
@@ -253,8 +251,7 @@ fn each_folder_has_its_own_settings() {
 }
 
 /// Intuition: a file a run read, or looked for and did not find, is an input. Its edit, deletion,
-/// return and renaming are seen without an edit of the document. Bug it pins: only an edit of the
-/// reader ran it again.
+/// return and renaming are seen without an edit of the document. Bug pinned: only an edit of the reader re-ran it.
 #[test]
 fn files_on_disk_are_followed() {
     let dir = folder("inputs");
@@ -276,11 +273,11 @@ fn files_on_disk_are_followed() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: where a root's run never finds the document's end (an argument left open), the root says
-/// which parts were not read, as `satex lint` does, and an open chapter among them says so too, with no
-/// findings of a run apart from its root. A chapter the document skips on purpose is another matter:
-/// the root is fine. Bug it pins: the root stayed silent and the chapter was told that no root reads it,
-/// with undefined references to labels of the other chapters.
+/// Intuition: where a root's run never finds the document's end (an argument left open), the root
+/// says which parts were not read, as `satex lint` does, and an open chapter among them says so too,
+/// with no findings of a run apart from its root. A chapter the document skips on purpose is fine.
+/// Bug pinned: the root stayed silent and the chapter was told no root reads it, with undefined
+/// references to labels of the other chapters.
 #[test]
 fn a_chapter_its_root_never_came_to_is_not_called_unreachable() {
     let dir = folder("unreached");
@@ -313,11 +310,10 @@ fn rest(server: &mut Server, dir: &Path, open: &[(String, String)], last: &mut B
     last.retain(|uri, _| open.iter().any(|(name, _)| fixture_uri(&dir.join(name)) == *uri));
 }
 
-/// Intuition: what the server says at rest depends on the files and the buffers as they are, never on
-/// how they came to be so. The oracle: a random walk of edits, openings, and of files and settings
-/// made, changed and deleted, and after each few steps the same question to a server started then.
-/// Bugs it pins: build files of an earlier text stayed visible to the next one, and settings and
-/// files on disk were read once.
+/// Intuition: what the server says at rest depends on the files and buffers as they are, never on how
+/// they came to be so. The oracle: a random walk of edits, openings, and file and settings changes,
+/// and after each few steps the same question to a server started fresh. Bugs pinned: build files of
+/// an earlier text stayed visible, and settings and files on disk were read once.
 fn walk(seed: u64) {
     let dir = folder(&format!("walk-{seed}"));
     let mut random = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -410,9 +406,8 @@ fn walk_part(k: usize) {
 }
 
 /// Intuition: the same files on disk, saved buffers: the server and `satex lint` agree, also after a
-/// history of edits. With the kernel, whose `\end{document}` reads the `.aux` back. Bug it pins: a
-/// text edited until it was no document gave one C039 less than a fresh server, as the `.aux` of the
-/// document before was still there.
+/// history of edits, with the kernel whose `\end{document}` reads the `.aux` back. Bug pinned: a text
+/// edited until it was no document gave one C039 less than a fresh server, as the old `.aux` was still there.
 #[test]
 fn a_session_says_what_lint_says() {
     let dir = folder("lint");
@@ -452,8 +447,8 @@ fn a_session_says_what_lint_says() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: findings are shown for open files, so closing one takes its findings back; nothing
-/// would do it later. Bug it pins: a chapter closed and deleted kept its errors for the session.
+/// Intuition: findings are shown for open files, so closing one takes its findings back. Bug pinned:
+/// a chapter closed and deleted kept its errors for the session.
 #[test]
 fn a_closed_file_shows_no_findings() {
     let dir = folder("closed");
@@ -468,8 +463,8 @@ fn a_closed_file_shows_no_findings() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: an editor hides what a server prints, so a `satex.yaml` that does not apply has to be
-/// told as a message, once while it stands. Bug it pins: the fault went to stderr only.
+/// Intuition: an editor hides what a server prints, so a `satex.yaml` that does not apply is told as a
+/// message, once while it stands. Bug pinned: the fault went to stderr only.
 #[test]
 fn settings_that_do_not_apply_are_told_in_the_editor() {
     let dir = folder("settings-told");

@@ -1,7 +1,6 @@
-//! The spacing rules, checked as a cycle: a clean document gets one known
-//! mistake, the rule finds it, and its fix gives the clean document back,
-//! byte for byte. A fix that only silences its finding, or writes another
-//! spelling than the one the rule asks for, fails here.
+//! The spacing rules as a cycle: a clean document gets one known mistake, the
+//! rule finds it, and its fix gives the clean document back byte for byte. A
+//! fix that only silences the finding, or writes another spelling, fails here.
 
 use satex::analysis::machine::{Analysis, Machine};
 use satex::linter::apply;
@@ -84,9 +83,9 @@ fn each_spacing_fix_restores_the_clean_text() {
     }
 }
 
-/// Intuition: a command that sets a letter inside a word the document typed (`Gr\"u{}\ss e`) eats
-/// the space on purpose: that is how one writes `Grüße` without `{}`. Pins: the safe fix wrote
-/// `\ss{} e` and set "Grüß e" (2026-12-17).
+/// Intuition: a command setting a letter inside a typed word (`Gr\"u{}\ss e`)
+/// eats the space on purpose, as in `Grüße` without `{}`. Pins: the safe fix
+/// wrote `\ss{} e` and set "Grüß e" (2026-12-17).
 #[test]
 fn a_command_inside_a_typeset_word_keeps_its_eaten_space() {
     if !crate::support::installed() {

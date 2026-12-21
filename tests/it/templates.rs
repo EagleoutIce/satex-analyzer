@@ -1,6 +1,5 @@
 //! `satex new` (src/lsp/templates.rs, src/cli/new.rs): provider templates and imported projects.
-//! Offline: the fixtures are zips in tests/fixtures/templates, a fetched template is served from a
-//! seeded cache.
+//! Offline: fixtures are zips in tests/fixtures/templates, and a fetched template comes from a seeded cache.
 
 use satex::lsp::templates;
 use std::path::{Path, PathBuf};
@@ -83,11 +82,9 @@ fn each_installed_template_builds() {
 const DEAREST: u64 = 106_000_000;
 const SLACK: u64 = 120;
 
-/// `satex lint` on `dir/main.tex` the way a user runs it: the whole build, each run reading
-/// the files the run before wrote, on the default stack. No stored run, and no wall clock:
-/// only the step limits can stop it, so a loaded machine fails nothing. Says why this was
-/// no run to the end within the budget or, where the document builds (`clean`), one
-/// with an error.
+/// `satex lint` on `dir/main.tex` as a user runs it: the whole build, on the default stack,
+/// with no stored run and no wall clock, so only step limits stop it and load cannot fail it.
+/// Errors count only where the document builds (`clean`).
 fn reaches_its_end(tag: &str, dir: &Path, clean: bool) -> Result<(), String> {
     let args = ["lint", "-f", "main.tex", "--format", "json", "--stats-json"];
     let limits = ["--set", "limits.seconds=0", "--set", "cache.document=false"];
@@ -112,12 +109,10 @@ fn reaches_its_end(tag: &str, dir: &Path, clean: bool) -> Result<(), String> {
     }
 }
 
-/// Intuition: a template is the first document a user analyses, so each must reach its end,
-/// within a budget, with no error (each builds: `each_installed_template_builds`), on the
-/// path the user is on: the whole build, where run 2 reads what run 1 wrote. Pins acm-sigconf,
-/// whose second run (the page count read back from the `.aux`, unknown) forked 95k times at
-/// `\maketitle` until `limits.line_steps` cut it, unseen by every test: none ran a template
-/// through its build.
+/// Intuition: a template is the first document a user analyses, so it must reach its end
+/// within budget and without error, over the whole build (run 2 reads run 1's `.aux`). Pins
+/// acm-sigconf, whose second run forked 95k times at `\maketitle` until `limits.line_steps`
+/// cut it, unseen by any test.
 fn templates_reach_their_end(k: usize) {
     if !crate::support::installed() {
         return;
@@ -185,9 +180,9 @@ fn import_from_an_offline_zip() {
     }
 }
 
-/// Intuition: a new project is the sources of the old one. Bug pinned: `--from` a folder that was
-/// built copied its `.aux`, `.log` and PDF too, stale from the first build on. What may be a source
-/// stays: a figure's PDF, a shipped `.bbl`, a `.log` no document wrote.
+/// Intuition: a new project is the old one's sources. Bug pinned: `--from` a built folder
+/// copied its `.aux`, `.log` and PDF, stale from the first build on. Sources stay: a figure's
+/// PDF, a shipped `.bbl`, a `.log` no document wrote.
 #[test]
 fn a_built_folder_gives_its_sources_only() {
     let base = folder("built");
@@ -217,10 +212,9 @@ fn an_escaping_archive_writes_nothing() {
     assert!(!dir.exists() && !base.join("outside.tex").exists());
 }
 
-/// Intuition: offline, a template the provider serves comes from the cache, however old, and says
-/// so. Pins `templates.fetch: false` never reaching the network and the cache being read back,
-/// and the fetched style being frozen in the new project's `satex.yaml` (robust: S053/C010/C061
-/// inside acl.sty and neurips_2025.sty were reported as the project's own).
+/// Intuition: offline, a template comes from the cache, however old, and says so. Pins
+/// `templates.fetch: false` never reaching the network, and the fetched style being frozen in
+/// `satex.yaml`. Its findings were once reported as the project's own (S053, C010, C061).
 #[test]
 fn a_fetched_template_serves_from_the_cache_offline() {
     let base = folder("cache");
@@ -239,7 +233,7 @@ fn a_fetched_template_serves_from_the_cache_offline() {
     let main = std::fs::read_to_string(dir.join("main.tex")).unwrap();
     assert!(main.contains("\\usepackage[preprint]{neurips_2025}"), "{main}");
     assert_eq!(std::fs::read_to_string(dir.join("neurips_2025.sty")).unwrap(), sty);
-    // the provider's style is the provider's: frozen, so its findings are not the project's
+    // The provider's style is frozen, so its findings are not the project's.
     let yaml = std::fs::read_to_string(dir.join("satex.yaml")).unwrap_or_default();
     assert!(yaml.contains("frozen: ['neurips_2025.sty']"), "{yaml}");
 }

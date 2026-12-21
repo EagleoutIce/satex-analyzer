@@ -5,10 +5,8 @@ use satex::analysis::machine::Analysis;
 use satex::project::config::{Cache, Config, Load, Texmf};
 use std::path::{Path, PathBuf};
 
-/// `Config::default()` with `limits.seconds = 0` (no wall-clock budget), so
-/// tests are bounded only by deterministic step limits and stay independent
-/// of machine load. Use this instead of `Config::default()` for any config
-/// that drives an actual analysis.
+/// `Config::default()` with `limits.seconds = 0`: tests are bounded only by step limits,
+/// so machine load cannot change them. Use it for any config that drives an analysis.
 pub fn config() -> Config {
     bounded(Config::default())
 }
@@ -24,26 +22,24 @@ pub fn settings(dir: &Path) -> Config {
     Config::discover(dir)
 }
 
-/// The config folder of a user who set nothing: in this process from now on, and in a process
-/// that has it as `XDG_CONFIG_HOME` and `APPDATA`. The developer's own settings never reach a
-/// test (macOS has no variable for the folder but `HOME`).
+/// The config folder of a user who set nothing, set for this process and its children
+/// (`XDG_CONFIG_HOME`, `APPDATA`), so the developer's settings never reach a test. macOS
+/// has no variable for the folder but `HOME`.
 pub fn user_config() -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/test-user");
     satex::project::config::USER_CONFIG.get_or_init(|| dir.join("satex/satex.yaml"));
     dir
 }
 
-/// No wall-clock limit, so a loaded machine cannot fail a test, and a step
-/// and memory budget no test document comes near, so a runaway run fails
-/// alone instead of taking the machine's memory.
+/// No wall-clock limit, so a loaded machine cannot fail a test. The step and memory budgets
+/// are far above any test document, so a runaway run fails alone.
 fn bounded(mut cfg: Config) -> Config {
     user_config();
     cfg.limits.seconds = 0;
     // The checkout's own `satex.yaml` stubs macros while their internals do
     // not run; a test judges the interpreter, not that stand-in.
     cfg.stubs.clear();
-    // The suite's own caches, never the user's: what one run records is
-    // what the next reads, here and nowhere else.
+    // The suite's own caches, never the user's: what one run records is what the next reads.
     if cfg.cache.dir.is_none() {
         cfg.cache.dir = Some(test_cache());
     }
@@ -55,31 +51,27 @@ fn bounded(mut cfg: Config) -> Config {
     cfg.clock =
         satex::project::config::Clock::At(time::OffsetDateTime::from_unix_timestamp(1_767_268_800).expect("a date"));
     cfg.limits.steps = 300_000_000;
-    // Counted for the whole test process (tests/it/main.rs): the run stops
-    // itself at 4 GiB at its next token, and what one step takes past that
-    // is bounded (one block, then half the limit: `Counter::admit`), so the
-    // test cgroup never has to kill it.
+    // Counted for the whole test process (tests/it/main.rs): the run stops itself at 4 GiB at
+    // its next token, so the cgroup never has to kill it. Past that, one step is bounded
+    // (one block, then half the limit: `Counter::admit`).
     cfg.limits.memory = bytesize::ByteSize::gib(4);
     satex::analysis::budget::set_limit(cfg.limits.memory.as_u64());
-    // No size bound on the suite's cache: at 2 GiB, pruning evicted the package
-    // caches the next test needs, so one test cost a rebuild of minutes.
+    // No size bound: at 2 GiB, pruning evicted package caches the next test needs, costing minutes.
     cfg.limits.cache_size = bytesize::ByteSize::b(0);
     cfg.limits.facts = 1_000_000;
     cfg.limits.vertices = 400_000;
     cfg
 }
 
-/// Whether a real TeX installation (`kpsewhich`) is on `PATH`. Tests that
-/// need `texmf.kpsewhich` or package/class loading skip themselves when this
-/// is `false`.
+/// Whether a real TeX installation (`kpsewhich`) is on `PATH`. Tests that need
+/// `texmf.kpsewhich` or package loading skip themselves when this is `false`.
 pub fn installed() -> bool {
     satex::project::paths::which("kpsewhich").is_ok()
 }
 
-/// Whether the installation's `file` (found by `kpsewhich`) contains `text`
-/// (exists, for an empty `text`):
-/// a test of a feature newer than some installations (`\NeedsDocumentMetadata`
-/// in `latex.ltx`) skips itself where the feature is not there.
+/// Whether the installation's `file` (found by `kpsewhich`) contains `text`, or exists for an
+/// empty `text`. A test of a feature newer than some installations skips itself where it is
+/// missing (`\NeedsDocumentMetadata` in `latex.ltx`).
 pub fn installed_file_has(file: &str, text: &str) -> bool {
     let Ok(out) = std::process::Command::new("kpsewhich").arg(file).output() else { return false };
     let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -99,9 +91,8 @@ pub fn tagging_installed() -> bool {
     installed() && installed_file_has("documentmetadata-support.ltx", "tagging / on")
 }
 
-/// The lines `pdflatex -file-line-error` names for errors in `source`'s own
-/// text, sorted, once each; `None` without `pdflatex`. For an expectation that
-/// is whatever the installed kernel does.
+/// The lines pdflatex names for errors in `source`'s own text, sorted, once each; `None`
+/// without pdflatex. For an expectation that is whatever the installed kernel does.
 pub fn pdflatex_error_lines(source: &str) -> Option<Vec<u32>> {
     let pdflatex = satex::project::paths::which("pdflatex").ok()?;
     let hash = source.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
@@ -133,8 +124,8 @@ pub fn engine_typeout(source: &str, tag: &str, fallback: &str) -> String {
     engine_typeout_with(source, tag, fallback, &[])
 }
 
-/// Whether the installed pdflatex runs `source` without an error (`true` without pdflatex):
-/// what an older class rejects (TeX Live 2022's KOMA on an unexpandable option) checks nothing there.
+/// Whether the installed pdflatex runs `source` without an error (`true` without pdflatex).
+/// What an older class rejects (TeX Live 2022's KOMA) checks nothing there.
 pub fn engine_accepts(source: &str) -> bool {
     engine_said(source).is_none_or(|said| !said.lines().any(|l| l.starts_with("! ")))
 }
@@ -807,9 +798,9 @@ pub fn assert_r(source: &str, expected: &str) {
     assert!(def.certain, "\\R is not certain");
 }
 
-/// A warm-run measurement's own config: package caches in a directory of its own (target/scratch/warm/<name>),
-/// fresh per run, the kernel seeded. Which caches other tests left behind must not change what a budget measures,
-/// and a stored whole run would serve the very work it measures.
+/// A warm-run measurement's own config: package caches in a directory of its own
+/// (target/scratch/warm/<name>), fresh per run, the kernel seeded. Other tests' leftover caches
+/// must not change what a budget measures, and a stored whole run would serve the work it measures.
 pub fn warm_config(name: &str) -> Config {
     let dir = scratch_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/warm").join(name));
     let cfg = Config {

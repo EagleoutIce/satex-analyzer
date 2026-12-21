@@ -44,8 +44,7 @@ impl Watch {
         Watch { child, out, err }
     }
 
-    /// The documents on standard output so far, split as the help says: `json` ones are lines,
-    /// the others end at a line holding a form feed.
+    /// Documents on standard output so far: `json` ones are lines, the others end at a form-feed line.
     fn rounds(&self, json: bool) -> Vec<String> {
         let out = self.out.lock().unwrap().clone();
         match json {
@@ -109,9 +108,8 @@ fn count(round: &str) -> usize {
     serde_json::from_str::<Vec<serde_json::Value>>(round).unwrap().len()
 }
 
-/// Two edits of the document are two more rounds, each of the text it was written with, and
-/// Ctrl+C ends the watch with the last round's exit code. Pins a watch that lints once, or that
-/// lints an edit's text twice or the text before it.
+/// Each edit is a round of its own text, and Ctrl+C ends the watch with the last round's exit
+/// code. Pins a watch that lints once, or lints an edit's text twice or the text before it.
 #[test]
 fn two_edits_are_two_rounds() {
     if !crate::support::installed() {
@@ -153,9 +151,8 @@ fn a_deleted_and_written_file_is_one_change() {
     assert_eq!(rounds.len(), 3, "{rounds:?}");
 }
 
-/// Every format has a document per round on standard output: JSON, SARIF and LSP on one line,
-/// the others ended by a form feed line. Pins a format that runs together two rounds or splits
-/// one round over lines a consumer cannot tell apart.
+/// Each format prints one document per round: JSON, SARIF and LSP on one line, the others ended
+/// by a form feed. Pins formats that merge two rounds or split one.
 #[test]
 fn every_format_gives_one_document_per_round() {
     if !crate::support::installed() {
@@ -202,9 +199,9 @@ fn a_changed_input_file_is_a_round() {
     assert!(count(&rounds[1]) > 0, "{rounds:?}");
 }
 
-/// `--output FORMAT=FILE` writes more formats on every round, atomically, and leaves a file alone
-/// whose content stays. Works without `--watch` too. Pins a second format that is only written
-/// at the end, with a half-written file in between, or rewritten for the same findings.
+/// `--output FORMAT=FILE` writes on every round, atomically, and leaves a file alone whose
+/// content stays. Works without `--watch` too. Pins a format written only at the end, or
+/// rewritten for the same findings.
 #[test]
 fn output_files_follow_the_rounds() {
     if !crate::support::installed() {
@@ -237,9 +234,9 @@ fn output_files_follow_the_rounds() {
     assert!(left.is_empty(), "{left:?}");
 }
 
-/// An edit while a round runs ends that round: its findings never come out, the next round is of
-/// the edit's text. Pins a watch that finishes the old text first (a slow loop here) and shows
-/// findings the file no longer has.
+/// An edit during a round ends it: its findings never come out, and the next round is of the
+/// edit's text. Pins a watch that finishes the old text (a slow loop here) and shows findings the
+/// file no longer has.
 #[test]
 fn an_edit_during_a_round_ends_it() {
     if !crate::support::installed() {
@@ -271,9 +268,9 @@ fn said(watch: &Watch, what: &str, n: usize) {
     }
 }
 
-/// A document that is gone between two rounds says why, and the watch goes on: the file that
-/// appears again is linted by the next round, every time, and Ctrl+C then ends with the last
-/// round's code, 0. Pins a watch that ends at the error, or never notices the file again.
+/// A document gone between rounds is reported, and the watch goes on: its return is linted by
+/// the next round, and Ctrl+C ends with code 0. Pins a watch that ends at the error, or never
+/// notices the file again.
 #[test]
 fn a_missing_document_keeps_the_watch() {
     if !crate::support::installed() {
@@ -293,9 +290,9 @@ fn a_missing_document_keeps_the_watch() {
     assert_eq!(watch.interrupt(), Some(0));
 }
 
-/// A `satex.yaml` that becomes invalid is said to be ignored, as a plain `lint` says it, and the
-/// next round runs without its settings; once valid again, the round after reads them anew.
-/// Pins a watch that goes on with the old settings, or ends at a broken settings file.
+/// An invalid `satex.yaml` is reported as ignored, and the next round runs without its settings.
+/// Valid again, the round after reads them. Pins a watch that keeps the old settings, or ends at
+/// a broken file.
 #[test]
 fn an_invalid_settings_file_keeps_the_watch() {
     if !crate::support::installed() {
@@ -316,9 +313,8 @@ fn an_invalid_settings_file_keeps_the_watch() {
     assert_eq!(watch.interrupt(), Some(0));
 }
 
-/// A file first read during round 1 and edited after it was read, while the round goes on, is a
-/// second round on its own: the run's record of what it found, not a hash taken when the round
-/// ends, says the file moved. Pins an edit that waits for the next change.
+/// A file read during round 1 and edited before the round ends is a round of its own: the run's
+/// record of its reads says the file moved. Pins an edit that waits for the next change.
 #[test]
 fn an_input_edited_during_the_first_round_is_a_round() {
     if !crate::support::installed() {

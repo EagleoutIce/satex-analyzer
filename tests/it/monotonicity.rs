@@ -1,11 +1,9 @@
 //! Property: raising a precision limit never makes the analysis worse.
 //!
-//! For each MWE and each of the seven precision limits, a run at a lower
-//! value is compared against a run at a higher value (never against the
-//! default directly — the default only sets the magnitude of "higher" and
-//! "lower"). The higher-limit run must not: drop a broken gap the lower run
-//! didn't have (a *new* one is fine to shrink, never to grow), lose a fact
-//! the lower run recorded, or leave more conditionals undecided.
+//! For each MWE and each of the seven precision limits, a lower-value run is compared with a
+//! higher-value one (the default only sets the size of "higher" and "lower"). The higher run must
+//! not drop a broken gap the lower run lacked (a new gap may shrink, never grow), lose a recorded
+//! fact, or leave more conditionals undecided.
 
 use crate::support::PRELUDE;
 use std::collections::BTreeSet;
@@ -15,8 +13,7 @@ use satex::analysis::facts::Severity;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Limits, Load, Texmf};
 
-// INITEX catcodes, as tests/it/semantics.rs's `analyze` uses them: no
-// format, no packages, so these MWEs run in milliseconds.
+// INITEX catcodes as tests/it/semantics.rs's `analyze` uses them: no format, no packages, so milliseconds.
 
 fn base_initex() -> Config {
     let mut cfg = Config {
@@ -46,8 +43,7 @@ fn analyze_latex(source: &str, limits: &Limits) -> Analysis {
     Machine::analyze(source, None, &cfg)
 }
 
-/// Codes for *resource* limits (steps/memory/time), not under test here:
-/// a run cut off by them is not a precision regression.
+/// Resource limits (steps, memory, time), not under test here: a run cut off by them is no precision regression.
 const RESOURCE_EXEMPT: &[&str] = &["limit-reached", "budget-exhausted", "repeated-failure"];
 
 fn broken_gaps(analysis: &Analysis) -> BTreeSet<(&'static str, u16, u32)> {
@@ -60,13 +56,10 @@ fn broken_gaps(analysis: &Analysis) -> BTreeSet<(&'static str, u16, u32)> {
         .collect()
 }
 
-/// Every label/ref/cite/... occurrence and every definition, keyed so a
-/// run's set can be compared against another's regardless of the source
-/// text's own ordering.
+/// Every label, ref, cite and definition occurrence, keyed so runs compare regardless of source order.
 fn fact_keys(analysis: &Analysis) -> BTreeSet<(String, String, u16, u32)> {
     let mut set = BTreeSet::new();
-    // A write is a fact by its place: what it writes is a value, which a
-    // higher limit may make more precise (a page count of 1, not 1 or 2).
+    // A write is a fact by its place: its value may get more precise at a higher limit (a page count of 1, not 1 or 2).
     for o in &analysis.facts.occurrences {
         let key = if o.kind == satex::engine::builtins::OccKind::Write { String::new() } else { o.key.clone() };
         set.insert((format!("{:?}", o.kind), key, o.span.file, o.span.line));
@@ -120,8 +113,7 @@ fn set(limits: &mut Limits, name: &str, value: u16) {
     }
 }
 
-/// Default x2 or +4, whichever is larger (a zero default goes to 4); the
-/// lower half, at least 1.
+/// Default x2 or +4, whichever is larger (zero goes to 4). The lower half is at least 1.
 fn higher_lower(default: u16) -> (u16, u16) {
     let higher = if default == 0 { 4 } else { default.saturating_mul(2).max(default.saturating_add(4)) };
     let lower = (default / 2).max(1);
@@ -176,8 +168,7 @@ fn check_mwe(mwe: &str, source: &str, initex: bool) -> Vec<String> {
 
 // --- INITEX MWEs: no installation needed, each runs in milliseconds. ---
 
-/// Minimal examples, each with a tag, its source, and whether it runs under
-/// INITEX (no installation needed); the others are skipped without one.
+/// Minimal examples, each with a tag, its source, and whether it runs under INITEX. The others are skipped without an installation.
 const MWES: &[(&str, &str, &str, bool)] = &[
     // `\ifx` of a name a join left with several meanings, decided per meaning
     // (tests/it/semantics.rs `ifx_on_a_joined_meaning_is_decided_per_meaning`).
@@ -189,16 +180,14 @@ const MWES: &[(&str, &str, &str, bool)] = &[
           \ifx\next\relax\def\wasRelax{1}\fi",
         true,
     ),
-    // A dispatch loop whose exit is undecided ends
-    // (tests/it/semantics.rs `a_dispatch_loop_on_a_joined_meaning_ends`).
+    // A dispatch loop whose exit is undecided ends (`a_dispatch_loop_on_a_joined_meaning_ends`).
     (
         "dispatch_loop_on_a_joined_meaning_ends",
         "dispatch_loop",
         r"\def\loop{\ifnum\pdfuniformdeviate2=0 \let\next\loop\else\let\next\relax\fi\next}\loop\def\after{done}",
         true,
     ),
-    // A loop that takes unknown text apart at its spaces ends
-    // (tests/it/semantics.rs `a_loop_over_unknown_text_ends`).
+    // A loop taking unknown text apart at its spaces ends (`a_loop_over_unknown_text_ends`).
     (
         "loop_over_unknown_text_ends",
         "loop_over_unknown_text",
@@ -209,9 +198,8 @@ const MWES: &[(&str, &str, &str, bool)] = &[
 \edef\R{\expandafter\expandafter\expandafter\rem\expandafter\strip\meaning\u \stop}",
         true,
     ),
-    // A `\global` assignment on one path is undone before the next path runs;
-    // the join afterwards leaves `\ifx\g\relax` undecided
-    // (tests/it/semantics.rs `a_global_assignment_stays_on_its_path`).
+    // A `\global` assignment on one path is undone before the next path runs; the join leaves
+    // `\ifx\g\relax` undecided (`a_global_assignment_stays_on_its_path`).
     (
         "global_assignment_join_stays_undecided_correctly",
         "global_assignment_join",
@@ -299,8 +287,7 @@ fn mwes_part(k: usize) {
 }
 parts!(mwes_have_no_violations => mwes_part);
 
-/// Every arm of an undecided `\ifcase` runs as its own path
-/// (tests/it/semantics.rs `an_undecided_ifcase_runs_every_arm`).
+/// Every arm of an undecided `\ifcase` runs as its own path (`an_undecided_ifcase_runs_every_arm`).
 #[test]
 fn undecided_ifcase_runs_every_arm() {
     let violations =
@@ -308,5 +295,4 @@ fn undecided_ifcase_runs_every_arm() {
     assert!(violations.is_empty(), "{violations:#?}");
 }
 
-// --- LaTeX MWEs: gated on a real installation, anonymized from
-// tests/it/latex.rs's fixtures (generic article class, generic text). ---
+// --- LaTeX MWEs: gated on an installation, anonymized from tests/it/latex.rs's fixtures. ---
