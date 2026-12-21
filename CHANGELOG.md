@@ -70,6 +70,12 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Table cells.** Each `tabular` cell is a group of its own, so a `\multicolumn` row no longer causes a false `Missing {`. [`1402cfb`](https://github.com/EagleoutIce/satex-analyzer/commit/1402cfb)
+- `fix` **Math choices.** `\text` in math shows one of its four styles where the style is known. [`1402cfb`](https://github.com/EagleoutIce/satex-analyzer/commit/1402cfb)
+- `fix` **Frozen errors.** An error in a frozen file that stops the build, such as a missing image, is reported. [`63cb761`](https://github.com/EagleoutIce/satex-analyzer/commit/63cb761)
+- `fix` **Several keys.** `\cref{a,b}` names every undefined key, and `\hyperref[key]` counts as a reference. [`63cb761`](https://github.com/EagleoutIce/satex-analyzer/commit/63cb761)
+- `fix` **Box labels.** A `\label` inside a box that is used twice is reported as defined twice. [`63cb761`](https://github.com/EagleoutIce/satex-analyzer/commit/63cb761)
+- `fix` **Query memory.** `satex query` holds its records once, a third less memory on a thesis. [`83042a8`](https://github.com/EagleoutIce/satex-analyzer/commit/83042a8)
 - `fix` **Macro-made et al.** A period that a macro adds after `et al` no longer counts as missing. [`dcd1896`](https://github.com/EagleoutIce/satex-analyzer/commit/dcd1896)
 - `fix` **Links from macros.** A URL that a macro supplies is no longer judged by its source text. [`dcd1896`](https://github.com/EagleoutIce/satex-analyzer/commit/dcd1896)
 - `fix` **Bracket counts.** Brackets set by a macro body or a list label format no longer unbalance the file. [`4e5d9c8`](https://github.com/EagleoutIce/satex-analyzer/commit/4e5d9c8)
