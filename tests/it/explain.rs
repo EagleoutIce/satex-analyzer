@@ -26,10 +26,10 @@ fn takes_is_a_min_max_object() {
     if !crate::support::kernel_has("\\NewDocumentCommand") {
         return;
     }
-    // `s O{d} m`: one mandatory argument, three items total (star included).
+    // `s O{d} m`: one mandatory argument, two in all: the star is a form of the call, no argument.
     let analysis = analyze_kernel(r"\NewDocumentCommand\x{s O{d} m}{#3}");
     let record = explain_one(&analysis, "x");
-    assert_eq!(record.get("takes"), Some(&json!({ "min": 1, "max": 3 })));
+    assert_eq!(record.get("takes"), Some(&json!({ "min": 1, "max": 2 })));
 }
 
 #[test]
@@ -212,7 +212,8 @@ fn effective_signature_combines_star_and_dblarg_like_section() {
     );
     let record = explain_one(&analysis, "mysec");
     assert_eq!(str_field(&record, "effective"), Some(r"\mysec*?[1]{2}"));
-    assert_eq!(record.get("takes"), Some(&json!({ "min": 1, "max": 3 })));
+    // the star is a form of the call, no argument: `\section` takes one or two
+    assert_eq!(record.get("takes"), Some(&json!({ "min": 1, "max": 2 })));
 }
 
 #[test]
@@ -1395,3 +1396,138 @@ fn a_probe_that_learns_nothing_claims_no_exact_count() {
     let record = explain_one(&analysis, "sqrt");
     assert_ne!(record["takes"]["max"], json!(0), "{}", record["takes"]);
 }
+
+/// Explains `names` in `source` through the CLI, as a person reads it: the text lines.
+fn explained(dir: &str, file: &str, source: &str, names: &[&str]) -> String {
+    let dir = crate::support::scratch_dir(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch").join(dir),
+    );
+    let path = dir.join(file);
+    std::fs::write(&path, source).unwrap();
+    let out = crate::support::satex()
+        .args(["explain", "-f", path.to_str().unwrap()])
+        .args(names)
+        .output()
+        .expect("satex runs");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// An environment is written `\begin{name}…\end{name}`: its usage says so, with what `\begin` reads before the body,
+/// and a document's definition shows what the document wrote, not the kernel helpers `\newenvironment` stored
+/// (`\@protected@testopt`). Pins `usage \mybox[..]{..}` and `expands \@protected@testopt` for a user environment.
+#[test]
+fn an_environment_reads_as_begin_and_end() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\newenvironment{mybox}[2][default]{\\par\\textbf{#1}: #2\\par}{\\par}\n\
+                  \\newenvironment{argless}{\\begin{center}}{\\end{center}}\n\\begin{document}\n\
+                  \\begin{mybox}{one}Body\\end{mybox}\\begin{argless}A\\end{argless}\n\\end{document}\n";
+    let text = explained("explain-env", "envs.tex", source, &["mybox", "argless"]);
+    let usage = |name: &str| {
+        text.lines().find(|l| l.trim_start().starts_with("usage") && l.contains(name)).unwrap_or_default().to_string()
+    };
+    assert!(usage("mybox").contains(r"\begin{mybox}[⟨") && usage("mybox").ends_with(r"\end{mybox}"), "{text}");
+    assert!(usage("argless").contains(r"\begin{argless} … \end{argless}"), "{text}");
+    assert!(!text.contains("@protected@testopt") && !text.contains("creates_internal"), "{text}");
+}
+
+/// The kernel is the installation's file, never a document's of the same name: a user's `plain.tex` is the
+/// user's. Pins `\foo` of a document named plain.tex shown as "package kernel" with source2e as its manual.
+#[test]
+fn a_document_named_like_the_kernel_is_no_kernel() {
+    if !installed() {
+        return;
+    }
+    let text = explained("explain-plain", "plain.tex", "\\def\\foo#1{#1}\n\\foo{x}\n\\bye\n", &["\\foo"]);
+    assert!(text.contains(r"\foo @ plain.tex") || text.contains(r"\foo @"), "{text}");
+    assert!(!text.contains("kernel") && !text.contains("source2e"), "{text}");
+}
+
+/// The usage and `takes` lines of each of `names` explained in `source`, in order.
+fn usage_takes(dir: &str, source: &str, names: &[&str]) -> Vec<(String, String)> {
+    let text = explained(dir, "doc.tex", source, names);
+    let field = |block: &str, key: &str| {
+        block.lines().find_map(|l| l.trim_start().strip_prefix(key)).map(|v| v.trim().to_string()).unwrap_or_default()
+    };
+    let blocks: Vec<&str> = text.split("\n\\").collect();
+    names
+        .iter()
+        .map(|n| {
+            let block =
+                blocks.iter().find(|b| b.trim_start_matches('\\').starts_with(&format!("{n} @"))).unwrap_or(&"");
+            (field(block, "usage"), field(block, "takes"))
+        })
+        .collect()
+}
+
+/// Golden: an environment's usage is what `\begin` reads before its body, whatever grabs the body. amsmath's
+/// `\collect@@body` and an xparse `+b` read to `\end{name}`, which the probe offers after the arguments, so
+/// the body is no argument. Pins `gather` and `align` with `takes 1-12` from the grab, `note` (`O{x} m +b`)
+/// with the body as `{⟨arg3⟩}`, and environments shown as `\name`.
+#[test]
+fn environments_golden() {
+    if !installed() {
+        return;
+    }
+    let t1 = usage_takes("explain-golden-t1", T1, &["gather", "align", "tabular"]);
+    assert_eq!(t1[0], (r"\begin{gather} … \end{gather}".into(), "0".into()));
+    assert_eq!(t1[1], (r"\begin{align} … \end{align}".into(), "0".into()));
+    assert_eq!(t1[2], (r"\begin{tabular}[⟨arg1⟩ = c]{⟨arg2⟩} … \end{tabular}".into(), "1-2".into()));
+    if !crate::support::kernel_has("\\NewDocumentEnvironment") {
+        return;
+    }
+    let envs = usage_takes("explain-golden-envs", ENVS, &["note", "mybox", "wrap", "argless"]);
+    assert_eq!(envs[0], (r"\begin{note}[⟨arg1⟩ = x]{⟨arg2⟩} … \end{note}".into(), "1-2".into()));
+    assert_eq!(envs[1], (r"\begin{mybox}[⟨arg1⟩ = default]{⟨arg2⟩} … \end{mybox}".into(), "1-2".into()));
+    assert_eq!(envs[2], (r"\begin{wrap} … \end{wrap}".into(), "0".into()));
+    assert_eq!(envs[3], (r"\begin{argless} … \end{argless}".into(), "0".into()));
+}
+
+/// Plain TeX reads an undelimited argument as one token or a group: `\def\foo#1{#1}` is used `\foo⟨arg1⟩`.
+/// Pins `\foo{⟨arg1⟩}`, braces plain TeX does not need.
+#[test]
+fn a_plain_argument_has_no_braces() {
+    if !installed() {
+        return;
+    }
+    let got = usage_takes("explain-plain-usage", "\\def\\foo#1{#1}\n\\foo x\n\\bye\n", &["foo"]);
+    assert_eq!(got[0], (r"\foo⟨arg1⟩".into(), "1".into()));
+}
+
+const T1: &str = r#"\documentclass{article}
+\usepackage{amsmath}
+\usepackage{tabularx}
+\newcommand{\norm}[2][]{\left\|#1\right\|}
+\begin{document}
+\begin{align}
+a &= b \\
+c &= d
+\end{align}
+\begin{tabular}{ll}
+x & y \\
+\end{tabular}
+\begin{itemize}
+\item one
+\end{itemize}
+\norm{x}
+\end{document}
+"#;
+const ENVS: &str = r#"\documentclass{article}
+\usepackage{xparse}
+\newenvironment{mybox}[2][default]{\par\textbf{#1}: #2\par}{\par}
+\NewDocumentEnvironment{note}{O{x} m +b}{\par\emph{#1 #2}\par}{\par}
+\newenvironment{wrap}{\begin{mybox}[opt]{arg}}{\end{mybox}}
+\BeforeBeginEnvironment{quote}{\textbf{Q}}
+\newenvironment{argless}{\begin{center}}{\end{center}}
+\renewenvironment{quote}{\begin{center}}{\end{center}}
+\begin{document}
+\begin{mybox}{one}Body\end{mybox}
+\begin{mybox}[o]{two}Body\end{mybox}
+\begin{note}[k]{m}{verb \% text}\end{note}
+\begin{wrap}Inside\end{wrap}
+\begin{argless}A\end{argless}
+\begin{mybox}{only}\end{mybox}
+\begin{quote}Q\end{quote}
+\end{document}
+"#;

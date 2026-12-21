@@ -1310,7 +1310,7 @@ impl<'a> Machine<'a> {
             m.out.plugins.read_preload(source, &project, &base, configured.as_deref());
         }
         m.install_parameters();
-        if m.install_format(built) {
+        if m.install_format(built, path) {
             let (mut next, id) = Self::begin_after(source, path, cfg, m.out.format.take());
             next.out.timings.after(m.out.timings);
             return (next, id);

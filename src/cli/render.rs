@@ -118,6 +118,9 @@ pub fn plain(value: &Json) -> String {
             match map.get("max").and_then(Json::as_u64) {
                 Some(max) if max == min => min.to_string(),
                 Some(max) => format!("{min}-{max}"),
+                // a macro whose end the probe did not see: no count is known
+                None if map.contains_key("unseen") && min == 0 => "not known".into(),
+                None if map.contains_key("unseen") => format!("at least {min}, the end not seen"),
                 None => format!("{min}+"),
             }
         }
@@ -139,11 +142,11 @@ fn location(record: &Record) -> String {
 }
 
 #[rustfmt::skip]
-const COLUMNS: [&str; 58] = [
+const COLUMNS: [&str; 57] = [
     "index", "warning", "covered", "rules", "id", "step", "severity", "category", "number", "code", "kind", "status",
     "tag", "name", "callee", "key", "char", "letter", "subject", "for", "means", "when", "context", "redefined", "usage", "effective", "error",
     "signature", "roles", "types", "parameters", "arity", "takes", "uses", "count", "value", "default", "governs", "package",
-    "class", "by", "detail", "fix", "message", "does", "about", "comment", "arguments", "documentation", "expands", "may_expand", "creates", "creates_internal", "body", "reference", "root",
+    "class", "by", "detail", "fix", "message", "does", "about", "comment", "arguments", "documentation", "expands", "may_expand", "creates", "body", "reference", "root",
     "file", "state",
 ];
 

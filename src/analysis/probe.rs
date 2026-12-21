@@ -214,6 +214,9 @@ pub struct Probed {
     /// leads elsewhere: a star's own arguments (`\@ifstar\a\b`), the
     /// text read when an optional argument is left out (`\b` delimited).
     pub forms: Vec<ArgSpec>,
+    /// An environment's reading ended at a grab of its body, up to its `\end` (`\collect@@body`,
+    /// xparse `+b`): the items are all `\begin` reads, the body is none of them.
+    pub body: bool,
 }
 
 /// One macro argument a probe run bound: which probe characters it holds,
@@ -390,8 +393,17 @@ pub fn probe(analysis: &Analysis, sym: Sym, at: State) -> Option<Probed> {
     }
     let cfg = sandbox_config(&analysis.settings);
     let found = crate::util::progress::because("its arguments", || {
-        Prober { cfg: &cfg, analysis, sym, at, context: None, seen: Default::default(), spent: Spent::of(&cfg) }
-            .derive()
+        Prober {
+            cfg: &cfg,
+            analysis,
+            sym,
+            at,
+            context: None,
+            seen: Default::default(),
+            spent: Spent::of(&cfg),
+            body: Default::default(),
+        }
+        .derive()
     });
     // One cut by a lint's deadline is no answer for a later hover.
     if whole(&cfg)
@@ -420,6 +432,7 @@ pub fn probe_inside(analysis: &Analysis, sym: Sym) -> Option<Probed> {
             context: Some(env),
             seen: Default::default(),
             spent: Spent::of(&cfg),
+            body: Default::default(),
         }
         .derive()
         .filter(|p| p.complete)
@@ -524,7 +537,9 @@ pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::rol
         let keys = (facts.occurrences.iter().map(|o| (o.key.as_str(), RoleKind::Occ(o.kind))))
             .chain(facts.loads.iter().map(|l| (l.name.as_str(), RoleKind::Load(l.kind))))
             .chain(facts.absent.iter().map(|a| (a.as_str(), RoleKind::Load(LoadKind::Conditional))))
-            .chain(facts.color_uses.iter().map(|u| (u.name.as_str(), RoleKind::Type(Ty::Key(KeyKind::Color)))));
+            .chain(facts.color_uses.iter().map(|u| (u.name.as_str(), RoleKind::Type(Ty::Key(KeyKind::Color)))))
+            // a color the call defined (`\colorlet{⟨name⟩}`, `\definecolor`): a color's name, no declared key
+            .chain(facts.colors.iter().map(|c| (c.name.as_str(), RoleKind::Type(Ty::Key(KeyKind::Color)))));
         for (key, kind) in keys {
             let Some((arg, marker)) = markers.iter().enumerate().find(|(_, m)| key.contains(m.as_str())) else {
                 continue;
@@ -796,6 +811,8 @@ struct Prober<'c, 'a> {
     /// Runs already made, by probe text.
     seen: std::cell::RefCell<crate::fixed::HashMap<String, Option<Rc<Watch>>>>,
     spent: Spent,
+    /// The reading ended at a body grab ([`Probed::body`]).
+    body: std::cell::Cell<bool>,
 }
 
 impl Prober<'_, '_> {
@@ -803,7 +820,19 @@ impl Prober<'_, '_> {
     /// consumed beyond `prefix`, and what the run bound; `None` when the
     /// run could not say.
     fn run(&self, prefix: &str, extra: &str) -> Option<(usize, Rc<Watch>)> {
-        let text = format!("{prefix}{extra}{}", ARG.repeat(TAIL));
+        self.run_on(prefix, format!("{prefix}{extra}{}{}", ARG.repeat(TAIL), self.closer().unwrap_or_default()))
+    }
+
+    /// Whether the call's reading from `prefix` on is its body: `\end{name}` right there ends it, read
+    /// whole and nothing wanted (an argument still to come takes `\end` itself and runs on).
+    fn body_at(&self, prefix: &str) -> bool {
+        let Some(end) = self.closer() else { return false };
+        let text = format!("{prefix}{end}");
+        self.run_on(prefix, text.clone()).is_some_and(|(n, w)| w.demand.is_none() && prefix.len() + n >= text.len())
+    }
+
+    /// [`Prober::run`] on the whole probe text `text`.
+    fn run_on(&self, prefix: &str, text: String) -> Option<(usize, Rc<Watch>)> {
         let known = self.seen.borrow().get(&text).cloned();
         let watch = match known {
             Some(watch) => watch?,
@@ -829,6 +858,15 @@ impl Prober<'_, '_> {
         Some((consumed.saturating_sub(prefix.len()), watch))
     }
 
+    /// `\end{name}` where `sym` opens environment `name` (a macro `\name` beside a macro `\endname`, as
+    /// `\begin` and `\end` call them): offered after the arguments, so a body grab ends where a document's does.
+    fn closer(&self) -> Option<String> {
+        let name = self.analysis.interner.name(self.sym);
+        let end = self.analysis.interner.lookup(&format!("end{name}"))?;
+        let mac = |s: Sym| self.analysis.env.meaning(s).as_macro().is_some();
+        (mac(self.sym) && mac(end)).then(|| format!("\\end{{{name}}}"))
+    }
+
     fn derive(&self) -> Option<Probed> {
         let (items, complete, error, forms) = self.derive_from(String::new(), Vec::new(), None, true);
         if items.is_empty() && !complete {
@@ -838,7 +876,7 @@ impl Prober<'_, '_> {
         // one raised on the way through its arguments is about them.
         let error = error.filter(|_| items.is_empty());
         let raw = raw_of(&items);
-        Some(Probed { spec: ArgSpec { items, raw }, complete, error, forms })
+        Some(Probed { spec: ArgSpec { items, raw }, complete, error, forms, body: self.body.get() })
     }
 
     /// Items from `prefix` on, with `items` found before it; `bare` is where
@@ -1149,7 +1187,16 @@ impl Prober<'_, '_> {
                 // Wanted further on: what comes before it is read first.
                 Some(_) => {}
                 None if base == 0 => break,
-                None if base >= TAIL * ARG.len() => {
+                // all that was offered read up to the environment's `\end`: from here its body, no
+                // argument, or an argument before it
+                None if base >= TAIL * ARG.len() && self.body_at(&prefix) => {
+                    self.body.set(self.body.get() || branch);
+                    break;
+                }
+                // an argument comes first only where the body follows right after it
+                None if base >= TAIL * ARG.len()
+                    && (self.closer().is_none() || !self.body_at(&format!("{prefix}{ARG}"))) =>
+                {
                     items.push(ArgType::Mandatory);
                     complete = false;
                     break;

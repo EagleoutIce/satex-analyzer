@@ -968,7 +968,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                 crate::engine::mode::Modes::INTERNAL_VERTICAL.union(crate::engine::mode::Modes::RESTRICTED_HORIZONTAL),
             );
         let unknown = crate::engine::tex::is_unknown_char(c);
-        let mut c = if unknown { note("⟨?⟩") } else { glyphs[i].clone() };
+        let mut c = if unknown { note(&text.unknown_at(i as u32)) } else { glyphs[i].clone() };
         if unknown {
             causes.push(Cause::Unknown(site));
         }
@@ -1330,7 +1330,7 @@ pub fn typeset_by(analysis: &Analysis, at: Span) -> Option<String> {
         if boxed(i) || here(i) && pos(&text.site[i]) != own {
             continue;
         }
-        let c = if crate::engine::tex::is_unknown_char(c) { "⟨?⟩".to_string() } else { public(c) };
+        let c = if crate::engine::tex::is_unknown_char(c) { text.unknown_at(i as u32) } else { public(c) };
         // a new paragraph (each line of a table of contents) reads apart from the last
         let c = if i > start && text.pars.binary_search(&(i as u32)).is_ok() { format!(" {c}") } else { c };
         shown += c.chars().count();
@@ -2447,9 +2447,13 @@ pub fn pair_paragraphs(computed: &[(String, bool)], set: &[String]) -> Vec<(Stri
 /// whitespace aside: `equal`, `covers` (the engine's text is one of the
 /// choices, so sound), or `DIFFERS` (unsound).
 pub fn typeset_verdict(computed: &str, typeset: &str) -> &'static str {
+    // unknown text, or a number of several values ([`crate::analysis::facts::Text::unknown_at`])
+    let unknown =
+        regex::Regex::new(r"⟨(?:\?|any number|-?\d+ (?:or more|or less|or -?\d+|to -?\d+))⟩").expect("a pattern");
     // Rules are drawn, not characters an engine's log lists.
     let squeeze = |s: &str| {
-        s.replace("⟨?⟩", "\u{10FFFF}")
+        unknown
+            .replace_all(s, "\u{10FFFF}")
             .chars()
             .filter(|c| !c.is_whitespace() && !matches!(c, '│' | '―' | '▬'))
             .collect::<String>()
@@ -5480,6 +5484,17 @@ fn robust_inner(
     Some((inner, analysis.env.meaning(inner).as_macro()?.clone()))
 }
 
+/// The environment `\begin{name}` runs `sym` for: a macro `\name` beside a macro `\endname`, as
+/// `\begin` and `\end` call them (ltmiscen), or a definition recorded as an environment's half.
+fn environment_name(analysis: &Analysis, sym: crate::engine::tex::Sym) -> Option<String> {
+    let cs = analysis.interner.cs(sym);
+    let name = crate::engine::tex::bare_name(&cs);
+    let end = analysis.interner.lookup(&format!("end{name}"));
+    let halves = analysis.env.meaning(sym).as_macro().is_some()
+        && end.is_some_and(|e| analysis.env.meaning(e).as_macro().is_some());
+    (halves || analysis.facts.defs.iter().any(|d| d.name == sym && d.tag == "environment")).then(|| name.to_string())
+}
+
 fn probed(
     analysis: &Analysis,
     sym: crate::engine::tex::Sym,
@@ -5495,6 +5510,7 @@ fn probed(
             complete: true,
             error: None,
             forms: Vec::new(),
+            body: false,
         });
     }
     let own = mac
@@ -5507,6 +5523,7 @@ fn probed(
             complete: !tail,
             error: None,
             forms: Vec::new(),
+            body: false,
         });
     };
     // A state the run did not keep: the end of the run's.
@@ -5518,7 +5535,13 @@ fn probed(
     let at = if kept { at } else { crate::analysis::probe::State::End };
     // Where the run could not say, what the parameter text reads is certain.
     crate::analysis::probe::probe(analysis, sym, at).or_else(|| {
-        own.map(|spec| crate::analysis::probe::Probed { spec, complete: false, error: None, forms: Vec::new() })
+        own.map(|spec| crate::analysis::probe::Probed {
+            spec,
+            complete: false,
+            error: None,
+            forms: Vec::new(),
+            body: false,
+        })
     })
 }
 
@@ -5549,7 +5572,8 @@ fn takes_of(
         match probed(analysis, sym, Some(mac), view) {
             Some(p) => {
                 use crate::engine::tex::ArgType as A;
-                let arguments = p.spec.items.iter().filter(|i| !matches!(i, A::Literal(_)));
+                // a star or token flag is a form of the call, no argument (`\section*` takes one or two)
+                let arguments = p.spec.items.iter().filter(|i| !matches!(i, A::Literal(_) | A::Star | A::TokenFlag(_)));
                 low = arguments
                     .clone()
                     .filter(|i| {
@@ -5559,7 +5583,9 @@ fn takes_of(
                 // nothing read, after an error or of a body that hands on: what it reads is unseen
                 let inner = robust_inner(analysis, mac);
                 let reader = inner.as_ref().map_or(mac, |(_, m)| &**m);
-                let seen = p.complete && !(p.spec.items.is_empty() && (p.error.is_some() || hands_on(reader)));
+                // an environment's body grab ends what `\begin` reads: its end is seen
+                let seen =
+                    p.body || p.complete && !(p.spec.items.is_empty() && (p.error.is_some() || hands_on(reader)));
                 high = seen.then_some(arguments.count() as u8);
             }
             // what its body reads on is not known
@@ -5574,7 +5600,11 @@ fn takes_of(
             };
         }
     }
-    json!({ "min": low, "max": high })
+    // a macro's end unseen is no bound: `unseen` says so, apart from an unbounded primitive's
+    match (high, mac) {
+        (None, Some(_)) => json!({ "min": low, "max": high, "unseen": true }),
+        _ => json!({ "min": low, "max": high }),
+    }
 }
 
 /// What a call to this command looks like: `*?` when it takes a star,
@@ -5647,7 +5677,7 @@ fn usage_of(
             .find(|(k, t)| *k == usize::from(n) && !matches!(t, Ty::Bottom | Ty::Top))
             .map(|(_, t)| t.to_string())
     };
-    shape_of(
+    let line = shape_of(
         analysis,
         sym,
         mac,
@@ -5658,7 +5688,16 @@ fn usage_of(
             let place = if n == 0 { "command".to_string() } else { format!("arg{n}") };
             format!("⟨{}⟩", name.unwrap_or(place))
         }),
-    )
+    );
+    // an environment as it is written: `\begin{name}`, its arguments, its body, `\end{name}`
+    let cs = analysis.interner.cs(sym);
+    match (environment_name(analysis, sym), line.strip_prefix(cs.as_str())) {
+        (Some(env), Some(args)) => {
+            let body = if args.ends_with('…') { "" } else { " … " };
+            format!("\\begin{{{env}}}{args}{body}\\end{{{env}}}")
+        }
+        _ => line,
+    }
 }
 
 /// [`effective_of`]; with `named`, each argument by the name it gives
@@ -5678,6 +5717,15 @@ fn shape_of(
     let mut star = false;
     let mut n = 0u8;
     let primitive = analysis.env.meaning(sym).prim().filter(|_| mac.is_none());
+    // plain TeX reads an undelimited argument as a token or a group: its usage shows no braces
+    let bare = std::cell::Cell::new(0);
+    let undelimited = |n: u8| match named.is_some() && analysis.plugins.kernel == crate::plugins::Kernel::Plain {
+        true => {
+            bare.set(bare.get() + 1);
+            slot(n, '{')
+        }
+        false => format!("{{{}}}", slot(n, '{')),
+    };
     // A definer reads a parameter text, which no probe can count: its
     // syntax is The TeXbook's.
     let definer = matches!(primitive, Some(crate::engine::builtins::Primitive::Def { .. }));
@@ -5699,7 +5747,7 @@ fn shape_of(
                     A::Star => star = true,
                     A::Mandatory => {
                         n += 1;
-                        let _ = write!(body, "{{{}}}", slot(n, '{'));
+                        body.push_str(&undelimited(n));
                     }
                     // its default shows, and it takes its parameter number all the same:
                     // `#1` of the types is the optional argument
@@ -5768,7 +5816,7 @@ fn shape_of(
         (None, Some(mac), _) => {
             for _ in 0..mac.parameter_text.arity {
                 n += 1;
-                let _ = write!(body, "{{{}}}", slot(n, '{'));
+                body.push_str(&undelimited(n));
             }
         }
         // no complete probe: The TeXbook's syntax where one is known, not a count of arguments
@@ -5805,7 +5853,7 @@ fn shape_of(
     let declared = format!("{}{body}", if star { "*?" } else { "" });
     // What the command was seen to read wins when it read more than that.
     let seen = analysis.facts.shapes.get(&sym);
-    let stated = declared.chars().filter(|c| matches!(c, '{' | '[' | '(' | '*')).count();
+    let stated = declared.chars().filter(|c| matches!(c, '{' | '[' | '(' | '*')).count() + bare.get();
     if let (Some(shape), Some(observed)) = (seen, observed_shape(analysis, sym, &slot))
         && shape_items(shape) > stated
     {
@@ -6368,12 +6416,40 @@ fn record_for_def(analysis: &Analysis, def: &crate::analysis::facts::Definition,
         insert_expands(&mut record, analysis, def.name, mac);
         insert_creates(&mut record, analysis, def.name);
     }
+    if !kernel && package.is_none() {
+        hide_helpers(&mut record, analysis);
+    }
     let package_name = package.map(|p| analysis.interner.name(p));
     let (name, meaning, file) = (def.name, analysis.env.meaning(def.name), Some(def.span.file));
     let found = documentation(analysis, name, package_name, kind == "class", &meaning, kernel, file);
     document(&mut record, analysis, name, &meaning, found);
     insert_said(&mut record, analysis, def);
     record
+}
+
+/// A document's definition as it was written: the internal helpers its definer stored or ran
+/// (`\@protected@testopt` of `\newcommand`, `\__cmd_start_env:nnnnn` of `\NewDocumentEnvironment`)
+/// move to `…_internal` keys, which `--json` keeps and the text leaves out.
+fn hide_helpers(record: &mut Record, analysis: &Analysis) {
+    let internal = |n: &str| analysis.settings.conventions.is_internal(crate::engine::tex::bare_name(n));
+    for key in ["expands", "may_expand"] {
+        let Some(Json::Array(names)) = record.remove(key) else { continue };
+        let (hidden, shown): (Vec<Json>, Vec<Json>) = names.into_iter().partition(|n| n.as_str().is_some_and(internal));
+        for (key, list) in [(key.to_string(), shown), (format!("{key}_internal"), hidden)] {
+            if !list.is_empty() {
+                record.insert(key, Json::Array(list));
+            }
+        }
+    }
+    let head = record
+        .get("body")
+        .and_then(Json::as_str)
+        .and_then(|b| b.split([' ', '{']).next())
+        .filter(|h| h.starts_with('\\'));
+    if head.is_some_and(internal) {
+        let body = record.remove("body").unwrap_or_default();
+        record.insert("body_internal".into(), body);
+    }
 }
 
 /// What documents the name, from the chain of sources ([`super::said`]): its description and where it

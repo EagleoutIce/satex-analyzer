@@ -340,7 +340,7 @@ impl<'a> Machine<'a> {
     /// `built`: the run before this one built and stored the kernel, which this one reads. Answers
     /// whether this one did: what it holds then names the build's names, which the cache left out
     /// in part ([`Format::compacted`]), so the caller starts over.
-    pub(super) fn install_format(&mut self, built: Option<FormatInfo>) -> bool {
+    pub(super) fn install_format(&mut self, built: Option<FormatInfo>, document: Option<&Path>) -> bool {
         // A ConTeXt run never reads a kernel file: its format is built from
         // `cont-en` on top of ConTeXt's own Lua layer, which satex does not
         // interpret.  `none` asks for the same thing deliberately.
@@ -365,8 +365,14 @@ impl<'a> Machine<'a> {
             .load
             .format
             .then(|| {
+                // the document under analysis is never its own kernel (a user's `plain.tex`): pdfTeX
+                // reads the format, and a document is no format's source
                 let base = self.base.clone();
-                self.resolver.resolve(kernel_file, LoadKind::Input, &base)
+                let doc = document.and_then(|d| std::fs::canonicalize(d).ok());
+                self.resolver
+                    .resolve(kernel_file, LoadKind::Input, &base)
+                    .filter(|p| doc.is_none() || std::fs::canonicalize(p).ok() != doc)
+                    .or_else(|| crate::caches::distribution::tex_file(&self.out.distribution.roots, kernel_file))
             })
             .flatten();
         let Some(source) = source else {
