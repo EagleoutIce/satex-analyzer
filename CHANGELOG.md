@@ -17,6 +17,9 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Playground
 
+- `fix` **Escape keeps edits.** Escape on the unsaved bar discarded a dialog's edits, and reopening a dialog dropped unwritten ones. [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884)
+- `fix` **One engine rule.** The playground guessed the engine from packages, and now takes the `% !TeX program` comment or pdfTeX, as the CLI does. [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884)
+- `fix` **PDF draws while typing.** A build that landed mid-draw threw the drawn page away. [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884)
 - `fix` **Typing PDF.** While you typed nonstop, the page you typed on showed no new build until you paused, and now updates at least once a second. [`ae7a1fa`](https://github.com/EagleoutIce/satex-analyzer/commit/ae7a1fa)
 - `fix` **Lost drafts.** Closing an idle second tab deleted the first tab's drafts, and an uploaded project was lost on reload. [`f057246`](https://github.com/EagleoutIce/satex-analyzer/commit/f057246)
 - `perf` **Big views.** The Files diff is about 20 times faster at 4000 lines, and the Typeset view places findings about 70 times faster. [`f057246`](https://github.com/EagleoutIce/satex-analyzer/commit/f057246)
