@@ -9,6 +9,7 @@ use std::rc::Rc;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
+use crate::fixed::HashMap;
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, Sources, Text};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::plugins::bib::{Entry, convert, model::Model};
@@ -270,17 +271,26 @@ pub fn missing(e: &Entry, dbs: &[Db], model: &Model) -> Vec<String> {
 /// The kept one has more fields.
 pub fn twins(dbs: &[Db]) -> Vec<(&Entry, &Entry, &'static str)> {
     let all: Vec<&Entry> = dbs.iter().flat_map(|d| &d.entries).collect();
+    // `convert::same` pairs only entries that share a match key: compare within those groups.
+    let mut groups: HashMap<(bool, String), Vec<usize>> = HashMap::default();
+    for (i, e) in all.iter().enumerate() {
+        convert::match_keys(e).into_iter().for_each(|k| groups.entry(k).or_default().push(i));
+    }
+    let mut pairs: Vec<(usize, usize)> = groups
+        .values()
+        .flat_map(|g| g.iter().enumerate().flat_map(|(n, &i)| g[n + 1..].iter().map(move |&j| (i, j))))
+        .collect();
+    pairs.sort_unstable();
+    pairs.dedup();
     let mut out = Vec::new();
-    for (i, a) in all.iter().enumerate() {
-        for b in &all[i + 1..] {
-            if a.key == b.key || !convert::same(a, b) {
-                continue;
-            }
-            let doi = |e: &Entry| e.fields.iter().any(|f| f.0 == "doi");
-            let why = if doi(a) && doi(b) { "the same DOI" } else { "the same title" };
-            let (keep, drop) = if b.fields.len() > a.fields.len() { (*b, *a) } else { (*a, *b) };
-            out.push((keep, drop, why));
+    for (a, b) in pairs.into_iter().map(|(i, j)| (all[i], all[j])) {
+        if a.key == b.key || !convert::same(a, b) {
+            continue;
         }
+        let doi = |e: &Entry| e.fields.iter().any(|f| f.0 == "doi");
+        let why = if doi(a) && doi(b) { "the same DOI" } else { "the same title" };
+        let (keep, drop) = if b.fields.len() > a.fields.len() { (b, a) } else { (a, b) };
+        out.push((keep, drop, why));
     }
     out
 }
@@ -1254,6 +1264,43 @@ fn broken_crossref(report: &mut Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: grouping by DOI and title must find exactly the pairs the all-pairs
+    /// `convert::same` scan finds, in its order.  Bug: that scan was quadratic, 0.4 s of
+    /// 0.49 s lint at 1000 entries.
+    #[test]
+    fn twins_by_group_equal_all_pairs() {
+        let mut bib = String::new();
+        for k in 0..300 {
+            bib += &format!("@article{{e{k}, title = {{Work number {k} about graphs}}, year = {{2001}}}}\n");
+            if k % 7 == 0 {
+                bib += &format!(
+                    "@book{{t{k}, title = {{Work Number {k} about Graphs}}, year = {{2001}}, note = {{x}}}}\n"
+                );
+            }
+            if k % 11 == 0 {
+                // a DOI pair with other titles, and a DOI that parts two equal titles
+                bib += &format!("@article{{d{k}, title = {{Alpha {k}}}, doi = {{10.1000/x{k}}}}}\n");
+                bib += &format!("@article{{D{k}, title = {{Beta {k}}}, doi = {{https://doi.org/10.1000/X{k}}}}}\n");
+                bib += &format!("@article{{n{k}, title = {{Work number {k} about graphs}}, doi = {{10.1/other}}}}\n");
+            }
+        }
+        let text = Rc::new(Text::new(bib.clone()));
+        let dbs =
+            [Db { path: "a.bib".into(), text, entries: crate::plugins::bib::entries(&bib), constants: Vec::new() }];
+        let all: Vec<&Entry> = dbs[0].entries.iter().collect();
+        let mut naive = Vec::new();
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                if a.key != b.key && convert::same(a, b) {
+                    naive.push(if b.fields.len() > a.fields.len() { (&b.key, &a.key) } else { (&a.key, &b.key) });
+                }
+            }
+        }
+        let found: Vec<_> = twins(&dbs).into_iter().map(|(keep, drop, _)| (&keep.key, &drop.key)).collect();
+        assert!(naive.len() > 60, "{naive:?}");
+        assert_eq!(found, naive);
+    }
 
     #[test]
     fn constants_and_their_uses() {

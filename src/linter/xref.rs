@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use crate::fixed::HashSet;
+use crate::fixed::{HashMap, HashSet};
 
 use crate::analysis::facts::ListItem;
 use crate::analysis::machine::Analysis;
@@ -153,16 +153,26 @@ fn label_text(analysis: &Analysis, key: &str) -> Option<String> {
     Some(crate::engine::tex::label_text_of(&toks[1..end], &analysis.interner))
 }
 
+/// What each `\label` of the document prints, read once per run.
+fn label_texts(analysis: &Analysis) -> HashMap<&str, String> {
+    let labels = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label);
+    labels.filter_map(|o| Some((o.key.as_str(), label_text(analysis, &o.key)?))).collect()
+}
+
 /// The document's numbered items that no `\label` names, each once:
 /// the ones every run made with one text.
-fn unlabelled_items(analysis: &Analysis) -> Vec<&ListItem> {
+fn unlabelled_items<'a>(analysis: &'a Analysis, texts: &HashMap<&str, String>) -> Vec<&'a ListItem> {
     let mut items: Vec<&ListItem> = Vec::new();
+    let mut first: HashMap<Span, usize> = HashMap::default();
     let mut doubtful: HashSet<Span> = HashSet::default();
     for item in &analysis.facts.items {
-        match items.iter().find(|i| i.span == item.span) {
-            Some(i) if i.label != item.label => _ = doubtful.insert(item.span),
+        match first.get(&item.span) {
+            Some(&k) if items[k].label != item.label => _ = doubtful.insert(item.span),
             Some(_) => {}
-            None => items.push(item),
+            None => {
+                first.insert(item.span, items.len());
+                items.push(item);
+            }
         }
         if !item.certain {
             doubtful.insert(item.span);
@@ -171,25 +181,23 @@ fn unlabelled_items(analysis: &Analysis) -> Vec<&ListItem> {
     items.retain(|i| !doubtful.contains(&i.span));
     items.sort_by_key(|i| (i.span.file, i.span.line, i.span.col));
     // A label between an item and the next one that prints the item's text names it.
-    let labels: Vec<(Span, &str)> = analysis
+    let place = |s: Span| (s.file, s.line, s.col);
+    let mut labels: Vec<(Span, &str)> = analysis
         .facts
         .occurrences
         .iter()
         .filter(|o| o.kind == OccKind::Label)
-        .map(|o| (o.span, o.key.as_str()))
+        .filter_map(|o| Some((o.span, texts.get(o.key.as_str())?.as_str())))
         .collect();
-    let place = |s: Span| (s.file, s.line, s.col);
+    labels.sort_by_key(|(at, _)| place(*at));
     let ends: Vec<Option<Span>> = (0..items.len()).map(|k| items.get(k + 1).map(|i| i.span)).collect();
     items
         .into_iter()
         .zip(ends)
         .filter(|(item, end)| {
-            !labels.iter().any(|(at, key)| {
-                at.file == item.span.file
-                    && place(*at) > place(item.span)
-                    && end.is_none_or(|e| place(*at) < place(e))
-                    && label_text(analysis, key).as_deref() == Some(item.label.as_str())
-            })
+            let from = labels.partition_point(|(at, _)| place(*at) <= place(item.span));
+            let to = end.map_or(labels.len(), |e| labels.partition_point(|(at, _)| place(*at) < place(e)));
+            !labels[from..to.max(from)].iter().any(|(at, text)| at.file == item.span.file && *text == item.label)
         })
         .map(|(item, _)| item)
         .collect()
@@ -203,12 +211,6 @@ fn item_parts(label: &str) -> (Option<&str>, &str) {
         Some(number) if word_end >= 2 => (Some(&label[..word_end]), number),
         _ => (None, label),
     }
-}
-
-/// Whether `\ref` to the item prints `number`, typed in parentheses or not.
-fn item_prints(item: &ListItem, number: &str, paren: bool) -> bool {
-    let (_, printed) = item_parts(&item.label);
-    printed == number || (paren && printed == format!("({number})"))
 }
 
 /// A typed reference to one unlabelled item: label the item, refer to it.
@@ -310,10 +312,23 @@ fn hand_written_reference(report: &mut Report) {
     let cleveref = loaded(analysis, "cleveref");
     // Only a kind the document labels is one it could refer to.
     let kinds: HashSet<&str> = counters.values().map(String::as_str).collect();
-    let items = unlabelled_items(analysis);
+    let texts = label_texts(analysis);
+    let items = unlabelled_items(analysis, &texts);
     if kinds.is_empty() && items.is_empty() {
         return;
     }
+    // Each mention looks up the labels and items that print its number.
+    let mut by_text: HashMap<&str, Vec<(&str, &str)>> = HashMap::default();
+    for (key, c) in &counters {
+        if let Some(text) = texts.get(key) {
+            by_text.entry(text.as_str()).or_default().push((*key, c.as_str()));
+        }
+    }
+    let mut by_number: HashMap<&str, Vec<&ListItem>> = HashMap::default();
+    for item in &items {
+        by_number.entry(item_parts(&item.label).1).or_default().push(item);
+    }
+    let appendix_name = macro_text(analysis, "appendixname");
     let chars: Vec<char> = view.chars().chars().collect();
     let mut findings = Vec::new();
     let mut i = 0;
@@ -370,7 +385,7 @@ fn hand_written_reference(report: &mut Report) {
             continue;
         }
         // An appendix is a section or chapter under `\appendixname`.
-        let appendix = macro_text(analysis, "appendixname").is_some_and(|n| names(&n, &word));
+        let appendix = appendix_name.as_deref().is_some_and(|n| names(n, &word));
         let named: Vec<&str> = kinds
             .iter()
             .copied()
@@ -383,22 +398,22 @@ fn hand_written_reference(report: &mut Report) {
             true => Vec::new(),
             false => named,
         };
+        let lower = word.to_lowercase();
         let item_word = |item: &ListItem| {
-            let own = item_parts(&item.label).0.is_some_and(|w| names(&w.to_lowercase(), &word.to_lowercase()));
+            let own = item_parts(&item.label).0.is_some_and(|w| names(&w.to_lowercase(), &lower));
             own || names_counter(analysis, cleveref, &item.counter, &word)
         };
-        let matched: Vec<&ListItem> =
-            items.iter().copied().filter(|i| item_word(i) && item_prints(i, &number, paren)).collect();
+        // Items whose `\ref` prints the number, bare or in the parentheses typed.
+        let printing = by_number.get(number.as_str()).into_iter().chain(match paren {
+            true => by_number.get(format!("({number})").as_str()),
+            false => None,
+        });
+        let matched: Vec<&ListItem> = printing.flatten().copied().filter(|i| item_word(i)).collect();
         if named.is_empty() && matched.is_empty() {
             continue;
         }
-        let mut labels: Vec<&str> = counters
-            .iter()
-            .filter(|(key, c)| {
-                named.contains(&c.as_str()) && label_text(analysis, key).as_deref() == Some(number.as_str())
-            })
-            .map(|(key, _)| *key)
-            .collect();
+        let same_text = by_text.get(number.as_str()).map_or(&[][..], Vec::as_slice);
+        let mut labels: Vec<&str> = same_text.iter().filter(|(_, c)| named.contains(c)).map(|(key, _)| *key).collect();
         labels.sort_unstable();
         let item = match (labels.as_slice(), matched.as_slice()) {
             ([], [item]) => Some(*item),

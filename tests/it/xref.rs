@@ -250,6 +250,31 @@ fn a_number_no_item_prints_or_an_item_with_its_own_label_is_left_alone() {
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// Intuition: each typed mention finds the one label or item printing its number through an
+/// index, so many mentions give the same findings a scan of every label would.  Bug: that scan
+/// per mention made the rule quadratic (12000 mentions, 25 s).
+#[test]
+fn many_typed_numbers_each_find_their_own_target() {
+    const N: usize = 30;
+    let sections: String = (1..=N).map(|k| format!("\\section{{S{k}}}\\label{{s{k}}}\n")).collect();
+    let items: String = (1..=N).map(|k| format!("\\item i{k}\n")).collect();
+    let labelled = "\\begin{enumerate}[label=Step~\\arabic*]\n\\item z\\label{it:z}\n\\end{enumerate}";
+    let lists = format!("{sections}\\begin{{enumerate}}\n{items}\\end{{enumerate}}\n{labelled}");
+    let text: String = (1..=N).map(|k| format!("\n\nAs Section {k} shows, item {k} and step 1 do.")).collect();
+    let found = item_fixes("item-many", "\\usepackage{enumitem}\n\\usepackage{cleveref}\n", &lists, &text);
+    if !crate::support::installed() || !crate::support::kernel_has("\\@currentcounter") {
+        return;
+    }
+    let want: Vec<String> = (1..=N)
+        .flat_map(|k| [format!("\\Cref{{s{k}}}"), format!("\\label{{item:{k}}}"), format!("\\cref{{item:{k}}}")])
+        .collect();
+    let mut found = found;
+    found.sort();
+    let mut want = want;
+    want.sort();
+    assert_eq!(found, want);
+}
+
 const ETAL: &str =
     "@article{lps20, author = {Lamport, Leslie and Plass, Michael and Spivak, Michael}, title = {T}, year = 2020}\n";
 

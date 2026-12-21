@@ -386,18 +386,32 @@ pub fn doi(text: &str) -> Option<String> {
     crate::plugins::links::doi(text).map(|d| crate::plugins::links::doi_key(&d))
 }
 
+/// `e`'s DOI, read from its first `doi` field.
+fn entry_doi(e: &Entry) -> Option<String> {
+    e.fields.iter().find(|f| f.0 == "doi").and_then(|f| doi(&f.1))
+}
+
+/// `e`'s title as compared, letters only.
+fn title_key(e: &Entry) -> String {
+    crate::util::equiv::key(&e.title, crate::util::equiv::Level::Letters)
+}
+
 /// Whether two entries name one work: the same DOI, else the same title (and year when both
 /// have one).
 pub fn same(a: &Entry, b: &Entry) -> bool {
-    let f = |e: &Entry, n: &str| e.fields.iter().find(|f| f.0 == n).map(|f| f.1.clone());
-    match (f(a, "doi").and_then(|d| doi(&d)), f(b, "doi").and_then(|d| doi(&d))) {
+    match (entry_doi(a), entry_doi(b)) {
         (Some(x), Some(y)) => x == y,
         _ => {
-            let title = |e: &Entry| crate::util::equiv::key(&e.title, crate::util::equiv::Level::Letters);
-            let (x, y) = (title(a), title(b));
+            let (x, y) = (title_key(a), title_key(b));
             x.len() > 8 && x == y && (a.year.is_empty() || b.year.is_empty() || a.year == b.year)
         }
     }
+}
+
+/// Keys two entries [`same`] always share one of: the DOI (`true`), the title (`false`).
+pub fn match_keys(e: &Entry) -> Vec<(bool, String)> {
+    let title = Some(title_key(e)).filter(|t| t.len() > 8);
+    entry_doi(e).map(|d| (true, d)).into_iter().chain(title.map(|t| (false, t))).collect()
 }
 
 /// A key for `e` none of `taken` has: the first author's family name, the year and the
