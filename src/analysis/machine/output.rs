@@ -1,6 +1,7 @@
 //! Output files, streams, \write and shell escape.
 
 use super::*;
+use crate::engine::value::Value;
 
 impl<'a> Machine<'a> {
     /// The name `\openout` writes: `.tex` added if none (tex.web § 1374).
@@ -138,6 +139,53 @@ impl<'a> Machine<'a> {
             pending.push(rpds::Vector::new());
         }
         pending.iter_mut().for_each(|alt| alt.push_back_mut(what.clone()));
+    }
+
+    /// How many whatsits wait for the next shipout: where a box opened, so that the `\write`s
+    /// deferred since are the box's own ([`Machine::box_writes`]).
+    pub(crate) fn pending_count(&self) -> u32 {
+        self.pending.first().map_or(0, |alt| alt.len() as u32)
+    }
+
+    /// The `\write`s deferred since `from` ([`Machine::pending_count`]), which a box made then
+    /// holds: `[spent, stream, text, …]`, unspent, as the build already deferred them once. Each
+    /// later use of the box puts them on the list again ([`Machine::box_writes_again`]).
+    pub(crate) fn box_writes(&self, from: u32) -> Option<Value> {
+        let [alt] = self.pending.as_slice() else { return None };
+        // by index: a long wait for the shipout is not walked again at each box
+        let held: Vec<Value> = (from as usize..alt.len())
+            .filter_map(|i| match alt.get(i)? {
+                Whatsit::Write { stream, text, .. } => {
+                    Some([Value::Int(stream.unwrap_or(ANY_STREAM)), Value::Toks(text.clone())])
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        (!held.is_empty()).then(|| Value::Facts(std::iter::once(Value::Int(0)).chain(held).collect()))
+    }
+
+    /// A box holding `writes` ([`Machine::box_writes`]) is used: the first use is the one its build
+    /// deferred, each later one writes again (tex.web § 1374 ships every copy's whatsits), at the
+    /// document's call that used it. Returns the writes marked spent.
+    pub(crate) fn box_writes_again(&mut self, writes: &[Value]) -> Option<Value> {
+        if writes.first() == Some(&Value::Int(0)) {
+            return Some(Value::Facts(std::iter::once(Value::Int(1)).chain(writes[1..].iter().cloned()).collect()));
+        }
+        let span = self.file_call.map_or_else(Span::default, |(_, at)| at);
+        for pair in writes[1..].as_chunks::<2>().0 {
+            let [Value::Int(stream), Value::Toks(text)] = pair else { continue };
+            let shown = crate::analysis::observe::shipped_later(self, text);
+            self.written(WriteText {
+                stream: Some(*stream).filter(|s| *s != ANY_STREAM),
+                text: shown.into(),
+                line: None,
+                later: Some(text.clone()),
+                lines: Rc::from([]),
+                span,
+            });
+        }
+        None
     }
 
     /// tex.web § 1374: a shipout runs its deferred whatsits in order, in the environment then (§ 1370). Alternatives run apart.

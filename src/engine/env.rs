@@ -6216,6 +6216,7 @@ mod tests {
             from: 0,
             carried: 0,
             literals: 0,
+            writes: 0,
             align: None,
             conds: 0,
             graf: None,

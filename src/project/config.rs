@@ -3736,8 +3736,9 @@ pub const FILE_NAME: &str = "satex.yaml";
 #[serde(default, deny_unknown_fields)]
 pub struct Project {
     /// Globs of files satex still reads and analyzes, so their macros,
-    /// counters and labels count, but reports nothing in and offers no
-    /// fixes for, such as `["_config/**", "*.cls"]`. Each glob is
+    /// counters and labels count, but reports only the errors that stop
+    /// the build in and offers no fixes for, such as
+    /// `["_config/**", "*.cls"]`. Each glob is
     /// relative to the `satex.yaml` that sets it, and `*` crosses
     /// directories.
     pub frozen: Vec<String>,

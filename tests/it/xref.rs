@@ -517,3 +517,54 @@ fn appendix_names_only_a_unit_after_the_appendix() {
         }
     }
 }
+
+/// The keys `code` names, one per finding, sorted.
+fn keys(name: &str, body: &str, code: &str) -> Vec<String> {
+    let mut out: Vec<String> =
+        records(name, body, "", code).iter().filter_map(|r| r["name"].as_str().map(str::to_string)).collect();
+    out.sort();
+    out
+}
+
+/// `\cref{a,b}` reads each key: pdflatex warns about every undefined one, the first as well
+/// as the last. All stand at one call, so one finding there names each.
+#[test]
+fn every_undefined_key_of_a_cref_list_is_reported() {
+    let body = "\\usepackage{cleveref}\n\\begin{document}\n\\section{A}\\label{sec:a}\n\
+                See \\cref{sec:x,sec:y} and \\cref{sec:a,sec:z}.\n\\end{document}\n";
+    let found = records("cref-list", body, "", "undefined-reference");
+    let said: Vec<&str> = found.iter().filter_map(|r| r["message"].as_str()).collect();
+    if !crate::support::installed() {
+        return;
+    }
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said.iter().any(|m| m.contains("`sec:x`") && m.contains("`sec:y`")), "{said:?}");
+    assert!(said.iter().any(|m| m.contains("`sec:z`") && !m.contains("`sec:a`")), "{said:?}");
+}
+
+/// `\hyperref[key]{text}` reads `\r@key` like `\ref` does, so a key no label defines is a
+/// reference to nothing (hyperref warns `Hyper reference ... undefined`), with labels or none.
+#[test]
+fn a_hyperref_to_an_undefined_label_is_reported() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "Lorem \\hyperref[sym:lorem]{ipsum} dolor.\nSit \\ref{sym:amet} amet \\hyperref[sym:sit]{x}.\n";
+    for (name, label) in [("hyperref-none", ""), ("hyperref-some", "\\section{A}\\label{sec:a}\\hyperref[sec:a]{A}\n")]
+    {
+        let body = format!("\\usepackage{{hyperref}}\n\\begin{{document}}\n{label}{text}\\end{{document}}\n");
+        assert_eq!(keys(name, &body, "undefined-reference"), ["sym:amet", "sym:lorem", "sym:sit"], "{name}");
+    }
+}
+
+/// A `\label` in a saved box writes its `\newlabel` each time the box is shipped: a box used
+/// twice defines the label twice, and LaTeX warns that it is multiply defined.
+#[test]
+fn a_label_in_a_box_used_twice_is_defined_twice() {
+    let body = "\\newsavebox{\\bx}\n\\begin{document}\n\\sbox{\\bx}{\\refstepcounter{section}\\label{lorem}ipsum}\n\
+                \\usebox{\\bx}\\par\n\\usebox{\\bx}\n\\end{document}\n";
+    if !crate::support::installed() {
+        return;
+    }
+    assert_eq!(keys("box-label", body, "duplicate-label"), ["lorem"]);
+}

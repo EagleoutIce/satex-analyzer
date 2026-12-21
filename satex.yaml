@@ -79,7 +79,7 @@ lint_off: [analysis-imprecision, assertion-proved]  # rules that never report, b
   #! example: `lint_off+: [unused-label]`
   #! example: unused labels are no longer reported
 project:  # which files are the project's own, and which are someone else's
-  frozen: []  # globs of files that are read and analyzed but get no findings and no fixes, relative to this file
+  frozen: []  # globs of files that are read and analyzed but get only the findings of errors that stop the build and no fixes, relative to this file
     #! affects: output
     #! example: `frozen: ['vendor/**']`
     #! example: findings in `vendor/theme.sty` are not shown

@@ -1870,6 +1870,29 @@ fn a_frozen_path_gets_no_findings() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Frozen code is not the author's to fix, but an error it raises still stops the build: a template's
+/// title page that `\includegraphics` the image the document named, which is missing, fails pdflatex.
+#[test]
+fn an_error_in_a_frozen_path_is_still_reported() {
+    if satex::project::paths::which("kpsewhich").is_err() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-chktex-frozen-error-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("frozen")).unwrap();
+    std::fs::write(dir.join("frozen/page.tex"), "\\def\\frozenunused{y}\n\\includegraphics{\\img}\n").unwrap();
+    std::fs::write(dir.join("satex.yaml"), "project: {frozen: [\"frozen/**\"]}\n").unwrap();
+    let source = "\\documentclass{article}\n\\usepackage{graphicx}\n\\def\\img{lorem}\n\\begin{document}\n\
+                  \\input{frozen/page}\n\\end{document}\n";
+    let path = dir.join("doc.tex");
+    std::fs::write(&path, source).unwrap();
+    let analysis = Machine::analyze(source, Some(&path), &crate::support::discover(&dir));
+    let missing = findings(&analysis, "missing-graphic").join("\n");
+    assert!(missing.contains("lorem"), "{missing}");
+    assert!(findings(&analysis, "unused-definition").iter().all(|f| !f.contains("frozenunused")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A git submodule (a nested `.git`) is someone else's code: its findings go unless `project.freeze_other_repositories`
 /// is off.
 #[test]

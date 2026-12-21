@@ -686,16 +686,22 @@ fn call_parts(m: &mut Machine, span: Span) -> std::rc::Rc<[String]> {
     parts
 }
 
-/// The contents of the braced groups in `text`, at every depth: a key in an argument's
-/// argument (`\textbf{see \ref{a}}`) is a part too.
+/// The contents of the braced groups and bracketed options in `text`, at every depth: a key in an
+/// argument's argument (`\textbf{see \ref{a}}`) or an option (`\hyperref[a]{text}`) is a part too.
 fn argument_parts(text: &str) -> Vec<String> {
     let mut parts = Vec::new();
-    let mut open: Vec<usize> = Vec::new();
+    let mut open: Vec<(char, usize)> = Vec::new();
     for (at, c) in text.char_indices() {
         match c {
-            '{' => open.push(at + 1),
-            '}' => {
-                if let Some(start) = open.pop() {
+            '{' | '[' => open.push((c, at + 1)),
+            '}' | ']' => {
+                // a bracket inside braces (`{a]b}`) closes nothing
+                let opener = if c == '}' { '{' } else { '[' };
+                let Some(depth) = open.iter().rposition(|o| o.0 == opener) else { continue };
+                if c == ']' && depth + 1 != open.len() {
+                    continue;
+                }
+                if let Some((_, start)) = open.drain(depth..).next() {
                     // a list's members are parts too (`\cref{a,b}`)
                     let part = &text[start..at];
                     parts.extend(part.split(',').chain([part]).map(|p| p.trim().to_string()));
@@ -751,13 +757,13 @@ pub fn read_sym(m: &mut Machine, name: crate::engine::tex::Sym) {
 }
 
 /// The kernel's warning for a reference to a label no `.aux` line defined
-/// (latex.ltx `\@setref`, and cleveref's own): `Reference `⟨key⟩' on page
-/// ⟨n⟩ undefined`. On a first run it is the only trace a reference leaves.
+/// (latex.ltx `\@setref`, cleveref's and hyperref's own): `Reference `⟨key⟩' on page
+/// ⟨n⟩ undefined`, `Hyper reference …`. On a first run it is the only trace a reference leaves.
 pub fn warned(m: &mut Machine, text: &str, span: Span) {
     // latex.ltx's `\@latex@warning` and cleveref's `\PackageWarning`
     // prefix the text with who says it.
-    let Some(at) = text.find("Reference `") else { return };
-    let rest = &text[at + "Reference `".len()..];
+    let Some(at) = text.find("eference `").filter(|&at| text[..at].ends_with(['R', 'r'])) else { return };
+    let rest = &text[at + "eference `".len()..];
     let Some((key, tail)) = rest.split_once('\'') else { return };
     if !tail.contains("undefined") {
         return;

@@ -1427,6 +1427,8 @@ fn undefined_reference(report: &mut Report) {
         })
         .collect();
     let keys: Vec<String> = known.keys().map(|k| k.to_string()).collect();
+    // One finding per site, naming each key it misses (`\\cref{a,b}`).
+    let mut sites: Vec<(Span, Option<String>, Vec<String>)> = Vec::new();
     for (span, via, key) in missing {
         // `\\vref[see]{x}`: a command with no optional argument reads the `[` as its label
         if key == "[" {
@@ -1438,15 +1440,29 @@ fn undefined_reference(report: &mut Report) {
             report.add(span, &key, "the reference names no label".to_string(), None);
             continue;
         }
+        match sites.iter_mut().find(|s| s.0 == span) {
+            Some(site) if !site.2.contains(&key) => site.2.push(key),
+            Some(_) => {}
+            None => sites.push((span, via, vec![key])),
+        }
+    }
+    for (span, via, keys_here) in sites {
+        let [key] = keys_here.as_slice() else {
+            let named: Vec<String> = keys_here.iter().map(|k| format!("`{k}`")).collect();
+            let message = format!("the run defines no labels {}{}", named.join(" and "), via.unwrap_or_default());
+            let hint = Some("add a `\\label` for each where it belongs".to_string());
+            report.add_absent("defined", span, &keys_here[0], message, hint);
+            continue;
+        };
         // What the run defines, not what the text types: amsmath drops a `\\label` in `align*`.
         let message = format!("the run defines no label `{key}`{}", via.unwrap_or_default());
-        let fix = respell_fix(report, span, &key, &keys);
+        let fix = respell_fix(report, span, key, &keys);
         match fix.filter(|_| report.unread("defined").is_none()) {
-            Some(fix) => report.add_fix(span, &key, message, fix),
+            Some(fix) => report.add_fix(span, key, message, fix),
             None => report.add_absent(
                 "defined",
                 span,
-                &key,
+                key,
                 message,
                 Some(format!("add `\\label{{{key}}}` where it belongs")),
             ),
@@ -1473,8 +1489,13 @@ fn duplicate_label(report: &mut Report) {
         // `\@newl@bel`), as zref's does; other `.aux` names do not.
         .filter(|o| crate::linter::shared::referable(o))
         .filter_map(|o| {
-            let at = report.site(first.get(o.key.as_str())?).0;
-            let span = report.site(o).0;
+            let f = first.get(o.key.as_str())?;
+            let at = report.site(f).0;
+            // one `\label` written again by another call (a saved box used twice) stands at that call
+            let span = match report.site(o).0 {
+                span if span == at && o.expanded != f.expanded => o.expanded.unwrap_or(span),
+                span => span,
+            };
             (at != span).then(|| (span, o.key.clone(), at))
         })
         .collect();

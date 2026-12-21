@@ -1029,7 +1029,15 @@ fn lint_kept(
     });
     let main = std::path::Path::new(analysis.file_name(analysis.main_file));
     let frozen = Frozen::new(&analysis.settings.project, &[crate::project::paths::dir_of(main)]);
-    out.retain(|r| r.get("path").and_then(|v| v.as_str()).is_none_or(|p| !frozen.holds(std::path::Path::new(p))));
+    // A frozen file is not the author's to fix, but an error raised there still stops the build:
+    // it stays, without edits (a template's title page given a missing image by the document).
+    out.retain_mut(|r| {
+        if r.get("path").and_then(|v| v.as_str()).is_none_or(|p| !frozen.holds(std::path::Path::new(p))) {
+            return true;
+        }
+        ["edits", "applicability", "alternatives"].iter().for_each(|k| _ = r.remove(*k));
+        r.get("severity").and_then(|v| v.as_str()) == Some("error")
+    });
     // Reports stop where TeX stopped: nothing past its fatal stop was read, and the run had no end.
     if !analysis.stopped.is_empty() {
         out.retain(|r| match (r.get("path").and_then(|v| v.as_str()), r.get("line").and_then(|v| v.as_u64())) {

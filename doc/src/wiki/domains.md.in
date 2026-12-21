@@ -168,7 +168,7 @@ Each item of a vertical list's window can hold the list's size before it. Glue a
 
 ### Boxes
 
-A box register holds width, height and depth as `Dim`s, read by `\wd`, `\ht`, `\dp`. What else it keeps (its window, natural size, one line, recorded list) is one record, `Value::Facts`: `\setbox` writes it once, after the box is packed, and a group saves and restores it with the register (tex.web § 1077). A join and a widening take each field on its own, as if it were a slot of its own.
+A box register holds width, height and depth as `Dim`s, read by `\wd`, `\ht`, `\dp`. What else it keeps (its window, natural size, one line, recorded list) is one record, `Value::Facts`: `\setbox` writes it once, after the box is packed, and a group saves and restores it with the register (tex.web § 1077). A join and a widening take each field on its own, as if it were a slot of its own. The record also holds the `\write`s deferred while the box was built. The build deferred them once, so the first `\box`, `\copy` or `\unhbox` of the register adds nothing. Each later one writes them again at the document's call (tex.web § 1374 ships every copy's whatsits): a `\label` in an `\sbox` used twice defines its label twice. A box never used still writes once, which over-approximates.
 
 A font keeps what a character reads of it (the name its metrics come from, its size, letterspacing, `\hyphenchar`, whether it is native) in its fields and once more as one record of the same kind. Every write to one of those fields writes the record anew, so the two never part. A character reads the record in one read instead of five field reads.
 
