@@ -428,7 +428,7 @@ See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
 
 Running the document reaches `\errmessage`, which every LaTeX error (`\PackageError`, `\msg_error:nn`, the kernel's own) ends in: a real run stops there. A more specific rule that explains the same error reports it instead. An error reached only on a path satex could not decide, or after it lost track of the mode, is not one a real run need reach, and is not reported. A runaway in package code over an argument the document leaves open is the document's error too: it is shown at the call that opens it.
 
-The common errors come with a fix read off the source. Safe ones write out what TeX's recovery does: a `}` that closes no group is deleted, a `\\` with no line to end, a bare length gets its `pt`, `\csname` its `\endcsname` before the first command that does not expand. The others guess the intent and need a review: an argument that never closes is closed at the end of its line (or of its paragraph, offered too), a math-only token is set as a formula, an `&` past the last column repeats the last column of the table's preamble, an `&` in text becomes `\&`, text before a `\begin{document}` the file lacks gets one, `\item` outside a list gets an `itemize`, a second script of one kind on a nucleus braces the first scripted nucleus (`{x^2}^3`). A `{` still open at `\right` is closed right before it (safe), at `\end` too (a review).
+The common errors come with a fix read off the source. Safe ones write out what TeX's recovery does: a `}` that closes no group is deleted, a `\\` with no line to end, a bare length gets its `pt`, `\csname` its `\endcsname` before the first command that does not expand. The others guess the intent and need a review: an argument that never closes is closed at the end of its line (or of its paragraph, offered too), a math-only token is set as a formula, an `&` past the last column repeats the last column of the table's preamble, an `&` in text becomes `\&`, text before a `\begin{document}` the file lacks gets one, `\item` outside a list gets an `itemize`, a second script of one kind on a nucleus braces the first scripted nucleus (`{x^2}^3`). A package's own order check (`cleveref must be loaded after hyperref`) moves its load there (safe). A `{` still open at `\right` is closed right before it (safe), at `\end` too (a review).
 
 ### undefined-color
 
@@ -1539,7 +1539,7 @@ See [chktex 8](https://www.nongnu.org/chktex/), [The TeXbook, chapter 2](https:/
 
 TeX sets a quotation from two backticks and two apostrophes, which the font's ligature program pairs into the marks ([The TeXbook, chapter 2](https://ctan.org/pkg/texbook)).
 
-What a straight `"` sets depends on the encoding, so the rule reads `\encodingdefault`: OT1 has a right double quote there, T1 and TU the typewriter one. `´` is an acute accent, not the apostrophe `'`. A prime in math is never reported, and the rule is silent outside an English `\languagename`.
+What a straight `"` sets depends on the encoding it is set in: OT1 has a right double quote there, T1 and TU the typewriter one. `´` is an acute accent, not the apostrophe `'`. A prime in math is never reported, and the rule is silent where the text is set under a `\languagename` that is not English.
 
 Fix by opening with two backticks and closing with two apostrophes, or with `\enquote{…}` from csquotes.
 
