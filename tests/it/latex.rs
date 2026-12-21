@@ -7574,3 +7574,24 @@ fn a_list_in_a_float_after_everypar_is_put_back_errs_as_latex_does() {
         assert_eq!(got, want, "{tag}: {found:#?}");
     }
 }
+
+/// Intuition: a metadata field is what its last setting says, for each field alike: `\title{}`
+/// sets no title, a later value replaces an earlier one, and `\maketitle`, which empties the
+/// fields by `\let` once it has set them, keeps them. Bug pinned: `\title{Old}\title{}` kept
+/// "Old" in the summary.
+#[test]
+fn a_metadata_field_is_its_last_setting() {
+    if !installed() {
+        return;
+    }
+    for field in ["title", "author", "date"] {
+        for (set, want) in [("\\F{Old}\\F{}", ""), ("\\F{Old}\\F{New}", "New"), ("\\F{Old}\\maketitle", "Old")] {
+            let set = set.replace("\\F", &format!("\\{field}"));
+            let other = if field == "title" { "" } else { "\\title{T}" };
+            let analysis = analyze(&format!(
+                "\\documentclass{{article}}\n\\begin{{document}}\n{other}{set}\nText.\n\\end{{document}}\n"
+            ));
+            assert_eq!(metadata(&analysis, field), want, "{field}: {set}");
+        }
+    }
+}

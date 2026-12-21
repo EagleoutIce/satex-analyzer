@@ -314,7 +314,8 @@ impl<'a> Machine<'a> {
         }
         // The kernel's own run defines nothing a document reports.
         if self.budget.is_none() {
-            self.record_metadata(name);
+            let copied = matches!(self.env.meaning(by).prim(), Some(Primitive::Let { .. }));
+            self.record_metadata(name, copied);
         }
         node
     }

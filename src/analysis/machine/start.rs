@@ -1503,14 +1503,15 @@ impl<'a> Machine<'a> {
         [("title", "@title"), ("author", "@author"), ("date", "@date")];
 
     /// Render one metadata field, if this name is one.
-    pub(super) fn record_metadata(&mut self, sym: Sym) {
+    /// `copied`: made by `\let`, as `\maketitle` empties `\@title` once it has set it.
+    pub(super) fn record_metadata(&mut self, sym: Sym, copied: bool) {
         let Some((field, _)) = Self::METADATA.iter().find(|(_, name)| self.name(sym) == *name) else {
             return;
         };
-        self.render_metadata(field, sym);
+        self.render_metadata(field, sym, copied);
     }
 
-    pub(super) fn render_metadata(&mut self, field: &'static str, sym: Sym) {
+    pub(super) fn render_metadata(&mut self, field: &'static str, sym: Sym, copied: bool) {
         {
             let Some(macro_def) = self.env.meaning(sym).as_macro().cloned() else { return };
             let source = crate::engine::tex::detokenize(&macro_def.replacement_text, &self.out.interner);
@@ -1521,13 +1522,15 @@ impl<'a> Machine<'a> {
             let Some(at) = self.out.facts.defs.iter().rev().find(|d| d.name == sym).map(|d| d.span) else { return };
             let expanded = self.aside(|m| m.expand_as_pdf_string(&tokens, at));
             let text = squeeze(&self.pdf_string_text(&expanded));
-            // `\maketitle` empties `\@title` once it has set it. The title
-            // is what it held before.
-            if text.is_empty() {
+            // `\maketitle` empties `\@title` by `\let` once it has set it: the title is what it
+            // held before. `\title{}` sets no title.
+            if text.is_empty() && copied {
                 return;
             }
             self.out.metadata.retain(|entry| entry.field != field);
-            self.out.metadata.push(Metadata { field, text, source });
+            if !text.is_empty() {
+                self.out.metadata.push(Metadata { field, text, source });
+            }
         }
     }
 
