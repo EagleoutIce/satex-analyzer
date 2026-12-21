@@ -1,9 +1,10 @@
 //! The frames of a film read off `satex trace`, so any document can be stepped through without writing a film by hand:
 //! `{{steps: FILE}}` for the whole run, `{{inside: FILE LINE:COL}}` for what one command runs in the kernel and the
 //! packages (film.rs, `inner`).
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::fs;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
 
@@ -13,9 +14,48 @@ const INSIDE: usize = 10;
 /// The names last given a meaning, as many as the store shows.
 const NAMES: usize = 7;
 
-fn trace(file: &str, what: &str) -> Result<Vec<Value>, String> {
-    let out = super::stdout_of(&format!("satex trace {what} --format json --set limits.seconds=60 -f {file}"))?;
-    serde_json::from_str(&out).map_err(|e| format!("satex trace {file}: {e}"))
+/// A trace record with only the fields a film reads: a run with `--include-internal` prints some 400 MB of JSON,
+/// and kept whole, four of them at once took the site build past its memory.
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Record {
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    index: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    depth: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    step: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    name: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    arguments: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    file: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    path: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    line: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    col: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    inserts: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    detail: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    state: Value,
+}
+
+/// A run's trace, once per file and kind, as [`Record`]s.
+fn trace(file: &str, what: &str) -> Result<Arc<Vec<Value>>, String> {
+    static SEEN: OnceLock<Mutex<HashMap<String, Arc<Vec<Value>>>>> = OnceLock::new();
+    let command = format!("satex trace {what} --format json --set limits.seconds=60 -f {file}");
+    if let Some(all) = SEEN.get_or_init(Mutex::default).lock().expect("traces").get(&command) {
+        return Ok(all.clone());
+    }
+    let records: Vec<Record> =
+        serde_json::from_str(&super::run_satex(&command)?).map_err(|e| format!("satex trace {file}: {e}"))?;
+    let all = Arc::new(records.into_iter().map(|r| serde_json::to_value(r).expect("a record")).collect::<Vec<_>>());
+    SEEN.get_or_init(Mutex::default).lock().expect("traces").insert(command, all.clone());
+    Ok(all)
 }
 
 fn text<'a>(r: &'a Value, key: &str) -> &'a str {
@@ -104,8 +144,9 @@ pub fn film(file: &str) -> Result<String, String> {
     let lines: Vec<&str> = source.lines().collect();
     let all = trace(file, "--include-internal")?;
     let own: Vec<Value> = trace(file, "--state")?
-        .into_iter()
+        .iter()
         .filter(|r| text(r, "path") == file && num(r, "line") > 0 && text(r, "step") != "close-file")
+        .cloned()
         .collect();
     // the records of one command: it is read, it decides, it defines
     let same = |a: &Value, b: &Value| {
