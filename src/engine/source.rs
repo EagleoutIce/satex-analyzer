@@ -49,11 +49,16 @@ pub fn with<R>(encoding: Encoding, f: impl FnOnce() -> R) -> R {
 /// What XeTeX reads a byte no UTF-8 character starts with as.
 const REPLACEMENT: char = '\u{FFFD}';
 
+/// `bytes` past a UTF-8 byte order mark, where the engine's first column is.
+pub fn without_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
 /// A file's bytes as the characters the engine reads, with the count of
 /// bytes that were no UTF-8. A UTF-8 byte order mark at the start is no text: web2c's
 /// `input_line` skips it (texmfmp.c), so `\documentclass` after it is the first command.
 pub fn decode_counted(bytes: &[u8]) -> (String, usize) {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let bytes = without_bom(bytes);
     if encoding() == Encoding::Bytes {
         return (as_bytes(bytes), 0);
     }
@@ -97,14 +102,42 @@ pub fn recode(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// [`recode`] of the text read from `path`. A file that is no UTF-8 was read one character per byte
-/// (`overlay::read_to_string`): those characters are its bytes, and recoding them again would split each one.
+/// Bytes read as text before the encoding is settled: UTF-8, else one character per byte, which
+/// [`recode_read`] turns back into those bytes. Every reader of a document goes through it: a path's,
+/// an `\input`'s, stdin's.
+pub fn read_text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| char::from(b)).collect())
+}
+
+/// Whether `bytes` are no text: a quarter of them control bytes or no UTF-8, as in an image or an
+/// archive named by mistake. A stray NUL or Latin-1 byte in a text is TeX's to report, where it stands.
+pub fn binary(bytes: &[u8]) -> bool {
+    let control = |&b: &u8| b == 0x7F || b < b' ' && !b"\t\n\x0c\r".contains(&b);
+    let odd: usize = bytes.utf8_chunks().map(|c| c.invalid().len() + c.valid().bytes().filter(control).count()).sum();
+    odd * 4 > bytes.len()
+}
+
+/// The bytes of the document piped in on stdin, which has no path to read them again from.
+static PIPED: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+
+/// [`read_text`] of stdin's bytes, kept for [`recode_read`].
+pub fn read_piped(bytes: Vec<u8>) -> String {
+    let text = read_text(bytes.clone());
+    let _ = PIPED.set(bytes);
+    text
+}
+
+/// [`recode`] of the document text [`read_text`] read from `path`, or from stdin without one. Text
+/// [`read_text`] took one character per byte is decoded from those bytes, as an `\input` file is: recoding
+/// them would split each one. Only the very text read counts: an editor's buffer is Unicode.
 pub fn recode_read<'t>(text: &'t str, path: Option<&std::path::Path>) -> Cow<'t, str> {
     // the disk's bytes, read past the overlay: this look is no read of the run's, so it records nothing
-    let bytes = |p| std::fs::read(p).ok().filter(|b| std::str::from_utf8(b).is_err());
-    let read =
-        path.and_then(bytes).and_then(|_| text.chars().map(|c| u8::try_from(c).ok()).collect::<Option<Vec<u8>>>());
-    read.map_or_else(|| recode(text), |b| Cow::Owned(decode(&b)))
+    let raw = path.map_or_else(|| PIPED.get().cloned(), |p| std::fs::read(p).ok());
+    let raw = raw.filter(|b| std::str::from_utf8(b).is_err() && b.len() == text.chars().count());
+    match raw {
+        Some(b) if text.chars().zip(&b).all(|(c, &x)| c == char::from(x)) => Cow::Owned(decode(&b)),
+        _ => recode(text),
+    }
 }
 
 /// The bytes the engine writes for `text` it holds: the way back of [`decode`] and [`recode`].

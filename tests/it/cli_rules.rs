@@ -652,8 +652,9 @@ fn install_refuses_a_document_for_a_package() {
     assert!(!out.status.success() && stderr.contains("-f doc.tex"), "{stderr}");
 }
 
-/// Intuition: a NUL byte stands in no TeX source, so a binary file is a file given by mistake. Bug pinned: a PNG
-/// was linted into 87 findings that quoted its bytes, and the run exited 0.
+/// Intuition: a file mostly of control bytes and bytes that are no UTF-8 is no TeX source, but a file given by
+/// mistake; a stray NUL in a text is TeX's to report (`malformed::`). Bug pinned: a PNG was linted into 87
+/// findings that quoted its bytes, and the run exited 0.
 #[test]
 fn a_binary_file_is_refused() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("binary-input"));

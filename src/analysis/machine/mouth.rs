@@ -895,9 +895,11 @@ impl<'a> Machine<'a> {
             .take(3)
             .map(|(kind, span)| format!("{} at {}:{}", opened_by(*kind), self.out.short_name(span.file), span.line))
             .collect();
-        // Assumption: a finished package closes the groups it opened.
+        // Assumption: a finished package closes the groups it opened. The main file's end is the
+        // job's, which nothing reads past: there the open groups are a fact, no assumption.
+        let severity = if file == self.out.main_file { Severity::Info } else { Severity::Assumption };
         self.diagnose(
-            Severity::Assumption,
+            severity,
             "unbalanced-file",
             Span::new(file, 0, 0),
             format!("end of {name} occurred inside a group at level {open}. Opened by {}", where_from.join(", ")),

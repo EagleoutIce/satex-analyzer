@@ -224,9 +224,9 @@ pub fn peek(path: &Path) -> Option<String> {
     String::from_utf8(read_bytes_unlogged(path).ok()?).ok()
 }
 
+/// [`crate::engine::source::read_text`] of [`read_bytes`].
 pub fn read_to_string(path: &Path) -> std::io::Result<String> {
-    let bytes = read_bytes(path)?;
-    Ok(String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| b as char).collect()))
+    read_bytes(path).map(crate::engine::source::read_text)
 }
 
 /// Writes `text` back the way the file on disk is written: the bytes

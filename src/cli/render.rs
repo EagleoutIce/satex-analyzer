@@ -622,7 +622,8 @@ impl Sources {
     /// stands on (0-based).
     fn line(&mut self, path: &str, line: u64, col: u64) -> Option<(String, usize)> {
         let lines = self.files.entry(path.to_string()).or_insert_with(|| {
-            let text = std::fs::read(path).ok()?;
+            let bytes = std::fs::read(path).ok()?;
+            let text = crate::engine::source::without_bom(&bytes);
             Some(text.split(|b| *b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l).to_vec()).collect())
         });
         let raw = lines.as_ref()?.get(usize::try_from(line).ok()?.checked_sub(1)?)?;

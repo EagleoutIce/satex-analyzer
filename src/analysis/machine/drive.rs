@@ -250,7 +250,7 @@ impl<'a> Machine<'a> {
             || self.out.exhausted
             || !read
             // an empty main file is run as a document too: TeX aborts on it the same way
-            || !(crate::plugins::discovery::is_document(source) || source.trim().is_empty())
+            || !(crate::plugins::discovery::is_document(source) || source.trim().is_empty() || self.inputs_document())
         {
             return;
         }
@@ -305,6 +305,14 @@ impl<'a> Machine<'a> {
             span,
             format!("the document ends without {end}: TeX stops with \"*** (job aborted, no legal \\end found)\""),
         );
+    }
+
+    /// Whether a project file the main file read is a document's: one that only inputs its body.
+    fn inputs_document(&self) -> bool {
+        let read = self.out.facts.loads.iter().filter(|l| l.status == LoadStatus::Read && !l.kind.is_package());
+        read.filter_map(|l| l.file.filter(|&f| self.project_file(f)))
+            .filter_map(|f| crate::project::overlay::peek_bytes(self.out.file_path(f)?).ok())
+            .any(|bytes| crate::plugins::discovery::is_document(&crate::engine::source::read_text(bytes)))
     }
 
     /// The project's inputs the run should have come to and did not. A run that reached the end and
@@ -870,8 +878,18 @@ impl<'a> Machine<'a> {
     /// The place an error or message is reported at: the command in the
     /// document's text that led to it, which may be inside the argument of
     /// the file call (a frame's body), else that call.
+    /// A token just read from the line of another project file, one the call `\input`s, is where
+    /// TeX's `l.` line stands, not the call.
     pub(crate) fn raised_at(&self, span: Span) -> Span {
-        self.raised().unwrap_or(span)
+        let Some(at) = self.raised() else { return span };
+        let reading = self.input.iter().rev().find_map(|f| match f {
+            Frame::File { mouth, .. } => Some(mouth.here()),
+            _ => None,
+        });
+        match reading.is_some_and(|r| (r.file, r.line) == (span.file, span.line)) {
+            true if at.file != span.file && self.project_file(span.file) => span,
+            _ => at,
+        }
     }
 
     /// That place, if the document has one yet: text before its first command is its own.
@@ -889,6 +907,11 @@ impl<'a> Machine<'a> {
     /// Raises one of the engine's own errors, `text` as TeX prints it, at the
     /// document command that led to it, like `\errmessage`.
     pub(super) fn tex_error(&mut self, text: &str, span: Span) {
+        self.tex_error_at(text, self.raised_at(span));
+    }
+
+    /// [`Self::tex_error`] at `at` itself: an error of the reader, at the character it read.
+    pub(super) fn tex_error_at(&mut self, text: &str, at: Span) {
         if let Some(watch) = &mut self.probe {
             let certain = self.scratch.approximations == self.scratch.approximations_at_command && !self.approximated;
             watch.raised.push((text.to_string(), certain && !text.contains('\u{2}')));
@@ -896,7 +919,6 @@ impl<'a> Machine<'a> {
         if self.probe.is_some() || self.halted {
             return;
         }
-        let at = self.raised_at(span);
         self.note_raised(text, at);
         // Reported like `\errmessage` errors (`raised-error`).
         self.occurrence(OccKind::Message, text.to_string(), Some("errmessage".to_string()), at);

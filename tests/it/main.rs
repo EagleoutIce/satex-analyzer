@@ -98,6 +98,7 @@ mod lists;
 mod literate;
 mod lsp;
 mod lua;
+mod malformed;
 mod luatex_primitives;
 mod manuals;
 mod monotonicity;

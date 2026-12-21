@@ -632,12 +632,11 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         (None, Some(path)) => {
             #[cfg(target_os = "linux")]
             satex::cli::warm::reclaim(path);
-            let text = satex::project::overlay::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            // a NUL byte stands in no TeX source a person writes: an image or an archive given by mistake
-            if text.contains('\0') {
+            let bytes = satex::project::overlay::read_bytes(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if satex::engine::source::binary(&bytes) {
                 return Err(format!("{}: not a text file", path.display()));
             }
-            text
+            satex::engine::source::read_text(bytes)
         }
         (None, None) => EMPTY_DOCUMENT.to_string(),
     };
@@ -1583,10 +1582,10 @@ fn read_stdin() -> Result<String, String> {
             );
         }
     });
-    let mut buf = String::new();
-    let read = io::stdin().read_to_string(&mut buf).map_err(|e| format!("stdin: {e}"));
+    let mut buf = Vec::new();
+    let read = io::stdin().read_to_end(&mut buf).map_err(|e| format!("stdin: {e}"));
     done.store(true, std::sync::atomic::Ordering::Relaxed);
-    read.map(|_| buf)
+    read.map(|_| satex::engine::source::read_piped(buf))
 }
 
 /// The config and limit flags as given, for the runs `satex gui` starts.
