@@ -394,8 +394,13 @@ fn sites(
     let mut called: HashMap<Span, Sym> = HashMap::default();
     // the places of the listed commands (robust `\ref` calls its inner `\ref ` there too): `ties.before: []`
     // asks for no tie at all
+    // a document command whose body opens with a listed one (`\secref` around `\ref`) counts as listed
+    let openers: HashSet<Sym> =
+        analysis.facts.defs.iter().filter(|d| view.document(d.span.file) && opens(d)).map(|d| d.name).collect();
     let listed: HashSet<Span> = (analysis.facts.expansions.iter())
-        .filter(|e| names.iter().any(|group| group.contains(&analysis.interner.cs(e.name))))
+        .filter(|e| {
+            openers.contains(&e.name) || names.iter().any(|group| group.contains(&analysis.interner.cs(e.name)))
+        })
         .map(|e| e.span)
         .collect();
     if !wrappers {
