@@ -15,6 +15,7 @@ Every `satex` command follows the same rules for its input, its configuration an
 - A stdin that stays open and silent for two seconds gets one note on stderr.
 - `satex cache` and its subcommands never read stdin or a project's document. `-f` still names one for `satex cache`.
 - `query --request -` reads the request from stdin.
+- `--inject TEXT --at [FILE:]LINE[:COL]` reads TEXT at that place as if it stood in the file, so every command sees what it does in the document's state there. The file on disk is not changed.
 
 ### Configuration
 
@@ -25,6 +26,8 @@ Every command reads the same layers: built-in defaults, the global config, each 
 - Results go to stdout. Progress, notes, early findings and the one-line package cache summary go to stderr.
 - `--format` names what a command prints. A command given a format it cannot print stops with an error that names the ones it can. `satex cache` and its subcommands print text or json. `completions`, `lsp` and `gui` print text only.
 - Progress shows only in text format, on a terminal.
+- Names link to their source position on terminals that support it. `--links` and `--no-links` override the detection.
+- `--stats` prints one line of resource accounting and `--timings` the time of each phase, both to stderr.
 - A note on why an answer is empty goes to stderr in every format, so stdout stays what a program reads.
 - Every command that analyzes a document says on stderr how many package caches it reused or built.
 - The first-start question about background caches comes only when stdin, stdout and stderr are terminals. `satex cache`, `lsp`, `gui` and `completions` never ask. `install`, `query` and `trace -i` read the terminal themselves, so they do not ask either.
@@ -110,6 +113,14 @@ The server listens on 127.0.0.1 only. The address carries a random token, and th
 A file that is not UTF-8 is never overwritten, and a file with `\r\n` line ends keeps them.
 
 A release has the pages built in, also from `cargo install`. Links to the documentation open the web site. `--site DIR` serves another built site.
+
+## New projects
+
+`satex new DIR -t ID` makes a project from a provider template. `--list` names the templates. `--from URL|PATH` copies another project's files instead. The class comes from the TeX installation, or from its provider into the cache. A run then reads the new main file and reports the class and its version. Nothing in an archive runs.
+
+## Installing packages
+
+`satex install -f main.tex` installs the packages the document loads that this machine lacks. It asks first and never elevates. `--yes` skips the question, `--dry-run` prints the commands and runs none, and `--usermode` installs into your own TEXMF tree. `lint --fix` never installs.
 
 ## Package updates
 

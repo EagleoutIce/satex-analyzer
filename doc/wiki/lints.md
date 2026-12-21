@@ -2021,7 +2021,7 @@ See [LaTeX News, issue 42, “Updating the status of some components”](https:/
 
 A finding needs a `\ref` to a label of a named kind (a sectioning unit, a figure, anything with a `\<counter>name` or cleveref name) with no word, `\S` or section sign before it. Equations in parentheses, items, footnotes and the next `\ref` of a list never count.
 
-The fix writes what the document uses: its own one-argument reference command (as last defined), else `\cref` (`\Cref` opening a sentence), else `\autoref`, else `\<counter>name~\ref`, else `\S~\ref` for a section.
+The fix writes what the document uses: its own one-argument reference command (as last defined), else `\cref` (`\Cref` opening a sentence), else `\autoref`. Without these it only asks for the name, since any word it wrote itself would change the typeset text.
 
 See [cleveref § 2](https://ctan.org/pkg/cleveref), [hyperref § 4](https://ctan.org/pkg/hyperref).
 

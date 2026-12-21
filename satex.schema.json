@@ -128,7 +128,7 @@
               "hook": null
             }
           ],
-          "description": "where all paths still apart are merged into one, reported as paths-joined-at `- hook: begindocument`  # an lthooks hook, when it is used",
+          "description": "where all paths still apart are merged into one, reported as paths-joined-at",
           "items": {
             "maxProperties": 1,
             "minProperties": 1,
@@ -292,6 +292,7 @@
                 "memoize",
                 "classicthesis"
               ],
+              "description": "prepared first while packages is empty, where installed",
               "items": {
                 "type": "string"
               },
@@ -608,7 +609,7 @@
       "properties": {
         "clock": {
           "default": "minute",
-          "description": "the clock a document may read for the build's skip: minute (TeX's \\time, sound) or day (assumes only \\today reads it). SOURCE_DATE_EPOCH never parts builds",
+          "description": "the clock a document may read for the build's skip: minute (TeX's \\time, sound) or day (assumes only \\today reads it). SOURCE_DATE_EPOCH does not change the skip key",
           "type": "string",
           "x-affects": [
             "speed"
@@ -5284,6 +5285,7 @@
       "type": "object"
     },
     "latex_alternatives": {
+      "description": "primitives the primitive-tex-command rule reports, each with the command to suggest instead",
       "properties": {},
       "type": "object"
     },
@@ -8495,6 +8497,7 @@
           "properties": {
             "at_letter": {
               "default": true,
+              "description": "@ is a letter, as in every .sty",
               "type": "boolean"
             },
             "lint_off": {
@@ -8521,6 +8524,7 @@
                 "build-command-placeholders",
                 "build-engine-options"
               ],
+              "description": "rules that do not fit a library: it has no document of its own to build or typeset, it programs in primitives, loads each package its users' macros need, and defines colors for them",
               "items": {
                 "type": "string"
               },
@@ -8529,7 +8533,7 @@
             "lints": {
               "properties": {
                 "clones": {
-                  "description": "a macro in place of repeated library code changes when it expands no document of its own to build or typeset. And a library programs in primitives, states each package it needs and loads them for the macros its users call, and defines colors for them",
+                  "description": "a macro in place of repeated library code changes when it expands",
                   "properties": {
                     "enabled": {
                       "default": false,
@@ -8564,6 +8568,7 @@
                 "microtype-available",
                 "hand-set-quantity"
               ],
+              "description": "rules that do not fit plain TeX",
               "items": {
                 "type": "string"
               },
@@ -8672,7 +8677,7 @@
         "precision",
         "soundness"
       ],
-      "x-example": "`shell_escape: full`\n`\\write18{date > now.tex}` runs, so `\\input{now}` reads its output\n`stubs: { \\includegraphics: { args: \"som\", result: box } }`"
+      "x-example": "`shell_escape: full`\n`\\write18{date > now.tex}` runs, so `\\input{now}` reads its output"
     },
     "slice": {
       "description": "what satex slice leaves out",
@@ -8753,8 +8758,10 @@
       "type": "object"
     },
     "stubs": {
+      "description": "your own effect summaries for macros SaTeX should not follow, each said once per run as an assumption",
       "properties": {},
-      "type": "object"
+      "type": "object",
+      "x-example": "`stubs: { \\includegraphics: { args: \"som\", result: box } }`"
     },
     "templates": {
       "description": "where satex new and the New document dialog get the provider files the TeX installation lacks",

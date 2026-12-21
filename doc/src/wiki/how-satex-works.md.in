@@ -61,9 +61,11 @@ Each stage below defines $`\mathbb{E}`$ for its commands. A definition lists onl
 | $`D[E := \dots]`$ | $`D`$ with another store, the rest as before |
 | $`t \cdot W`$ | input that starts with $`t`$ |
 | $`E[x \mapsto v]`$ | the store with $`x`$ set to $`v`$ |
-| $`G \oplus v`$ | the graph with the vertex $`v`$, which depends on the tests in $`C`$ |
+| $`G \oplus_C v`$ | the graph with the vertex $`v`$ added, and an edge `control-dependency` from $`v`$ to each test in $`C`$ |
 | $`u \to d`$ | an edge: $`u`$ depends on $`d`$. Its kind is `reads`, `expands`, `argument`, `defined-by`, `side-effect-on-call` or `control-dependency`. The pictures draw it the other way, from the definition to its use |
 | $`D_1 \sqcup D_2`$ | the join: one state that describes all that $`D_1`$ and $`D_2`$ describe |
+| $`E \sqcap t`$ | the meet: the store with each value narrowed to the members for which the test $`t`$ holds |
+| $`D_1 \mathbin{\nabla} D_2`$ | the widening: a join that gives up a bound that still moves, so a loop ends |
 
 An effect $`e = \langle R, \Delta, \Gamma \rangle`$ has the names it read with their values, the changes it made to the store, and what it added to the record. SaTeX gets an effect in one of three ways:
 
@@ -128,7 +130,7 @@ A token also remembers where it was read, so every later result can name its lin
 
 <img src="img/how-stages.svg#s3" width="900" height="118" alt="Stage 3: expansion">
 
-A macro call is replaced by the macro's body, with the arguments put in ([SEMANTICS § 8](../../SEMANTICS.md#8-the-gullet)). The body becomes new input, so there is nothing to return from.
+A macro call is replaced by the macro's body, with the arguments put in ([SEMANTICS § 8](../../SEMANTICS.md#8-the-gullet)). The body is read as new input. No return point is kept, because the run never goes back to the call.
 SaTeX expands with TeX's own rules and with the definition in force at the call.
 
 {{run: satex trace --format compact -f doc/src/wiki/how/example.tex}}
@@ -138,7 +140,7 @@ The trace shows the same for `\section` and `\label`: SaTeX runs the code of the
 **The effect.** A call $`v`$ of $`x`$ with the arguments $`\bar t`$, where $`E(x)`$ is a macro with the body $`b`$ defined at $`d`$:
 
 ```math
-\mathbb{E}⟦x\,\bar t\,⟧(D) = D \text{ with } \begin{cases} W := b[\bar t / \#] \cdot W \\ G := G \oplus v, \quad v \xrightarrow{\text{expands}} d, \quad v \xrightarrow{\text{argument}} \bar t \end{cases}
+\mathbb{E}⟦x\,\bar t\,⟧(D) = D \text{ with } \begin{cases} W := b[\bar t / \#] \cdot W \\ G := G \oplus_C v, \quad v \xrightarrow{\text{expands}} d, \quad v \xrightarrow{\text{argument}} \bar t \end{cases}
 ```
 
 For line 7, $`x`$ is `\greet`, $`\bar t`$ is `World`, and the input now starts with `Hello, World!`. If $`x`$ has several meanings, each gives a path of its own ([stage 5](#5-both-arms-of-an-undecided-conditional)). In Lean: [`Expand`](../../semantics/lean/Satex/Concrete.lean#Satex.Concrete.Expand), [`MatchParams`](../../semantics/lean/Satex/Concrete.lean#Satex.Concrete.MatchParams).
@@ -157,7 +159,7 @@ The store of meanings and values is the main part of the state, and the document
 **The effect.** A definition $`d`$ of $`x`$ with the body $`b`$:
 
 ```math
-\mathbb{E}⟦\texttt{\textbackslash def}\,x\{b\}⟧(D) = D \text{ with } \begin{cases} E := E[x \mapsto b] \\ S := S \text{ with the old } E(x) \text{ saved in the innermost group} & \text{if the definition is local} \\ G := G \oplus d, \quad d \xrightarrow{\text{side-effect-on-call}} v & \text{if a call } v \text{ made it} \end{cases}
+\mathbb{E}⟦\texttt{\textbackslash def}\,x\{b\}⟧(D) = D \text{ with } \begin{cases} E := E[x \mapsto b] \\ S := S \text{ with the old } E(x) \text{ saved in the innermost group} & \text{if the definition is local} \\ G := G \oplus_C d, \quad d \xrightarrow{\text{side-effect-on-call}} v & \text{if a call } v \text{ made it} \end{cases}
 ```
 
 For line 1, $`x`$ is `\greet` and $`b`$ is `Hello, #1!`. The end of a group puts the saved values back. In Lean: [`AState.assign`](../../semantics/lean/Satex/Abstract.lean#Satex.Abstract.AState.assign).
@@ -178,13 +180,13 @@ Paths that reach the same place are joined into one. A value both arms left alik
 **The effect.** An undecided test $`t`$ gives one state per arm. Each stands under $`t`$, so all it defines depends on $`t`$:
 
 ```math
-\mathbb{E}⟦t⟧(D) = \{\, D_{\text{true}},\; D_{\text{false}} \,\} \qquad \begin{aligned} D_{\text{true}} &= D\,[C := C \cdot t] \\ D_{\text{false}} &= D\,[C := C \cdot \neg t] \end{aligned}
+\mathbb{E}⟦t⟧(D) = \{\, D_{\text{true}},\; D_{\text{false}} \,\} \qquad \begin{aligned} D_{\text{true}} &= D\,[C := C \cdot t,\; E := E \sqcap t] \\ D_{\text{false}} &= D\,[C := C \cdot \neg t,\; E := E \sqcap \neg t] \end{aligned}
 ```
 
 Where both have the same input left, the same groups and the same conditionals, they become one state. Its store has for each name what either had:
 
 ```math
-\mathbb{E}⟦\texttt{\textbackslash fi}⟧ = D_{\text{true}} \sqcup D_{\text{false}} \qquad \text{with } E(x) = E_{\text{true}}(x) \cup E_{\text{false}}(x), \quad C \text{ as before } t
+\mathbb{E}⟦\texttt{\textbackslash fi}⟧ = D_{\text{true}} \sqcup D_{\text{false}} \qquad \text{with } E(x) = E_{\text{true}}(x) \cup E_{\text{false}}(x), \quad C \text{ without } t
 ```
 
 | | `\parity` | `\greet` |
@@ -252,7 +254,7 @@ The loop above settles because its test bounds the count. This one has no such b
 D_{n+1} = \begin{cases} D_n \sqcup \mathbb{E}⟦b⟧(D_n) & \text{in the first rounds} \\ D_n \mathbin{\nabla} \mathbb{E}⟦b⟧(D_n) & \text{after } \texttt{limits.widen\_after} \text{ rounds that grew} \end{cases}
 ```
 
-The widening $`\nabla`$ gives up a bound that still moves. A range grows to every number, a set of meanings to any meaning. That can happen only a few times per value, so the rounds end. A loop that still grows after that is replaced by a summary of all it can do. In Lean: [`loopHead_sound`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.loopHead_sound), [`widen_chain_changes_le_two`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.widen_chain_changes_le_two).
+The widening $`\nabla`$ gives up a bound that still moves. A bound of a range that still moves becomes the largest or smallest number of its type. A set of meanings that still grows becomes the set of all meanings. That can happen only a few times per value, so the rounds end. A loop that still grows after that is replaced by a summary of all it can do. In Lean: [`loopHead_sound`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.loopHead_sound), [`widen_chain_changes_le_two`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.widen_chain_changes_le_two).
 
 **More:** [termination](domains.md#the-step-limit-of-a-line), [learned effects](domains.md#learned-effects).
 
@@ -327,12 +329,12 @@ The same for the loop of line 4, with the count set on line 10:
 
 ![The count of the loop, its test and its change](img/how-count.svg)
 
-The count comes from line 10 or from the `\advance` of an earlier round, and the test decides if there is another round.
+The count the test reads is set on line 10 or by the `\advance` of an earlier round. The test then decides whether another round runs.
 
 **The effect.** A use $`u`$ of $`x`$ gets an edge to each definition that can reach it. These are the ones $`E(x)`$ holds at that point, since a certain definition replaces the earlier ones and a join keeps both:
 
 ```math
-\mathbb{E}⟦u⟧(D) = D \text{ with }\; G := G \oplus u, \quad u \xrightarrow{\text{reads}} d \text{ for each } d \in E(x), \qquad u \xrightarrow{\text{control-dependency}} t \text{ for each } t \in C
+\mathbb{E}⟦u⟧(D) = D \text{ with }\; G := G \oplus_C u, \quad u \xrightarrow{\text{reads}} d \text{ for each } d \in E(x)
 ```
 
 The pictures draw the edges in the direction of time, from the definition to its use. A [slice](queries.md#slice) of a name is everything one reaches from it over these edges. The graph is not part of the Lean model.
@@ -356,7 +358,7 @@ Nothing below runs the document again. Each is a view of the facts and the graph
 
 **When a finding is certain.** A rule has a severity of its own, and it reports an error only for a finding that holds on every path. A finding that holds on some of them is a warning. On line 12 `sec:outro` has no label on any path. The finding is certain, and still a warning, as TeX only warns there too.
 
-- **Lints** are rules over the facts ([lint rules](lints.md)). A finding on an undecided path or after an assumption says so, and is a warning, not an error ([when a finding is certain](domains.md#when-a-finding-is-certain)).
+- **Lints** are rules over the facts ([lint rules](lints.md)). A finding on an undecided path or after an assumption says so and is a warning, not an error. A finding after a gap is info ([when a finding is certain](domains.md#when-a-finding-is-certain)).
 - **Queries** print the facts as records ([queries](queries.md)).
 - **Editor features** are the language server, a front end to the lints and queries ([language server](lsp.md)). Its offers at a place follow the type the run gave the text there ([editor plugins](type-plugins.md)).
 - **The PDF side.** SaTeX computes the text a document typesets and a range for its pages. It writes no PDF. `satex compile` builds with the installed engine and explains the log by what the run found ([command line](cli.md)).
@@ -395,7 +397,7 @@ If one name differs, the rest is still reused as long as the last run never used
 D_{\mathrm{new}} = D_{\mathrm{old}} \implies \mathbb{E}⟦W⟧(D_{\mathrm{new}}) = \mathbb{E}⟦W⟧(D_{\mathrm{old}})
 ```
 
-How soon the states are equal depends on the edit. A changed word is gone after its paragraph or page. A new `\newcommand` stays in the store: the rest is still reused if it never used that name. A new `\label` changes what later labels are counted from, so the run goes on to the end.
+How soon the states are equal depends on the edit. A changed word changes the state only up to the end of its paragraph or page. After that the states are equal again. A new `\newcommand` stays in the store: the rest is still reused if it never used that name. A new `\label` changes what later labels are counted from, so the run goes on to the end.
 
 `satex cache` prints what the caches hold.
 

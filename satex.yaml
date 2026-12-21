@@ -518,12 +518,10 @@ lints:  # what a single rule reads, under its code
 profiles:  # the settings each kind of input (document, package, class, literate, plain) changes
   document: {}  # a LaTeX document: every default above already fits it
   package: &library  # a .sty, read as its own author sees it
-    at_letter: true
+    at_letter: true  # @ is a letter, as in every .sty
     lints:
       unused-definition: {report_public: false}  # a public name is the package's own interface
       clones: {enabled: false}  # a macro in place of repeated library code changes when it expands
-    # no document of its own to build or typeset. And a library programs in primitives, states
-    # each package it needs and loads them for the macros its users call, and defines colors for them
     lint_off: [analysis-imprecision, unused-label, microtype-available, preamble-cost, comment-marker,
                primitive-tex-command, unused-package, redundant-package-load, unused-color,
                unintended-escape,
@@ -532,13 +530,15 @@ profiles:  # the settings each kind of input (document, package, class, literate
                build-bibliography-disabled, build-bibliography-unneeded,
                build-missing-custom-dependency, build-unused-custom-dependency,
                build-command-placeholders, build-engine-options]
+    # rules that do not fit a library: it has no document of its own to build or typeset, it programs
+    # in primitives, loads each package its users' macros need, and defines colors for them
   class:  # a .cls, the same defaults as a package
     <<: *library
   literate:  # a .dtx/.ins, unpacks to a package or class
     <<: *library
   plain:  # plain TeX: no LaTeX packages, classes or labels
     load: {packages: false, classes: false}
-    lint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity]
+    lint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity]  # rules that do not fit plain TeX
 
 # Detected when left out.
 # engine: pdftex         # the engine whose primitives exist: tex, pdftex, luatex or xetex
@@ -614,7 +614,8 @@ cache:  # the interpreted kernel and packages kept between runs
       #! example: `packages: [tikz, pgfplots]`
     common: [microtype, cleveref, zref-clever, savetrees, tabularray, xurl, glossaries,
       enumitem, nowidow, silence, adjustbox, pdfpages, pgfplotstable, memoize,
-      classicthesis]  # prepared first while packages is empty, where installed
+      classicthesis]
+      # prepared first while packages is empty, where installed
       #! affects: speed
       #! example: a first run with cleveref starts from its prepared cache
     engines: []  # engines to prepare for. Empty: the engine in use
@@ -661,7 +662,7 @@ expand_in_reports: []  # macros to show expanded in reports
 
 # Primitives the primitive-tex-command rule reports, with what to suggest
 # instead, an empty value suggests nothing.  Entries add to what it knows.
-latex_alternatives: {}
+latex_alternatives: {}  # primitives the primitive-tex-command rule reports, each with the command to suggest instead
 
 gaps:  # what SaTeX could not follow, and how it reports that
   log: true  # write what a run could not follow to a file, for bug reports
@@ -679,7 +680,6 @@ analysis:  # where paths join, and what the run assumes
     #! example: `- hook: begindocument`
     #! example: paths still apart at `\begin{document}` merge there, so the body is read once
     - command: \document  # matched by meaning, however the run reaches it
-    # `- hook: begindocument`  # an lthooks hook, when it is used
   assume_compiles: true  # assume the document compiles: drop a path where package code raises a TeX error. Your own errors are always kept
     #! affects: precision, soundness
     #! example: off: a path where `\ifx` went the impossible way inside a package stays, with its error
@@ -720,8 +720,8 @@ analysis:  # where paths join, and what the run assumes
 #! example: `\write18{date > now.tex}` runs, so `\input{now}` reads its output
 # Your own effect summaries, for a macro you do not want followed: none by
 # default, SaTeX runs the real code. Each is said once per run as an `assumption`.
+stubs: {}  # your own effect summaries for macros SaTeX should not follow, each said once per run as an assumption
 #! example: `stubs: { \includegraphics: { args: "som", result: box } }`
-stubs: {}
 
 interaction: nonstopmode  # the engine's -interaction: batchmode … errorstopmode
   #! affects: precision
@@ -862,7 +862,7 @@ compile:  # what satex compile runs and shows
     #! affects: speed
   max_request: 256MiB  # the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included
     #! affects: output
-  clock: minute  # the clock a document may read for the build's skip: minute (TeX's \time, sound) or day (assumes only \today reads it). SOURCE_DATE_EPOCH never parts builds
+  clock: minute  # the clock a document may read for the build's skip: minute (TeX's \time, sound) or day (assumes only \today reads it). SOURCE_DATE_EPOCH does not change the skip key
     #! affects: speed
   memoize: true  # extract memoize's externs between passes with its TeX method (no shell escape, Perl or Python) and tell memoize not to. false: memoize extracts as the document says
     #! affects: speed

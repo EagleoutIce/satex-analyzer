@@ -13,6 +13,9 @@ Every Lean file is shown as code on this site. Each name links to its definition
 - [`Core.lean`](../../semantics/lean/Satex/Core.lean): characters, category codes, tokens, meanings, the state TeX computes with. Shared by the rest.
 - [`Concrete.lean`](../../semantics/lean/Satex/Concrete.lean): TeX itself as inductive rules, one `Exec` rule per primitive. This is the part of the [concrete semantics](../../SEMANTICS.md) that the model covers.
 - [`Abstract.lean`](../../semantics/lean/Satex/Abstract.lean): the abstract values, joins and widenings of the [domains](domains.md), and the abstract state.
+- [`Mouth.lean`](../../semantics/lean/Satex/Mouth.lean): the abstract mouth. It reads the next token from a token list or a file line by the catcodes the abstract state knows.
+- [`Operands.lean`](../../semantics/lean/Satex/Operands.lean): the global abstract state and the operands a command takes from the input, such as a name, the right side of `\let` or a replacement text.
+- [`Conds.lean`](../../semantics/lean/Satex/Conds.lean): conditionals whose test the reader decides, with the condition stack TeX keeps.
 - [`Soundness.lean`](../../semantics/lean/Satex/Soundness.lean): the theorems about single effects, joins and widenings.
 - [`Global.lean`](../../semantics/lean/Satex/Global.lean): the main theorem. From a covered start state, an abstract run covers every concrete run until a command the model does not read or until the budget is spent. Every abstract run ends within its budget. Past the cut nothing is claimed.
 - [`Examples.lean`](../../semantics/lean/Satex/Examples.lean): small programs that meet the hypotheses of the main theorems, so none of them is empty.

@@ -43,7 +43,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `interaction` | `"nonstopmode"` | the engine's -interaction: batchmode … errorstopmode |
 | `keep_freed` | `true` | keep the memory a run frees for its next allocations instead of handing it back to the system: a run that frees and grows big tables then faults no page in again. The editor server and the playground always hand it back, as they idle between requests. Off, a run shrinks sooner |
 | `kernel` | `null` | the format the engine starts with: latex2e, plain, context (experimental) or none |
-| `latex_alternatives` | `{}` |  |
+| `latex_alternatives` | `{}` | primitives the primitive-tex-command rule reports, each with the command to suggest instead |
 | `lint_off` | `["analysis-imprecision", "assertion-proved"]` | rules that never report, by code or number |
 | `opaque_conditionals` | `[]` | conditionals to leave undecided, so both branches are checked |
 | `output` | `null` | what the build produces: pdf, dvi, ps or html |
@@ -55,7 +55,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `record_arguments` | `false` | keep the argument text of every call, for the options query |
 | `search_paths` | `[]` | folders searched for files before the installation |
 | `shell_escape` | `null` | which programs \write18 may run: none, restricted or full. Unset: what the build files ask for |
-| `stubs` | `{}` |  |
+| `stubs` | `{}` | your own effect summaries for macros SaTeX should not follow, each said once per run as an assumption |
 | `timings` | `false` | measure where the time goes |
 | `trace` | `false` | record every step of the run, for satex trace |
 | `trace_state` | `false` | dev mode: each trace step carries the abstract state it ran in (paths, stacks, bindings) |
@@ -75,7 +75,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `analysis.assume_unknown_char_catcode` | `true` | assume a \catcode of a character satex could not pin down never changes a structural one |
 | `analysis.assume_variable_kind_shape` | `true` | assume a widened expl3 variable holds a value of its kind (an fp stays an fp), as the module's functions write |
 | `analysis.file_size_digits` | `true` | know how many digits the size of a project file has (`\pdffilesize`), not only that it is not empty |
-| `analysis.join_paths_at` | `[{"command":"\\document", "hook":null}]` | where all paths still apart are merged into one, reported as paths-joined-at `- hook: begindocument`  # an lthooks hook, when it is used |
+| `analysis.join_paths_at` | `[{"command":"\\document", "hook":null}]` | where all paths still apart are merged into one, reported as paths-joined-at |
 
 </details>
 
@@ -98,7 +98,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `cache.enabled` | `true` | keep the interpreted kernel and packages between runs. Off, every run starts from scratch |
 | `cache.index.auto` | `true` | every run stores the packages it reads, so the next run starts faster |
 | `cache.index.class` | `"article"` | the class the prepared packages are loaded after |
-| `cache.index.common` | `["microtype", "cleveref", "zref-clever", "sa…` |  |
+| `cache.index.common` | `["microtype", "cleveref", "zref-clever", "sa…` |  prepared first while packages is empty, where installed |
 | `cache.index.engines` | `[]` | engines to prepare for. Empty: the engine in use. `tex`: the original TeX engine, 8-bit input. `pdftex`: pdfTeX, the default for LaTeX, 8-bit input. `luatex`: LuaTeX, UTF-8 input and Lua. `xetex`: XeTeX, UTF-8 input and system fonts |
 | `cache.index.most_loaded` | `200` | installed packages the background builder prepares, those most loaded first |
 | `cache.index.packages` | `[]` | the packages satex cache build prepares. Empty: the ones runs found slow |
@@ -135,7 +135,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `compile.clock` | `"minute"` | the clock a document may read for the build's skip: minute (TeX's \time, sound) or day (assumes only \today reads it). SOURCE_DATE_EPOCH never parts builds |
+| `compile.clock` | `"minute"` | the clock a document may read for the build's skip: minute (TeX's \time, sound) or day (assumes only \today reads it). SOURCE_DATE_EPOCH does not change the skip key |
 | `compile.explain` | `true` | explain the build's messages by a full analysis. false explains by rule only |
 | `compile.format_timeout` | `120` | seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit |
 | `compile.formats` | `10` | preamble formats the satex build keeps in the cache (cache.dir, else .satex-build), the last used. A project keeps two. Only your own config sets it |
@@ -483,9 +483,9 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `profiles.document` | `null` | a LaTeX document: every default above already fits it |
-| `profiles.package.at_letter` | `true` |  |
-| `profiles.package.lint_off` | `["analysis-imprecision", "unused-label", "mi…` |  |
-| `profiles.plain.lint_off` | `["analysis-imprecision", "unused-label", "mi…` |  |
+| `profiles.package.at_letter` | `true` | @ is a letter, as in every .sty |
+| `profiles.package.lint_off` | `["analysis-imprecision", "unused-label", "mi…` |  rules that do not fit a library: it has no document of its own to build or typeset, it programs in primitives, loads each package its users' macros need, and defines colors for them |
+| `profiles.plain.lint_off` | `["analysis-imprecision", "unused-label", "mi…` | rules that do not fit plain TeX |
 
 </details>
 
