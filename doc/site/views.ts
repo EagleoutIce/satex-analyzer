@@ -1667,7 +1667,16 @@ const satexViews = (() => {
     const status = el('span', 'tv-muted');
     // where a pointer is, in cm
     const at = (e: { clientX: number; clientY: number }) => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; const q = p.matrixTransform(svg.getScreenCTM().inverse()); return [q.x, -q.y]; };
-    const fresh = (base: string) => { let i = 1; while (nodes().some((n) => n.name === `${base}${i}`) || mats().has(`${base}${i}`)) i++; return `${base}${i}`; };
+    /** A name nothing in the picture may mean: no item's, no name its text declares in any form (pdfedit's `names`,
+     * a loop's stem too), a letter before `base` where a stem takes all of its. */
+    const taken = (n: string) => {
+      const d = (self as any).satexTikzMove?.names(s.body ?? '') as { names: Set<string>; pre: string[] } | undefined;
+      return nodes().some((o) => o.name === n) || mats().has(n) || !!d && (d.names.has(n) || d.pre.some((p) => n.startsWith(p)));
+    };
+    const fresh = (base: string) => {
+      for (const b of [base, ...'xyzqvw'.split('').map((c) => c + base)]) for (let i = 1; i < 1000; i++) if (!taken(`${b}${i}`)) return `${b}${i}`;
+      return `${base}${nodes().length + mats().size + 1}`;
+    };
     const add = (it: Partial<Item>) => { state.items.push({ dirty: true, lead: '', opts: [], label: '', layer: 'main', ...it } as Item); };
     const pick = (n: Item) => {
       if (tool === 'connect') {
@@ -1729,7 +1738,7 @@ const satexViews = (() => {
     const tipIn = (e: Item) => tipsOf(e.arrow !== '-' ? e.arrow : expand(e.opts).findLast(tipsOf) ?? '-') ?? ['', ''];
     const hand = (): Hand => ({
       snap, nodes: nodes().filter((n) => !hidden.has(layerOf(n))), lines: live().filter((i) => i.type === 'edge' || i.type === 'path'), size, round, shape: shapeName, framed: (n) => framed(lookOf(n)),
-      tipped: (e) => tipIn(e).some(Boolean), tip: arrow.slice(1) || '>', forced: tipChosen, taken: (n) => nodes().some((o) => o.name === n) || mats().has(n), len: (v) => lenIn(v, lenConv(s.body ?? '')), turned: !!(k![1] || k![2]),
+      tipped: (e) => tipIn(e).some(Boolean), tip: arrow.slice(1) || '>', forced: tipChosen, taken, len: (v) => lenIn(v, lenConv(s.body ?? '')), turned: !!(k![1] || k![2]),
     });
     /** The last drawing read as its `pick`ed shape, written in place of what it was. */
     const read = (d: typeof drawn[number], pick = 0) => {
