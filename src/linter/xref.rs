@@ -1,6 +1,5 @@
-//! Cross-references and author names typed by hand: text the document
-//! could take from a label or a bibliography entry instead.  And cleveref
-//! references to a label type it has no format for.
+//! Cross-references and author names typed by hand, which a label or bibliography
+//! entry could supply. Also cleveref references to a label type with no format.
 
 use std::sync::OnceLock;
 
@@ -159,8 +158,7 @@ fn label_texts(analysis: &Analysis) -> HashMap<&str, String> {
     labels.filter_map(|o| Some((o.key.as_str(), label_text(analysis, &o.key)?))).collect()
 }
 
-/// The document's numbered items that no `\label` names, each once:
-/// the ones every run made with one text.
+/// Numbered items no `\label` names, each once, and only where every run made the same text.
 fn unlabelled_items<'a>(analysis: &'a Analysis, texts: &HashMap<&str, String>) -> Vec<&'a ListItem> {
     let mut items: Vec<&ListItem> = Vec::new();
     let mut first: HashMap<Span, usize> = HashMap::default();
@@ -367,8 +365,7 @@ fn hand_written_reference(report: &mut Report) {
         };
         let number: String = chars[at..number_end].iter().collect();
         let word: String = chars[start..word_end].iter().collect();
-        // Typed in one line of the source, character by character: never
-        // a number `\ref` set, and never text in math or verbatim.
+        // Typed in one line, character by character: never a `\ref` number, nor math or verbatim text.
         let Some(first) = view.span(start) else { continue };
         // The space between is the source's ` ` or `~`, whatever the run
         // set for it.
@@ -440,8 +437,8 @@ fn hand_written_reference(report: &mut Report) {
             report.add(at, "typed", message, Some("label the target and write `\\ref` to it".into()));
             continue;
         };
-        // cleveref prints the word itself: the fix writes `\cref` (`\Cref` for a capital word), loading
-        // cleveref when the document does not, as prefer-cleveref does
+        // cleveref prints the word itself: the fix writes `\cref` (`\Cref` for a capital word) and
+        // loads cleveref if needed, as prefer-cleveref does.
         let upper = word.chars().next().is_some_and(char::is_uppercase);
         let call = format!("{}{{{key}}}", if upper { r"\Cref" } else { r"\cref" });
         let replace = edits.text(at.file).map(|(path, _)| Edit {
@@ -526,7 +523,7 @@ fn hand_written_author(report: &mut Report) {
         let line = source.line(span.line);
         let Some(call) = line.char_indices().nth(span.col as usize - 1).map(|(b, _)| b) else { continue };
         let rest = &line[call..];
-        // The span may start on a character after the call, `Hä~\cite{…}` in a caption: no slicing before the check.
+        // The span may start after the call (`Hä~\cite{…}` in a caption), so check before slicing.
         let Some(word) = rest.strip_prefix('\\') else { continue };
         let name_len = word.find(|c: char| !c.is_ascii_alphabetic()).map_or(rest.len(), |k| k + 1);
         let name = &rest[1..name_len];
@@ -550,7 +547,7 @@ fn hand_written_author(report: &mut Report) {
         }
         let names = last_names(author);
         let col = |byte: usize| line[..byte].chars().count() as u32 + 1;
-        // The name is prose the document set, not math, verbatim or a heading's argument read twice.
+        // Prose the document set, not math, verbatim or a heading's argument read twice.
         let prose = |from: usize| {
             let at = Span { file: span.file, line: span.line, col: col(from) };
             view.at_span(at).is_some_and(|i| view.is_word_prose(i)).then_some(at)
@@ -587,9 +584,8 @@ fn hand_written_author(report: &mut Report) {
     }
 }
 
-/// The label type of cleveref's warning for a reference it has no format
-/// for: `cref reference format for label type `task' undefined`, and the
-/// range form.
+/// The label type of cleveref's "reference format for label type undefined" warning, for the
+/// `cref` and range forms.
 fn cref_type(message: &str) -> Option<&str> {
     let rest = &message[message.find("reference ")?..];
     let rest = &rest[rest.find(" format for label type `")? + " format for label type `".len()..];

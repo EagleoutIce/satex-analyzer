@@ -1,7 +1,6 @@
-//! Carrying out quick-fixes: `satex lint --fix` and `--diff`.  Fixes are
-//! applied in memory, the document is analyzed again on the result, and
-//! this repeats until nothing fixable is left, since one fix can make
-//! another possible.
+//! Quick-fix application for `satex lint --fix` and `--diff`.
+//! Fixes apply in memory and the document is re-analyzed until none is left,
+//! since one fix can enable another.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -13,10 +12,8 @@ use crate::linter::fix::{Applicability, Edit, Text};
 use crate::project::config::Config;
 use crate::queries::query::Record;
 
-/// How often the document is fixed and linted again at most.  Fixes settle
-/// in two or three rounds (a clashing option moved to the first load leaves
-/// a duplicate load, which the next round deletes).  A fix that keeps
-/// coming back stops here.
+/// Fix rounds at most. Fixes settle in two or three: a clashing option moved
+/// to the first load leaves a duplicate load the next round deletes.
 pub const MAX_ROUNDS: usize = 8;
 
 /// One finding's fix, as its record carries it.
@@ -84,15 +81,13 @@ pub struct Skipped {
 }
 
 fn overlaps(a: &Edit, b: &Edit) -> bool {
-    // Two different insertions at one place both go in, in fix order. The
-    // same one twice is one too many.
+    // Two insertions at one place both go in, in fix order. The same one twice is one too many.
     let same_insertion = a.start == a.end && a == b;
     a.path == b.path && ((a.start < b.end && b.start < a.end) || same_insertion)
 }
 
-/// Whether the lines `inserted` at byte `at` already stand right there: a fix
-/// whose finding outlives it (the run cannot see what it wrote) comes back
-/// every round, and must not write its lines again.
+/// Whether the lines `inserted` at byte `at` already stand there. A fix whose
+/// finding outlives it (the run cannot see what it wrote) would write them every round.
 fn standing(body: &str, at: usize, inserted: &str) -> bool {
     let lines = inserted.trim();
     inserted.contains('\n')
@@ -101,9 +96,9 @@ fn standing(body: &str, at: usize, inserted: &str) -> bool {
             || body[at..].trim_start().strip_prefix(lines).is_some_and(|a| a.is_empty() || a.starts_with(['\n', '\r'])))
 }
 
-/// Apply every fix whose edits overlap no fix taken before it, in the order
-/// of where they start: the result does not depend on the order the rules
-/// ran in.  `texts` holds the current text of every file touched so far.
+/// Apply each fix whose edits overlap no earlier one, in order of where they
+/// start, so the result does not depend on rule order. `texts` holds every
+/// touched file's current text.
 fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skipped: &mut Vec<Skipped>) -> usize {
     let mut taken: Vec<(Edit, String)> = Vec::new();
     let mut applied = 0;
@@ -147,9 +142,8 @@ fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skippe
     for (path, mut edits) in by_file {
         let Some(body) = texts.get_mut(&path) else { continue };
         let text = Text::new(std::mem::take(body));
-        // From the end backwards, so that every offset still holds. At one
-        // place the replaced range goes first and the insertions land before
-        // it, the first fix's first.
+        // Backwards, so every offset still holds. At one place the replaced
+        // range goes first, insertions before it, the first fix's first.
         edits.sort_by(|(i, a), (j, b)| (b.start, b.end, j).cmp(&(a.start, a.end, i)));
         let mut result = text.body().to_string();
         for (_, edit) in edits {
@@ -197,9 +191,9 @@ pub struct Outcome {
     pub remaining: Vec<Record>,
 }
 
-/// Fix, analyze again, and repeat until no applicable fix is left, no fix
-/// changes anything, or [`MAX_ROUNDS`] is reached.  `main` is the document
-/// as the analysis names it.  `select` keeps the findings the run is about.
+/// Fix and re-analyze until no fix applies, none changes anything, or
+/// [`MAX_ROUNDS`] is reached. `main` is the document as the analysis names it.
+/// `select` keeps the findings in scope.
 pub fn fixpoint(
     main: &str,
     cfg: &Config,
@@ -235,9 +229,9 @@ pub fn fixpoint(
             break;
         }
         let mut next = analyze(main, cfg, &texts, select);
-        // Fixes of one round each hold for the text before it, not for the others'
-        // results (one deletes a `\label` another's `\ref` now names): a finding
-        // none was there before undoes the round, and its gravest fix goes in alone.
+        // Each fix holds for the text before the round, not for the others'
+        // results (one deletes a `\label` another's `\ref` names). A new finding
+        // undoes the round, and the gravest fix goes in alone.
         if count > 1
             && let Some(first) = first
             && next.as_ref().is_some_and(|n| new_errors(&records, n))
@@ -263,8 +257,8 @@ pub fn fixpoint(
     Outcome { changed, applied, rounds, skipped, remaining: records }
 }
 
-/// Write the fixed files.  Only files a fix could name are here: the
-/// project's, never the installation's (see [`crate::linter::fix::editable`]).
+/// Write the fixed files: the project's, never the installation's (see
+/// [`crate::linter::fix::editable`]).
 pub fn write(outcome: &Outcome) -> Result<(), String> {
     for (path, (_, text)) in &outcome.changed {
         crate::project::overlay::write(std::path::Path::new(path), text).map_err(|e| format!("{path}: {e}"))?;
@@ -272,10 +266,9 @@ pub fn write(outcome: &Outcome) -> Result<(), String> {
     Ok(())
 }
 
-/// Lines of context around a change, as `diff -u` prints them.
+/// Context lines around a change, as `diff -u` prints them.
 const CONTEXT: usize = 3;
-/// Beyond this many cells the line diff gives up on a minimal edit script
-/// and replaces the changed region whole.
+/// Beyond this many cells the line diff replaces the changed region whole.
 const MAX_TABLE: usize = 1 << 24;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -285,8 +278,8 @@ enum Op {
     Insert,
 }
 
-/// The shortest edit script between two lists of lines, by the longest
-/// common subsequence of what lies between their common prefix and suffix.
+/// Shortest line edit script, by the longest common subsequence after the
+/// common prefix and suffix.
 fn script(a: &[&str], b: &[&str]) -> Vec<Op> {
     let prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let suffix = a[prefix..].iter().rev().zip(b[prefix..].iter().rev()).take_while(|(x, y)| x == y).count();
@@ -340,7 +333,7 @@ pub fn unified(path: &str, old: &str, new: &str) -> String {
     let a: Vec<&str> = old.split_inclusive('\n').collect();
     let b: Vec<&str> = new.split_inclusive('\n').collect();
     let ops = script(&a, &b);
-    // as git names a file: from the working directory below it, else as `git diff --no-index` does
+    // Named as git does: from the working directory, else as `git diff --no-index` names it.
     let here = std::env::current_dir().ok().and_then(|d| Path::new(path).strip_prefix(d).ok().map(Path::to_path_buf));
     let shown = here.as_deref().and_then(Path::to_str).unwrap_or(path).trim_start_matches('/');
     let mut out = format!("--- a/{shown}\n+++ b/{shown}\n");
@@ -398,8 +391,8 @@ mod tests {
         assert_eq!(diff, "--- a/x.tex\n+++ b/x.tex\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n");
     }
 
-    /// `git apply` and `patch -p1` read `a/⟨path⟩`: an absolute path made `a//home/…`, a file
-    /// below the working directory is named from there.
+    /// `git apply` and `patch -p1` read `a/⟨path⟩`, so an absolute path would
+    /// give `a//home/…`. Paths below the working directory are named from there.
     #[test]
     fn unified_diff_names_a_file_as_git_does() {
         let here = std::env::current_dir().unwrap().join("x.tex");
@@ -434,9 +427,7 @@ mod tests {
         assert_eq!(skipped[0].code, "two");
     }
 
-    /// A fix whose finding outlives it (the run cannot see what it wrote) came
-    /// back each round and wrote its line again: a line already standing at the
-    /// insertion point is not inserted twice.
+    /// A fix whose finding outlives it must not insert its line twice.
     #[test]
     fn a_line_already_at_the_insertion_point_is_not_inserted_again() {
         let at = Pos::new(2, 1);

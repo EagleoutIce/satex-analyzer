@@ -217,8 +217,8 @@ fn transparent_image(report: &mut Report) {
     }
 }
 
-/// The tests of a `\newif` switch inside an arm of a test of the same switch. Quiet where anything
-/// between the two may set it: an assignment there, or a call that reaches a macro that names it.
+/// The tests of a `\newif` switch inside an arm testing the same switch. Quiet where anything
+/// between the two may set it: an assignment, or a call reaching a macro that names it.
 fn repeated_test(report: &mut Report) {
     use crate::analysis::facts::Conditional;
     use crate::engine::builtins::{Cond, Primitive};
@@ -295,9 +295,8 @@ fn duplicate_package(report: &mut Report) {
     }
 }
 
-/// A package none of whose bindings reaches the document: no name it defines or redefines is
-/// used, no register it sets is read while the document is typeset, and it changes no parameter
-/// TeX reads as it typesets.
+/// A package none of whose bindings reaches the document: no name it defines is used, no
+/// register it sets is read while typesetting, and it changes no parameter TeX reads then.
 fn unused_package(report: &mut Report) {
     let analysis = report.analysis();
     // The document's own package loads: none of them, none unused.
@@ -321,9 +320,9 @@ fn unused_package(report: &mut Report) {
     for (package, read) in files.iter().filter(|(package, _)| asked.iter().any(|(_, name)| name == *package)) {
         read.iter().for_each(|f| readers.entry(*f).or_default().push(*package));
     }
-    // the font values the text was set in (`T1`, `lmr`, `m`, `n`): a package that set a default to one
-    // of them acts on every character set so, whoever reads the default (`\\normalfont` at
-    // `\\begin{document}`, not the document's own call): fontenc's `\\encodingdefault`
+    // The font values the text was set in (`T1`, `lmr`, `m`, `n`). A package setting a default
+    // to one acts on every character set so, whoever reads the default (`\\normalfont` at
+    // `\\begin{document}`), not only the document's own call: fontenc's `\\encodingdefault`.
     let states: crate::fixed::HashSet<u16> = analysis.facts.text.runs().map(|run| run.font_state).collect();
     let set_in: crate::fixed::HashSet<&str> = (states.iter())
         .filter_map(|&state| analysis.font_states.get(state as usize).filter(|_| state != 0))
@@ -432,14 +431,14 @@ fn package_files(analysis: &crate::analysis::machine::Analysis) -> BTreeMap<Sym,
 }
 
 /// The names the document consumes: what its own code calls, transitively through the macros it
-/// runs (`\begin{document}`'s hooks are the packages' own), and the registers code outside every
-/// package reads while it is typeset (a class's `\textheight` the kernel reads per page).
+/// runs (`\begin{document}`'s hooks are the packages'), and registers code outside every package
+/// reads while typesetting (a class's `\textheight`, read by the kernel per page).
 fn consumed_names(
     analysis: &crate::analysis::machine::Analysis,
     packages: &BTreeMap<Sym, BTreeSet<crate::engine::tex::FileId>>,
 ) -> crate::fixed::HashSet<Sym> {
-    // the calls the document writes itself, not those its macros and environments make, nor its
-    // package loads: `\subfile` and `\import` read a file and are uses
+    // The calls the document writes itself, not those its macros make, nor package loads:
+    // `\subfile` and `\import` read a file and are uses.
     let loads: crate::fixed::HashSet<Span> =
         analysis.facts.loads.iter().filter(|l| l.kind.is_package()).map(|l| l.span).collect();
     // per file, not per call: the origin compares paths
@@ -545,10 +544,9 @@ fn package_after_preamble(report: &mut Report) {
     }
 }
 
-/// Load requests the kernel refused after `\begin{document}`: `\@onlypreamble`
-/// lets the command to `\@notprerr`, whose `\errmessage` stands at the call.
-/// The command is a package request when a preamble meaning of it passes the
-/// kernel's `\@pkgextension`.
+/// Load requests the kernel refused after `\begin{document}`: `\@onlypreamble` points the
+/// command to `\@notprerr`, whose `\errmessage` stands at the call. It is a package request when
+/// a preamble meaning of it passes the kernel's `\@pkgextension`.
 fn refused_loads(report: &Report, begin: crate::engine::tex::Span) -> Vec<crate::analysis::facts::Load> {
     let analysis = report.analysis();
     let index = report.index();
@@ -588,8 +586,8 @@ fn refused_loads(report: &Report, begin: crate::engine::tex::Span) -> Vec<crate:
     out
 }
 
-/// How a message names the dependency file, and what its fix says where satex does not edit it:
-/// the document's own depp option may name any file.
+/// How a message names the dependency file, and what its fix says where satex does not edit it.
+/// The document's own depp option may name any file.
 fn dependency_file(report: &Report, file: &std::path::Path) -> (String, &'static str) {
     let path = file.to_str().unwrap_or_default();
     match report.edits().sources.editable(report.analysis, path) {
@@ -639,9 +637,8 @@ fn unused_dependency(report: &mut Report) {
     }
 }
 
-/// The command that dumps a format from this document's preamble, as
-/// mylatexformat's manual gives it: the `ini` engine, the LaTeX format it
-/// starts from, then `mylatexformat.ltx` and the document.
+/// The command that dumps a format from this document's preamble, as mylatexformat's manual gives
+/// it: the `ini` engine, the LaTeX format it starts from, then `mylatexformat.ltx` and the document.
 fn dump_command(engine: crate::project::config::Engine, job: &str, file: &str) -> String {
     use crate::project::config::Engine;
     let (ini, format) = match engine {

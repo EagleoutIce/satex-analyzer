@@ -1,6 +1,5 @@
-//! Recommendations for the typeset result, decided by what the run observed:
-//! the font encoding in force, the accents it had to build, the engine and
-//! the output target.
+//! Recommendations for the typeset result, from what the run observed: the font
+//! encoding, the accents it built, the engine and the output target.
 
 use crate::fixed::HashSet;
 
@@ -172,8 +171,7 @@ fn ot1_font_encoding(report: &mut Report) {
 
 fn computer_modern_in_t1(report: &mut Report) {
     let analysis = report.analysis;
-    // Loading lmodern is the fix; once it is loaded, offering it again only
-    // hands `duplicate-package` a finding to take back.
+    // Once lmodern is loaded, offering it again only hands `duplicate-package` a finding.
     if crate::linter::shared::loaded(analysis, "lmodern") {
         return;
     }
@@ -200,8 +198,7 @@ fn microtype_available(report: &mut Report) {
     if plugins.output != Output::Pdf || !matches!(plugins.engine, Engine::PdfTeX | Engine::LuaTeX) {
         return;
     }
-    // Either feature switched on, by microtype or by hand, is enough.  So is
-    // a value the run could not decide.
+    // Either feature on (microtype or by hand) is enough, and so is an undecided value.
     let [protrude, adjust] = match plugins.engine {
         Engine::LuaTeX => ["protrudechars", "adjustspacing"],
         _ => ["pdfprotrudechars", "pdfadjustspacing"],

@@ -1,6 +1,6 @@
-//! A word the document's own command sets, typed out by hand elsewhere: the
-//! run knows which characters a macro's body set, so the word is found
-//! wherever the author wrote it again instead of the command.
+//! A word the document's own command sets, typed out by hand elsewhere. The run
+//! knows which characters a macro's body set, so the word is found wherever the
+//! author wrote it again instead of the command.
 
 use crate::engine::tex::{Span, Tok};
 use crate::fixed::HashMap;
@@ -39,9 +39,9 @@ the command may set more than its word in another context.",
     run: spelled_out,
 }];
 
-/// Whether `word` looks like a name a document keeps in one place: a capital after its first letter
-/// (`TinyNet`, `SaTeX`, `cellR`), a digit beside letters, or all capitals (`CI`). An everyday word a macro
-/// happens to hold (`main`, `Integer`) is typed in prose for its own sake.
+/// Whether `word` looks like a name kept in one place: a capital after the first
+/// letter (`TinyNet`, `SaTeX`, `cellR`), a digit beside letters, or all capitals
+/// (`CI`). An everyday word a macro holds (`main`, `Integer`) is typed for its own sake.
 fn distinctive(word: &str) -> bool {
     let letters = word.chars().filter(|c| c.is_alphabetic()).count();
     let upper = word.chars().filter(|c| c.is_uppercase()).count();

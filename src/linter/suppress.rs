@@ -1,12 +1,9 @@
-//! Magic comments that suppress findings, read from the document's own
-//! text rather than any table: `% satex-disable-next-line CODE[,CODE]`
-//! suppresses the line after it, `% satex-disable-line …` (trailing on a
-//! line of code) suppresses that same line, `% satex-disable CODE…` and
-//! `% satex-enable CODE…` open and close a region, and `%
-//! satex-disable-file CODE…` suppresses everywhere in the file.  Leaving
-//! off the codes means every code. A rule's number (`C012`) names it too.  [`apply`] runs once, after every rule
-//! has produced its findings, so every output format and `--fix` (which
-//! relints after each round) see the same filtered set.
+//! Magic comments that suppress findings, read from the document's own text: `% satex-disable-next-line
+//! CODE[,CODE]` suppresses the line after it, `% satex-disable-line …` (trailing on a line of code)
+//! suppresses that line, and `% satex-disable CODE…` / `% satex-enable CODE…` open and close a region.
+//! `% satex-disable-file CODE…` suppresses the whole file. Leaving off the codes means every code. A
+//! rule's number (`C012`) names it too. [`apply`] runs once, after every rule has produced its
+//! findings, so every output format and `--fix` (which relints after each round) see the same set.
 
 use crate::fixed::{HashMap, HashSet};
 use std::path::Path;
@@ -30,9 +27,8 @@ nothing, since matching a finding's own code is all these comments do.
 
 Fix by correcting the code, or removing it if the rule was renamed or
 never existed.",
-    // The finding is produced by `suppress::apply`, which already scans
-    // every magic comment while it builds the suppression map.  A second,
-    // ordinary rule pass would just repeat that scan.
+    // `suppress::apply` produces the finding while it scans every magic comment for the map. A second,
+    // ordinary rule pass would repeat that scan.
     references: &[],
     fixes: &[],
     engines: &[],
@@ -48,8 +44,7 @@ enum Kind {
     Enable,
 }
 
-/// Longest keyword first, so `satex-disable-line` is not read as
-/// `satex-disable` with a stray word after it.
+/// Longest keyword first: `satex-disable-line` must not read as `satex-disable` plus a word.
 const KEYWORDS: &[(&str, Kind)] = &[
     ("satex-disable-next-line", Kind::NextLine),
     ("satex-disable-line", Kind::ThisLine),
@@ -101,10 +96,9 @@ impl FileSuppressions {
         if self.this_line.get(&line).is_some_and(names) || self.next_line.get(&line).is_some_and(names) {
             return true;
         }
-        // A region's state as of `line`: `all` once a bare `disable` is
-        // seen, `exceptions` the codes an `enable` carved back out of it,
-        // and `specific` the codes a `disable` named directly outside an
-        // `all`.  Recomputed per query, because regions are few.
+        // A region's state as of `line`: `all` once a bare `disable` is seen, `exceptions` the codes an
+        // `enable` carved back out, and `specific` the codes a `disable` named outside an `all`. Recomputed
+        // per query: regions are few.
         let (mut all, mut specific, mut exceptions) = (false, HashSet::<&str>::default(), HashSet::<&str>::default());
         for (at, dir) in &self.regions {
             if *at > line {
@@ -185,8 +179,8 @@ fn scan(path: &str, text: &str) -> (FileSuppressions, Vec<Record>) {
     (sup, warnings)
 }
 
-/// `records`, with everything a magic comment suppressed removed, and a
-/// warning added for every code such a comment named that no rule has.
+/// `records` with what magic comments suppressed removed, plus a warning for each code such a comment
+/// named that no rule has.
 pub fn apply(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
     let mut by_file: HashMap<String, FileSuppressions> = HashMap::default();
     let mut extra = Vec::new();

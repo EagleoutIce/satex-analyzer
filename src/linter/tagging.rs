@@ -1,6 +1,6 @@
 //! PDF tagging and accessibility: what `\DocumentMetadata` asked for against what the document
-//! gives it. The facts come from [`crate::analysis::tagging`]: the document properties the run
-//! recorded and the installation's tagging-status list, never a table of names here.
+//! gives. Facts come from [`crate::analysis::tagging`], the run's properties and the installation's
+//! tagging-status list, never a table of names here.
 
 use super::{Category, Ref, Report, Rule, Severity, Source};
 use crate::analysis::machine::Analysis;
@@ -277,8 +277,8 @@ fn incompatible_packages(report: &mut Report) {
     }
 }
 
-/// latex-lab's warning `tag/alt-text-missing` as the run prints it. The graphic's own tagging
-/// code raises it, so only where the graphic is tagged (not suspended, no artifact) without `alt`.
+/// latex-lab's warning `tag/alt-text-missing` as the run prints it. Raised by the graphic's own
+/// tagging code, so only where the graphic is tagged (not suspended, no artifact) without `alt`.
 const ALT_MISSING: &str = "Alternative text for graphic is missing";
 
 fn graphics_without_alt(report: &mut Report) {
@@ -328,9 +328,8 @@ fn figures_without_description(report: &mut Report) {
     }
 }
 
-/// The `\Description{…}` calls the run expanded inside a figure, of the macro the class defines
-/// (acmart's takes the text and drops it): each figure's begin and end and the call. Nothing
-/// where no class defines `\Description`.
+/// The `\Description{…}` calls the run expanded inside a figure, of the class's macro
+/// (acmart's takes the text and drops it): each figure's begin and end, and the call.
 pub(crate) fn descriptions(a: &Analysis) -> Vec<(Span, Span, Span)> {
     let Some(sym) = a.interner.lookup("Description") else { return Vec::new() };
     let class = |p: Sym| {
@@ -417,7 +416,7 @@ fn pdfua_without_title(report: &mut Report) {
         return;
     }
     let Some(at) = metadata_call(report) else { return };
-    // `\title` in latex-lab's title code takes `[pdftitle=…]`: the fix writes the title there
+    // latex-lab's title code takes `[pdftitle=…]`: the fix writes the title there
     let title = a.metadata.iter().find(|m| m.field == "title");
     let call = title.and_then(|_| title_call(report));
     let edits = match (call, title) {
@@ -446,8 +445,8 @@ fn title_call(report: &Report) -> Option<Span> {
     a.facts.expansions.iter().find(|e| e.name == sym && e.span.file == a.main_file).map(|e| e.span)
 }
 
-/// `\title{X}` written `\title[pdftitle={X}]{X}`: `X` as the run rendered it, braced; `None`
-/// when the call has options already.
+/// `\title{X}` written `\title[pdftitle={X}]{X}`, with `X` as the run rendered it, braced.
+/// `None` when the call has options already.
 fn title_edit(report: &Report, span: Span, title: &str) -> Option<Vec<Edit>> {
     let edits = report.edits();
     let (path, _, mut scan, cs) = edits.command(span)?;
@@ -458,14 +457,14 @@ fn title_edit(report: &Report, span: Span, title: &str) -> Option<Vec<Edit>> {
     Some(vec![Edit { path, start: at, end: at, replacement: format!("[pdftitle={{{title}}}]") }])
 }
 
-/// Where `\DocumentMetadata` was called, in the order of the run.
+/// Where `\DocumentMetadata` was called, in run order.
 pub(crate) fn metadata_calls<'a>(report: &Report<'a>) -> impl Iterator<Item = Span> + use<'a> {
     let a = report.analysis();
     let sym = a.interner.lookup("DocumentMetadata");
     a.facts.expansions.iter().filter(move |e| Some(e.name) == sym).map(|e| e.span)
 }
 
-/// Where the document called `\DocumentMetadata`.
+/// The first `\DocumentMetadata` call the document wanted.
 fn metadata_call(report: &Report) -> Option<Span> {
     metadata_calls(report).find(|&at| report.wanted(at))
 }

@@ -159,16 +159,14 @@ styles, marks or labels.",
     },
 ];
 
-/// Whether color-definition findings apply here: a document defines
-/// colors for its own prose, but so does a package meant to be loaded by
-/// one. Only the profiles [`crate::linter::text`] also treats as code stay
-/// silent.
+/// Color-definition findings apply here: a document and a package both define colors for their prose.
+/// Only the profiles [`crate::linter::text`] also treats as code stay silent.
 fn definitions_matter(analysis: &Analysis) -> bool {
     !matches!(analysis.settings.profile, Some(crate::project::config::Profile::Literate))
 }
 
-/// A name no document defines itself: one with `@`, which code built, or xcolor's `.`, the
-/// current color every `\color` sets.  No finding names it.
+/// A name no document defines itself: one with `@` (built by code), or xcolor's `.`, the current color
+/// every `\color` sets. No finding names it.
 fn internal(name: &str) -> bool {
     name.contains('@') || name == "."
 }
@@ -178,8 +176,8 @@ fn undefined_color(report: &mut Report) {
     if !definitions_matter(analysis) {
         return;
     }
-    // xcolor looks a whole expression (`green!50!blue`) up as a name before it parses it: only a
-    // lookup the run answered with an error at that call was a color that does not exist
+    // xcolor looks a whole expression (`green!50!blue`) up as a name first: only a lookup that errored
+    // at that call shows a color that does not exist.
     let raised: Vec<_> =
         (analysis.facts.occurrences.iter()).filter(|o| crate::linter::shared::is_error(analysis, o)).collect();
     // Another error on the line says nothing about this color: the error must name it.
@@ -187,9 +185,8 @@ fn undefined_color(report: &mut Report) {
         raised.iter().any(|e| (e.span.file, e.span.line) == (at.file, at.line) && e.key.contains(name))
     };
     for use_ in &analysis.facts.color_uses {
-        // A `\ifx`/`\@ifundefinedcolor`-style test deliberately asks
-        // whether the color exists. Only reading or aliasing it assumes
-        // that it does.
+        // A `\ifx`/`\@ifundefinedcolor`-style test asks whether the color exists. Only reading or
+        // aliasing it assumes that it does.
         if use_.defined || matches!(use_.role, CsnameRole::Test) || !failed(&use_.span, &use_.name) {
             continue;
         }
@@ -410,9 +407,9 @@ fn definition(analysis: &Analysis, c: Rgb) -> Option<&ColorDef> {
     defs.iter().rev().filter(same).find(|d| d.package.is_none()).or_else(|| defs.iter().rev().find(same))
 }
 
-/// The colors the author chose: defined in the document's files or named by its own text, the name
-/// standing in the source line itself (`\\color{red}`, `\\definecolor{mine}…`), not in a theme or a
-/// macro the line calls (`\\usecolortheme`, `\\alert`).
+/// The colors the author chose: defined in the document's files, or named in its own source line
+/// (`\\color{red}`, `\\definecolor{mine}…`), not through a theme or a macro the line calls
+/// (`\\usecolortheme`, `\\alert`).
 fn author_colors(report: &Report) -> Vec<(String, Rgb)> {
     let analysis = report.analysis();
     let edits = report.edits();
@@ -428,8 +425,8 @@ fn author_colors(report: &Report) -> Vec<(String, Rgb)> {
     used.chain(defined).collect()
 }
 
-/// A fix that writes `c` into `def`'s own `\definecolor{name}{model}{spec}`, in its model. The
-/// edit stands only where the spec written there is the color the run stored.
+/// A fix writing `c` into `def`'s own `\definecolor{name}{model}{spec}`, in its model. It stands only
+/// where the spec written there is the color the run stored.
 fn respec(report: &Report, def: &ColorDef, c: Rgb, description: String) -> Fix {
     let edits = (|| {
         let span = (def.certain && def.package.is_none()).then_some(def.span)?;
@@ -493,9 +490,8 @@ fn low_contrast_color(report: &mut Report) {
         }
     }
     let chosen = author_colors(report);
-    // Text set in a box register that no placed box carried never reached the page: a box
-    // measured and dropped, or one a path held that a join then left (a tcolorbox title). Its
-    // background is no page.
+    // Text in a box register no placed box carried never reached the page: a box measured and dropped,
+    // or one a path held that a join then left (a tcolorbox title). Its background is no page.
     let (on_page, lost) = crate::queries::query::reach(text);
     let mut boxed = vec![false; text.at.len()];
     for &(from, to) in &text.boxed {

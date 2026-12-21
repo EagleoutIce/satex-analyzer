@@ -1,9 +1,7 @@
-//! Code clones: blocks of the document's own source that repeat with only
-//! their values changed. The files are read as TeX's mouth reads them, each
-//! run of letters and other characters becomes one value, and windows of the
-//! normalized tokens are hashed. Pairs that share a window are extended,
-//! chained across small gaps, cut to balanced blocks and grouped. Aligning a
-//! group's places gives the holes a macro takes as parameters.
+//! Code clones: blocks of the document's own source that repeat with only their values changed. Files are read
+//! as TeX's mouth reads them: each run of letters and other characters is one value, and windows of normalized
+//! tokens are hashed. Pairs sharing a window are extended, chained across small gaps, cut to balanced blocks and
+//! grouped. Aligning a group's places gives the holes a macro takes as parameters.
 
 use std::rc::Rc;
 
@@ -582,8 +580,8 @@ impl Search<'_> {
         None
     }
 
-    /// Whether some part of the pair may be [`Search::worth`] a finding: shares enough tokens, and enough of its
-    /// own. Paragraphs alike only in their `\par`s match all over a text, and are not trimmed to find out.
+    /// Whether a part of the pair may be [`Search::worth`] a finding: it shares enough tokens, and enough of its own.
+    /// Paragraphs alike only in their `\par`s match all over a text, so they are not trimmed to find out.
     fn may_be_worth(&self, pair: &Pair) -> bool {
         let (min, share) = (self.cfg.min_tokens as u32, 1.0 - self.cfg.max_value_share);
         let (first, end) = pair.a();
@@ -747,8 +745,7 @@ fn clones(report: &mut Report) {
     let start = report.index().document_start();
     let mut lexer = Lexer::new(cfg);
     let mut texts: HashMap<FileId, Rc<Text>> = HashMap::default();
-    // a document file that sets no text only defines (`stats.tex` a script writes): its lines repeat
-    // by nature, as a table of values does
+    // A file that sets no text only defines (`stats.tex`, a script's output): its lines repeat by nature.
     let data_files = crate::linter::shared::definition_files(analysis, &report.edits());
     for file in verbatim::files(analysis, sources) {
         let path = analysis.file_name(file.id);

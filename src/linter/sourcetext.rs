@@ -1,7 +1,6 @@
-//! The chktex warnings about the source a reader writes rather than about
-//! what the document sets.  Each rule still checks itself against the run:
-//! a bracket in math is not structure, a pattern in a comment is not text,
-//! and a verbatim tail is reported only where the run set none of it.
+//! Chktex warnings about the source a reader writes, not about what the document sets.
+//! Each rule checks itself against the run: a bracket in math is not structure,
+//! a pattern in a comment is not text, and a verbatim tail is reported only where the run set none of it.
 
 use crate::fixed::{HashMap, HashSet};
 
@@ -155,8 +154,7 @@ fn comment_marker_settings(analysis: &Analysis) -> CommentMarker {
     analysis.settings.lints.comment_marker.clone()
 }
 
-/// Every character the run set, by file and line, with its column and its
-/// index in the view, columns ascending.
+/// Every character the run set, by file and line, columns ascending, with its view index.
 fn by_line(view: &View) -> HashMap<(FileId, u32), Vec<(u32, usize)>> {
     let mut out: HashMap<(FileId, u32), Vec<(u32, usize)>> = HashMap::default();
     for i in 0..view.len() {
@@ -182,8 +180,7 @@ fn col_of(line: &str, byte: usize) -> u32 {
 
 // ---- chktex 17 -------------------------------------------------------------
 
-/// The pairs TeX gives no meaning to that a document still uses for
-/// structure, as chktex counts them for warning 17.
+/// Pairs TeX gives no meaning to, but a document uses for structure (chktex warning 17).
 const PAIRS: [(char, char); 2] = [('(', ')'), ('[', ']')];
 
 fn unbalanced_brackets(report: &mut Report) {
@@ -195,11 +192,9 @@ fn unbalanced_brackets(report: &mut Report) {
     let mut counts: HashMap<FileId, [[usize; 2]; 2]> = HashMap::default();
     let mut opened: HashMap<FileId, [Vec<Span>; 2]> = HashMap::default();
     let mut surplus: HashMap<FileId, [Option<Span>; 2]> = HashMap::default();
-    // A bracket the run could not place proves nothing, and neither does
-    // any count in its file: its partner may be the one that was placed.
+    // An unplaced bracket proves nothing, nor does any count in its file: its partner may be placed.
     let mut unplaced: HashSet<FileId> = HashSet::default();
-    // Prose, not prose text: a bracket that may have been set in math or
-    // in text is unplaced, not math.
+    // A bracket that may have been set in math or text is unplaced, not math.
     let pair_of = |c| PAIRS.iter().position(|(open, close)| *open == c || *close == c);
     // A bracket the text wrote is set once, where it stands.  One a macro body holds is set per
     // call, and one in a label format (`\alph*)`) per item: they belong to the macro's or the
@@ -279,8 +274,7 @@ enum Kind {
     Regex,
 }
 
-/// One match in a source line: where it starts, what stood there, and the
-/// list entry that found it.
+/// One match in a source line: its start, matched text, and the list entry that found it.
 #[derive(Debug)]
 struct Match {
     at: usize,
@@ -378,8 +372,7 @@ fn unintended_escape(report: &mut Report) {
     }
     // What the run set last from a place in the source.
     let set = |at: Span| (0..view.len()).rev().find(|i| view.span(*i) == Some(at)).and_then(|i| view.char_at(i));
-    // A mark a package gives its own meaning, even while the document
-    // runs (algorithm2e's `\;` ends a line), is that package's command.
+    // A mark a package gives its own meaning (algorithm2e's `\;` ends a line) is that package's command.
     let loaded: HashSet<FileId> = report.analysis.facts.loads.iter().filter_map(|l| l.file).collect();
     let redefined: HashSet<String> = report
         .analysis
@@ -455,8 +448,8 @@ fn unintended_escape(report: &mut Report) {
     }
 }
 
-/// Whether an escaped mark may stand after a control word somewhere in `source`, seen without
-/// its category codes: a file where none does is not read as TeX for it.
+/// Whether an escaped mark may follow a control word somewhere in `source`, read without
+/// category codes. A file where none may is not read as TeX for it.
 fn escapes_a_mark(source: &str) -> bool {
     let after_word = |before: &str| {
         let before = before.trim_end_matches([' ', '\t']);
@@ -472,14 +465,12 @@ fn is_mark(c: char) -> bool {
     crate::linter::text::PUNCTUATION.contains(c)
 }
 
-/// Whether the character before the 1-based `col` ends a control word, so
-/// nothing stands between the command and what follows it.
+/// Whether the character before the 1-based `col` ends a control word.
 fn ends_a_word(line: &str, col: u32) -> bool {
     col >= 2 && line[..byte_of(line, col)].chars().next_back().is_some_and(char::is_alphabetic)
 }
 
-/// Whether a space and then a word, or the end of the line, follows the
-/// escaped mark that starts at the 1-based `col`.
+/// Whether a space then a word, or the line end, follows the mark at the 1-based `col`.
 fn opens_a_word(line: &str, col: u32) -> bool {
     let rest = &line[byte_of(line, col + 2).min(line.len())..];
     let trimmed = rest.trim_start();
@@ -648,8 +639,8 @@ mod tests {
         assert_eq!(whole_word(" see FIXME", "FIXME"), Some(5));
     }
 
-    /// Intuition: a file is read as TeX for this rule only where a plain look finds a candidate. Pins that the
-    /// look misses none the rule could report, and leaves out the thin spaces of formulas.
+    /// A file is read as TeX for this rule only where a plain look finds a candidate. The look must miss
+    /// none the rule could report, and must skip thin spaces in formulas.
     #[test]
     fn the_look_for_escaped_marks_misses_none() {
         for source in [r"A \TeX\. Right?", r"a \, b \LaTeX\;", r"\TeX ^^5c. x", "\\TeX \t\\!"] {

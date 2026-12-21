@@ -1,17 +1,12 @@
-//! The document as the reader sees it: [`crate::analysis::facts::Text`], the
-//! characters the run typeset, indexed so a rule can move between a byte
-//! offset in the string and the source position the character came from.
+//! The document as the reader sees it: the characters the run typeset, each
+//! mapped to its byte offset and source position.
 //!
-//! A rule searches `chars()` with ordinary string methods and turns a match
-//! back into positions with [`View::at`].  The typographic rules all work
-//! this way, so none of them reads the interpreter.
-//!
-//! [`View::is_word_prose`] is the one answer to "may a prose rule report
-//! this character", [`View::is_text`] to "does this neighbour read as
-//! prose", [`View::prose_at`] the same for a source position, and
-//! [`Rewrite`] the one way to say what belongs there instead.  Rules that
-//! read formulas ask [`View::is_formula`], rules that measure fonts
-//! [`View::is_prose`].
+//! Rules search `chars()` with string methods and map matches back with
+//! [`View::at`]. They never read the interpreter. [`View::is_word_prose`]
+//! decides whether a prose rule may report a character, [`View::is_text`]
+//! whether a neighbour reads as prose, [`View::prose_at`] the same for a
+//! source position and [`Rewrite`] says what belongs there instead.
+//! Formula rules ask [`View::is_formula`], font rules [`View::is_prose`].
 
 use crate::fixed::HashMap;
 use std::cell::OnceCell;
@@ -31,8 +26,7 @@ pub struct View<'a> {
     text: &'a crate::analysis::facts::Text,
     states: &'a [FontState],
     offsets: Vec<u32>,
-    /// One per character: whether it is program text
-    /// ([`crate::linter::verbatim::code`]).  Empty when none is.
+    /// One per character: whether it is program text. Empty when none is.
     code: Vec<bool>,
     /// The source positions [`View::code_at`] holds for.
     code_at: crate::linter::verbatim::Bodies,
@@ -42,20 +36,17 @@ pub struct View<'a> {
     document: Vec<bool>,
     /// `\ttdefault`: code shown as text is set in it.
     mono: Option<String>,
-    /// The name and mode of each of the document's command sites, as the run
-    /// read them.  Built the first time a rule asks.
+    /// The name and mode of each command site of the document. Built on first use.
     sites: OnceCell<HashMap<Span, (Modes, Vec<crate::engine::tex::Sym>)>>,
     interner: &'a crate::engine::tex::Interner,
     expansions: &'a crate::fixed::Chunked<crate::analysis::facts::Expansion>,
-    /// Which character the run set at a source position, the first one
-    /// where several share it.  Built the first time a rule asks.
+    /// The first character the run set at each source position. Built on first use.
     at_span: OnceCell<HashMap<Span, usize>>,
 }
 
 impl<'a> View<'a> {
-    /// The characters a *document* set.  A package, a class or a literate
-    /// source is code, not prose, so the view over one is empty and every
-    /// rule reading it stays silent without having to ask.
+    /// The characters a *document* set. Packages, classes and literate sources
+    /// are code, so their view is empty and prose rules stay silent.
     pub fn of(analysis: &'a Analysis, sources: &Sources) -> View<'a> {
         static NOTHING: std::sync::LazyLock<crate::analysis::facts::Text> =
             std::sync::LazyLock::new(crate::analysis::facts::Text::default);
@@ -137,22 +128,18 @@ impl<'a> View<'a> {
         self.spot(index).map(|spot| spot.span)
     }
 
-    /// The font the character was set in, as LaTeX's font selection held
-    /// it (fntguide § 2).  `None` when the run did not know.
+    /// The font the character was set in (fntguide § 2). `None` when unknown.
     pub fn font(&self, index: usize) -> Option<&'a FontState> {
         let state = self.spot(index)?.font_state;
         self.states.get(usize::from(state)).filter(|_| state != 0)
     }
 
-    /// Whether every run sets this character, or only some path through an
-    /// undecided conditional does.
+    /// Whether every run sets this character, not only one path through an undecided conditional.
     pub fn certain(&self, index: usize) -> bool {
         self.spot(index).is_some_and(|spot| spot.certain)
     }
 
-    /// Whether the character is program text and not prose: the run read
-    /// it verbatim, in a verbatim body or after a `\verb` on its line, or
-    /// an undefined command or environment left it behind.
+    /// Whether the character is program text: read verbatim, or left by an undefined command or environment.
     pub fn code(&self, index: usize) -> bool {
         self.code.get(index).copied().unwrap_or(false)
     }
@@ -170,66 +157,56 @@ impl<'a> View<'a> {
         self.modes(index).meets(Modes::ANY_MATH)
     }
 
-    /// The math family the character was set in (its `\mathcode`'s): 1 holds the italic letters.
+    /// The math family of the character's `\mathcode`. Family 1 holds the italic letters.
     pub fn family(&self, index: usize) -> Option<u16> {
         let at = self.text.math.binary_search_by_key(&(index as u32), |m| m.0).ok()?;
         Some((self.text.math[at].1 >> 8) & 0xf)
     }
 
-    /// Whether the run placed the character in text mode and knew which
-    /// one: a mode it could not decide proves nothing.
+    /// Whether the run placed the character in a known text mode.
     pub fn text_mode(&self, index: usize) -> bool {
         let modes = self.modes(index);
         modes.is_known() && !modes.is_empty() && !modes.meets(Modes::ANY_MATH)
     }
 
-    /// Whether the author wrote the file, so a finding in it names their
-    /// own source rather than a package's code.
+    /// Whether the author wrote the file, not a package.
     pub fn document(&self, file: FileId) -> bool {
         self.document.get(file as usize).copied().unwrap_or(false)
     }
 
-    /// Whether the document itself set the character.
+    /// Whether the document set the character.
     pub fn is_ours(&self, index: usize) -> bool {
         self.span(index).is_some_and(|span| self.document(span.file))
     }
 
-    /// [`View::is_ours`], [`View::certain`] and no [`View::code`]: what a
-    /// rule that measures the font (an italic correction, an accent) may
-    /// report, in any font and mode.  A character only an undecided path
-    /// sets may be code the analysis lost track of (TikZ path text a
-    /// `\newcommand` body holds, where pgf's parser gave up), so no rule
-    /// reports it.
+    /// What a font-measuring rule (italic correction, accent) may report: ours, certain, not code.
+    /// Characters only an undecided path sets may be code the analysis lost, so they are excluded.
     pub fn is_prose(&self, index: usize) -> bool {
         self.is_ours(index) && self.certain(index) && !self.code(index)
     }
 
-    /// Whether the character is set in the typewriter family, where a
-    /// document shows code, keys and URLs (`\texttt`, `\url`, listings).
+    /// Whether the character is set in the typewriter family (`\texttt`, `\url`, listings).
     pub fn typewriter(&self, index: usize) -> bool {
         self.mono.as_deref().is_some_and(|mono| self.font(index).is_some_and(|f| &*f.family == mono))
     }
 
-    /// Whether the character reads as prose, whoever set it: not math, not
-    /// code, not typewriter.  A prose rule asks it of every neighbour it
-    /// decides by, so a formula or a key beside the trigger is no word.
+    /// Whether the character reads as prose, whoever set it: not math, code or typewriter.
+    /// A formula or key beside a trigger is no word.
     pub fn is_text(&self, index: usize) -> bool {
         !self.math(index) && !self.code(index) && !self.typewriter(index)
     }
 
-    /// The document's own prose: [`View::is_prose`] and [`View::is_text`].
-    /// The characters a prose rule may report.
+    /// The characters a prose rule may report: [`View::is_prose`] and [`View::is_text`].
     pub fn is_word_prose(&self, index: usize) -> bool {
         self.is_prose(index) && self.is_text(index)
     }
 
-    /// The document's own formula: what a rule that reads math may report.
+    /// The characters a math-reading rule may report.
     pub fn is_formula(&self, index: usize) -> bool {
         self.is_prose(index) && self.math(index)
     }
 
-    /// [`View::is_word_prose`] or [`View::is_formula`]: for a rule that
-    /// reads both, such as three periods or `640x480`.
+    /// Prose or formula, for rules reading both (three periods, `640x480`).
     pub fn is_prose_or_formula(&self, index: usize) -> bool {
         self.is_word_prose(index) || self.is_formula(index)
     }
@@ -239,12 +216,10 @@ impl<'a> View<'a> {
         self.char_at(index).filter(|_| self.is_text(index))
     }
 
-    /// Whether what the run set at `span` stands in a cell of an alignment (`\\halign`, a
-    /// `tabular`'s): between an alignment's begin and its end, by the run's marks.
+    /// Whether the run set `span` in an alignment cell (`\\halign`, `tabular`), between its begin and end marks.
     pub fn in_alignment(&self, span: Span) -> bool {
         use crate::analysis::facts::Align;
-        // A call's own characters may carry no place (`\\ref`'s number): the first character the
-        // run set from the same line at or after it stands in the same cell.
+        // A call's own characters may carry no place (`\\ref`'s number): use the next character set on its line.
         let near =
             || (span.col..span.col.saturating_add(200)).find_map(|c| self.at_span(Span::new(span.file, span.line, c)));
         let Some(at) = self.at_span(span).or_else(near) else { return false };
@@ -259,9 +234,7 @@ impl<'a> View<'a> {
         depth > 0
     }
 
-    /// Whether the document wrote prose at a source position: no code, and
-    /// [`View::is_text`] of the character set there, else not in math by
-    /// the mode the command read there was in.
+    /// Whether the document wrote prose at a source position: no code, and text if set, else not math by the command's mode.
     pub fn prose_at(&self, span: Span) -> bool {
         if !self.document(span.file) || self.code_at(span) {
             return false;
@@ -272,8 +245,7 @@ impl<'a> View<'a> {
         !self.site(span).is_some_and(|(m, _)| m.is_known() && m.meets(Modes::ANY_MATH))
     }
 
-    /// The mode the run read the first command at a source position of the document in, and
-    /// the names it read there: tokens a template or a package put in share the position.
+    /// The mode and names of the first command at a source position. Tokens from templates or packages share positions.
     fn site(&self, span: Span) -> Option<&(Modes, Vec<crate::engine::tex::Sym>)> {
         let sites = self.sites.get_or_init(|| {
             let mut out: HashMap<Span, (Modes, Vec<_>)> = HashMap::default();
@@ -285,10 +257,8 @@ impl<'a> View<'a> {
         sites.get(&span)
     }
 
-    /// Whether the run read the source at `at` as a rule lexing it with LaTeX's catcodes does,
-    /// as far as the run says: no verbatim text (a `\verb` body), and no command of
-    /// another name read there (`\p@` where the lexer sees `\p`, under `\makeatletter`;
-    /// `\seq_new:N` under `\ExplSyntaxOn`). `name` is the control sequence the lexer met.
+    /// Whether the run read `at` as a catcode lexer does: no verbatim text, and no command of another name there
+    /// (`\p@` seen as `\p` under `\makeatletter`, `\seq_new:N` under `\ExplSyntaxOn`). `name` is the lexer's control sequence.
     pub fn read_as_lexed(&self, file: FileId, at: Pos, name: Option<&str>) -> bool {
         let span = Span::new(file, at.line, at.col);
         match (name, self.site(span)) {
@@ -319,8 +289,7 @@ impl<'a> View<'a> {
         self.spot(index).is_some_and(|spot| !spot.broken)
     }
 
-    /// Whether the character stands right after the one before it on the
-    /// page, as far as the run knows ([`crate::analysis::facts::Spot::apart`]).
+    /// Whether the character follows the one before it on the page ([`crate::analysis::facts::Spot::apart`]).
     pub fn beside(&self, index: usize) -> bool {
         self.spot(index).is_some_and(|spot| !spot.apart)
     }
@@ -334,8 +303,7 @@ impl<'a> View<'a> {
         &self.text.chars[self.byte(range.start)..self.byte(range.end)]
     }
 
-    /// How far a run of `c` reaches from `index`, counting only characters
-    /// TeX joined to the one before.
+    /// How far a run of `c` reaches from `index`, over characters TeX joined to the one before.
     pub fn run_of(&self, index: usize, c: char) -> usize {
         let mut end = index;
         while self.char_at(end) == Some(c) && (end == index || self.joined(end)) {
@@ -383,8 +351,7 @@ impl<'a> View<'a> {
     }
 }
 
-/// Which of `text`'s characters are [`View::code`], empty when none of
-/// them is, so a document without any pays one scan of the facts.
+/// Which of `text`'s characters are [`View::code`]. Empty when none is.
 fn code_of(
     text: &crate::analysis::facts::Text,
     analysis: &Analysis,
@@ -395,9 +362,7 @@ fn code_of(
     }
     let mut out: Vec<bool> =
         text.at.iter().map(|spot| bodies.holds(spot.span.file, spot.span.line, spot.span.col)).collect();
-    // What an active character in the body sets (`\verb`'s `-`, made
-    // `\kern\z@\char`-`) comes from the kernel's text: it is the body's
-    // when the document's characters on both sides are.
+    // An active character in a verbatim body (`\verb`'s `-`) comes from the kernel: code if the document's neighbours are.
     let document: Vec<bool> =
         (0..analysis.files.len()).map(|f| crate::queries::query::origin(analysis, f as FileId) == "document").collect();
     let ours = |i: usize| document.get(text.at[i].span.file as usize).copied().unwrap_or(false);
@@ -416,8 +381,7 @@ fn code_of(
     out
 }
 
-/// An edit replacing the source `range` covers, when it stands there
-/// literally and the file may be changed.
+/// An edit replacing the source `range`, when it stands there literally and the file may change.
 pub fn replace(
     edits: &crate::linter::fix::Edits,
     view: &View,
@@ -431,18 +395,17 @@ pub fn replace(
     Some(vec![Edit { path, start, end, replacement: with.to_string() }])
 }
 
-/// A finding over the characters a run set, with the text that belongs
-/// there instead.  [`crate::linter::Report::rewrite`] emits it.
+/// A finding over set characters, with the text that belongs there. Emitted by [`crate::linter::Report::rewrite`].
 pub struct Rewrite {
     pub range: std::ops::Range<usize>,
     pub name: String,
     pub message: String,
     /// What belongs there, when an edit can write it.
     pub want: Option<String>,
-    /// The fix's own words, `write \`want\`` when none are given.
+    /// The fix's own words. Defaults to `write \`want\``.
     pub fix: Option<String>,
     pub applicability: Applicability,
-    /// Below the rule's own, for a check chktex keeps off by default.
+    /// Below the rule's own severity, for checks chktex keeps off by default.
     pub severity: Option<Severity>,
 }
 
@@ -464,7 +427,7 @@ impl Rewrite {
         }
     }
 
-    /// A finding the rule cannot write an edit for.
+    /// A finding without an edit.
     pub fn told(
         range: std::ops::Range<usize>,
         name: impl Into<String>,
@@ -486,7 +449,7 @@ impl Rewrite {
         Rewrite { fix: Some(description.into()), ..self }
     }
 
-    /// The edit keeps what the run set, so it may be applied unasked.
+    /// The edit keeps what the run set, so it applies without asking.
     pub fn safe(self) -> Rewrite {
         Rewrite { applicability: Applicability::Safe, ..self }
     }

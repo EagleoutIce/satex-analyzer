@@ -1,8 +1,6 @@
-//! expl3's naming conventions (interface3, "Naming functions and
-//! variables"), checked against what the run did: the module function that
-//! made or set each variable ([`crate::analysis::facts::Facts::vars`]) and whether
-//! the assignment it made was global. A name alone says what the author
-//! meant; the run says what happened.
+//! expl3's naming conventions (interface3, "Naming functions and variables"), checked against
+//! the run: the function that made or set each variable ([`crate::analysis::facts::Facts::vars`])
+//! and whether its assignment was global. A name says what the author meant; the run says what happened.
 
 use crate::analysis::roles::VarKind;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};

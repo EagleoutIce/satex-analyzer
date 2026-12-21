@@ -747,10 +747,9 @@ pub(crate) fn verdict(severity: Severity, message: String, advice: impl Into<Str
     (severity, message, advice.into(), Vec::new(), Applicability::Safe)
 }
 
-/// Runs `check` on the entries the reader reads in full, the cited ones (every one with
-/// `all`), and reports what it says. A finding stands at the entry's first citation, else
-/// at its database's load. A site keeps one finding per rule, so those of one site (a
-/// `\cite` of two keys, `\nocite{*}`'s load) are joined into one.
+/// Runs `check` on the entries the reader reads in full (the cited ones, or every one with `all`) and
+/// reports what it says. A finding stands at the entry's first citation, else at its database's load. A site
+/// keeps one finding per rule, so those of one site (a `\cite` of two keys, `\nocite{*}`'s load) are joined.
 pub(crate) fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &Entry) -> Vec<Verdict>) {
     let bib = report.bib();
     let (keys, every) = cited(report.analysis, report.edits().sources);
@@ -990,9 +989,9 @@ fn extended(name: &str) -> bool {
 /// The commas of BibTeX's longest name shape, `Last, Jr, First`.
 const NAME_COMMAS: usize = 2;
 
-/// Whether `value` reads as one of biblatex's dates (ISO 8601-2 level 1: `2001-05-21`, a
-/// `/` range, an open end, seasons, `?` and `~`, unspecified `X` digits, a time). Never
-/// false for a date biber takes: what is not understood here counts as a date.
+/// Whether `value` reads as one of biblatex's dates (ISO 8601-2 level 1: `2001-05-21`, `/` ranges, open ends,
+/// seasons, `?`, `~`, unspecified `X` digits, times). Never false for a date biber takes: what is not
+/// understood here counts as a date.
 pub fn dated(value: &str) -> bool {
     let digits = |p: &str, n: usize| p.len() == n && p.bytes().all(|b| b.is_ascii_digit() || b == b'X');
     let one = |end: &str| {
@@ -1021,10 +1020,9 @@ pub fn dated(value: &str) -> bool {
     one(ends.next().unwrap_or_default()) && ends.next().is_none_or(one) && ends.next().is_none()
 }
 
-/// Whether `value` passes the check digit of its kind (`isbn`, `issn`, `ismn`): an ISBN-10
-/// and an ISSN weigh their digits down from their length modulo 11 with `X` for ten, the
-/// 13-digit forms weigh 1 and 3 in turn modulo 10. Hyphens and spaces do not count. A
-/// kind or length not known here passes.
+/// Whether `value` passes its kind's check digit (`isbn`, `issn`, `ismn`): ISBN-10 and ISSN weigh their digits
+/// by position modulo 11 (`X` is ten), 13-digit forms weigh 1 and 3 in turn modulo 10. Hyphens and spaces do
+/// not count. An unknown kind or length passes.
 pub fn check_digit(kind: &str, value: &str) -> bool {
     if !matches!(kind, "isbn" | "issn" | "ismn") {
         return true;
@@ -1052,9 +1050,8 @@ pub fn check_digit(kind: &str, value: &str) -> bool {
 /// model validation"): the rest is a note.
 const BIBER_ALWAYS: [&str; 3] = ["date", "datepart", "isbn"];
 
-/// The values of `e` that are not what their fields take: name lists either reader
-/// stumbles on, and with biber what the data model's datatypes and data constraints
-/// reject.
+/// The values of `e` that are not what their fields take: name lists either reader stumbles on, and with
+/// biber what the data model's datatypes and constraints reject.
 fn bad_values(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
     let model = &bib.model;
     let mut out = Vec::new();
@@ -1281,9 +1278,8 @@ fn broken_crossref(report: &mut Report) {
 mod tests {
     use super::*;
 
-    /// Intuition: grouping by DOI and title must find exactly the pairs the all-pairs
-    /// `convert::same` scan finds, in its order.  Bug: that scan was quadratic, 0.4 s of
-    /// 0.49 s lint at 1000 entries.
+    /// Intuition: grouping by DOI and title must find exactly the pairs the all-pairs `convert::same` scan
+    /// finds, in its order. Bug: that scan was quadratic, 0.4 s of a 0.49 s lint at 1000 entries.
     #[test]
     fn twins_by_group_equal_all_pairs() {
         let mut bib = String::new();
@@ -1341,10 +1337,10 @@ mod tests {
         assert_eq!(name_faults("A, B, C, D", true).0.len(), 1);
     }
 
-    /// Intuition: BibTeX splits a name list at `and` outside braces, in any case, so an `and`
-    /// at an edge or doubled leaves an empty name. Each fault is one BibTeX or biber reports
-    /// (`Too many commas`, `has a comma at the end`, biber's `consecutive commas`), and the
-    /// repair is offered only where it leaves no fault. Pins `{and}` and `Last, Jr, First` as fine.
+    /// Intuition: BibTeX splits a name list at `and` outside braces, so an `and` at an edge or doubled leaves an
+    /// empty name. Each fault is one BibTeX or biber reports (`Too many commas`, `has a comma at the end`, biber's
+    /// `consecutive commas`); the repair is offered only where it leaves no fault. Pins `{and}` and
+    /// `Last, Jr, First` as fine.
     #[test]
     fn name_lists_are_split_and_judged_as_bibtex_does() {
         assert_eq!(name_list("A. Uthor AND {Smith and Sons} and"), ["A. Uthor", "{Smith and Sons}", ""]);
@@ -1361,8 +1357,8 @@ mod tests {
         assert_eq!(faults("others and A", false), 1);
     }
 
-    /// Intuition: only a date biber rejects is no date. Each value is one biber 2.21 was run
-    /// on: the first row it takes, the second it reports as `Invalid format … of date field`.
+    /// Intuition: only a date biber rejects is no date. Each value was run through biber 2.21: the first row
+    /// it takes, the second it reports as `Invalid format … of date field`.
     #[test]
     fn dates_are_judged_as_biber_does() {
         let taken = [
@@ -1398,9 +1394,9 @@ mod tests {
         assert_eq!(refused.iter().filter(|d| dated(d)).collect::<Vec<_>>(), Vec::<&&str>::new());
     }
 
-    /// Intuition: a check digit catches a mistyped number. The codes are the ones biber was
-    /// run on. A form not known here passes: no finding without a reason, so the
-    /// `datatype=date` constraint of TeX Live 2019's biblatex flags no date range.
+    /// Intuition: a check digit catches a mistyped number. The codes are those biber was run on. A form not
+    /// known here passes: no finding without a reason, so TeX Live 2019's `datatype=date` constraint flags no
+    /// date range.
     #[test]
     fn check_digits() {
         for (kind, code, valid) in [

@@ -485,16 +485,15 @@ fn unguarded_recursion(report: &mut Report) {
     let mut testing = crate::fixed::HashMap::default();
     for def in &analysis.facts.defs {
         let Some(&(observed, cycle)) = recursive.get(&def.name) else { continue };
-        // A recursion the run saw end had something to stop it.
+        // A recursion that ended had a stop.
         if observed && !widened.contains_key(&def.name) {
             continue;
         }
         let Some(mac) = &def.mac else { continue };
-        // A test anywhere the cycle's texts lead can end it: in another macro of the cycle
-        // (hyperref's `\HyPsd@GetTwoBytes` hands on to `\HyPsd@DoConvert`, which tests), or in
-        // one a text calls or hands its own name to (`\@protected@testopt \foo \\foo {default}`
-        // of an optional argument, expl3's `\str_if_eq:nnTF`, `\quark_if_recursion_tail_stop:N`).
-        // What the run went round and could not see end is held to its own text.
+        // A test where the cycle's texts lead can end it: in another macro of the cycle
+        // (hyperref's `\HyPsd@GetTwoBytes` calls `\HyPsd@DoConvert`, which tests), or in a text
+        // that calls the name (`\@protected@testopt`, `\quark_if_recursion_tail_stop:N`).
+        // An unseen end is held to the cycle's own text.
         let guarded = match observed {
             true => mac.replacement_text.iter().any(|t| prim(t).is_some_and(is_test)),
             false => cycle.iter().any(|&name| reaches_test(analysis, name, &mut testing)),
@@ -502,8 +501,7 @@ fn unguarded_recursion(report: &mut Report) {
         if guarded {
             continue;
         }
-        // Read off the texts, the cycle is real only where each name calls the next
-        // ([`called`]), from this definition back to its name.
+        // The cycle is real only where each name calls the next ([`called`]), back to this definition.
         let text = &mac.replacement_text;
         let mut reached: Vec<Sym> = called(analysis, text, cycle);
         let mut at = 0;
@@ -516,8 +514,7 @@ fn unguarded_recursion(report: &mut Report) {
             }
             at += 1;
         }
-        // A quark stands for itself and is compared, never expanded (the TeXbook's `\def\q{\q}`,
-        // expl3's `\quark_new:N`): a name whose text is itself alone and that other texts hold.
+        // A quark is compared, never expanded: its text is itself alone (`\quark_new:N`, the TeXbook's `\def\q{\q}`).
         let own = |t: &crate::engine::tex::Token| t.tok == Tok::Cs(def.name);
         let space = |t: &crate::engine::tex::Token| matches!(t.tok, Tok::Chr(_, crate::engine::tex::Catcode::Space));
         let quark = text.iter().all(|t| own(t) || space(t)) && held_elsewhere(analysis, def.name);
@@ -525,8 +522,7 @@ fn unguarded_recursion(report: &mut Report) {
             continue;
         }
         let name = report.cs(def.name);
-        // A macro nothing expands cannot loop: the definition is still worth
-        // reporting, but it is not what breaks a run.
+        // A macro nothing expands cannot loop: report it, but it does not break a run.
         let (severity, message) = if observed {
             (Severity::Error, format!("{name} reaches itself with no conditional to stop it"))
         } else {
@@ -548,10 +544,8 @@ fn unguarded_recursion(report: &mut Report) {
     }
 }
 
-/// The names of `cycle` that `text` calls, read off the text: where a name stands to be
-/// expanded. Not inside braces, where it is part of what another command is handed
-/// (`\unexpanded{\name}`), nor after a primitive that takes the name itself
-/// (`\global\let\name\relax`, how a warning is given once, `\string\name` in a message).
+/// The names of `cycle` that `text` calls, where a name stands to be expanded. Not inside braces
+/// (`\unexpanded{\name}`), nor after a primitive that takes the name itself (`\global\let\name\relax`, `\string\name`).
 fn called(
     analysis: &crate::analysis::machine::Analysis,
     text: &[crate::engine::tex::Token],
@@ -577,8 +571,8 @@ fn called(
     out
 }
 
-/// A primitive that takes the name after it as a name, not as a call: a definition's target
-/// (tex.web § 1215), and what `\string`, `\meaning` and `\noexpand` are given (§§ 358, 468).
+/// A primitive that takes the following name as a name, not a call: a definition's target (tex.web § 1215),
+/// or the argument of `\string`, `\meaning`, `\noexpand` (§§ 358, 468).
 fn takes_name(p: crate::engine::builtins::Primitive) -> bool {
     use crate::engine::builtins::{Primitive, TextOf};
     let printed = matches!(p, Primitive::Text(TextOf::String | TextOf::Meaning));
@@ -601,8 +595,8 @@ fn is_test(p: crate::engine::builtins::Primitive) -> bool {
     matches!(p, Primitive::If(_) | Primitive::Else | Primitive::Fi | Primitive::Unless)
 }
 
-/// Whether the expansion of `name` can reach a conditional, through the macros its text names,
-/// by the meanings the run ends with. `known` keeps each answer.
+/// Whether `name` can expand to a conditional through the macros its text names, by the meanings the run ends with.
+/// `known` caches each answer.
 fn reaches_test(
     analysis: &crate::analysis::machine::Analysis,
     name: Sym,
@@ -624,14 +618,12 @@ fn reaches_test(
 }
 
 fn undefined_control_sequences(report: &mut Report) {
-    // A class or package file that never loaded may define any name: a
-    // name the run never defines is then only maybe undefined.
+    // A file that never loaded may define any name, so an undefined name is only maybe undefined.
     let unread = (report.analysis.facts.diagnostics.iter())
         .find(|d| d.severity == crate::analysis::facts::Severity::Unsupported && d.code.starts_with("unresolved-"))
         .map(|d| report.place(d.origin.unwrap_or(d.span)));
     let mut known: Option<Vec<String>> = None;
-    // Per name: where else the run defines it, the package that would define it, and the nearest
-    // known name (a name used undefined many times is looked up once).
+    // Per name: other definitions, the package that defines it, and the nearest known name (looked up once).
     let mut elsewheres: crate::fixed::HashMap<Sym, Option<String>> = crate::fixed::HashMap::default();
     let mut fixes: crate::fixed::HashMap<Sym, Vec<Fix>> = crate::fixed::HashMap::default();
     let mut nearest: crate::fixed::HashMap<Sym, Option<String>> = crate::fixed::HashMap::default();
@@ -669,8 +661,7 @@ fn undefined_control_sequences(report: &mut Report) {
         match loads.is_empty() {
             false => report.add_fixes_as(severity, expansion.span, &name, message, loads),
             true => {
-                // a spelling suggestion only where the document spells the name, and one of four letters at
-                // least: a shorter one is one letter from too many others (`\ref` from `\def`)
+                // Suggest a spelling only for names of four letters or more, and where the document spells the name: shorter ones are one letter from too many others (`\ref` from `\def`).
                 let near = (severity == Severity::Error
                     && raw.chars().count() > 3
                     && report.index().origin(expansion.span.file) == "document")
@@ -697,10 +688,9 @@ fn undefined_control_sequences(report: &mut Report) {
 /// How sure [`load_fixes`] is: the rules that offer it declare it.
 const LOAD_FIX: Applicability = Applicability::Unsafe;
 
-/// Loading the installed package that defines `name`, offered, never applied on its own: the
-/// packages that define all it does and more take its place (xcolor, not color, for `\textcolor`).
-/// Of several, the one whose definition takes the call at `at` as written: graphicx, not graphics, for
-/// `\includegraphics[width=…]`, as the editors' own writes choose it.
+/// Loads the installed package that defines `name`. Offered, never applied alone. A package that defines all it does
+/// and more takes its place (xcolor for `\textcolor`). Of several, the one whose definition takes the call at `at`
+/// as written (graphicx for `\includegraphics[width=…]`).
 fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<Fix> {
     let Some(mut package) = super::shared::providing_package(report.analysis, name) else { return Vec::new() };
     let call = report.edits().text(at.file).and_then(|(_, t)| call_with_option(&t, at, name));
@@ -1649,10 +1639,8 @@ fn graphics_dir(report: &Report, name: &str) -> Option<String> {
     })
 }
 
-/// The programs a restricted build runs: the installation's own
-/// `shell_escape_commands` (texmf.cnf), as the provider's kpathsea program
-/// reports it.  `None` when there is nothing to ask, which is not the same
-/// answer as an empty list.
+/// The programs a restricted build runs (`shell_escape_commands` in texmf.cnf, via kpathsea). `None` when nothing
+/// can be asked, which differs from an empty list.
 fn restricted_commands(provider: Option<Provider>) -> Option<&'static [String]> {
     // Only the two kpathsea names exist, so one cell each beats a keyed cache.
     static TEXLIVE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -1708,12 +1696,9 @@ fn shell_escape(report: &mut Report) {
     }
 }
 
-/// `\begin{a}` closed by `\end{b}`: chktex warnings 9 (mismatch), 10 (solo
-/// close) and 15 (solo open), restricted to environments.  Occurrences are
-/// walked in source order and matched with a plain stack, the same algorithm
-/// chktex itself uses for brackets.
-/// latex.ltx's `\@checkend` raises `\begin{x} on input line n ended by
-/// \end{y}`.  The rule reports the errors the run raised.
+/// `\begin{a}` closed by `\end{b}`: chktex warnings 9 (mismatch), 10 (solo close), 15 (solo open), for environments.
+/// Occurrences are matched in source order with a stack, as chktex does for brackets. latex.ltx's `\@checkend` raises
+/// `\begin{x} on input line n ended by \end{y}`. The rule reports the errors the run raised.
 fn environment_mismatch(report: &mut Report) {
     let facts = &report.analysis.facts;
     let mismatches: Vec<(Span, String, String, String, bool, usize)> = facts
@@ -1740,10 +1725,7 @@ fn environment_mismatch(report: &mut Report) {
                 .map(|o| o.span),
         )
         .collect();
-    // The error raised inside the environment before its `\end`: TeX's
-    // recovery from it (or the analysis's over-approximation of the input
-    // that caused it) can end the environment early, so the mismatch may
-    // be its consequence.
+    // An error inside the environment before its `\end` may have ended it early (TeX's recovery, or over-approximated input), so the mismatch may be its consequence.
     let cascade = |open: &str, end: Span| {
         let begin = facts
             .occurrences
@@ -1753,9 +1735,7 @@ fn environment_mismatch(report: &mut Report) {
             .max()?;
         errors.iter().filter(|e| begin < **e && **e < end).min().copied()
     };
-    // `\@currenvir` starts out as `document`, so an `\end` in the preamble
-    // is "ended by" a document that was never begun: it closes nothing, and
-    // TeX follows up with `Extra \endgroup`.
+    // `\@currenvir` starts as `document`, so an `\end` in the preamble is "ended by" a document never begun: it closes nothing, and TeX says `Extra \endgroup`.
     let begun = |name: &str, before: Span| {
         let count = |kind: OccKind| {
             report
@@ -1775,8 +1755,7 @@ fn environment_mismatch(report: &mut Report) {
     };
     for (span, open, found, message, certain, i) in mismatches {
         let message = message.split("\n\n").next().unwrap_or_default().to_string();
-        // Over-approximated: reported, but as a consequence to check after
-        // its cause, never as a certain fault.
+        // Over-approximated: reported as a consequence to check, never as a certain fault.
         let cause = cascade(&open, span)
             .map(|at| Unsure::After(Rest::Gap, format!("the error at {}", report.place(at))))
             .or_else(|| crate::linter::shared::doubt(report.analysis(), i));
@@ -1945,8 +1924,8 @@ fn package_call_error(report: &mut Report) {
     }
 }
 
-/// The fix that loads `load` (`\\usetikzlibrary{calc}`) in the preamble of the file `begin` stands in: joined to its
-/// list, else a line before `\\begin{document}` ([`crate::linter::shared::preamble_load`]); none when it lists it.
+/// The fix that loads `load` (`\\usetikzlibrary{calc}`) in the preamble of `begin`'s file: appended to its list, else a line
+/// before `\\begin{document}` ([`crate::linter::shared::preamble_load`]). None when it is listed already.
 fn library_fix(
     edits: &super::fix::Edits,
     begin: Option<crate::engine::tex::Span>,

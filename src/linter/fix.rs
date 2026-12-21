@@ -1,6 +1,5 @@
-//! Quick-fixes: the text edits that repair a finding.  A span only says where
-//! a command starts, so the extent of what to change is read from the source
-//! there, tokenized the way TeX's mouth tokenizes it.
+//! Quick-fixes: text edits that repair a finding. A span gives only where a command starts; the extent
+//! of the change is read from the source there, tokenized as TeX's mouth tokenizes it.
 
 use crate::fixed::HashMap;
 use std::cell::RefCell;
@@ -15,9 +14,8 @@ use crate::engine::tex::{Catcode, CatcodeTable, FileId, Interner, Mouth, Span, S
 
 pub use crate::text::{Edit, Pos, Text};
 
-/// Whether a fix can be applied without a reader checking it: `Safe` keeps
-/// what the document means, `Unsafe` changes it in a way that is usually
-/// intended but may not be (a package deleted for its side effects, say).
+/// Whether a fix can be applied unchecked. `Safe` keeps what the document means. `Unsafe` usually does,
+/// but may not (a package deleted for its side effects, say).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 pub enum Applicability {
     Safe,
@@ -37,8 +35,7 @@ impl Applicability {
     }
 }
 
-/// What a rule suggests: the prose, and the edits that carry it out when the
-/// fix is mechanical.
+/// A rule's prose, and the edits that carry it out when the fix is mechanical.
 #[derive(Clone)]
 pub struct Fix {
     pub description: String,
@@ -52,15 +49,13 @@ impl Fix {
     }
 }
 
-/// The files the fixes read, each read once: through the overlay, so that a
-/// rerun after an edit sees the edited text.
+/// The files the fixes read, each once, through the overlay so a rerun sees the edited text.
 #[derive(Default)]
 pub struct Sources {
     /// The files asked for since the last [`Sources::read`], with their texts.
     read: RefCell<Vec<Read>>,
     texts: RefCell<HashMap<String, Option<Rc<Text>>>>,
-    /// [`editable`] canonicalizes the file and every root of the
-    /// installation, so it is asked once per path, not once per fix.
+    /// [`editable`] canonicalizes the file and each installation root, so it runs once per path, not per fix.
     editable: RefCell<HashMap<String, bool>>,
     cats: RefCell<HashMap<FileId, CatcodeTable>>,
 }
@@ -106,9 +101,8 @@ impl Sources {
     }
 }
 
-/// A file a fix may change: one of the project's, beside or below the main
-/// file, not in the TeX installation, and read as it is written (a `.dtx`
-/// is read the way docstrip reads it, so its positions are not the file's).
+/// A file a fix may change: one of the project's, beside or below the main file, not in the TeX installation.
+/// Read as written (a `.dtx` the way docstrip reads it, so its positions are not the file's).
 pub fn editable(analysis: &Analysis, path: &str) -> bool {
     let path = Path::new(path);
     if crate::project::literate::Literate::of(path).is_some() {
@@ -303,8 +297,7 @@ impl Scan {
     }
 }
 
-/// The items of a comma list such as `\usepackage{a,b}`'s, with where each
-/// one starts and ends.  `None` when an item is not plain text.
+/// The items of a comma list such as `\usepackage{a,b}`, with where each starts and ends. `None` when an item is not plain text.
 fn list_items(group: &Group) -> Option<Vec<(Pos, Pos, String)>> {
     let mut items = Vec::new();
     let mut current: Option<(Pos, Pos, String)> = None;
@@ -338,18 +331,15 @@ impl<'a> Edits<'a> {
         self.path(&path)
     }
 
-    /// Insert `%` right after the last character of a line — the fix for a
-    /// line end that fell into a macro body as a stray space token (tex.web
-    /// § 347: end-of-line becomes a space in state M, where `%` would have
-    /// swallowed it).
+    /// Insert `%` after the last character of a line: the fix for a line end that fell into a macro body
+    /// as a stray space (tex.web § 347, state M, where `%` would swallow it).
     pub fn insert_percent(&self, span: Span) -> Option<Vec<Edit>> {
         let (path, _) = self.text(span.file)?;
         let pos = Pos::of(span);
         Some(vec![Edit { path, start: pos, end: pos, replacement: "%".to_string() }])
     }
 
-    /// Delete the line end at `span` and the next line's indentation, so
-    /// the `}` that starts the next line closes the body on this one.
+    /// Delete the line end at `span` and the next line's indentation, so the next line's `}` closes the body here.
     pub fn join_next_line(&self, span: Span) -> Option<Vec<Edit>> {
         let (path, text) = self.text(span.file)?;
         let indent = text.line(span.line + 1).chars().take_while(|c| c.is_whitespace()).count() as u32;
@@ -369,9 +359,8 @@ impl<'a> Edits<'a> {
         Some((path.to_string(), self.sources.get(path)?))
     }
 
-    /// The category codes a file is read with: LaTeX's, with `@` a letter
-    /// in a package or class, which `\usepackage` and `\documentclass` make
-    /// it (source2e, ltclass.dtx).
+    /// The category codes of a file: LaTeX's, with `@` a letter in a package or class (set by `\usepackage`
+    /// and `\documentclass`, source2e, ltclass.dtx).
     pub(crate) fn cats(&self, file: FileId) -> CatcodeTable {
         if let Some(cats) = self.sources.cats.borrow().get(&file) {
             return cats.clone();
@@ -413,14 +402,12 @@ impl<'a> Edits<'a> {
         self.analysis.defined(name)
     }
 
-    /// Delete `\usepackage[…]{name}`, or only `name` when the command loads
-    /// others too.
+    /// Delete `\usepackage[…]{name}`, or only `name` when the command loads others too.
     pub fn delete_load(&self, load: &Load) -> Option<Vec<Edit>> {
         self.delete_load_at(load.span, &load.name)
     }
 
-    /// [`Edits::delete_load`] of the name `name` of the call at `span`: a load not found is
-    /// named by its file, `zz.sty` for `\usepackage{zz}`.
+    /// [`Edits::delete_load`] of `name` at `span`. A load not found is named by its file: `zz.sty` for `\usepackage{zz}`.
     pub fn delete_load_at(&self, span: Span, name: &str) -> Option<Vec<Edit>> {
         let (path, text, mut scan, cs) = self.command(span)?;
         scan.optional();
@@ -478,8 +465,7 @@ impl<'a> Edits<'a> {
         Some(vec![edit])
     }
 
-    /// Move a load to a line of its own before `at`: a load after
-    /// `\begin{document}` into the preamble, one package above another.
+    /// Move a load to its own line before `at`: a load after `\begin{document}` goes to the preamble.
     pub fn move_before(&self, load: &Load, at: Span) -> Option<Vec<Edit>> {
         if at.file != load.span.file {
             return None;
@@ -497,8 +483,7 @@ impl<'a> Edits<'a> {
         Some(edits)
     }
 
-    /// A line written as the file's very first, which is the only place
-    /// TeX reads a `%&` format line (web2c manual, "Format files").
+    /// A line written as the file's very first: the only place TeX reads a `%&` format line (web2c manual, "Format files").
     pub fn insert_first(&self, file: FileId, line: &str) -> Option<Vec<Edit>> {
         let (path, text) = self.text(file)?;
         // A file that already starts with `%&` has its format chosen.
@@ -509,11 +494,9 @@ impl<'a> Edits<'a> {
         Some(vec![Edit { path, start, end: start, replacement: format!("{line}\n") }])
     }
 
-    /// Load `package` in the preamble: on a line after the document's last
-    /// `\usepackage` (after hyperref, which asks to come late), else after its
-    /// `\documentclass` (before the document's own definitions, which a package
-    /// loaded after them may clash with), else before `\begin{document}`. No edit
-    /// where it is loaded already.
+    /// Load `package` in the preamble: after the last `\usepackage` (hyperref asks to come late), else after
+    /// `\documentclass` (before the document's own definitions, which a later package may clash with), else
+    /// before `\begin{document}`. No edit where it is loaded already.
     pub fn ensure_package(&self, package: &str) -> Option<Vec<Edit>> {
         if crate::linter::shared::loaded(self.analysis, package) {
             return Some(Vec::new());
@@ -529,9 +512,8 @@ impl<'a> Edits<'a> {
         last.or_else(class).or_else(|| self.insert_before(crate::linter::shared::document_start(self.analysis)?, &line))
     }
 
-    /// A line of its own after the `\usepackage` or `\documentclass` that made `load`: at the end
-    /// of its line, or right after its argument when more follows on the line
-    /// (`\documentclass{article}\begin{document}`).
+    /// A line of its own after the `\usepackage` or `\documentclass` that made `load`: at the end of its line,
+    /// or right after its argument when more follows (`\documentclass{article}\begin{document}`).
     pub fn insert_after_load(&self, load: &Load, line: &str) -> Option<Vec<Edit>> {
         let (path, text, mut scan, cs) = self.command(load.span)?;
         scan.name(&cs).filter(|n| matches!(*n, "usepackage" | "documentclass"))?;
@@ -546,8 +528,7 @@ impl<'a> Edits<'a> {
         }
     }
 
-    /// Insert a line of its own before the line `at` starts, when `at` is
-    /// the first thing on it.
+    /// Insert a line before the line `at` starts, when `at` is the first thing on it.
     pub fn insert_before(&self, at: Span, line: &str) -> Option<Vec<Edit>> {
         let (path, text) = self.text(at.file)?;
         let at_line = text.line(at.line);
@@ -567,9 +548,8 @@ impl<'a> Edits<'a> {
         Some(vec![Edit { path, start: cs.start, end: cs.end, replacement: format!("\\{renamed}") }])
     }
 
-    /// The definition at `span` without `\long`: `*` after `\newcommand` and its kin, whose definition
-    /// stands at the new name, else the `\long` just before a `\def` taken out. `None` where another
-    /// prefix stands between.
+    /// The definition at `span` without `\long`: `*` after `\newcommand` and kin, whose definition stands at the new
+    /// name, else the `\long` before a removed `\def`. `None` where another prefix stands between.
     pub fn unlong(&self, span: Span) -> Option<Vec<Edit>> {
         let (path, text, _, cs) = self.command(span)?;
         let before: String = text.line(cs.start.line).chars().take(cs.start.col as usize - 1).collect();
@@ -583,9 +563,8 @@ impl<'a> Edits<'a> {
         edit(at(kept), cs.start, "")
     }
 
-    /// The same command with its `new` turned into `renew` or back, when
-    /// the document has a command of that name: LaTeX pairs its defining
-    /// commands this way (`\newcommand`, `\NewDocumentCommand`, …).
+    /// The same command with `new` turned into `renew` or back, when the document has a command of that name
+    /// (`\newcommand`, `\NewDocumentCommand`, …): LaTeX pairs its defining commands this way.
     pub fn counterpart(&self, name: &str, from: &str, to: &str) -> Option<String> {
         let capitalized = |s: &str| {
             let mut chars = s.chars();
@@ -597,9 +576,8 @@ impl<'a> Edits<'a> {
             .filter(|renamed| self.defined(renamed))
     }
 
-    /// The source a quantity was set from, up to where the observed unit
-    /// text is complete.  `via` is the control sequence the file called
-    /// where the unit was set.
+    /// The source a quantity was set from, up to where the observed unit text is complete. `via` is the control
+    /// sequence the file called where the unit was set.
     pub fn quantity(&self, q: &Quantity, via: Option<&str>, replacement: &str) -> Option<Vec<Edit>> {
         /// Lexemes a unit may take before the source is given up on.
         const STEPS: usize = 8;
@@ -607,9 +585,8 @@ impl<'a> Edits<'a> {
         let (path, text) = self.text(span.file)?;
         let start = Pos::of(span);
         let mut scan = Scan::at(&text, start, self.cats(span.file))?;
-        // A command sets the unit itself (`\%`, `\degree`) only when the
-        // unit's first character does not stand after it in this file:
-        // in `13\,ms` the letters set it, and `\,` is only spacing.
+        // A command sets the unit itself (`\%`, `\degree`) only if the unit's first character does not stand
+        // after it: in `13\,ms` the letters set it, and `\,` is only spacing.
         let sets_unit =
             |at: Pos| q.unit_span.file != span.file || (q.unit_span.line, q.unit_span.col) <= (at.line, at.col);
         let mut digits = String::new();
@@ -625,8 +602,7 @@ impl<'a> Edits<'a> {
         }
         let mut seen = String::new();
         let mut end = None;
-        // Whether a command stood for the rest of the unit rather than the
-        // source spelling it out.
+        // Whether a command stood for the rest of the unit rather than its source spelling.
         let mut by_command = false;
         for _ in 0..STEPS {
             if seen == unit {
@@ -668,16 +644,15 @@ impl<'a> Edits<'a> {
         if seen != unit {
             return None;
         }
-        // The command stood for the whole unit, yet the source reads on
-        // with letters: what they set is not covered, so offer no edit.
+        // The command stood for the whole unit, yet the source goes on with letters: not covered, so no edit.
         if by_command && matches!(scan.peek().map(|l| l.tok), Some(Tok::Chr(_, Catcode::Letter))) {
             return None;
         }
         Some(vec![Edit { path, start, end: end?, replacement: replacement.to_string() }])
     }
 
-    /// `\vskip⟨glue⟩` at `span` as `\vspace{⟨glue⟩}`: the primitive and the
-    /// glue it reads (with a `\relax` that ends it) become a call of `command`.
+    /// `\vskip⟨glue⟩` at `span` as `\vspace{⟨glue⟩}`: the primitive and its glue (with the ending `\relax`)
+    /// become a call of `command`.
     pub fn glue_call(&self, span: Span, command: &str) -> Option<Vec<Edit>> {
         let (path, text, _, cs) = self.command(span)?;
         let rest = &text.body()[text.offset(cs.end)?..];
@@ -704,9 +679,8 @@ impl<'a> Edits<'a> {
         }])
     }
 
-    /// The call `\cs[…]` at `span` with the value of its key `key` written
-    /// `value`; `None` where its options hold a key not in `allowed`, a
-    /// comment or an escaped character.
+    /// The call `\cs[…]` at `span` with its key `key` written `value`. `None` where its options hold a key not
+    /// in `allowed`, a comment or an escaped character.
     pub fn replace_key(&self, span: Span, cs: &str, key: &str, value: &str, allowed: &[&str]) -> Option<Vec<Edit>> {
         let (path, text, mut scan, lexeme) = self.command(span)?;
         if scan.name(&lexeme)? != cs {
@@ -766,9 +740,8 @@ impl<'a> Edits<'a> {
         Some(vec![removal(&text, &path, cs.start, group.end)])
     }
 
-    /// Where the command whose argument holds `span` stands: an occurrence
-    /// derived from a written line is recorded at the key's own text, which
-    /// is the only span its tokens carry.
+    /// Where the command whose argument holds `span` stands. A span from a written line is recorded at the key's
+    /// own text, the only span its tokens carry.
     fn command_of(&self, span: Span) -> Option<Span> {
         let (_, text) = self.text(span.file)?;
         let mut scan = Scan::at(&text, Pos::new(span.line, 1), self.cats(span.file))?;
@@ -794,16 +767,15 @@ impl<'a> Edits<'a> {
         Some(vec![Edit { path, start: group.inner_start, end: group.inner_end, replacement: new.to_string() }])
     }
 
-    /// The heading argument of the call at `span` (`\section*[…]{…}`) with each construct of
-    /// `dropped` (`$` for math, else a command: `\alpha`, `\\`) wrapped in `\texorpdfstring`:
-    /// the heading keeps it, the bookmark gets plain text.
-    /// `span` is where the run dropped a token: the call is the nearest before it, on its line or
-    /// the few above, whose argument holds it.
+    /// The heading argument of the call at `span` (`\section*[…]{…}`), with each construct of `dropped` (`$` for
+    /// math, else a command: `\alpha`, `\\`) wrapped in `\texorpdfstring`: the heading keeps it, the bookmark gets
+    /// plain text. `span` is where the run dropped a token: the nearest call before it on its line or the few above
+    /// whose argument holds it.
     pub fn texorpdfstring(&self, span: Span, dropped: &[String]) -> Option<Vec<Edit>> {
         let (_, text) = self.text(span.file)?;
         let at = Pos::of(span);
-        // the argument holding the span; a span at the command itself (hyperref's warning for the
-        // whole title) is its bookmark text: the last optional argument (`\section[short]{long}`), else the title
+        // The argument holding the span. A span at the command itself (hyperref's warning for the whole title) is
+        // the bookmark text: the last optional argument (`\section[short]{long}`), else the title.
         let heading = |line: u32, col: u32| {
             let (path, text, mut scan, _) = self.command(Span::new(span.file, line, col))?;
             scan.star();
@@ -831,9 +803,8 @@ impl<'a> Edits<'a> {
         (new != old).then(|| vec![Edit { path, start: group.inner_start, end: group.inner_end, replacement: new }])
     }
 
-    /// Replace the item `old` of the call's key list by `new`: `\cite[p.~3]{a,b}`,
-    /// `\ref{a}`, `\label{a}`.  The list is the first `{…}` after the star and
-    /// the optional arguments.
+    /// Replace item `old` of the call's key list by `new`: `\cite[p.~3]{a,b}`, `\ref{a}`, `\label{a}`. The list is
+    /// the first `{…}` after the star and the optional arguments.
     pub fn replace_item(&self, span: Span, old: &str, new: &str) -> Option<Vec<Edit>> {
         let (path, _, mut scan, _) = self.command(span)?;
         scan.star();
@@ -842,11 +813,9 @@ impl<'a> Edits<'a> {
         Some(vec![Edit { path, start, end, replacement: new.to_string() }])
     }
 
-    /// Delete a definition that has lines of its own.  `\def` reads a name,
-    /// the parameter text up to `{` and the replacement text (The TeXbook,
-    /// ch. 20).  A macro the file called for it, such as `\newcommand`,
-    /// stands before the name on its line and reads the arguments that
-    /// follow the name.
+    /// Delete a definition with lines of its own. `\def` reads a name, the parameter text up to `{`, and the
+    /// replacement text (The TeXbook, ch. 20). A macro the file called for it, such as `\newcommand`, stands
+    /// before the name and reads the arguments after it.
     pub fn delete_definition(&self, def: &Definition) -> Option<Vec<Edit>> {
         let by = self.analysis.interner.name(def.by);
         let name = self.analysis.interner.name(def.name);
@@ -904,10 +873,8 @@ impl<'a> Edits<'a> {
         Some(Span::new(span.file, pos.line, pos.col))
     }
 
-    /// `\csname…\endcsname` in the role the run saw it in, spelled with the
-    /// command that does the same: `\@nameuse{…}`, `\csdef{…}`, …  Only
-    /// when that command's name can be written in the file, which for a
-    /// name with `@` means a package or class.
+    /// `\csname…\endcsname` as the run saw it, spelled with the command that does the same (`\@nameuse{…}`,
+    /// `\csdef{…}`, …). Only if that command's name can be written in the file (with `@`: in a package or class).
     pub fn csname(&self, span: Span, role: CsnameRole, alternative: Sym) -> Option<Vec<Edit>> {
         let (path, text) = self.text(span.file)?;
         let cats = self.cats(span.file);
@@ -935,11 +902,9 @@ impl<'a> Edits<'a> {
                 if self.meaning(&definer) != Some(expected) {
                     return None;
                 }
-                // `\expandafter` reaches past each prefix to the definer
-                // (`\expandafter\protected\expandafter\def`), or a prefix
-                // stands first (`\long\expandafter\def`): TeX expands after
-                // a prefix (tex.web § 1211), so the prefixes go before the
-                // replacement as they stand. `\global` is in it already.
+                // `\expandafter` reaches past each prefix to the definer (`\expandafter\protected\expandafter\def`),
+                // or a prefix stands first (`\long\expandafter\def`). TeX expands after a prefix (tex.web § 1211),
+                // so the prefixes go before the replacement as they stand. `\global` is in it already.
                 let meaning = |k: usize| lexemes[k].0.as_deref().and_then(|n| self.meaning(n));
                 let mut i = lexemes.len().checked_sub(1).filter(|&k| meaning(k) == Some(Primitive::ExpandAfter))?;
                 let mut chain = Vec::new();
@@ -1011,8 +976,7 @@ impl<'a> Edits<'a> {
         Some(vec![Edit { path, start, end, replacement }])
     }
 
-    /// Append a package to a dependency file, with the directive of the
-    /// entry before it.
+    /// Append a package to a dependency file, after the directive of the entry before it.
     pub fn add_dependency(&self, file: &Path, package: &str, directive: Option<&str>) -> Option<Vec<Edit>> {
         let (path, text) = self.path(file.to_str()?)?;
         let line = match directive {
@@ -1034,8 +998,7 @@ impl<'a> Edits<'a> {
         Some(vec![Edit { path, start: at, end: at, replacement }])
     }
 
-    /// Remove a package from its line of a dependency file, or the line when
-    /// nothing else is on it.
+    /// Remove a package from its line of a dependency file, or the line when nothing else is on it.
     pub fn drop_dependency(&self, file: &Path, line: usize, package: &str) -> Option<Vec<Edit>> {
         let (path, text) = self.path(file.to_str()?)?;
         let line = line as u32;
@@ -1087,8 +1050,7 @@ fn words(line: &str) -> Vec<(u32, &str)> {
     out
 }
 
-/// The lines from `start` to `end` when nothing else stands on them but
-/// blanks and a comment, deleted with their line ends.
+/// The lines from `start` to `end` when only blanks and a comment stand on them, deleted with their line ends.
 fn whole_lines(text: &Text, path: &str, start: Pos, end: Pos) -> Option<Edit> {
     let start_line = text.line(start.line);
     let end_line = text.line(end.line);
@@ -1112,9 +1074,8 @@ fn removal(text: &Text, path: &str, start: Pos, end: Pos) -> Edit {
     })
 }
 
-/// The bytes of `text` TeX reads as glue (tex.web § 461): a signed register,
-/// or a factor and a unit or register, then `plus` and `minus` parts.  `None`
-/// where the source is anything a plain reading could misjudge.
+/// The bytes of `text` TeX reads as glue (tex.web § 461): a signed register, or a factor and a unit or register,
+/// then `plus` and `minus` parts. `None` where a plain reading could misjudge.
 fn glue(text: &str) -> Option<usize> {
     const UNITS: [&str; 12] = ["pt", "pc", "in", "bp", "cm", "mm", "dd", "cc", "sp", "em", "ex", "px"];
     let spaces = |at: usize| at + text[at..].len() - text[at..].trim_start_matches([' ', '\t']).len();
@@ -1185,8 +1146,8 @@ mod glue_tests {
     }
 }
 
-/// `text` with each construct of `dropped` wrapped in `\texorpdfstring{⟨it⟩}{⟨plain⟩}`: math by its
-/// text with command names spelled out, a command with arguments by its last one, `\\` by a space.
+/// `text` with each construct of `dropped` wrapped in `\texorpdfstring{⟨it⟩}{⟨plain⟩}`: math by its text with
+/// command names spelled out, a command by its last argument, `\\` by a space.
 fn wrap_dropped(text: &str, dropped: &[String]) -> String {
     let c: Vec<char> = text.chars().collect();
     // the end of the balanced group opening at `i`
@@ -1293,9 +1254,8 @@ fn wrap_dropped(text: &str, dropped: &[String]) -> String {
 
 #[cfg(test)]
 mod pdf_string_tests {
-    /// Intuition: each construct hyperref drops is wrapped where it stands, the rest of the
-    /// heading untouched; the bookmark text is what a reader would say. Pins the quick fix of
-    /// `pdf-string-drops`.
+    /// Intuition: each construct hyperref drops is wrapped where it stands, the rest of the heading untouched.
+    /// The bookmark text is what a reader would say. Pins the quick fix of `pdf-string-drops`.
     #[test]
     fn dropped_constructs_are_wrapped_in_place() {
         let w = |t: &str, d: &[&str]| super::wrap_dropped(t, &d.iter().map(|s| s.to_string()).collect::<Vec<_>>());

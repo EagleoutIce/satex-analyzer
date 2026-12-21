@@ -1,7 +1,5 @@
-//! Italic correction and accented letters, read off what the run set: the
-//! font state each character was set in, the italic correction its TFM
-//! gives it, which characters stand around a `\/`, and which letter the
-//! `\accent` primitive really took.
+//! Italic correction and accented letters, from what the run set: the font
+//! state of each character, its TFM correction, and the letter `\accent` took.
 
 use crate::analysis::facts::{Expansion, MeaningKind};
 use crate::analysis::machine::Analysis;
@@ -211,8 +209,7 @@ fn stray_italic_correction(report: &mut Report) {
     let mut previous: Option<Span> = None;
     for site in &sites {
         let span = site.span;
-        // A site that fired more than once stands in a macro body, where
-        // the characters around it in the source are not the ones it met.
+        // Fired more than once: a macro body, so the source around it is not what it met.
         let once = site.count == 1;
         let repeated = once
             && previous.is_some_and(|before| {
@@ -280,15 +277,13 @@ fn zero_italic_correction(report: &mut Report) {
             });
             continue;
         }
-        // A site that fired more than once stands in a macro body, where
-        // the character before it in the source is not the one it met.
+        // Fired more than once: a macro body, so the source before it is not what it met.
         if modes.meets(Modes::ANY_MATH) || site.count != 1 {
             continue;
         }
         let Some((_, at)) = prev_char(&spots, span) else { continue };
         let Some(c) = view.char_at(at) else { continue };
-        // tex.web § 1113: the kern is the italic correction of a character
-        // at the end of the list, and a space in horizontal mode is glue.
+        // tex.web § 1113: a space before it is glue, which has no italic correction.
         let (name, why) = match c {
             ' ' => ("glue", "a space stands before it, so the list ends in glue and \\/ adds a kern of zero".into()),
             _ => {
@@ -328,21 +323,18 @@ fn missing_italic_correction(report: &mut Report) {
     let closed = &analysis.facts.text.closed;
     let mut fonts = Fonts::of(analysis);
     let mut findings = Vec::new();
-    // Neighbors as TeX set them, not as the source lists them: a title set
-    // once upright and once in italics is two runs of characters.
-    // The shape changes only where one run of a font state ends and the next begins.
+    // Neighbours as TeX set them, not as the source lists them: a title set upright
+    // then in italics is two runs. The shape changes only at a run boundary.
     for a in view.runs().map(|run| run.at.end - 1).filter(|a| view.is_prose(*a)) {
         let b = a + 1;
         let (Some(from), Some(to)) = (view.span(a), view.span(b)) else { continue };
-        // The `\/` goes into the source right after the letter, so only a
-        // letter the next character follows there can take one.
-        // nor one in another box (a forest or TikZ node, `\\mbox`): nothing it leans over
+        // `\/` goes right after the letter in the source, so the next character must
+        // follow it there, and not sit in another box (a forest or TikZ node, `\\mbox`).
         if from.file != to.file || closed.binary_search(&(b as u32)).is_ok() || !view.beside(b) {
             continue;
         }
         let (Some(left), Some(right)) = (view.font(a), view.font(b)) else { continue };
-        // The overhang shows only where a slanted shape gives way to an
-        // upright one, not on a change of family or size.
+        // Overhang shows only where a slanted shape gives way to an upright one.
         if !slanted.contains(&left.shape.to_string()) || slanted.contains(&right.shape.to_string()) {
             continue;
         }
@@ -370,9 +362,8 @@ fn missing_italic_correction(report: &mut Report) {
     }
 }
 
-/// The control sequence a command's meaning starts with once it reaches a
-/// primitive, through LaTeX's `\protect \cmd␣` indirection for a robust
-/// command (source2e, ltdefns.dtx).
+/// The control sequence a command's meaning starts with, past the `\protect \cmd␣`
+/// indirection of robust commands (source2e, ltdefns.dtx).
 fn leads_with(analysis: &Analysis, sym: Sym, protect: Option<Sym>) -> Option<Sym> {
     let mut sym = sym;
     for _ in 0..4 {
@@ -392,9 +383,8 @@ fn leads_with(analysis: &Analysis, sym: Sym, protect: Option<Sym>) -> Option<Sym
     None
 }
 
-/// Where the accent's argument stands in the source, so a character the run
-/// set past it is not taken for the letter underneath: `\^{}i` accents
-/// nothing and sets the `i` beside the accent, not under it.
+/// Where the accent's argument stands in the source, so a letter set past it is
+/// not taken for the accented one: `\^{}i` accents nothing.
 fn argument(edits: &Edits, view: &View, span: Span) -> Option<(Pos, Pos)> {
     let text = edits.sources.get(edits.analysis.file_name(span.file))?;
     let mut scan = Scan::at(&text, Pos::new(span.line, span.col), CatcodeTable::latex())?;

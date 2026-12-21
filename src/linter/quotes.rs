@@ -161,8 +161,7 @@ impl Mark {
     }
 }
 
-/// The marks set in English: `\languagename` as each character was set, the kernel's
-/// `english` without babel or where the run did not know.
+/// Marks set in English: by the `\languagename` each character was set in, or `english` if unknown.
 fn english_marks(report: &Report) -> Vec<Mark> {
     let (view, english) = (report.text(), &report.analysis.settings.conventions.quotes.english);
     let in_english = |m: &Mark| match view.font(m.start).map(|f| f.language.trim()).filter(|l| !l.is_empty()) {
@@ -186,9 +185,8 @@ fn elision(view: &View, start: usize, end: usize) -> bool {
     }
 }
 
-/// Whether the source has a command's closing brace right before the mark
-/// (`\citeauthor{key}'s`), with the character before it in the text set
-/// further left: what the command set there is not known to be in the text.
+/// A mark right after a command's `}` (`\citeauthor{key}'s`), where the text
+/// before it is not adjacent in the output.
 fn after_command(report: &Report, start: usize) -> bool {
     let view = report.text();
     let (Some(at), Some(before)) = (view.span(start), start.checked_sub(1).and_then(|i| view.span(i))) else {
@@ -217,8 +215,8 @@ fn side(report: &Report, start: usize, end: usize) -> Side {
     }
 }
 
-/// `the boys' toys` closes nothing: a `'` closes only where a `` ` `` run of
-/// the same width is still open.  `open` holds the unmatched widths.
+/// `the boys' toys` closes nothing: a `'` closes only a `` ` `` run of its width
+/// still open. `open` holds the unmatched widths.
 fn pair(open: &mut Vec<usize>, mark: &mut Mark) {
     match (mark.kind, mark.side) {
         (Kind::Left, Side::Open) => open.push(mark.len()),
@@ -279,8 +277,8 @@ fn marks(report: &Report) -> Vec<Mark> {
     out
 }
 
-/// `'twas`, `'em`: a `'` before a word opens a quotation only where a `'` of its width closes it
-/// later in the sentence. Unpaired, it is an apostrophe.
+/// `'twas`, `'em`: a `'` opens a quotation only if a `'` of its width closes it
+/// later in the same paragraph and sentence. Otherwise it is an apostrophe.
 fn apostrophes(view: &View, pars: &[u32], marks: &mut [Mark], closers: &[usize]) {
     let par = |i: usize| pars.partition_point(|&p| p as usize <= i);
     let ends = |a: usize, b: usize| {
@@ -309,8 +307,7 @@ fn emit(report: &mut Report, findings: Vec<Rewrite>) {
     }
 }
 
-/// Backticks around a replacement that is itself made of backticks read
-/// worse than the bare characters.
+/// Wrap a replacement in backticks, unless it already holds some.
 fn shown(want: &str) -> String {
     match want.contains('`') {
         true => want.to_string(),
@@ -346,8 +343,7 @@ fn wrong_quote_character(report: &mut Report) {
     for mark in english_marks(report) {
         let finding = match mark.kind {
             Kind::Straight => {
-                // OT1 carries a right double quote where `"` sits, T1 and TU the typewriter one
-                // (fntguide § 5): the encoding the mark was set in.
+                // OT1 has a right double quote at `"`, T1 and TU the typewriter one (fntguide § 5).
                 let ot1 = report.text().font(mark.start).is_some_and(|f| &*f.encoding == "OT1");
                 let sets = match ot1 {
                     true => "a straight \" sets a right double quote in OT1",
@@ -432,9 +428,8 @@ fn quote_ligature(report: &mut Report) {
         if n < analysis.settings.conventions.quotes.ligature {
             continue;
         }
-        // The outer quotation is the double one, so the thin space goes
-        // after the first two marks when opening and before the last two
-        // when closing.
+        // The double quotation is the outer one: the thin space goes after the
+        // two opening marks, before the two closing ones.
         let want = match mark.kind {
             Kind::Left => format!("``\\,{}", "`".repeat(n - 2)),
             Kind::Right => format!("{}\\,''", "'".repeat(n - 2)),

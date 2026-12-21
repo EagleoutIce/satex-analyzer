@@ -1,12 +1,8 @@
-//! The build configuration beside the document — a `latexmkrc`, `% arara:`
-//! directives — held against what the run observed the document to need.
-//!
-//! What an option means is latexmk's own documentation (latexmk(1),
-//! "LIST OF CONFIGURATION VARIABLES USABLE IN INITIALIZATION FILES") and
-//! arara's ("The official rules").  What the document needs is never guessed
-//! from a package name: a `\write18` the run reached, a primitive another
-//! engine has, a `\pdfoutput` assignment, a bibliography, glossary or index
-//! the document writes.
+//! The build configuration beside the document (a `latexmkrc`, `% arara:` directives),
+//! held against what the run observed the document to need. Option meanings come from
+//! latexmk's and arara's manuals. What the document needs is never guessed from a package
+//! name: a `\write18` the run reached, a primitive another engine has, a `\pdfoutput`
+//! assignment, a bibliography, glossary or index the document writes.
 
 use std::path::{Path, PathBuf};
 
@@ -211,8 +207,8 @@ struct CustomDependency {
     to: String,
 }
 
-/// What satex can read out of a latexmkrc without running Perl: the plain
-/// assignments, `set_tex_cmds(…)` and `add_cus_dep(…)`.
+/// What satex reads from a latexmkrc without running Perl: plain assignments, `set_tex_cmds(…)`
+/// and `add_cus_dep(…)`.
 struct Latexmkrc {
     path: PathBuf,
     settings: Vec<Setting>,
@@ -221,8 +217,7 @@ struct Latexmkrc {
     dependencies: Vec<CustomDependency>,
 }
 
-/// The engine command variables latexmk knows (latexmk(1), `$pdflatex` and
-/// its siblings), each with the engine it runs.
+/// The engine command variables latexmk knows (latexmk(1)), each with the engine it runs.
 const COMMANDS: [(&str, Engine); 4] =
     [("pdflatex", Engine::PdfTeX), ("lualatex", Engine::LuaTeX), ("xelatex", Engine::XeTeX), ("latex", Engine::PdfTeX)];
 
@@ -260,9 +255,8 @@ impl Latexmkrc {
         self.settings.iter().rev().find(|s| s.key == key)
     }
 
-    /// The engine command variable `$pdf_mode` selects, and the engine it
-    /// runs.  `None` when `$pdf_mode` is not set here, which leaves the
-    /// choice to latexmk's command line.
+    /// The engine command variable `$pdf_mode` selects, and its engine. `None` when
+    /// `$pdf_mode` is not set here, leaving the choice to latexmk's command line.
     fn selected(&self) -> Option<(&'static str, Engine)> {
         let mode = self.setting("pdf_mode")?;
         Some(match mode.value.as_str() {
@@ -273,8 +267,8 @@ impl Latexmkrc {
         })
     }
 
-    /// The command lines in force for the engines this build may run: the
-    /// selected one, or every one the file sets when none is selected.
+    /// The command lines in force for the engines this build may run: the selected one, or
+    /// every one the file sets when none is selected.
     fn commands(&self) -> Vec<(&'static str, Option<&Setting>)> {
         match self.selected() {
             Some((name, _)) => vec![(name, self.setting(name))],
@@ -282,8 +276,7 @@ impl Latexmkrc {
         }
     }
 
-    /// Whether the command for `name` lets `\write18` through, and the line
-    /// that says so.
+    /// Whether the command for `name` lets `\write18` through.
     fn shell_escape(&self, name: &str) -> Option<u32> {
         let allows = |setting: &Setting| setting.value.split_whitespace().any(|word| SHELL_ESCAPE.contains(&word));
         if let Some(setting) = self.setting(name).filter(|s| allows(s)) {
@@ -363,9 +356,8 @@ fn directives_of(magic: &[crate::plugins::magic::Magic]) -> Vec<Directive> {
 }
 
 impl Directive {
-    /// The engine an arara rule runs, when it is one of the engine rules
-    /// (arara manual, \"The official rules\": `pdflatex`, `lualatex`,
-    /// `xelatex`, `latex`).
+    /// The engine an arara rule runs, when it is one of the engine rules (arara manual:
+    /// `pdflatex`, `lualatex`, `xelatex`, `latex`).
     fn engine(&self) -> Option<Engine> {
         COMMANDS.iter().find(|(name, _)| *name == self.rule).map(|(_, engine)| *engine)
     }
@@ -377,9 +369,8 @@ impl Directive {
     }
 }
 
-/// The `\write18` access the build asks for: a latexmkrc engine command
-/// with `-shell-escape`, or an arara engine directive with `shell: yes`.
-/// `None` when neither says, which leaves the installation's default.
+/// The `\write18` access the build asks for: a latexmkrc engine command with `-shell-escape`,
+/// or an arara engine directive with `shell: yes`. `None` when neither says, leaving the default.
 pub(crate) fn requested_shell_escape(
     project: &crate::project::build_files::Project,
     magic: &[crate::plugins::magic::Magic],
@@ -455,8 +446,7 @@ fn with_option(command: &str, option: &str) -> String {
 
 fn shell_escape_unneeded(report: &mut Report) {
     let analysis = report.analysis();
-    // A run that did not read the packages cannot say that none of them
-    // calls the shell.
+    // A run that did not read the packages cannot say that none of them calls the shell.
     if used(analysis, &[OccKind::ShellEscape]) || !analysis.settings.load.packages {
         return;
     }
@@ -704,8 +694,8 @@ fn has_extension(directory: &Path, extension: &str) -> bool {
     let wanted = std::ffi::OsStr::new(extension.trim_start_matches('.'));
     let mut stack = vec![directory.to_path_buf()];
     let mut seen = 0usize;
-    // A project directory, not the file system: a bound keeps a latexmkrc in
-    // a home directory from walking all of it.
+    // A project directory, not the file system: a bound keeps a latexmkrc in a home
+    // directory from walking all of it.
     const MAX_ENTRIES: usize = 10_000;
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };

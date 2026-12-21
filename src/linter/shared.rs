@@ -7,17 +7,15 @@ use crate::analysis::machine::{Analysis, Recursion};
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{FileId, Span, Sym};
 
-/// Whether the author can write `name` as a command in the document: its
-/// characters are letters there (catcode 11), or it is one character
-/// (`\\,`). `@` (`\\reserved@a`), `_` and `:` (expl3's `\\l__foo_tl`) are
-/// letters only in package code, so a finding or fix meant for the author
-/// never names such a command.
+/// Whether the author can write `name` as a command: its characters are letters in the document (catcode 11),
+/// or it is one character (`\\,`). `@`, `_` and `:` (`\\reserved@a`, expl3's `\\l__foo_tl`) are letters only in
+/// package code, so a finding meant for the author never names such a command.
 pub fn writable(name: &str) -> bool {
     name.chars().count() == 1 || name.chars().all(char::is_alphabetic)
 }
 
-/// Whether `\\includeonly` is in force: it switches `\\if@partsw` on (ltfiles.dtx), and the parts it
-/// leaves out keep their `.aux` from an earlier build, which this run did not read.
+/// Whether `\\includeonly` is in force: it switches `\\if@partsw` on (ltfiles.dtx). Parts it leaves out keep the
+/// `.aux` of an earlier build, which this run did not read.
 pub fn includeonly(analysis: &Analysis) -> bool {
     analysis.interner.lookup("if@partsw").is_some_and(|sym| {
         analysis.env.meaning(sym).prim()
@@ -25,10 +23,9 @@ pub fn includeonly(analysis: &Analysis) -> bool {
     })
 }
 
-/// `text` as the author reads it: a name the run could not compute is
-/// held under a mark of satex's own (`\u{2}unknown name:r@sec:…`), raw in
-/// TeX's messages or `^^B` as TeX prints it. Each becomes its known head and
-/// `…` (`\\r@sec:…`), an unknown text `…` alone.
+/// `text` as the author reads it. An uncomputed name is held under satex's mark (`\u{2}unknown name:r@sec:…`),
+/// raw in TeX's messages or `^^B` as TeX prints it. It becomes its known head and `…` (`\\r@sec:…`); an unknown
+/// text becomes `…` alone.
 pub fn readable(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -69,8 +66,7 @@ pub fn readable(text: &str) -> String {
     RUN.replace_all(&out, "…").into_owned()
 }
 
-/// Whether the message was raised by `\\errmessage`, under whatever name
-/// the code called it (`\\tex_errmessage:D`, an alias): what stops a real
+/// Whether `\\errmessage` raised the message, under any name (`\\tex_errmessage:D`, an alias): what stops a real
 /// run (tex.web § 1283).
 pub fn is_error(analysis: &Analysis, o: &crate::analysis::facts::Occurrence) -> bool {
     o.kind == OccKind::Message
@@ -107,10 +103,9 @@ impl Unsure {
     }
 }
 
-/// The first row before the `index`th occurrence in run order that the run
-/// rests on from there ([`Diagnostic::rest`]: a limit, a cut, an engine
-/// error on an approximated path, an assumption about lost state).  An
-/// error raised after it may be its echo rather than TeX's.
+/// The first row before the `index`th occurrence (run order) that the run rests on from there
+/// ([`Diagnostic::rest`]: a limit, a cut, an engine error on an approximated path, a lost-state assumption).
+/// An error after it may be its echo, not TeX's.
 pub fn doubt(analysis: &Analysis, index: usize) -> Option<Unsure> {
     gap_between(analysis, 0, index)
 }
@@ -154,9 +149,8 @@ pub fn definition_order(analysis: &Analysis) -> HashMap<Sym, Span> {
     first
 }
 
-/// Whether the occurrence is a label a reference can name: `\newlabel` or
-/// zref's.  Other `.aux` lines carry a key too (biblatex's back reference
-/// of a citation) and mark no place a `\ref` or `\pageref` reads.
+/// Whether the occurrence is a label a reference can name (`\newlabel`, zref's). Other `.aux` keys (biblatex's
+/// back references) mark no place `\ref` or `\pageref` reads.
 pub fn referable(o: &Occurrence) -> bool {
     o.kind == OccKind::Label && o.detail.as_deref().is_none_or(|head| matches!(head, "newlabel" | "zref@newlabel"))
 }
@@ -236,9 +230,8 @@ impl Names {
     }
 }
 
-/// The maps the rules would otherwise each rebuild over the whole fact
-/// list, built once per lint run and shared through [`crate::linter::Report`].
-/// Lazy wherever a map costs more than the rules that want it.
+/// Maps the rules would each rebuild over the fact list: built once per lint run and shared via
+/// [`crate::linter::Report`], lazily where a map costs more than its users.
 pub struct Index<'a> {
     analysis: &'a Analysis,
     /// Leftmost column of a load on each line it stands on.
@@ -372,10 +365,9 @@ impl<'a> Index<'a> {
         })
     }
 
-    /// Why an error at `span` is not in every run, if it is not. The facts
-    /// the run recorded there say: an occurrence, an engine error's row, an
-    /// undefined name. Each is certain or not ([`Unsure`]). An error fact
-    /// that is certain backs every finding at its place.
+    /// Why an error at `span` is not in every run, if it is not: the facts recorded there (an occurrence, an engine
+    /// error's row, an undefined name), each certain or not ([`Unsure`]). A certain error fact backs every finding
+    /// at its place.
     pub fn unsure(&self, span: Span) -> Option<&Unsure> {
         let a = self.analysis;
         let build = || {
@@ -414,10 +406,9 @@ impl<'a> Index<'a> {
                     .for_each(|span| fact(span, true, true, (d.after, Some(row))));
             }
             use crate::analysis::facts::MeaningKind::Undefined;
-            // Expansions and vertices are made in run order, and an undefined
-            // name has no vertex: the occurrences before the next expansion
-            // that has one bound those before it. An expansion under an
-            // undecided conditional is a fact too: its place is not every run's.
+            // Expansions and vertices come in run order. An undefined name has no vertex, so the occurrences before
+            // the next expansion with one bound those before it. An expansion under an undecided conditional is
+            // also unsure: its place differs per run.
             let mut index = usize::MAX;
             for e in a.facts.expansions.iter().rev() {
                 index = e.node.map_or(index, |n| occurrences.partition_point(|o| o.node <= n));
@@ -540,10 +531,8 @@ fn live_vertices(index: &Index) -> Vec<bool> {
     live
 }
 
-/// A runaway (tex.web §§ 336, 396) in library code whose unclosed text is
-/// the document's own: the call at the diagnostic's origin opens a `{`
-/// that the file or the paragraph ends inside. The message says so, at
-/// that call.
+/// A runaway (tex.web §§ 336, 396) in library code whose unclosed text is the document's own: the call at the
+/// diagnostic's origin opens a `{` that the file or paragraph ends inside. The message names that call.
 pub fn own_runaway(analysis: &Analysis, d: &crate::analysis::facts::Diagnostic) -> Option<(Span, String)> {
     let at = d.origin.filter(|_| d.code == "runaway-argument" && !analysis.project_file(d.span.file))?;
     let text = crate::project::overlay::read_to_string(analysis.file_path(at.file)?).ok()?;
@@ -588,22 +577,20 @@ pub fn own_runaway(analysis: &Analysis, d: &crate::analysis::facts::Diagnostic) 
     Some((at, format!("{}: the argument of `\\{name}` opened here never closes, {end}", first.trim_end())))
 }
 
-/// The installed package that, with what it loads, defines `name` (no
-/// backslash), by the cached index of what each file defines
-/// ([`crate::caches::exports`]): a proposal for a fix the user accepts, never applied
-/// on its own. The index is built once per process and kept in the cache. It is the
-/// package completion offers ([`crate::caches::exports::Exports::package_for`]): of
-/// several, the one most loaded, so `\includegraphics` is graphicx's.
+/// The installed package that, with what it loads, defines `name` (no backslash), per the cached index of what
+/// each file defines ([`crate::caches::exports`]). It is a proposal the user accepts, never applied alone.
+/// Completion offers the same package ([`crate::caches::exports::Exports::package_for`]): of several, the most
+/// loaded, so `\includegraphics` is graphicx's.
 pub fn providing_package(analysis: &Analysis, name: &str) -> Option<String> {
     let index = exports(analysis)?;
     let pick = index.package_for(name);
-    // a package that defines it with a definer this run never saw (url's `\DeclareUrlCommand`):
-    // its own run says, at most `limits.provider_probes` of them, most loaded first
+    // A package defining it through a definer this run never saw (url's `\DeclareUrlCommand`) says so in its own
+    // run: at most `limits.provider_probes`, most loaded first.
     let tries = analysis.settings.limits.provider_probes as usize;
-    // the index's own pick is checked too: a `\def\foo` inside a macro body (pdfpages) is no definition a load makes
+    // The index's own pick is checked too: a `\def\foo` in a macro body (pdfpages) is no definition a load makes.
     let proposed = index.proposed(name, pick.as_deref());
-    // and loads clean under the document's class: beamer's `beamerbasetheorems` defines `theorem`, but
-    // an article cannot load it
+    // and must load clean under the document's class: beamer's `beamerbasetheorems` defines `theorem`, which an
+    // article cannot load.
     proposed.into_iter().take(tries).chain(pick).find(|p| {
         let run = probe(analysis, &[], p, "");
         run.clean && run.own.contains(name)
@@ -642,8 +629,8 @@ pub(crate) fn missing_file(message: &str) -> Option<&str> {
     Some(&rest[..rest.find("' not found")?])
 }
 
-/// Whether one of the packages `chosen` defines `name` while `call` runs under it (tikz's `\\node`, set
-/// inside the `tikzpicture` only): the name is that package's, though no index lists it as its export.
+/// Whether one of the packages `chosen` defines `name` while `call` runs (tikz's `\\node`, set only inside
+/// `tikzpicture`). No index lists it as an export, but the name is that package's.
 pub fn defined_by(analysis: &Analysis, chosen: &[String], name: &str, call: &str) -> bool {
     chosen.iter().any(|p| probe(analysis, &[], p, call).made.contains(name))
 }
@@ -873,13 +860,14 @@ pub fn preamble_packages(text: &str) -> Vec<String> {
     out
 }
 
-/// Where the load of `items` by `\\cmd` (`usepackage`, `usetikzlibrary`, `usepgflibrary`) goes in `text`'s preamble, as
-/// (byte offset, text to insert); `None` when its calls list every item already. Packages are seen by `\\usepackage` and
-/// `\\RequirePackage`, libraries by either library command (TikZ's reads pgf's). A library missing joins the last call of
-/// its command, comma-separated in the list's own style (`{calc}` -> `{calc,positioning}`); else the call goes on a line
-/// of its own: a package's after the line of the last top-level `\\usepackage` or the `\\documentclass` (before the
-/// preamble's definitions, which a package loaded after them may clash with), a library's before `\\begin{document}`.
-/// `Err` when `text` has no `\\begin{document}` and no call to join: an `\\input` file, whose loads go in the root's preamble.
+/// Where the load of `items` by `\\cmd` (`usepackage`, `usetikzlibrary`, `usepgflibrary`) goes in `text`'s
+/// preamble, as (byte offset, text to insert); `None` when its calls already list every item. Packages are
+/// seen by `\\usepackage` and `\\RequirePackage`, libraries by either library command (TikZ's reads pgf's).
+/// A missing library joins the command's last call, comma-separated in the list's style (`{calc}` ->
+/// `{calc,positioning}`). Otherwise the call goes on its own line: a package after the last top-level
+/// `\\usepackage` or `\\documentclass` (before the preamble's definitions, which a later-loaded package may
+/// clash with), a library before `\\begin{document}`. `Err` when `text` has no `\\begin{document}` and no call
+/// to join: an `\\input` file, whose loads go in the root's preamble.
 pub fn preamble_load(text: &str, cmd: &str, items: &[&str], options: &str) -> Result<Option<(usize, String)>, String> {
     let code = uncommented(text);
     let begin = code.find("\\begin{document}");
@@ -959,9 +947,8 @@ pub fn preamble_load(text: &str, cmd: &str, items: &[&str], options: &str) -> Re
     }))
 }
 
-/// The installation's index of what each file defines, built once and cached. The playground's
-/// bundle holds a few packages only: it reads the names of every installed one from its
-/// `exports.tsv`, which the site build ships beside `ls-R`.
+/// The installation's index of what each file defines, built once and cached. The playground's bundle holds few
+/// packages, so it reads every installed name from `exports.tsv`, which the site build ships beside `ls-R`.
 pub(crate) fn exports(analysis: &Analysis) -> Option<std::sync::Arc<crate::caches::exports::Exports>> {
     static INDEX: std::sync::Mutex<Option<(Vec<std::path::PathBuf>, std::sync::Arc<crate::caches::exports::Exports>)>> =
         std::sync::Mutex::new(None);
@@ -1017,9 +1004,9 @@ pub fn definition_files(
 mod tests {
     use super::preamble_load;
 
-    /// Intuition: a library joins the last list of its command in the list's own style, listed ones (by either library
-    /// command, a commented one not) are not repeated, a package or a first library goes on a line before
-    /// `\\begin{document}`, and a file without one (an `\\input` file) is an `Err`: the user's rule for every writer.
+    /// Intuition: a library joins its command's last list in the list's style, and is not repeated when listed
+    /// (a commented one does not count). A package, or a first library, gets its own line before `\\begin{document}`.
+    /// A file without one (an `\\input` file) is an `Err`: the same rule for every writer.
     #[test]
     fn loads_join_the_preamble_s_list() {
         let doc = |pre: &str| format!("\\documentclass{{article}}\n{pre}\\begin{{document}}\nx\n\\end{{document}}\n");
@@ -1053,9 +1040,9 @@ mod tests {
         assert!(one.starts_with("\\documentclass{article}|\n\\usetikzlibrary{calc}\n|\\begin{document}"), "{one}");
     }
 
-    /// Intuition: a new package goes right after the class or the last top-level load, before the preamble's own
+    /// Intuition: a new package goes right after the class or last top-level load, before the preamble's own
     /// definitions (a package loaded after them may clash: Insert ▸ Figure put graphicx after hello.tex's
-    /// `\\newcommand`s); a load inside a group, or a line that opens one, is no place for it.
+    /// `\\newcommand`s). A load inside a group, or a line that opens one, is no place for it.
     #[test]
     fn a_package_goes_after_the_loads_before_the_definitions() {
         let at = |text: &str| {
@@ -1092,15 +1079,12 @@ mod readable_tests {
 
 #[cfg(test)]
 mod probe_tests {
-    /// A package probe is bounded by `limits.provider_steps`, the same on
-    /// every machine: past them the package is tried and does not take the
-    /// call, under any load. Pins the probe's wall-clock budget
-    /// (`probe_seconds`) deciding, so a loaded machine changed the answer and
-    /// the memo kept it for the process.
+    /// A probe is bounded by `limits.provider_steps`, the same on every machine: past them the package does not
+    /// take the call, under any load. Pins a wall-clock budget (`probe_seconds`) that let a loaded machine change
+    /// the answer, which the memo then kept.
     ///
-    /// Intuition: a library user's thread has what it has, 2 MiB for one spawned plainly. The
-    /// run brings its own stack (`limits.stack`), so the probe and the kernel build under it
-    /// take what they take on the command line. Pins the kernel build on a 2 MiB thread: the
+    /// Intuition: a spawned thread gets 2 MiB by default. The run brings its own stack (`limits.stack`), so the
+    /// probe and kernel build take what they take on the command line. Pins a kernel build on a 2 MiB thread: the
     /// stack's end cut its nesting, and it ran 13 minutes into 10 GB.
     #[test]
     fn a_probe_is_bounded_by_steps_not_the_clock() {

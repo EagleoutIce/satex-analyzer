@@ -1,8 +1,7 @@
-//! Copies between packages: the clone search of [`super`] over a whole TeX tree. Every file gives
-//! the hashes of its token windows, thinned by winnowing (Schleimer, Wilkerson and Aiken,
-//! SIGMOD 2003): of each `window` hashes in a row one is kept, so two files with
-//! `seed + window - 1` equal tokens in a row always keep a common one. Files that share one are
-//! read again and compared token by token with [`Search`]. The hashes only find candidates.
+//! Copies between packages: the clone search of [`super`] over a TeX tree.
+//! Winnowing (Schleimer, Wilkerson and Aiken, SIGMOD 2003) keeps the smallest hash of each `window` in a row,
+//! so two files with `seed + window - 1` equal tokens in a row always share a kept hash.
+//! Such files are compared token by token with [`Search`]. The hashes only find candidates.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -98,8 +97,7 @@ pub struct Found {
     /// Files left out as tables, and docstrip sources left out for the files written from them.
     pub tables: usize,
     pub literate: usize,
-    /// Windows that more than `partners` files hold, or one file more than `partners` times, so not
-    /// every two places were compared.
+    /// Windows that more than `partners` files hold, or one file more than `partners` times: not every pair is compared.
     pub capped: usize,
     /// Tokens of each file, to say what part of it was copied.
     pub counts: Vec<u32>,
@@ -225,9 +223,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Per [`STRETCH`] of units, whether it is a table: its windows have few different shapes. One
-    /// command with other values each time is a table, and at half the share so is one shape with
-    /// other names each time, as a list of characters and their commands.
+    /// Per [`STRETCH`] of units: a table has few shapes in its windows. One command with other values
+    /// each time is a table, and so is one shape with other names each time (at half the share).
     fn tables(&self, units: &[Unit]) -> Vec<bool> {
         let (k, least) = (self.pairs.seed, self.cfg.min_variety);
         let shapes = |part: &[Unit], named: bool| {
@@ -470,8 +467,8 @@ fn varied_too_little(stream: &[Unit], block: &Pair, reader: &Reader) -> bool {
     2 * tables.iter().filter(|t| **t).count() > tables.len()
 }
 
-/// What differs between a pair's places, or nothing when too much does. A renamed name is equal
-/// from its second time on, where it is renamed as before: one use alone shows no renaming.
+/// What differs between a pair's places, or nothing when too much does.
+/// A renamed name matches again on each later use of the same renaming; one use alone shows none.
 fn changes(search: &Search, pair: &Pair, cfg: &PackageClones) -> Option<Changes> {
     let mut out = Changes::default();
     let mut renamed: HashMap<u32, u32> = HashMap::default();

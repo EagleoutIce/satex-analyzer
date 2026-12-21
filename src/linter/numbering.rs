@@ -141,8 +141,7 @@ struct Body {
 
 fn unreferenced_numbered_display(report: &mut Report) {
     let analysis = report.analysis();
-    // `\@captype` and `\@listctr` say the kernel gave the number to a caption or an item inside,
-    // not to the environment itself.
+    // `\@captype` and `\@listctr` say the kernel gave the number to a caption or item inside, not to the environment.
     let numbered: HashSet<&str> =
         analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Numbered).map(|o| o.key.as_str()).collect();
     let mut inner: HashSet<&str> = HashSet::default();
@@ -163,8 +162,7 @@ fn unreferenced_numbered_display(report: &mut Report) {
     // the display, its name, the message, the starring edit and the labels it drops
     type Found = (Span, String, String, Vec<Edit>, Vec<Span>);
     let mut findings: Vec<Found> = Vec::new();
-    // One body scan per candidate, and the candidates are the displays the
-    // document wrote: the whole rule stays linear in the source.
+    // One body scan per candidate; the candidates are the document's displays. The rule stays linear in the source.
     let mut seen: HashSet<Span> = HashSet::default();
     for occurrence in &analysis.facts.occurrences {
         if occurrence.kind != OccKind::BeginEnvironment || !occurrence.certain {
@@ -222,8 +220,7 @@ fn unreferenced_numbered_display(report: &mut Report) {
     }
 }
 
-/// Which `\end` closes each `\begin`, paired the way the run met them, so a
-/// display nested in one of its own kind still finds its own.
+/// Which `\end` closes each `\begin`, paired as the run met them, so a display nested in one of its own kind still finds its own.
 fn closes(analysis: &Analysis) -> HashMap<Span, Span> {
     let mut open: HashMap<&str, Vec<Span>> = HashMap::default();
     let mut out = HashMap::default();
@@ -253,8 +250,7 @@ fn star_of(text: &Rc<Text>, span: Span, cs: &str, name: &str) -> Option<(Pos, Po
     (text.slice(group.inner_start, group.inner_end)?.trim() == name).then_some((group.inner_end, group.end))
 }
 
-/// The body between a display's two halves, read the way TeX's mouth reads
-/// the file: a label or tag only where the run read that command there.
+/// The body between a display's halves, read as TeX's mouth reads the file: a label or tag only where the run read that command.
 fn read_body(text: &Rc<Text>, view: &View, file: FileId, from: Pos, to: Pos, tags: &[String]) -> Option<Body> {
     let mut scan = Scan::at(text, from, CatcodeTable::latex())?;
     let mut body = Body { labels: Vec::new(), tagged: false };
@@ -341,8 +337,7 @@ fn ref_sites(report: &Report) -> Vec<Site> {
 const SECTIONING: [&str; 7] =
     ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"];
 
-/// The name tied or spaced directly before column `at`: letters with an
-/// optional period, and where it starts.
+/// The name tied or spaced directly before column `at`: letters with an optional period, and where it starts.
 fn name_before(line: &[char], at: usize) -> Option<(usize, String)> {
     let sep = at.checked_sub(1).filter(|&k| matches!(line[k], '~' | ' '))?;
     let mut start = sep;
@@ -389,11 +384,9 @@ fn unnumbered_label(report: &mut Report) {
     }
 }
 
-/// The counter each label was set after, read off what `\label` wrote
-/// (scope-correct, unlike a counter register read later): cleveref's
-/// `\newlabel{k@cref}{{[section][1][]1}...}`, else hyperref's anchor
-/// `section.1` at the end of `\newlabel{k}`. Of a label set twice the last line holds, as LaTeX
-/// defines it anew at each.
+/// The counter each label was set after, read off what `\label` wrote (scope-correct, unlike a counter register read
+/// later): cleveref's `\newlabel{k@cref}{{[section][1][]1}...}`, else hyperref's anchor `section.1` at the end of
+/// `\newlabel{k}`. For a label set twice the last line holds, as LaTeX redefines it each time.
 pub(crate) fn label_counters(analysis: &Analysis) -> HashMap<&str, String> {
     let lines: Vec<&str> = analysis
         .facts
@@ -408,8 +401,7 @@ pub(crate) fn label_counters(analysis: &Analysis) -> HashMap<&str, String> {
         analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label).map(|o| o.key.as_str()).collect();
     let mut out = HashMap::default();
     for &label in &labels {
-        // An empty number is no number, whatever counter stepped last (a
-        // previous float's): no kind is claimed for it.
+        // An empty number is no number, whatever counter stepped last: no kind is claimed for it.
         if label_text(analysis, label).is_some_and(|n| n.is_empty()) {
             continue;
         }
@@ -420,9 +412,8 @@ pub(crate) fn label_counters(analysis: &Analysis) -> HashMap<&str, String> {
             Some(rest[..rest.find(']')?].to_string())
         });
         let found = found.or_else(|| {
-            // The anchor is glued to the text before it, so the counter is
-            // the longest tail of that text some `\c@` register is named by.
-            // A label that is a prefix of another is not told apart.
+            // The anchor is glued to the text before it: the counter is the longest tail of that text some `\c@` register
+            // names. A label that is a prefix of another is not told apart.
             if labels.iter().any(|o| o.len() > label.len() && o.starts_with(label)) {
                 return None;
             }
@@ -447,9 +438,9 @@ pub(crate) fn label_counters(analysis: &Analysis) -> HashMap<&str, String> {
     out
 }
 
-/// Whether `word` names what `label`, of counter `kind`, is: the counter's name, or
-/// `\\appendixname` for a section or chapter whose numbers the body restyled before the label
-/// (`\\appendix`, the `appendices` environment), as the run recorded at its `\\newlabel`.
+/// Whether `word` names what `label` (of counter `kind`) is: the counter's name, or `\\appendixname` for a section or
+/// chapter whose numbers the body restyled before the label (`\\appendix`, the `appendices` environment), as the run
+/// recorded at its `\\newlabel`.
 pub(crate) fn names_label(analysis: &Analysis, cleveref: bool, kind: &str, label: &str, word: &str) -> bool {
     let appendix = || {
         let name = crate::linter::shared::macro_text(analysis, "appendixname");
@@ -464,9 +455,8 @@ fn appendix_unit(analysis: &Analysis, kind: &str, label: &str) -> bool {
         && analysis.facts.label_counters.iter().rev().find(|(k, ..)| k == label).is_some_and(|l| l.2)
 }
 
-/// Whether `word` names the kind of thing `counter` counts: the counter's
-/// own name, its `\<counter>name` macro, or a cleveref name for it, in the
-/// singular, the plural or as an abbreviation with a period.
+/// Whether `word` names the kind of thing `counter` counts: the counter's name, its `\<counter>name` macro, or a
+/// cleveref name in the singular, plural or as an abbreviation with a period.
 pub(crate) fn names_counter(analysis: &Analysis, cleveref: bool, counter: &str, word: &str) -> bool {
     use crate::linter::shared::macro_text;
     let mut names = vec![counter.to_string()];
@@ -518,8 +508,7 @@ fn prefer_cleveref(report: &mut Report) {
             continue;
         }
         let Some((start, word)) = name_before(&line, at) else { continue };
-        // Only a word that names what the label counts is a reference name.
-        // A label of unknown kind may be named for any counter the document has.
+        // Only a word naming what the label counts is a reference name. A label of unknown kind may be named for any counter.
         let named = match counters.get(label.as_str()) {
             // cleveref names an appendix unit `\appendixname`, so `\Cref` would change the word.
             Some(c) if appendix_unit(analysis, c, &label) => false,
@@ -565,8 +554,8 @@ fn prefer_cleveref(report: &mut Report) {
     }
 }
 
-/// Kinds a bare number never says enough for: those with a name, but not an
-/// equation (set in parentheses by convention), an item or a footnote.
+/// Kinds a bare number never says enough for: those with a name but not an equation (set in parentheses by convention),
+/// an item or a footnote.
 fn has_name(analysis: &Analysis, cleveref: bool, kind: &str) -> bool {
     use crate::linter::shared::macro_text;
     let quiet = matches!(kind, "equation" | "subequation" | "footnote" | "mpfootnote" | "page" | "line")
@@ -578,9 +567,8 @@ fn has_name(analysis: &Analysis, cleveref: bool, kind: &str) -> bool {
             || heads_its_name(analysis, kind))
 }
 
-/// Whether one document call defined environment `kind` together with its number `\the<kind>`:
-/// a theorem-like kind, whose head prints the name that call gave (`\newtheorem`,
-/// `\declaretheorem`), whatever the package keeps of it.
+/// Whether one document call defined environment `kind` with its number `\the<kind>`: a theorem-like kind, whose head
+/// prints the name that call gave (`\newtheorem`, `\declaretheorem`), whatever the package keeps of it.
 fn heads_its_name(analysis: &Analysis, kind: &str) -> bool {
     let (defs, name) = (&analysis.facts.defs, |s| analysis.interner.name(s));
     let the = format!("the{kind}");
@@ -588,10 +576,8 @@ fn heads_its_name(analysis: &Analysis, kind: &str) -> bool {
     envs.any(|e| defs.iter().any(|t| t.span == e.span && name(t.name) == the))
 }
 
-/// The document's own one-argument commands that refer to a label: by the
-/// meaning the run gave them last, `Some(kind)` for one that writes the name
-/// of a kind before `\ref{#1}`, `None` for one that hands it to `\cref`,
-/// `\Cref` or `\autoref`.
+/// The document's own one-argument commands that refer to a label, by the meaning the run gave them last: `Some(kind)`
+/// for one writing a kind's name before `\ref{#1}`, `None` for one handing it to `\cref`, `\Cref` or `\autoref`.
 fn own_ref_commands(analysis: &Analysis, cleveref: bool, kinds: &[&str]) -> Vec<(String, Option<String>)> {
     use crate::engine::tex::{Catcode, Meaning, Tok, text_of};
     let mut names: Vec<crate::engine::tex::Sym> =
@@ -641,8 +627,8 @@ fn sentence_starts(lines: (&[char], Option<&str>), at: usize) -> bool {
     last.is_none_or(|c| matches!(c, '.' | '!' | '?'))
 }
 
-/// The names of the environments each label sits in: `\newtheorem{lemma}[theorem]{Lemma}` counts
-/// with `theorem`, so the label's counter does not say `Lemma`, the environment does.
+/// The environments each label sits in: `\newtheorem{lemma}[theorem]{Lemma}` counts with `theorem`, so the label's
+/// counter does not say `Lemma`, the environment does.
 fn label_environments(analysis: &Analysis) -> HashMap<&str, Vec<String>> {
     let envs = crate::linter::shared::environments(analysis, |_| true);
     let mut out: HashMap<&str, Vec<String>> = HashMap::default();
@@ -688,8 +674,8 @@ fn bare_reference(report: &mut Report) {
         if before.ends_with('(') || before.ends_with("\\S") || before.ends_with('§') {
             continue;
         }
-        // A name before it, right or wrong, is the other rules' business. So is the name of the
-        // environment the label sits in (`Lemma~\ref` of a lemma that counts as a theorem).
+        // A name before it, right or wrong, is another rule's business, as is the environment the label sits in
+        // (`Lemma~\ref` of a lemma that counts as a theorem).
         if name_before(&site.line, site.at).is_some_and(|(_, w)| {
             kinds.iter().any(|c| names_counter(analysis, cleveref, c, &w))
                 || label_envs.get(site.label.as_str()).is_some_and(|e| e.contains(&w.to_lowercase()))
@@ -739,8 +725,8 @@ fn bare_reference(report: &mut Report) {
     }
 }
 
-/// The name a kind is called by on the page: its `\<kind>name` text, else
-/// cleveref's, else the counter's own name, capitalized like `word`.
+/// The name a kind is called by on the page: its `\<kind>name` text, else cleveref's, else the counter's own name,
+/// capitalized like `word`.
 fn kind_name(analysis: &Analysis, cleveref: bool, kind: &str, word: &str) -> String {
     use crate::linter::shared::macro_text;
     let name = macro_text(analysis, &format!("{kind}name"))

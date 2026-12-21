@@ -1,7 +1,6 @@
-//! Quick fixes for TeX's own errors: one table from the error's headline to
-//! the edit that repairs it, read off the source where the run raised it.
-//! A fix that gives the output TeX's recovery gives is safe; one that guesses
-//! what the text meant needs a review.
+//! Quick fixes for TeX's own errors: one table from the error's headline to the edit that repairs it,
+//! read off the source where the run raised it. A fix that gives the output TeX's recovery gives is
+//! safe; one that guesses what the text meant needs a review.
 
 use crate::engine::builtins::{LoadKind, expandable};
 use crate::engine::tex::{Catcode, Meaning, Span, Tok};
@@ -9,8 +8,7 @@ use crate::linter::fix::{Applicability, Edit, Edits, Fix, Pos, Scan};
 
 type Repair = fn(&Edits, Span, &str) -> Option<Vec<Fix>>;
 
-/// Each headline TeX (`print_err`) or LaTeX (`\@latex@error`) starts the
-/// error with, and its repair.
+/// Each headline TeX (`print_err`) or LaTeX (`\@latex@error`) starts an error with, and its repair.
 const REPAIRS: [(&str, Repair); 16] = [
     ("File ended while scanning use of", close_argument),
     ("Paragraph ended before", close_argument),
@@ -54,12 +52,11 @@ fn char_at(edits: &Edits, span: Span, want: char) -> Option<(String, Pos, Pos)> 
     (text.slice(start, end)? == want.to_string()).then_some((path, start, end))
 }
 
-/// How far the text on from a scan reaches: to the last token before a
-/// `\par` (tex.web § 392: an argument that is not `\long` stops there) or a
-/// command the run saw end a paragraph ([`crate::analysis::facts::Facts::paragraph_enders`]), an
-/// `\end` whose `\begin` came before (environments nest as groups), a `}`
-/// closing a group opened before (`closed`), or the file's end.  With the
-/// groups still open there, and where its first line ends.
+/// How far the text on from a scan reaches: to the last token before a `\par` (tex.web § 392: an argument
+/// that is not `\long` stops there), or a command the run saw end a paragraph
+/// ([`crate::analysis::facts::Facts::paragraph_enders`]), an `\end` whose `\begin` came before (environments
+/// nest as groups), a `}` closing a group opened before (`closed`), or the file's end. With the groups still
+/// open there, and where its first line ends.
 struct Reach {
     end: Pos,
     depth: usize,
@@ -98,9 +95,8 @@ fn reach(edits: &Edits, scan: &mut Scan, mut last: Pos) -> Reach {
     Reach { end: last, depth, line, closed, par }
 }
 
-/// A runaway argument (tex.web §§ 396, 338): the call's `{` never closes.
-/// It is closed, with every group still open, at its first line's end, or
-/// where its text reaches, the paragraph's end.
+/// A runaway argument (tex.web §§ 396, 338): the call's `{` never closes. It is closed, with every group
+/// still open, at its first line's end, or where its text reaches the paragraph's end.
 fn close_argument(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let (path, _, mut scan, cs) = edits.command(span)?;
     let name = scan.name(&cs)?.to_string();
@@ -130,11 +126,10 @@ fn close_argument(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     Some(fixes)
 }
 
-/// A `{` still open at a token that ends a larger group (`\right`, `$`,
-/// `\endgroup` of an `\end`): TeX inserts the `}` right before it (tex.web
-/// § 1065 `off_save`).  Written out before a primitive or a character that
-/// is what TeX reads; before a macro it closes before the macro's own code
-/// runs, which needs a review.
+/// A `{` still open at a token that ends a larger group (`\right`, `$`, `\endgroup` of an `\end`): TeX
+/// inserts the `}` right before it (tex.web § 1065 `off_save`). Written out before a primitive or a
+/// character, which is what TeX reads; before a macro it closes before the macro's own code runs, which
+/// needs a review.
 fn close_group(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let (path, text) = edits.text(span.file)?;
     let mut scan = Scan::at(&text, Pos::of(span), edits.cats(span.file))?;
@@ -178,12 +173,11 @@ fn drop_brace(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     )
 }
 
-/// A math-only token in text (tex.web § 1047 `insert_dollar_sign`): the
-/// token with its nucleus and its scripts,
-/// or the command with its arguments, set as a formula, in the delimiters
-/// of [`crate::linter::shared::inline_math`]. A command whose arguments are
-/// all `*`, `[…]` and `{…}` that the run knows it reads is set alone, the
-/// text around it left text: safe. A nucleus found in the source needs a review.
+/// A math-only token in text (tex.web § 1047 `insert_dollar_sign`): the token with its nucleus and its
+/// scripts, or the command with its arguments, set as a formula in the delimiters of
+/// [`crate::linter::shared::inline_math`]. A command whose arguments are all `*`, `[…]` and `{…}` that the
+/// run knows it reads is set alone: the text around it is left text, safe. A nucleus found in the source
+/// needs a review.
 fn wrap_math(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     use crate::engine::tex::ArgType as A;
     let (path, text) = edits.text(span.file)?;
@@ -256,8 +250,7 @@ fn wrap_math(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     one(format!("set it as a formula, `{open}…{close}`"), safety, edits)
 }
 
-/// The table environment last begun before `span` in its file, when it has
-/// not ended there.
+/// The table environment last begun before `span` in its file, when it has not ended there.
 fn open_table<'a>(edits: &Edits<'a>, span: Span) -> Option<&'a crate::analysis::facts::Occurrence> {
     use crate::engine::builtins::OccKind;
     let tables = &edits.analysis.settings.conventions.tables.environments;
@@ -276,16 +269,14 @@ fn open_table<'a>(edits: &Edits<'a>, span: Span) -> Option<&'a crate::analysis::
     (!ended).then_some(begin)
 }
 
-/// A `\noalign` (`\hline`, `\bottomrule`) or `\omit` in a cell of a table
-/// (tex.web § 1129): the row lacks its end before it.
+/// A `\noalign` (`\hline`, `\bottomrule`) or `\omit` in a table cell (tex.web § 1129): the row lacks its end before it.
 fn end_row(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     open_table(edits, span)?;
     let (path, _) = edits.text(span.file)?;
     one("end the row before it".into(), Applicability::Unsafe, vec![insert(&path, Pos::of(span), "\\\\ ")])
 }
 
-/// An `&` past the columns of the row (tex.web § 792): the preamble's last
-/// column once more, in the alignment it is in.
+/// An `&` past the row's columns (tex.web § 792): the preamble's last column once more, in the alignment it is in.
 fn add_column(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let analysis = edits.analysis;
     let tables = &analysis.settings.conventions.tables.environments;
@@ -320,15 +311,13 @@ fn add_column(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     one(format!("add a `{kind}` column to the table"), Applicability::Unsafe, vec![insert(&path, end, kind)])
 }
 
-/// An `&` outside any alignment (tex.web § 1128) is most likely meant as
-/// the character.
+/// An `&` outside any alignment (tex.web § 1128) is most likely meant as the character.
 fn escape_tab(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let (path, start, end) = char_at(edits, span, '&')?;
     one("write `\\&`".into(), Applicability::Unsafe, vec![Edit { path, start, end, replacement: "\\&".into() }])
 }
 
-/// Text before a `\begin{document}` the file never has, and no package
-/// loaded after it: the document starts there.
+/// Text before a `\begin{document}` the file never has, and no package loaded after it: the document starts there.
 fn begin_document(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let facts = &edits.analysis.facts;
     let begun = facts
@@ -347,8 +336,7 @@ fn begin_document(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     one("begin the document here".into(), Applicability::Unsafe, edits)
 }
 
-/// `\item` outside a list: this item and the lonely ones the run met right
-/// after it, each to where its text reaches, in an `itemize`.
+/// `\item` outside a list: this item and the lonely ones the run met right after it, each to where its text reaches, in an `itemize`.
 fn wrap_list(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
     let (path, text) = edits.text(span.file)?;
     // Inside `\begin{X}` of an undefined X (a misspelled list): the fix is X's name, not a new list.
@@ -391,8 +379,7 @@ fn wrap_list(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
     one("put the items in an `itemize`".into(), Applicability::Unsafe, begin)
 }
 
-/// `\\` where no line is open: TeX drops it, so deleting it is safe.  A
-/// space it asks for (`\\[1em]`) is most likely meant as `\vspace`.
+/// `\\` where no line is open: TeX drops it, so deleting it is safe. A space it asks for (`\\[1em]`) is most likely meant as `\vspace`.
 fn drop_newline(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let (path, text, mut scan, cs) = edits.command(span)?;
     if scan.name(&cs)? != "\\" {
@@ -414,8 +401,7 @@ fn drop_newline(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     one(format!("write `\\vspace{{{length}}}`"), Applicability::Unsafe, vec![edit])
 }
 
-/// A length argument that is a bare number gets TeX's `pt` (tex.web § 459),
-/// an empty one `0pt` (§ 415): what TeX's recovery reads, written out.
+/// A length argument that is a bare number gets TeX's `pt` (tex.web § 459), an empty one `0pt` (§ 415): what TeX's recovery reads, written out.
 fn add_unit(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
     let (path, text, mut scan, _) = edits.command(span)?;
     scan.star();
@@ -446,9 +432,7 @@ fn add_unit(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
     one(if empty { "write `0pt`" } else { "write the unit TeX assumes, `pt`" }.into(), Applicability::Safe, out)
 }
 
-/// `\csname` meets a command that does not expand before its `\endcsname`
-/// (tex.web § 373):
-/// TeX inserts the `\endcsname` right before it, written out here.
+/// `\csname` meets a command that does not expand before its `\endcsname` (tex.web § 373): TeX inserts the `\endcsname` right before it, written out here.
 fn end_csname(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let (path, _, mut scan, cs) = edits.command(span)?;
     if scan.name(&cs)? != "csname" {
@@ -470,8 +454,7 @@ fn end_csname(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     }
 }
 
-/// A second `^` (or `_`) on one nucleus (tex.web § 1177): the first scripted nucleus braced,
-/// `x^2^3` as `{x^2}^3`, one reading of an ambiguous formula.
+/// A second `^` (or `_`) on one nucleus (tex.web § 1177): the first scripted nucleus braced, `x^2^3` as `{x^2}^3`, one reading of an ambiguous formula.
 fn brace_script(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let (path, text) = edits.text(span.file)?;
     let line = text.line(span.line);

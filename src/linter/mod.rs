@@ -87,8 +87,7 @@ pub fn all() -> impl Iterator<Item = &'static Rule> {
         .chain(texlive::RULES)
 }
 
-/// Which lint family a [`Rule`] belongs to. `satex lint --filter category=…`
-/// selects by it.
+/// Lint family of a [`Rule`]. `satex lint --filter category=…` selects by it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Category {
     Correctness,
@@ -124,16 +123,14 @@ impl Category {
     }
 }
 
-/// How serious a lint [`Rule`] considers its own finding: error, warning or
-/// info. Distinct from [`crate::analysis::facts::Severity`], which is about the
-/// analysis's own certainty.
+/// Severity a [`Rule`] gives its finding: error, warning or info. Not [`crate::analysis::facts::Severity`],
+/// which is the analysis's own certainty.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Severity {
     Error,
     Warning,
     Info,
-    /// A confirmation, not a problem (an assertion that holds): an editor
-    /// shows it without underlining the text.
+    /// A confirmation, not a problem (an assertion that holds): shown without underlining.
     Hint,
 }
 
@@ -148,8 +145,7 @@ impl Severity {
     }
 }
 
-/// A published source a rule follows, so a reader can check the rule
-/// against it instead of against satex.
+/// A published source a rule follows, so readers check the rule against it, not against satex.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Ref {
     pub source: Source,
@@ -170,9 +166,7 @@ impl Ref {
         }
     }
 
-    /// URL pinned to the exact line for [`Source::TeXWeb`] (`at` is a WEB
-    /// module number), so the citation lands on the paragraph, not the
-    /// file's top. Falls back to the file's own URL otherwise.
+    /// URL pinned to the paragraph for [`Source::TeXWeb`] (`at` is a WEB module number). Otherwise the file's own URL.
     pub fn url(&self) -> String {
         if self.source == Source::TeXWeb
             && let Ok(section) = self.at.parse::<u32>()
@@ -184,10 +178,8 @@ impl Ref {
     }
 }
 
-/// tex.web's URL at the commit `doc/src/tex-web-sha.txt` names, written
-/// together with `doc/src/tex-web-sections.tsv` by
-/// `satex-doc --refresh-citations`; CI re-resolves both against upstream
-/// `trunk` (`--check-citations`) and fails on drift.
+/// tex.web's URL at the commit in `doc/src/tex-web-sha.txt`, written with `doc/src/tex-web-sections.tsv` by
+/// `satex-doc --refresh-citations`. CI re-resolves both against upstream `trunk` (`--check-citations`) and fails on drift.
 fn tex_web_base_url() -> &'static str {
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     URL.get_or_init(|| {
@@ -197,9 +189,8 @@ fn tex_web_base_url() -> &'static str {
     .as_str()
 }
 
-/// The line `section` starts on in the pinned tex.web
-/// (`doc/src/tex-web-sections.tsv`). Exposed so `satex-doc` can also pin a
-/// `tex.web § N` citation found in prose, not just a [`Ref`].
+/// The line `section` starts on in the pinned tex.web (`doc/src/tex-web-sections.tsv`), so `satex-doc` can
+/// pin a `tex.web § N` citation in prose too.
 pub fn tex_web_section_line(section: u32) -> Option<u32> {
     static SECTIONS: std::sync::OnceLock<crate::fixed::HashMap<u32, u32>> = std::sync::OnceLock::new();
     SECTIONS
@@ -322,9 +313,8 @@ impl Source {
     }
 }
 
-/// One lint rule: its code, [`Category`] and [`Severity`], the explanation
-/// `--explain` prints, the works it follows, and the function that runs it
-/// against a [`Report`].
+/// One lint rule: code, [`Category`], [`Severity`], the `--explain` text, the works it follows, and the
+/// function run against a [`Report`].
 pub struct Rule {
     pub code: &'static str,
     /// The satex release that first had the rule, `0.2.0`.
@@ -377,12 +367,11 @@ pub fn url(code: &str) -> String {
     format!("{}wiki/lints.html#{code}", env!("CARGO_PKG_HOMEPAGE"))
 }
 
-/// Marks, until [`lint_run`] has paired the findings, one that were an
-/// error if the run were certain at its place: it still explains TeX's.
+/// Marks, until [`lint_run`] pairs the findings, one that would be an error if the run were certain there.
+/// It still explains TeX's error.
 const POSSIBLE: &str = "possible";
 
-/// What one [`Rule`] can see and write while it runs: the finished
-/// [`Analysis`], and the [`Record`]s it has produced so far via
+/// What a [`Rule`] sees and writes while it runs: the finished [`Analysis`] and the [`Record`]s so far via
 /// [`Report::add`].
 pub struct Report<'a> {
     analysis: &'a Analysis,
@@ -424,8 +413,7 @@ impl<'a> Report<'a> {
         }
     }
 
-    /// The same finding at a lower severity: a defect that the run never
-    /// reaches cannot break the build.
+    /// The same finding at lower severity: a defect the run never reaches cannot break the build.
     pub fn add_as(&mut self, severity: Severity, span: Span, name: &str, message: String, fix: Option<String>) {
         self.push(severity, span, name, message, fix, None);
     }
@@ -440,8 +428,7 @@ impl<'a> Report<'a> {
         self.push(severity, span, name, message, Some(fix.description), edits);
     }
 
-    /// [`Report::add_fix`] with the other ways to repair the finding: an
-    /// editor offers each (`alternatives`), `--fix` applies the first only.
+    /// [`Report::add_fix`] with other repairs: an editor offers each (`alternatives`); `--fix` applies the first only.
     pub fn add_fixes(&mut self, span: Span, name: &str, message: String, fixes: Vec<fix::Fix>) {
         self.add_fixes_as(self.rule.severity, span, name, message, fixes);
     }
@@ -462,8 +449,7 @@ impl<'a> Report<'a> {
         }
     }
 
-    /// [`Report::add_fix`] for a finding that stands at `related` too: the
-    /// other places, which an editor links.
+    /// [`Report::add_fix`] for a finding also at `related`: the other places, linked by editors.
     pub fn add_fix_related(&mut self, span: Span, name: &str, message: String, fix: fix::Fix, related: &[Span]) {
         let before = self.out.len();
         self.add_fix(span, name, message, fix);
@@ -474,8 +460,7 @@ impl<'a> Report<'a> {
         }
     }
 
-    /// A finding over the characters `rewrite` covers, whose fix writes
-    /// what belongs there in their place.
+    /// A finding over characters `rewrite` covers; its fix writes the replacement there.
     pub fn rewrite(&mut self, rewrite: text::Rewrite) {
         let view = self.text;
         let Some(span) = view.span(rewrite.range.start) else { return };
@@ -522,8 +507,8 @@ impl<'a> Report<'a> {
         // satex's own marks for what the run could not compute never reach the author
         let (name, message) = (&*crate::linter::shared::readable(name), crate::linter::shared::readable(&message));
         let fix = fix.map(|f| crate::linter::shared::readable(&f));
-        // An error is in every run. Where the run's facts at its place are
-        // not ([`Index::unsure`]), it is a possible error, and says why.
+        // An error holds in every run. Where the facts there are unsure ([`Index::unsure`]), it is a possible
+        // error and says why.
         let unsure = self.index.unsure(span).filter(|_| severity == Severity::Error);
         let (severity, message) = match unsure {
             Some(unsure) => (unsure.severity(), format!("{message}{}", unsure.note())),
@@ -545,9 +530,8 @@ impl<'a> Report<'a> {
         if let Some(group) = self.index.group(span) {
             record.insert("group".into(), json!(group));
         }
-        // A fix only ever changes the user's own files: its edits all land
-        // in files satex may change, and one with no edits, only advice, is
-        // given where the finding is in the user's own files.
+        // A fix only changes the user's own files: its edits land in files satex may change. A fix without
+        // edits is advice, given where the finding is in the user's files.
         let edits = edits.filter(|(_, edits)| {
             !edits.is_empty() && edits.iter().all(|e| self.sources.editable(self.analysis, &e.path))
         });
@@ -572,14 +556,12 @@ impl<'a> Report<'a> {
         self.out.push(record);
     }
 
-    /// A place for a message: the file it is in as well as the line and
-    /// column, so that it names somewhere whichever file the finding is in.
+    /// A message's place: file, line and column, so it names somewhere in any file.
     pub fn place(&self, span: Span) -> String {
         format!("{}:{}:{}", self.analysis.short_name(span.file), span.line, span.col)
     }
 
-    /// Where a finding about an occurrence stands: the document's call it
-    /// came out of, named in the returned note, or its own place.
+    /// Where a finding about an occurrence stands: the document's call it came from (named in the note), or its own place.
     pub fn site(&self, o: &crate::analysis::facts::Occurrence) -> (Span, Option<String>) {
         let Some((sym, at)) = self.index().call(o) else { return (o.span, None) };
         let name = self.cs(sym);
@@ -592,15 +574,13 @@ impl<'a> Report<'a> {
         (at, Some(note))
     }
 
-    /// A finding that is not certain for `cause`: a possible one, never an
-    /// error, naming the cause, without edits.
+    /// A possible finding for `cause`: never an error, names the cause, has no edits.
     pub fn add_doubted(&mut self, span: Span, name: &str, message: String, cause: &shared::Unsure) {
         self.add_as(cause.severity(), span, name, format!("{message}{}", cause.note()), None);
     }
 
-    /// A finding that the analysis may cause rather than the document: a
-    /// `precision` note, which the text output folds into a count and an
-    /// editor does not show.
+    /// A finding the analysis may cause rather than the document: a `precision` note, folded into a count in
+    /// text output and hidden in editors.
     pub fn add_imprecision(&mut self, span: Span, name: &str, message: String) {
         self.add_as(Severity::Info, span, name, message, None);
         if let Some(record) = self.out.last_mut() {
@@ -608,9 +588,8 @@ impl<'a> Report<'a> {
         }
     }
 
-    /// A finding that something is absent from the whole document: a
-    /// `precision` note naming the part the run did not read, if any, as
-    /// that part may hold it.
+    /// A finding that something is absent from the whole document: a `precision` note naming the part not read,
+    /// which may hold it.
     pub fn add_absent(&mut self, later: &str, span: Span, name: &str, message: String, fix: Option<String>) {
         match self.unread(later) {
             Some(note) => self.add_imprecision(span, name, format!("{message}{note}")),
@@ -618,9 +597,8 @@ impl<'a> Report<'a> {
         }
     }
 
-    /// The note for a finding that something is absent from the whole
-    /// document, when the run did not read all of it: the part it left
-    /// may hold what is missing.  `None` when the run read everything.
+    /// The note for a finding that something is absent: when the run left part of the document unread, that
+    /// part may hold it. `None` when everything was read.
     pub fn unread(&self, later: &str) -> Option<String> {
         let unread = |d: &&crate::analysis::facts::Diagnostic| {
             matches!(d.code, "file-not-read" | "analysis-ended-early" | "limit-reached")
@@ -631,8 +609,8 @@ impl<'a> Report<'a> {
         if crate::linter::shared::includeonly(self.analysis) {
             return Some(format!(" (it may be {later} in a part `\\includeonly` leaves out: its `.aux` stays)"));
         }
-        // a budget (`limits.seconds`) stopped the run: what it did not reach may hold it,
-        // and so may the pass of the build it did not get to (a label read back from the `.aux`)
+        // a budget (`limits.seconds`) stopped the run: what it did not reach, or a build pass not run (a label
+        // read back from the `.aux`), may hold it.
         let limits = &self.analysis.limits;
         let budget = limits.iter().rfind(|l| matches!(l.key, "seconds" | "memory"));
         let hit = budget.or_else(|| self.analysis.exhausted.then(|| limits.last()).flatten())?;
@@ -647,15 +625,13 @@ impl<'a> Report<'a> {
         ))
     }
 
-    /// The note for a finding about where the run ended (a mode, a category code, a graphics
-    /// state still open there), when a budget stopped the run before the document's end: what
-    /// it did not read may close it. `None` when the run reached its end.
+    /// The note for a finding about where the run ended (a mode, a category code, an open graphics state) when
+    /// a budget stopped it early: the unread part may close it. `None` when the run reached the end.
     pub fn unended(&self, later: &str) -> Option<String> {
         self.analysis.stopped().then(|| self.unread(later)).flatten()
     }
 
-    /// A finding about where the run ended: a `precision` note when the run was stopped
-    /// before the document's end ([`Report::unended`]).
+    /// A finding about where the run ended: a `precision` note if the run stopped early ([`Report::unended`]).
     pub fn add_at_end(&mut self, later: &str, span: Span, name: &str, message: String, fix: Option<String>) {
         match self.unended(later) {
             Some(note) => self.add_imprecision(span, name, format!("{message}{note}")),
@@ -693,8 +669,8 @@ pub fn lint(analysis: &Analysis) -> Vec<Record> {
     crate::analysis::probe::within_run(analysis.started, || lint_run(analysis, false, |_| true))
 }
 
-/// The facts a [`Rule`] reads, cheapest first. A rule below `Run` runs early, on a sketch of the
-/// document ([`early`]), and its findings stand whatever later passes or more precision find out.
+/// The facts a [`Rule`] reads, cheapest first. A rule below `Run` runs early, on a sketch of the document
+/// ([`early`]); its findings stand whatever later passes find.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Needs {
     /// The files' characters and the build files beside them.
@@ -702,8 +678,8 @@ pub enum Needs {
     /// The text, and the standard meaning of the few names `lints.early` lists: which files the
     /// document inputs and which bodies are verbatim.
     Names,
-    /// Also what the text's labels, citations, loads and graphics name, by the same standard
-    /// meanings. A later pass of the run can still change these: they are early, not settled.
+    /// Also the labels, citations, loads and graphics it names, by the same standard meanings. A later pass can
+    /// still change these.
     Keys,
     /// The whole run.
     Run,
@@ -757,8 +733,8 @@ pub fn lint_document(analysis: &Analysis) -> Vec<Record> {
     lint_document_keeping(analysis, None).0
 }
 
-/// [`lint_document`], with the findings the lint of the run before (`prior`) left for this one
-/// kept where they stand ([`Kept`]), and what this lint leaves for the next.
+/// [`lint_document`], keeping the findings the previous lint (`prior`) left where they stand ([`Kept`]), and
+/// leaving what the next needs.
 pub fn lint_document_keeping(analysis: &Analysis, prior: Option<(&Analysis, &Kept)>) -> (Vec<Record>, Kept) {
     let mut kept = Kept::of(analysis);
     let lint = || lint_kept(analysis, true, |_| true, prior, &mut kept);
@@ -766,10 +742,9 @@ pub fn lint_document_keeping(analysis: &Analysis, prior: Option<(&Analysis, &Kep
     (records, kept)
 }
 
-/// [`lint_document`] of a run's prefix ([`crate::analysis::machine::streaming`]): what it says of
-/// the lines the run read. A line not read yet has no finding of the run. Only what [`decided`]
-/// holds for is a finding of the prefix. The files the rules read are not the run's: no
-/// checkpoint and no rerun depends on them ([`crate::project::overlay::aside`]).
+/// [`lint_document`] of a run's prefix ([`crate::analysis::machine::streaming`]), for the lines read so far.
+/// Only what [`decided`] holds for is a finding. The files the rules read are not the run's: no checkpoint or
+/// rerun depends on them ([`crate::project::overlay::aside`]).
 pub fn lint_prefix(prefix: &Analysis) -> Vec<Record> {
     let read = |r: &Record| {
         let path = r.get("path").and_then(|v| v.as_str()).unwrap_or_default();
@@ -779,24 +754,20 @@ pub fn lint_prefix(prefix: &Analysis) -> Vec<Record> {
     crate::project::overlay::aside(|| lint_document(prefix).into_iter().filter(read).collect())
 }
 
-/// Whether a prefix's record is a finding of it. Not one the rest of the document may still
-/// change: a precision note (a rule that says what the whole document lacks, [`Report::unread`])
-/// and what the build costs (`performance`: shares of a total that still grows). There a
-/// finding an earlier run made stands until the run's end.
+/// Whether a prefix's record is final. Precision notes ([`Report::unread`]) and `performance` costs (shares of
+/// a still-growing total) may change, so they stand only until the run ends.
 pub fn decided(r: &Record) -> bool {
     let category = r.get("category").and_then(|v| v.as_str()).unwrap_or_default();
     ![Category::Precision.as_str(), Category::Performance.as_str()].contains(&category)
 }
 
-/// The rules whose findings stand across an edit that changed only what is typeset. Each
-/// reads the run's bindings, calls, graph (never where a vertex stands), definitions, loads,
-/// diagnostics, expansions and occurrences, comparing places only with each other, and source
-/// text only through [`fix::Sources`]: what [`Analysis::same_but_text`] and [`Kept`] check.
-/// Not the text as set ([`text::View`]), nor a table that check leaves out.
+/// The rules whose findings survive an edit that changed only what is typeset. Each reads the run's bindings,
+/// calls, graph (never vertex places), definitions, loads, diagnostics, expansions and occurrences. Places are
+/// compared only with each other, source text only via [`fix::Sources`] (checked by [`Analysis::same_but_text`]
+/// and [`Kept`]). Not the typeset text ([`text::View`]).
 const KEPT: [&str; 3] = ["unused-definition", "unguarded-recursion", "duplicate-label"];
 
-/// What a lint leaves for the lint of the next run: per rule of [`KEPT`] its findings and the
-/// source files it read, as they were.
+/// What a lint leaves for the next run: per [`KEPT`] rule, its findings and the source files it read.
 pub struct Kept {
     /// The [`Analysis::run`] linted.
     run: u64,
@@ -810,9 +781,9 @@ impl Kept {
         Kept { run: analysis.run, rules: Default::default(), stood: Vec::new() }
     }
 
-    /// `rule`'s findings of the last lint, where they are this run's too: the run is `prior`
-    /// apart from the text typeset, the files the rule read are as they were, and no finding
-    /// names an edited line (a place there moved, and what a fix writes there changed).
+    /// `rule`'s findings of the last lint, where they still hold: the run is `prior` apart from typeset text,
+    /// the files the rule read are unchanged, and no finding names an edited line (its place moved, and a fix's
+    /// writes changed).
     fn stands(
         &self,
         rule: &Rule,
@@ -873,8 +844,8 @@ fn lint_kept(
     laps.lap("index");
     let mut raised: crate::fixed::HashSet<usize> = crate::fixed::HashSet::default();
     warn_unknown_off(&analysis.settings.lint_off);
-    // Of a kernel satex does not read (ConTeXt) only the files' text is known: not what is verbatim,
-    // which characters are special or what a command does.
+    // For a kernel satex does not read (ConTeXt) only the file text is known: not verbatim spans, special
+    // characters or command meanings.
     let unread = analysis.plugins.kernel.is_experimental();
     let rules: Vec<&Rule> = all()
         .filter(|rule| !unread || rule.needs() <= Needs::Text)
@@ -926,10 +897,9 @@ fn lint_kept(
             }
         };
         analysis.timings.rule(rule.code, since.elapsed(), report.out.len());
-        // One finding per source site: a rule met again there (a macro body
-        // used several times) says nothing new. TeX's errors are its own list:
-        // two messages at one place are two errors (`Missing { inserted`, then
-        // its `Missing } inserted`).
+        // One finding per source site: a rule met again there (a macro body used several times) adds nothing.
+        // TeX's errors are a separate list: two messages at one place are two errors (`Missing { inserted`, then
+        // `Missing } inserted`).
         let mut sites = crate::fixed::HashSet::default();
         let raised_rule = rule.code == "raised-error";
         report.out.retain(|r| match (r.get("path"), r.get("line").and_then(|v| v.as_u64())) {
@@ -975,14 +945,10 @@ fn lint_kept(
             skipped.join(", ")
         );
     }
-    // A raised error another rule explains at the same place is its: that
-    // rule's error, or a correctness note that the error follows from an
-    // earlier one. Never a warning or a style note that happens to stand there
-    // (`\count` is plain TeX), which would hide TeX's error.  Each such finding
-    // stands for one of TeX's errors, so it hides one raised error there (the
-    // one its message quotes, else the only one), and never a surer one: an
-    // error is not hidden behind a note. The places a raised error stands at
-    // are few, so the line alone sieves the rest out before any place is built.
+    // A raised error another rule explains at the same place is its: that rule's error, or a correctness note
+    // it follows from. Never a warning or style note (`\count` is plain TeX), which would hide TeX's error.
+    // Such a finding hides one raised error there (the one its message quotes, else the only one), never a
+    // surer one. The line alone sieves out most places before any is built.
     if !raised.is_empty() {
         fn place(r: &Record) -> (Option<&str>, Option<u64>, Option<u64>) {
             (
@@ -1008,10 +974,9 @@ fn lint_kept(
         let mut keep = vec![true; out.len()];
         // A note that quotes a surer raised error takes its severity: one finding names both.
         let mut lift = Vec::new();
-        // First the findings that say which raised error is theirs (they quote it, or it names
-        // their command: `Command \rem undefined`), then each other one for the one raised error
-        // left at its place: with several, hiding any may hide another error. In that order the
-        // rules' order cannot leave one error twice.
+        // First the findings that name their raised error (quoted, or their command: `Command \rem undefined`),
+        // then the others for the one error left there: with several, hiding one may hide another. This order
+        // means rule order cannot leave an error twice.
         let mut matched = vec![false; out.len()];
         for sure in [true, false] {
             for (i, record) in out.iter().enumerate() {
@@ -1056,9 +1021,8 @@ fn lint_kept(
         });
     }
     out.iter_mut().for_each(|r| _ = r.remove(POSSIBLE));
-    // A file the run writes holds what LaTeX, BibTeX or makeindex wrote
-    // there: only an error in it, which still stops the build, is the
-    // document's to know about.
+    // A file the run writes holds what LaTeX, BibTeX or makeindex wrote: only an error in it, which still stops
+    // the build, concerns the document.
     out.retain(|r| {
         r.get("severity").and_then(|v| v.as_str()) == Some("error")
             || !r.get("path").and_then(|v| v.as_str()).is_some_and(written_by_run)
@@ -1087,16 +1051,14 @@ fn lint_kept(
     out
 }
 
-/// Whether `analysis` was stopped before the body: its undefined and unused findings are
-/// meaningless, so it says none, only where it stopped.
+/// Whether `analysis` stopped before the body: its undefined and unused findings are meaningless, so it
+/// reports only the stop.
 pub fn silent(analysis: &Analysis) -> bool {
     analysis.exhausted && analysis.document_depth.is_none() && analysis.plugins.kernel == crate::plugins::Kernel::Latex
 }
 
-/// The files a project takes as given, never its own to fix: those its
-/// `project.frozen` globs match and, with `freeze_other_repositories`,
-/// those of another repository than those of the directories `homes`
-/// (a submodule, a nested clone).
+/// Files a project takes as given, never its own to fix: those matching `project.frozen`, and with
+/// `freeze_other_repositories` those in another repository than the `homes` directories (a submodule, a nested clone).
 pub struct Frozen {
     globs: Vec<globset::GlobMatcher>,
     homes: Vec<std::path::PathBuf>,
@@ -1169,10 +1131,9 @@ pub fn cites(rule: &Rule) -> String {
     rule.references.iter().map(Ref::cite).collect::<Vec<_>>().join(", ")
 }
 
-/// The rules whose findings in the project's own files are so many that
-/// they may be its style: one record each, with the count and the question
-/// an editor asks, the count per file and the places (one per line) an
-/// editor shows to judge by. Empty when `prompt` is off.
+/// Rules whose findings in the project's own files are so many they may be its style. One record each: the
+/// count, the question an editor asks, the count per file, and the places (one per line) to judge by. Empty
+/// when `prompt` is off.
 pub fn style_candidates(records: &[Record], prompt: &crate::project::config::StylePrompt) -> Vec<Record> {
     if !prompt.enabled {
         return Vec::new();
@@ -1248,8 +1209,7 @@ fn style_question(rule: &str, names: &[String]) -> String {
     format!("{uses} Treat this as the project's style and turn off `{rule}`?")
 }
 
-/// A rule's card in Markdown, as an editor's hover over one of its
-/// findings shows it: the site's card has the same parts in the same order.
+/// A rule's card in Markdown, as an editor hover shows it. The site's card has the same parts in the same order.
 pub fn rule_markdown(rule: &Rule) -> String {
     let shape = match rule.severity {
         Severity::Error => "◆",
@@ -1298,9 +1258,8 @@ mod tests {
         }
     }
 
-    /// `numbers.txt` counts up from 001 per category letter with no gap, names each code
-    /// once, lists every rule, and marks each line no rule has as retired:
-    /// a number is never given twice. A `# released` mark pins the lines before it.
+    /// `numbers.txt` counts up from 001 per category letter with no gap, names each code once, and marks lines
+    /// no rule has as retired. A number is never given twice. A `# released` mark pins the lines before it.
     #[test]
     fn rule_numbers_are_stable() {
         use super::Category::{self, *};

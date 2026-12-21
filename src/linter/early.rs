@@ -1,9 +1,8 @@
-//! Early lints. The rules whose [`Needs`] stop short of the run read a sketch of the document
-//! first: its files, verbatim bodies, labels, references, citations, packages and graphics,
-//! found by the commands `lints.early` lists, all with their standard meaning (assumption
-//! `early-standard-names`).
-//! The findings are provisional. The run's own findings replace them: what it finds too is
-//! confirmed, what it does not is [`retracted`].
+//! Early lints: rules whose [`Needs`] stop short of the run read a sketch of the document
+//! first. The sketch takes files, verbatim bodies, labels, references, citations, packages
+//! and graphics from the commands `lints.early` lists, with their standard meaning (assumption
+//! `early-standard-names`). Its findings are provisional: the run confirms or
+//! [`retracts`](retracted) them.
 
 use std::path::{Path, PathBuf};
 
@@ -17,8 +16,7 @@ use crate::linter::Needs;
 use crate::project::config::{Config, Early};
 use crate::queries::query::Record;
 
-/// Each call of a control word in `code` with a braced argument on its line: where its backslash
-/// stands, its name, the text of its first `[…]`, and the argument.
+/// Each control word call in `code` with a braced argument: its backslash, name, first `[…]`, argument.
 fn calls(code: &str) -> Vec<(usize, &str, Option<&str>, &str)> {
     let mut out = Vec::new();
     for (at, _) in code.match_indices('\\') {
@@ -61,7 +59,7 @@ fn occurrence(kind: OccKind, key: &str, detail: Option<&str>, span: Span) -> Occ
         package: None,
         node: crate::engine::env::NodeId(0),
         section: None,
-        // The sketch follows one path: the run's findings replace its own.
+        // The sketch follows one path, so the run's findings replace its own.
         certain: true,
     }
 }
@@ -86,8 +84,7 @@ fn load(name: &str, kind: LoadKind, options: Option<&str>, span: Span, status: L
     }
 }
 
-/// What the sketch guesses of the document's files: occurrences and loads as a run records
-/// them, and the files it reads, the main one first.
+/// What the sketch guesses of the document's files, the main one first.
 #[derive(Default)]
 struct Guess {
     files: Vec<(PathBuf, String)>,
@@ -100,9 +97,8 @@ struct Guess {
 }
 
 impl Guess {
-    /// Reads `text`, the file `file`: the environments it begins and where a verbatim reader
-    /// starts (what [`crate::linter::verbatim::verbatims`] reads), the keys its commands name,
-    /// its loads, and the inputs, which join the files.
+    /// Reads the file `file`: its environments and verbatim starts (as
+    /// [`crate::linter::verbatim::verbatims`] reads them), its keys, loads and inputs.
     fn read(&mut self, file: FileId, dir: &Path, early: &Early) {
         let text = self.files[file as usize].1.clone();
         let lines: Vec<&str> = text.lines().collect();
@@ -127,7 +123,7 @@ impl Guess {
                 }
             }
             for (b, name, options, arg) in calls(code) {
-                // a parameter or a command in it: a macro body's call, whose key only a run knows
+                // a parameter or command in the argument: a macro body's call, whose key only a run knows
                 if name != "begin" && arg.contains(['#', '\\']) {
                     continue;
                 }
@@ -138,7 +134,7 @@ impl Guess {
                     if early.verbatim.iter().any(|v| v == arg) {
                         self.occurrences.push(occurrence(OccKind::Catcode, "\\", Some("12"), span));
                         let end = format!("\\end{{{arg}}}");
-                        // the body is no TeX: nothing in it is a call
+                        // a verbatim body is no TeX
                         next = (i..lines.len()).find(|&j| lines[j].contains(&end)).map_or(lines.len(), |j| j + 1);
                         break;
                     }
@@ -165,7 +161,7 @@ impl Guess {
                     }
                     match crate::project::overlay::read_to_string(&path) {
                         Ok(text) => self.files.push((path, text)),
-                        // the kernel's `\@missingfileerror`; `\include` only warns (`No file …`)
+                        // `\@missingfileerror`; `\include` only warns
                         Err(_) if name == "input" => {
                             let file = path.file_name().map(|f| f.to_string_lossy()).unwrap_or_default();
                             self.inputs.push((span, file.into_owned()));
@@ -178,9 +174,8 @@ impl Guess {
         }
     }
 
-    /// The kernel's `\@missingfileerror` for an `\input` that neither the document's folder nor
-    /// TeX's input path (kpathsea, as `\input` searches it) holds: `hyperref.sty`'s
-    /// `\input{pd1enc.def}` is found in its own tree.
+    /// `\@missingfileerror` for an `\input` that neither the document's folder nor kpathsea
+    /// holds. `hyperref.sty`'s `\input{pd1enc.def}` is found in its own tree.
     fn missing_inputs(&mut self, dir: &Path, cfg: &Config) {
         let inputs = std::mem::take(&mut self.inputs);
         if inputs.is_empty() {
@@ -196,10 +191,9 @@ impl Guess {
         }
     }
 
-    /// The graphics no file is found for, in the main file's directory or `\graphicspath`'s, with
-    /// one of `lints.early.graphic-extensions` when the name has none: graphics' own error.
-    /// `\Gin@getbase` asks `\IfFileExists`, which searches TeX's input path too (kpathsea), so a
-    /// name no folder holds is looked up there, as the run would (`example-image` of mwe).
+    /// Graphics no file is found for, in the main file's directory or `\graphicspath`'s, with
+    /// one of `lints.early.graphic-extensions` when the name has none. `\Gin@getbase` also
+    /// searches TeX's input path, so a name no folder holds is looked up there (`example-image`).
     fn missing_graphics(&mut self, dir: &Path, early: &Early, cfg: &Config) {
         let dirs: Vec<PathBuf> =
             std::iter::once(dir.to_path_buf()).chain(self.graphics_path.iter().map(|d| dir.join(d))).collect();
@@ -227,9 +221,8 @@ impl Guess {
     }
 }
 
-/// The sketch of the document at `main` whose text is `source`: [`Analysis::sketch`] of the files
-/// the input commands name with a literal argument, followed from file to file, with what
-/// [`Guess`] reads of them. Each path is read once, so this ends.
+/// The sketch of the document at `main` with text `source`: [`Analysis::sketch`] of the files
+/// its input commands name, each read once so this ends.
 pub fn sketch(source: &str, main: &Path, cfg: &Config) -> Analysis {
     let early = &cfg.lints.early;
     let dir = crate::project::paths::dir_of(main);
@@ -247,9 +240,8 @@ pub fn sketch(source: &str, main: &Path, cfg: &Config) -> Analysis {
     analysis
 }
 
-/// The early findings of the document at `main`: those of the rules that need no run, on its
-/// [`sketch`], each marked `provisional`. Empty when `lints.early.enabled` is off or the file is
-/// literate, which only docstrip's view of it tells apart.
+/// The early findings of `main`: rules that need no run, on its [`sketch`], marked `provisional`.
+/// Empty when `lints.early.enabled` is off or the file is literate.
 pub fn lint(source: &str, main: &Path, cfg: &Config) -> (Analysis, Vec<Record>) {
     let analysis = sketch(source, main, cfg);
     if !cfg.lints.early.enabled || crate::project::literate::Literate::of(main).is_some() {
@@ -266,8 +258,7 @@ pub fn lint(source: &str, main: &Path, cfg: &Config) -> (Analysis, Vec<Record>) 
 /// A finding's code, file, line, column and message.
 type Key<'a> = (Option<&'a str>, Option<PathBuf>, Option<u64>, Option<u64>, Option<&'a str>);
 
-/// Where a finding stands and what it says: an early one and the run's are the same finding when
-/// this is the same.
+/// Where a finding stands and what it says. An early and a run finding are one when these match.
 fn key(r: &Record) -> Key<'_> {
     let path = r.get("path").and_then(|v| v.as_str()).map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.into()));
     let text = |k: &str| r.get(k).and_then(|v| v.as_str());
@@ -275,7 +266,7 @@ fn key(r: &Record) -> Key<'_> {
     (text("code"), path, number("line"), number("col"), text("message"))
 }
 
-/// A rule's finding at one place: what a run says again as it reads on, its message saying more.
+/// A finding's place: a run repeats it as it reads on, with a fuller message.
 fn place(r: &Record) -> (Option<&str>, Option<&str>, Option<u64>, Option<u64>) {
     let text = |k: &str| r.get(k).and_then(|v| v.as_str());
     let number = |k: &str| r.get(k).and_then(|v| v.as_u64());
@@ -289,17 +280,16 @@ pub fn add(shown: &mut Vec<Record>, found: Vec<Record>) -> usize {
     new.len()
 }
 
-/// The findings a run's prefixes made that its end, with the findings `last`, does not make. A
-/// run cut short takes none back: what it did not read may hold them.
+/// The findings of a run's prefixes that its end (`last`) does not make. A run cut short takes
+/// none back, as what it did not read may hold them.
 pub fn taken_back<'a>(streamed: &'a [Record], last: &[Record], run: &Analysis) -> Vec<&'a Record> {
     let stands = |r: &&Record| !last.iter().any(|l| place(l) == place(r));
     streamed.iter().filter(|_| !run.stopped()).filter(stands).collect()
 }
 
-/// The early findings the run did not make though it could have: `early` against `last`, the
-/// findings of `run`. A run a budget stopped says nothing about any, and one that left part of
-/// the document unread (as [`super::Report::unread`] tells) nothing about a file it did not
-/// read: such a finding stays, unconfirmed.
+/// The early findings the run did not make though it could have. A run a budget stopped says
+/// nothing, and one that left part of the document unread says nothing about that part
+/// (see [`super::Report::unread`]).
 pub fn retracted<'a>(early: &'a [Record], last: &[Record], run: &Analysis) -> Vec<&'a Record> {
     if run.stopped() {
         return Vec::new();
@@ -319,8 +309,8 @@ pub fn retracted<'a>(early: &'a [Record], last: &[Record], run: &Analysis) -> Ve
     early.iter().filter(|r| judged(r) && !made.contains(&key(r))).collect()
 }
 
-/// The early findings the run neither made nor withdrew: in a part it did not read. They stay
-/// in the full list, still provisional.
+/// The early findings the run neither made nor withdrew, in a part it did not read. They stay
+/// provisional.
 pub fn unchecked<'a>(early: &'a [Record], last: &[Record], run: &Analysis) -> Vec<&'a Record> {
     let made: crate::fixed::HashSet<_> = last.iter().map(key).collect();
     let gone: crate::fixed::HashSet<_> = retracted(early, last, run).into_iter().map(key).collect();
@@ -335,7 +325,7 @@ pub fn line(r: &Record) -> String {
     format!("early {place} {}: {}", super::label(text("code")), text("message"))
 }
 
-/// What the run made of the `early` findings, given its own `last`: `None` when there were none.
+/// What the run made of the `early` findings, or `None` when there were none.
 pub fn verdict(early: &[Record], last: &[Record], run: &Analysis) -> Option<String> {
     if early.is_empty() {
         return None;

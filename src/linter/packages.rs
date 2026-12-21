@@ -1,17 +1,13 @@
-//! A package the document loads that this machine does not have, but the
-//! distribution could install.  `unresolved-file` reports the file the
-//! search did not find and cannot say why. This rule separates the typo
-//! from the package that is only missing here, and names the package that
-//! ships the file, which is often not the one the document loads:
-//! `subcaption.sty` is in `caption`.
+//! A package the document loads that this machine lacks, but the distribution could install.
+//! `unresolved-file` reports a file the search did not find, and cannot say why. This rule tells
+//! the typo from the package only missing here, and names the package that ships the file, often
+//! not the one loaded (`subcaption.sty` is in `caption`).
 //!
-//! The answer comes from the distribution's own manager
-//! ([`crate::plugins::packages::Manager`]), never from a table here, and
-//! only while `plugins.packages` is on.
+//! The answer comes from the distribution's manager ([`crate::plugins::packages::Manager`]), never
+//! from a table here, and only while `plugins.packages` is on.
 //!
-//! The other rules here read how loads relate: a name one package made
-//! that a later one makes again, a load the class or a package made
-//! already, a name close to an installed package's.
+//! The other rules here read how loads relate: a name one package made that a later one makes
+//! again, a load the class or a package already made, a name close to an installed package's.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -163,8 +159,8 @@ fn package_successors(report: &mut Report) {
     }
 }
 
-/// The edit that names `to` for `from` in the `\usepackage{…}` list at `span`, with `options`
-/// where the list names nothing else and has none.
+/// The edit that names `to` for `from` in the `\usepackage{…}` list at `span`, with `options` where
+/// the list names nothing else and has none.
 fn rename_load(
     report: &Report,
     span: crate::engine::tex::Span,
@@ -212,9 +208,8 @@ fn uninstalled_packages(report: &mut Report) {
     }
 }
 
-/// The installed package or class a missing `file` (`graphix.sty`) most
-/// likely misspells, unless the package manager could install `file`
-/// itself. `unresolved-file` skips what this answers for.
+/// The installed package or class a missing `file` (`graphix.sty`) most likely misspells, unless
+/// the package manager could install `file`. `unresolved-file` skips what this answers for.
 pub(crate) fn respelled(analysis: &crate::analysis::machine::Analysis, file: &str) -> Option<String> {
     let (stem, extension) = file.rsplit_once('.')?;
     if analysis.distribution.indexed == 0 || installable(analysis, file).is_some() {
@@ -241,8 +236,8 @@ fn unknown_package_names(report: &mut Report) {
     }
 }
 
-/// The package or class that loaded `load`'s package first, on every path,
-/// when `load` is the document's own and adds no option to `options`.
+/// The package or class that loaded `load`'s package first, on every path, when `load` is the
+/// document's own and adds no option to `options`.
 pub(crate) fn loaded_before(load: &Load, options: &[String], first: Option<&Load>) -> Option<Sym> {
     let own = load.by.is_none() && load.depth == 0 && load.options.iter().all(|o| options.contains(o));
     first.filter(|f| own && f.certain).and_then(|f| f.by)
@@ -282,8 +277,7 @@ fn root_load<'a>(loads: &'a [Load], interner: &crate::engine::tex::Interner, loa
 }
 
 /// The remedy for a package's own order check, `Package P Error: P must be loaded after Q`
-/// (cleveref's): P's load moved to right after Q's, or before it for `before`. Both are
-/// the document's own loads in one file.
+/// (cleveref's): P's load moves right after Q's, or before it for `before`. Both are the document's own loads in one file.
 pub(crate) fn order_fix(report: &Report, headline: &str) -> Option<Fix> {
     let (p, rest) = headline.strip_prefix("Package ")?.split_once(" Error: ")?;
     let (after, q) = rest.split_once(" loaded after ").map(|(_, q)| (true, q)).or_else(|| {
@@ -315,8 +309,8 @@ fn names(text: &str, name: &str) -> bool {
         .any(|(at, _)| !word(text[..at].chars().next_back()) && !word(text[at + name.len()..].chars().next()))
 }
 
-/// Names the document uses that a package redefines after another package
-/// made them: one finding per pair of packages, at the later one's load.
+/// Names the document uses that a package redefines after another package made them: one finding per
+/// pair of packages, at the later one's load.
 fn package_load_order(report: &mut Report) {
     let analysis = report.analysis();
     let (interner, loads, index) = (&analysis.interner, analysis.facts.loads.as_slice(), report.index());
@@ -329,8 +323,8 @@ fn package_load_order(report: &mut Report) {
     };
     let uses = analysis.facts.expansions.iter().filter(|e| index.origin(e.span.file) == "document");
     let used: HashSet<Sym> = uses.clone().map(|e| e.name).collect();
-    // The definitions the document's uses read: the meaning in force there, not one a
-    // package restored or made in a group.
+    // The definitions the document's uses read: the meaning in force there, not one a package restored
+    // or made in a group.
     let reads = crate::analysis::graph::EdgeKind::READS;
     let read: HashSet<_> = uses
         .filter_map(|e| e.node)

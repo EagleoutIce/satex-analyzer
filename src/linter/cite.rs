@@ -9,25 +9,20 @@ use regex::Regex;
 
 use super::{Source, tex_web_section_line};
 
-/// One name a citation in the generated docs may use for a [`Source`], and
-/// the URL that name resolves to (always `Source::url()`, never a URL typed
-/// here by hand). `etex_url`/`xetex_url` cover the two names the docs cite
-/// that have no `Source` variant at all: they reuse, verbatim, the URLs
-/// `doc/src/wiki/primitive-coverage.md.in` already cited by hand for them.
+/// A name the generated docs may use for a [`Source`], with the URL it resolves to (always
+/// `Source::url()`, never typed by hand). `etex_url` and `xetex_url` cover the two names with
+/// no `Source` variant: they reuse the URLs `doc/src/wiki/primitive-coverage.md.in` cites.
 struct Alias {
     name: &'static str,
     url: String,
-    /// Whether the bare name, with no section or quoted title after it, is
-    /// still unambiguously a citation. `tex.web` and `pdfTeX manual` only
-    /// ever name the document; `xcolor` and `chktex` are also ordinary
-    /// words this repo uses on their own (a color, a linter), so those
-    /// need a section or quote after them before they are worth a link.
+    /// Whether the bare name, with no section or quoted title, is still unambiguously a
+    /// citation. `tex.web` and `pdfTeX manual` only name the document; `xcolor` and `chktex`
+    /// are also ordinary words (a color, a linter), so they need a section or quote first.
     always: bool,
 }
 
-/// eTeX has no [`Source`] variant of its own (nothing in `src/lint/mod.rs`
-/// follows it directly), so its manual's URL is kept here, matching the one
-/// `doc/src/wiki/primitive-coverage.md.in` already cites by hand.
+/// eTeX has no [`Source`] variant, so its manual's URL is kept here, as
+/// `doc/src/wiki/primitive-coverage.md.in` cites it.
 const ETEX_MANUAL_URL: &str = "https://mirrors.ctan.org/systems/doc/etex/etex_man.pdf";
 /// Same reasoning as [`ETEX_MANUAL_URL`], for the XeTeX reference.
 const XETEX_REFERENCE_URL: &str = "https://tug.org/xetex/";
@@ -51,10 +46,9 @@ fn semantics_section(n: &str) -> Option<String> {
     include_str!("../../SEMANTICS.md").lines().find(|l| l.starts_with(&prefix)).map(|l| anchor(&l[3..]))
 }
 
-/// Every name the generated docs use for a source, built from
-/// [`Source::as_str`]/[`Source::url`] so the URL always comes from that one
-/// place. A source gets more than one entry here when the docs spell it
-/// more than one way (`pdftex` inline, `pdfTeX manual` in a citation).
+/// Every name the generated docs use for a source, built from [`Source::as_str`] and
+/// [`Source::url`], so the URL has one origin. A source has several entries when the docs
+/// spell it several ways (`pdftex` inline, `pdfTeX manual` in a citation).
 fn source_aliases() -> Vec<Alias> {
     let known: &[(&str, Source, bool)] = &[
         ("tex.web", Source::TeXWeb, true),
@@ -110,9 +104,8 @@ fn link_href(link: &str) -> Option<&str> {
     link[open + 2..].strip_suffix(')')
 }
 
-/// Turns a citation of a [`Source`] into a markdown link, over the fully
-/// rendered text of one page, so a reader can check a claim against the
-/// actual page instead of trusting satex's word for it. Recognizes:
+/// Turns a [`Source`] citation into a markdown link in a page's rendered text, so a reader
+/// can check the claim on the actual page. Recognizes:
 ///
 /// - `tex.web § 211`, and the double-section mark for more than one:
 ///   `tex.web §§ 1211, 1`, `tex.web §§ 448–460`, `tex.web §§ 232 and 344`.
@@ -121,17 +114,14 @@ fn link_href(link: &str) -> Option<&str> {
 /// - a bare source name with no section at all (only for a name in
 ///   [`Alias`] that is unambiguously a citation on its own, `always: true`):
 ///   `Source: the LuaTeX manual.`
-/// - a section mark with no source name of its own and no other work's name right before it, read as citing
-///   whichever source was last named, tex.web when none was: `hpack
-///   (tex.web § 649) and vpack (§ 668)`. A link to anything but tex.web
+/// - a bare section mark, read as citing the last named source (tex.web if none):
+///   `hpack (tex.web § 649) and vpack (§ 668)`. A link to anything but tex.web
 ///   names no source.
 /// - `SEMANTICS § 14`: the heading of SaTeX's own semantics.
 ///
-/// Leaves an existing markdown link and an inline code span exactly as they
-/// are, and never opens a second link inside one already there. A fenced
-/// code block is skipped outright: a `§` inside shown command output is not
-/// a citation. The "last named source" resets at every heading, so a stray
-/// `§` cannot ever be attributed to a citation several sections back.
+/// Leaves markdown links and inline code spans as they are. A fenced code block is
+/// skipped: a `§` in shown output is no citation. The "last named source" resets at every
+/// heading, so a stray `§` cannot pick up a citation several sections back.
 pub fn linkify_citations(markdown: &str) -> String {
     let aliases = source_aliases();
     let mut by_len: Vec<&Alias> = aliases.iter().collect();
@@ -163,11 +153,8 @@ pub fn linkify_citations(markdown: &str) -> String {
             out.push_str(&linkify_prose(&prose, &master, &aliases, &mut last_url));
             prose.clear();
             if in_fence {
-                // Closing fence: the opening line (whatever its language tag
-                // was) has already been written, so only the content and
-                // the real closing line remain. A run transcript gets its
-                // `§`-style citations linked; anything else passes through
-                // byte for byte.
+                // Closing fence. The opening line is already written. A run transcript
+                // gets its `§` citations linked; anything else passes through byte for byte.
                 if is_run_fence {
                     let linkified = linkify_prose(&fence_content, &master, &aliases, &mut last_url);
                     out.push_str(&linkified);
@@ -204,12 +191,9 @@ pub fn linkify_citations(markdown: &str) -> String {
     out
 }
 
-/// `Source::TeXWeb.url()`, pinned to `section`'s own line via
-/// [`tex_web_section_line`] (the table `Ref::url()` uses for
-/// the same citations found structurally, in a `Rule`'s `references`).
-/// Falls back to the whole file when the number is not a real module (a
-/// version number the citation regex picked up, say), so a citation always
-/// still resolves.
+/// `Source::TeXWeb.url()`, pinned to the section's line via [`tex_web_section_line`] (as
+/// `Ref::url()` does for citations found in a `Rule`'s `references`). Falls back to the
+/// whole file when the number is no real module (a version number the regex picked up).
 fn tex_web_url(section: u32) -> String {
     match tex_web_section_line(section) {
         Some(line) => format!("{}#L{line}", Source::TeXWeb.url()),

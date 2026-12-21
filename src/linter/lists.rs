@@ -1,7 +1,5 @@
-//! Lists: an `itemize` whose every `\item` carries its own label is the
-//! list LaTeX already has for those labels. Counted labels (`1.`, `(b)`,
-//! `iii)`) are an `enumerate`, labels of words a `description`. Read from the
-//! source of each list the run entered.
+//! Lists whose labels name their kind: counted labels (`1.`, `(b)`, `iii)`) mean an
+//! `enumerate`, labels of words a `description`. Read from each list's source.
 
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{Catcode, CatcodeTable, Span, Tok};
@@ -77,8 +75,7 @@ fn lists(report: &Report, name: &str) -> Vec<(List, std::rc::Rc<Text>, String)> 
     out
 }
 
-/// The list whose `\begin` stands at `begin`, its items at its own depth: the commands the run
-/// read as spelled ([`View::read_as_lexed`]).
+/// The list whose `\begin` stands at `begin`. Commands count as the run read them ([`View::read_as_lexed`]).
 fn read(text: &Text, view: &View, begin: Span) -> Option<List> {
     let mut scan = Scan::at(text, Pos::new(begin.line, begin.col), CatcodeTable::latex())?;
     let head = scan.advance()?;
@@ -120,8 +117,7 @@ fn read(text: &Text, view: &View, begin: Span) -> Option<List> {
     None
 }
 
-/// What a label shows, command names left out, and where each shown
-/// character stands in the label's source.
+/// What a label shows, without command names, and where each shown character stands.
 fn shown(label: &str) -> (Vec<char>, Vec<usize>) {
     let (mut chars, mut at, mut name) = (Vec::new(), Vec::new(), false);
     let mut iter = label.char_indices().peekable();
@@ -193,8 +189,8 @@ fn to_roman(mut n: u32) -> String {
     out
 }
 
-/// Labels that count: each the same text around a counter of one style,
-/// one up from the label before. The enumitem label (`(\alph*)`) and the first value.
+/// Labels that count: the same text around a counter of one style, one up from the last.
+/// Returns the enumitem label (`(\alph*)`) and the first value.
 fn counted(labels: &[&str]) -> Option<(String, u32)> {
     let parts: Vec<_> = labels.iter().map(|l| (l, shown(l))).collect();
     STYLES.into_iter().find_map(|style| {

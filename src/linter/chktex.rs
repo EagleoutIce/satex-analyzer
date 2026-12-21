@@ -1,6 +1,6 @@
-//! chktex's warnings, so the documentation can state which satex rule
-//! covers each one instead of a table kept by hand.  Numbers, wording and
-//! default state are chktex's own (ChkTeX 1.7.9 manual, § 8).
+//! chktex's warnings, so the docs state which satex rule covers each one instead
+//! of a hand-kept table. Numbers, wording and default state are chktex's own
+//! (ChkTeX 1.7.9 manual, § 8).
 
 use serde_json::json;
 

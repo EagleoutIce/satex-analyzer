@@ -1,5 +1,5 @@
-//! Hyphen, en-dash and em-dash, read off the characters the run set rather
-//! than off the source: a dash a macro produced is checked like any other.
+//! Hyphen, en-dash and em-dash, read off the characters the run set, not the
+//! source: a dash a macro produced is checked like any other.
 
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::Span;

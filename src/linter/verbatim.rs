@@ -1,16 +1,11 @@
-//! What the run read verbatim, derived from the run itself: opening a
-//! verbatim environment changes the category code of `\`, so an
-//! `OccKind::Catcode` occurrence for `\` at the span of a
-//! `OccKind::BeginEnvironment` is a body nothing in which was read as TeX.
-//! The same occurrence without a begin is an inline reader (`\verb`,
-//! `\lstinline`), which finishes on its own line, or at its brace (`\url`).
+//! Verbatim text, from the run itself: a verbatim environment changes the category code of `\`, so a
+//! `OccKind::Catcode` occurrence for `\` at a `OccKind::BeginEnvironment` span is a body nothing in which was read as TeX.
+//! Without a begin it is an inline reader (`\verb`, `\lstinline`), which ends on its line, or at its brace (`\url`).
 //!
-//! Text read this way is program text, not prose, so every rule about
-//! typography has to leave it alone.  [`crate::linter::text::View::verbatim`]
-//! is how a rule asks, and it is built once per lint run.
+//! Such text is program text, not prose, so typography rules skip it. [`crate::linter::text::View::verbatim`]
+//! is how a rule asks; it is built once per lint run.
 //!
-//! What an undefined command or environment leaves on the page is program
-//! text too: [`code`] adds it, so the rules skip both the same way.
+//! What an undefined command or environment leaves on the page is program text too: [`code`] adds it.
 
 use crate::fixed::{HashMap, HashSet};
 use std::rc::Rc;
@@ -45,8 +40,7 @@ pub fn files(analysis: &Analysis, sources: &Sources) -> Vec<File> {
     out
 }
 
-/// An environment the run read verbatim, found by the category code of `\`
-/// changing as it opened, so nothing in its body was read as TeX.
+/// An environment the run read verbatim: the category code of `\` changed as it opened.
 pub struct Verbatim {
     pub file: FileId,
     pub name: String,
@@ -57,13 +51,11 @@ pub struct Verbatim {
     pub after: u32,
 }
 
-/// What the run read verbatim: the environments, and the places an inline
-/// reader such as `\verb` started.
+/// What the run read verbatim: the environments, and where inline readers such as `\verb` start.
 #[derive(Default)]
 pub struct Verbatims {
     pub bodies: Vec<Verbatim>,
-    /// A `\verb` and its kin: from this column to the closing delimiter
-    /// (to the end of the line when none is found) nothing was read as TeX.
+    /// A `\verb` and kin: from this column to the closing delimiter (or the line's end) nothing was read as TeX.
     /// One entry per line: only a braced argument goes on past its first.
     pub inline: Vec<(FileId, u32, u32, u32)>,
 }
@@ -109,9 +101,8 @@ pub fn verbatims(analysis: &Analysis, files: &[File]) -> Verbatims {
             }));
             continue;
         };
-        // A body the run expanded a typed command in was read as TeX: `\` was
-        // sanitized for a moment only (biblatex reading its `.bbl` at
-        // `\begin{document}`).
+        // A body that expanded a typed command was read as TeX: `\` was sanitized only for a moment
+        // (biblatex reading its `.bbl` at `\begin{document}`).
         if let Some((to, after)) = closing(text, name, span.line)
             && !(span.line + 1..to).any(|line| read.contains(&(span.file, line)))
         {
@@ -121,9 +112,8 @@ pub fn verbatims(analysis: &Analysis, files: &[File]) -> Verbatims {
     out
 }
 
-/// The line and the column just past an inline reader's argument: `\name`, a star, `[…]`, then
-/// `{…}`, which may go on to the paragraph's end, or a text between two equal delimiters on the
-/// line.  `None` when the source does not spell it so.
+/// The line and column just past an inline reader's argument: `\name`, a star, `[…]`, then `{…}`
+/// (which may run to the paragraph's end) or a text between two equal delimiters on the line. `None` otherwise.
 fn reader_end(text: &Text, line: u32, col: u32) -> Option<(u32, u32)> {
     let chars: Vec<char> = text.line(line).chars().collect();
     let mut i = col.checked_sub(1)? as usize;
@@ -247,10 +237,8 @@ pub fn undefined_environment(message: &str) -> Option<&str> {
     Some(&rest[..rest.find(" undefined")?])
 }
 
-/// [`map`], and what undefined commands and environments leave behind.
-/// Nobody knows what TeX should make of those characters, so they are
-/// unknown code and not the author's prose.
-/// The first: what the run read verbatim alone.
+/// The verbatim bodies, and those plus what undefined commands and environments leave behind
+/// (unknown code, not prose: nobody knows what TeX makes of those characters).
 pub fn code(analysis: &Analysis, sources: &Sources) -> (Bodies, Bodies) {
     let mut out = match any(analysis) {
         true => verbatims(analysis, &files(analysis, sources)),
@@ -361,7 +349,7 @@ fn statement_end(text: &Text, at: Span) -> (u32, u32) {
 
 /// Where the arguments of the command at `at` end: past its name, a star,
 /// and the `{…}` and `[…]` that follow with nothing between, however many
-/// lines one takes.  What stands after them (`\todo{x})`) is the author's text.
+/// lines one takes. What stands after them (`\todo{x})`) is the author's text.
 fn arguments_end(text: &Text, at: Span) -> (u32, u32) {
     // The group open now: its closer and the braces open inside it.
     let mut group: Option<(char, u32)> = None;

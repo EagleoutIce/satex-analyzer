@@ -1,6 +1,6 @@
-//! Spacing: what the run turned into glue, and what it swallowed.  Every
-//! rule here reads `facts.spaces` and the characters the document set, so a
-//! space that never reached the page is never reported.
+//! Spacing: what the run turned into glue, and what it swallowed. Rules read
+//! `facts.spaces` and the document's characters, so a space that never reached
+//! the page is never reported.
 
 use crate::fixed::{HashMap, HashSet};
 use std::rc::Rc;
@@ -217,9 +217,8 @@ Fix by moving the space to the other side of the parenthesis.",
     },
 ];
 
-/// The `)` of a call `name(a, b)` whose `(` stands at `open`: right after
-/// a name, around a list of single words or none, on one line.  Prose sets
-/// a space in front of a parenthesis, and a parenthetical is not a list.
+/// The `)` of a call `name(a, b)` whose `(` stands at `open`: right after a name, around a list of
+/// single words or none, on one line. Prose sets a space before a parenthesis, so a parenthetical is no list.
 fn call(view: &View, open: usize) -> Option<usize> {
     let name = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
     if view.char_at(open)? != '(' || !open.checked_sub(1).and_then(|k| view.char_at(k)).is_some_and(name) {
@@ -236,9 +235,8 @@ fn glue(modes: Modes) -> bool {
     !modes.is_empty() && modes.within(Modes::ANY_HORIZONTAL)
 }
 
-/// The space token standing right before `span`: the run of spaces in front
-/// of it, or the end of the line above, with the modes it was read in and
-/// how many columns it covers.
+/// The space token right before `span`: the run of spaces in front of it, or the end of the line
+/// above, with the modes it was read in and how many columns it covers.
 fn space_before(analysis: &Analysis, source: &Text, span: Span) -> Option<(Span, u32, Modes)> {
     let line = source.columns(span.line);
     let mut start = span.col;
@@ -250,15 +248,13 @@ fn space_before(analysis: &Analysis, source: &Text, span: Span) -> Option<(Span,
         let found = analysis.facts.spaces.get(&at);
         return found.filter(|_| start < span.col).map(|modes| (at, span.col - start, *modes));
     }
-    // tex.web § 348: leading spaces give no token, so the end of the line
-    // above is the space in front.
+    // tex.web § 348: leading spaces give no token, so the line end above is the space.
     let above = span.line.checked_sub(1).filter(|line| *line > 0)?;
     let at = Span { file: span.file, line: above, col: source.columns(above).len() as u32 + 1 };
     analysis.facts.spaces.get(&at).map(|modes| (at, 1, *modes))
 }
 
-/// [`space_before`] `span` where it became glue in prose, with the path
-/// and text of the file it stands in.
+/// [`space_before`] `span` where it became glue in prose, with the file path and text it stands in.
 fn glue_before(report: &Report, span: Span) -> Option<(String, Rc<Text>, Span, u32)> {
     let (path, source) = report.edits().text(span.file)?;
     let (at, width, modes) = space_before(report.analysis, &source, span)?;
@@ -274,8 +270,7 @@ fn write_over(path: &str, at: Span, width: u32, with: &str) -> Vec<Edit> {
     }]
 }
 
-/// The column of the character right after the control word or active
-/// character standing at `col`.
+/// The column after the control word or active character at `col`.
 fn command_end(line: &[char], col: u32) -> u32 {
     let mut end = col as usize;
     if line.get(end - 1) == Some(&'\\') {
@@ -373,8 +368,7 @@ fn command_terminated_space(report: &mut Report) {
     }
 }
 
-/// The sites whose preceding space a rule checks, each with the word the
-/// message calls it by.
+/// The sites whose preceding space a rule checks, with the word their message uses.
 fn sites(
     analysis: &Analysis,
     view: &View,
@@ -384,9 +378,8 @@ fn sites(
 ) -> Vec<(Span, String)> {
     let mut seen: HashSet<Span> = HashSet::default();
     let mut out = Vec::new();
-    // A command the document defines around a listed one is a wrapper: it
-    // stands where the word in front of the number does, not the number.
-    // One whose body opens with the listed command sets the number first.
+    // A wrapper stands where the word before the number does; one whose body opens with the listed
+    // command sets the number first.
     let opens = |d: &&crate::analysis::facts::Definition| {
         d.mac.as_ref().and_then(|m| m.replacement_text.first()).and_then(|t| t.cs()).is_some_and(|cs| {
             let name = analysis.interner.cs(cs);
@@ -395,9 +388,8 @@ fn sites(
     };
     let mut own: HashSet<Sym> = HashSet::default();
     let mut called: HashMap<Span, Sym> = HashMap::default();
-    // the places of the listed commands (robust `\ref` calls its inner `\ref ` there too): `ties.before: []`
-    // asks for no tie at all
-    // a document command whose body opens with a listed one (`\secref` around `\ref`) counts as listed
+    // Listed commands also match where their body opens with one (`\secref` around `\ref`, robust
+    // `\ref`'s inner `\ref `). `ties.before: []` asks for no tie at all.
     let openers: HashSet<Sym> =
         analysis.facts.defs.iter().filter(|d| view.document(d.span.file) && opens(d)).map(|d| d.name).collect();
     let listed: HashSet<Span> = (analysis.facts.expansions.iter())
@@ -479,9 +471,8 @@ fn missing_nonbreaking_space(report: &mut Report) {
     }
 }
 
-/// Whether `~` is the format's tie wherever the document reads it: active at the end, and the
-/// document neither defined it nor changed its category, but in a verbatim reader (which also
-/// makes `\\` no escape). Else a written `~` may print a tilde.
+/// Whether `~` is the format's tie wherever the document reads it: active at the end, not defined or
+/// recategorized by the document, and in a verbatim reader (which also makes `\\` no escape). Else `~` may print a tilde.
 fn tie_holds(analysis: &Analysis) -> bool {
     let own = |s: Span| analysis.project_file(s.file);
     let occurrences = || analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Catcode && own(o.span));
@@ -507,8 +498,7 @@ fn abbreviation(view: &View, index: usize) -> String {
     view.slice(start..index + 1).to_string()
 }
 
-/// Whether the character at `index` is a space token the run turned into
-/// glue in text the author wrote.
+/// Whether the character at `index` is a space the run turned into glue in author text.
 fn plain_space(report: &Report, index: usize) -> bool {
     let view = report.text();
     let Some(span) = view.span(index) else { return false };
@@ -518,8 +508,7 @@ fn plain_space(report: &Report, index: usize) -> bool {
         && glue(view.modes(index))
 }
 
-/// `\frenchspacing`: the run left the period's `\sfcode` at 1000, so it
-/// sets a word space everywhere.
+/// `\frenchspacing`: the period's `\sfcode` stayed 1000, so it sets a word space everywhere.
 fn french_spacing(analysis: &Analysis) -> bool {
     let name = format!("{}sfcode.", crate::engine::exec::CODE);
     analysis.interner.lookup(&name).is_some_and(|sym| analysis.env.value(sym).as_int() == Some(1000))
@@ -537,12 +526,10 @@ fn sentence_spacing(report: &mut Report) {
             continue;
         }
         let before = i.checked_sub(1).and_then(|k| view.text_char(k));
-        // What follows in another box (an `\item` label) or paragraph is
-        // not the rest of this sentence.
+        // Text after a box (an `\item` label) or paragraph is not the rest of this sentence.
         let next = view.text_char(i + 2).filter(|_| view.beside(i + 1) && view.beside(i + 2));
         let (Some(before), Some(after)) = (before, next) else { continue };
-        // tex.web § 1034: two capitals hold the space factor below 1000, so
-        // the period cannot raise it and the space stays a word space.
+        // tex.web § 1034: two capitals keep the space factor below 1000, so the space stays a word space.
         let capitals = before.is_uppercase()
             && i >= 2
             && view.char_at(i - 2).is_some_and(char::is_uppercase)
@@ -551,9 +538,8 @@ fn sentence_spacing(report: &mut Report) {
         let word = view.word_before(i).to_string();
         let spelled = abbreviation(view, i);
         let listed = report.analysis.settings.conventions.ties.abbreviations.contains(&spelled);
-        // A lowercase word is evidence of a sentence running on only where it follows the space
-        // in the same line and group: after a line break or a brace (`\textcolor{…}{henlo}`)
-        // the source no longer says the two belong to one sentence.
+        // A lowercase word continues the sentence only if it follows the space on the same line and in the
+        // same group: after a line break or a brace (`\textcolor{…}{henlo}`) it does not.
         let runs_on = (before.is_lowercase() || before.is_numeric())
             && after.is_lowercase()
             && view.joined(i + 2)
@@ -564,8 +550,7 @@ fn sentence_spacing(report: &mut Report) {
         } else if listed || runs_on {
             let message =
                 format!("wrong space after the period: `{spelled}` set a sentence space, where the sentence runs on");
-            // `\ ` is a control space: the fix names it with its period, since
-            // a lone backslash reads as a typo.
+            // `\ ` is a control space: the fix names it with its period, as a lone backslash reads as a typo.
             let fix = format!(r"write `{spelled}\ ` (a control space), so the space stays a word space");
             findings.push(Rewrite::new(i + 1..i + 2, "interword", message, r"\ ").fix(fix));
         }
@@ -578,10 +563,8 @@ fn sentence_spacing(report: &mut Report) {
 /// What closes a word's bracket or quotation before a sentence's mark.
 const CLOSERS: &str = ")]'\"’”»›";
 
-/// Whether the period at `index` ends a sentence although a lowercase word
-/// follows, a missing capital (`sentence-capital`) and no abbreviation: in a
-/// language that capitalizes, after a word of four letters or more that
-/// holds no period and that no list names.
+/// Whether the period at `index` ends a sentence although a lowercase word follows (`sentence-capital`):
+/// not an abbreviation, in a capitalizing language, after a word of four or more letters with no period and in no list.
 fn ends_sentence(report: &Report, index: usize) -> bool {
     let (analysis, view) = (report.analysis, report.text());
     let spelled = abbreviation(view, index);
@@ -596,8 +579,7 @@ fn ends_sentence(report: &Report, index: usize) -> bool {
     capitalizes(report, index) && view.char_at(index) == Some('.') && (closed || word)
 }
 
-/// Whether the language the character at `index` was set in (`\languagename` then) starts
-/// sentences with a capital.
+/// Whether the language at `index` (`\languagename` then) starts sentences with a capital.
 fn capitalizes(report: &Report, index: usize) -> bool {
     let languages = &report.analysis.settings.lints.sentence_capital.languages;
     let language = report.text().font(index).map(|f| f.language.trim());
@@ -659,8 +641,7 @@ fn sentence_capital(report: &mut Report) {
     }
 }
 
-/// A space the document should have written some other way.  A control
-/// word swallows the space after it, so the fix names the command alone.
+/// A space the document should write another way. A control word swallows the space after it, so the fix names the command alone.
 fn rewrite_space(range: std::ops::Range<usize>, name: &str, message: String, want: &str) -> Rewrite {
     Rewrite::new(range, name, message, want).fix(format!("write `{}`", want.trim_end()))
 }
@@ -690,8 +671,7 @@ fn space_before_punctuation(report: &mut Report) {
     let mut findings = Vec::new();
     for (at, mark) in view.find(|c| PUNCTUATION.contains(c)) {
         let Some(i) = at.checked_sub(1).filter(|i| *i > 0) else { continue };
-        // The mark must have been set straight after the space: a command
-        // between the two left the page unlike what the text reads.
+        // The mark must follow the space directly: a command between them changes the page.
         if view.char_at(i - 1) == Some(' ') || !view.joined(i + 1) {
             continue;
         }
@@ -750,8 +730,7 @@ fn double_space(report: &mut Report) {
             Fix::new("delete the ordinary space", Applicability::Safe, Some(write_over(&path, at, width, ""))),
         );
     }
-    // Two glues in a row with nothing between them in the source: chktex's
-    // warning 30, which is off by default there.
+    // Two glues in a row with nothing between them: chktex's warning 30, off by default there.
     let mut pairs = Vec::new();
     for (i, _) in view.find(|c| c == ' ') {
         if i == 0 || view.char_at(i - 1) != Some(' ') || !plain_space(report, i) || !plain_space(report, i - 1) {
@@ -760,8 +739,7 @@ fn double_space(report: &mut Report) {
         let (Some(first), Some(second)) = (view.span(i - 1), view.span(i)) else { continue };
         let Some((_, source)) = edits.text(first.file) else { continue };
         let line = source.columns(first.line);
-        // Only a group stands between them: a tie is the other rule's, and
-        // a command may have taken the glue back with \unskip.
+        // Only a group between them: a tie is the other rule's, and \unskip may have taken the glue back.
         let between = line.get(first.col as usize..second.col as usize - 1);
         if first.line != second.line || !between.is_some_and(|gap| gap.iter().all(|c| matches!(c, '{' | '}'))) {
             continue;
@@ -805,9 +783,7 @@ fn parenthesis_spacing(report: &mut Report) {
             true => i.checked_sub(1),
             false => Some(i + 1),
         };
-        // A word with a part in parentheses, `file(s)`, `f(x)` or
-        // `(re)executed`, is one word: its parentheses hold no space.  A
-        // one-letter prefix is a label (`(c)three`).
+        // A word with a parenthesized part (`file(s)`, `f(x)`, `(re)executed`) is one word. A one-letter prefix is a label (`(c)three`).
         let partner = |k: usize| match view.char_at(k) {
             Some(')') if open => Some(true),
             Some('(') if !open => Some(i - k > 2),

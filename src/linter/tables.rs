@@ -124,8 +124,7 @@ fn tables(report: &Report) -> Vec<Table> {
     out
 }
 
-/// The table whose `\begin` stands at `begin`, when its source reads as one: its cell ends and
-/// commands where the run read them as spelled ([`View::read_as_lexed`]).
+/// The table at `begin`, if its source reads as one. Cell ends and commands count as the run read them ([`View::read_as_lexed`]).
 fn read(text: &Text, view: &View, begin: Span, skip: usize) -> Option<Table> {
     let mut scan = Scan::at(text, Pos::new(begin.line, begin.col), CatcodeTable::latex())?;
     let head = scan.advance()?;
@@ -149,7 +148,7 @@ fn read(text: &Text, view: &View, begin: Span, skip: usize) -> Option<Table> {
             Tok::Cs(_) => Some(scan.name(&lexeme)),
             _ => None,
         };
-        // What the run did not read as spelled (`\verb|&|`, `\end@x` under `\makeatletter`) is cell text.
+        // Not read as spelled (`\verb|&|`, `\end@x`) is cell text.
         if structure.is_some_and(|name| !view.read_as_lexed(begin.file, lexeme.start, name)) {
             cell.get_or_insert(lexeme.start);
             continue;
@@ -206,8 +205,7 @@ fn cell_text(text: &Text, start: Option<Pos>, end: Pos) -> (String, Pos) {
     (text.slice(start, end).unwrap_or_default().trim().to_string(), start)
 }
 
-/// A row whose cells line up with the columns: none spans several, and the
-/// empty last line after a final `\\` is none.
+/// A row whose cells line up with the columns: none spans several, and an empty last line is no row.
 fn push_row(table: &mut Table, row: Vec<(String, Pos)>, spans: bool) {
     let empty = row.iter().all(|(text, _)| text.is_empty());
     table.lines += usize::from(!empty);
@@ -304,10 +302,8 @@ fn number(cell: &str, unit_length: usize) -> Option<Number> {
     }
 }
 
-/// Each column of numbers: its number, type and numbers with where the
-/// first stands, and its header. A column is one of numbers when, below the
-/// rows heading it, every cell that has text is a number, two or more: two
-/// can already stand apart.
+/// Each column of numbers: its number, type, numbers with their positions, and header.
+/// A column counts when every filled cell below its header is a number, two or more.
 fn number_columns(
     table: &Table,
     conv: &crate::project::config::Tables,
@@ -376,7 +372,7 @@ fn inconsistent_precision(report: &mut Report) {
             let message = format!(
                 "numeric column {column} mixes {low} to {high} decimal places: give every number one precision"
             );
-            // A type the rule does not know may round: only a package that knows it keeps the finding.
+            // Unknown types may round: only known ones keep the finding.
             let keep = matches!(kind.as_str(), "l" | "c" | "r" | "p" | "X" | "D");
             let subject = Subject::Precision { kind: &kind, column, low, high };
             let fix = Some("round them by hand".to_string());

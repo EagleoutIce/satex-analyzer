@@ -33,11 +33,10 @@ Fix by loading `\\usepackage{siunitx}` and writing `\\qty{⟨number⟩}{⟨unit�
     run: hand_set_quantity,
 }];
 
-/// siunitx's macros for a symbol, reading a prefix off it when it has one,
-/// the longest prefix first so that `da` is read before `d`. A unit TeX itself
-/// names (tex.web § 458) is that length: `12pt` is no picotonne. It reads as SI
-/// only in a metric family, where another of TeX's units splits onto the same
-/// symbol with another prefix (`cm` and `mm`).
+/// siunitx's macros for a symbol, reading a prefix off it when it has one, the
+/// longest first (`da` before `d`). A unit TeX itself names (tex.web § 458) is
+/// that length: `12pt` is no picotonne. It reads as SI only in a metric family,
+/// where another of TeX's units splits onto the same symbol (`cm` and `mm`).
 fn siunitx(units: &crate::project::config::Units, unit: &str) -> Option<String> {
     if let Some(unit) = units.symbols.get(unit) {
         return Some(unit.clone());
@@ -113,8 +112,8 @@ fn hand_set_quantity(report: &mut Report) {
         .facts
         .quantities
         .iter()
-        // Set on every run (a path that lost track of a key may typeset a
-        // length no real run does), in the document's own text, not a count.
+                // Set on every run, in the document's own text: a path that lost track of a key
+                // may typeset a length no real run does.
         .filter(|q| {
             q.certain
                 && document(q.span.file)

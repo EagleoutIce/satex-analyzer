@@ -1,8 +1,7 @@
-//! `texlive-compat`: what the document uses that some TeX Live release in
-//! the configured range lacks. The answers come from the version database
-//! ([`crate::tlver`]), built from real releases, never from a table here.
-//! Each release answers yes, no or unknown, and only a definite no is a
-//! warning: what the database cannot answer is one info, never "ok".
+//! `texlive-compat`: what the document uses that some TeX Live release in the
+//! configured range lacks. Answers come from the version database ([`crate::tlver`]),
+//! never from a table here. Each release answers yes, no or unknown. Only a definite
+//! no warns, and unknown is one info, never "ok".
 
 use std::collections::HashSet;
 
@@ -166,8 +165,7 @@ fn digits(date: &str) -> String {
     date.chars().filter(char::is_ascii_digit).collect()
 }
 
-/// The braced arguments of a call in the document's files that runs the
-/// format's version test: their code is chosen per release by the document.
+/// The braced arguments of a document call to the format's version test: the document picks their code per release.
 struct Guard {
     file: crate::engine::tex::FileId,
     from: Pos,
@@ -250,10 +248,9 @@ pub fn unverified(rows: &[Row], set: VerSet) -> (Vec<&Row>, Vec<usize>) {
     (rows, versions)
 }
 
-/// Runs, on this installation, the packages and classes the document loaded from it
-/// that no layer of the database has run yet ([`crate::tlver::extract::on_demand`]):
-/// their cells for this release are then computed, not unknown. Only for `satex
-/// compat`: a lint never runs anything.
+/// Runs the packages and classes the document loaded from this installation that no database
+/// layer has run yet ([`crate::tlver::extract::on_demand`]), so their cells are computed, not
+/// unknown. Only `satex compat` does this: a lint never runs anything.
 pub fn complete(analysis: &Analysis) -> Result<(), String> {
     let settings = &analysis.settings;
     let Some(cache) = settings.cache.dir.clone().or_else(crate::caches::format::default_cache_dir) else {

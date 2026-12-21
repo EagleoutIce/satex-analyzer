@@ -122,15 +122,12 @@ fn emitter(detail: &str) -> &'static str {
     }
 }
 
-/// Every payload in run order, parsed by what it is, alongside the construct
-/// that wrote it.  A literal the interpreter reaches by more than one path is
-/// recorded once per path (not `certain`), under the same graph node and call site: only
-/// the first of those is real content. One macro's literal used at many
-/// call sites (accsupp's `\EndAccSupp`) is one node, but a payload at each.
-/// Payloads of nested macros share the outermost call site, so a repeat is
-/// recognized as a whole: a site's sequence that repeats its own prefix
-/// whole (`B E B E`) is one pass, while `B B E E` or `B E B` is not a
-/// repeat of anything.
+/// Every payload in run order, parsed by what it is, with the construct that wrote it. A literal
+/// reached by several paths is recorded once per path (not `certain`), under one graph node and call
+/// site, and only the first is real content. One macro's literal at many call sites (accsupp's
+/// `\EndAccSupp`) is one node with a payload each. Nested macros share the outermost call site, so a
+/// site's sequence that repeats its own prefix whole (`B E B E`) is one pass; `B B E E` and `B E B`
+/// repeat nothing.
 fn payloads(analysis: &Analysis) -> impl Iterator<Item = (usize, Span, &'static str, Payload<'_>)> {
     let pdf: Vec<_> = analysis.facts.occurrences.iter().enumerate().filter(|(_, o)| o.kind == OccKind::Pdf).collect();
     let mut sites: crate::fixed::HashMap<Span, Vec<usize>> = Default::default();

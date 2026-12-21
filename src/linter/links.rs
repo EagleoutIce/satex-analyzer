@@ -1,7 +1,7 @@
-//! The links a document and its bibliography give: URLs of `\url` and `\href`, DOIs of
-//! `\doi`, and the `url`, `doi` and `eprint` fields of the cited entries. Offline: what is
-//! wrong with one as written, and whether the style prints it once, twice or not at all.
-//! With `lints.links.network` in the user's own config: whether it still leads somewhere.
+//! Links of a document and its bibliography: `\url` and `\href` URLs, `\doi` DOIs, and the
+//! `url`, `doi` and `eprint` fields of cited entries. Offline: what is wrong with one as
+//! written, and whether the style prints it once, twice or not at all. With `lints.links.network`
+//! set: whether it still leads somewhere.
 
 use std::collections::HashMap;
 
@@ -283,7 +283,7 @@ struct Field {
 }
 
 /// The links of `e`: `url`, `doi`, an `eprint` whose type `lints.links.eprint` resolves, and
-/// the `\url{…}` and `\doi{…}` in other fields (`howpublished`, `note`).
+/// `\url{…}` and `\doi{…}` in other fields (`howpublished`, `note`).
 fn fields(e: &Entry, cfg: &LinkRules) -> Vec<Field> {
     let mut out = Vec::new();
     let archive = bibdb::field(e, "eprinttype").or_else(|| bibdb::field(e, "archiveprefix"));
@@ -316,8 +316,8 @@ fn fields(e: &Entry, cfg: &LinkRules) -> Vec<Field> {
 }
 
 /// Whether the style prints `field` of `e`, with what would print it: `Some((false, how))`
-/// where it does not. `None` where the run does not say: biblatex's option is no toggle of
-/// the style, or the `.bst` has no function for the type.
+/// where it does not. `None` where the run does not say (biblatex's option is no style toggle,
+/// or the `.bst` has no function for the type).
 fn printed(analysis: &Analysis, bib: &Bib, e: &Entry, field: &str) -> Option<(bool, String)> {
     let model = &bib.model;
     if crate::analysis::machine::loaded(analysis, "biblatex") {
@@ -549,8 +549,8 @@ fn unprinted_link(report: &mut Report) {
     });
 }
 
-/// The answers of the hosts to every link, `None` with the network off. The editor waits
-/// for none: answers that come later are there at its next lint.
+/// The hosts' answer to every link, `None` with the network off. The editor waits for none:
+/// late answers arrive at its next lint.
 fn checked(report: &Report) -> Option<(Vec<Written>, HashMap<Probe, Answer>)> {
     let analysis = report.analysis();
     let cfg = &analysis.settings.lints.links;
@@ -579,7 +579,7 @@ fn checked(report: &Report) -> Option<(Vec<Written>, HashMap<Probe, Answer>)> {
     Some((written, net::answers(&probes, &setup, std::time::Duration::from_secs(wait.into()))))
 }
 
-/// The characters a DOI keeps percent-encoded in a resolver URL (the DOI Handbook, 2.5.2.4).
+/// The characters a DOI keeps percent-encoded in a resolver URL (DOI Handbook 2.5.2.4).
 const ENCODE: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
     .add(b' ')
     .add(b'"')
@@ -595,8 +595,7 @@ const ENCODE: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
     .add(b'|')
     .add(b'\\');
 
-/// What [`checked`] asks of `link`: its host, or the resolver for a DOI. None for what is
-/// no web link or no DOI.
+/// What [`checked`] asks of `link`: its host, or the resolver for a DOI. None for non-web links and non-DOIs.
 fn probe(link: &str, doi: bool, cfg: &LinkRules) -> Option<Probe> {
     if doi {
         let d = net::doi(link).filter(|d| net::valid_doi(d))?;
@@ -608,8 +607,7 @@ fn probe(link: &str, doi: bool, cfg: &LinkRules) -> Option<Probe> {
     (web && net::url_fault(url, false).is_none()).then(|| Probe { url: url.into(), first: false })
 }
 
-/// Runs `say` on the answer to every link: the document's at their calls, the entries' at
-/// their citations.
+/// Runs `say` on the answer to every link: the document's at their calls, the entries' at their citations.
 fn network(report: &mut Report, say: impl Fn(&Answer, &str, bool) -> Option<(Severity, String, Option<String>)>) {
     let Some((written, answers)) = checked(report) else { return };
     let cfg = report.analysis().settings.lints.links.clone();
