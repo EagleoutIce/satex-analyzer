@@ -17,6 +17,12 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Playground
 
+- `fix` **Format-aware writing.** Ctrl+B, Ctrl+M and the Format and Insert menus wrote `\textbf`, `\(` or environments into plain TeX files, and now write `{\bf …}`, `$…$` or nothing. [`fb81022`](https://github.com/EagleoutIce/satex-analyzer/commit/fb81022)
+- `fix` **Package loads.** Shapes, tips, presets and the Format menu wrote commands whose package or TikZ library they could not load, and a commented `\begin{document}` cut the preamble. [`fb81022`](https://github.com/EagleoutIce/satex-analyzer/commit/fb81022)
+- `fix` **Run-aware writers.** Extract to `\newcommand` took names the run defines, Blackboard bold added amssymb under unicode-math, and color changes did not load xcolor for `\colorlet`. [`fb81022`](https://github.com/EagleoutIce/satex-analyzer/commit/fb81022)
+- `fix` **Plain TeX formulas.** A drawn or composed formula in plain TeX was written with `\frac` and `\(…\)` instead of `\over` and `$…$`. [`fb81022`](https://github.com/EagleoutIce/satex-analyzer/commit/fb81022)
+- `fix` **Escaped imports.** GitHub and CITATION.cff imports did not escape `_ & % #`, and a font size the fonts lack was set at the nearest size instead of loading anyfontsize. [`fb81022`](https://github.com/EagleoutIce/satex-analyzer/commit/fb81022)
+- `fix` **Special glyphs.** Typing or importing `<`, `>`, `|` or `"` gave ¡ or ¿ under OT1 or set off a babel shorthand, and now writes `\textless{}` and its kin. [`fb81022`](https://github.com/EagleoutIce/satex-analyzer/commit/fb81022)
 - `feat` **Document information.** One dialog edits the title, author and date, the PDF's title, author, subject and keywords, and its language. [`e2de6f8`](https://github.com/EagleoutIce/satex-analyzer/commit/e2de6f8) [`8e61244`](https://github.com/EagleoutIce/satex-analyzer/commit/8e61244)
 - `feat` **Figures by hand.** The TikZ editor's new Draw tool (D) turns a pen stroke into a line, arrow, box, circle or curve in the picture's own style. [`51aa7a1`](https://github.com/EagleoutIce/satex-analyzer/commit/51aa7a1)
 - `feat` **Formulas by hand.** In Draw a symbol, ∑ (F) reads a whole drawn formula, with scripts, fractions and roots, and offers other readings of each symbol. [`51aa7a1`](https://github.com/EagleoutIce/satex-analyzer/commit/51aa7a1)
