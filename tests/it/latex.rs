@@ -4064,6 +4064,47 @@ fn a_brace_or_math_shift_between_rows_begins_a_row() {
     assert!(!codes.iter().any(|c| c == "recursion-widened"), "{codes:?}");
 }
 
+/// tex.web §§ 774, 791: each cell of an `\halign` is a group of its own, ended at its `&` or
+/// `\cr` (not at `\span`), so a local `\def` in a cell, omitted or not, is gone in the next
+/// one. Bug pinned: satex ran the cells in the alignment's one group, and a `\let` an omitted
+/// last cell made (LaTeX's `\\` peeking the next row's `&` into `\@let@token`) reached the next
+/// row, where `\color` in a `>{…}` template read `\@let@token` as an `&` ending its cell:
+/// "Extra alignment tab", "Missing {" that `pdflatex` never raised.
+#[test]
+fn a_cell_is_a_group_of_its_own() {
+    if !installed() {
+        return;
+    }
+    assert_body(
+        r"\documentclass{article}
+\begin{document}
+\def\a{o}\def\seen{}
+\setbox0\vbox{\halign{#&#&#\cr
+  \def\a{x}\xdef\seen{\seen\a}&\xdef\seen{\seen\a}\def\a{y}\span\xdef\seen{\seen\a}\def\a{z}\cr
+  \omit\xdef\seen{\seen\a}\let\a\relax\cr\noalign{\xdef\seen{\seen\a}}}}
+\xdef\result{\seen}
+\end{document}",
+        "result",
+        "xoyoo",
+    );
+    for body in [
+        r"\begin{tabular}{l >{\color{gray}}r}
+\multicolumn{2}{c}{A}\\
+& z\\
+\end{tabular}",
+        r"\begin{tabular}{cccc}
+  & \multicolumn{3}{c}{x}\\
+  & & A & B\\
+  \multirow{2}{*}{L} & A\\
+\end{tabular}",
+    ] {
+        let analysis = analyze(&format!(
+            "\\documentclass{{article}}\n\\usepackage{{array,xcolor,multirow}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        ));
+        assert!(raised(&analysis).is_empty(), "{body}: {:?}", raised(&analysis));
+    }
+}
+
 /// tex.web § 342: an `&` or `\cr` that `get_next` reads at the cell's brace
 /// level ends the cell where it is read, whoever reads it: a `\futurelet`
 /// looking ahead meets the cell's `v` part (§ 789), here its `\kern`. Inside

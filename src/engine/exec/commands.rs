@@ -550,6 +550,7 @@ impl Machine<'_> {
             P::AlignTab => {
                 if !self.template_cell_end(Token::new(Tok::Cs(by), span), false) {
                     self.end_word();
+                    self.next_entry(span);
                     self.align_cell(true);
                     self.template_next_cell(false, span);
                 }

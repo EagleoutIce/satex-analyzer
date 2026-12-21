@@ -306,8 +306,35 @@ impl Machine<'_> {
         self.env.set_nest(nest);
         self.mode = ALIGN_MODES;
         *self.natural = Some(Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], ..Natural::default() });
+        self.open_entry(span);
         self.insert_every("everycr", span);
         self.template_row_start();
+    }
+
+    /// tex.web §§ 774, 791: each entry of an `\halign` is a group of its own (`align_group`)
+    /// above the alignment's, closed and opened again where a cell ends (`&`, `\cr`, not
+    /// `\span`), so what a cell assigns locally ends with it.
+    fn open_entry(&mut self, span: Span) {
+        let Some(nest) = self.halign() else { return };
+        self.open_group(GroupKind::Simple, span);
+        self.env.set_nest(Nest { part: ENTRY, ..nest });
+    }
+
+    /// The entry group's `unsave`, where it is the innermost: its nest goes on in the
+    /// alignment's group.
+    pub(crate) fn close_entry(&mut self) -> bool {
+        let Some(nest) = self.halign().filter(|n| n.part == ENTRY) else { return false };
+        let after = self.unsave();
+        self.env.set_nest(Nest { part: 0, ..nest });
+        self.unread_all(&after.unwrap_or_default());
+        true
+    }
+
+    /// A cell ended: tex.web § 791 `fin_col`'s `unsave; new_save_level(align_group)`.
+    pub(crate) fn next_entry(&mut self, span: Span) {
+        if self.close_entry() {
+            self.open_entry(span);
+        }
     }
 
     /// The name of the template state `what` of the innermost alignment.
@@ -847,9 +874,13 @@ impl Machine<'_> {
     /// 799), and `\everycr` follows. False where no `\halign` of satex's
     /// takes it.
     pub(super) fn align_cr(&mut self, crcr: bool, span: Span) -> bool {
-        let Some(mut nest) = self.halign() else { return false };
+        if self.halign().is_none() {
+            return false;
+        }
         // § 785: a `\crcr` right after a `\cr` does nothing.
         if !(crcr && self.between_rows()) {
+            self.next_entry(span);
+            let Some(mut nest) = self.halign() else { return true };
             self.end_row(&mut nest);
             self.env.set_nest(nest);
             self.insert_every("everycr", span);

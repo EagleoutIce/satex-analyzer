@@ -238,6 +238,7 @@ impl<'a> Machine<'a> {
                 }
                 if !self.template_cell_end(token, false) {
                     self.end_word();
+                    self.next_entry(token.span);
                     self.align_cell(true);
                     self.template_next_cell(false, token.span);
                 }

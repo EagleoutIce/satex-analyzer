@@ -107,6 +107,7 @@ impl Machine<'_> {
             from: self.out.facts.text.at.len() as u32,
             carried: self.carried_chars.len() as u32,
             literals: self.out.facts.literals.len() as u32,
+            writes: self.pending_count(),
             align: None,
             conds: self.conds.len() as u32,
             graf: None,
@@ -377,7 +378,7 @@ impl Machine<'_> {
             self.note_overfull(Wide::Box, over.filter(|o| o.0).map(|(_, e, to)| (1, e, to)), over.is_some());
         }
         let now = self.out.facts.text.at.len() as u32;
-        let inside = nest.list.within(Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL));
+        let inside = self.carries(nest.list);
         if self.command_text.is_some() {
             self.command_box(&nest, now, kind == BoxState::VBox, dims, nest.placed && nest.target.is_none());
         }
@@ -390,6 +391,9 @@ impl Machine<'_> {
             self.set_box(register, kind, global, within);
             if kind != BoxState::Unknown {
                 self.set_box_dims(register, dims);
+            }
+            if let Some(writes) = self.box_writes(nest.writes) {
+                self.set_box_slot(register, "wr", writes);
             }
             // A vbox with no forced break, where `\vsplit` stops (§ 970).
             if matches!(nest.code, Some(group::VBOX | group::VTOP)) && material & BREAKS == 0 {
@@ -538,7 +542,7 @@ impl Machine<'_> {
                 }
             }
         } else if nest.code == Some(group::MATH_CHOICE) {
-            self.choice_closed(nest.part, natural);
+            self.choice_closed(&nest, natural);
             // tex.web § 1174: the choice node is the tail of the list
             // around it.
             if nest.part & 15 == 4
@@ -601,12 +605,31 @@ impl Machine<'_> {
 
     /// A `\mathchoice` list ended: the picked one is the list around it
     /// from here on; the others are dropped.
-    pub(super) fn choice_closed(&mut self, part: u8, inner: Option<Natural>) {
-        match part >> 4 {
+    pub(super) fn choice_closed(&mut self, nest: &Nest, inner: Option<Natural>) {
+        match nest.part >> 4 {
             0 => *self.natural = None,
-            chosen if chosen == part & 15 => *self.natural = inner,
+            chosen if chosen == nest.part & 15 => *self.natural = inner,
+            // § 731: nor is its text set
+            chosen if chosen != 0 => {
+                let now = self.out.facts.text.at.len() as u32;
+                let ranges = self.gather_chars(nest, now);
+                self.set_aside(nest.from, now);
+                self.drop_chars(ranges);
+                return;
+            }
             _ => {}
         }
+        // the boxes the list keeps go on with the list around it
+        let carried = self.carried_chars.split_off((nest.carried as usize).min(self.carried_chars.len()));
+        let inside = self.carries(nest.list);
+        self.place_chars(carried, inside);
+    }
+
+    /// Whether a box ended on a list of kind `list` travels with an enclosing box: in an internal
+    /// list, or in a `\mathchoice` list the style may drop (tex.web § 731).
+    fn carries(&self, list: Modes) -> bool {
+        list.within(Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL))
+            || self.env.nests().rev().flatten().next().is_some_and(|n| n.code == Some(group::MATH_CHOICE))
     }
 
     /// A math shift character (tex.web §§ 1137-1138, 1193-1194).

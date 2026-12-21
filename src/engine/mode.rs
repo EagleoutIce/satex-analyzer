@@ -155,6 +155,9 @@ pub struct Nest {
     pub carried: u32,
     /// How many literals existed when it opened: later ones are in it.
     pub literals: u32,
+    /// How many whatsits waited for the shipout when it opened: the `\write`s after are in it.
+    #[serde(default)]
+    pub writes: u32,
     /// An `\halign`'s rows, or a `\noalign` in one.
     pub align: Option<Align>,
     /// How many conditionals were open when the group opened.
@@ -231,6 +234,7 @@ impl Nest {
             from: self.from.min(other.from),
             carried: self.carried.min(other.carried),
             literals: self.literals.min(other.literals),
+            writes: self.writes.min(other.writes),
             conds: self.conds.min(other.conds),
             graf: self.graf.zip(other.graf).map(|(a, b)| a.join(&b)),
             align: match (self.align, other.align) {
@@ -1516,9 +1520,9 @@ pub(crate) const BREAKS: u8 = 4;
 
 /// What a box register records beside its state and size: one record value per register, so
 /// a box is one write and one read, not one per fact. Each field is reset when the register changes.
-const FACTS: [&str; 23] = [
+const FACTS: [&str; 24] = [
     "first", "solid", "last", "one", "lw", "lh", "ld", "lmk", "ln", "lead", "calm", "held", "nh", "nd", "node", "vl",
-    "row", "item", "u1", "u2", "u3", "lig", "dir",
+    "row", "item", "u1", "u2", "u3", "lig", "dir", "wr",
 ];
 /// Where fact `which` lies in the record: by the text's address first, as callers name facts by literals.
 fn fact_index(which: &str) -> usize {
@@ -1645,6 +1649,9 @@ const LEADERS: u8 = 2;
 
 /// The `part` of a box group that makes the box `\shipout` sends out.
 const SHIPPED: u8 = 3;
+
+/// The `part` of an `\halign`'s entry group (tex.web § 774), above the alignment's own.
+const ENTRY: u8 = 0x80;
 
 /// tex.web § 1071 `box_context`: where the box goes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1785,7 +1792,7 @@ impl Machine<'_> {
         let i = fact_index(which);
         let key = self.box_key("facts", n);
         match self.env.read_value(key).map(|b| &b.value) {
-            Some(Value::Facts(f)) => f[i].clone(),
+            Some(Value::Facts(f)) => f.get(i).cloned().unwrap_or(Value::Unknown),
             _ => Value::Unknown,
         }
     }
@@ -1875,6 +1882,13 @@ impl Machine<'_> {
         let state = self.box_state(n);
         if state != BoxState::Void {
             crate::analysis::observe::used(self, n, take);
+            // the `\write`s in it ship with each use ([`Machine::box_writes`])
+            if let Value::Facts(writes) = self.box_fact(n, "wr")
+                && let Some(spent) = self.box_writes_again(&writes)
+                && !take
+            {
+                self.set_box_slot(Some(n), "wr", spent);
+            }
         }
         self.fetched = if take {
             self.box_chars.remove(&n).unwrap_or_default()
@@ -2128,8 +2142,9 @@ impl Machine<'_> {
         let key = self.box_key("facts", n);
         let mut facts = match self.env.read_value(key).map(|b| &b.value) {
             Some(Value::Facts(f)) => f.to_vec(),
-            _ => vec![Value::Unknown; FACTS.len()],
+            _ => Vec::new(),
         };
+        facts.resize(FACTS.len(), Value::Unknown);
         facts[i] = value;
         self.env.set_value_in_place(key, Value::Facts(facts.into()));
     }

@@ -1305,6 +1305,30 @@ fn text_of_parted_paths_stays_alternatives() {
     assert!(matches!(text[..], ["Z{By|Ax}Q"] | ["Z{Ax|By}Q"]), "{text:?}");
 }
 
+/// tex.web § 731: a `\mathchoice` sets only the list its style picks; the other three are
+/// built and thrown away. Bug pinned: amsmath's `\text` in math (a `\mathchoice` of four
+/// boxes) showed its word four times in the typeset text, "AxAxAxAx".
+#[test]
+fn a_math_choice_sets_only_its_picked_list() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-choice");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("j.tex"),
+        "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\$=3\n\\font\\f=cmr10 \\textfont0=\\f \\scriptfont0=\\f \\scriptscriptfont0=\\f \\f\nZ$\\mathchoice{\\hbox{D}}{\\hbox{Ax}}{S}{\\hbox{s}}$Q\\par\n\\end\n",
+    )
+    .unwrap();
+    let out = crate::support::satex()
+        .current_dir(&dir)
+        .args(["query", "typeset", "-f", "j.tex", "--format", "json", "--set", "limits.seconds=0"])
+        .args(["--set", "engine=tex", "--set", "kernel=plain", "--set", "clock=unknown"])
+        .output()
+        .expect("satex runs");
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");
+    let text: Vec<&str> =
+        rows.iter().filter(|r| r["kind"] == "paragraph").filter_map(|r| r["detail"].as_str()).collect();
+    assert_eq!(text, ["ZAxQ"]);
+}
+
 /// Text after an undecided arm with no `\else`: pdflatex sets "Here."
 /// either way, so satex keeps it on every path. What the path that
 /// skipped to `\fi` sets is that arm's, as the other's is the taken one's.

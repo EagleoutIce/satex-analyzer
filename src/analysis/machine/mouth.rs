@@ -1391,6 +1391,8 @@ impl<'a> Machine<'a> {
         {
             self.out.facts.groups.push((opened, span));
         }
+        // tex.web § 800 `fin_align`: the entry group goes first.
+        self.close_entry();
         let inner = crate::analysis::observe::current_environment(self);
         let nest = self.env.nest();
         if nest.is_some_and(|n| n.level && self.par_ends_group(n, token)) {
@@ -1404,13 +1406,30 @@ impl<'a> Machine<'a> {
         if nest.is_some_and(|n| n.level) && self.mode.meets(crate::engine::mode::Modes::HORIZONTAL) {
             self.end_graf();
         }
+        let level = self.env.group_level();
+        let popped = self.unsave();
+        let plain = kind == GroupKind::SemiSimple && nest.is_none() && popped.as_ref().is_some_and(Vec::is_empty);
+        if let Some(after) = popped {
+            self.unread_all(&after);
+            self.group_closed(nest, span);
+        }
+        if closer == GroupKind::SemiSimple {
+            crate::analysis::observe::environment_closed(self, inner, span);
+        }
+        if !self.call_recs.is_empty() {
+            self.note_group_closed(level, token, plain);
+        }
+        self.sync_end_line();
+    }
+
+    /// tex.web § 281 `unsave`: the innermost group's assignments undone, with the letters and box
+    /// texts it changed. Its `\aftergroup` tokens.
+    pub(crate) fn unsave(&mut self) -> Option<Vec<Token>> {
         // Only a group that changed a letter itself restores one (its depth or deeper). Compared
         // whole first: a group end rarely restores a category.
         let depth = self.env.depth();
         let before = self.letters_depth.filter(|&d| d >= depth && depth > 0).map(|_| self.catcodes.ascii_low());
-        let level = self.env.group_level();
         let popped = self.env.pop_group(&mut self.catcodes);
-        let plain = kind == GroupKind::SemiSimple && nest.is_none() && popped.as_ref().is_some_and(Vec::is_empty);
         self.restore_box_chars();
         if let Some(cats) = before {
             let now = self.catcodes.ascii_low();
@@ -1427,17 +1446,7 @@ impl<'a> Machine<'a> {
             // Changes further out may still wait: their groups compare again.
             self.letters_depth = Some(depth - 1).filter(|&d| d > 0);
         }
-        if let Some(after) = popped {
-            self.unread_all(&after);
-            self.group_closed(nest, span);
-        }
-        if closer == GroupKind::SemiSimple {
-            crate::analysis::observe::environment_closed(self, inner, span);
-        }
-        if !self.call_recs.is_empty() {
-            self.note_group_closed(level, token, plain);
-        }
-        self.sync_end_line();
+        popped
     }
 
     /// The next token if it is a math shift character, explicit or implicit.
