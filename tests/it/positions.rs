@@ -152,7 +152,9 @@ fn github_and_sarif_count_columns_in_characters() {
     let github = lint_after_umlaut("github", &["--format", "github"]);
     assert!(github.contains(&format!("line=1,col={column},")), "{github}");
     let sarif: serde_json::Value = serde_json::from_str(&lint_after_umlaut("sarif", &["--format", "sarif"])).unwrap();
-    let region = &sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["region"];
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    let foo = results.iter().find(|r| r["ruleId"] == "C015").unwrap_or_else(|| panic!("{sarif}"));
+    let region = &foo["locations"][0]["physicalLocation"]["region"];
     assert_eq!(region["startColumn"], column, "{sarif}");
 }
 
@@ -225,9 +227,231 @@ fn csv_and_markdown_findings_carry_their_line_and_column() {
     let csv = lint_after_umlaut("csv", &["--format", "csv"]);
     // `file,line,col` close the header; a quoted cell before them may hold commas.
     assert!(csv.lines().next().is_some_and(|h| h.ends_with(",file,line,col")), "{csv}");
-    let row: Vec<&str> = csv.lines().nth(1).unwrap_or_default().rsplit(',').take(2).collect();
+    let foo = csv.lines().find(|l| l.contains("undefined-control-sequence")).unwrap_or_default();
+    let row: Vec<&str> = foo.rsplit(',').take(2).collect();
     assert_eq!(row.get(1), Some(&"1"), "{csv}");
     assert!(row.first().is_some_and(|c| c.parse::<u32>().is_ok_and(|c| c > 1)), "{csv}");
     let markdown = lint_after_umlaut("markdown", &["--format", "markdown"]);
     assert!(markdown.lines().next().is_some_and(|h| h.contains("| file | line | col |")), "{markdown}");
+}
+
+/// A finding as every format must place it: file below the document's folder, line, column in
+/// code points, rule.
+type Place = (String, u64, u64, String);
+
+/// One project of two files with commands after non-ASCII letters, the second in a subfolder.
+fn non_ascii_project() -> std::path::PathBuf {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-places-every-format"));
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let main = "\\documentclass{article}\n\\begin{document}\nGrüße \\foo{} und Ünïcode \\qux\n\\input{sub/part}\nÀ\\quux\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), main).unwrap();
+    std::fs::write(dir.join("sub/part.tex"), "Ça va, Œuvre — \\baz{} ok\n\\zed\n").unwrap();
+    dir
+}
+
+/// Every format and the LSP place a finding at one file, line, column and rule, and list
+/// findings in source order. Column units drifted per format: bytes in text, JSON, CSV,
+/// Markdown, compact and the TeX log, code points in GitHub and SARIF, UTF-16 in LSP, so one
+/// finding stood at three columns; the TeX log cut its line inside `\undefinedcmd`; compact named
+/// `sub/part.tex` `part.tex`, which no editor opens from the document's folder.
+#[test]
+fn every_format_places_a_finding_alike() {
+    let dir = non_ascii_project();
+    let lint = |format: &str| {
+        let out = crate::support::satex()
+            .args(["--no-config", "--no-classes", "--no-packages", "--set", "limits.seconds=0", "--color", "never"])
+            .args(["lint", "--no-group", "--format", format, "-f"])
+            .arg(dir.join("main.tex"))
+            .current_dir(dir.parent().unwrap())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let rel = |p: &str| {
+        let p = p.strip_prefix("file://").unwrap_or(p);
+        let p = p.strip_prefix(dir.to_str().unwrap()).unwrap_or(p);
+        p.trim_start_matches(['/', '.']).trim_start_matches('/').to_string()
+    };
+    let text_of = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
+    let json: Vec<serde_json::Value> = serde_json::from_str(&lint("json")).unwrap();
+    let wanted: Vec<Place> = json
+        .iter()
+        .map(|r| {
+            (
+                rel(r["path"].as_str().unwrap()),
+                r["line"].as_u64().unwrap(),
+                r["col"].as_u64().unwrap(),
+                r["code"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let mut sorted = wanted.clone();
+    let order = |p: &Place| (p.0 != "main.tex", p.1, p.2);
+    sorted.sort_by_key(order);
+    assert_eq!(wanted, sorted, "findings in source order");
+    // the command each undefined-name finding names stands at its column, counted in characters
+    let undefined: Vec<&Place> = wanted.iter().filter(|p| p.3 == "undefined-control-sequence").collect();
+    for name in ["\\foo", "\\qux", "\\quux", "\\baz", "\\zed"] {
+        let hit = undefined.iter().find(|p| {
+            let line = text_of(&p.0).lines().nth(p.1 as usize - 1).unwrap_or_default().to_string();
+            line.chars().skip(p.2 as usize - 1).collect::<String>().starts_with(name)
+        });
+        assert!(hit.is_some(), "{name} at its character column: {wanted:?}");
+    }
+    let set = |places: Vec<Place>| places.into_iter().collect::<std::collections::BTreeSet<_>>();
+    let wanted_set = set(wanted.clone());
+    let places =
+        |p: &Vec<Place>| p.iter().map(|(f, l, c, _)| (f.clone(), *l, *c)).collect::<std::collections::BTreeSet<_>>();
+    // compact: `file:line:col: severity code message`
+    let compact: Vec<Place> = lint("compact")
+        .lines()
+        .filter_map(|l| {
+            let (place, rest) = l.split_once(": ")?;
+            let mut it = place.rsplitn(3, ':');
+            let (c, line, f) = (it.next()?, it.next()?, it.next()?);
+            Some((f.to_string(), line.parse().ok()?, c.parse().ok()?, rest.split_whitespace().nth(1)?.to_string()))
+        })
+        .collect();
+    assert_eq!(compact, wanted, "compact");
+    // CSV and Markdown: the `file`, `line`, `col` and `code` columns
+    let table = |rows: Vec<Vec<String>>| -> Vec<Place> {
+        let head = &rows[0];
+        let at = |k: &str| head.iter().position(|h| h == k).unwrap_or_else(|| panic!("{k} in {head:?}"));
+        let (f, l, c, k) = (at("file"), at("line"), at("col"), at("code"));
+        rows[1..].iter().map(|r| (r[f].clone(), r[l].parse().unwrap(), r[c].parse().unwrap(), r[k].clone())).collect()
+    };
+    let csv_rows = lint("csv")
+        .lines()
+        .map(|l| {
+            let (mut cells, mut cell, mut quoted) = (Vec::new(), String::new(), false);
+            for ch in l.chars() {
+                match ch {
+                    '"' => quoted = !quoted,
+                    ',' if !quoted => cells.push(std::mem::take(&mut cell)),
+                    _ => cell.push(ch),
+                }
+            }
+            cells.push(cell);
+            cells
+        })
+        .collect();
+    assert_eq!(set(table(csv_rows)), wanted_set, "csv");
+    let md_rows = lint("markdown")
+        .lines()
+        .filter(|l| !l.starts_with("| ---") && !l.starts_with("|---") && l.starts_with('|'))
+        .map(|l| {
+            l.replace("\\|", "\u{1}").trim_matches('|').split('|').map(|c| c.trim().replace('\u{1}', "|")).collect()
+        })
+        .collect();
+    assert_eq!(set(table(md_rows)), wanted_set, "markdown");
+    // GitHub: `file=…,line=…,col=…,title=⟨number⟩ ⟨code⟩`, the file from the repository (or folder)
+    let github: std::collections::BTreeSet<_> = lint("github")
+        .lines()
+        .filter_map(|l| {
+            let field = |k: &str| l.split([' ', ',', ':']).find_map(|p| p.strip_prefix(k)).map(str::to_string);
+            Some((field("line=")?.parse::<u64>().ok()?, field("col=")?.parse::<u64>().ok()?))
+        })
+        .collect();
+    assert_eq!(github, wanted.iter().map(|p| (p.1, p.2)).collect(), "github");
+    // SARIF
+    let sarif: serde_json::Value = serde_json::from_str(&lint("sarif")).unwrap();
+    let sarif: std::collections::BTreeSet<_> = sarif["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let region = &r["locations"][0]["physicalLocation"]["region"];
+            (region["startLine"].as_u64().unwrap(), region["startColumn"].as_u64().unwrap())
+        })
+        .collect();
+    assert_eq!(sarif, wanted.iter().map(|p| (p.1, p.2)).collect(), "sarif");
+    // LSP: 0-based line, UTF-16 column, converted back to characters from the file
+    let lsp: Vec<serde_json::Value> = serde_json::from_str(&lint("lsp")).unwrap();
+    let mut from_lsp = Vec::new();
+    for file in &lsp {
+        let path = rel(file["uri"].as_str().unwrap());
+        let text = text_of(&path);
+        for d in file["diagnostics"].as_array().unwrap() {
+            let (line, units) =
+                (d["range"]["start"]["line"].as_u64().unwrap(), d["range"]["start"]["character"].as_u64().unwrap());
+            let mut seen = 0;
+            let chars = text.lines().nth(line as usize).unwrap_or_default().chars().take_while(|c| {
+                seen += c.len_utf16() as u64;
+                seen <= units
+            });
+            from_lsp.push((
+                path.clone(),
+                line + 1,
+                chars.count() as u64 + 1,
+                d["data"]["rule"].as_str().unwrap().to_string(),
+            ));
+        }
+    }
+    assert_eq!(set(from_lsp), wanted_set, "lsp");
+    // the TeX log: an error's `l.⟨line⟩ ⟨read part⟩` ends where the finding stands
+    let texlog = lint("texlog");
+    let mut logged = Vec::new();
+    for frame in texlog.split("\n)\n") {
+        let Some(file) = frame.lines().next().and_then(|l| l.strip_prefix('(')) else { continue };
+        let Some(l) = frame.lines().find(|l| l.starts_with("l.")) else { continue };
+        let (number, read) = l[2..].split_once(' ').unwrap();
+        logged.push((rel(file), number.parse::<u64>().unwrap(), read.chars().count() as u64 + 1));
+    }
+    let errors = json
+        .iter()
+        .filter(|r| r["severity"] == "error")
+        .map(|r| (rel(r["path"].as_str().unwrap()), r["line"].as_u64().unwrap(), r["col"].as_u64().unwrap()));
+    assert_eq!(logged.into_iter().collect::<std::collections::BTreeSet<_>>(), errors.collect(), "texlog\n{texlog}");
+    // the terminal view: `file:line:col` beside each finding
+    let text = lint("text");
+    let shown: std::collections::BTreeSet<(String, u64, u64)> = text
+        .split_whitespace()
+        .filter_map(|w| {
+            let mut it = w.rsplitn(3, ':');
+            let (c, l, f) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?);
+            f.ends_with(".tex").then(|| (f.to_string(), l, c))
+        })
+        .collect();
+    assert_eq!(shown, places(&wanted), "text\n{text}");
+}
+
+/// TeX looks for an `\input` name in the folder it runs in and the installation, never in the
+/// folder of the file that asks: `\input{zqpart}` in `sub/a.tex` is missing even with
+/// `sub/zqpart.tex` there. Either way the miss is the same error a miss in the main file gives,
+/// at `sub/a.tex`, whatever folder satex runs from.
+#[test]
+fn a_missing_input_in_a_subfolder_file_is_an_error() {
+    for beside in [false, true] {
+        let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-nested-input-{beside}")));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(
+            dir.join("main.tex"),
+            "\\documentclass{article}\n\\begin{document}\n\\input{sub/a}\n\\end{document}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("sub/a.tex"), "Chapter A.\n\\input{zqpart}\n").unwrap();
+        if beside {
+            std::fs::write(dir.join("sub/zqpart.tex"), "Part.\n").unwrap();
+        }
+        for (from, file) in
+            [(dir.clone(), "main.tex".into()), (dir.parent().unwrap().to_path_buf(), dir.join("main.tex"))]
+        {
+            let out = crate::support::satex()
+                .args(["--no-config", "--no-classes", "--no-packages", "--set", "limits.seconds=0"])
+                .args(["lint", "--format", "json", "-f"])
+                .arg(&file)
+                .current_dir(&from)
+                .output()
+                .unwrap();
+            let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap_or_default();
+            let missing: Vec<_> = rows.iter().filter(|r| r["code"] == "unresolved-file").collect();
+            assert!(
+                missing.len() == 1
+                    && missing[0]["file"] == "sub/a.tex"
+                    && missing[0]["line"] == 2
+                    && missing[0]["severity"] == "error",
+                "beside {beside}, from {from:?}: {rows:?}"
+            );
+        }
+    }
 }

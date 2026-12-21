@@ -179,9 +179,9 @@ pub struct TracedCall {
 pub struct FileInfo {
     pub path: String,
     pub kind: LoadKind,
-    /// The name a diagnostic gives this file: its base name, or base name
-    /// under its directory when another file of the run shares the base
-    /// name (else two same-named files read as one that cannot balance).
+    /// The name a diagnostic gives this file: its path from the main file's
+    /// folder below it, else its base name; under its directory when another
+    /// file of the run has that name too.
     pub short: String,
 }
 

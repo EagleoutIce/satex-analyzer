@@ -81,7 +81,7 @@ Errors that stop LaTeX get fixes too. A package a letter off an installed one is
 
 Some findings can be repaired in more than one way: a runaway argument may end at its line or at its paragraph. The first fix is the one `--fix` applies, the others come as `alternatives`, each its own code action in an editor, never part of a fix-all.
 
-`--format json` gives each fix as `applicability` and `edits` (`path`, 1-based `start`/`end`, `replacement`), `--format sarif` as `fixes`, `--format lsp` as diagnostics with `quickfix` code actions.
+`--format json` gives each fix as `applicability` and `edits` (`path`, 1-based `start`/`end`, `replacement`), `--format sarif` as `fixes`, `--format lsp` as diagnostics with `quickfix` code actions. Every format lists findings in source order and counts a column in characters (Unicode code points, 1-based), also under pdfTeX, which counts bytes. LSP alone counts UTF-16 units from 0, as the protocol asks. A file below the document's folder is named by its path from there (`sub/part.tex`). A fix-all action holds the fixes one round of `--fix` applies, and its count says how many.
 
 In the rule list, `S` marks a rule with a safe fix and `U` one with an unsafe fix. A rule with both is safe where its fix cannot change what the document means and unsafe where it might. Each finding names its own kind.
 

@@ -1880,7 +1880,8 @@ pub fn version_record(m: &mut Machine, name: &str, meaning: &crate::engine::tex:
     let Some((_, span)) = m.file_call else { return };
     // A recorded path is a `PathBuf`'s text, whose separator is not `/` on every host.
     let file = &*crate::engine::source::as_written(file);
-    if m.out.short_name(span.file) != file {
+    let path = std::path::Path::new(m.out.file_name(span.file));
+    if path.file_name().and_then(|n| n.to_str()) != Some(file) {
         return;
     }
     let seen = m.out.facts.occurrences.iter().any(|o| o.kind == OccKind::Identification && o.span == span);

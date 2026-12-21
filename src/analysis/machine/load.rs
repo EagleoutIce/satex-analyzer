@@ -51,12 +51,11 @@ impl<'a> Machine<'a> {
         if self.cfg.verbose >= 1 {
             crate::util::progress::note!("satex: reading {path}");
         }
-        // Two files of one run with the same base name are indistinguishable in
+        // Two files of one run with the same name are indistinguishable in
         // every diagnostic that names one, so both are named by their
         // directory as well.
-        let mut short = base_name(&path).to_string();
-        // The ending first: every file asks this of every other.
-        let named = |f: &FileInfo| f.path.ends_with(&short) && base_name(&f.path) == short;
+        let mut short = self.own_name(&path);
+        let named = |f: &FileInfo| f.short == short;
         if self.out.files.iter().any(named) {
             for other in self.out.files.iter_mut().filter(|f| named(f)) {
                 other.short = qualified_name(&other.path);
@@ -75,10 +74,10 @@ impl<'a> Machine<'a> {
     pub(super) fn forget_files(&mut self, len: usize) {
         for file in self.out.files.split_off(len) {
             self.file_ids.remove(Path::new(&file.path));
-            let short = base_name(&file.path);
-            let mut alike = self.out.files.iter_mut().filter(|f| base_name(&f.path) == short);
-            if let (Some(only), None) = (alike.next(), alike.next()) {
-                only.short = short.to_string();
+            let short = self.own_name(&file.path);
+            let mut alike = self.out.files.iter().enumerate().filter(|(_, f)| self.own_name(&f.path) == short);
+            if let (Some((i, _)), None) = (alike.next(), alike.next()) {
+                self.out.files[i].short = short;
             }
         }
         self.out.entry.truncate(len);
@@ -86,6 +85,13 @@ impl<'a> Machine<'a> {
         let (names, own) = self.hash_files.get_mut();
         names.truncate(len);
         own.truncate(len);
+    }
+
+    /// How diagnostics name a file: by its path from the main file's folder below that
+    /// folder (an editor opens `sub/c.tex`, not `c.tex`), else by its base name.
+    fn own_name(&self, path: &str) -> String {
+        let below = Path::new(path).strip_prefix(&self.base).ok().filter(|r| r.components().count() > 1);
+        below.and_then(Path::to_str).unwrap_or_else(|| base_name(path)).to_string()
     }
 
     /// `\input` has named a file: read it next. latex.ltx reads packages and

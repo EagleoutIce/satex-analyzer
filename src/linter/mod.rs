@@ -1006,28 +1006,40 @@ fn lint_kept(
         let mut keep = vec![true; out.len()];
         // A note that quotes a surer raised error takes its severity: one finding names both.
         let mut lift = Vec::new();
-        for (i, record) in out.iter().enumerate() {
-            let severity = record.get("severity").and_then(|v| v.as_str());
-            let correctness = record.get("category").and_then(|v| v.as_str()) == Some("correctness")
-                && severity != Some("warning")
-                || severity == Some("error");
-            let correctness = correctness || record.contains_key(POSSIBLE);
-            if !correctness || raised.contains(&i) || !lines.contains(&line(record)) {
-                continue;
-            }
-            let (at, said) = (place(record), text(record));
-            let open = |j: &usize| keep[*j] && place(&out[*j]) == at;
-            let quoted = order.iter().copied().filter(open).find(|j| said.contains(text(&out[*j]).as_str()));
-            let weaker = |j: &usize| rank(&out[*j]) <= rank(record);
-            if let Some(j) = quoted.filter(|j| !weaker(j)) {
-                lift.push((i, out[j].get("severity").cloned()));
+        // First the findings that say which raised error is theirs (they quote it, or it names
+        // their command: `Command \rem undefined`), then each other one for the one raised error
+        // left at its place: with several, hiding any may hide another error. In that order the
+        // rules' order cannot leave one error twice.
+        let mut matched = vec![false; out.len()];
+        for sure in [true, false] {
+            for (i, record) in out.iter().enumerate() {
+                let severity = record.get("severity").and_then(|v| v.as_str());
+                let correctness = record.get("category").and_then(|v| v.as_str()) == Some("correctness")
+                    && severity != Some("warning")
+                    || severity == Some("error");
+                let correctness = correctness || record.contains_key(POSSIBLE);
+                if !correctness || matched[i] || raised.contains(&i) || !lines.contains(&line(record)) {
+                    continue;
+                }
+                let (at, said) = (place(record), text(record));
+                let open = |j: &usize| keep[*j] && place(&out[*j]) == at;
+                let weaker = |j: &usize| rank(&out[*j]) <= rank(record);
+                let name = record.get("name").and_then(|v| v.as_str()).filter(|n| n.starts_with('\\'));
+                let names = |j: &usize| name.is_some_and(|n| text(&out[*j]).split_whitespace().any(|w| w == n));
+                let quoted = order.iter().copied().filter(open).find(|j| said.contains(text(&out[*j]).as_str()));
+                let found = match sure {
+                    true => quoted.or_else(|| order.iter().copied().filter(open).find(names).filter(weaker)),
+                    false => {
+                        let mut there = order.iter().copied().filter(open);
+                        there.next().filter(|_| there.next().is_none()).filter(weaker)
+                    }
+                };
+                let Some(j) = found else { continue };
+                if !weaker(&j) {
+                    lift.push((i, out[j].get("severity").cloned()));
+                }
                 keep[j] = false;
-            } else if let Some(j) = quoted.or_else(|| {
-                // unquoted, it stands for the one raised error there: of several, hiding any may hide another error
-                let mut there = order.iter().copied().filter(open);
-                there.next().filter(|_| there.next().is_none()).filter(weaker)
-            }) {
-                keep[j] = false;
+                matched[i] = true;
             }
         }
         for (i, severity) in lift {

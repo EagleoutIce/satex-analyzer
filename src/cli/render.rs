@@ -618,9 +618,8 @@ struct Sources {
 }
 
 impl Sources {
-    /// Line `line` of `path` as shown, and the character a satex column
-    /// stands on (0-based): an 8-bit engine counts bytes, the terminal
-    /// shows characters.
+    /// Line `line` of `path` as shown, and the character a [`shown`] column
+    /// stands on (0-based).
     fn line(&mut self, path: &str, line: u64, col: u64) -> Option<(String, usize)> {
         let lines = self.files.entry(path.to_string()).or_insert_with(|| {
             let text = std::fs::read(path).ok()?;
@@ -628,14 +627,7 @@ impl Sources {
         });
         let raw = lines.as_ref()?.get(usize::try_from(line).ok()?.checked_sub(1)?)?;
         let text = String::from_utf8_lossy(raw).replace('\t', " ");
-        let skip = col.saturating_sub(1) as usize;
-        let at = match crate::engine::source::encoding() {
-            crate::project::config::Encoding::Bytes => {
-                String::from_utf8_lossy(&raw[..skip.min(raw.len())]).chars().count()
-            }
-            crate::project::config::Encoding::Utf8 => skip,
-        };
-        Some((text, at))
+        Some((text, col.saturating_sub(1) as usize))
     }
 }
 
@@ -843,6 +835,7 @@ pub fn report(line: &str) -> String {
 /// observations and unresolved cases kept apart rather than mixed into one
 /// flat, truncated table.
 pub fn lint(records: &[Record], links: Links, group: bool) -> String {
+    let records = &shown(records);
     let mut document: Vec<&Record> = Vec::new();
     let mut performance: Vec<&Record> = Vec::new();
     let mut precision: Vec<&Record> = Vec::new();
@@ -1532,11 +1525,50 @@ pub(crate) fn file_url(path: &str) -> String {
     crate::project::paths::file_url(&absolute)
 }
 
-/// A record's column in code points, for formats read outside satex; the
-/// satex column where the file cannot be read.
-fn code_point_col(sources: &crate::linter::fix::Sources, path: &str, line: u64, col: u64) -> u64 {
-    let pos = crate::text::Pos::new(line.max(1) as u32, col.max(1) as u32);
-    sources.get(path).and_then(|text| text.code_point_col(pos)).map_or(col, u64::from)
+/// `records` as every format but LSP shows them: findings in source order (files in the order
+/// first named), and every place's column in code points. Satex counts a column as its engine
+/// does (bytes under pdfTeX), LSP converts those to UTF-16 itself, so this is the only place a
+/// shown column is made. A place is an object with `line` and `col`; its file is its own `path`
+/// or the nearest enclosing one's.
+pub fn shown(records: &[Record]) -> Vec<Record> {
+    fn walk(value: &mut Json, path: Option<&str>, sources: &crate::linter::fix::Sources) {
+        match value {
+            Json::Object(map) => {
+                let path = map.get("path").and_then(Json::as_str).map(str::to_string).or(path.map(str::to_string));
+                if let (Some(p), Some(line), Some(col)) =
+                    (&path, map.get("line").and_then(Json::as_u64), map.get("col").and_then(Json::as_u64))
+                {
+                    let pos = crate::text::Pos::new(line.max(1) as u32, col.max(1) as u32);
+                    if let Some(c) = sources.get(p).and_then(|text| text.code_point_col(pos)) {
+                        map.insert("col".into(), c.into());
+                    }
+                }
+                map.values_mut().for_each(|v| walk(v, path.as_deref(), sources));
+            }
+            Json::Array(items) => items.iter_mut().for_each(|v| walk(v, path, sources)),
+            _ => {}
+        }
+    }
+    let sources = crate::linter::fix::Sources::default();
+    let mut value = Json::Array(records.iter().cloned().map(Json::Object).collect());
+    walk(&mut value, None, &sources);
+    let Json::Array(items) = value else { unreachable!() };
+    let mut out: Vec<Record> =
+        items.into_iter().filter_map(|v| if let Json::Object(m) = v { Some(m) } else { None }).collect();
+    // Other records (trace steps) keep their order: it is time, not place.
+    if out.iter().all(|r| r.contains_key("severity") && r.contains_key("code")) {
+        let mut files: Vec<String> = Vec::new();
+        for r in &out {
+            let path = r.get("path").map(plain).unwrap_or_default();
+            if !files.contains(&path) {
+                files.push(path);
+            }
+        }
+        let num = |r: &Record, k: &str| r.get(k).and_then(Json::as_u64).unwrap_or(0);
+        let file = |r: &Record| files.iter().position(|f| *f == r.get("path").map(plain).unwrap_or_default());
+        out.sort_by_cached_key(|r| (file(r), num(r, "line"), num(r, "col")));
+    }
+    out
 }
 
 /// Where a tool outside satex looks for `path`: below the repository satex runs in (below the working
@@ -1569,7 +1601,6 @@ pub fn github(records: &[Record]) -> String {
     // the signs that end a command's text, and those that end one of its properties
     let data = |t: &str| t.replace('%', "%25").replace('\n', "%0A").replace('\r', "%0D");
     let property = |t: &str| data(t).replace(':', "%3A").replace(',', "%2C");
-    let sources = crate::linter::fix::Sources::default();
     for record in records {
         let level = match record.get("severity").and_then(Json::as_str) {
             Some("error") => "error",
@@ -1580,7 +1611,7 @@ pub fn github(records: &[Record]) -> String {
         let title = crate::linter::label(&plain(record.get("code").unwrap_or(&Json::Null)));
         let file = plain(record.get("path").unwrap_or(&Json::Null));
         let line = record.get("line").and_then(Json::as_u64).unwrap_or(1);
-        let column = code_point_col(&sources, &file, line, record.get("col").and_then(Json::as_u64).unwrap_or(1));
+        let column = record.get("col").and_then(Json::as_u64).unwrap_or(1);
         let (file, title) = (property(&repository_path(&file).unwrap_or(file)), property(&title));
         let _ = writeln!(out, "::{level} file={file},line={line},col={column},title={title}::{}", data(&message));
     }
@@ -1642,13 +1673,12 @@ pub fn sarif(records: &[Record], version: &str) -> String {
         codes.dedup();
         codes.into_iter().map(|code| sarif_rule(&code)).collect()
     };
-    let sources = crate::linter::fix::Sources::default();
     let results: Vec<serde_json::Value> = records
         .iter()
         .map(|record| {
             let path = plain(record.get("path").unwrap_or(&Json::Null));
             let line = record.get("line").and_then(Json::as_u64).unwrap_or(1);
-            let column = code_point_col(&sources, &path, line, record.get("col").and_then(Json::as_u64).unwrap_or(1));
+            let column = record.get("col").and_then(Json::as_u64).unwrap_or(1);
             let mut result = serde_json::json!({
                 "ruleId": rule_id(&plain(record.get("code").unwrap_or(&Json::Null))),
                 "level": match record.get("severity").and_then(Json::as_str) {
@@ -1665,7 +1695,7 @@ pub fn sarif(records: &[Record], version: &str) -> String {
                 }],
                 "properties": { "fix": record.get("fix") },
             });
-            if let Some(fixes) = sarif_fixes(record, &sources) {
+            if let Some(fixes) = sarif_fixes(record) {
                 result["fixes"] = fixes;
             }
             result
@@ -1698,20 +1728,19 @@ fn edits_by_file(record: &Record) -> Vec<(String, Vec<crate::text::Edit>)> {
 
 /// SARIF 2.1.0 § 3.55: a fix is the changes it makes, so a finding whose
 /// fix is prose only has none; its prose is under `properties.fix`.
-fn sarif_fixes(record: &Record, sources: &crate::linter::fix::Sources) -> Option<Json> {
+fn sarif_fixes(record: &Record) -> Option<Json> {
     let changes: Vec<Json> = edits_by_file(record)
         .into_iter()
         .map(|(path, edits)| {
-            let col = |at: crate::text::Pos| code_point_col(sources, &path, at.line.into(), at.col.into());
             let replacements: Vec<Json> = edits
                 .iter()
                 .map(|edit| {
                     serde_json::json!({
                         "deletedRegion": {
                             "startLine": edit.start.line,
-                            "startColumn": col(edit.start),
+                            "startColumn": edit.start.col,
                             "endLine": edit.end.line,
-                            "endColumn": col(edit.end),
+                            "endColumn": edit.end.col,
                         },
                         "insertedContent": { "text": edit.replacement },
                     })
@@ -1932,17 +1961,27 @@ fn fix_all(actions: &[Json]) -> Vec<Json> {
         let safe: Vec<&Json> = actions.iter().filter(within).filter(|a| a["isPreferred"] == true).collect();
         let all: Vec<&Json> = actions.iter().filter(within).collect();
         for (unsafe_, mine) in [(false, safe), (true, all)] {
+            let mine = applied(mine);
             let enough = if unsafe_ { mine.iter().any(|a| a["isPreferred"] != true) } else { mine.len() >= 2 };
             if !enough {
                 continue;
             }
             let what = if scope == "all" { String::new() } else { format!(" {key}") };
             let kind = if unsafe_ { ", unsafe too" } else { "" };
+            let mut changes = serde_json::Map::new();
+            for a in &mine {
+                for (file, edits) in a["edit"]["changes"].as_object().into_iter().flatten() {
+                    let list = changes.entry(file.clone()).or_insert_with(|| Json::Array(Vec::new()));
+                    list.as_array_mut()
+                        .into_iter()
+                        .for_each(|l| l.extend(edits.as_array().into_iter().flatten().cloned()));
+                }
+            }
             out.push(serde_json::json!({
                 "title": format!("Fix all{what} in this file ({}{kind})", mine.len()),
                 "kind": "quickfix",
                 "diagnostics": mine.iter().map(|a| a["diagnostics"][0].clone()).collect::<Vec<_>>(),
-                "edit": { "changes": merged(&mine) },
+                "edit": { "changes": changes },
                 "data": { "scope": scope, "key": key, "count": mine.len(), "unsafe": unsafe_ },
             }));
         }
@@ -1950,30 +1989,30 @@ fn fix_all(actions: &[Json]) -> Vec<Json> {
     out
 }
 
-/// The edits of `actions` per file in source order, each once; one that
-/// overlaps or starts where a kept one does is left out.
-fn merged(actions: &[&Json]) -> serde_json::Map<String, Json> {
+/// The fixes of `actions` one round of `satex lint --fix` applies: whole fixes in the order they
+/// start, each left out when an edit of it overlaps one taken (the next round, after the edit,
+/// takes it). Never a part of a fix, and a fix-all counts only what it applies.
+fn applied(mut actions: Vec<&Json>) -> Vec<&Json> {
+    type Range = (String, (u64, u64), (u64, u64), String);
     let at = |p: &Json| (p["line"].as_u64().unwrap_or(0), p["character"].as_u64().unwrap_or(0));
-    let mut files: std::collections::BTreeMap<String, Vec<Json>> = Default::default();
-    for a in actions {
-        for (file, edits) in a["edit"]["changes"].as_object().into_iter().flatten() {
-            files.entry(file.clone()).or_default().extend(edits.as_array().into_iter().flatten().cloned());
+    let ranges = |a: &Json| -> Vec<Range> {
+        let files = a["edit"]["changes"].as_object().into_iter().flatten();
+        let edits = files.flat_map(|(f, e)| e.as_array().into_iter().flatten().map(move |e| (f.clone(), e)));
+        edits.map(|(f, e)| (f, at(&e["range"]["start"]), at(&e["range"]["end"]), e["newText"].to_string())).collect()
+    };
+    // as `--fix` has it: two different insertions at one place both go in, the same one twice once
+    let overlaps = |a: &Range, b: &Range| a.0 == b.0 && ((a.1 < b.2 && b.1 < a.2) || (a.1 == a.2 && a == b));
+    actions.sort_by_cached_key(|a| ranges(a).into_iter().map(|r| (r.0, r.1)).min());
+    let mut taken: Vec<Range> = Vec::new();
+    actions.retain(|a| {
+        let mine = ranges(a);
+        let clash = mine.iter().enumerate().any(|(i, r)| mine[..i].iter().chain(&taken).any(|o| overlaps(r, o)));
+        if !clash {
+            taken.extend(mine);
         }
-    }
-    files
-        .into_iter()
-        .map(|(file, mut edits)| {
-            edits.sort_by_key(|e| (at(&e["range"]["start"]), at(&e["range"]["end"])));
-            let mut kept: Vec<Json> = Vec::new();
-            for e in edits {
-                let start = at(&e["range"]["start"]);
-                if kept.iter().all(|k| at(&k["range"]["end"]) <= start && at(&k["range"]["start"]) != start) {
-                    kept.push(e);
-                }
-            }
-            (file, Json::Array(kept))
-        })
-        .collect()
+        !clash
+    });
+    actions
 }
 
 /// What the run could not follow, in a few lines: every cause with how often
@@ -2144,11 +2183,14 @@ mod tests {
         })
     }
 
+    /// A fix-all is one round of `satex lint --fix`: an overlapping fix waits for the next round,
+    /// and the title and count name only the fixes the edit applies (c5-17 said 5 and applied 4).
     #[test]
     fn fix_all_scopes_rule_category_and_file_and_drops_overlaps() {
         let actions = [
             fix("a", "style", 0, 2, true),
             fix("a", "style", 1, 3, true),
+            fix("a", "style", 3, 4, true),
             fix("b", "style", 5, 6, true),
             fix("c", "correctness", 8, 9, false),
         ];
@@ -2157,12 +2199,32 @@ mod tests {
             all.iter().find(|a| a["data"]["scope"] == s && a["data"]["key"] == k && a["data"]["unsafe"] == unsafe_)
         };
         let edits = |a: &Json| a["edit"]["changes"]["f"].as_array().map_or(0, Vec::len);
+        for a in &all {
+            let count = a["data"]["count"].as_u64().unwrap_or(0) as usize;
+            assert_eq!((count, a["diagnostics"].as_array().map_or(0, Vec::len)), (edits(a), edits(a)), "{a}");
+            assert!(a["title"].as_str().unwrap_or_default().contains(&format!("({count}")), "{a}");
+        }
         let rule = scope("rule", "a", false).expect("rule a");
-        assert_eq!((rule["data"]["count"].as_u64(), edits(rule)), (Some(2), 1), "the overlapping edit waits");
-        assert_eq!(scope("category", "style", false).map(edits), Some(2));
-        assert_eq!(scope("all", "", false).map(edits), Some(2), "the unsafe fix stays out");
-        assert_eq!(scope("all", "", true).map(edits), Some(3), "asked for, it is in");
+        assert_eq!(edits(rule), 2, "the overlapping fix waits");
+        assert_eq!(scope("category", "style", false).map(edits), Some(3));
+        assert_eq!(scope("all", "", false).map(edits), Some(3), "the unsafe fix stays out");
+        assert_eq!(scope("all", "", true).map(edits), Some(4), "asked for, it is in");
         assert!(scope("rule", "b", false).is_none(), "one fix needs no fix-all");
+    }
+
+    /// A fix of several edits goes in whole or waits whole: half a fix (a load without the
+    /// command it serves) is a broken document.
+    #[test]
+    fn fix_all_never_applies_part_of_a_fix() {
+        let mut two = fix("a", "style", 0, 2, true);
+        let far = serde_json::json!({ "range": { "start": { "line": 0, "character": 9 }, "end": { "line": 0, "character": 9 } }, "newText": "y" });
+        two["edit"]["changes"]["f"].as_array_mut().unwrap().push(far);
+        let all = fix_all(&[fix("b", "style", 1, 3, true), two, fix("c", "style", 5, 6, true)]);
+        let every = all.iter().find(|a| a["data"]["scope"] == "all" && a["data"]["unsafe"] == false).expect("fix all");
+        let texts: Vec<&str> =
+            every["edit"]["changes"]["f"].as_array().unwrap().iter().filter_map(|e| e["newText"].as_str()).collect();
+        assert_eq!(texts, ["x", "y", "x"], "the two-edit fix whole, the one it overlaps waits");
+        assert_eq!(every["data"]["count"], 2);
     }
 
     #[test]

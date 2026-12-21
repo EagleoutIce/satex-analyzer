@@ -1534,3 +1534,31 @@ fn a_call_its_first_runs_do_not_describe_is_run() {
         assert!(names(&analysis).iter().any(|n| n == "right"), "{what}: the arm of the third call is lost");
     }
 }
+
+/// One TeX error is one finding: where a call raises two errors at one place and satex explains
+/// each by a finding of its own, each finding hides the raised error that names its command,
+/// whichever rule runs first. Pins thmtools' `\declaretheorem`, which said `Command \* already
+/// defined` and `Command \rem undefined` twice each, as a raised error and as the finding.
+#[test]
+fn two_errors_at_one_place_are_said_once_each() {
+    if !installed() {
+        return;
+    }
+    let analysis = document(
+        r"\documentclass{article}
+\def\twice{\newcommand\textbf{x}\renewcommand\zqnone{y}}
+\begin{document}
+\twice
+\end{document}",
+    );
+    let lint = satex::linter::lint(&analysis);
+    let at4: Vec<String> = lint
+        .iter()
+        .filter(|f| f.get("line").and_then(|v| v.as_u64()) == Some(4))
+        .map(|f| format!("{} {}", f["code"].as_str().unwrap_or_default(), f["message"].as_str().unwrap_or_default()))
+        .collect();
+    for name in [r"\textbf", r"\zqnone"] {
+        let said = at4.iter().filter(|f| f.split_whitespace().any(|w| w.trim_matches(['`', '.', ',']) == name)).count();
+        assert_eq!(said, 1, "{name}: {at4:?}");
+    }
+}

@@ -1070,9 +1070,13 @@ fn unresolved_files(report: &mut Report) {
         let rest = &text[text.find("LaTeX Error: File `")? + "LaTeX Error: File `".len()..];
         Some(rest[..rest.find("' not found")?].to_string())
     });
+    // Left to `uninstalled-package` and `unknown-package-name` only what they report: a `b.tex`
+    // some package ships, never asked for by them, was said by neither rule.
+    let theirs = crate::plugins::packages::unresolved(analysis);
     for (span, name, _) in missing {
-        if crate::plugins::packages::installable(analysis, &name).is_some()
-            || super::packages::respelled(analysis, &name).is_some()
+        if theirs.iter().any(|m| m.file == name)
+            && (crate::plugins::packages::installable(analysis, &name).is_some()
+                || super::packages::respelled(analysis, &name).is_some())
         {
             continue;
         }

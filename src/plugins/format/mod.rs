@@ -45,6 +45,9 @@ impl Format {
     }
 
     pub fn render(self, records: &[Record], links: Links, version: &str) -> String {
+        // LSP counts UTF-16 units from the engine's columns, every other format code points.
+        let shown = (self != Format::Lsp).then(|| render::shown(records));
+        let records = shown.as_deref().unwrap_or(records);
         match self {
             Format::Text => render::table(records, links),
             Format::Compact => render::compact(records, links),
