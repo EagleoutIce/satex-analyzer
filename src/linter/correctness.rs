@@ -644,8 +644,11 @@ fn undefined_control_sequences(report: &mut Report) {
         match loads.is_empty() {
             false => report.add_fixes_as(severity, expansion.span, &name, message, loads),
             true => {
-                // a spelling suggestion only where the document spells the name
-                let near = (severity == Severity::Error && report.index().origin(expansion.span.file) == "document")
+                // a spelling suggestion only where the document spells the name, and one of four letters at
+                // least: a shorter one is one letter from too many others (`\ref` from `\def`)
+                let near = (severity == Severity::Error
+                    && raw.chars().count() > 3
+                    && report.index().origin(expansion.span.file) == "document")
                     .then(|| {
                         let known = known.get_or_insert_with(|| scope_names(report.analysis));
                         nearest.entry(expansion.name).or_insert_with(|| closest(raw, known).map(str::to_string)).clone()
@@ -801,7 +804,9 @@ fn missing_end(report: &mut Report) {
         if (!exact || taken) && written() {
             continue;
         }
-        let edits = report.edits().text(span.file).map(|(path, text)| {
+        // A file that ends with the ending already gets no second one.
+        let ends = |t: &crate::text::Text| crate::linter::shared::uncommented(t.body()).trim_end().ends_with(ending);
+        let edits = report.edits().text(span.file).filter(|(_, t)| !ends(t)).map(|(path, text)| {
             let end = text.end();
             let lead = if text.body().ends_with('\n') || text.body().is_empty() { "" } else { "\n" };
             vec![crate::linter::fix::Edit { path, start: end, end, replacement: format!("{lead}{ending}\n") }]
@@ -855,8 +860,10 @@ fn raised_errors(report: &mut Report) {
             None => text,
         };
         // A pgf or TikZ error about a name a library declares (`Unknown arrow tip kind 'Kite'`,
-        // a key `/tikz/x`): the library's load is the fix.
-        let named = single_quoted(&message).map(|q| q.rsplit('/').next().unwrap_or(q).to_string());
+        // a key `/tikz/x`): the library's load is the fix. No other error: a library cures no
+        // `Environment 'boxed' already defined`.
+        let pgf = ["Package pgf", "Package tikz"].iter().any(|p| headline.starts_with(p));
+        let named = single_quoted(&message).filter(|_| pgf).map(|q| q.rsplit('/').next().unwrap_or(q).to_string());
         let library = named.as_deref().and_then(|n| crate::linter::shared::providing_library(analysis, n));
         // Raised on one of several paths, or where the mode is unknown: a possible
         // error, reported with less weight, never dropped.
@@ -1870,7 +1877,10 @@ fn library_fix(
 ) -> Option<Vec<super::fix::Edit>> {
     let (path, text) = edits.text(begin?.file)?;
     let (cmd, lib) = crate::linter::shared::load_parts(load)?;
-    let (at, replacement) = crate::linter::shared::preamble_load(text.body(), cmd, &[lib], "").ok()??;
+    // loaded already: nothing to add, never a second load
+    let Some((at, replacement)) = crate::linter::shared::preamble_load(text.body(), cmd, &[lib], "").ok()? else {
+        return Some(Vec::new());
+    };
     let start = text.pos(at);
     Some(vec![super::fix::Edit { path, start, end: start, replacement }])
 }

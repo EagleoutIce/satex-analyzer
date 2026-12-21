@@ -859,6 +859,9 @@ fix_cases! {
     extra_tab_copies_a_column_with_its_width("err-tab-p", article("\\begin{tabular}{lp{2cm}}\na & b & c \\\\\n\\end{tabular}\n"), "raised-error", true, &article("\\begin{tabular}{lp{2cm}p{2cm}}\na & b & c \\\\\n\\end{tabular}\n"));
     /// `\right` inside an open `{`: TeX closes the group right before it.
     missing_brace_before_right_closes_the_group("err-right", article("$\\left( {a \\right)$\n"), "raised-error", false, &article("$\\left( {a }\\right)$\n"));
+    /// A script with no argument before `$`: TeX inserts the group's `{` and `}` both, so a lone `}`
+    /// (`$x^}$`, once a safe fix) leaves pdflatex's "Missing { inserted"; the pair goes in, for review.
+    script_without_argument_gets_an_empty_group("err-sup", article("Let $x^$ be.\n"), "raised-error", true, &article("Let $x^{}$ be.\n"));
     /// `\end` inside an open `{`: closed before the `\end`, which runs the
     /// environment's end code outside the group, so a review.
     missing_brace_before_end_closes_the_group("err-end-group", article("\\begin{center}\n{\\bfseries x\n\\end{center}\n"), "raised-error", true, &article("\\begin{center}\n{\\bfseries x\n}\\end{center}\n"));
@@ -1119,4 +1122,67 @@ fn a_name_a_package_builds_is_not_the_documents_signature() {
     // a test leaves its branches to `\\use_i:nn`
     let branches = "\\ExplSyntaxOn\\cs_new:Npn \\my_if:nTF #1 {\\if_int_odd:w #1~\\exp_after:wN\\use_i:nn\\else:\\exp_after:wN\\use_ii:nn\\fi:}\\ExplSyntaxOff";
     assert_eq!(of("branches", branches), [""; 0]);
+}
+
+/// A one-line preamble (`\documentclass{article}\begin{document}`) once got the
+/// package line after `\begin{document}`, where LaTeX refuses it, and every fix
+/// round added another copy. The load goes after the class's group, once.
+#[test]
+fn a_package_fix_on_a_one_line_preamble_lands_before_begin_document() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\\begin{document}\n\\section{Intro}\\label{sec:a}\nAs Section~\\ref{sec:a} shows.\n\\end{document}\n";
+    let fixed = fix("one-line-preamble", source, "prefer-cleveref", true);
+    assert_eq!(fixed.text.matches("\\usepackage{cleveref}").count(), 1, "{}", fixed.text);
+    let load = fixed.text.find("\\usepackage{cleveref}").unwrap();
+    assert!(load < fixed.text.find("\\begin{document}").unwrap(), "{}", fixed.text);
+}
+
+/// A file that already ends with `\bye` but whose run does not end there (a
+/// format the run does not know) once gained a `\bye` per fix round: the fix
+/// appends nothing the file already ends with.
+#[test]
+fn missing_end_fix_is_idempotent() {
+    if !installed() {
+        return;
+    }
+    let dir = project("bye-twice", &[("doc.tex", "\\hsize=300pt\nSee \\ref{a}.\n\\bye\n")]);
+    let path = dir.join("doc.tex");
+    let cfg = crate::support::config();
+    let analysis = Machine::analyze(&std::fs::read_to_string(&path).unwrap(), Some(&path), &cfg);
+    let keep = |_: &Record| true;
+    let records: Vec<Record> = satex::linter::lint(&analysis).into_iter().collect();
+    let main = analysis.file_name(analysis.main_file).to_string();
+    apply::write(&apply::fixpoint(&main, &cfg, records, &keep, true)).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(text.matches("\\bye").count() <= 1, "{text}");
+}
+
+/// Any quoted name in any error was looked up as a TikZ name: amsmath's `\boxed` clashing with an
+/// environment got a Safe `\usetikzlibrary{…}` (without TikZ), inserted once per fix round. Only a
+/// pgf or TikZ error names a library.
+#[test]
+fn an_already_defined_error_names_no_tikz_library() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage{xparse}\n\\NewDocumentEnvironment{boxed}{O{red} m}{#2:}{}\n\\begin{document} x \\end{document}\n";
+    let (records, dir) = lint_codes("boxed-library", source, "raised-error");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(records.iter().all(|r| !format!("{r:?}").contains("usetikzlibrary")), "{records:?}");
+}
+
+/// `\ref` in a plain TeX file became `\def` through the spelling fix, a definition in place of a
+/// reference: a name of three letters is one letter from too many others to guess.
+#[test]
+fn an_unknown_ref_is_not_renamed_to_def() {
+    if !installed() {
+        return;
+    }
+    let (records, dir) =
+        lint_codes("ref-def", "% !TeX program = tex\nSee \\ref{a}.\n\\bye\n", "undefined-control-sequence");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!records.is_empty() && records.iter().all(|r| !format!("{r:?}").contains("\\\\def")), "{records:?}");
 }

@@ -297,16 +297,16 @@ fn missing_bibliography(report: &mut Report) {
     let edits = report.edits();
     let end = occurrences.iter().find(|o| o.kind == OccKind::EndEnvironment && o.key == "document").map(|o| o.span);
     let start = crate::linter::shared::document_start(analysis);
-    let changes = (!bases.is_empty()).then_some(()).and(end).and_then(|end| {
-        match crate::linter::shared::loaded(analysis, "biblatex") {
-            true => {
-                let lines: Vec<String> = bases.iter().map(|b| format!("\\addbibresource{{{b}.bib}}")).collect();
-                let mut changes = edits.insert_before(start?, &lines.join("\n"))?;
-                changes.extend(edits.insert_before(end, "\\printbibliography")?);
-                Some(changes)
-            }
-            false => edits
-                .insert_before(end, &format!("\\bibliographystyle{{plain}}\n\\bibliography{{{}}}", bases.join(","))),
+    let biblatex = crate::linter::shared::loaded(analysis, "biblatex");
+    let changes = (!bases.is_empty()).then_some(()).and(end).and_then(|end| match biblatex {
+        true => {
+            let lines: Vec<String> = bases.iter().map(|b| format!("\\addbibresource{{{b}.bib}}")).collect();
+            let mut changes = edits.insert_before(start?, &lines.join("\n"))?;
+            changes.extend(edits.insert_before(end, "\\printbibliography")?);
+            Some(changes)
+        }
+        false => {
+            edits.insert_before(end, &format!("\\bibliographystyle{{plain}}\n\\bibliography{{{}}}", bases.join(",")))
         }
     });
     match changes {
@@ -314,7 +314,10 @@ fn missing_bibliography(report: &mut Report) {
             let fix = Fix::new(format!("name `{}.bib`", bases.join(".bib`, `")), Applicability::Unsafe, Some(changes));
             report.add_fix(span, &cite.key, message, fix)
         }
-        None => report.add(span, &cite.key, message, Some("add `\\bibliography{…}` with the `.bib` file".into())),
+        None => {
+            let command = if biblatex { "\\addbibresource{…}" } else { "\\bibliography{…}" };
+            report.add(span, &cite.key, message, Some(format!("name the `.bib` file with `{command}`")))
+        }
     }
 }
 

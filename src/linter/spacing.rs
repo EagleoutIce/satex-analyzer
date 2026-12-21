@@ -392,6 +392,12 @@ fn sites(
     };
     let mut own: HashSet<Sym> = HashSet::default();
     let mut called: HashMap<Span, Sym> = HashMap::default();
+    // the places of the listed commands (robust `\ref` calls its inner `\ref ` there too): `ties.before: []`
+    // asks for no tie at all
+    let listed: HashSet<Span> = (analysis.facts.expansions.iter())
+        .filter(|e| names.iter().any(|group| group.contains(&analysis.interner.cs(e.name))))
+        .map(|e| e.span)
+        .collect();
     if !wrappers {
         own.extend(analysis.facts.defs.iter().filter(|d| view.document(d.span.file) && !opens(d)).map(|d| d.name));
         called.extend(analysis.facts.expansions.iter().map(|e| (e.span, e.name)));
@@ -403,7 +409,9 @@ fn sites(
         if occurrence.kind == OccKind::Label && !crate::linter::shared::referable(occurrence) {
             continue;
         }
-        if !wrappers && called.get(&occurrence.span).is_none_or(|name| own.contains(name)) {
+        if !wrappers
+            && called.get(&occurrence.span).is_none_or(|name| own.contains(name) || !listed.contains(&occurrence.span))
+        {
             continue;
         }
         let what = match occurrence.kind {

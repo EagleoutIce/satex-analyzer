@@ -487,6 +487,6 @@ fn csquotes_available(report: &mut Report) {
         span,
         "csquotes",
         format!("hand-set quotes, csquotes not loaded: the document sets {count} quotation marks by hand{follows}"),
-        Fix::new("load `\\usepackage{csquotes}` and write `\\enquote{…}`", Applicability::Unsafe, edits),
+        Fix::new("load `\\usepackage{csquotes}`", Applicability::Unsafe, edits),
     );
 }

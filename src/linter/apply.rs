@@ -90,6 +90,17 @@ fn overlaps(a: &Edit, b: &Edit) -> bool {
     a.path == b.path && ((a.start < b.end && b.start < a.end) || same_insertion)
 }
 
+/// Whether the lines `inserted` at byte `at` already stand right there: a fix
+/// whose finding outlives it (the run cannot see what it wrote) comes back
+/// every round, and must not write its lines again.
+fn standing(body: &str, at: usize, inserted: &str) -> bool {
+    let lines = inserted.trim();
+    inserted.contains('\n')
+        && !lines.is_empty()
+        && (body[..at].trim_end().strip_suffix(lines).is_some_and(|b| b.is_empty() || b.ends_with('\n'))
+            || body[at..].trim_start().strip_prefix(lines).is_some_and(|a| a.is_empty() || a.starts_with(['\n', '\r'])))
+}
+
 /// Apply every fix whose edits overlap no fix taken before it, in the order
 /// of where they start: the result does not depend on the order the rules
 /// ran in.  `texts` holds the current text of every file touched so far.
@@ -107,7 +118,10 @@ fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skippe
         let valid = fix.edits.iter().all(|edit| {
             texts.get(&edit.path).is_some_and(|body| {
                 let text = Text::new(body.clone());
-                matches!((text.offset(edit.start), text.offset(edit.end)), (Some(a), Some(b)) if a <= b)
+                match (text.offset(edit.start), text.offset(edit.end)) {
+                    (Some(a), Some(b)) => a <= b && !(a == b && standing(body, a, &edit.replacement)),
+                    _ => false,
+                }
             })
         });
         if !valid {
@@ -406,5 +420,18 @@ mod tests {
         assert_eq!(texts["virtual.tex"], "aXd+ef\n");
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].code, "two");
+    }
+
+    /// A fix whose finding outlives it (the run cannot see what it wrote) came
+    /// back each round and wrote its line again: a line already standing at the
+    /// insertion point is not inserted twice.
+    #[test]
+    fn a_line_already_at_the_insertion_point_is_not_inserted_again() {
+        let at = Pos::new(2, 1);
+        let edit = Edit { path: "virtual.tex".into(), start: at, end: at, replacement: "\\bye\n".into() };
+        let mut texts = BTreeMap::from([("virtual.tex".to_string(), "x\n\\bye\n".to_string())]);
+        let fixes = vec![Planned { rank: 0, code: "missing-end".into(), place: "1".into(), edits: vec![edit] }];
+        assert_eq!(apply_round(&mut texts, fixes, &mut Vec::new()), 0);
+        assert_eq!(texts["virtual.tex"], "x\n\\bye\n");
     }
 }

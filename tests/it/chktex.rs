@@ -1060,6 +1060,25 @@ fn a_listed_abbreviation_before_a_capital_is_reported() {
     assert!(found.len() == 1 && found[0].contains("`Dr.`"), "{found:?}");
 }
 
+/// `conventions.ties.before` once selected nothing: every `\ref` and `\cite` was held to it,
+/// listed or not. Only the listed commands want a tie.
+#[test]
+fn ties_before_without_ref_does_not_report_ref() {
+    let source = "\\documentclass{article}\n\\begin{document}\nSection \\ref{a} and Smith \\cite{b}.\\label{a}\n\\end{document}\n";
+    let Some(doc) = on_disk("ties-before", source, true) else { return };
+    let path = doc.analysis.file_name(doc.analysis.main_file).to_string();
+    let mut cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let run = |cfg: &Config| {
+        findings(&Machine::analyze(source, Some(std::path::Path::new(&path)), cfg), "missing-nonbreaking-space")
+    };
+    assert_eq!(run(&cfg).len(), 2, "{:?}", run(&cfg));
+    cfg.conventions.ties.before = vec!["\\cite".into()];
+    let found = run(&cfg);
+    assert!(found.len() == 1 && found[0].contains("citation"), "{found:?}");
+    cfg.conventions.ties.before.clear();
+    assert!(run(&cfg).is_empty(), "{:?}", run(&cfg));
+}
+
 // chktex warning 13: `Intersentence spacing ('\@') should perhaps be used.`
 #[test]
 fn a_period_after_capitals_before_a_capital_is_reported() {

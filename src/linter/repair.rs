@@ -146,7 +146,25 @@ fn close_group(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
         _ => Applicability::Unsafe,
     };
     let what = text.slice(token.start, token.end)?;
-    one(format!("close the group before `{what}`"), safety, vec![insert(&path, token.start, "}")])
+    // No `{` of the file's text is open: TeX inserted the group's `{` too (`$x^$`), and a
+    // lone `}` would close nothing. The pair it stands for is written instead, for review.
+    let mut before = Scan::at(&text, Pos::new(1, 1), edits.cats(span.file))?;
+    let mut depth = 0usize;
+    while let Some(l) = before.advance().filter(|l| l.start < token.start) {
+        match l.tok {
+            Tok::Chr(_, Catcode::Begin) => depth += 1,
+            Tok::Chr(_, Catcode::End) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    match depth {
+        0 => one(
+            format!("write the group `{{}}` before `{what}`"),
+            Applicability::Unsafe,
+            vec![insert(&path, token.start, "{}")],
+        ),
+        _ => one(format!("close the group before `{what}`"), safety, vec![insert(&path, token.start, "}")]),
+    }
 }
 
 /// TeX ignores a `}` that closes no group (tex.web § 1069): deleting it

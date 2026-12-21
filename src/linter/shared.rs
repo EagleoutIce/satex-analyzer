@@ -791,7 +791,12 @@ pub fn package_loads(analysis: &Analysis, a: &str, b: &str) -> bool {
 /// shape or key a library error names: `\usetikzlibrary{arrows.meta}`.
 pub fn providing_library(analysis: &Analysis, name: &str) -> Option<String> {
     let tikz = loaded(analysis, "tikz");
-    exports(analysis)?.providers(&[name.to_string()]).into_iter().find_map(|(file, _)| library_load(&file, tikz))
+    // a load command the run defines: no `\usetikzlibrary` without TikZ
+    let usable = |load: &String| {
+        load_parts(load).and_then(|(cmd, _)| analysis.interner.lookup(cmd)).is_some_and(|s| analysis.env.is_defined(s))
+    };
+    let mut providers = exports(analysis)?.providers(&[name.to_string()]).into_iter();
+    providers.find_map(|(file, _)| library_load(&file, tikz).filter(usable))
 }
 
 /// The `kind` names (`mathfont`) the installation's files declare, each with the files declaring it.
@@ -934,7 +939,15 @@ pub fn preamble_load(text: &str, cmd: &str, items: &[&str], options: &str) -> Re
         missing.join(",")
     );
     let begin = begin.ok_or_else(|| format!("needs {call} in the preamble"))?;
-    Ok(Some((after.unwrap_or_else(|| code[..begin].rfind('\n').map_or(0, |i| i + 1)), format!("{call}\n"))))
+    if let Some(after) = after {
+        return Ok(Some((after, format!("{call}\n"))));
+    }
+    // before `\begin{document}`: on a line of its own, never above a class on the same line
+    let line = code[..begin].rfind('\n').map_or(0, |i| i + 1);
+    Ok(Some(match code[line..begin].trim().is_empty() {
+        true => (line, format!("{call}\n")),
+        false => (begin, format!("\n{call}\n")),
+    }))
 }
 
 /// The installation's index of what each file defines, built once and cached. The playground's
@@ -1026,6 +1039,9 @@ mod tests {
                 .contains("|\\usepackage{array}\n|\\begin{document}")
         );
         assert!(at("\\begin{tabular}{l}\n\\end{tabular}\n", "usetikzlibrary", &["calc"]).is_err());
+        // a one-line preamble: between the class and `\begin{document}`, once put above the class
+        let one = at("\\documentclass{article}\\begin{document}\nx\n", "usetikzlibrary", &["calc"]).unwrap().unwrap();
+        assert!(one.starts_with("\\documentclass{article}|\n\\usetikzlibrary{calc}\n|\\begin{document}"), "{one}");
     }
 
     /// Intuition: a new package goes right after the class or the last top-level load, before the preamble's own

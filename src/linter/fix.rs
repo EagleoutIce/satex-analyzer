@@ -520,14 +520,21 @@ impl<'a> Edits<'a> {
         last.or_else(class).or_else(|| self.insert_before(crate::linter::shared::document_start(self.analysis)?, &line))
     }
 
-    /// A line of its own after the `\usepackage` or `\documentclass` line that made `load`.
+    /// A line of its own after the `\usepackage` or `\documentclass` that made `load`: at the end
+    /// of its line, or right after its argument when more follows on the line
+    /// (`\documentclass{article}\begin{document}`).
     pub fn insert_after_load(&self, load: &Load, line: &str) -> Option<Vec<Edit>> {
         let (path, text, mut scan, cs) = self.command(load.span)?;
         scan.name(&cs).filter(|n| matches!(*n, "usepackage" | "documentclass"))?;
         scan.optional();
         let end = scan.group()?.end;
-        let at = Pos::new(end.line, text.columns(end.line).len() as u32 + 1);
-        Some(vec![Edit { path, start: at, end: at, replacement: format!("\n{line}") }])
+        let columns = text.columns(end.line);
+        let rest: String = columns.iter().skip(end.col as usize - 1).collect();
+        let edit = |at: Pos, replacement: String| Some(vec![Edit { path, start: at, end: at, replacement }]);
+        match rest.trim_start().is_empty() || rest.trim_start().starts_with('%') {
+            true => edit(Pos::new(end.line, columns.len() as u32 + 1), format!("\n{line}")),
+            false => edit(end, format!("\n{line}\n")),
+        }
     }
 
     /// Insert a line of its own before the line `at` starts, when `at` is
