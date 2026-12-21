@@ -340,7 +340,10 @@ pub fn unified(path: &str, old: &str, new: &str) -> String {
     let a: Vec<&str> = old.split_inclusive('\n').collect();
     let b: Vec<&str> = new.split_inclusive('\n').collect();
     let ops = script(&a, &b);
-    let mut out = format!("--- a/{path}\n+++ b/{path}\n");
+    // as git names a file: from the working directory below it, else as `git diff --no-index` does
+    let here = std::env::current_dir().ok().and_then(|d| Path::new(path).strip_prefix(d).ok().map(Path::to_path_buf));
+    let shown = here.as_deref().and_then(Path::to_str).unwrap_or(path).trim_start_matches('/');
+    let mut out = format!("--- a/{shown}\n+++ b/{shown}\n");
     // Positions in `ops`, and the line of each file they start at.
     let mut at_a = Vec::with_capacity(ops.len() + 1);
     let mut at_b = Vec::with_capacity(ops.len() + 1);
@@ -393,6 +396,15 @@ mod tests {
     fn unified_diff_marks_the_changed_line() {
         let diff = unified("x.tex", "a\nb\nc\n", "a\nB\nc\n");
         assert_eq!(diff, "--- a/x.tex\n+++ b/x.tex\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n");
+    }
+
+    /// `git apply` and `patch -p1` read `a/⟨path⟩`: an absolute path made `a//home/…`, a file
+    /// below the working directory is named from there.
+    #[test]
+    fn unified_diff_names_a_file_as_git_does() {
+        let here = std::env::current_dir().unwrap().join("x.tex");
+        assert!(unified(here.to_str().unwrap(), "a\n", "b\n").starts_with("--- a/x.tex\n+++ b/x.tex\n"));
+        assert!(unified("/elsewhere/x.tex", "a\n", "b\n").starts_with("--- a/elsewhere/x.tex\n"));
     }
 
     #[test]
