@@ -70,6 +70,13 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Macro-made et al.** A period that a macro adds after `et al` no longer counts as missing. [`dcd1896`](https://github.com/EagleoutIce/satex-analyzer/commit/dcd1896)
+- `fix` **Links from macros.** A URL that a macro supplies is no longer judged by its source text. [`dcd1896`](https://github.com/EagleoutIce/satex-analyzer/commit/dcd1896)
+- `fix` **Bracket counts.** Brackets set by a macro body or a list label format no longer unbalance the file. [`4e5d9c8`](https://github.com/EagleoutIce/satex-analyzer/commit/4e5d9c8)
+- `fix` **Math accents.** `\vec` and other accents are no longer suggested as operator names. [`4e5d9c8`](https://github.com/EagleoutIce/satex-analyzer/commit/4e5d9c8)
+- `fix` **Extended names.** Biber names in `key=value` form are no longer checked for commas. [`c407621`](https://github.com/EagleoutIce/satex-analyzer/commit/c407621)
+- `fix` **Data model fields.** A missing biblatex date is a note unless the build runs biber with model validation. [`c407621`](https://github.com/EagleoutIce/satex-analyzer/commit/c407621)
+- `fix` **Editor status lines.** Two language servers in one process both receive progress updates. [`d974c67`](https://github.com/EagleoutIce/satex-analyzer/commit/d974c67)
 - `fix` **Cite after umlauts.** Lint no longer crashes on a `\cite` after a non-ASCII word in a caption. [`04b1607`](https://github.com/EagleoutIce/satex-analyzer/commit/04b1607)
 - `fix` **Kernel cache roots.** A kernel cache built with an extra search path serves every project again. [`ffa1ee3`](https://github.com/EagleoutIce/satex-analyzer/commit/ffa1ee3)
 - `fix` **Lint roots.** `satex lint` picks the file that reads a chapter as its root and rejects conflicting format flags. [`1b2f3d1`](https://github.com/EagleoutIce/satex-analyzer/commit/1b2f3d1)
