@@ -136,6 +136,65 @@ pub const ENTRY_FIELDS: [&str; 5] = ["crossref", "xref", "xdata", "related", "en
 /// "The database files").  An entry that breaks the grammar keeps the fields before the
 /// break, as BibTeX does, and says where it broke.
 pub fn entries(text: &str) -> Vec<Entry> {
+    read(text, None)
+}
+
+/// The databases' entries as the bibliography tool hands them to the style: each value with its
+/// `@string` constants (after the `style`'s own) and `#` concatenation expanded, constants
+/// defined in database order.
+pub fn database<'a>(texts: impl IntoIterator<Item = &'a str>, style: &[(String, String)]) -> Vec<Entry> {
+    let mut strings = style.to_vec();
+    texts.into_iter().flat_map(|text| read(text, Some(&mut strings))).collect()
+}
+
+/// `e` with the fields its `crossref` parent among `all` has and it lacks, each under the names
+/// `to(parent type, type, field)` gives it, its `crossref` dropped as BibTeX drops it for a parent left
+/// out of the list.
+pub fn inherit(e: &Entry, all: &[Entry], to: impl Fn(&str, &str, &str) -> Vec<String>) -> Entry {
+    let Some(parent) = field(e, &["crossref"]).and_then(|k| all.iter().find(|p| p.key.eq_ignore_ascii_case(k))) else {
+        return e.clone();
+    };
+    let mut out = e.clone();
+    out.fields.retain(|f| f.0 != "crossref");
+    for (name, value) in &parent.fields {
+        for name in to(&parent.kind, &e.kind, name) {
+            if field(&out, &[name.as_str()]).is_none() && !ENTRY_FIELDS.contains(&name.as_str()) {
+                out.fields.push((name, value.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// A value as written, `bare`, with its constants replaced by their `strings` (a constant not
+/// defined stays as written) and its pieces joined.
+fn expand(raw: &str, strings: &[(String, String)]) -> String {
+    let mut scan = Scan { text: raw, at: 0, close: '}' };
+    let mut out = String::new();
+    loop {
+        scan.space();
+        match scan.peek() {
+            Some(c @ ('{' | '"')) => match scan.delimited(c == '"') {
+                Ok(piece) => out.push_str(piece),
+                Err(_) => return raw.to_string(),
+            },
+            Some(_) => {
+                let name = scan.name();
+                let defined = strings.iter().rev().find(|s| s.0.eq_ignore_ascii_case(name));
+                out.push_str(defined.map_or(name, |s| s.1.as_str()));
+            }
+            None => break,
+        }
+        scan.space();
+        if !scan.eat('#') {
+            break;
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// [`entries`]; with `strings`, the `@string` constants defined so far, values expanded.
+fn read(text: &str, mut strings: Option<&mut Vec<(String, String)>>) -> Vec<Entry> {
     let mut out = Vec::new();
     let (mut line, mut counted, mut from) = (1u32, 0, 0);
     while let Some(at) = text[from..].find('@').map(|i| from + i) {
@@ -145,12 +204,24 @@ pub fn entries(text: &str) -> Vec<Entry> {
         let kind = rest[..kind_len].to_ascii_lowercase();
         let after = rest[kind_len..].trim_start();
         let Some(open) = after.chars().next().filter(|c| *c == '{' || *c == '(') else { continue };
-        if kind.is_empty() || matches!(kind.as_str(), "string" | "preamble" | "comment") {
-            continue;
-        }
         let close = if open == '(' { ')' } else { '}' };
         let mut scan = Scan { text, at: text.len() - after.len() + 1, close };
         scan.space();
+        if let (Some(strings), "string") = (strings.as_deref_mut(), kind.as_str()) {
+            let name = scan.name().to_ascii_lowercase();
+            scan.space();
+            if scan.eat('=') {
+                scan.space();
+                let mut e = Entry::default();
+                if scan.value(name.clone(), 0, &mut e).is_ok() {
+                    let value = &e.fields[0].1;
+                    strings.push((name, if e.bare.is_empty() { value.clone() } else { expand(value, strings) }));
+                }
+            }
+        }
+        if kind.is_empty() || matches!(kind.as_str(), "string" | "preamble" | "comment") {
+            continue;
+        }
         let key = scan.take(|c| !c.is_whitespace() && c != ',' && (c != '}' || close == ')'));
         if key.is_empty() {
             continue;
@@ -160,6 +231,12 @@ pub fn entries(text: &str) -> Vec<Entry> {
         let mut entry = Entry { key: key.to_string(), line, kind, ..Default::default() };
         entry.fault = scan.fields(&mut entry).err().map(|expected| (scan.at, expected));
         entry.span = (at, scan.at);
+        if let Some(strings) = strings.as_deref() {
+            for (_, value) in entry.fields.iter_mut().filter(|f| entry.bare.contains(&f.0)) {
+                *value = expand(value, strings);
+            }
+            entry.bare.clear();
+        }
         from = scan.at.max(from);
         for (name, value) in &entry.fields {
             match name.as_str() {
@@ -252,46 +329,160 @@ impl<'a> Scan<'a> {
                 return Err("`=`");
             }
             self.space();
-            let value_at = self.at;
-            let (mut pieces, mut inner, mut bare) = (0, "", false);
-            loop {
-                pieces += 1;
-                match self.peek() {
-                    Some(c @ ('{' | '"')) => inner = self.delimited(c == '"')?,
-                    _ => {
-                        bare = true;
-                        if self.name().is_empty() {
-                            return Err("a field value");
-                        }
+            self.value(name, name_at, entry)?;
+        }
+    }
+    /// The value of field `name` (named at `name_at`) into `entry`: a constant, a number or a
+    /// concatenation as written, a lone delimited piece without its delimiters.
+    fn value(&mut self, name: String, name_at: usize, entry: &mut Entry) -> Result<(), &'static str> {
+        let value_at = self.at;
+        let (mut pieces, mut inner, mut bare) = (0, "", false);
+        loop {
+            pieces += 1;
+            match self.peek() {
+                Some(c @ ('{' | '"')) => inner = self.delimited(c == '"')?,
+                _ => {
+                    bare = true;
+                    if self.name().is_empty() {
+                        return Err("a field value");
                     }
                 }
-                let end = self.at;
-                self.space();
-                if !self.eat('#') {
-                    // a constant, a number or a concatenation stays as written
-                    let value = if bare || pieces > 1 { &self.text[value_at..end] } else { inner };
-                    if bare || pieces > 1 {
-                        entry.bare.push(name.clone());
-                    }
-                    entry.fields.push((name, value.split_whitespace().collect::<Vec<_>>().join(" ")));
-                    entry.at.push((name_at, value_at, end));
-                    break;
-                }
-                self.space();
             }
+            let end = self.at;
+            self.space();
+            if !self.eat('#') {
+                let value = if bare || pieces > 1 { &self.text[value_at..end] } else { inner };
+                if bare || pieces > 1 {
+                    entry.bare.push(name.clone());
+                }
+                entry.fields.push((name, value.split_whitespace().collect::<Vec<_>>().join(" ")));
+                entry.at.push((name_at, value_at, end));
+                return Ok(());
+            }
+            self.space();
         }
     }
 }
 
-/// What the bibliography tool would hand the typesetting pass: a `.bbl`
-/// of the cited `entries`, written by satex itself and never read from a
-/// build. With `datalist` (biblatex's list name, from its `.bcf`) it is
-/// biber's format, else BibTeX's `thebibliography` (`natbib` labels).
-pub fn virtual_bbl(entries: &[&Entry], datalist: Option<&str>, natbib: bool) -> String {
-    match datalist {
-        Some(list) => biber_bbl(entries, list),
-        None => bibtex_bbl(entries, natbib),
+/// What decides a virtual `.bbl` besides its entries.
+#[derive(Default)]
+pub struct Style<'a> {
+    /// biber's list, as biblatex's `.bcf` names it; None with BibTeX.
+    pub list: Option<&'a str>,
+    /// Whether biber gives label dates (the `.bcf`'s `labeldateparts`).
+    pub dates: bool,
+    pub natbib: bool,
+    /// The `.bst`'s order and title case; a style not read sorts and changes nothing.
+    pub model: model::Model,
+}
+
+/// What the bibliography tool would hand the typesetting pass: a `.bbl` of the cited
+/// `entries`, written by satex itself and never read from a build: biber's format with a
+/// list, else BibTeX's `thebibliography`. Entries go in the order the style sorts them by.
+pub fn virtual_bbl(entries: &[&Entry], style: &Style) -> String {
+    let mut entries = entries.to_vec();
+    match style.list {
+        Some(list) => {
+            // biber's template names its keys, letter by letter: name, title, year (`d` descending), volume
+            let template = list.split('/').next().unwrap_or_default();
+            if template != "none" && template.chars().all(|c| "ntydv".contains(c)) {
+                entries.sort_by_cached_key(|e| biber_key(e, template));
+            }
+            biber_bbl(&entries, list, style.dates)
+        }
+        None => {
+            if style.model.sorts {
+                entries.sort_by_cached_key(|e| bibtex_key(e));
+            }
+            bibtex_bbl(&entries, style)
+        }
     }
+}
+
+/// `purify$` and lower case: letters, digits and spaces only, a command's name dropped.
+fn sortify(text: &str) -> String {
+    let (mut out, mut chars) = (String::new(), text.chars().peekable());
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => while chars.next_if(|c| c.is_alphabetic()).is_some() {},
+            c if c.is_whitespace() || c == '-' || c == '~' => out.push(' '),
+            c if c.is_alphanumeric() => out.extend(c.to_lowercase()),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A name list as it sorts: family then given names, purified.
+fn name_key(e: &Entry) -> Option<String> {
+    let who = names(field(e, &["author", "editor", "translator"])?);
+    Some(who.iter().map(|(f, g)| format!("{}  {}", sortify(f), sortify(g))).collect::<Vec<_>>().join("   "))
+}
+
+fn year_of(e: &Entry) -> String {
+    field(e, &["year", "date"]).map(|y| y.chars().take(4).collect()).unwrap_or_default()
+}
+
+/// The sort key of `plain.bst`'s `presort`: names, year, the title without a leading article.
+fn bibtex_key(e: &Entry) -> String {
+    let title = sortify(field(e, &["title"]).unwrap_or_default());
+    let title = ["a ", "an ", "the "].iter().find_map(|a| title.strip_prefix(a)).unwrap_or(&title).to_string();
+    // no name: the `key` field, else the citation key's first three letters
+    let name =
+        name_key(e).unwrap_or_else(|| sortify(field(e, &["key"]).unwrap_or(&e.key[..e.key.floor_char_boundary(3)])));
+    format!("{name}    {}    {title}", year_of(e))
+}
+
+/// The sort key of biber's `template`: a name sorts by its title when the entry has none.
+fn biber_key(e: &Entry, template: &str) -> Vec<String> {
+    let title = || sortify(field(e, &["sorttitle", "title"]).unwrap_or_default());
+    let mut key: Vec<String> = Vec::new();
+    for c in template.chars() {
+        match c {
+            'n' => key.push(name_key(e).unwrap_or_else(title)),
+            't' => key.push(title()),
+            'y' => key.push(year_of(e)),
+            'v' => key.push(format!("{:0>10}", field(e, &["volume"]).unwrap_or_default())),
+            // descending: the year before it inverted
+            _ => {
+                let year = key.pop().unwrap_or_default();
+                key.push(year.chars().map(|d| d.to_digit(10).map_or(d, |d| char::from(b'9' - d as u8))).collect());
+            }
+        }
+    }
+    key
+}
+
+/// BibTeX's `"t" change.case$`: lower case except the first character, one after a colon and
+/// a space, and what braces protect (a `{\` group's command names only).
+fn sentence_case(text: &str) -> String {
+    let (mut out, mut depth, mut special, mut colon, mut command) = (String::new(), 0, false, 0, false);
+    for (i, c) in text.char_indices() {
+        match c {
+            '{' => {
+                depth += 1;
+                special |= depth == 1 && text[i + 1..].starts_with('\\');
+            }
+            '}' => {
+                depth -= 1;
+                special &= depth > 0;
+            }
+            _ => {}
+        }
+        command = c == '\\' || (command && c.is_alphabetic());
+        let keep = i == 0 || (depth > 0 && !special) || command || colon == 2;
+        if keep {
+            out.push(c)
+        } else {
+            out.extend(c.to_lowercase())
+        }
+        colon = match c {
+            ':' if depth == 0 => 1,
+            c if c.is_whitespace() && colon > 0 => 2,
+            _ => 0,
+        };
+    }
+    out
 }
 
 /// The list biblatex's `.bcf` names for biber; biber's default for a whole `.bcf` without one.
@@ -418,7 +609,7 @@ fn field<'a>(e: &'a Entry, names: &[&str]) -> Option<&'a str> {
     e.fields.iter().find(|(n, v)| names.contains(&n.as_str()) && !v.is_empty()).map(|(_, v)| v.as_str())
 }
 
-fn bibtex_bbl(entries: &[&Entry], natbib: bool) -> String {
+fn bibtex_bbl(entries: &[&Entry], style: &Style) -> String {
     let mut out = format!("\\begin{{thebibliography}}{{{}}}\n", "9".repeat(entries.len().to_string().len()));
     for e in entries {
         let who = names(field(e, &["author", "editor"]).unwrap_or_default());
@@ -428,7 +619,7 @@ fn bibtex_bbl(entries: &[&Entry], natbib: bool) -> String {
             .map(|(l, f)| if f.is_empty() { l.clone() } else { format!("{f} {l}") })
             .collect::<Vec<_>>()
             .join(", ");
-        if natbib {
+        if style.natbib {
             let last = who.first().map_or(e.key.as_str(), |(l, _)| l.as_str());
             out.push_str(&format!("\\bibitem[{}({year}){}]{{{}}}\n", safe(last), safe(last), e.key));
         } else {
@@ -436,7 +627,9 @@ fn bibtex_bbl(entries: &[&Entry], natbib: bool) -> String {
         }
         out.push_str(&format!("{}\n", sentence(&safe(&author))));
         if let Some(title) = field(e, &["title"]) {
-            out.push_str(&format!("\\newblock {}\n", sentence(&safe(title))));
+            let lower = style.model.sentence_case.contains(&e.kind);
+            let title = if lower { sentence_case(title) } else { title.to_string() };
+            out.push_str(&format!("\\newblock {}\n", sentence(&safe(&title))));
         }
         let venue = field(e, &["journal", "journaltitle", "booktitle", "publisher", "school", "institution"]);
         let tail = [venue.map(safe), Some(year).filter(|y| !y.is_empty())].into_iter().flatten().collect::<Vec<_>>();
@@ -476,7 +669,7 @@ const OWN_FORM: [&str; 17] = [
     "month",
 ];
 
-fn biber_bbl(entries: &[&Entry], list: &str) -> String {
+fn biber_bbl(entries: &[&Entry], list: &str, dates: bool) -> String {
     let mut out = String::from(
         "% $ biblatex auxiliary file $\n% $ biblatex bbl format version 3.3 $\n% Do not modify the above lines!\n\
 \\begingroup\n\\makeatletter\n\\@ifundefined{ver@biblatex.sty}\n  {\\@latex@error\n     {Missing 'biblatex' package}\n     \
@@ -488,7 +681,11 @@ fn biber_bbl(entries: &[&Entry], list: &str) -> String {
         "" => String::new(),
         lead => format!("{lead}\\bibinitperiod"),
     };
-    for e in entries {
+    // the field biber takes a label from: the first of its sources the entry has
+    let source = |e: &Entry, from: &[&'static str]| from.iter().copied().find(|f| field(e, &[f]).is_some());
+    let label_name = |e: &Entry| source(e, &["shortauthor", "author", "shorteditor", "editor", "translator"]);
+    let dated = |e: &Entry| (dates && source(e, &["date", "year"]).is_some()).then(|| (name_key(e), year_of(e)));
+    for (i, e) in entries.iter().enumerate() {
         out.push_str(&format!("    \\entry{{{}}}{{{}}}{{}}{{}}\n", e.key, e.kind));
         let mut sortinit = String::new();
         for role in ["author", "editor", "translator"] {
@@ -531,6 +728,21 @@ fn biber_bbl(entries: &[&Entry], list: &str) -> String {
             "      \\field{{sortinit}}{{{sortinit}}}\n      \\field{{sortinithash}}{{{}}}\n",
             hash(&sortinit)
         ));
+        if let Some(label) = dated(e) {
+            // works of one name and year are told apart by `extradate`, in the list's order
+            let same: Vec<usize> = (0..entries.len()).filter(|j| dated(entries[*j]).as_ref() == Some(&label)).collect();
+            if same.len() > 1 {
+                let n = same.iter().position(|j| *j == i).unwrap_or_default() + 1;
+                out.push_str(&format!("      \\field{{extradate}}{{{n}}}\n"));
+            }
+            out.push_str("      \\field{extradatescope}{labelyear}\n      \\field{labeldatesource}{}\n");
+        }
+        if let Some(name) = label_name(e) {
+            out.push_str(&format!("      \\field{{labelnamesource}}{{{name}}}\n"));
+        }
+        if let Some(title) = source(e, &["shorttitle", "title"]) {
+            out.push_str(&format!("      \\field{{labeltitlesource}}{{{title}}}\n"));
+        }
         for (name, value) in e.fields.iter().filter(|(n, v)| !v.is_empty() && !OWN_FORM.contains(&n.as_str())) {
             let name = if name == "journal" { "journaltitle" } else { name.as_str() };
             let value = safe(value);
@@ -593,7 +805,7 @@ mod tests {
         );
         assert_eq!(names("{Smith and Sons}, Ltd"), [pair("{Smith and Sons}", "Ltd")]);
         let e = entries("@misc{k, author = {{GCC Development Team}}, title = {T}}").remove(0);
-        let bbl = biber_bbl(&[&e], "x");
+        let bbl = biber_bbl(&[&e], "x", false);
         assert_eq!(bbl.matches('{').count(), bbl.matches('}').count(), "{bbl}");
     }
 
@@ -602,7 +814,7 @@ mod tests {
         let text = "@book{k, author = {Donald E. Knuth}, title = {The {\\TeX}book}, publisher = {A.}}\n";
         let e = entries(text);
         assert_eq!(e[0].title, "The \\TeXbook");
-        let bbl = virtual_bbl(&[&e[0]], None, false);
+        let bbl = virtual_bbl(&[&e[0]], &Style::default());
         assert!(bbl.contains("\\newblock The {\\TeX}book.\n"), "{bbl}");
         assert!(bbl.contains("\\newblock A.\n"), "{bbl}");
     }
@@ -610,7 +822,7 @@ mod tests {
     #[test]
     fn biber_initials_are_whole_letters_kept_apart() {
         let text = "@book{k, author = {Doe, Ann Bea and {\\\"U}lm, \\'Eva}, title = {T}}\n";
-        let bbl = virtual_bbl(&[&entries(text)[0]], Some("x"), false);
+        let bbl = virtual_bbl(&[&entries(text)[0]], &Style { list: Some("x"), ..Style::default() });
         assert!(bbl.contains("giveni={A\\bibinitperiod\\bibinitdelim B\\bibinitperiod}"), "{bbl}");
         assert!(bbl.contains("familyi={{\\\"U}\\bibinitperiod}"), "{bbl}");
         assert!(bbl.contains("giveni={\\'E\\bibinitperiod}"), "{bbl}");
@@ -655,6 +867,60 @@ mod tests {
         // the break is where the reader stands: the `t` of `title`, the `@` of the next entry
         assert_eq!(e[1].fault.map(|f| &text[f.0..f.0 + 5]), Some("title"));
         assert_eq!(e[3].fault.map(|f| &text[f.0..f.0 + 5]), Some("@arti"));
+    }
+
+    /// Intuition: BibTeX's `"t" change.case$` lowers all but the first letter, one after `: `, and
+    /// what braces protect; a `{\\` group is a special character, its command name kept.
+    #[test]
+    fn sentence_case_lowers_what_bibtex_lowers() {
+        assert_eq!(sentence_case("LaTeX: A Document {P}reparation System"), "Latex: A document {P}reparation system");
+        assert_eq!(sentence_case("Über {\\\"O}l a:B"), "Über {\\\"o}l a:b");
+    }
+
+    /// Intuition: a constant means what the last `@string` before it says, also one an earlier
+    /// constant built, and one no database defines stays as written. The linter's reader keeps
+    /// values as written.
+    #[test]
+    fn the_database_expands_strings_in_order() {
+        let a =
+            "@string{j = {J.}}\n@string{jj = j # \" Two\"}\n@misc{x, journal = jj # { 3}, note = nosuch, year = 1999}";
+        let b = "@string{j = {K.}}\n@misc{y, journal = j}";
+        let db = database([a, b], &[("nosuch".into(), "No such".into())]);
+        let fields = |i: usize| db[i].fields.iter().map(|f| f.1.as_str()).collect::<Vec<_>>();
+        assert_eq!(fields(0), ["J. Two 3", "No such", "1999"]);
+        assert_eq!(fields(1), ["K."]);
+        assert_eq!(database(["@misc{y, journal = j}"], &[])[0].fields[0].1, "j");
+        assert_eq!(entries(a)[0].fields[0].1, "jj # { 3}");
+    }
+
+    /// Intuition: a child keeps its own fields and gains its parent's under the names the rule
+    /// gives; its `crossref` goes, as BibTeX drops it for a parent not in the list.
+    #[test]
+    fn a_child_inherits_what_it_lacks() {
+        let db = entries("@inproceedings{a, title = {A}, crossref = {P}}\n@proceedings{p, title = {T}, year = 1843}");
+        let to = |_: &str, _: &str, f: &str| vec![if f == "title" { "booktitle".to_string() } else { f.to_string() }];
+        let got = inherit(&db[0], &db, to);
+        let want = [("title", "A"), ("booktitle", "T"), ("year", "1843")].map(|(n, v)| (n.to_string(), v.to_string()));
+        assert_eq!(got.fields, want);
+    }
+
+    /// Intuition: a sorting style orders by names, year, then title without its article; biber's
+    /// template letters name the keys (`ydnt`: newest first). Unknown letters keep citation order.
+    #[test]
+    fn entries_go_in_the_styles_order() {
+        let db = entries(
+            "@misc{b, author = {Bo Zed}, title = {The B}, year = 2001}\n@misc{a, author = {Al Zed}, title = {A}, year = 2000}\n\
+             @misc{c, title = {Anon}, year = 2002}",
+        );
+        let all: Vec<&Entry> = db.iter().collect();
+        let order = |bbl: String| ["{a}", "{b}", "{c}"].map(|k| bbl.find(k).unwrap());
+        let bst = model::Model { sorts: true, ..Default::default() };
+        let o = order(virtual_bbl(&all, &Style { model: bst, ..Style::default() }));
+        assert!(o[2] < o[0] && o[0] < o[1], "{o:?}");
+        let o = order(virtual_bbl(&all, &Style { list: Some("ydnt/global"), ..Style::default() }));
+        assert!(o[2] < o[1] && o[1] < o[0], "{o:?}");
+        let o = order(virtual_bbl(&all, &Style { list: Some("anyt/global"), ..Style::default() }));
+        assert!(o[1] < o[0] && o[0] < o[2], "{o:?}");
     }
 
     /// Intuition: a fix edits a field in place, so each field knows its bytes: where its name

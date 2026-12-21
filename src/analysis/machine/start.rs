@@ -1121,23 +1121,35 @@ impl<'a> Machine<'a> {
                 databases.push(&o.key);
             }
         }
-        let known: Vec<crate::plugins::bib::Entry> = databases
+        let texts: Vec<String> = databases
             .iter()
             .filter_map(|name| crate::plugins::bib::resolve(analysis, name))
             // An open `.bib` is read as the editor holds it.
             .filter_map(|file| crate::project::overlay::read_to_string(&file).ok())
-            .flat_map(|text| crate::plugins::bib::entries(&text))
             .collect();
+        let at = Machine::bbl_path(base, path)?;
         let all = keys.contains(&"*");
+        if texts.is_empty() || keys.is_empty() {
+            return Some((at, None));
+        }
+        let model = crate::plugins::bib::model::of(analysis, &path.to_string_lossy());
+        let known = crate::plugins::bib::database(texts.iter().map(String::as_str), &model.macros);
         let cited: Vec<&crate::plugins::bib::Entry> = if all {
             known.iter().collect()
         } else {
             keys.iter().filter_map(|k| known.iter().find(|e| e.key == *k)).collect()
         };
-        let at = Machine::bbl_path(base, path)?;
         if cited.is_empty() {
             return Some((at, None));
         }
+        // a `crossref` parent's fields: every one with BibTeX, biblatex's rules with biber
+        let to = |parent: &str, kind: &str, f: &str| match model.biblatex {
+            true => model.inherited(parent, kind, f),
+            false => vec![f.to_string()],
+        };
+        let inherited: Vec<crate::plugins::bib::Entry> =
+            cited.iter().map(|e| crate::plugins::bib::inherit(e, &known, to)).collect();
+        let cited: Vec<&crate::plugins::bib::Entry> = inherited.iter().collect();
         let loaded = |name: &str| analysis.facts.loads.iter().any(|l| l.name == name);
         // biblatex names its list in the `.bcf` it wrote.
         let bcf = analysis.written.iter().find(|(name, _)| name.ends_with(".bcf")).and_then(|(_, t)| t.as_deref());
@@ -1149,7 +1161,10 @@ impl<'a> Machine<'a> {
             }
             return Some((at, Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY))));
         };
-        let text = crate::plugins::bib::virtual_bbl(&cited, list, loaded("natbib"));
+        let option = |key: &str| bcf?.split(&format!("<bcf:key>{key}</bcf:key>")).nth(1).map(str::trim_start);
+        let dates = option("labeldateparts").is_some_and(|v| v.starts_with("<bcf:value>1<"));
+        let style = crate::plugins::bib::Style { list, dates, natbib: loaded("natbib"), model };
+        let text = crate::plugins::bib::virtual_bbl(&cited, &style);
         Some((at, Some(text)))
     }
 

@@ -36,6 +36,7 @@ pub fn part<T>(items: impl IntoIterator<Item = T>, k: usize) -> impl Iterator<It
 }
 
 mod assertions;
+mod bbl;
 mod bibdb;
 mod budgets;
 mod build_lints;

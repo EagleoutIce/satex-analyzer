@@ -38,6 +38,10 @@ pub struct Model {
     pub defined: Vec<String>,
     /// Per entry type, the field sets the style takes one of only (`either.or.check`).
     pub exclusive: Vec<(String, Vec<Vec<String>>)>,
+    /// A `.bst`'s order: whether it sorts (`SORT`), and the entry types whose title it sets in
+    /// sentence case (`title "t" change.case$` in what the type calls).
+    pub sorts: bool,
+    pub sentence_case: Vec<String>,
     /// Per field, what its value must be beyond its datatype: `isbn`, `issn`, `ismn`, or
     /// `pattern` with its regular expression (biblatex's data constraints).
     pub checks: Vec<(String, String, String)>,
@@ -262,6 +266,7 @@ pub fn bst(text: &str) -> Model {
     let mut of_type = Vec::new();
     let mut required = Vec::new();
     let (mut exclusive, mut uncrossed, mut reached) = (Vec::new(), Vec::new(), Vec::<String>::new());
+    let mut sentence_case = Vec::new();
     for t in &types {
         let (mut seen, mut out, mut todo) = (vec![t.clone()], Vec::<String>::new(), vec![t.clone()]);
         while let Some(f) = todo.pop() {
@@ -289,6 +294,9 @@ pub fn bst(text: &str) -> Model {
             }
         }
         exclusive.push((t.clone(), either));
+        if bodies.iter().any(|b| seen.iter().any(|s| s == b.0) && b.1.contains("title \"t\" change.case$")) {
+            sentence_case.push(t.clone());
+        }
         reached.extend(seen);
         // `"x" output.check` in the type's own body: x is required, `"x and y"` either
         let body = bodies.iter().find(|b| b.0 == *t).map_or("", |b| b.1);
@@ -331,7 +339,21 @@ pub fn bst(text: &str) -> Model {
         common.extend(words(body).into_iter().filter(|w| fields.contains(w)));
     }
     let defined = bodies.iter().map(|b| b.0.to_string()).collect();
-    Model { types, fields, of_type, required, uncrossed, macros, common, defined, exclusive, ..Model::default() }
+    let sorts = text.lines().any(|l| l.trim() == "SORT");
+    Model {
+        types,
+        fields,
+        of_type,
+        required,
+        uncrossed,
+        macros,
+        common,
+        defined,
+        exclusive,
+        sorts,
+        sentence_case,
+        ..Model::default()
+    }
 }
 
 /// biblatex's `blx-dm.def`: the entry types and fields it declares, the fields per type, the
