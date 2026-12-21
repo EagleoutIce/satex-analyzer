@@ -5,12 +5,16 @@
 # How SaTeX works
 
 SaTeX runs a document the way TeX does, but on values that may be unknown, and keeps a record of what happened.
-Every finding, query answer and editor feature is read from that record.
+Lints, queries and most editor features read their answers from that record.
 [Why TeX is hard to analyze](challenges.md) says why it takes a run, and the [comparison page](other-tools.md) what other tools do.
 
 ## The running example
 
+The film below runs `example.tex`, listed under it. Each frame is one step, and the numbers on the left name the stages below that are at work. A LaTeX document is run several times, so that `\ref` finds what `\label` wrote ([stage 9](#9-files-and-repeated-runs)). The film shows the last of these rounds.
+
 ![SaTeX reads the example line by line](img/how-run.svg)
+
+{{file: doc/src/wiki/how/example.tex}}
 
 ## The architecture
 
@@ -49,7 +53,7 @@ Two functions give a command $`c`$ its meaning. $`\mathbb{T}⟦c⟧(\sigma)`$ is
 ```
 
 For `\stars` on line 10 this says: whichever of 0, 1, 2, 3 the engine draws, it lies in 0..3.
-A part of TeX's commands has this proven in Lean, for a model of SaTeX not for the Rust code ([`step_covered`](../../semantics/lean/Satex/Global.lean#Satex.Soundness.step_covered), [`AState.γ`](../../semantics/lean/Satex/Abstract.lean#Satex.Abstract.AState.γ)). [The Lean model](formal-semantics.md) says which part.
+The Lean model proves this for the commands listed in [PROOF-STATUS](../../semantics/PROOF-STATUS.md) ([`step_covered`](../../semantics/lean/Satex/Global.lean#Satex.Soundness.step_covered), [`AState.γ`](../../semantics/lean/Satex/Abstract.lean#Satex.Abstract.AState.γ)). The proof is about the model of SaTeX, not the Rust code ([the Lean model](formal-semantics.md)).
 
 ## How a command takes effect
 
@@ -60,6 +64,7 @@ Each stage below defines $`\mathbb{E}`$ for its commands. A definition lists onl
 | $`\mathbb{E}⟦c⟧(D)`$ | SaTeX's evaluation of $`c`$ in the state $`D`$ |
 | $`D[E := \dots]`$ | $`D`$ with another store, the rest as before |
 | $`t \cdot W`$ | input that starts with $`t`$ |
+| $`\mathrm{code}_E(c)`$ | the category code of the character $`c`$ in the store $`E`$ |
 | $`E[x \mapsto v]`$ | the store with $`x`$ set to $`v`$ |
 | $`G \oplus_C v`$ | the graph with the vertex $`v`$ added, and an edge `control-dependency` from $`v`$ to each test in $`C`$ |
 | $`u \to d`$ | an edge: $`u`$ depends on $`d`$. Its kind is `reads`, `expands`, `argument`, `defined-by`, `side-effect-on-call` or `control-dependency`. The pictures draw it the other way, from the definition to its use |
@@ -92,26 +97,26 @@ SaTeX has no list of what LaTeX commands do. It knows TeX's primitives, and ever
 | font metrics (`.tfm`, OpenType) and `\patterns` | the size of each character, where a word may break | stage [8](#8-typesetting) |
 | the file database of the TeX installation | where a file is, which package it belongs to | `\input`, links to CTAN |
 | the text of all installed packages | which package defines a name | the fix that adds a `\usepackage` |
-| manuals and commented sources (`.dtx`) | what a command is for, and the page that says so | hover, [`satex explain`](queries.md#explain) |
+| manuals and commented sources (`.dtx`) | what a command is for, and the page that documents it | hover, [`satex explain`](queries.md#explain) |
 | the `.bib` files of the project | keys and fields | citation lints and completion |
 
-The last four never decide which path the run takes. They explain, suggest, or say where a file is.
+The packages' text, the manuals and the `.bib` files never decide which path the run takes. They explain or suggest. The file database decides which file `\input` reads.
 
 ## 1. Characters and category codes
 
 <img src="img/how-stages.svg#s1" width="900" height="118" alt="Stage 1: characters">
 
 TeX has no fixed syntax. Each character has a category code that says what it is: an escape character, a brace, a letter, a parameter sign. A document can change the codes while it runs ([SEMANTICS § 2](../../SEMANTICS.md#2-category-codes)).
-So SaTeX does not parse the file first. It reads characters with the codes in force at that moment, as TeX's mouth does ([`src/analysis/machine/mouth.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/mouth.rs)).
+So SaTeX does not parse the file first. It reads characters with the codes in force at that moment, the way TeX's mouth reads them ([`src/analysis/machine/mouth.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/mouth.rs)).
 
 ![Line 1 as tokens, each character with its category code](img/how-codes.svg)
 
 {{run(18): satex tokens -f doc/src/wiki/how/example.tex}}
 
-**The effect.** The codes are part of the store. Reading a character $`c`$ takes it off the input as a token with the code it has now:
+**The effect.** The codes are part of the store. Reading the character $`c`$ at the front of the input $`W = c \cdot W'`$ gives the token $`(c, \mathrm{code}_E(c))`$ and the state with the rest of the input:
 
 ```math
-\mathbb{E}⟦\text{read}⟧(D) = \bigl\langle\, (c,\, E(\mathrm{cat}\; c)),\; D\,[W := W'] \,\bigr\rangle \qquad \text{where } W = c \cdot W\,\!' 
+D\,[W := W']
 ```
 
 After `` \catcode`\$=0 `` the same text reads as other tokens, because $`E`$ differs. The Lean model has the same reader ([`LineTok`](../../semantics/lean/Satex/Concrete.lean#Satex.Concrete.LineTok), [`alineTok_sound`](../../semantics/lean/Satex/Mouth.lean#Satex.Soundness.alineTok_sound)).
@@ -120,7 +125,7 @@ After `` \catcode`\$=0 `` the same text reads as other tokens, because $`E`$ dif
 
 <img src="img/how-stages.svg#s2" width="900" height="118" alt="Stage 2: tokens">
 
-A token is a control sequence or a character with its code. From here on TeX never looks at the file's characters again, only at tokens.
+A token is a control sequence or a character with its code. The rest of the run works with tokens. Only `\input` and `\scantokens` read characters again, and they do so through the mouth as well.
 The tokens of line 1 above are all there is to the definition of `\greet`: a parameter `#1` and a body.
 A token also remembers where it was read, so every later result can name its line and column.
 
@@ -130,7 +135,7 @@ A token also remembers where it was read, so every later result can name its lin
 
 <img src="img/how-stages.svg#s3" width="900" height="118" alt="Stage 3: expansion">
 
-A macro call is replaced by the macro's body, with the arguments put in ([SEMANTICS § 8](../../SEMANTICS.md#8-the-gullet)). The body is read as new input. No return point is kept, because the run never goes back to the call.
+A macro call is replaced by the macro's body, with the arguments put in ([SEMANTICS § 8](../../SEMANTICS.md#8-the-gullet)). The body is put in front of the rest of the input, so it is read first and the text after the call follows it. No return point is kept.
 SaTeX expands with TeX's own rules and with the definition in force at the call.
 
 {{run: satex trace --format compact -f doc/src/wiki/how/example.tex}}
@@ -145,7 +150,7 @@ The trace shows the same for `\section` and `\label`: SaTeX runs the code of the
 
 For line 7, $`x`$ is `\greet`, $`\bar t`$ is `World`, and the input now starts with `Hello, World!`. If $`x`$ has several meanings, each gives a path of its own ([stage 5](#5-both-arms-of-an-undecided-conditional)). In Lean: [`Expand`](../../semantics/lean/Satex/Concrete.lean#Satex.Concrete.Expand), [`MatchParams`](../../semantics/lean/Satex/Concrete.lean#Satex.Concrete.MatchParams).
 
-**More:** [the gullet](../../SEMANTICS.md#8-the-gullet), [tracing a run](queries.md#trace), [stubs, for code that is not there](../../SEMANTICS.md#16-stubs).
+**More:** [the gullet](../../SEMANTICS.md#8-the-gullet), [tracing a run](queries.md#trace), [stubs, which you add for a macro you want to model](../../SEMANTICS.md#16-stubs).
 
 ## 4. Commands that change state
 
@@ -175,7 +180,7 @@ Paths that reach the same place are joined into one. A value both arms left alik
 
 {{run: satex query typeset -f doc/src/wiki/how/example.tex}}
 
-`{even|odd}` is a choice, and a `·` inside a word a possible hyphen. The [notation table](challenges.md) lists every mark. How arms join inside an `\edef` and how many paths a place may start is in [SEMANTICS § 14](../../SEMANTICS.md#14-where-satex-is-not-exact).
+`{even|odd}` is a choice, and a `·` inside a word a possible hyphen. `{*…|}` is the stars of the loop on line 4: any number of them, or none. `??` is `\ref{sec:outro}`. No line defines that label, so TeX prints `??` too. The [notation table](challenges.md) lists every mark. How arms join inside an `\edef` and how many paths a place may start is in [SEMANTICS § 14](../../SEMANTICS.md#14-where-satex-is-not-exact).
 
 **The effect.** An undecided test $`t`$ gives one state per arm. Each stands under $`t`$, so all it defines depends on $`t`$:
 
@@ -194,6 +199,8 @@ Where both have the same input left, the same groups and the same conditionals, 
 | true arm | `odd` | `Hello, #1!` |
 | false arm | `even` | `Hello, #1!` |
 | joined | `odd` or `even` | `Hello, #1!` |
+
+`\greet` is the same in both arms, so the join keeps it exact.
 
 In Lean: [`branch_sound`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.branch_sound), [`astate_join_sound`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.astate_join_sound).
 
@@ -227,7 +234,7 @@ In Lean: [`Itv.compare`](../../semantics/lean/Satex/Abstract.lean#Satex.Abstract
 <img src="img/how-stages.svg#s7" width="900" height="118" alt="Stage 7: loops">
 
 `\rate` calls itself while `\stars` is positive. With an unknown count the loop has no fixed number of passes, and following every pass would never end.
-SaTeX follows a loop for a few rounds, joins the rounds, and then widens what still changes (`limits.widen_after`). The result stands for every number of passes.
+SaTeX follows a loop for a few passes, joins them, and then widens what still changes (`limits.widen_after`). The result stands for every number of passes.
 
 ![The loop of line 4 with an unknown count](img/how-loop.svg)
 
@@ -240,21 +247,23 @@ Two more mechanisms end what widening does not:
 - A call seen twice with unknown arguments is summarized by its effect, and the third call applies the summary instead of running the body ([call summaries](domains.md#call-summaries)).
 - Every step is charged to the source line being read. Past `limits.line_steps` the line's expansion is cut, its effect is over-approximated and reported, and reading goes on with the next line.
 
-Every run therefore ends, whatever the document does. The rows above are of severity `imprecision` and `assumption`: SaTeX says where a result is wider than a real run's.
+Every run therefore ends, whatever the document does. The run above reports `undecided-loop` on line 4 with the severity `imprecision`. The other rows are `assumption`s, about the page and the clock. They say where SaTeX had to choose.
 
-### When the rounds do not settle
+### When the passes do not settle
 
-The loop above settles because its test bounds the count. This one has no such bound: it goes on as long as a random test says so.
+The loop above settles because its test bounds the count. The second document `grow.tex` has no such bound: its loop goes on as long as a random test comes out true.
 
-![A counter without an upper bound, round by round](img/how-grow.svg)
+{{file: doc/src/wiki/how/grow.tex}}
 
-**The effect.** $`D_n`$ is the state at the start of round $`n`$, and $`b`$ the body of the loop. The loop is done when $`D_{n+1} = D_n`$:
+![A counter without an upper bound, pass by pass](img/how-grow.svg)
+
+**The effect.** $`D_n`$ is the state at the start of pass $`n`$, and $`b`$ the body of the loop. The loop is done when $`D_{n+1} = D_n`$:
 
 ```math
-D_{n+1} = \begin{cases} D_n \sqcup \mathbb{E}⟦b⟧(D_n) & \text{in the first rounds} \\ D_n \mathbin{\nabla} \mathbb{E}⟦b⟧(D_n) & \text{after } \texttt{limits.widen\_after} \text{ rounds that grew} \end{cases}
+D_{n+1} = \begin{cases} D_n \sqcup \mathbb{E}⟦b⟧(D_n) & \text{in the first passes} \\ D_n \mathbin{\nabla} \mathbb{E}⟦b⟧(D_n) & \text{after } \texttt{limits.widen\_after} \text{ passes that grew} \end{cases}
 ```
 
-The widening $`\nabla`$ gives up a bound that still moves. A bound of a range that still moves becomes the largest or smallest number of its type. A set of meanings that still grows becomes the set of all meanings. That can happen only a few times per value, so the rounds end. A loop that still grows after that is replaced by a summary of all it can do. In Lean: [`loopHead_sound`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.loopHead_sound), [`widen_chain_changes_le_two`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.widen_chain_changes_le_two).
+The widening $`\nabla`$ gives up a bound that still moves. A bound of a range that still moves becomes the largest or smallest number of its type. A set of meanings that still grows becomes the set of all meanings. That can happen only a few times per value, so the passes end. A loop that still grows after that is replaced by a summary of all it can do. In Lean: [`loopHead_sound`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.loopHead_sound), [`widen_chain_changes_le_two`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.widen_chain_changes_le_two).
 
 **More:** [termination](domains.md#the-step-limit-of-a-line), [learned effects](domains.md#learned-effects).
 
@@ -272,16 +281,16 @@ This document measures a word and decides by its width:
 
 {{run: satex query typeset -f doc/src/wiki/how/size.tex}}
 
-`⟦Hello⟧` is text in a box the document never placed.
+`Hello` is narrower than 1cm, so the test is false and the run prints `narrow`. `⟦Hello⟧` is the text of the box. The document never places the box, so the text does not reach the page, but the test still reads its width.
 
 - **Boxes.** Width, height and depth are intervals. Known material gives one number, an unknown character the range over all it may be.
 - **Paragraphs.** The line breaker is TeX's, with the format's hyphenation patterns. Where an item is unknown, the paragraph has a range of line counts.
 - **Pages.** The page builder collects lines, breaks the page and runs the document's output routine, which is macro code like any other. In the running example the stars of line 11 may or may not fill a line, and the result is a range of pages.
 
-**The effect.** A character or box goes on the list being built, so only $`M`$ changes. Boxes side by side add their widths and take the larger height and depth, with unknown sizes as intervals:
+**The effect.** A character or box goes on the list being built, so only $`M`$ changes. Boxes side by side add their widths and take the larger height and depth, with unknown sizes as intervals. Let box $`i`$ have the width $`[w_i, w_i']`$, the height $`[h_i, h_i']`$ and the depth $`[d_i, d_i']`$. The two boxes side by side have:
 
 ```math
-\begin{aligned} w &= [l_1 + l_2,\ h_1 + h_2] \\ h &= [\max(l_1, l_2),\ \max(h_1, h_2)] \end{aligned}
+\begin{aligned} \text{width} &= [w_1 + w_2,\ w_1' + w_2'] \\ \text{height} &= [\max(h_1, h_2),\ \max(h_1', h_2')] \\ \text{depth} &= [\max(d_1, d_2),\ \max(d_1', d_2')] \end{aligned}
 ```
 
 A `5pt` wide box beside one of `2pt` to `4pt` is `7pt` to `9pt` wide. The Lean model stops here: it has boxes as values ([`AVal.γ`](../../semantics/lean/Satex/Abstract.lean#Satex.Abstract.AVal.γ)), but no lists, lines or pages. The [domains page](domains.md#paragraphs-and-line-breaking) defines those.
@@ -292,27 +301,29 @@ A `5pt` wide box beside one of `2pt` to `4pt` is `7pt` to `9pt` wide. The Lean m
 
 <img src="img/how-stages.svg#s9" width="900" height="118" alt="Stage 9: files and repeated runs">
 
-One run is not the whole program. `\label` writes the section's number to the `.aux` file, and the next run reads it for `\ref`. LaTeX therefore runs until the files stop changing.
-SaTeX does the same. The files a run writes live in memory, and the first run starts without any. It never needs a file an engine wrote.
+One run is not the whole program. `\label` writes the section's number to the `.aux` file, `\section` writes a line to the `.toc` file, and the next run reads them back for `\ref` and `\tableofcontents`. So LaTeX is run until these files stop changing. One such run is a *round*, and the rounds together are the *build*.
+SaTeX builds the same way. The files a round writes live in memory, and the first round of a new build starts without any. It never needs a file an engine wrote. Files an engine left on disk are read only with `load.build_files`.
 
-Line 6 writes the label `sec:intro`. The next run reads it, so the first reference on line 12 is `1`. No line writes `sec:outro`, so the second one stays `??` in every run.
+Line 6 writes the label `sec:intro`. The next round reads it, so the first reference on line 12 is `1`. No line writes `sec:outro`, so the second one stays `??` in every round.
 
-Another round runs only if a changed line was read, and it starts at the first place that read it. `limits.build_runs` bounds the rounds. Files that never settle are joined, so the result covers each of the values they alternate between.
+Another round runs only if a changed line names something the last round read: a label, a citation or a macro. A line that only changes what the table of contents typesets needs no round. A new round resumes from the last state saved before the first read of a changed file. Where its state equals the last round's state again, it takes the rest of that round instead of running it (`cache.rejoin`). A file whose lines still change after `limits.build_widen_after` (3) rounds is read as the join of its texts, so the result covers each of the values it alternates between. Past `limits.build_runs` (5) rounds the build stops and reports the limit `build_runs`.
 
-**The effect.** Let $`\mathbb{E}⟦\mathit{doc}⟧(A)`$ be the files a run leaves when it finds the files $`A`$. SaTeX runs until they stay the same:
+**The effect.** Let $`\mathcal{B}(A)`$ be the files a round leaves when it finds the files $`A`$. SaTeX runs rounds until the files stay the same:
 
-| Run | finds | leaves |
+| Round | finds | leaves |
 |---|---|---|
 | 1 | nothing | `sec:intro` is 1 |
 | 2 | `sec:intro` is 1 | `sec:intro` is 1 |
 
 ```math
-A_0 = \emptyset, \qquad A_{n+1} = \mathbb{E}⟦\mathit{doc}⟧(A_n), \qquad \text{done when } A_{n+1} = A_n
+A_0 = \emptyset, \qquad A_{n+1} = \mathcal{B}(A_n), \qquad \text{done when } A_{n+1} = A_n
 ```
 
-Run 2 changes nothing, so the build is done. The Lean model covers one run, not the build.
+Round 2 changes nothing, so the build is done. This is a second fixpoint around the one of [stage 7](#7-loops-and-recursion): each round runs the whole document, and the loops inside it settle on their own. The Lean model covers one round, not the build.
 
-**More:** [files written in the run](domains.md#files-written-in-the-run), [the build as a fixpoint](challenges.md#11-a-document-is-a-fixpoint-computation).
+**Where the rounds show.** The findings, the trace and the queries all show the last round. A file an earlier round wrote is read as that round left it. With `-v`, `satex lint` prints one line per round (`build run 2 took …, changed: example.aux`), and `-vv` also prints the lines that changed. In the editor, the findings of a round that another round follows are shown as provisional until the last round replaces them (`lsp.provisional`). [`satex query files`](queries.md#files) lists the files a round read, the `.aux` among them.
+
+**More:** [files written in the run](domains.md#files-written-in-the-run), [the build as a fixpoint](challenges.md#11-a-document-is-a-fixpoint-computation), [stepping through a run](queries.md#the-stepper).
 
 ## 10. The graph of definitions and uses
 
@@ -329,7 +340,7 @@ The same for the loop of line 4, with the count set on line 10:
 
 ![The count of the loop, its test and its change](img/how-count.svg)
 
-The count the test reads is set on line 10 or by the `\advance` of an earlier round. The test then decides whether another round runs.
+The count the test reads is set on line 10 or by the `\advance` of an earlier pass. The test then decides whether another pass runs.
 
 **The effect.** A use $`u`$ of $`x`$ gets an edge to each definition that can reach it. These are the ones $`E(x)`$ holds at that point, since a certain definition replaces the earlier ones and a join keeps both:
 
@@ -356,9 +367,9 @@ Nothing below runs the document again. Each is a view of the facts and the graph
 
 {{run: satex lint --format compact -f doc/src/wiki/how/example.tex}}
 
-**When a finding is certain.** A rule has a severity of its own, and it reports an error only for a finding that holds on every path. A finding that holds on some of them is a warning. On line 12 `sec:outro` has no label on any path. The finding is certain, and still a warning, as TeX only warns there too.
+**When a finding is certain.** Each rule has a severity of its own. An error stays an error only if it holds on every path. `undefined-reference` is a warning by itself, since TeX only warns there too. On line 12 `sec:outro` has no label on any path, so this warning is certain.
 
-- **Lints** are rules over the facts ([lint rules](lints.md)). A finding on an undecided path or after an assumption says so and is a warning, not an error. A finding after a gap is info ([when a finding is certain](domains.md#when-a-finding-is-certain)).
+- **Lints** are rules over the facts ([lint rules](lints.md)). A finding on an undecided path or after an assumption carries a note and is a warning, not an error. A finding after a [gap](queries.md#gaps), a place where SaTeX lost a value, is info ([when a finding is certain](domains.md#when-a-finding-is-certain)).
 - **Queries** print the facts as records ([queries](queries.md)).
 - **Editor features** are the language server, a front end to the lints and queries ([language server](lsp.md)). Its offers at a place follow the type the run gave the text there ([editor plugins](type-plugins.md)).
 - **The PDF side.** SaTeX computes the text a document typesets and a range for its pages. It writes no PDF. `satex compile` builds with the installed engine and explains the log by what the run found ([command line](cli.md)).
@@ -379,7 +390,10 @@ A package does not always do the same: what it finds already loaded changes it. 
 
 ![An edit in line 5, the saved state before it, and the state that meets the last run](img/how-edit.svg)
 
-The document has three pages and the edit changes a word on the first:
+The example is `edit.tex`. It has three pages, and the edit changes `World` on line 5:
+
+{{file: doc/src/wiki/how/edit.tex}}
+
 
 | Part | What happens | Why |
 |---|---|---|
@@ -402,7 +416,7 @@ How soon the states are equal depends on the edit. A changed word changes the st
 `satex cache` prints what the caches hold.
 
 - **Nothing changed.** An unchanged document under unchanged settings and files is answered from its stored run and executes nothing ([`src/caches/document.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/caches/document.rs)).
-- **Repeated rounds.** The rounds of [stage 9](#9-files-and-repeated-runs) resume in the same way.
+- **Repeated rounds.** A round of the build resumes before the first read of a changed file and meets the last round's state again in the same way ([stage 9](#9-files-and-repeated-runs)). After an edit, the first round starts from the files the last build left, not from none.
 - **In the editor.** The language server and `satex lint --watch` keep the last run at hand ([language server](lsp.md)).
 
 **More:** [after an edit, step by step](domains.md#after-an-edit), [package caches](domains.md#package-caches), [what invalidates a cache](../../SEMANTICS.md#15-caches), [`src/analysis/machine/checkpoint.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/checkpoint.rs).

@@ -28,9 +28,9 @@ builder ([how SaTeX works, stage 8](doc/wiki/how-satex-works.md#8-typesetting)).
 It places no ink, and what only affects the look of the output is a
 no-operation.
 
-A run starts in the interaction mode `interaction:` in `satex.yaml` names,
-as the engine's `-interaction` would set it (`nonstopmode` by default, as
-unattended builds run). In `\batchmode` and `\nonstopmode` a `\read` from
+A run starts in the interaction mode set by the `interaction` key in
+`satex.yaml`. The engine's `-interaction` option sets the same mode. The
+default is `nonstopmode`, the mode of unattended builds. In `\batchmode` and `\nonstopmode` a `\read` from
 the terminal is a fatal error that ends the job ([tex.web § 484][tw-484]). LaTeX's
 prompt for a missing file (`\@missingfileerror`) is such a read.
 
@@ -121,9 +121,13 @@ In this example the same blanks are skipped after a command and a line end is a 
 ```tex
 \def\a{x}\a  y   % the blanks after \a are skipped (state S): xy
 a
-                  % a blank line is state N at its end: \par
+
 b
 ```
+
+The end of line `a` is a space. The empty line after it is in state `N` at its
+end, so it gives `\par`. A line that holds only a comment gives nothing, since
+the comment discards its end too.
 
 A CRLF pair is one line ending. **[abstraction]** TeX proper reads a
 file line by line and never sees the line terminator. `satex` reads a
@@ -338,8 +342,8 @@ sees the old contents), locally or with `\global` globally. `\box` and
 `\unhbox`/`\unvbox` empty it in place without a save-stack entry, `\copy`
 and the `copy` forms do not. `\lastbox` and `\vsplit` give an unknown box.
 `\ifvoid`, `\ifhbox`, `\ifvbox` are decided when the kind is known.
-`\wd`, `\ht`, `\dp` are 0 for a void box, the `to` size (or 0 across it)
-for a box that received nothing, what `\wd⟨n⟩=` set on a non-void box, and
+`\wd`, `\ht`, `\dp` are 0 for a void box, the size given by `to` (or 0
+without `to`) for a box that received nothing, what `\wd⟨n⟩=` set on a non-void box, and
 unknown otherwise (a box with material is typesetting). `\ifeof` follows the
 streams.
 `\currentiftype` and `\currentifbranch` follow the condition stack.
@@ -391,9 +395,9 @@ Here `\x` is kept back while it means `b` and runs when it means `a` again:
 {\def\x{b}\aftergroup\x}   % \x is restored first, so the inserted \x gives a
 ```
 
-`\aftergroup` and `\afterassignment` are two commands, so a `\let` copy waits
-for what the command it copied waits for and not for what the copy's name
-suggests. expl3 reaches `\aftergroup` only through copies, as `\tex_aftergroup:D` and
+`\aftergroup` and `\afterassignment` are two commands. A `\let` copy has the
+meaning of the command it copies, so it behaves like that command, whatever
+its name says. expl3 reaches `\aftergroup` only through copies, as `\tex_aftergroup:D` and
 `\group_insert_after:N`. ([tex.web § 265][tw-265].)
 
 `\global` sets the value at the outermost level. The save-stack entries
@@ -477,9 +481,10 @@ TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue�
   digits. An integer part of 2¹⁴pt or more, or a result of 2³⁰sp or more,
   is "Dimension too large" and `\maxdimen` (with its sign). `true` first
   divides by `\mag` (`xn_over_d`). A `\mag` outside 1..32768 raises "Illegal
-  magnification" and is set to 1000 globally ([tex.web § 288][tw-288]). An internal unit, `em`, `ex` or `px` scales by
+  magnification" and is set to 1000 globally ([tex.web § 288][tw-288]). A unit that is an internal dimension (`\dimen0`, `\wd0`),
+  `em`, `ex` or pdfTeX's `px` scales by
   `nx_plus_y(n, v, xn_over_d(v, f, 2¹⁶))`, whose overflow is `\maxdimen`
-  *before* the sign: `20000` times a unit of −1pt is `+\maxdimen`. `sp`
+  *before* the sign: `20000\dimen0` with `\dimen0` at −1pt is `+\maxdimen`. `sp`
   ignores the fraction. `fil`, `fill`, `filll` scale no unit. More `l`s
   stay `filll` and raise "Illegal unit of measure (replaced by filll)"
   ([tex.web § 454][tw-454]).
@@ -501,7 +506,8 @@ TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue�
   `\iffontchar` and `\fontname` answer with the numbers the engine
   computes (`store_scaled`, [tex.web § 571][tw-571]). A missing character measures 0.
   `\fontdimen` past the end grows the table only for the font loaded last,
-  and the new entries start at zero ([tex.web § 580][tw-580]). Font assignments are global.
+  and the new entries start at zero ([tex.web § 580][tw-580]). Assignments to
+  `\fontdimen`, `\hyphenchar` and `\skewchar` are global.
 * A font the engine cannot load is `\nullfont`, with the warning
   `font-not-loadable` unless `\suppressfontnotfounderror` is positive.
   When whether it loads is unknown, the font's metrics and parameter count
@@ -519,11 +525,12 @@ TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue�
   character), `\XeTeXfonttype` 2 unless it has Graphite tables, and the
   eight parameters: slant −tan(italic angle), space, space/2, space/3,
   x-height, the size, space/3, cap height, font units scaled in single
-  precision and rounded as XeTeX's `D2Fix`. Its design size (so its size
-  without `at`, and the `at` clause of `\fontname` and `\meaning`), glyph
-  heights, depths, names and layout tables are not read: unknown, as is
-  everything about a font fontconfig finds by name. Their operands are
-  still read. For a TFM font those queries answer at
+  precision and rounded as XeTeX's `D2Fix`. The design size is not read, so
+  it is unknown. A font loaded without `at` therefore has an unknown size, and
+  so has the `at` clause that `\fontname` and `\meaning` print. Glyph
+  heights, depths, names and layout tables are unknown too. A font that
+  fontconfig finds by name is unknown in all of these. A query on such a
+  value still reads its operands. For a TFM font those queries answer at
   once and read nothing past the font (`not_native_font_error`).
 * LuaTeX's `\fontid` is the font's number, with `\nullfont` as 0 and the
   others numbered in the order they were loaded. `\setfontid` selects a
@@ -589,12 +596,12 @@ glossary entries, are declared during the run the same way. The first call
 that defines names of a key declares it. No table of `.aux` commands is
 consulted.
 
-Copied-not-run text keeps the expansion behavior of the definition it comes
-from: one whose real definition is `\protected` (the expl3 definition
-functions `\cs_new:Npn`, `\cs_set_eq:NN`, `\cs_generate_variant:Nn`,
-`\prg_new_conditional:Npnn`, `\keys_define:nn`, the ltcmd declarations, the
-lthooks setters) is copied, not run, by an `\edef` body, `\expanded`,
-`\message` and `\write` ([*etex_man*][etex_man] § 3.4).
+A definition that is `\protected` in the real kernel is copied, not run,
+when it appears in an `\edef` body, `\expanded`, `\message` or `\write`
+([*etex_man*][etex_man] § 3.4). Examples are the expl3 definition functions
+`\cs_new:Npn`, `\cs_set_eq:NN`, `\cs_generate_variant:Nn`,
+`\prg_new_conditional:Npnn`, `\keys_define:nn`, the ltcmd declarations and
+the lthooks setters.
 
 ## 13. expl3
 
@@ -605,8 +612,9 @@ the number of arguments: one per letter of `N n c V v o x e f T F`, and an
 empty signature means none. A signature containing `p` (a parameter text),
 `w` (unspecified) or `D` gives no reliable arity. ([*expl3*][expl3] § 3.2.6, § 4.)
 
-`satex` uses this rule to step over any expl3 function correctly, including
-ones it does not model.
+`satex` uses this rule to find the arity of an expl3 function whose
+signature gives one, including functions it does not model. For the others
+the arity stays unknown.
 
 ### Command signatures
 
@@ -615,7 +623,8 @@ The signature `explain` reports comes from running every command,
 dispatchers or off a spec table (§ 12). A copy of the machine at the
 end of the run, or at `\begin{document}` for the preamble, reads the command
 followed by probe input and stops when the main loop takes a probe character
-itself, which the command then did not consume. Nothing it does is recorded.
+itself, which the command then did not consume. The probe's own effects are
+not kept. Only the notes below are recorded.
 The probe input is `⟨p⟩`, what is known to be taken so far, followed by
 `{X}{X}…`. `n` is how much of that the command consumes. The run also notes:
 
@@ -633,7 +642,8 @@ The probe input is `⟨p⟩`, what is known to be taken so far, followed by
 At `⟨p⟩`, in order: a star is taken when `⟨p⟩*…` consumes exactly `n + 1`
 and is wanted to the same effect after it (or, where nothing was wanted, the
 starred form then wants a delimited argument: `\@ifstar\a\b`). A character
-`c` looked for is an optional argument (`[P]`, `n + 3`), a flag (`c`, as ltcmd's
+`c` looked for is an optional argument (the probe adds `[P]`, with `P` a
+probe character, and the command consumes `n + 3`), a flag (`c`, as ltcmd's
 `t`), an embellishment (`c{X}`, `e`) or the opening of a delimited argument
 (`cP` followed by the closing the run then wants, `d`/`r`: required when the
 call without it raises an error). None of these is taken when it is the very
@@ -648,10 +658,10 @@ can write (ltcmd's `-NoValue-`) is none. The probe is bounded in tokens and
 time. Past what it could decide the signature is unknown (`…`). Where it
 cannot say at all, a delimited parameter text is what the command reads.
 
-The signature is written in one notation, xparse's where it has a letter:
-`s`, `m`, `o`, `O{…}`, `t…`, `d`/`D`/`r`/`R`, `e{…}`, `u{…}` for text up to a
-delimiter, required text as itself, `[kw ⟨quantity⟩]` for a keyword and
-`⟨quantity⟩` for a quantity. `effective` writes a call. An expl3 name's
+Signatures use xparse's letters, `s`, `m`, `o`, `O{…}`, `t…`,
+`d`/`D`/`r`/`R`, `e{…}` and `u{…}` for text up to a delimiter. What xparse has
+no letter for is written as follows. Required text is written as itself,
+`[kw ⟨quantity⟩]` is a keyword and `⟨quantity⟩` is a quantity. `effective` writes a call. An expl3 name's
 signature is only compared with this (`expl3-signature-mismatch`).
 
 ### Meanings and their context
@@ -702,11 +712,12 @@ made, and the findings after it say they rest on it
   `\futurelet`, an unknown character that may be active, or a conditional
   crossing a file end. The choice takes every arm it allows, each on a path of
   its own. Past `limits.choices` (8) choices on one path, or past 64 runs of
-  one command, both arms are skipped to their `\fi`. What their code may do is
-  still done, and the arms give unknown text, reported as Assumption
+  one command, the choice no longer splits. This over-approximates: both arms
+  are skipped to their `\fi`, what their code may do is still done, and the
+  arms give unknown text. The run reports this as the assumption
   `undecided-condition`.
 * **Arms join.** Inside a body read while expanding (`\edef`, `\xdef`,
-  `\message`, `\write`, `\expanded`), one token of the scan is a step of a path.
+  `\message`, `\write`, `\expanded`), each token the scan reads is one step of a path.
   The arms split at the choice and join where they meet again in the body, at
   the latest at its `}`. The body keeps what both arms made, and one token
   stands for either arm's text in between, or an unknown token when that text
@@ -866,7 +877,7 @@ made, and the findings after it say they rest on it
   native fonts, leaves the size unknown.
   `\ht`/`\dp` of an `\hbox` and `\wd` of a `\vbox` of unknown size
   are at least zero ([tex.web §§ 649][tw-649], [668][tw-668]), and a known factor times a
-  dimension in an interval keeps the interval.
+  dimension in an interval gives the interval between the scaled bounds.
   A character of unknown text after `` ` `` has an unknown code, no improper
   constant. An operand a widened conditional may have written is unknown,
   not missing, and code in its arms leaves unknown text after the value.
@@ -1034,8 +1045,8 @@ of them is tested, not proven.
   The class options are one of them: the kernel's `\ProcessOptions` looks
   for each declared option in `\@classoptionslist` (`\in@` over an `\edef`
   copy), so a package that declares options, or maps the list itself, as
-  xcolor does, is read again when they change, and only one that declares
-  none stays served.
+  xcolor does, is read again when they change. Only a package that declares
+  no options stays served when they change.
   A read records only the part it looked at: whether a name is defined, what
   skipping a conditional sees of it, and for `\ifx` of a macro with a
   non-macro only that it is a macro (the comparison is false whatever the
