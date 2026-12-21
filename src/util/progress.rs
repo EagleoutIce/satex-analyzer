@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::ThreadId;
 
 /// What is drawn: the headline, the bar of the whole command, what each thread does now.
@@ -253,12 +254,12 @@ impl Drop for Held {
 
 /// Shows no progress for the rest of the process.
 pub fn disable() {
-    ENABLED.store(false, std::sync::atomic::Ordering::Relaxed);
+    ENABLED.store(false, Ordering::Relaxed);
 }
 
 fn active() -> bool {
     static PIPED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| piped(std::io::stdout()));
-    ENABLED.load(std::sync::atomic::Ordering::Relaxed) && terminal(std::io::stderr()) && !*PIPED
+    ENABLED.load(Ordering::Relaxed) && terminal(std::io::stderr()) && !*PIPED
 }
 
 /// Whether `stream` is a pipe: what reads it (a pager) may draw on the same terminal.
@@ -603,13 +604,13 @@ fn packages_said((served, read): (usize, usize)) -> String {
 }
 
 pub fn set_run(run: u32, runs: u32) {
-    RUN.store(run, std::sync::atomic::Ordering::Relaxed);
-    RUNS.store(runs, std::sync::atomic::Ordering::Relaxed);
+    RUN.store(run, Ordering::Relaxed);
+    RUNS.store(runs, Ordering::Relaxed);
 }
 
 /// The build's run going on.
 pub fn run() -> u32 {
-    RUN.load(std::sync::atomic::Ordering::Relaxed)
+    RUN.load(Ordering::Relaxed)
 }
 
 /// Where the command stands: `share` of `stage` is done, and the thread does `text` now. `steps`
@@ -720,28 +721,42 @@ fn is_zero(n: &u64) -> bool {
 }
 
 /// Who hears what the bars say where there are none: the language server,
-/// which tells the editor. With what it heard last, and when.
+/// which tells the editor. Each with what it heard last, and when.
 type Listener = Box<dyn Fn(&Status) + Send>;
-static LISTENER: Mutex<Option<(Listener, Status, u64)>> = Mutex::new(None);
+static LISTENERS: Mutex<Vec<(u64, Listener, Status, u64)>> = Mutex::new(Vec::new());
 
-/// `listener` hears what the work is, at most twice a second, and an empty
-/// status once it is idle; `None` stops.
-pub fn listen(listener: Option<Listener>) {
-    *LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = listener.map(|l| (l, Status::default(), 0));
+/// Hears for as long as it lives ([`listen`]).
+#[must_use = "the listener stops when this is dropped"]
+pub struct Listening(u64);
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, ..)| *id != self.0);
+    }
 }
 
-/// What the work is now, for the listener ([`listen`]).
+/// `listener` hears what the work is, at most twice a second, and an empty
+/// status once it is idle, until the result is dropped. Listeners do not
+/// displace each other: two servers in one process both hear.
+pub fn listen(listener: Listener) -> Listening {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).push((id, listener, Status::default(), 0));
+    Listening(id)
+}
+
+/// What the work is now, for the listeners ([`listen`]).
 pub fn tell(mut status: Status) {
     if !status.text.is_empty() {
-        status.run = RUN.load(std::sync::atomic::Ordering::Relaxed).into();
-        status.runs = RUNS.load(std::sync::atomic::Ordering::Relaxed).into();
+        status.run = RUN.load(Ordering::Relaxed).into();
+        status.runs = RUNS.load(Ordering::Relaxed).into();
     }
-    let mut listener = LISTENER.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((hear, last, at)) = listener.as_mut() else { return };
     let now = now_ms();
-    if status != *last && (status.text.is_empty() || now.saturating_sub(*at) >= 500) {
-        hear(&status);
-        (*last, *at) = (status, now);
+    for (_, hear, last, at) in LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
+        if status != *last && (status.text.is_empty() || now.saturating_sub(*at) >= 500) {
+            hear(&status);
+            (*last, *at) = (status.clone(), now);
+        }
     }
 }
 
@@ -811,7 +826,7 @@ static PAUSE_EVERY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 
 /// Sets [`PAUSE_EVERY`].
 pub fn pause_every(ms: u64) {
-    PAUSE_EVERY.store(ms, std::sync::atomic::Ordering::Relaxed);
+    PAUSE_EVERY.store(ms, Ordering::Relaxed);
 }
 
 thread_local! {
@@ -824,7 +839,7 @@ pub fn pause_if_due() {
     if PAUSE.with_borrow(Option::is_none) {
         return;
     }
-    let every = std::time::Duration::from_millis(PAUSE_EVERY.load(std::sync::atomic::Ordering::Relaxed));
+    let every = std::time::Duration::from_millis(PAUSE_EVERY.load(Ordering::Relaxed));
     if PAUSED_AT.get().is_none_or(|t| t.elapsed() >= every) {
         pause_now();
     }

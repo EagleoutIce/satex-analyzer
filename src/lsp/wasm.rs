@@ -65,7 +65,8 @@ pub fn serve(
     main: Option<std::path::PathBuf>,
 ) -> ! {
     let batch = Batch::new(cfg, configure, root, main);
-    crate::util::progress::listen(Some(Box::new(|now: &crate::util::progress::Status| {
+    // serve never returns: the listener lives as long as the page
+    std::mem::forget(crate::util::progress::listen(Box::new(|now: &crate::util::progress::Status| {
         if let Some(json) = serde_json::to_string(now).ok().and_then(|j| CString::new(j).ok()) {
             unsafe { satex_status(json.as_ptr()) }
         }

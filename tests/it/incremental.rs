@@ -1960,18 +1960,18 @@ fn progress_never_names_a_line_past_the_file() {
     std::fs::write(&main, text).unwrap();
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let keep = seen.clone();
-    satex::util::progress::listen(Some(Box::new(move |s: &satex::util::progress::Status| {
+    let hearing = satex::util::progress::listen(Box::new(move |s: &satex::util::progress::Status| {
         if s.file == "progress-line.tex" {
             keep.lock().unwrap().push((s.run, s.line, s.text.clone()));
         }
-    })));
+    }));
     let cfg = crate::support::config();
     let mut checkpoints = Checkpoints::new(&cfg);
     let _ = Machine::build(&mut checkpoints, text, &main, &cfg, false);
     let edited = text.replace("More.", "More, more.");
     std::fs::write(&main, &edited).unwrap();
     let _ = Machine::build(&mut checkpoints, &edited, &main, &cfg, false);
-    satex::util::progress::listen(None);
+    drop(hearing);
     let _ = std::fs::remove_dir_all(&dir);
     let lines = edited.lines().count() as u64 + 1;
     let seen = seen.lock().unwrap();

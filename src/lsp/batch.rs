@@ -196,12 +196,12 @@ pub fn lines(
     }
     // A run's findings go out once it ends, not when the message's other runs end too.
     let outbox = batch.outbox.clone();
-    crate::util::progress::listen(Some(Box::new(move |now: &crate::util::progress::Status| {
+    let _hearing = crate::util::progress::listen(Box::new(move |now: &crate::util::progress::Status| {
         for note in outbox.try_iter() {
             say(serde_json::to_string(&note).unwrap_or_default());
         }
         say(serde_json::to_string(&Notification::new("satex/status".into(), now)).unwrap_or_default());
-    })));
+    }));
     for line in rx {
         // a cancel is taken like an edit, so the counts stay even
         if line.starts_with(CANCEL) {
@@ -210,5 +210,4 @@ pub fn lines(
         }
         say(serde_json::to_string(&batch.message(&line)).unwrap_or_else(|_| "[]".into()));
     }
-    crate::util::progress::listen(None);
 }

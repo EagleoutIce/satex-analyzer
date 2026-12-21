@@ -191,9 +191,9 @@ pub fn serve(cfg: Config, configure: Configure, root: PathBuf, main: Option<Path
     // `satex/status` with a `progress::Status`, `text` empty when idle. In line with the
     // diagnostics, so a run's end is heard after its findings.
     let status = outbox.clone();
-    crate::util::progress::listen(Some(Box::new(move |now: &crate::util::progress::Status| {
+    let hearing = crate::util::progress::listen(Box::new(move |now: &crate::util::progress::Status| {
         let _ = status.send(Notification::new("satex/status".into(), now));
-    })));
+    }));
 
     // First start: the background build question, as the terminal asks it.
     let setup = cfg.clone();
@@ -227,7 +227,7 @@ pub fn serve(cfg: Config, configure: Configure, root: PathBuf, main: Option<Path
     crate::analysis::probe::stop_all();
     let _ = engine_tx.send(EngineMsg::Shutdown);
     let _ = engine.join();
-    crate::util::progress::listen(None);
+    drop(hearing);
     client.close();
     result
 }
