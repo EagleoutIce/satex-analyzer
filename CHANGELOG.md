@@ -66,6 +66,12 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Run-read structure.** Table, list, label and accent rules ignore commands in `\verb`, under `\makeatletter` and in expl3 code. [`4e83af6`](https://github.com/EagleoutIce/satex-analyzer/commit/4e83af6)
+- `feat` **Bytes read as Latin-1.** A new rule warns when UTF-8 text is read under an 8-bit `inputenc` and prints as mojibake. [`151f57d`](https://github.com/EagleoutIce/satex-analyzer/commit/151f57d)
+- `fix` **Explain usage.** `satex explain` shows environments as `\begin{…}`, does not count a star as an argument and hides internal names. [`00ce398`](https://github.com/EagleoutIce/satex-analyzer/commit/00ce398)
+- `fix` **Own plain.tex.** A document's own `plain.tex` is no longer taken for the kernel. [`00ce398`](https://github.com/EagleoutIce/satex-analyzer/commit/00ce398)
+- `fix` **Number ranges.** `\the` of a number with several values prints its range, such as `⟨2 or more⟩`. [`125f9cb`](https://github.com/EagleoutIce/satex-analyzer/commit/125f9cb)
+- `feat` **TeX Live versions.** The `texlive-compat` rule and `satex compat` check a document against TeX Live 2019 to 2026. [`5441068`](https://github.com/EagleoutIce/satex-analyzer/commit/5441068)
 - `fix` **Url nesting.** A `{` or `%` inside `\verb` no longer marks later `\url` links as nested. [`f0ce5f2`](https://github.com/EagleoutIce/satex-analyzer/commit/f0ce5f2)
 - `fix` **Tie fix.** The tie fix no longer writes `~` where `~` is not the tie. [`f0ce5f2`](https://github.com/EagleoutIce/satex-analyzer/commit/f0ce5f2)
 - `fix` **One column.** Every output format gives a finding the same column and lists findings in source order. [`81a3410`](https://github.com/EagleoutIce/satex-analyzer/commit/81a3410)
