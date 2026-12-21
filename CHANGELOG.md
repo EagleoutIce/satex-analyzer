@@ -17,6 +17,8 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Playground
 
+- `fix` **Lost drafts.** Closing an idle second tab deleted the first tab's drafts, and an uploaded project was lost on reload. [`f057246`](https://github.com/EagleoutIce/satex-analyzer/commit/f057246)
+- `perf` **Big views.** The Files diff is about 20 times faster at 4000 lines, and the Typeset view places findings about 70 times faster. [`f057246`](https://github.com/EagleoutIce/satex-analyzer/commit/f057246)
 - `fix` **Format-aware writing.** Ctrl+B, Ctrl+M and the Format and Insert menus wrote `\textbf`, `\(` or environments into plain TeX files, and now write `{\bf …}`, `$…$` or nothing. [`fb81022`](https://github.com/EagleoutIce/satex-analyzer/commit/fb81022)
 - `fix` **Package loads.** Shapes, tips, presets and the Format menu wrote commands whose package or TikZ library they could not load, and a commented `\begin{document}` cut the preamble. [`fb81022`](https://github.com/EagleoutIce/satex-analyzer/commit/fb81022)
 - `fix` **Run-aware writers.** Extract to `\newcommand` took names the run defines, Blackboard bold added amssymb under unicode-math, and color changes did not load xcolor for `\colorlet`. [`fb81022`](https://github.com/EagleoutIce/satex-analyzer/commit/fb81022)
@@ -58,6 +60,8 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Fix loop.** `--fix` wrote a load after `\begin{document}` or above the class on a one-line preamble, and wrote the same line again each round. [`df91326`](https://github.com/EagleoutIce/satex-analyzer/commit/df91326)
+- `fix` **Tie list.** Dropping `\ref` from `conventions.ties.before` did not stop the `\ref` findings. [`df91326`](https://github.com/EagleoutIce/satex-analyzer/commit/df91326)
 - `perf` **Edits in arguments.** After an edit inside a macro's argument, the rest of the last run is reused once the run meets it again. [`c45c4fc`](https://github.com/EagleoutIce/satex-analyzer/commit/c45c4fc)
 - `feat` **LuaTeX math.** The `\Umath` parameters are read, set and used for the size of formulas. [`dfe92f9`](https://github.com/EagleoutIce/satex-analyzer/commit/dfe92f9)
 - `feat` **LuaTeX primitives.** All of them are modeled: attributes, directions, `\U…` math, `\toksapp`, `\luadef`, saved boxes and the rest. [`dfe92f9`](https://github.com/EagleoutIce/satex-analyzer/commit/dfe92f9)
