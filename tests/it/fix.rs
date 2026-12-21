@@ -28,6 +28,7 @@ fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for (file, text) in files {
+        std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
         std::fs::write(dir.join(file), text).unwrap();
     }
     dir
@@ -132,7 +133,12 @@ fn unused_package_is_an_unsafe_fix() {
 
 /// How many findings of `code` the document `source` gets.
 fn reported(name: &str, source: &str, code: &str) -> usize {
-    let dir = project(name, &[("doc.tex", source)]);
+    reported_with(name, source, &[], code)
+}
+
+/// [`reported`], with `files` beside `doc.tex`.
+fn reported_with(name: &str, source: &str, files: &[(&str, &str)], code: &str) -> usize {
+    let dir = project(name, &[&[("doc.tex", source)], files].concat());
     let path = dir.join("doc.tex");
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
     let analysis = Machine::analyze(source, Some(&path), &cfg);
@@ -162,6 +168,27 @@ fn a_reference_past_a_stopped_run_is_only_a_note() {
         .map(|r| serde_json::to_value(r).unwrap())
         .collect();
     assert!(!found.is_empty() && found.iter().all(|r| r["category"] == "precision"), "{found:?}");
+}
+
+/// Intuition: a part `\\includeonly` leaves out keeps the `.aux` an earlier build wrote, and TeX reads
+/// its labels from there: a reference to one is "maybe defined there", a precision note, never "no
+/// `\\label` anywhere". Pins a false undefined-reference to a label of a left-out chapter.
+#[test]
+fn a_reference_into_a_part_includeonly_leaves_out_is_only_a_note() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\includeonly{two}\n\\begin{document}\n\\include{one}\n\\include{two}\n\\end{document}\n";
+    let files =
+        [("doc.tex", source), ("one.tex", "\\section{One}\\label{sec:one}\n"), ("two.tex", "See \\ref{sec:one}.\n")];
+    let dir = project("reference-includeonly", &files);
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(source, Some(&dir.join("doc.tex")), &cfg);
+    let found: Vec<serde_json::Value> = (satex::linter::lint(&analysis).into_iter())
+        .filter(|r| r["code"] == "undefined-reference")
+        .map(|r| serde_json::to_value(r).unwrap())
+        .collect();
+    assert!(found.iter().all(|r| r["category"] == "precision"), "{found:?}");
 }
 
 /// Intuition: a run that did not read everything may not have met a package's use: "unused" is then a
@@ -254,6 +281,30 @@ fn a_package_that_changes_settings_is_used() {
     }
     let source = format!("\\documentclass{{article}}\n\\usepackage{{parskip}}\n{BODY}");
     assert_eq!(reported("unused-package-parskip", &source, "unused-package"), 0);
+}
+
+/// Intuition: `\\subfile` and `\\import` are the document's own calls of the package's commands,
+/// though the rule also knows them as file loads, and its own loads are no use. Pins both packages
+/// offered for deletion, a fix that leaves the document's parts unread.
+#[test]
+fn a_package_whose_command_reads_a_file_is_used() {
+    if !installed() {
+        return;
+    }
+    let chap = "\\documentclass[doc.tex]{subfiles}\n\\begin{document}\nText.\n\\end{document}\n";
+    for (package, call, file) in [
+        ("subfiles", "\\subfile{chap}", ("chap.tex", chap)),
+        ("import", "\\import{parts/}{one}", ("parts/one.tex", "Text.\n")),
+    ] {
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{{package}}}\n\\begin{{document}}\n{call}\n\\end{{document}}\n"
+        );
+        assert_eq!(
+            reported_with(&format!("unused-package-{package}"), &source, &[file], "unused-package"),
+            0,
+            "{package}"
+        );
+    }
 }
 
 #[test]
@@ -558,9 +609,52 @@ fn unknown_suppress_code_is_a_warning() {
     let source = "\\documentclass{article}\n\\begin{document}\n% satex-disable-next-line not-a-real-code\n\\label{a}\nx\n\\end{document}\n";
     let (records, dir) = lint_codes("disable-typo", source, "unknown-suppress-code");
     assert_eq!(records.len(), 1, "{records:?}");
-    assert_eq!(records[0]["name"], "not-a-real-code");
+    assert_eq!(records[0]["name"], "unknown-suppress-code");
+    assert!(records[0]["message"].as_str().unwrap().contains("`not-a-real-code`"), "{records:?}");
     assert_eq!(records[0]["severity"], "warning");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `\verb` and verbatim show a directive; they do not give it.  A file that
+/// prints a `satex-disable-file` line must keep its findings.
+#[test]
+fn a_directive_in_verbatim_or_verb_suppresses_nothing() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\begin{verbatim}\n% satex-disable-file\n\\end{verbatim}\n\\verb|% satex-disable-next-line| \\label{a}\nx\n\\end{document}\n";
+    let (records, dir) = lint_codes("disable-verb", source, "unused-label");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(records.len(), 1, "{records:?}");
+}
+
+/// A magic comment is read from the leading comment block, as the docs say:
+/// one in the body or in verbatim text is just text and picks no engine.
+#[test]
+fn magic_comments_come_only_from_the_leading_comment_block() {
+    use satex::plugins::magic::scan;
+    let body = "\\documentclass{article}\n\\begin{document}\n% !TeX program = lualatex\n\\end{document}\n";
+    assert!(scan(body).is_empty(), "{:?}", scan(body));
+    let verb = "\\begin{verbatim}\n% !TeX program = lualatex\n\\end{verbatim}\n";
+    assert!(scan(verb).is_empty());
+    let lead = "% a note\n\n% !TeX program = lualatex\n\\documentclass{article}\n";
+    assert_eq!(scan(lead).len(), 1);
+}
+
+/// The list after a directive is every code on the line, comma or space
+/// separated, so the second code is neither dropped nor left unchecked.
+#[test]
+fn a_directive_takes_every_code_of_its_list() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n% satex-disable-next-line not-a-code, unused-label\n\\label{a}\nx\n\\end{document}\n";
+    let (labels, dir) = lint_codes("disable-list", source, "unused-label");
+    assert!(labels.is_empty(), "{labels:?}");
+    let (typo, dir2) = lint_codes("disable-list2", source, "unknown-suppress-code");
+    let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_dir_all(&dir2));
+    assert_eq!(typo.len(), 1, "{typo:?}");
+    assert!(typo[0]["message"].as_str().unwrap().contains("not-a-code"), "{typo:?}");
 }
 
 /// A separator with no digit after it ends the number: `$N_1,N_2$` lists

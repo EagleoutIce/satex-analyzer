@@ -16,6 +16,15 @@ pub fn writable(name: &str) -> bool {
     name.chars().count() == 1 || name.chars().all(char::is_alphabetic)
 }
 
+/// Whether `\\includeonly` is in force: it switches `\\if@partsw` on (ltfiles.dtx), and the parts it
+/// leaves out keep their `.aux` from an earlier build, which this run did not read.
+pub fn includeonly(analysis: &Analysis) -> bool {
+    analysis.interner.lookup("if@partsw").is_some_and(|sym| {
+        analysis.env.meaning(sym).prim()
+            != Some(crate::engine::builtins::Primitive::If(crate::engine::builtins::Cond::False))
+    })
+}
+
 /// `text` as the author reads it: a name the run could not compute is
 /// held under a mark of satex's own (`\u{2}unknown name:r@sec:…`), raw in
 /// TeX's messages or `^^B` as TeX prints it. Each becomes its known head and

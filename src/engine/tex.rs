@@ -2233,6 +2233,51 @@ pub fn comment_start(line: &str) -> Option<usize> {
     None
 }
 
+/// The comments TeX reads as comments: `(line number from 1, byte of the `%`, line)` for every
+/// `%` outside `\verb` and the verbatim-like environments, whose text TeX prints.  The one
+/// reader of directives and magic comments.
+pub fn real_comments(text: &str) -> Vec<(usize, usize, &str)> {
+    const VERBATIM: [&str; 7] = ["verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "comment", "alltt"];
+    let mut out = Vec::new();
+    let mut open: Option<&str> = None;
+    for (i, line) in text.lines().enumerate() {
+        let mut at = 0;
+        while at < line.len() {
+            if let Some(name) = open {
+                let end = format!("\\end{{{name}}}");
+                let Some(found) = line[at..].find(&end) else { break };
+                at += found + end.len();
+                open = None;
+                continue;
+            }
+            let rest = &line[at..];
+            let Some(j) = rest.find(['%', '\\']) else { break };
+            if rest.as_bytes()[j] == b'%' {
+                out.push((i + 1, at + j, line));
+                break;
+            }
+            let tail = &rest[j + 1..];
+            at += j + 1;
+            if let Some(after) = tail.strip_prefix("verb") {
+                let after = after.strip_prefix('*').unwrap_or(after);
+                if let Some(d) = after.chars().next().filter(|d| !d.is_alphanumeric() && !d.is_whitespace()) {
+                    let from = at + tail.len() - after.len() + d.len_utf8();
+                    at = line[from..].find(d).map_or(line.len(), |e| from + e + d.len_utf8());
+                    continue;
+                }
+            }
+            if let Some((env, _)) = tail.strip_prefix("begin{").and_then(|t| t.split_once('}'))
+                && let Some(name) = VERBATIM.iter().find(|n| **n == env)
+            {
+                open = Some(name);
+            } else if let Some(c) = tail.chars().next() {
+                at += c.len_utf8(); // `\%` and `\\` escape the next character
+            }
+        }
+    }
+    out
+}
+
 pub fn comma_split(s: &str) -> Vec<String> {
     s.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()
 }

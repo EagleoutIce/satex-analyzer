@@ -626,6 +626,9 @@ impl<'a> Report<'a> {
         if let Some(d) = self.analysis.facts.diagnostics.iter().find(unread) {
             return Some(format!(" (it may be {later} later: at {}, {})", self.place(d.span), d.message));
         }
+        if crate::linter::shared::includeonly(self.analysis) {
+            return Some(format!(" (it may be {later} in a part `\\includeonly` leaves out: its `.aux` stays)"));
+        }
         // a budget (`limits.seconds`) stopped the run: what it did not reach may hold it,
         // and so may the pass of the build it did not get to (a label read back from the `.aux`)
         let limits = &self.analysis.limits;

@@ -434,8 +434,10 @@ fn consumed_names(
     analysis: &crate::analysis::machine::Analysis,
     packages: &BTreeMap<Sym, BTreeSet<crate::engine::tex::FileId>>,
 ) -> crate::fixed::HashSet<Sym> {
-    // the calls the document writes itself, not those its macros and environments make
-    let loads: crate::fixed::HashSet<Span> = analysis.facts.loads.iter().map(|l| l.span).collect();
+    // the calls the document writes itself, not those its macros and environments make, nor its
+    // package loads: `\subfile` and `\import` read a file and are uses
+    let loads: crate::fixed::HashSet<Span> =
+        analysis.facts.loads.iter().filter(|l| l.kind.is_package()).map(|l| l.span).collect();
     // per file, not per call: the origin compares paths
     let in_document: Vec<bool> =
         (0..analysis.files.len()).map(|f| crate::queries::query::origin(analysis, f as _) == "document").collect();
@@ -703,11 +705,7 @@ fn includeonly_available<'a>(report: &mut Report<'a>) {
     let analysis = report.analysis;
     let preamble = analysis.preamble_cost.map_or(0, |(_, steps)| steps);
     let body = analysis.tex_steps().saturating_sub(preamble);
-    // `\includeonly` switches `\if@partsw` on (ltfiles.dtx).
-    let only = analysis.interner.lookup("if@partsw").is_none_or(|sym| {
-        analysis.env.meaning(sym).prim()
-            != Some(crate::engine::builtins::Primitive::If(crate::engine::builtins::Cond::False))
-    });
+    let only = analysis.interner.lookup("if@partsw").is_none() || crate::linter::shared::includeonly(analysis);
     // An `\include`d part is read with an `.aux` file of its own (ltfiles.dtx).
     let stem = |f: &'a str| std::path::Path::new(f).file_stem().and_then(|s| s.to_str());
     let aux: BTreeSet<&str> =

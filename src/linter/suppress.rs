@@ -64,22 +64,19 @@ struct Directive {
     codes: Option<Vec<String>>,
 }
 
-/// The text after a line's comment start.
-fn comment_of(line: &str) -> Option<&str> {
-    crate::engine::tex::comment_start(line).map(|at| &line[at + 1..])
-}
-
 fn parse_directive(comment: &str) -> Option<Directive> {
     let rest = comment.trim_start();
     let (kind, rest) = KEYWORDS.iter().find_map(|(kw, kind)| rest.strip_prefix(kw).map(|r| (*kind, r)))?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
         return None; // e.g. `satex-disable-foo`: not one of ours
     }
-    let codes = rest
-        .split_whitespace()
-        .next()
-        .map(|list| list.split(',').map(str::trim).filter(|c| !c.is_empty()).map(str::to_string).collect::<Vec<_>>())
-        .filter(|v| !v.is_empty());
+    let codes = Some(
+        rest.split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|c| !c.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>(),
+    )
+    .filter(|v| !v.is_empty());
     Some(Directive { kind, codes })
 }
 
@@ -144,7 +141,7 @@ fn unknown_finding(path: &str, line: u32, col: u32, code: &str) -> Record {
     record.insert("number".into(), json!(RULES[0].number()));
     record.insert("category".into(), json!(Category::Style.as_str()));
     record.insert("severity".into(), json!(Severity::Warning.as_str()));
-    record.insert("name".into(), json!(code));
+    record.insert("name".into(), json!(RULES[0].code));
     record.insert("origin".into(), json!("document"));
     record.insert("message".into(), json!(format!("`{code}` is not a rule satex lint --rules knows")));
     record.insert("fix".into(), json!(null));
@@ -158,10 +155,9 @@ fn scan(path: &str, text: &str) -> (FileSuppressions, Vec<Record>) {
     if !text.contains("satex-") {
         return (sup, warnings);
     }
-    for (i, line) in text.lines().enumerate() {
-        let ln = i as u32 + 1;
-        let Some(comment) = comment_of(line) else { continue };
-        let Some(mut dir) = parse_directive(comment) else { continue };
+    for (ln, at, line) in crate::engine::tex::real_comments(text) {
+        let ln = ln as u32;
+        let Some(mut dir) = parse_directive(&line[at + 1..]) else { continue };
         for code in dir.codes.iter_mut().flatten() {
             match crate::linter::explanation(code) {
                 Some(rule) => *code = rule.code.to_string(),

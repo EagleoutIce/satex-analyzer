@@ -7,7 +7,7 @@ pub struct Magic {
     pub line: usize,
 }
 
-/// Scan a source file for magic comments.
+/// Scan a source file's leading comment block (before its first line of code) for magic comments.
 ///
 /// Recognizes:
 /// - TeXworks/TeXShop: `% !TeX program = <engine>`, `% !TeX root = <file>`,
@@ -39,12 +39,17 @@ impl Default for MagicConfig {
 
 /// [`scan`] with the comments `cfg` makes magic.
 pub fn scan_with(source: &str, cfg: &MagicConfig) -> Vec<Magic> {
-    source
+    // the leading block ends at the first line with code
+    let first_code = source
         .lines()
-        .enumerate()
-        .filter_map(|(i, line)| {
-            let (key, value) = parse_magic_comment(line.trim().strip_prefix('%')?.trim_start(), cfg)?;
-            Some(Magic { key, value, line: i + 1 })
+        .position(|l| !l[..crate::engine::tex::comment_start(l).unwrap_or(l.len())].trim().is_empty())
+        .map_or(usize::MAX, |i| i + 1);
+    crate::engine::tex::real_comments(source)
+        .into_iter()
+        .take_while(|(line, ..)| *line < first_code)
+        .filter_map(|(line, at, text)| {
+            let (key, value) = parse_magic_comment(text[at + 1..].trim_start(), cfg)?;
+            text[..at].trim().is_empty().then_some(Magic { key, value, line })
         })
         .collect()
 }
@@ -135,8 +140,9 @@ mod tests {
     }
 
     #[test]
-    fn finds_magic_comments_after_document() {
-        let source = "% !TeX program = lualatex\n\\documentclass{article}\n% !TeX root = main.tex\n";
+    fn finds_every_magic_comment_of_the_leading_block() {
+        let source =
+            "% !TeX program = lualatex\n% !TeX root = main.tex\n\\documentclass{article}\n% !TeX encoding = utf8\n";
         let magics = scan(source);
         assert_eq!(magics.len(), 2);
         assert_eq!(magics[0].key, "TeX program");
