@@ -1,15 +1,11 @@
 //! Literate TeX sources: the `.dtx`/`.ins` pair docstrip works on.
 //!
-//! A `.dtx` mixes documentation with code, and docstrip decides line by line
-//! which is which: a line that does not start with `%` is code, `%%` opens a
-//! metacomment that is copied through, `%<…>` is a guard, and every other
-//! line starting with `%` is documentation that is thrown away
+//! Docstrip decides per line in a `.dtx`: no leading `%` is code, `%%` is a
+//! metacomment copied through, `%<…>` is a guard, other `%` lines are dropped
 //! (docstrip.dtx, `\processLine`, `\processLineX`, `\checkOption`).
-//! [`code_view`] applies that decision to a whole file and keeps it line for
-//! line, so what satex records still points at the line it came from.
+//! [`code_view`] keeps that decision line for line, so positions stay valid.
 //!
-//! An `.ins` file is not stripped: it is a batch file that satex runs, with
-//! the docstrip commands modeled by [`DocstripOp`].
+//! An `.ins` is not stripped: it is a batch file run with [`DocstripOp`].
 
 use std::path::Path;
 
@@ -40,10 +36,8 @@ impl Literate {
 /// The options a `\generate` passes docstrip, against which a guard
 /// expression is evaluated.
 pub enum Guards {
-    /// No batch file said which parts to extract, so every guard holds but
-    /// `driver`: docstrip.dtx ("Producing the documentation") reserves that
-    /// one for the driver that typesets the documentation, and that is the
-    /// part of a `.dtx` which is not the package's code.
+    /// No batch file chose the parts, so every guard holds but `driver`, which
+    /// typesets the documentation (docstrip.dtx, "Producing the documentation").
     AllButDriver,
     Options(Vec<String>),
 }
@@ -56,8 +50,7 @@ impl Guards {
         }
     }
 
-    /// The boolean expression of a guard: `|` and `,` for disjunction, `&`
-    /// for conjunction, `!` for negation, parentheses for grouping
+    /// A guard expression: `|` or `,` for or, `&` for and, `!` for not
     /// (docstrip.dtx, "Conditional inclusion of code").
     pub fn eval(&self, expr: &str) -> bool {
         let chars: Vec<char> = expr.chars().collect();
@@ -109,24 +102,19 @@ impl Guards {
     }
 }
 
-/// What docstrip would write out for `src`, one output line per input line so
-/// that line numbers keep pointing into the `.dtx`.  A line that is not code
-/// comes out empty, and code that follows a guard keeps its column by being
-/// padded to where it stood.
+/// What docstrip writes for `src`, one output line per input line. Non-code
+/// lines come out empty, so line numbers keep pointing into the `.dtx`.
 pub fn code_view(src: &str, guards: &Guards) -> String {
     let mut out = String::with_capacity(src.len());
-    // docstrip's off-counter: how many enclosing blocks are excluded.  A
-    // guard inside an excluded block is not evaluated, only counted
+    // Enclosing excluded blocks. A guard inside one is counted, not evaluated
     // (docstrip.dtx, `\starOption`, `\closeguard@do`).
     let mut off = 0usize;
     let mut module: Option<String> = None;
     let mut verbatim: Option<String> = None;
     for line in src.lines() {
-        // What of this line is code: its text, the column it starts in, and
-        // whether the module substitution applies to it.
+        // The code of this line and whether the module substitution applies.
         let mut code: Option<(&str, bool)> = None;
-        // Verbatim mode copies lines through without even looking for a
-        // leading `%`, up to a line holding `%` and the stop tag
+        // Verbatim lines are copied without a `%` check, up to the stop tag
         // (docstrip.dtx, `\verbOption`).
         if let Some(stop) = &verbatim {
             match line == stop {
@@ -136,8 +124,7 @@ pub fn code_view(src: &str, guards: &Guards) -> String {
         } else {
             match line.strip_prefix('%') {
                 None => code = Some((line, true)),
-                // A metacomment is passed on unchanged, and is a comment in
-                // the file docstrip writes as well.
+                // Metacomments pass through unchanged.
                 Some(rest) if rest.starts_with('%') => code = Some((line, false)),
                 Some(rest) => {
                     if let Some(guard) = rest.strip_prefix('<') {
@@ -150,14 +137,11 @@ pub fn code_view(src: &str, guards: &Guards) -> String {
                             }
                             Some('/') => off = off.saturating_sub(1),
                             Some('<') => verbatim = Some(format!("%{}", &guard[1..])),
-                            // `%<@@=module>` names the expl3 module whose
-                            // `@@` the extracted code spells out
-                            // (docstrip.dtx, `\moduleOption`).
+                            // The expl3 module that `@@` stands for (docstrip.dtx, `\moduleOption`).
                             Some('@') => {
                                 module = guard.strip_prefix("@@=").map(|rest| split_guard(rest).0.trim().to_string())
                             }
-                            // `+` and `-` are the older modifiers for a guard
-                            // that covers one line; `-` inverts the test.
+                            // `+` guards one line; `-` inverts the test.
                             modifier => {
                                 let negated = modifier == Some('-');
                                 let body = match modifier {
@@ -166,9 +150,7 @@ pub fn code_view(src: &str, guards: &Guards) -> String {
                                 };
                                 let (expr, tail) = split_guard(body);
                                 if guards.eval(expr) != negated {
-                                    // What follows the guard is the whole
-                                    // line docstrip writes: the guard is not
-                                    // replaced by spaces.
+                                    // The text after the guard, not padded with spaces.
                                     code = Some((tail, true));
                                 }
                             }
@@ -177,8 +159,7 @@ pub fn code_view(src: &str, guards: &Guards) -> String {
                 }
             }
         }
-        // `\endinput` on a line of its own ends the source: docstrip stops
-        // reading there and does not copy it (docstrip.dtx, `\processLine`).
+        // A line of its own `\endinput` ends the source (docstrip.dtx, `\processLine`).
         if let (0, Some((text, _))) = (off, code)
             && text.trim() == "\\endinput"
         {
@@ -203,8 +184,8 @@ fn split_guard(s: &str) -> (&str, &str) {
     }
 }
 
-/// `__@@`, `_@@` and `@@` all become `__module`, with `@@@@` standing for a
-/// literal `@@` (docstrip.dtx, `\prepareActiveModule`).
+/// `__@@`, `_@@` and `@@` become `__module`, and `@@@@` a literal `@@`
+/// (docstrip.dtx, `\prepareActiveModule`).
 fn substitute(line: &str, module: &str) -> String {
     if !line.contains("@@") {
         return line.to_string();
@@ -253,8 +234,7 @@ pub fn docstrip(m: &mut Machine, op: DocstripOp, span: Span) {
             let text = crate::engine::tex::text_with_groups(&list, &m.out.interner);
             record(m, &text, span);
         }
-        // `\generateFile{out}{ask}{\from…}`: the output file and the
-        // overwrite flag come first, and the `\from` list follows.
+        // `\generateFile{out}{ask}{\from…}`: file and overwrite flag, then the list.
         DocstripOp::GenerateFile => {
             let file = m.read_text();
             let _ask = m.read_text();
@@ -274,8 +254,7 @@ pub fn docstrip(m: &mut Machine, op: DocstripOp, span: Span) {
                 true => "endpostamble",
                 false => "endpreamble",
             });
-            // The preamble is text, not TeX to run: docstrip reads it line by
-            // line and writes it into every file it generates.
+            // The preamble is text, not TeX to run: it goes into every generated file.
             while let Some(token) = m.next_token() {
                 if token.cs() == Some(stop) {
                     break;
@@ -321,7 +300,7 @@ mod tests {
 
     #[test]
     fn a_guarded_line_starts_where_the_guard_ended() {
-        // docstrip writes what follows the guard, with nothing in its place.
+        // The text after the guard is written, the guard is not replaced by spaces.
         let view = code_view("%<+package>\\def\\a{1}\n", &Guards::AllButDriver);
         assert_eq!(view.lines().next(), Some("\\def\\a{1}"));
     }

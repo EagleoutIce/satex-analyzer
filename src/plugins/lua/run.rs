@@ -1,19 +1,12 @@
-//! LuaTeX's Lua (LuaTeX manual, "Lua general"): one Lua 5.3 state a run, in
-//! which `\directlua` chunks, the modules they `require` and the functions
-//! `token.set_lua` names run for real.  The engine's libraries (`token`,
-//! `tex`, `texio`, `kpse`, `lfs`, `status`, `lua`, `callback`, `unicode`)
-//! are Rust functions over the machine; `string`, `table`, `math`, `utf8`
-//! and `coroutine` are the stock Lua libraries.  There is no `io`, `os` or `debug`, and
-//! no file access beyond kpathsea lookups, `lfs.attributes` and loading
-//! modules.
+//! LuaTeX's Lua (LuaTeX manual, "Lua general"): one Lua 5.3 state per run, in which `\directlua` chunks, the modules
+//! they `require` and the functions `token.set_lua` names run for real. The engine's libraries (`token`, `tex`, `texio`,
+//! `kpse`, `lfs`, `status`, `lua`, `callback`, `unicode`) are Rust over the machine; `string`, `table`, `math`, `utf8`
+//! and `coroutine` are stock. No `io`, `os` or `debug`, and no file access beyond kpathsea lookups, `lfs.attributes`
+//! and module loading.
 //!
-//! What satex cannot answer — a library field it does not implement, a
-//! register of unknown value, a global the state may lack because an
-//! earlier run did not finish — fails the run when it is read, `pcall`
-//! included, so no unknown value ever reaches a test; the TeX side reads a
-//! failed run as an unknown result.
-//! A run is bounded by the step limit (an instruction-count hook) and a
-//! memory limit, so it always ends.
+//! What satex cannot answer (an unimplemented library field, a register of unknown value, a global an unfinished earlier
+//! run may lack) fails the run when it is read, `pcall` included, so no unknown value reaches a test. The TeX side reads
+//! a failed run as an unknown result. The step limit (an instruction-count hook) and a memory limit bound each run.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -34,9 +27,8 @@ use super::{Module, Print};
 type R<T> = mlua::Result<T>;
 
 unsafe extern "C" {
-    /// The address that makes a light userdata the unknown value
-    /// (vendor/lua/SATEX.patch). Asked of C, so it is the VM's address
-    /// however the linker resolves a data symbol across the boundary.
+    /// The address that makes a light userdata the unknown value (vendor/lua/SATEX.patch). C asks for it, so it is the
+    /// VM's address however the linker resolves a data symbol across the boundary.
     safe fn satex_unknown_address() -> *mut std::ffi::c_void;
 }
 
@@ -54,11 +46,11 @@ fn is_unknown(v: &LV) -> bool {
 unsafe extern "C-unwind" {
     /// LPeg's opener (vendor/lpeg, built by build.rs).
     fn luaopen_lpeg(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
-    /// `track(start)`: the writes to state older than the current run so far; `true` starts
-    /// a run's epoch, `false` ends it (vendor/lua/SATEX.patch, `satex_write`).
+    /// `track(start)`: writes to state older than the run so far; `true` starts a run's epoch, `false` ends it
+    /// (vendor/lua/SATEX.patch, `satex_write`).
     fn satex_track(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
-    /// `choices(bits, n)`: the outcomes of the next run's first `n` tests of unknown values;
-    /// returns whether the last run stopped at a test past its own (`satex_choose`).
+    /// `choices(bits, n)`: outcomes of the next run's first `n` tests of unknown values; returns whether the last run
+    /// stopped past its own (`satex_choose`).
     fn satex_choices(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
 }
 
@@ -129,12 +121,10 @@ struct Shared {
     limit: Cell<u64>,
     /// The current run has met something unknown.
     failed: Cell<bool>,
-    /// The VM's write count when the current run failed. No Lua code catches an unknown (the
-    /// prelude's `pcall`, `xpcall`, `coroutine.resume` rethrow it), so what the VM counts later
-    /// is the error's way out (mlua sets the metatable of a pooled error userdata), not the run's.
+    /// The VM's write count at the failure. Lua code cannot catch an unknown (the prelude's `pcall`, `xpcall`,
+    /// `coroutine.resume` rethrow it), so later writes are the error's way out (mlua's pooled error userdata), not the run's.
     failed_writes: Cell<Option<i64>>,
-    /// Globals a run satex could not finish may have set: missing, they
-    /// are unknown, not nil.  `all` stands for every name.
+    /// Globals a run satex could not finish may have set: missing, they are unknown, not nil. `all` stands for every name.
     tainted: RefCell<crate::fixed::HashSet<String>>,
     all: Cell<bool>,
     /// The run that last changed this state ([`LAST_RUN`]); 0 before any.
@@ -172,15 +162,13 @@ fn source_text(lua: &State, name: &str) -> Option<String> {
     }
 }
 
-/// The name that holds, per path, the last Lua run of that path: a hash of every run before
-/// it and its text. One state serves all paths, checkpoints and sandboxes, and no join or
-/// rewind reaches into it. It is a path's own state only while this name holds the state's
-/// last run. A global assignment like any other, so choices, joins, rewinds, widenings,
-/// checkpoints and caches carry it: a path that meets another value (a sibling ran Lua, a
-/// join, a replayed load) does not run its Lua, whose results are then unknown. Only a run that
-/// changed the state moves it: the VM counts writes to state older than the run (tables,
-/// userdata, upvalues, coroutines it did not make, C-side state), and a run that wrote none
-/// is no change, so its siblings stay in step.
+/// The name that holds, per path, the last Lua run of that path: a hash of every run before it and its text. One state
+/// serves all paths, checkpoints and sandboxes, and no join or rewind reaches into it. A path owns the state only while
+/// this name holds its last run. As a global assignment, choices, joins, rewinds, widenings, checkpoints and caches
+/// carry it: a path meeting another value (a sibling ran Lua, a join, a replayed load) does not run its Lua, so its
+/// results are unknown. Only a run that changed the state moves it: the VM counts writes to state older than the run
+/// (tables, userdata, upvalues, coroutines it did not make, C-side state). A run that wrote none is no change, so
+/// siblings stay in step.
 const LAST_RUN: &str = "lua last run";
 
 /// Whether the state holds what this path's runs made of it, and nothing else.
@@ -195,10 +183,9 @@ pub(super) fn in_step(m: &Machine) -> bool {
     here == Some(last.unwrap_or(0))
 }
 
-/// What `\dump` keeps of the Lua state: it runs the `pre_dump` callback, and the format
-/// stores the `lua.bytecode` registers (LuaTeX manual, "Lua bytecode registers"; expl3 keeps
-/// the kernel's integer arrays there, which `\everyjob` reads back). Each register as the
-/// text it was loaded from; none when the state is not this path's own.
+/// What `\dump` keeps of the Lua state: it runs the `pre_dump` callback. The format stores the `lua.bytecode` registers
+/// (LuaTeX manual, "Lua bytecode registers"; expl3 keeps the kernel's integer arrays there, which `\everyjob` reads back),
+/// each as the text it was loaded from; none when the state is not this path's own.
 pub(super) fn dump(m: &mut Machine) -> Vec<(i64, Vec<u8>)> {
     if m.lua.state.is_none() {
         return Vec::new();
@@ -266,9 +253,8 @@ pub(super) struct Run<'r, 'a> {
     stopped: Vec<crate::engine::tex::FileId>,
     /// What `token.put_next` puts back inside `tex.runtoks`, innermost last.
     captured: Vec<Vec<Token>>,
-    /// What the first run's library calls returned, in order. A run that stops at a test of
-    /// an unknown value runs again per outcome: up to that test it gets these again, so the
-    /// machine sees each call once.
+    /// What the first run's library calls returned, in order. A run stopping at a test of an unknown value runs again per
+    /// outcome: up to that test it gets these, so the machine sees each call once.
     log: Vec<MultiValue>,
     /// In such a later run, the call it is at.
     at: Option<usize>,
@@ -469,12 +455,9 @@ fn state(m: &mut Machine) -> Option<State> {
     m.lua.state.clone()
 }
 
-/// Marks the globals `texts` may assign as unknown; `None` stands for
-/// code satex has not the text of. One the text rebinds (`n = 1`, not
-/// `n.f = 1` or `n = n or {}`) is removed if set, so it reads through the prelude's
-/// `__index` as unknown like a missing one: the value the stopped rest
-/// would write is not the one it found. A table whose fields it writes
-/// keeps them (a field write is not followed).
+/// Marks the globals `texts` may assign as unknown; `None` stands for code satex has no text of. A rebound one (`n = 1`,
+/// not `n.f = 1` or `n = n or {}`) is removed if set, so it reads through `__index` as unknown: the stopped rest would
+/// write another value. A table whose fields it writes keeps them (a field write is not followed).
 fn taint(m: &mut Machine, texts: &[Option<String>]) {
     let Some(lua) = &m.lua.state else { return };
     let Some(shared) = lua.app_data_ref::<Shared>() else { return };
@@ -614,9 +597,8 @@ fn lines(lua: &State, path: &str, from: usize, to: usize) -> Option<String> {
     Some(text.lines().skip(from.saturating_sub(1)).take((to + 1).saturating_sub(from)).collect::<Vec<_>>().join("\n"))
 }
 
-/// Runs `work` with the libraries acting on `m`: the tokens the run puts
-/// into the input, or `None` when it did not finish or met something
-/// unknown.
+/// Runs `work` with the libraries acting on `m`: the tokens it puts into the input, or `None` if it did not finish or met
+/// an unknown.
 fn enter(
     m: &mut Machine,
     span: Span,
@@ -697,9 +679,8 @@ fn enter(
         let before = track.call::<i64>(outer.then_some(true));
         let mut result = work(&lua);
         let mut after = track.call::<i64>(outer.then_some(false));
-        // Stopped at a test of an unknown value, having written nothing: one run per outcome,
-        // each from the start with the outcomes of its tests so far. What they print is one of
-        // their texts. A run that writes, or acts on the machine after a test, ends them all.
+        // Stopped at a test of an unknown with no write: a run per outcome, each from the start with its tests' outcomes so
+        // far; their prints are one of their texts. A run that writes or acts on the machine after a test ends them all.
         let choices: mlua::Function = lua.named_registry_value(CHOICES)?;
         let asked = choices.call::<bool>((0, 0)).unwrap_or(false);
         let clean = |before: &R<i64>, after: &R<i64>| matches!((before, after), (Ok(b), Ok(a)) if a == b);
@@ -782,9 +763,9 @@ fn enter(
             m.out.steps += shared.used.get();
         }
         let failed = result.is_err() || shared.failed.replace(failed_before);
-        // A run that changed the state is now the state's last, and this path's. One that wrote
-        // nothing leaves both, failed or not: its taint only makes missing globals unknown, which
-        // over-approximates them for its siblings too, so paths that forked stay in step.
+        // A run that changed the state is now the state's last, and this path's. A run that wrote nothing leaves both,
+        // failed or not: its taint only makes missing globals unknown, over-approximating them for siblings too, so forked
+        // paths stay in step.
         if wrote {
             use std::hash::BuildHasher;
             let h = crate::engine::tex::NameHash.hash_one((shared.last.get(), &text, span.line, span.col));
@@ -1112,7 +1093,7 @@ fn scan_string<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -
     let mut run = run.borrow_mut();
     let body = run.m.read_general_text();
     let body = run.m.expand_tokens(Rc::from(body));
-    // Unknown text is the unknown value: a comparison of it is a test with two outcomes.
+    // Comparing unknown text is a test with two outcomes.
     match run.m.text_known(&body) {
         Some(text) => ret(lua, text),
         None => ret(lua, marker(lua)?),
@@ -1126,7 +1107,7 @@ fn scan_argument<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiVal
     if expand {
         body = run.m.expand_tokens(Rc::from(body));
     }
-    // Unknown text is the unknown value: a comparison of it is a test with two outcomes.
+    // Comparing unknown text is a test with two outcomes.
     match run.m.text_known(&body) {
         Some(text) => ret(lua, text),
         None => ret(lua, marker(lua)?),
@@ -1530,8 +1511,7 @@ fn register_set<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
     let global = matches!(arg(&args, 1), LV::Boolean(true));
     let mut run = run.borrow_mut();
     let span = run.span;
-    // `tex.settoks`: a string's characters, spaces of category 10, the rest 12, as
-    // `tex.write` gives them.
+    // `tex.settoks`: a string's characters, spaces of category 10, the rest 12, as `tex.write` gives them.
     let value = match (kind, arg(&args, 3)) {
         (RegKind::Toks, v @ LV::String(_)) => Value::Toks(
             text(lua, &v)?

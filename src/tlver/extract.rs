@@ -1,7 +1,6 @@
-//! Building the database: one shard per release (its files, digests and
-//! identification lines), the names each file defines in blobs keyed by the
-//! file's bytes and the kernel it ran under, and `build`, which joins them all
-//! into the interval-encoded [`Store`].
+//! Building the database: one shard per release (its files, digests and identification lines), blobs of the
+//! names each file defines (keyed by the file's bytes and the kernel it ran under), and `build`, which joins
+//! them into the interval-encoded [`Store`].
 
 use super::{DbError, EXTRACTOR, NameKind, PackageFact, Presence, Provider, Store, VerSet, VersionInfo};
 use serde::{Deserialize, Serialize};
@@ -28,8 +27,7 @@ pub struct Shard {
     pub files: Vec<FileRow>,
 }
 
-/// How a file's run went: only a run that reached its end settles what the
-/// file does not define.
+/// Only a run that reached its end settles what the file does not define.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Status {
     Ok,
@@ -142,10 +140,8 @@ pub fn build_dir(dir: &Path, force: bool) -> Result<(Store, PathBuf), DbError> {
     Ok((store, out))
 }
 
-/// The interval-encoded database of `shards`: per release index `i`, a file
-/// present sets bit `i` of its package; a file run to its end under the
-/// release's kernel settles its names at `i`; a file the release lacks
-/// settles them as absent.
+/// The interval-encoded database of `shards`. Per release index `i`, a present file sets bit `i` of its package,
+/// and a file run to its end under the release's kernel settles its names at `i`. A file the release lacks settles them as absent.
 pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store, DbError> {
     // one shard a year, the last given
     shards.reverse();
@@ -198,9 +194,8 @@ pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store
     Ok(store)
 }
 
-/// A release with under half the files of the release before it came from a broken
-/// or partial tree: it would claim every missing file removed, so it is left out
-/// (unknown) and named. Few settled runs need no gate: an unsettled run claims no absence.
+/// A release with under half the files of its predecessor came from a broken or partial tree: it would claim
+/// every missing file removed. It is left out (unknown) and named. Few settled runs need no gate: an unsettled run claims no absence.
 fn gate(shards: Vec<Shard>) -> Vec<Shard> {
     let mut kept: Vec<Shard> = Vec::new();
     for s in shards {
@@ -228,8 +223,8 @@ const INPUTS: [&str; 8] = ["sty", "cls", "def", "clo", "cfg", "tex", "ltx", "fd"
 /// `texmf-dist` and `tlpkg`): year, kernel date and every input file.
 pub fn walk(root: &Path, id: &str) -> Result<Shard, DbError> {
     let dist = root.join("texmf-dist");
-    // without TFM files every font is missing: the kernel's expl3 keeps its integer arrays in
-    // `\fontdimen`s of cmr10 (l3intarray): the 2022 to 2024 kernels end early without them
+    // Without TFM files every font is missing, and the 2022 to 2024 kernels end early: expl3 keeps
+    // its integer arrays in `\fontdimen`s of cmr10 (l3intarray).
     if !dist.join("fonts/tfm").is_dir() {
         return Err(DbError::Corrupt(format!(
             "{}: no texmf-dist/fonts/tfm, a run needs the fonts' metrics",
@@ -324,9 +319,8 @@ fn document(file: Option<&str>) -> String {
     format!("\\documentclass{{{class}}}{package}\\begin{{document}}\\gdef\\satextlvend{{}}\\end{{document}}\n")
 }
 
-/// Runs `file` (none: the kernel) on the installation `root` and gives what
-/// each file the run read defined, by path below `texmf-dist`. A run that
-/// stopped early, or read no complete kernel, settles nothing.
+/// Runs `file` (none: the kernel) on the installation `root`: what each file read defined, by path below `texmf-dist`.
+/// A run that stopped early, or read no complete kernel, settles nothing.
 pub fn probe(root: &Path, file: Option<&str>) -> Vec<(String, Blob)> {
     let dist = root.join("texmf-dist");
     let mut cfg = crate::Config::default();

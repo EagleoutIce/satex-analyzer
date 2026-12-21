@@ -1,6 +1,5 @@
-//! When two texts count as the same: one ladder of levels every comparison
-//! of text picks from, so a rule never folds case, spaces or punctuation by a
-//! private recipe. Each level holds everything the stricter ones do.
+//! When two texts count as the same. Every comparison picks from this one
+//! ladder of levels, so no rule folds text by a private recipe.
 
 /// How far two texts may differ and still be the same, strictest first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -8,9 +7,8 @@
 pub enum Level {
     /// Character for character.
     Exact,
-    /// The same glyphs on the page: a ligature character is its letters
-    /// (`ﬁ` is `fi`), a curly quote its straight one, and any run of spaces,
-    /// no-break spaces and line ends one space.
+    /// The same glyphs on the page: `ﬁ` is `fi`, a curly quote its straight
+    /// one, and any run of spaces or line ends one space.
     #[default]
     Glyphs,
     /// [`Level::Glyphs`], and upper and lower case alike (`TinyNet`, `tinynet`).
@@ -54,8 +52,7 @@ pub fn same(a: &str, b: &str, level: Level) -> bool {
     key(a, level) == key(b, level)
 }
 
-/// One character as its plain glyphs: the ligature code points (U+FB00–FB06)
-/// spelled out, curly quotes straight, a no-break space a space.
+/// One character as its plain glyphs, see [`Level::Glyphs`].
 fn glyph(c: char) -> impl Iterator<Item = char> {
     let s: &'static str = match c {
         'ﬀ' => "ff",
@@ -77,8 +74,8 @@ fn glyph(c: char) -> impl Iterator<Item = char> {
 mod tests {
     use super::{Level, key, same};
 
-    /// Each level holds the stricter ones: a pair the same at one level is the
-    /// same at every looser one, and the ladder separates what it should.
+    /// A pair the same at one level is the same at every looser one, and
+    /// each pair is the same from exactly the level it should be.
     #[test]
     fn levels_nest() {
         let pairs = [

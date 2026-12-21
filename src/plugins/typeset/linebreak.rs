@@ -1,9 +1,8 @@
-//! `satex/break`: TeX's line breaking ([`crate::engine::linebreak::line_break`],
-//! the breaker the run itself uses) of a paragraph's words. The list is built
-//! as TeX's main loop builds it (§§ 1034-1044): each word's characters with
-//! the font's ligatures and kerns, interword glue by space factor, a
-//! discretionary after an explicit hyphen. Fonts come from the run's
-//! paragraph at the given line, the parameters from where its lines broke.
+//! `satex/break`: TeX's line breaking ([`crate::engine::linebreak::line_break`], the
+//! breaker the run uses) of a paragraph's words. The list is built as TeX's main loop
+//! builds it (§§ 1034-1044): ligatures and kerns per font, interword glue by space factor,
+//! a discretionary after an explicit hyphen. Fonts come from the run's paragraph at the
+//! given line, parameters from where its lines broke.
 
 use super::Facts;
 use crate::analysis::facts::Text;
@@ -23,9 +22,8 @@ pub struct Line {
     pub order: u8,
 }
 
-/// The lines `words` break into at line `line` (0-based) of `path`, the first
-/// line after a box `indent` wide, and each word's natural width; `None` where
-/// something is not known.
+/// The lines `words` break into at line `line` (0-based) of `path`, the first line after a
+/// box `indent` wide, and each word's natural width. `None` where something is not known.
 pub fn lines(
     facts: &mut Facts,
     path: &str,
@@ -141,8 +139,8 @@ pub fn lines(
     Some((out, widths))
 }
 
-/// `word`'s characters in font `f` onto `items` as the main loop sets them (§§ 1034-1040), each item with its
-/// word `k` and the offset of its first letter; `None` where the font lacks one or is not followed.
+/// `word`'s characters in font `f` onto `items` as the main loop sets them (§§ 1034-1040), each
+/// item with its word `k` and the offset of its first letter. `None` where the font lacks one or is not followed.
 fn push_letters(
     facts: &mut Facts,
     f: u32,
@@ -334,8 +332,8 @@ mod tests {
         }
     }
 
-    /// Intuition: TeX's breaker over a plain list: three words a line (98pt of 100pt, a little stretch), the
-    /// rest on the last line, which `\\parfillskip`'s fil fills. Pins the pure breaker's line ends (each at
+    /// Intuition: TeX's breaker over a plain list: three words a line (98pt of 100pt, a little
+    /// stretch), the rest on the last line, filled by `\\parfillskip`. Pins the line ends (each at
     /// glue, the last at the list's end) and glue set (within `\\tolerance`, the last line by fil).
     #[test]
     fn total_fit_breaks_a_list() {
@@ -354,9 +352,9 @@ mod tests {
         assert!(b.lines.len() >= 2);
     }
 
-    /// Intuition: a word wider than the line fits nowhere within `\\pretolerance`, so TeX's second pass
-    /// hyphenates, and here the `\\lccode`s are not known: no answer, so the client falls back to its own fit. Pins
-    /// a breaker that answers lines it could not have followed.
+    /// Intuition: a word wider than the line fits nowhere within `\\pretolerance`, so TeX's second
+    /// pass hyphenates. Here the `\\lccode`s are not known: no answer, so the client falls back to
+    /// its own fit. Pins a breaker that answers lines it could not have followed.
     #[test]
     fn unknown_hyphenation_is_no_answer() {
         let list = words(&[150, 10]);
@@ -364,8 +362,8 @@ mod tests {
         assert!(line_break(list, 0, crate::engine::linebreak::DECENT, true, &p, &mut NoTables).is_none());
     }
 
-    /// Intuition: TeX's text conventions: a curly quote is two grave or two apostrophe characters, a dash two
-    /// or three hyphens, as the font's ligature program makes them again. Pins words that arrive as the PDF shows them.
+    /// Intuition: a curly quote is two grave or two apostrophe characters, a dash two or three
+    /// hyphens, as the font's ligature program makes them again. Pins words as the PDF shows them.
     #[test]
     fn source_letters_of_shown_glyphs() {
         assert_eq!(source('“'), vec!['`', '`']);

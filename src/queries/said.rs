@@ -1,9 +1,7 @@
-//! What documents a command: the package that owns it and one chain of
-//! sources, first that speaks wins. satex's own description of a primitive
-//! or kernel command; the manual of a package that defines it, first definer
-//! first; the manuals of what an alias copies; any loaded package's manual;
-//! the kernel's manual; the comment above its definition. Hover and `scope`
-//! (the site's cards) both read it.
+//! What documents a command. The first source that speaks wins: satex's own
+//! description, the manual of the first package defining it, the manuals of what
+//! an alias copies, any loaded package's manual, the kernel's manual, then the
+//! comment above its definition. Hover and `scope` both read it.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -25,10 +23,8 @@ pub enum Source {
 
 #[derive(Clone, Debug, Default)]
 pub struct Said {
-    /// The package that owns the name: the format, else the first package
-    /// that defines it. A name only `\let` in the run belongs to the loaded
-    /// package whose manual documents it and whose source defines it: the
-    /// alias redefines it.
+    /// The owning package: the format, else the first definer. A name only `\let`
+    /// in the run belongs to the loaded package whose manual and source both define it.
     pub owner: Option<String>,
     pub text: Option<(String, Source)>,
     /// The usage line of the first manual that gives one.
@@ -73,8 +69,8 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
     });
     let satex = super::query::describe_meaning(analysis, name, &meaning).map(str::to_string);
     out.text = satex.map(|t| (t, Source::Satex));
-    // A package's manual explains code built on a primitive, and the macro the format puts in a
-    // primitive's place is no primitive: the engine's manuals document only the primitive itself.
+    // A package's manual explains code built on a primitive. A format macro in a
+    // primitive's place is no primitive, and engine manuals document only the primitive.
     let primitive = crate::engine::builtins::primitive_names(analysis.plugins.engine).contains_key(name);
     let engine = analysis.settings.plugins.docs && primitive && meaning.as_macro().is_none();
     let index = crate::plugins::docs::index(&analysis.settings.docs);
@@ -220,8 +216,8 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
     out
 }
 
-/// The name an alias of `defs` copies: a macro another name held before
-/// the `\let`, a definer's or the format's. An empty one copies no name in particular.
+/// The name an alias of `defs` copies: a macro another name held before the
+/// `\let`, from a definer or the format. Empty when none.
 fn copied(analysis: &Analysis, defs: &[&Definition], seen: &HashSet<String>) -> Option<String> {
     let alias = defs.iter().rev().find(|d| d.tag == "alias")?;
     let mac = alias.mac.as_ref()?;
@@ -296,8 +292,8 @@ fn defining(analysis: &Analysis, hit: &Path, name: &str) -> Option<String> {
     })
 }
 
-/// `said`'s fields on a `scope` or `explain` record: `does` and where it
-/// comes from, the owner, the manual's link, the sources tried for none.
+/// `said`'s fields on a `scope` or `explain` record: `does`, its source, the owner,
+/// the manual's link, and the sources tried for none.
 pub fn insert(record: &mut super::query::Record, said: &Said) {
     use serde_json::json;
     if let Some(owner) = &said.owner {

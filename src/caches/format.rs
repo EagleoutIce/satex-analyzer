@@ -16,10 +16,8 @@ use crate::engine::tex::codec::{self, Packed, Packer, Unpacker};
 use crate::engine::tex::{ArgSpec, Body, Interner, MacroDef, Meaning, NameTable, ParameterText, Span, Sym};
 use crate::engine::value::Value;
 
-/// The key every cache file name carries: the digest build.rs takes of the
-/// interpreter's source. An edit to what a cache holds or how it is encoded
-/// changes it, so no version is bumped by hand. Builds of one source share
-/// their caches across machines.
+/// The key every cache file name carries: the digest of the interpreter's source (build.rs).
+/// Editing what a cache holds or how it is encoded changes it, so no version is bumped by hand.
 pub fn cache_key() -> &'static str {
     env!("SATEX_CACHE_GUARD")
 }
@@ -28,11 +26,10 @@ pub fn cache_key() -> &'static str {
 pub(crate) const SEVERITIES: [Severity; 5] =
     [Severity::Info, Severity::Warning, Severity::Imprecision, Severity::Unsupported, Severity::Assumption];
 
-/// One diagnostic the kernel build raised: severity index, code, message,
-/// span and how often it was raised.
+/// A diagnostic the kernel build raised: severity index, code, message, span, count.
 type CachedDiagnostic = (u8, String, String, Span, u32);
 
-/// The numbers of names one after the other, all dimensions or all integers.
+/// Consecutive names' numbers, all dimensions or all integers.
 #[derive(Clone)]
 struct Numbers {
     first: u32,
@@ -59,15 +56,14 @@ impl Packed for Numbers {
     }
 }
 
-/// The macros of a format, ascending by name. Stored apart from their texts, which a run decodes
-/// where it reads them ([`Body`]); names often share their parameters, which are stored once.
+/// A format's macros, ascending by name. Texts are stored apart and decoded where read ([`Body`]); parameters are shared.
 mod macros {
     use super::*;
     use serde::{Deserializer, Serializer};
 
     type Parameters = (ParameterText, Option<ArgSpec>);
 
-    /// How far the name is from the last, its parameters and prefixes, and how long its text is.
+    /// Name step from the last, parameters and prefix bits, text length.
     struct Row([u64; 3]);
 
     impl Packed for Row {
@@ -80,7 +76,7 @@ mod macros {
         }
     }
 
-    /// The texts' digest goes with them: a broken file is told when it is loaded, not when a text is read.
+    /// Checked on load, so a broken file fails then, not when a text is read.
     #[derive(Serialize, Deserialize)]
     struct Stored<'a> {
         parameters: Vec<Parameters>,
@@ -143,20 +139,17 @@ mod macros {
     }
 }
 
-/// A cached LaTeX2e kernel: the [`Meaning`]s and catcodes `latex.ltx` leaves
-/// behind, captured once so later runs skip interpreting it again. The
-/// interpreter reads and writes it while it starts a run.
+/// A cached LaTeX2e kernel: the meanings and catcodes `latex.ltx` leaves behind, so later runs skip interpreting it.
 #[derive(Serialize, Deserialize)]
 pub struct Format {
     /// The kernel file, as [`Roots::encode`] writes it.
     source: String,
     #[serde(with = "crate::engine::tex::indexed")]
     names: NameTable,
-    /// Those of names that only hold a number, most of them: expl3 keeps its integer arrays in
-    /// fonts' parameters.
+    /// Names that only hold numbers, most of them: expl3 keeps its integer arrays in fonts' parameters.
     #[serde(with = "codec::packed")]
     numbers: Vec<Numbers>,
-    /// Those that are a macro and nothing else.
+    /// Names that are a macro and nothing else.
     #[serde(with = "macros")]
     macros: Vec<(u32, Rc<MacroDef>)>,
     /// The names of typed unknown text, which every run needs ([`Machine::typed_syms`]).
@@ -166,46 +159,37 @@ pub struct Format {
     /// What the macros call, for the run's call graph.
     #[serde(with = "crate::fixed::shared")]
     calls: Rc<Calls>,
-    /// All others.
+    /// Everything else.
     bindings: Vec<(u32, Meaning, Value, Option<Vec<Meaning>>)>,
     catcodes: Vec<(char, u8)>,
-    /// The files the kernel was read from, in the order they were read.  The
-    /// spans inside the cached macro bodies carry those file numbers, so a
-    /// run that installs this cache has to hand out the same numbers again or
-    /// every kernel definition would point at whatever file took the number.
+    /// Files the kernel was read from, in read order. Spans in the macro bodies carry their numbers,
+    /// so an installing run must hand out the same numbers, or definitions point at the wrong file.
     files: Vec<(String, LoadKind)>,
-    /// [`content_hash`] of each of `files`, which must all still hold.
+    /// [`content_hash`] of each of `files`; all must still match.
     hashes: Vec<Option<u64>>,
-    /// How many lines they hold together, for the progress a served kernel counts.
+    /// Total lines of `files`, for the progress a served kernel counts.
     lines: u64,
-    /// Where the kernel defined each name, so that `explain` can point at
-    /// `latex.ltx:1234` for a name the cache brought in.
+    /// Where the kernel defined each name, so `explain` can cite `latex.ltx:1234` for it.
     sites: Vec<(u32, u16, u32, u32)>,
     /// [`Env::aliases`]: which primitive each copy the kernel made is.
     aliases: Vec<(u32, u32)>,
-    /// The patterns of names the kernel may have defined from unknown text.
+    /// Patterns of names the kernel may have defined from unknown text.
     wild: crate::analysis::machine::Wild,
-    /// What was diagnosed while the kernel was interpreted.  A run that
-    /// installs the cache raises them again, so the answer does not depend
-    /// on whether the cache was there.
+    /// Diagnosed while the kernel was interpreted. Installing runs raise them again, so the answer does not depend on the cache.
     diagnostics: Vec<CachedDiagnostic>,
-    /// The gaps the kernel build recorded, so a document that reaches the
-    /// same gap is deduplicated against them on both paths.
+    /// Gaps the kernel build recorded, so a document reaching one deduplicates against it.
     gaps: Vec<(String, u32)>,
-    /// The commands the kernel wrote its definitions with, the name right
-    /// after them ([`crate::caches::exports::written`]).
+    /// Commands the kernel defined names with; the name follows each ([`crate::caches::exports::written`]).
     definers: Vec<String>,
     /// LuaTeX's `lua.bytecode` registers at `\dump` ([`crate::plugins::lua::fresh`]).
     lua: Vec<(i64, Vec<u8>)>,
-    /// Every file name the kernel's build looked up and what it found, as `files` are written:
-    /// a run installs the cache only where each still finds the same.
+    /// File names the kernel build looked up, and what each found. A run installs the cache only where each still finds the same.
     lookups: Vec<(String, LoadKind, Option<String>)>,
-    /// The settings its build asked for, beside what its key holds.
+    /// Settings the build asked for.
     asked: Vec<String>,
 }
 
-/// The run's diagnostic codes, fact tags and metadata fields are
-/// `&'static str`; a cached one is interned once per process.
+/// Diagnostic codes, fact tags and metadata are `&'static str`; cached ones are interned once per process.
 pub(crate) fn leak(text: &str) -> &'static str {
     static SEEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
@@ -217,10 +201,8 @@ pub(crate) fn leak(text: &str) -> &'static str {
     leaked
 }
 
-/// A file's size and when it last changed, to the nanosecond: an edit that
-/// keeps the size within the second a cache was built still shows. On Unix
-/// the inode change time joins in, which no tool can set back (`cp -p`,
-/// `touch -r` restore only the modification time).
+/// A file's size and change time to the nanosecond, so an edit that keeps the size still shows.
+/// On Unix the inode change time joins in: no tool can set it back, unlike `cp -p` or `touch -r`.
 pub(crate) fn stamp(path: &Path) -> Option<(u64, u64)> {
     let meta = std::fs::metadata(path).ok()?;
     let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as u64;
@@ -233,13 +215,10 @@ pub(crate) fn stamp(path: &Path) -> Option<(u64, u64)> {
     Some((meta.len(), modified))
 }
 
-/// A fast digest of a file's bytes, the validity criterion of every cache:
-/// a copied or unpacked tree with the same content stays valid, any edit
-/// does not. Memoized per [`stamp`], in this process and in the cache
-/// directory ([`load_hashes`]), so an unchanged file is read once.
+/// Digest of a file's bytes, the validity test of every cache: a copied tree with the same content stays valid.
+/// Memoized per [`stamp`], in-process and in the cache directory ([`load_hashes`]), so an unchanged file is read once.
 pub(crate) fn content_hash(path: &Path) -> Option<u64> {
-    // What the run reads where the overlay holds the file (a build's own `.aux`, an unsaved buffer),
-    // not a copy on disk: a segment that read the build's file is stamped by the text it read.
+    // Overlay files (a build's own `.aux`, an unsaved buffer) are hashed by their text, not a disk copy.
     if let Some(text) = crate::project::overlay::text(path) {
         return Some(bytes_hash(text.as_bytes()));
     }
@@ -291,8 +270,7 @@ pub(crate) fn save_hashes(dir: &Path) {
         if !std::mem::take(&mut memo.dirty) {
             return;
         }
-        // Hashes of files whose folder is gone (a deleted project, a test's) are never asked again:
-        // the memo is per process, so they would pile up in every cache folder it saves to.
+        // Hashes of files whose folder is gone are never asked again, but would pile up in every saved cache folder.
         let mut live: crate::fixed::HashMap<&Path, bool> = Default::default();
         let mut all: StoredHashes = memo
             .known
@@ -320,8 +298,7 @@ pub(crate) fn stored(dir: &Path) {
     STORED.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.into());
 }
 
-/// A run ended: where it stored package caches in `dir`, leave the hashes it took and keep the
-/// folder within `bound`. Once for all of them, as it looks at every file there.
+/// A run ended: in `dir`, where it stored package caches, save the hashes and prune to `bound`, once for all.
 pub(crate) fn tidy(dir: &Path, bound: u64) {
     if STORED.lock().unwrap_or_else(|e| e.into_inner()).remove(dir) {
         save_hashes(dir);
@@ -329,14 +306,9 @@ pub(crate) fn tidy(dir: &Path, bound: u64) {
     }
 }
 
-/// The trees a cached path is written against: each TeX root under a tag
-/// (`TEXMF-DIST`, `TEXMF-LOCAL`, ...) and the project as `PROJECT`. A path
-/// is stored as `$TAG/relative`, and a load resolves it against this run's
-/// roots, so a cache moves with an unpacked or copied tree.
-/// A bundle root ([`crate::project::config::Texmf::bundle`]) is laid out like
-/// `texmf-dist` and stands in for it: it takes that tag when no other root
-/// has it, so caches built against an installation serve the bundle, and
-/// `SATEX-BUNDLE` otherwise.
+/// Trees a cached path is written against: each TeX root under a tag (`TEXMF-DIST`, ...) and the project as `PROJECT`.
+/// A path is stored as `$TAG/relative`, so a cache moves with a copied tree.
+/// A bundle ([`crate::project::config::Texmf::bundle`]) takes `TEXMF-DIST` when no root has it, else `SATEX-BUNDLE`.
 pub(crate) struct Roots(Vec<(String, PathBuf)>, Vec<PathBuf>);
 
 impl Roots {
@@ -344,9 +316,7 @@ impl Roots {
         let mut roots: Vec<(String, PathBuf)> = Vec::new();
         let search: Vec<PathBuf> = texmf.iter().cloned().chain(bundle.map(Path::to_path_buf)).collect();
         for root in texmf.iter().filter(|r| Some(r.as_path()) != bundle) {
-            // A root without a tree's name, or a second one with it, is told by its own path, never
-            // by its place in the list: a project's extra search path shifted the places, and the
-            // kernel cache it built differed from the stock one.
+            // Tags come from the path, never the list position: an extra search path shifted positions and changed the kernel cache.
             let own = || format!("{:08x}", bytes_hash(root.as_os_str().as_encoded_bytes()) as u32);
             let leaf = root.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_uppercase();
             let mut tag = match leaf.as_str() {
@@ -382,9 +352,7 @@ impl Roots {
         path.to_string()
     }
 
-    /// A path as a digest takes it: relative to its TeX root, so that which
-    /// roots exist and how they are tagged is no part of it. Project paths
-    /// keep their tag.
+    /// A path as digests take it: relative to its TeX root, independent of which roots exist. Project paths keep their tag.
     pub(crate) fn canonical(&self, path: &str) -> String {
         let stored = self.encode(path);
         match stored.strip_prefix('$').and_then(|s| s.split_once('/')) {
@@ -393,9 +361,7 @@ impl Roots {
         }
     }
 
-    /// The local path of a stored one. A tag this run has no root for names
-    /// the file as the first TeX root holding it does, as a lookup would;
-    /// none holding it leaves the path as written, which names no file.
+    /// The local path of a stored one. A tag without a root here resolves as a lookup would, to the first TeX root holding the file; none leaves it as written.
     pub(crate) fn decode(&self, stored: &str) -> String {
         let Some((tag, rest)) = stored.strip_prefix('$').and_then(|s| s.split_once('/')) else {
             return stored.to_string();
@@ -410,8 +376,7 @@ impl Roots {
     }
 }
 
-/// Held while a run of this process interprets the kernel to cache it in `target`: one lock per
-/// kernel, so two different ones are built side by side.
+/// Held while this process builds the kernel for `target`. One lock per kernel, so different kernels build side by side.
 pub(crate) fn building(target: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
     type Locks = std::collections::BTreeMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>;
     static BUILDING: std::sync::Mutex<Locks> = std::sync::Mutex::new(Locks::new());
@@ -443,10 +408,8 @@ pub(crate) fn digest(bytes: &[u8]) -> u64 {
     hash.0
 }
 
-/// Cache file per installation, engine, interpreter and preload. The
-/// kernel source is keyed as its root writes it ([`Roots::encode`]), so a
-/// copied tree finds the same cache; outside every root it is canonicalized
-/// first, so one `latex.ltx` reached by two paths is one cache.
+/// Cache file per installation, engine, interpreter and preload. The kernel is keyed as its root writes it ([`Roots::encode`]),
+/// so a copied tree finds the same cache. Outside all roots the path is canonicalized.
 pub(crate) fn cache_file(dir: &Path, source: &Path, engine: &str, preload: u64, roots: &Roots) -> PathBuf {
     let shown = source.display().to_string();
     let encoded = roots.encode(&shown);
@@ -460,10 +423,8 @@ pub(crate) fn cache_file(dir: &Path, source: &Path, engine: &str, preload: u64, 
     dir.join(format!("{}-{}-{hash:08x}.postcard", family(source, engine), cache_key()))
 }
 
-/// What a kernel cache the run wanted and did not find can be told from the
-/// ones that are there: whether another satex build wrote them, or this
-/// build wrote one under another key.  A rebuild takes minutes, so it says
-/// which.
+/// Why a wanted kernel cache is missing: another satex build wrote the others, or this build wrote one under another key.
+/// A rebuild takes minutes, so say which.
 fn miss_reason(dir: &Path, wanted: &Path) -> String {
     let none = || "none built yet for this satex build and engine".to_string();
     let Some((family, _, hash)) = wanted.file_name().and_then(|n| n.to_str()).and_then(split_cache_name) else {
@@ -490,8 +451,7 @@ engine or the preloaded format differs"
     }
 }
 
-/// A cache file name as `(family, key, hash)`: `⟨family⟩-⟨key⟩-⟨hash⟩.postcard`.
-/// The key is the whole segment, so `d01` is not the key of `d0123…`.
+/// Splits `⟨family⟩-⟨key⟩-⟨hash⟩.postcard` into (family, key, hash). The key is a whole segment: `d01` is not the key of `d0123…`.
 fn split_cache_name(name: &str) -> Option<(&str, &str, &str)> {
     let (rest, hash) = name.strip_suffix(".postcard")?.rsplit_once('-')?;
     let (family, key) = rest.rsplit_once('-')?;
@@ -515,29 +475,21 @@ fn family(source: &Path, engine: &str) -> String {
     format!("format-{engine}-{}", release_name(source))
 }
 
-/// How many caches of other interpreter versions a family keeps whatever
-/// the size bound says.  Two builds of satex used side by side — a release
-/// and a test binary, or two checkouts — would otherwise delete each
-/// other's cache on every run.
+/// Other interpreters' caches a family keeps whatever the size bound says. Two builds used side by side
+/// (a release and a test binary) would otherwise evict each other's cache on every run.
 pub(crate) const KEEP_OTHER_VERSIONS: usize = 4;
 
-/// Remove the caches other interpreter versions left for this family, once
-/// they no longer fit within `bound` bytes.  A kernel cache costs minutes to
-/// build, so the rule is the configured size and not a count: a count evicts
-/// caches a run would have reused while the cache directory is nearly empty.
+/// Remove other interpreters' caches of this family once they exceed `bound` bytes. A kernel costs minutes to build,
+/// so the rule is a size, not a count: a count would evict reusable caches in a nearly empty directory.
 fn prune(dir: &Path, source: &Path, engine: &str, bound: u64) {
     prune_family(dir, &family(source, engine), cache_key(), bound);
 }
 
-/// Delete `path` and the lock beside it: a lock left behind outlives every
-/// cache it ever guarded, and they pile up one per key.
+/// Delete `path` and its lock, which would otherwise pile up one per key.
 fn remove_with_lock(path: &Path) -> bool {
-    // The lock comes first.  A cache another process holds is left alone:
-    // unlinking it under that process would let the next one take a lock on
-    // an inode nothing else can reach, and two writers would then both
-    // believe they hold it.
+    // Take the lock first: unlinking a cache another process holds would let two writers both believe they hold it.
     let Some(lock) = StoreLock::try_take(path) else { return false };
-    // Nor one a run still reads: its later build runs would find the cache gone and build it again.
+    // Nor one a run still reads, which would rebuild it later.
     if in_use(path) {
         return false;
     }
@@ -549,9 +501,7 @@ fn remove_with_lock(path: &Path) -> bool {
     removed
 }
 
-/// Keep the caches of `family` written by this interpreter, the
-/// [`KEEP_OTHER_VERSIONS`] most recent other ones, and any further ones that
-/// still fit within `bound` bytes (0: no bound).
+/// Keep this interpreter's caches of `family`, the [`KEEP_OTHER_VERSIONS`] newest others, and older ones within `bound` bytes (0: no bound).
 pub(crate) fn prune_family(dir: &Path, family: &str, interpreter: &str, bound: u64) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let mut others: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
@@ -582,12 +532,9 @@ pub struct Pruned {
     pub bytes: u64,
 }
 
-/// Delete the caches no build can use any more: kernel caches beyond the
-/// [`KEEP_OTHER_VERSIONS`] newest of other interpreters, package caches of
-/// an interpreter that has no kernel cache left, lock files no cache and no
-/// process holds, and then the least recently used caches beyond `bound`
-/// bytes over the whole directory (0: no bound).  This build's own kernel
-/// cache is never dropped for size.
+/// Delete caches no build can use: other interpreters' kernels beyond the [`KEEP_OTHER_VERSIONS`] newest, packages of
+/// interpreters without a kernel, locks nothing holds, then least recently used caches beyond `bound` bytes (0: no bound).
+/// This build's kernel is never dropped for size.
 pub fn prune_caches(dir: &Path, bound: u64) -> Pruned {
     let mut pruned = Pruned::default();
     let Ok(entries) = std::fs::read_dir(dir) else { return pruned };
@@ -655,7 +602,7 @@ pub fn prune_caches(dir: &Path, bound: u64) -> Pruned {
     kept.extend(others.into_iter().map(|(s, b, p)| (s, b, p, true)));
     if bound > 0 {
         kept.sort_by_key(|(stamp, ..)| std::cmp::Reverse(*stamp));
-        // What stays whatever its age counts first.
+        // Caches that stay regardless of age count first.
         let mut total: u64 = kept.iter().filter(|k| !k.3).map(|k| k.1).sum();
         for (_, bytes, path, _) in kept.into_iter().filter(|k| k.3) {
             total += bytes;
@@ -664,8 +611,7 @@ pub fn prune_caches(dir: &Path, bound: u64) -> Pruned {
             }
         }
     }
-    // A lock whose cache is gone: a writer creates the lock before its cache,
-    // so only locks older than a minute that nothing holds go.
+    // A writer makes the lock before its cache, so only locks older than a minute with no cache and no holder go.
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
     for (stamp, path) in locks {
         let cache = path.with_extension("postcard");
@@ -680,8 +626,7 @@ pub fn prune_caches(dir: &Path, bound: u64) -> Pruned {
     pruned
 }
 
-/// Held while this process writes `target`: another instance doing the same
-/// finds it taken and can skip. Released on drop or process death.
+/// Held while this process writes `target`; another writer finds it taken and skips. Released on drop or process death.
 pub(crate) struct StoreLock(#[allow(dead_code)] std::fs::File);
 
 impl StoreLock {
@@ -689,8 +634,7 @@ impl StoreLock {
         Self::take(target, std::time::Duration::ZERO)
     }
 
-    /// The lock, a holder waited for up to `wait`: a package's store adds this run's variant to the file,
-    /// which another instance storing its own there does not do for it.
+    /// Takes the lock, waiting up to `wait`. A package store must add its variant, so it cannot skip a busy file.
     pub(crate) fn take(target: &Path, wait: std::time::Duration) -> Option<StoreLock> {
         // Read and write, not append: Windows locks only a handle opened so.
         let file =
@@ -699,7 +643,7 @@ impl StoreLock {
         loop {
             match file.try_lock() {
                 Ok(()) => break,
-                // The browser's file system has no locks, and no other instance writes to it.
+                // The browser's file system has no locks and no other writer.
                 Err(std::fs::TryLockError::Error(e))
                     if cfg!(target_os = "emscripten") && e.kind() == std::io::ErrorKind::Unsupported =>
                 {
@@ -728,14 +672,10 @@ impl Drop for BuildLock {
     }
 }
 
-/// Held while this process builds `target`: another instance missing it too
-/// waits here, then reads what this one stored. `None` where the file
-/// system has no locks, and where this process holds it already: a lock is
-/// per open file, so a second open (a later build run while the state of an
-/// earlier one still holds it) would wait on itself forever.
+/// Held while this process builds `target`; others missing it wait, then read what this one stored.
+/// `None` where the file system has no locks, or this process already holds it: a second open would wait on itself forever.
 ///
-/// The wait is bounded by `wait`: a run whose builder hangs or is stopped builds the cache
-/// itself then, as without locks. No step budget sees a wait, so an unbounded one could hang.
+/// The wait is bounded by `wait`, after which the run builds itself. No step budget sees a wait, so an unbounded one could hang.
 pub(crate) fn build_lock(target: &Path, wait: std::time::Duration) -> Option<BuildLock> {
     let path = target.with_extension("building.lock");
     if !HELD.lock().unwrap_or_else(|e| e.into_inner()).insert(path.clone()) {
@@ -780,19 +720,16 @@ pub(crate) fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
-/// The caches this process used, each open under a shared lock until it ends:
-/// [`prune_caches`] of any process leaves a cache alone that one still runs on.
+/// Caches this process uses, each open under a shared lock until it ends, so [`prune_caches`] leaves them alone.
 static IN_USE: std::sync::Mutex<std::collections::BTreeMap<PathBuf, std::fs::File>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// Mark a cache as just used, for [`prune_caches`]' least-recently-used order,
-/// and as in use by this process ([`IN_USE`], [`in_use_mark`]). A cache stored anew is
-/// another file under the same name: the mark moves to it.
+/// Mark a cache as just used (for the LRU order) and as in use ([`IN_USE`]). A cache stored anew is another file under the same name, so the mark moves to it.
 pub(crate) fn touch(path: &Path) {
     let Ok(cache) = std::fs::File::options().append(true).open(path) else { return };
     let _ = cache.set_modified(std::time::SystemTime::now());
     let Some(file) = in_use_mark(path, true, cache) else { return };
-    // Where the file system has no locks (the browser's) no other process prunes.
+    // Without file locks (the browser's) no other process prunes.
     let _ = file.try_lock_shared();
     IN_USE.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf(), file);
 }
@@ -804,9 +741,8 @@ fn in_use(path: &Path) -> bool {
         .is_some_and(|mark| matches!(mark.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
-/// The file whose lock says that `cache`, open from `path`, is in use: the cache itself, and a file
-/// beside it on Windows, where nothing writes to a locked file. [`prune_caches`] drops that one
-/// with the locks nothing holds. `None`: there is none, and `create` does not ask for one.
+/// The file whose lock marks `cache` in use: the cache itself, or on Windows a file beside it, since a locked file cannot be written.
+/// `None` if it cannot be opened, or `create` is false and it does not exist.
 fn in_use_mark(path: &Path, create: bool, cache: std::fs::File) -> Option<std::fs::File> {
     if !cfg!(windows) {
         return Some(cache);
@@ -815,9 +751,8 @@ fn in_use_mark(path: &Path, create: bool, cache: std::fs::File) -> Option<std::f
     std::fs::File::options().read(true).write(true).create(create).truncate(false).open(beside).ok()
 }
 
-/// The release a kernel file belongs to: the year of its own `\fmtversion`,
-/// so a tree at any path, such as a bundle, is named as the distribution
-/// names it. Without one, [`tree_name`].
+/// The release a kernel belongs to: the year of its `\fmtversion`, so a tree at any path (a bundle) is named as its distribution names it.
+/// Else [`tree_name`].
 pub fn release_name(source: &Path) -> String {
     static MEMO: std::sync::LazyLock<std::sync::Mutex<crate::fixed::HashMap<PathBuf, String>>> =
         std::sync::LazyLock::new(Default::default);
@@ -847,17 +782,14 @@ pub fn tree_name(source: &Path) -> String {
         .unwrap_or_else(|| source.file_stem().and_then(|s| s.to_str()).unwrap_or("format").to_string())
 }
 
-/// A temporary file beside `target`, unique to this process and thread, to
-/// write a cache into and then rename: concurrent writers and readers never
-/// see half a file.
+/// A temporary file beside `target`, unique per process and call, renamed into place so readers never see half a file.
 pub(crate) fn temporary_for(target: &Path) -> PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     target.with_extension(format!("{}-{n}.tmp", std::process::id()))
 }
 
-/// This build's kernel caches in `directory` as (engine and release, bytes), read from the
-/// file names alone: nothing is loaded or built.
+/// This build's kernel caches in `directory` as (engine and release, bytes), from file names alone.
 pub fn kernel_caches(directory: &Path) -> Vec<(String, u64)> {
     let Ok(entries) = std::fs::read_dir(directory) else { return Vec::new() };
     let mut found: Vec<(String, u64)> = entries
@@ -948,8 +880,7 @@ impl Format {
             hashes,
             lines,
             sites,
-            // Sorted, because a map's order is the process's: two runs that
-            // built the same format would otherwise write different bytes.
+            // Sorted: map order varies per process, and equal builds must write equal bytes.
             aliases: {
                 let mut aliases: Vec<(u32, u32)> = env.aliases.iter().map(|(a, b)| (a.0, b.0)).collect();
                 aliases.sort_unstable();
@@ -965,8 +896,7 @@ impl Format {
         })
     }
 
-    /// Keep what the kernel build diagnosed, and the gaps it recorded, so a
-    /// run that installs this cache reports them again.
+    /// Keep the kernel build's diagnostics and gaps, so an installing run reports them again.
     pub(crate) fn diagnosed(
         mut self,
         diagnostics: &[Diagnostic],
@@ -979,14 +909,13 @@ impl Format {
                 (severity, d.code.to_string(), d.message.clone(), d.span, d.count)
             })
             .collect();
-        // Sorted: a cache file must not depend on hash order.
+        // Sorted: the file must not depend on hash order.
         self.gaps = gaps.iter().map(|(code, sym)| ((*code).to_string(), sym.0)).collect();
         self.gaps.sort();
         self
     }
 
-    /// The kernel cache for `source`, its paths resolved against `roots`,
-    /// if every file it was read from still has the content it had.
+    /// The kernel cache for `source`, with paths resolved against `roots`, if every file it read still has its content.
     pub(crate) fn load(dir: &Path, source: &Path, engine: &str, preload: u64, roots: &Roots) -> Result<Format, String> {
         load_hashes(dir);
         let path = cache_file(dir, source, engine, preload, roots);
@@ -1015,8 +944,7 @@ impl Format {
         bound: u64,
         roots: &Roots,
     ) -> std::io::Result<()> {
-        // a file changed since the capture (`language.dat` regenerated meanwhile): stale before it is
-        // written, and stored after a newer run's cache it would make the next run rebuild
+        // A file changed since capture (`language.dat` regenerated meanwhile) makes the cache stale: stored after a newer run's, it would force a rebuild.
         let changed = |((file, _), hash): (&(String, LoadKind), &Option<u64>)| {
             content_hash(Path::new(&roots.decode(file))) != *hash
         };
@@ -1037,7 +965,7 @@ impl Format {
         Ok(())
     }
 
-    /// Reinstate cached meanings (cache has own interner; catalog applied on top).
+    /// Reinstate the cached meanings. The cache has its own interner.
     pub fn install(self, interner: &mut Interner, env: &mut Env) -> Vec<(char, u8)> {
         *interner = Interner::from_table(self.names);
         interner.typed = Some(self.typed.iter().map(|&i| Sym(i)).collect());
@@ -1053,10 +981,9 @@ impl Format {
         self.catcodes
     }
 
-    /// The format with only the names something in it uses, and the `kept` first ones, which the
-    /// run had before the kernel: a build names every text it ever looked up (expl3's Unicode
-    /// tables, a third of them), which each run and each state kept of one would carry. The rest
-    /// move up in order. `None` where what it holds cannot be renumbered.
+    /// The format keeping only the names it uses, plus the first `kept` names the run had before the kernel.
+    /// A build names every text it looked up (expl3's Unicode tables are a third of them), which each run would carry.
+    /// Others move up in order. `None` if the contents cannot be renumbered.
     pub(crate) fn compacted(&self, kept: usize) -> Option<Format> {
         use crate::engine::tex::codec::{Mode, with};
         let files: crate::fixed::HashMap<_, _> = (0..=self.files.len()).map(|f| (f as _, f as u32)).collect();
@@ -1130,9 +1057,8 @@ impl Format {
         self
     }
 
-    /// Keeps each text's digest with it: every package compares some of the kernel's macros with
-    /// the ones it was read under. `files` are the names digests give the run's files, the
-    /// document's first; `paths` is [`Format::names_files`]'s.
+    /// Keeps each text's digest: packages compare kernel macros with the ones they were read under.
+    /// `files` name the run's files (the document first); `paths` is [`Format::names_files`]'s.
     pub(crate) fn with_digests(
         mut self,
         paths: Option<u64>,
@@ -1148,8 +1074,7 @@ impl Format {
         self
     }
 
-    /// The run names the kernel's files so (a digest): those the texts were digested under, or
-    /// the kept digests are not its.
+    /// Names the kernel's files as the digests did, or the kept digests are not its.
     pub(crate) fn names_files(&self, paths: Option<u64>) {
         if let Some((_, mac)) = self.macros.first().filter(|_| paths.is_some() && paths == self.paths) {
             mac.replacement_text.trust_digests();
@@ -1206,7 +1131,7 @@ impl Format {
     ) -> Format {
         let found = |p: &PathBuf| roots.encode(&p.display().to_string());
         self.lookups = lookups.map(|((name, kind), hit)| (name.clone(), *kind, hit.as_ref().map(found))).collect();
-        // Sorted: a cache file must not depend on hash order.
+        // Sorted: the file must not depend on hash order.
         self.lookups.sort_by(|a, b| (&a.0, a.1 as u8).cmp(&(&b.0, b.1 as u8)));
         self
     }
@@ -1222,7 +1147,7 @@ impl Format {
     }
 
     /// Whether every project may install the capture: all it read and found lies in a TeX tree.
-    /// A file without a hash is none on disk: the kernel wrote it itself (`texsys.aux`).
+    /// A file without a hash was written by the kernel itself (`texsys.aux`).
     pub(crate) fn shared(&self) -> bool {
         let tree = |p: &String| p.starts_with('$') && !p.starts_with("$PROJECT/");
         let read = self.files.iter().zip(&self.hashes).filter(|(_, hash)| hash.is_some()).map(|(file, _)| &file.0);
@@ -1244,17 +1169,14 @@ impl Format {
 }
 
 impl Machine<'_> {
-    /// Raise again what the kernel build diagnosed, so a run that installs
-    /// the cache reports what the run that built it reported.
+    /// Raise again the diagnostics the kernel build raised.
     pub(crate) fn restore_format_diagnostics(&mut self, format: &Format) {
         for (severity, code, message, span, count) in &format.diagnostics {
             let code = leak(code);
             let severity = SEVERITIES[usize::from(*severity).min(SEVERITIES.len() - 1)];
             let before = self.out.facts.diagnostics.len();
             self.diagnose(severity, code, *span, message.clone());
-            // The row it landed on: a new one, or the one it was merged
-            // into.  Either way it now counts once, and the build counted
-            // it `count` times.
+            // The row it landed on, new or merged. It now counts once, where the build counted `count` times.
             let at = match self.out.facts.diagnostics.len() > before {
                 true => Some(before),
                 false => self
@@ -1280,8 +1202,7 @@ mod tests {
     use crate::engine::tex::{Catcode, Tok, Token};
     use crate::engine::value::Value;
 
-    /// A store waits for another instance storing in the same file, then adds its own variant: dropped, the site's
-    /// build shipped no pgfcore for slides.tex, whose run met another example's store, and the browser built it.
+    /// A store waits for another writer of the same file, then adds its variant: skipped, a site build shipped no pgfcore for slides.tex and the browser built it.
     #[test]
     fn a_store_lock_held_elsewhere_is_waited_for() {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1299,8 +1220,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A build lock another holder keeps is waited on only for the bound, then the run builds
-    /// alone. A blocking wait counted toward no budget: a stopped builder hung every later run.
+    /// A build lock another holder keeps is waited on only up to the bound, then the run builds alone.
+    /// Bug pinned: an unbounded wait hung every later run behind a stopped builder.
     #[test]
     fn a_build_lock_held_elsewhere_is_waited_on_for_the_bound_only() {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1324,9 +1245,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A build lock this process holds is never waited on: the second take
-    /// returns at once. chemfig's manual probe hung forever when its second
-    /// build run took the lock its first run's state still held.
+    /// A build lock this process holds is never waited on: the second take returns at once.
+    /// Bug pinned: chemfig's manual probe hung when a second build run took the lock its first still held.
     #[test]
     fn a_build_lock_this_process_holds_is_not_waited_on() {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1413,10 +1333,8 @@ mod tests {
         assert!(!back.wild.is_empty());
     }
 
-    /// Intuition: a build names every text it looks up, and a run needs only those its meanings
-    /// mention. The names the run had first keep their numbers, the others move up together with
-    /// all that points at them. Pins kernel caches a third of whose names nothing used, which
-    /// every run, checkpoint and document cache then carried.
+    /// Intuition: a run needs only the names its meanings mention, and the names it had first keep their numbers.
+    /// Pins that kernel caches do not carry the third of names nothing used, in every run and cache.
     #[test]
     fn a_stored_kernel_keeps_only_the_names_it_uses() {
         let mut format = sample();
@@ -1444,10 +1362,8 @@ mod tests {
         assert!(sample().compacted(1).expect("nothing unused").names == first);
     }
 
-    /// Intuition: a kernel is mostly numbers, the cells of expl3's integer arrays, so those are
-    /// kept apart as runs. Pins that a run read back binds what each name had: a captured
-    /// environment and the one its cache installs hold the same, negative numbers, a name
-    /// between two runs and a change of kind within one included, also after renumbering.
+    /// Intuition: a kernel is mostly numbers (expl3's integer arrays), so they are kept as runs.
+    /// Pins that a read-back run binds what each name had: negative numbers, a name between runs and a change of kind included, also after renumbering.
     #[test]
     fn names_that_only_hold_numbers_survive_the_cache() {
         let (mut interner, mut env) = (Interner::default(), Env::default());
@@ -1480,12 +1396,9 @@ mod tests {
         }
     }
 
-    /// Intuition: a run calls a few hundred of the kernel's thousands of macros, so a text is
-    /// decoded where it is first read. Pins that nobody can tell: each macro has the parameters,
-    /// prefixes and text it was captured with, in whatever order they are read and after
-    /// renumbering, and the calls kept beside them are the ones the texts make. A text no one has
-    /// read yet cannot say that the file is broken, so loading it must: it fails as a whole, and
-    /// the kernel is built again.
+    /// Intuition: a run calls a few hundred of the kernel's thousands of macros, so texts are decoded where first read.
+    /// Pins that each macro keeps its parameters, prefixes, text and calls in any read order and after renumbering.
+    /// An unread text cannot reveal corruption, so loading must fail as a whole and the kernel is rebuilt.
     #[test]
     fn texts_read_late_are_the_texts_captured() {
         let (mut interner, mut env) = (Interner::default(), Env::default());
@@ -1552,9 +1465,8 @@ mod tests {
         assert!(postcard::from_bytes::<Format>(&bytes).is_err(), "a broken text is told at once");
     }
 
-    /// Intuition: a language's patterns are a long text of plain characters, kept as one and not
-    /// as tokens. Pins that the kernel's cache brings back what was stored, characters past ASCII
-    /// and the gaps' digits included: the words break where they broke in the run that read them.
+    /// Intuition: patterns are one long text of plain characters, not tokens. Pins that the cache returns them intact,
+    /// including characters past ASCII and gap digits, so words break where they did before.
     #[test]
     fn a_languages_patterns_survive_the_cache() {
         use crate::engine::hyph::{hyf, parse_exceptions, parse_patterns};
@@ -1581,8 +1493,7 @@ mod tests {
         assert!(breaks(&kept, "ab\u{e9}d").contains(&1), "a pattern past ASCII still matches");
     }
 
-    /// A name a join left maybe undefined stays so: without its set it
-    /// would come back certainly defined.
+    /// A maybe-undefined name stays so: without its meaning set it would come back defined.
     #[test]
     fn a_meaning_set_survives_the_cache() {
         use crate::engine::builtins::Primitive;
@@ -1620,8 +1531,7 @@ mod tests {
         for i in 0..6 {
             make(&format!("other{i}"), "1", 100);
         }
-        // Four other builds are kept whatever the bound says, and the rest
-        // only while they fit: 250 bytes leaves none of the last two.
+        // Four other builds are kept whatever the bound; the rest only while they fit: 250 bytes keeps none of the last two.
         prune_family(&dir, family, "mine", 250);
         let mut left: Vec<String> =
             std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -1640,9 +1550,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let family = "format-pdftex-2026";
         let path = |interpreter: &str| dir.join(format!("{family}-{interpreter}-1.postcard"));
-        // Six other builds, newest first: the four most recent are kept
-        // whatever the bound says, so `held` and `also` are the two the
-        // bound would evict.
+        // Six other builds, newest first. The four newest are kept whatever the bound, so `held` and `also` are the two it would evict.
         let others = ["one", "two", "three", "four", "held", "also"];
         for (age, interpreter) in others.iter().enumerate() {
             let file = std::fs::File::create(path(interpreter)).unwrap();
@@ -1650,9 +1558,7 @@ mod tests {
             file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age as u64 + 1)).unwrap();
         }
         std::fs::File::create(path("mine")).unwrap().set_len(1000).unwrap();
-        // `held` is being written by someone: the bound says it must go,
-        // the lock says it must not.  Unlinking it would let the next
-        // writer lock an inode its holder cannot see.
+        // `held` is being written: the bound says drop it, the lock says keep it. Unlinking would let the next writer lock an inode its holder cannot see.
         let lock = StoreLock::try_take(&path("held")).expect("the lock is free to take here");
         prune_family(&dir, family, "mine", 1);
         assert!(path("held").exists(), "a locked cache was evicted");
@@ -1692,10 +1598,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: the size bound drops the caches used longest ago, and a build of several
-    /// runs uses each of its caches again in every run. Bug pinned: a cache a running
-    /// process had used was dropped under it (by its own next store, or by another
-    /// process), so the next build run found it missing and built it again, run after run.
+    /// Intuition: the size bound drops the caches used longest ago. Bug pinned: a cache a running process used was dropped under it,
+    /// so the next build run rebuilt it, run after run.
     #[test]
     fn pruning_leaves_a_cache_a_process_runs_on() {
         let key = cache_key();
@@ -1723,10 +1627,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: `satex cache status` names the kernel caches from file names alone: those
-    /// of this build's key, as (engine and release, bytes), sorted. Other builds' kernels,
-    /// package caches and stray files are not this build's kernel, and a missing directory
-    /// is no cache. Bug pinned: status loaded (or built) the kernel to show it.
+    /// Intuition: `satex cache status` lists this build's kernels from file names alone, sorted. Other builds' kernels, packages and
+    /// stray files are skipped, and a missing directory is no cache. Bug pinned: status loaded or built the kernel to show it.
     #[test]
     fn kernel_caches_lists_this_builds_kernels_from_file_names() {
         let (key, other) = (cache_key(), format!("{}x", cache_key()));

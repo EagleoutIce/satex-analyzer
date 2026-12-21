@@ -1,15 +1,14 @@
-//! Links as a document and its bibliography write them: a DOI in any of its spellings, what
-//! is wrong with a URL as written, and whether a link still leads somewhere. The last asks
-//! the hosts, by curl, and keeps their answers on disk for a while.
+//! Links as a bibliography writes them: DOI spellings, URL faults, and whether a
+//! link still leads somewhere. The hosts are asked by curl, and answers are kept on disk.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-/// The DOI in `text`, however written: bare, `doi:10.…`, a resolver link, URL-encoded
-/// (`%2F`), in BibTeX braces, with LaTeX escapes (`\_`) or closing punctuation. Its case is
-/// kept: [`doi_key`] compares. `None` where nothing reads as `10.⟨digits⟩/⟨suffix⟩`.
+/// The DOI in `text` in any spelling: bare, `doi:`, a resolver link, URL-encoded,
+/// in BibTeX braces or with LaTeX escapes. Case is kept, [`doi_key`] compares.
+/// `None` if nothing reads as `10.⟨digits⟩/⟨suffix⟩`.
 pub fn doi(text: &str) -> Option<String> {
     let mut plain = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -53,8 +52,7 @@ pub fn doi_key(doi: &str) -> String {
     doi.to_ascii_lowercase()
 }
 
-/// Whether `doi` ([`doi`]'s answer) has the DOI syntax: `10.`, a registrant code of four
-/// to nine digits (subdivided by dots), `/`, a suffix without spaces.
+/// Whether `doi` has DOI syntax: `10.`, a registrant of four to nine digits, `/`, a suffix without spaces.
 pub fn valid_doi(doi: &str) -> bool {
     let Some((prefix, suffix)) = doi.split_once('/') else { return false };
     let Some(code) = prefix.strip_prefix("10.") else { return false };
@@ -78,8 +76,7 @@ pub fn host(url: &str) -> Option<String> {
     Some(host.to_lowercase())
 }
 
-/// The DOI a resolver link names: `url` on the host of `resolver` or a subdomain of it
-/// (`dx.doi.org` of `doi.org`), and `doi:10.…`.
+/// The DOI a link names: `doi:10.…`, or a `url` on `resolver` or its subdomain.
 pub fn doi_of_url(url: &str, resolver: &str) -> Option<String> {
     let url = url.trim();
     if url.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("doi:")) {
@@ -91,9 +88,8 @@ pub fn doi_of_url(url: &str, resolver: &str) -> Option<String> {
     on.then(|| doi(url.split_once("://")?.1.split_once('/')?.1)).flatten()
 }
 
-/// What is wrong with `url` as a link, `None` when nothing: a space, no scheme (a
-/// relative file link then), no host after `//`, a host that is none, a `%` that starts no
-/// escape. `verbatim`: the text reaches the link as written, so a backslash stays in it.
+/// What is wrong with `url` as a link, `None` if nothing. `verbatim`: the text
+/// reaches the link as written, so a backslash is a fault.
 pub fn url_fault(url: &str, verbatim: bool) -> Option<String> {
     let url = url.trim();
     if url.is_empty() {
@@ -148,8 +144,8 @@ pub enum Answer {
     Unreachable(String),
 }
 
-/// What to ask: `url`, and whether only its first answer counts (a DOI resolver redirects
-/// every registered DOI elsewhere, and says 404 for the others).
+/// What to ask: `url`, and whether only its first answer counts (a DOI resolver
+/// redirects registered DOIs and 404s the rest).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Probe {
     pub url: String,
@@ -199,14 +195,14 @@ fn cache_file(dir: &Path) -> PathBuf {
     dir.join("links.json")
 }
 
-/// The answers kept in `dir`. One that says nothing of the link is asked again in a new process.
+/// Answers kept in `dir`. Unreachable ones are asked again in a new process.
 fn load(dir: Option<&Path>) -> HashMap<String, Kept> {
     let read = dir.and_then(|d| std::fs::read(cache_file(d)).ok());
     let all: HashMap<String, Kept> = read.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     all.into_iter().filter(|(_, (a, _))| !matches!(a, Answer::Unreachable(_))).collect()
 }
 
-/// Writes the answers to `dir`; a cache that cannot be written only asks again next time.
+/// Writes the answers to `dir`. A cache that cannot be written only means asking again.
 fn save(dir: &Path, known: &HashMap<String, Kept>) {
     let Ok(text) = serde_json::to_vec(known) else { return };
     let (file, tmp) = (cache_file(dir), dir.join(format!("links.json.{}", std::process::id())));
@@ -215,9 +211,9 @@ fn save(dir: &Path, known: &HashMap<String, Kept>) {
         .and_then(|()| std::fs::rename(&tmp, file));
 }
 
-/// The answers to `probes` that are known now, or come within `wait`. The others are asked
-/// on: a later call gets them. At most `net.concurrency` requests run at once, a host is asked
-/// once per `net.host_interval`, and answers younger than `net.cache_days` are not asked again.
+/// Answers to `probes` known now or within `wait`. Others are asked on for a later call.
+/// At most `net.concurrency` requests run at once, one per host per `net.host_interval`,
+/// and answers younger than `net.cache_days` are reused.
 pub fn answers(probes: &[Probe], net: &Net, wait: Duration) -> HashMap<Probe, Answer> {
     let deadline = Instant::now() + wait;
     let fresh = i64::from(net.cache_days) * 86_400;
@@ -280,7 +276,7 @@ fn work() {
     }
 }
 
-/// One request by curl: the status and where a redirect points, or curl's exit code and message.
+/// One curl request: the status and redirect target, or curl's exit code and message.
 fn request(url: &str, head: bool, net: &Net) -> Result<(u16, String), (i32, String)> {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let mut cmd = std::process::Command::new("curl");

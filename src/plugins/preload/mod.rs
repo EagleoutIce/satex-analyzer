@@ -1,13 +1,11 @@
 //! Preloaded formats: the `.fmt` files a build starts from instead of the
-//! stock `latex`, such as the ones `mylatexformat` dumps from a document's
-//! own preamble.
+//! stock `latex`, such as the ones `mylatexformat` dumps from a document's own preamble.
 
 use std::path::{Path, PathBuf};
 
-/// A format file the build preloads, and how satex learned of it: a
-/// `%&⟨format⟩` line (web2c manual, "Format files"), an `-fmt=` in the build
-/// configuration, or `preload:` in the configuration.  `source` is the
-/// preamble that was dumped, which satex interprets in place of the `.fmt`.
+/// A format file the build preloads and how satex learned of it: a `%&⟨format⟩`
+/// line (web2c manual, "Format files"), `-fmt=` in the build configuration, or
+/// `preload:` in it. `source` is the dumped preamble, which satex interprets in place of the `.fmt`.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Preload {
     pub name: String,
@@ -16,8 +14,7 @@ pub struct Preload {
     pub source: Option<PathBuf>,
 }
 
-/// The `%&⟨format⟩` line: TeX honors it only as the very first line of the
-/// file, before any other character.
+/// The `%&⟨format⟩` line: TeX honors it only as the file's very first line, before any other character.
 pub fn requested(text: &str) -> Option<String> {
     let first = text.lines().next()?;
     let name = first.strip_prefix("%&")?.trim();
@@ -34,11 +31,10 @@ pub fn from_command(command: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Where a format dumped by `mylatexformat` stops: everything before the
-/// dump point went into the `.fmt`, and the rest is the document.
-/// `mylatexformat` ends the preamble at `\endofdump`, and a format dumped by
-/// hand ends at `\dump` (The TeXbook, appendix A); a preamble with neither
-/// ends where the document body begins.
+/// Where a format dumped by `mylatexformat` stops: everything before the dump
+/// point went into the `.fmt`, the rest is the document. `mylatexformat` ends
+/// the preamble at `\endofdump`, a format dumped by hand at `\dump` (The
+/// TeXbook, appendix A). A preamble with neither ends where the body begins.
 pub fn dumped_part(text: &str) -> &str {
     let end = ["\\endofdump", "\\dump", "\\begin{document}"].iter().filter_map(|marker| text.find(marker)).min();
     match end {
@@ -48,20 +44,17 @@ pub fn dumped_part(text: &str) -> &str {
 }
 
 impl Preload {
-    /// The format this run should start from: what the source asks for, else
-    /// what the build configuration passes to the engine.
+    /// The format to start from: what the source asks for, else what the build configuration passes.
     pub fn detect(text: &str, engine_command: Option<&str>, base: &Path, found: &super::Discovery) -> Option<Preload> {
         let (name, how) = match requested(text) {
             Some(name) => (name, "%& line"),
             None => (from_command(engine_command?)?, "build configuration"),
         };
-        // The stock formats are what satex already interprets from
-        // `latex.ltx`; only a format of the project's own needs its source.
+        // Stock formats are already interpreted from `latex.ltx`; only the project's own need their source.
         if matches!(name.as_str(), "latex" | "pdflatex" | "lualatex" | "xelatex" | "tex" | "pdftex") {
             return None;
         }
-        // The dumped preamble is a file of the project named after the
-        // format: beside the document, or wherever the walk found it.
+        // The dumped preamble is the project file named after the format, beside the document or where the walk found it.
         let source = ["tex", "ltx"]
             .iter()
             .map(|extension| base.join(&name).with_extension(extension))

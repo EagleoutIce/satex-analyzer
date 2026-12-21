@@ -22,8 +22,7 @@ impl Pos {
     }
 }
 
-/// Replace the text from `start` up to, not including, `end`.  An insertion
-/// has `start == end`, a deletion an empty `replacement`.
+/// Replaces the text from `start` up to, not including, `end`. An insertion has `start == end`; a deletion has an empty `replacement`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Edit {
     pub path: String,
@@ -66,8 +65,7 @@ pub struct Text {
 }
 
 /// What one input character is: one byte, or one UTF-8 character.
-/// `Engine::encoding` picks it, and `crate::engine::source` holds the choice for
-/// the run.
+/// `Engine::encoding` picks it, and `crate::engine::source` holds the run's choice.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Encoding {
     /// Every byte is its own character, code 0..=255.
@@ -119,9 +117,8 @@ impl Text {
         self.line_range(line).map_or("", |(start, end)| &self.body[start..end])
     }
 
-    /// The line as the engine reads it, one `char` per column: under an
-    /// 8-bit engine each byte ([`crate::engine::source`]).  Index it with
-    /// a [`Pos`]'s column, never [`Self::line`]'s characters.
+    /// The line as the engine reads it, one `char` per column: under an 8-bit engine, each byte
+    /// ([`crate::engine::source`]). Index it by a [`Pos`]'s column, never by [`Self::line`]'s characters.
     pub fn columns(&self, line: u32) -> Columns {
         let (chars, firsts) = self.recoded();
         let range = match line.checked_sub(1).and_then(|i| firsts.get(i as usize)) {
@@ -131,7 +128,7 @@ impl Text {
         Columns { chars, range }
     }
 
-    /// The body recoded once per encoding, and each line's first character in it.
+    /// The body recoded once per encoding, with each line's first character.
     fn recoded(&self) -> (std::rc::Rc<[char]>, std::cell::Ref<'_, [usize]>) {
         let encoding = crate::engine::source::encoding();
         if self.chars.borrow().as_ref().is_none_or(|c| c.0 != encoding) {
@@ -145,10 +142,9 @@ impl Text {
         (chars, std::cell::Ref::map(cache, |c| c.as_ref().expect("recoded above").2.as_slice()))
     }
 
-    /// The byte offset of a position.  One column past the last character
-    /// is the end of the line, and a position on the line after the last is
-    /// the end of the file.  A column counts what the engine reads, so under
-    /// an 8-bit engine it counts bytes ([`crate::engine::source`]).
+    /// The byte offset of a position. One column past the last character is the line's end, and a
+    /// position on the line after the last is the file's end. Columns count what the engine reads:
+    /// bytes under an 8-bit engine ([`crate::engine::source`]).
     pub fn offset(&self, pos: Pos) -> Option<usize> {
         let (start, end) = self.line_range(pos.line)?;
         let skip = pos.col.checked_sub(1)? as usize;
@@ -160,9 +156,8 @@ impl Text {
         }
     }
 
-    /// The characters the engine reads, shared, and the index of `pos` in them:
-    /// what [`crate::engine::source::recode`] of the body from `pos` on reads.
-    /// `None` on a line that holds a run's marker, which a cut could split.
+    /// The characters the engine reads, shared, and the index of `pos` in them, as
+    /// [`crate::engine::source::recode`] reads the body from `pos` on. `None` on a line holding a run's marker, which a cut could split.
     pub fn chars_at(&self, pos: Pos) -> Option<(std::rc::Rc<[char]>, usize)> {
         let (start, offset) = (*self.starts.get(pos.line.checked_sub(1)? as usize)?, self.offset(pos)?);
         let encoding = crate::engine::source::encoding();
@@ -200,9 +195,8 @@ impl Text {
         Some((pos.line - 1, self.body[start..offset].encode_utf16().count() as u32))
     }
 
-    /// The column of `pos` (1-based) in Unicode code points, as editors,
-    /// GitHub and SARIF's `unicodeCodePoints` count it: under an 8-bit
-    /// engine a satex column counts bytes.
+    /// The column of `pos` (1-based) in code points, as editors, GitHub and SARIF's `unicodeCodePoints`
+    /// count it. Under an 8-bit engine a satex column counts bytes.
     pub fn code_point_col(&self, pos: Pos) -> Option<u32> {
         let (start, _) = self.line_range(pos.line)?;
         Some(self.body[start..self.offset(pos)?].chars().count() as u32 + 1)
@@ -226,9 +220,8 @@ impl Text {
 mod tests {
     use super::Text;
 
-    /// `columns` is a view into the body recoded once: every line, the empty
-    /// ones and a last one without its newline, reads as the line itself.
-    /// Pins the copy per call that made a lint quadratic in the line length.
+    /// `columns` is a view into the body recoded once: each line, including empty ones and a last
+    /// one without its newline, reads as the line itself. Pins the per-call copy that made lints quadratic in line length.
     #[test]
     fn columns_view_each_line() {
         let text = Text::new("a\\relax b\n\nü x\nlast".to_string());

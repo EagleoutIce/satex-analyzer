@@ -1,8 +1,6 @@
-//! Which TeX Live releases ship a file, a package date, a control sequence or an
-//! option: one database built offline from real trees (`satex tlver extract`)
-//! and asked at lint time, with no TeX run per release. Every fact is
-//! three-valued per release: a release whose extraction did not settle it is
-//! unknown, never absent.
+//! Which TeX Live releases ship a file, date, control sequence or option. The
+//! database is built offline (`satex tlver extract`). Each fact is three-valued
+//! per release: unsettled by extraction means unknown, never absent.
 
 pub mod extract;
 pub mod format;
@@ -133,9 +131,8 @@ pub trait TlDb {
     fn name(&self, cs: &str) -> &[NameFact];
     /// `foo.sty` / `foo.cls`.
     fn package(&self, file: &str) -> Option<&PackageFact>;
-    /// Whether `file` declares option `opt` (`\DeclareOption` makes `\ds@opt`). Never
-    /// definitely absent while the file is present: an option may also be a key or
-    /// fall to `\DeclareOption*`.
+    /// Whether `file` declares `opt` (`\DeclareOption` makes `\ds@opt`). Never
+    /// absent while the file is present: `opt` may be a key or fall to `\DeclareOption*`.
     fn option(&self, file: &str, opt: &str) -> Presence {
         let gone = self.package(file).map_or(VerSet::default(), |p| p.presence.present.not_in(p.presence.known));
         let seen = self
@@ -203,7 +200,7 @@ pub fn load(cache: &Path) -> Result<Box<dyn TlDb>, DbError> {
 pub mod testdb {
     use super::*;
 
-    /// A name: its text, its provider, its kind, the releases holding it and those that settled it.
+    /// Name, provider, kind, releases holding it, releases that settled it.
     type NameRow = (String, String, NameKind, Vec<Year>, Vec<Year>);
     /// A package: its name, the releases holding it, and (release, date, version) per release.
     type PackageRow = (String, Vec<Year>, Vec<(Year, String, String)>);

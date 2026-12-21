@@ -1,10 +1,9 @@
-//! Progress for long work: building a kernel, caching packages, analyzing a document,
-//! checking the rules. On a terminal stderr ends in rows redrawn in place: the bar
-//! of the whole command, which only grows ([`Total`]), and under it each stage of it with its
-//! time ([`Step`]), the last one with what the run does now, changed at most every [`DWELL_MS`]. A ticker thread draws
-//! ten times a second, so clock and spinner move while the work is silent. Messages print
-//! above the rows. One writer draws all of it, and only rows that changed. Silent unless
-//! stderr is a terminal, so tests, pipes and the LSP see nothing.
+//! Progress for long work: kernel builds, package caches, document analysis, lint rules.
+//! On a terminal, stderr ends in rows redrawn in place: the whole command's bar ([`Total`]),
+//! then each stage with its time ([`Step`]). The last stage shows what the run does now,
+//! changed at most every [`DWELL_MS`]. A ticker thread redraws ten times a second, so the
+//! clock and spinner move while the work is silent. Messages print above the rows.
+//! Silent unless stderr is a terminal, so tests, pipes and the LSP see nothing.
 
 use anstyle::{AnsiColor, Style};
 use std::collections::BTreeMap;
@@ -44,7 +43,7 @@ static BARS: Mutex<Bars> = Mutex::new(Bars {
     held: None,
 });
 
-/// A row of what a thread does: the text on the screen since when (ms), and the one to follow it.
+/// A thread's row: the text on screen since when (ms), and the text to follow it.
 #[derive(Default)]
 struct Detail {
     text: String,
@@ -53,8 +52,7 @@ struct Detail {
 }
 
 impl Detail {
-    /// The row shows `text` once the one it shows was there for [`DWELL_MS`]: packages served
-    /// from caches go by at a hundred a second.
+    /// Shows `text` once the current one has been up for [`DWELL_MS`]: cached packages pass at 100/s.
     fn say(&mut self, text: String, now: u64) {
         self.next = Some(text).filter(|t| *t != self.text);
         self.settle(now);
@@ -101,9 +99,8 @@ struct Step {
 /// What a kernel takes about, where none was timed yet.
 const KERNEL_MS: f64 = 8000.0;
 
-/// How far the command is, from 0 to 1. The last run on the same document says how long each
-/// stage takes. Without one, how many passes come is not known, so each stage takes a part of
-/// what is left when it starts. Either way the bar never goes back and is full only at the end.
+/// Progress from 0 to 1. The last run on the same document gives each stage's time. Without one,
+/// the number of passes is unknown, so each stage takes a share of what is left. The bar never goes back.
 struct Total {
     steps: Vec<Step>,
     /// The stages of the last run: (name, ms, tokens read).
@@ -153,11 +150,11 @@ impl Total {
         let Some(step) = self.steps.last_mut().filter(|s| s.stage == stage) else { return };
         step.steps = step.steps.max(steps);
         let known = self.last.iter().find(|l| l.0 == stage.name());
-        // Tokens say more than a place in the main file: the same pass last time, else the pass before.
+        // Tokens are finer than a file position: the same pass last time, else the one before.
         let like = known.map(|l| l.2).or(before).filter(|&n| n > 0 && stage != Stage::Rules);
         let share = match like {
             Some(n) => steps as f64 / n as f64,
-            // the files of a first kernel are met one by one: what is left of them is not known
+            // A first kernel's files come one by one: what is left of them is unknown.
             None if stage == Stage::Kernel => 1.0 - (-((now - step.since) as f64) / KERNEL_MS).exp(),
             None => share,
         };
@@ -189,8 +186,8 @@ impl Total {
     }
 }
 
-/// The characters the rows draw with: geometric and box-drawing characters that DejaVu Sans Mono
-/// and Windows Terminal have (a braille spinner showed an empty box in DejaVu), and ASCII on the
+/// Characters for the rows: geometric and box-drawing glyphs that DejaVu Sans Mono and Windows Terminal
+/// have (a braille spinner showed an empty box in DejaVu), ASCII on the Linux console and non-UTF-8 locales.
 /// Linux console, whose font has no circles, and where the locale is not UTF-8.
 struct Glyphs {
     spin: &'static [&'static str],
@@ -234,8 +231,8 @@ static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// The terminal is another writer's, a build's lines or the full screen's, until this drops.
 pub struct Held(());
 
-/// Takes the rows off the terminal and hands it to the caller: one writer at a time. Messages go
-/// to `sink` meanwhile. The rows come back when the guard drops and the work goes on.
+/// Takes the terminal for the caller, one writer at a time: messages go to `sink` meanwhile.
+/// The rows return when the guard drops.
 pub fn hold(sink: fn(&str)) -> Held {
     let mut bars = lock();
     if active() && !bars.shown.is_empty() {
@@ -275,17 +272,15 @@ fn piped(_: std::io::Stdout) -> bool {
     false
 }
 
-/// Whether `stream` is a terminal. Emscripten says every standard stream
-/// is, also where a page prints the lines one by one.
+/// Whether `stream` is a terminal. Emscripten says yes for all, as its page prints line by line.
 pub fn terminal(stream: impl IsTerminal) -> bool {
     stream.is_terminal() && !cfg!(target_os = "emscripten")
 }
 
 impl Bars {
-    /// The rows to show: the bar of the whole command, its stages, the headline, then what each
-    /// further thread does, each cut to `width`, and no more than `height` of them. A frame taller
-    /// than the screen pushes its first rows into the scrollback, where the next frame cannot
-    /// overwrite them: each would stay there for good.
+    /// The rows to show: the bar, the stages, the headline, then each other thread, cut to `width`
+    /// and at most `height` rows. A frame taller than the screen pushes rows into the scrollback,
+    /// where later frames cannot overwrite them.
     fn rows(&self, (width, height): (usize, usize), now: u64) -> Vec<String> {
         if !self.live {
             return Vec::new();
@@ -293,14 +288,14 @@ impl Bars {
         let (dim, bold) = (Style::new().dimmed(), Style::new().bold());
         let [cyan, good] = [AnsiColor::Cyan, AnsiColor::Green].map(|c| Style::new().fg_color(Some(c.into())));
         let spin = glyphs().spin[(now / 150) as usize % glyphs().spin.len()];
-        // the bar starts and ends at the same columns in every frame, and the widest time left beside it fits
+        // The bar keeps its columns in every frame, so the widest time left must fit beside it.
         let title: String = self.title.chars().take(28).collect();
         let room = width.saturating_sub(title.chars().count() + 40).clamp(8, 40);
         let gap = if title.is_empty() { "" } else { "  " };
         let share = self.total.shown.max(0.001);
         let left = (now as f64 * (1.0 - share) / share) as u64;
         let left = match self.total.timed() && self.total.shown >= 0.05 && left >= 5000 {
-            // whole seconds: it is an estimate
+            // Whole seconds: an estimate.
             true if left < 60_000 => format!(" · about {}s left", left / 1000),
             true => format!(" · about {} left", span(left)),
             false => String::new(),
@@ -342,8 +337,7 @@ impl Bars {
             .collect()
     }
 
-    /// What the ticker does: the rows again, so spinner, bar and clock move, only while the rows
-    /// are live. After [`finish`] it writes nothing.
+    /// Redraws the rows so spinner, bar and clock move. Writes nothing after [`finish`].
     fn tick(&mut self, now: u64, out: &mut impl Write) {
         if self.live && now >= QUIET_MS {
             self.total.tick();
@@ -362,8 +356,7 @@ impl Bars {
         self.start();
     }
 
-    /// The lines that stay when the command is done, if it took long enough to notice: its time and
-    /// that of each pass.
+    /// The lines kept when the command is done, if it took long enough: its time and each pass's.
     fn verdict(&self, now: u64) -> String {
         let passes: Vec<&Step> = self.total.steps.iter().filter(|s| matches!(s.stage, Stage::Pass(_))).collect();
         if now < 1000 || self.title.is_empty() || passes.is_empty() {
@@ -380,14 +373,11 @@ impl Bars {
         format!("{}{each}\n", ok(&format!("analyzed {}", self.title), now))
     }
 
-    /// Prints `above` (lines that stay) and then the rows over the old ones,
-    /// leaving the cursor at the end of the last row. Nothing is written when
-    /// there is nothing above and the rows are those shown, so an unchanged
-    /// frame never repaints. Each row overwrites its old one in place and
-    /// clears only its rest, inside a synchronized update with the cursor
-    /// hidden: the terminal never shows a half-drawn or empty frame. A row is
-    /// cut to the terminal's width: one that wrapped would leave the next
-    /// frame one row short.
+    /// Prints `above` (kept lines), then the rows over the old ones, leaving the cursor after the last row.
+    /// Writes nothing when there is nothing above and the rows are unchanged, so an idle frame never repaints.
+    /// Each row overwrites its old one and clears only its rest, inside a synchronized update with the
+    /// cursor hidden: the terminal never shows a half-drawn frame. A row is cut to the width: a wrapped one
+    /// would leave the next frame a row short.
     fn draw(&mut self, now: u64, out: &mut impl Write, above: &str) {
         if self.held.is_some() {
             return;
@@ -440,9 +430,8 @@ fn frame(shown: usize, above: &str, rows: &[String]) -> String {
         frame.push_str(line);
         frame.push_str("\x1b[K\n");
     }
-    // Wrapping off while the rows are drawn (DECAWM): where the width was
-    // misreported, a long row is clipped at the margin instead of wrapping
-    // onto a row the next frame does not reach.
+    // Wrap off (DECAWM): a misreported width clips a long row at the margin
+    // instead of wrapping it onto a row the next frame does not reach.
     frame.push_str("\x1b[?7l");
     for (i, row) in rows.iter().enumerate() {
         if i > 0 {
@@ -518,16 +507,14 @@ fn cells(share: f64, n: usize) -> String {
     format!("{done}{}{}{done:#}{dim}{}{dim:#}", on.repeat(full), part.repeat(half), off.repeat(n - full - half))
 }
 
-/// The run does `text` now. Say it before every stretch of work that draws no bar, so the row
-/// under the bar is true.
+/// The run does `text` now. Set it before each stretch of work without a bar, so the row stays true.
 pub fn phase(text: &str) {
     if active() {
         lock().say(text.to_string());
     }
 }
 
-/// The command works on the file `name`, said in front of the bar. `keep` is the file that holds
-/// what its stages took last time, read for the estimate and written at the end.
+/// The file the command works on, shown before the bar. `keep` holds the stage times: read for the estimate, written at the end.
 pub fn title(name: &str, keep: Option<PathBuf>) {
     if !active() {
         return;
@@ -576,8 +563,8 @@ impl Bars {
 static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
-/// The packages this process loaded, by cache file: whether it read the package and stored it
-/// (true), or only found it stored. A package asked for again, or read in parts, stays one.
+/// Packages loaded by this process, per cache file: true if read and stored, false if only found stored.
+/// A package asked for again, or read in parts, stays one.
 static PACKAGES: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
 
 /// The package of this cache file was served, with `read` also read and stored: the bar counts it.
@@ -613,9 +600,8 @@ pub fn run() -> u32 {
     RUN.load(Ordering::Relaxed)
 }
 
-/// Where the command stands: `share` of `stage` is done, and the thread does `text` now. `steps`
-/// are the tokens the run read, `file` the one being read: its name, path and line. `clock` is
-/// the time spent of `limits.seconds`, said once half of it is gone.
+/// Where the command stands: `share` of `stage` done, `text` now. `steps` are tokens read, `file` the
+/// file read (name, path, line). `clock` is the time spent of `limits.seconds`, shown once half is gone.
 pub fn bar(
     stage: Stage,
     share: f64,
@@ -642,17 +628,15 @@ pub fn bar(
     bars.say(said.join(" · "));
 }
 
-/// What a cache build met so far on this thread: each file by path as (its size, the share read),
-/// a closed one read whole, and the share read last, as it is and as shown.
+/// What a cache build met on this thread: per file path (size, share read); a closed file counts whole. Also the last share, raw and shown.
 type Met = (std::collections::HashMap<String, (u64, f64)>, (f64, f64));
 thread_local! { static MET: std::cell::RefCell<Met> = Default::default(); }
 
-/// How much of a cache build is read, from the files `open` under it now as (path, read, all):
-/// latex.ltx inputs expl3-code.tex a few percent in, which reads UnicodeData.txt line by line
-/// with `\read` (expl3-code.tex:35859), so the first file's own share stands still for most of
-/// the build. Each file met counts by its size on disk, a closed one whole. The share only grows,
-/// though a file met later adds to all: what is left of the bar is then for what is left to read.
-/// A first file read less than before is a new build.
+/// Share of a cache build read, from the files `open` now as (path, read, all). latex.ltx inputs
+/// expl3-code.tex a few percent in, which reads UnicodeData.txt via `\read` (expl3-code.tex:35859), so the
+/// first file's share stands still for most of the build. Each file counts by its size on disk, a closed one
+/// whole. The share only grows; a file met later adds to all, so what is left of the bar is for what is left
+/// to read. A first file read less than before is a new build.
 pub fn share(open: &[(String, usize, usize)]) -> f64 {
     let part = |read: usize, all: usize| if all == 0 { 1.0 } else { read as f64 / all as f64 };
     MET.with_borrow_mut(|(met, last)| {
@@ -676,8 +660,7 @@ pub fn share(open: &[(String, usize, usize)]) -> f64 {
     })
 }
 
-/// What the work is now, for the editor: `text` on its status bar, the
-/// rest in that item's hover.
+/// What the work is now, for the editor: `text` on the status bar, the rest in its hover.
 #[derive(Clone, Default, PartialEq, serde::Serialize)]
 pub struct Status {
     pub text: String,
@@ -720,8 +703,8 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-/// Who hears what the bars say where there are none: the language server,
-/// which tells the editor. Each with what it heard last, and when.
+/// Hears the bar status where none is drawn (the language server, for the editor), each with what it heard last
+/// and when.
 type Listener = Box<dyn Fn(&Status) + Send>;
 static LISTENERS: Mutex<Vec<(u64, Listener, Status, u64)>> = Mutex::new(Vec::new());
 
@@ -777,15 +760,13 @@ thread_local! {
     static PAUSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// Runs `f` with `pause` called between the commands of the runs it makes:
-/// the language server answers from its last analysis there.
+/// Runs `f` with `pause` called between the runs' commands, where the LSP answers from its last analysis.
 pub fn pausing<T>(pause: Pause, f: impl FnOnce() -> T) -> T {
     let _restore = Restore(PAUSE.replace(Some(pause)));
     f()
 }
 
-/// `cell`'s value, made by `f` if there is none. `f` may pause, and a request answered
-/// there may make the value too: the first one made stays.
+/// `cell`'s value, made by `f` if empty. `f` may pause, and a request answered there may make it too: the first wins.
 pub fn built<T>(cell: &std::sync::OnceLock<T>, f: impl FnOnce() -> T) -> &T {
     if let Some(value) = cell.get() {
         return value;
@@ -820,7 +801,7 @@ pub fn pause_now() {
     }
 }
 
-/// How long work goes on between two pauses at most, in ms: what a request waits during a run
+/// Most ms of work between two pauses: what a request waits during a run
 /// (`lsp.pause_ms`, set by the server; until then at every look).
 static PAUSE_EVERY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -833,8 +814,7 @@ thread_local! {
     static PAUSED_AT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
 }
 
-/// Inside a long command, asked every so many steps: the pause runs once [`PAUSE_EVERY`]
-/// passed since the last one. A step count alone waits as long as the steps are slow.
+/// Asked every few steps in a long command: the pause runs once [`PAUSE_EVERY`] has passed. A step count alone waits as long as steps are slow.
 pub fn pause_if_due() {
     if PAUSE.with_borrow(Option::is_none) {
         return;
@@ -845,8 +825,7 @@ pub fn pause_if_due() {
     }
 }
 
-/// The seconds each part of some work took, written as one note (`satex: <what>: a 0.01s, …`)
-/// when dropped (`-vv`).
+/// Times of parts of some work, written as one note (`satex: <what>: a 0.01s, …`) on drop at `-vv`.
 pub struct Laps(Option<(std::time::Instant, String)>);
 
 impl Laps {
@@ -905,8 +884,7 @@ pub fn message(args: std::fmt::Arguments) {
     bars.draw(now_ms(), &mut std::io::stderr().lock(), &format!("{}\n", quiet(&args.to_string())));
 }
 
-/// On a terminal a line that starts `satex: ` (a diagnostic, a warning) as the rows look: no
-/// prefix, the margin, dimmed. Other lines are styled already.
+/// On a terminal, a `satex: ` line (diagnostic, warning) loses its prefix, gets the margin and is dimmed. Other lines are already styled.
 fn quiet(text: &str) -> String {
     let dim = Style::new().dimmed();
     let line = |l: &str| match l.strip_prefix("satex: ") {
@@ -967,10 +945,8 @@ pub fn headline(line: Option<String>) {
     bars.start();
 }
 
-/// Findings made while the run goes on: `line` below the stages if any, and what `listing`
-/// holds printed above them each time `l` is pressed. `None` where no key can be
-/// read, so the caller prints the listing itself. The keys are read until the
-/// guard drops.
+/// Findings shown while the run goes on: `line` below the stages, and `listing` printed above them on each `l`
+/// press. `None` where keys cannot be read: the caller prints the listing. Keys are read until the guard drops.
 pub fn findings(line: Option<&str>, listing: std::sync::Arc<std::sync::Mutex<String>>) -> Option<super::keys::Keys> {
     // a pager at the other end of the output reads the keys itself
     if !active() || !terminal(std::io::stdout()) {
@@ -1016,9 +992,8 @@ pub fn finish() {
     bars.draw(now, &mut std::io::stderr().lock(), &above);
 }
 
-/// A long step starting: on a terminal what the run does now, with `why`, until it is [`done`];
-/// elsewhere a line: `satex:` dimmed, `what` bold yellow, `why` plain and `hint` dimmed, colored
-/// only where stderr takes it.
+/// A long step starts: on a terminal the row shows `what` and `why` until [`done`]; elsewhere a line with
+/// `satex:` dimmed, `what` bold yellow, `why` plain, `hint` dimmed (colors only where stderr takes them).
 pub fn step(what: &str, why: &str, hint: &str) {
     if active() && lock().held.is_none() {
         return phase(&format!("{what} · {hint} · {why}"));
@@ -1087,9 +1062,8 @@ mod tests {
         steps.iter().enumerate().map(at).collect()
     }
 
-    /// The bar of the whole command never goes back and is not full before the end, also when a
-    /// pass more than expected comes. The bars it replaces showed the file being read: 4 %, 99 %,
-    /// 22 %, 89 % within three seconds.
+    /// The whole-command bar never goes back and is not full before the end, even when more passes than expected
+    /// come. The old per-file bars jumped: 4 %, 99 %, 22 %, 89 % in three seconds.
     #[test]
     fn the_bar_of_the_command_only_grows() {
         let passes = [
@@ -1122,8 +1096,8 @@ mod tests {
         assert_eq!(super::kept_time("garbage"), None);
     }
 
-    /// A first kernel goes by the clock, one built before by its tokens. Its files are met one
-    /// by one, and the first is tiny: the bar stood at 42 % after a second of ten.
+    /// A first kernel goes by the clock, a known one by tokens. Its files come one by one, and the first is tiny:
+    /// the bar stood at 42 % after a second of ten.
     #[test]
     fn a_kernel_build_does_not_leap() {
         let at = |last| {
@@ -1136,8 +1110,8 @@ mod tests {
         assert!((at(vec![("kernel".to_string(), 9000, 100)]) - 0.06).abs() < 0.001);
     }
 
-    /// The time left is said from the document's own last run only. Bug pinned: with the kernel's
-    /// time alone a first run said "about 5.4s left", from a share that is no share of time.
+    /// Time left comes from the document's own last run only. Bug pinned: the kernel's time alone gave
+    /// "about 5.4s left" for a first run, from a share that is no share of time.
     #[test]
     fn the_time_left_needs_a_run_before() {
         let said = |stage: &str| {
@@ -1148,8 +1122,8 @@ mod tests {
         assert!(said("pass 1") && !said("kernel"));
     }
 
-    /// The row of the bar fits the terminal with its longest time left. Bug pinned: at 80 columns
-    /// the bar took the room, and "about 12s left" was cut.
+    /// The bar row fits the terminal with its longest time left. Bug pinned: at 80 columns the bar took the
+    /// room and "about 12s left" was cut.
     #[test]
     fn the_time_left_is_not_cut() {
         for width in [60, 80, 110] {
@@ -1160,8 +1134,7 @@ mod tests {
         }
     }
 
-    /// Every stage has a row: the passes done with their time, the one going on with why it is
-    /// made and what it reads.
+    /// Each stage has a row: finished passes with their time, the current one with why it runs and what it reads.
     #[test]
     fn each_stage_has_a_row_with_its_time() {
         let mut bars = bars(&["chapter.tex:3"]);
@@ -1178,8 +1151,8 @@ mod tests {
         assert_eq!(bars.verdict(900), "", "a quick run says nothing");
     }
 
-    /// What a thread does changes on the screen at most every [`super::DWELL_MS`], and the last
-    /// text is never lost: packages served from caches flickered by ten a second.
+    /// A thread's text changes on screen at most every [`super::DWELL_MS`]; the last text is never lost
+    /// (cached packages flickered at ten a second).
     #[test]
     fn a_row_stays_long_enough_to_be_read() {
         let mut row = Detail::default();
@@ -1191,8 +1164,7 @@ mod tests {
         assert_eq!(row.text, "c");
     }
 
-    /// A frame the screen already shows is not written again. Repainting unchanged rows
-    /// at 10 Hz made the bars flicker on terminals without synchronized updates.
+    /// A frame already on screen is not written again: repainting at 10 Hz flickered on terminals without synchronized updates.
     #[test]
     fn an_unchanged_frame_writes_nothing() {
         let (mut bars, mut out) = (bars(&["a"]), Vec::new());
@@ -1203,9 +1175,8 @@ mod tests {
         assert!(out.is_empty());
     }
 
-    /// A message and the rows below it are one update that overwrites the old rows in place.
-    /// The old writer erased the rows (`ESC [J`) and drew them anew in two writes, which
-    /// showed a blank frame in between.
+    /// A message and the rows below are one update overwriting the old rows in place. Erasing and redrawing
+    /// in two writes showed a blank frame in between.
     #[test]
     fn a_message_overwrites_the_rows_in_one_update() {
         let (mut bars, mut out) = (bars(&["a"]), Vec::new());
@@ -1221,9 +1192,8 @@ mod tests {
         assert!(rows.find("main.tex") < rows.find("early findings"), "the bar stands first: {text:?}");
     }
 
-    /// A frame has no more rows than the screen: on a low one the headline, the bar and the last
-    /// stages stay. One row more scrolled the headline into the scrollback, where no later frame
-    /// reaches it.
+    /// A frame has no more rows than the screen: on a low one, headline, bar and last stages stay. One row more
+    /// scrolled the headline into the unreachable scrollback.
     #[test]
     fn a_frame_is_no_taller_than_the_screen() {
         let mut bars = bars(&["now"]);
@@ -1237,8 +1207,7 @@ mod tests {
         );
     }
 
-    /// A pipe is told from a file and a terminal: with `satex lint | less` the rows were drawn
-    /// over the pager, on the terminal both share.
+    /// A pipe is not a terminal: with `satex lint | less` the rows were drawn over the pager.
     #[cfg(unix)]
     #[test]
     fn a_pipe_is_told_from_a_file() {
@@ -1247,16 +1216,14 @@ mod tests {
         assert!(!super::piped(std::fs::File::open("/dev/null").unwrap()));
     }
 
-    /// Before the first stage the row under the bar says what the run does: a run silent for
-    /// seconds showed nothing at all.
+    /// Before the first stage, the row under the bar says what the run does, so a silent start is not blank.
     #[test]
     fn a_phase_shows_before_the_first_stage() {
         let rows = bars(&["loading the kernel"]).rows(super::SIZE, 0);
         assert!(rows.len() == 2 && rows[1].contains("loading the kernel"), "{rows:?}");
     }
 
-    /// Bar and percentage stand at the same columns in every frame, however long the text of
-    /// what is read: the line number in front of the bar pushed it to and fro.
+    /// Bar and percentage keep their columns in every frame, whatever the text read: a line number in front pushed them back and forth.
     #[test]
     fn the_bar_does_not_move_sideways() {
         let start = |text: &str, shown: f64| {
@@ -1270,9 +1237,8 @@ mod tests {
         assert!(start("a", 0.5).1.is_some());
     }
 
-    /// Once the run is over (`finish`) the ticker draws nothing: a row it drew after the verdict
-    /// would stand between the output and the prompt. Nor does it before a run has taken long
-    /// enough to notice.
+    /// After `finish` the ticker draws nothing, so no row stands between the verdict and the prompt.
+    /// Nor before a run has taken long enough to notice.
     #[test]
     fn the_ticker_is_silent_unless_live() {
         let (mut quiet, mut out) = (bars(&["a"]), Vec::new());
@@ -1285,9 +1251,8 @@ mod tests {
         assert!(!out.is_empty());
     }
 
-    /// A diagnostic on a terminal loses its `satex: ` prefix and gets the margin, and a long one
-    /// wraps at words under a deeper margin: the old line broke at the screen's edge under
-    /// the margin of nothing. Other lines (already styled) pass unchanged.
+    /// A diagnostic on a terminal loses its `satex: ` prefix, gets the margin, and wraps at words under a
+    /// deeper margin. The old line broke at the screen's edge with no margin. Other (styled) lines pass unchanged.
     #[test]
     fn a_diagnostic_is_quiet_and_wraps_under_a_margin() {
         let long = format!("satex: {}", "word ".repeat(40));
@@ -1300,9 +1265,8 @@ mod tests {
         assert_eq!(super::quiet("  ✓ done"), "  ✓ done");
     }
 
-    /// A long summary line breaks at a space, never inside a word, the later rows under a
-    /// deeper margin, and the escapes of its colors take no width: it once wrapped at the
-    /// screen's edge in the middle of `limit-reached`.
+    /// A long summary line breaks at a space, not inside a word; later rows get a deeper margin, and color
+    /// escapes take no width. It once broke inside `limit-reached`.
     #[test]
     fn a_line_wraps_at_words_without_counting_escapes() {
         let line = "  \x1b[1mone\x1b[0m two three four-five six seven eight";
@@ -1336,8 +1300,8 @@ mod tests {
         assert_eq!(super::fit(line, 6), "\x1b[1mabc\x1b[0m \x1b]8;;file:///x\x1b\\de\x1b[0m\x1b]8;;\x1b\\");
     }
 
-    /// What the bar says counts every package once: "144 from caches, 167 cached" counted a
-    /// package read, stored and served again in one run as both.
+    /// The bar counts each package once: "144 from caches, 167 cached" counted one package read, stored and
+    /// served again as both.
     #[test]
     fn a_package_is_said_once() {
         assert_eq!(super::packages_said((0, 0)), "");
@@ -1346,9 +1310,9 @@ mod tests {
         assert_eq!(super::packages_said((3, 2)), "5 packages, 2 new");
     }
 
-    /// A cache build's share counts every file met, a data file read by `\read` too: the
-    /// kernel's first file stood at 5 % while expl3 read UnicodeData.txt for a minute. It never
-    /// goes back when a file is met, and a new build of the same first file starts at its share.
+    /// A cache build's share counts every file met, data files read by `\read` too: the kernel's first file
+    /// stood at 5 % while expl3 read UnicodeData.txt for a minute. The share never goes back; a new build of
+    /// the same first file starts at its share.
     #[test]
     fn a_cache_build_share_counts_the_files_met_and_only_grows() {
         let f = |p: &str, r, a| (format!("/nonexistent/{p}"), r, a);

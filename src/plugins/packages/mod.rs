@@ -1,12 +1,10 @@
-//! The distribution's package manager: whether a file the search could not
-//! find is one this distribution could install, which package ships it, and
-//! the command that installs it.
+//! The distribution's package manager: whether a file the search could not find is one this
+//! distribution could install, which package ships it, and the command that installs it.
 //!
-//! `tlmgr info` and `tlmgr search --global` read the repository's package
-//! database, not the local one (TeX Live manual, `tlmgr`), so both reach the
-//! network.  Nothing here runs unless `plugins.packages` is on or the user
-//! asked for an install, and every answer is cached against the manager's
-//! own stamp the way [`crate::caches::distribution::probed`] caches a locator's.
+//! `tlmgr info` and `tlmgr search --global` read the repository's package database, not the local one
+//! (TeX Live manual, `tlmgr`), so both reach the network. Nothing here runs unless `plugins.packages` is
+//! on or the user asked for an install. Every answer is cached against the manager's own stamp, as
+//! [`crate::caches::distribution::probed`] caches a locator's.
 
 use std::path::{Path, PathBuf};
 
@@ -17,9 +15,8 @@ use crate::engine::tex::Span;
 use crate::plugins::{Platform, Provider};
 use crate::project::config::Config;
 
-/// Stands for an answer of "no", so that it is cached:
-/// [`crate::caches::distribution::probed`] keeps no empty answer and would ask again
-/// on every run.
+/// A "no" answer, cached: [`crate::caches::distribution::probed`] keeps no empty answer and would ask
+/// again on every run.
 const NOTHING: &str = "-";
 
 named_enum! {
@@ -106,8 +103,7 @@ impl Manager {
     /// Whether `name` is a package this distribution could install.
     pub fn knows(&self, name: &str) -> bool {
         match self.provider {
-            // `tlmgr info` exits 0 either way and says so in its output
-            // (TeX Live manual, `info`).
+            // `tlmgr info` exits 0 either way and says so in its output (TeX Live manual, `info`).
             Provider::TexLive => {
                 let lines = self.ask(&format!("info-{}", slug(name)), &["info".into(), name.into()]);
                 lines.iter().any(|line| line.strip_prefix("package:").is_some_and(|rest| rest.trim() == name))
@@ -137,8 +133,7 @@ impl Manager {
                     None => Provided::Nothing,
                 }
             }
-            // MiKTeX's manager has no file search, so the only honest
-            // answer is a package named after the file.
+            // MiKTeX has no file search: the only honest answer is a package named after the file.
             Provider::MikTeX => {
                 let stem = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or(file);
                 if self.knows(stem) { Provided::By(stem.to_string()) } else { Provided::Nothing }
@@ -246,9 +241,8 @@ pub(crate) fn file_of(name: &str, kind: LoadKind) -> Option<String> {
 }
 
 /// The kernel's own error when `\IfFileExists` finds nothing
-/// (latex.ltx, `\@missingfileerror`), which is all a `\usepackage` for a
-/// package that is not there leaves behind: it never reaches the `\input`,
-/// so there is no load to read the name off.
+/// The kernel's own error when `\IfFileExists` finds nothing (latex.ltx, `\@missingfileerror`), which is all
+/// a `\usepackage` of a missing package leaves behind: no `\input` reaches, so no load names the file.
 fn missing_file_error(text: &str) -> Option<String> {
     const MARKER: &str = "LaTeX Error: File `";
     let rest = &text[text.find(MARKER)? + MARKER.len()..];
@@ -282,9 +276,8 @@ pub fn unresolved(analysis: &Analysis) -> Vec<Missing> {
     out
 }
 
-/// The package this distribution would install for a file the search could
-/// not find, while `plugins.packages` allows the question.  `unresolved-file`
-/// skips what this answers for, so the two rules never report one load twice.
+/// The package this distribution would install for a file the search could not find, while
+/// `plugins.packages` allows the question. `unresolved-file` skips what this answers for, so no load is reported twice.
 pub fn installable(analysis: &Analysis, file: &str) -> Option<String> {
     if analysis.distribution.indexed == 0 {
         return None;
@@ -329,13 +322,11 @@ fn search_result(lines: &[String], file: &str) -> Option<String> {
     None
 }
 
-/// Whether the installation's own tree can be written, which decides
-/// between `tlmgr install` and `tlmgr --usermode install`.  `None` when
-/// there is no tree to test.
+/// Whether the installation's own tree can be written, which decides between `tlmgr install` and
+/// `tlmgr --usermode install`. `None` when there is no tree to test.
 pub fn tree_writable(roots: &[PathBuf]) -> Option<bool> {
     let tree = main_tree(roots)?;
-    // Permission bits alone do not say whether this user may write, so the
-    // test is a file that is made and removed again.
+    // Permission bits alone do not say whether this user may write: a file is made and removed again.
     let probe = tree.join(format!(".satex-write-probe-{}", std::process::id()));
     match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
         Ok(_) => {

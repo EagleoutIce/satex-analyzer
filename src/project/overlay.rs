@@ -1,7 +1,6 @@
-//! File contents that stand in for what is on disk: `satex lint --fix`
-//! applies its edits here, reruns the analysis on them, and only writes the
-//! files once the fixes have settled.  The interpreter runs on one thread,
-//! so the overlay is that thread's.
+//! File contents standing in for what is on disk: `satex lint --fix` applies its edits here,
+//! reruns the analysis on them, and writes files only once the fixes settle. The interpreter runs on
+//! one thread, so the overlay is that thread's.
 
 use crate::fixed::HashMap;
 use std::cell::RefCell;
@@ -19,8 +18,8 @@ thread_local! {
     static OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Whether the log took a read of a file the build writes (or one the overlay holds) since the
-/// last call that cleared it (`clear`): a run keeps its state right after such a read.
+/// Whether the log took a read of a file the build writes (or one the overlay holds) since `clear` last ran.
+/// A run keeps its state right after such a read.
 pub fn own_read(clear: bool) -> bool {
     match clear {
         true => OWN.replace(false),
@@ -166,8 +165,8 @@ pub fn sized(path: &Path) -> u64 {
 }
 
 /// What a run that only looks for `path` sees: 0 not there, 1 empty, else 1 + the digits of its size.
-/// The digits stand through nearly every edit, and with them a macro that takes the size apart
-/// character by character (l3file's `\tl_if_blank:nF`) reads one known length.
+/// The digits stand through most edits, so a macro taking the size apart char by char (l3file's
+/// `\tl_if_blank:nF`) reads one known length.
 fn presence(path: &Path) -> u64 {
     let class = |len: u64| 1 + u64::from(len.checked_ilog10().map_or(0, |d| d + 1));
     match text(path) {
@@ -176,9 +175,8 @@ fn presence(path: &Path) -> u64 {
     }
 }
 
-/// What `path` holds now, as a hash: the overlay's text, else the file's
-/// bytes, else that it is missing. A file's is read again only once its
-/// size or time changed.
+/// What `path` holds now, as a hash: the overlay's text, else the file's bytes, else missing.
+/// A file is read again only once its size or time changed.
 pub fn fingerprint(path: &Path) -> u64 {
     let stamp = |m: std::fs::Metadata| Some((m.len(), m.modified().ok()?));
     let on_disk = !holds(path);
@@ -229,11 +227,9 @@ pub fn read_to_string(path: &Path) -> std::io::Result<String> {
     read_bytes(path).map(crate::engine::source::read_text)
 }
 
-/// Writes `text` back the way the file on disk is written: the bytes
-/// [`read_to_string`] decoded as latin-1 go back as latin-1, and a file
-/// whose lines end in CRLF keeps them, so a fix's bare `\n` does not leave
-/// the file with mixed endings.  The original is read again rather than
-/// remembered, since a fix may name a file this thread never read.
+/// Writes `text` back as the file on disk is encoded: latin-1 if [`read_to_string`] decoded it so,
+/// and CRLF endings kept, so a fix's bare `\n` leaves no mixed endings. The original is read again,
+/// since a fix may name a file this thread never read.
 pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
     let original = std::fs::read(path).unwrap_or_default();
     let text = if crlf(&original) { to_crlf(text) } else { text.to_string() };
@@ -275,10 +271,9 @@ fn read_bytes_unlogged(path: &Path) -> std::io::Result<Vec<u8>> {
     }
 }
 
-/// The one name of the file `path` names: its directory with symlinks,
-/// `..` and short names (`RUNNER~1`, `/var` for `/private/var`) resolved,
-/// so every spelling of a path reaches one entry. A file the overlay holds
-/// need not exist, so its directory is what is resolved.
+/// The one name `path` names: its directory with symlinks, `..` and short names (`RUNNER~1`,
+/// `/var` for `/private/var`) resolved, so every spelling reaches one entry. The overlay may hold a
+/// file that does not exist, so only its directory is resolved.
 fn key(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     match (absolute.parent(), absolute.file_name()) {
@@ -295,10 +290,9 @@ pub fn remove(path: &Path) {
     FILES.with(|files| files.borrow_mut().remove(&key(path)));
 }
 
-/// `path`'s [`key`] where the overlay may hold it. A key keeps the file's own name, so a
-/// name no entry has is no entry's: most files a run reads are told apart without resolving
-/// their directory, which costs a system call per component (in the browser a walk of its
-/// file system, at every file a resumed run checks).
+/// `path`'s [`key`] where the overlay may hold it. A key keeps the file's own name, so most reads
+/// are told apart without resolving the directory, which costs a system call per component (in the
+/// browser a walk of the file system at every file a resumed run checks).
 fn held_key(files: &HashMap<PathBuf, String>, path: &Path) -> Option<PathBuf> {
     let name = path.file_name().filter(|n| !files.is_empty() && *n != "." && *n != "..");
     if name.is_some_and(|n| !files.keys().any(|k| k.file_name() == Some(n))) {
@@ -344,9 +338,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a resumed run asks the overlay about every file it read, and a name no entry
-    /// has is told apart without resolving its directory (`held_key`). Pins that shortcut: a file
-    /// of the same name in another directory is not held, every spelling of the held one still is.
+    /// Intuition: a resumed run asks about every file it read, and a name no entry has is told apart
+    /// without resolving its directory (`held_key`). Pins that a same-named file elsewhere is not held,
+    /// while every spelling of the held file is.
     #[test]
     fn a_file_named_like_no_entry_is_told_apart_and_the_entry_still_found() {
         let dir = scratch("named");

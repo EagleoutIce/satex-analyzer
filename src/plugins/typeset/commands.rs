@@ -1,8 +1,7 @@
-//! `satex/commandText`: what a control word typesets on its own, for the echo
-//! of a command typed into the PDF (`\TeX`, `\LaTeX`, a user's logo). A sandbox
-//! of the run's end state sets `\hbox{\name}` and records each character with
-//! where its list put it: the width before it on that list, the boxes around
-//! it placed by their own list (`\raise`, `\lower`, a `\vbox`'s rows).
+//! `satex/commandText`: what a control word typesets alone, for the echo of a command typed into
+//! the PDF (`\TeX`, `\LaTeX`, a user's logo). A sandbox of the run's end state sets `\hbox{\name}`
+//! and records each character with where its list put it: the width before it there, and the boxes
+//! around it placed by their own list (`\raise`, `\lower`, a `\vbox`'s rows).
 
 use super::Facts;
 use crate::analysis::machine::Machine;
@@ -10,11 +9,11 @@ use crate::engine::mode::{Dim, Nest};
 use crate::engine::tex::{Catcode, Span, Tok, Token};
 use serde_json::{Value as Json, json};
 
-/// The characters and boxes a sandbox run set, in the order TeX made them.
+/// The characters and boxes a sandbox run set, in TeX's order.
 #[derive(Clone, Default)]
 pub struct Recorder {
-    /// Per character: its index in the run's text, the character, its place
-    /// on its own list and its font's size (sp), `None` unknown.
+    /// Per character: its index in the run's text, the character, its place on its own list, and its
+    /// font size (sp); `None` if unknown.
     chars: Vec<(u32, char, Option<i64>, Option<i64>)>,
     /// Per box that ended: the text it holds, then where it went ([`Placed`]).
     boxes: Vec<(u32, u32, Placed)>,
@@ -47,8 +46,8 @@ impl Machine<'_> {
         }
     }
 
-    /// The box of group `nest` ended holding text `from..to`, `vertical` its own list
-    /// vertical, `dims` its size: placed on the current list when `placed`, else set aside.
+    /// The box of group `nest` ended holding text `from..to`. `vertical` is its own list's kind, `dims`
+    /// its size. Placed on the current list when `placed`, else set aside.
     pub(crate) fn command_box(&mut self, nest: &Nest, to: u32, vertical: bool, dims: [Dim; 3], placed: bool) {
         let along = self.natural.and_then(|n| n.along.known());
         let shift = nest.shift.known();
@@ -67,13 +66,12 @@ impl Machine<'_> {
     }
 }
 
-/// One glyph of the answer: the character, x and y (up) in sizes of the
-/// starting font (its em for Computer Modern), and its size against that font.
+/// One glyph: the character, x and y (up) in sizes of the starting font (its em for Computer Modern),
+/// and its size against that font.
 type Glyph = (char, f64, f64, f64);
 
 impl Recorder {
-    /// Each character's place from the outermost box's origin, `None` where
-    /// any length on the way is unknown.
+    /// Each character's place from the outermost box's origin, `None` if any length on the way is unknown.
     fn glyphs(&self, em: i64) -> Option<Vec<Glyph>> {
         // x, y up, and for a row of a vertical list still open the height down to its baseline
         let mut at: Vec<(i64, i64, Option<i64>)> =
@@ -103,9 +101,9 @@ impl Recorder {
     }
 }
 
-/// The answer to `{names}`: per name `{w, h, d, g}` in sizes of the font in
-/// force (`1` its at-size), `g` its glyphs `[c, x, y, size]`; `null` where the command reads
-/// an argument, raises an error, sets nothing or sets it at an unknown place.
+/// The answer to `{names}`: per name `{w, h, d, g}` in sizes of the font in force (`1` its at-size),
+/// `g` its glyphs `[c, x, y, size]`. `null` where the command reads an argument, raises an error,
+/// sets nothing, or sets it at an unknown place.
 pub fn answer(facts: &mut Facts, params: &Json) -> Json {
     let Some(names) = params["names"].as_array() else { return Json::Null };
     let word = |n: &&str| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphabetic() || c == '@');

@@ -1,7 +1,5 @@
-//! Small pictures for completion items. A key's line width or dash
-//! pattern is the argument its code hands pgf's setter, drawn here as SVG.
-//! Arrow tips and fill patterns are the ones the run declared, drawn by
-//! TeX itself and kept in the cache directory (`previews.json`).
+//! Completion pictures. A key's line width or dash pattern is drawn as SVG from the argument its code
+//! hands pgf's setter. Arrow tips and fill patterns are drawn by TeX and cached in `previews.json`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
@@ -9,7 +7,7 @@ use std::sync::Mutex;
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::{Meaning, Sym};
 
-/// The pgf parameter a key's code sets: its setter, as the code reaches it.
+/// The pgf parameter a key's code sets.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stroke {
     Width,
@@ -51,13 +49,13 @@ const DEPTH: usize = 3;
 const PX: f64 = 2.0;
 /// The ink of every preview, readable on light and dark backgrounds.
 const INK: &str = "#888888";
-/// The text box (cm) a shape sample is drawn around. A box, not `minimum width`/`height` on no text: those
-/// collapse a `trapezium` into a line and stand a `single arrow` upright (its height is its length).
+/// The text box (cm) a shape sample is drawn around. A minimum size on empty text would collapse a
+/// `trapezium` and stand a `single arrow` upright (its height is its length).
 pub const SAMPLE_W: f64 = 1.0;
 pub const SAMPLE_H: f64 = 0.5;
 /// The line an arrow sprite draws its tips on, in cm.
 const ARROW_W: f64 = 0.9;
-/// Room around an arrow sprite's line, in cm, half of it above and below: more than a thick line's tips reach
+/// Room around an arrow sprite's line, in cm, half above and below: more than a thick tip reaches
 /// (`diamond` 0.28 cm back, 0.09 cm up).
 const TIP_ROOM: f64 = 0.3;
 /// The width, in points, a dash pattern is drawn with when the run left `\pgflinewidth` unknown.
@@ -330,17 +328,15 @@ fn sheet_path(analysis: &Analysis) -> Option<std::path::PathBuf> {
     sheet_in(&analysis.settings, installation_key(analysis))
 }
 
-/// The sheet of installation `key` in the run's cache directory, as every cache picks it
-/// (`cache.dir`, `SATEX_CACHE`, the platform's): a test or project with its own cache never
-/// reads or writes the user's sheet. None when the cache is off.
+/// The sheet of installation `key` in the run's cache directory (`cache.dir`, `SATEX_CACHE`, the
+/// platform's). A project with its own cache never reads the user's sheet. None when the cache is off.
 fn sheet_in(cfg: &crate::project::config::Config, key: u64) -> Option<std::path::PathBuf> {
     // `-v3`: shapes drawn around a text box; an older sheet holds cut-off tips or collapsed shapes
     crate::caches::format::enabled_cache_dir(cfg).map(|d| d.join(format!("previews-v3-{key:016x}.json")))
 }
 
-/// Whether `svg` is a whole sprite `key`: drawn, and an arrow's at least the box around its line
-/// (`TIP_ROOM` around `ARROW_W`, in the view box's bp). A smaller arrow is cut off (a `dvisvgm` or
-/// an older satex dropped the box), so it is neither kept nor read back: it is drawn again.
+/// Whether `svg` is a whole sprite `key`: drawn, and an arrow's box reaches `TIP_ROOM` around `ARROW_W`
+/// (view box bp). A cut-off arrow, from a `dvisvgm` or an older satex, is neither kept nor read back.
 fn whole(key: &str, svg: &str) -> bool {
     if svg.is_empty() || !key.starts_with("arrow:") {
         return !svg.is_empty();
@@ -387,8 +383,8 @@ fn load(sheet: &mut Sheet, analysis: &Analysis) {
     }
 }
 
-/// The sprites drawn in the sheet at `path`. One TeX could not draw, or drew
-/// cut off ([`whole`]), is never read back: a later run tries it again.
+/// The sprites drawn in the sheet at `path`. One TeX could not draw, or drew cut off ([`whole`]), is
+/// never read back: a later run tries it again.
 fn read_sheet(path: &std::path::Path) -> BTreeMap<String, String> {
     let read = std::fs::read(path).ok();
     let svgs = read.and_then(|b| serde_json::from_slice::<BTreeMap<String, String>>(&b).ok()).unwrap_or_default();
@@ -823,9 +819,8 @@ pub fn formula(
 mod tests {
     use super::*;
 
-    /// A sheet is the installation's: another TeX Live release, format or
-    /// `dvisvgm` draws its sprites anew. Pins one sheet shared by all, whose
-    /// sprite an older release could not draw stayed undrawn after an upgrade.
+    /// A sheet belongs to its installation: another TeX Live release, format or `dvisvgm` draws anew.
+    /// Pins that an older release's undrawable sprite is not kept after an upgrade.
     #[test]
     fn each_installation_has_its_own_sheet() {
         let roots = [std::path::PathBuf::from("/texlive/2022/texmf-dist")];

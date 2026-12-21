@@ -125,8 +125,8 @@ fn file_name(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
 }
 
-/// A row as a record: `name`, `kind`, `files`, and from the documentation `text`, `usage` and `link` (its manual),
-/// each only when known: the page links a row without one to its first file's package on texdoc.org.
+/// A row as a record: `name`, `kind`, `files`, and `text`, `usage` and `link` from its documentation,
+/// each when known. Without a link the page uses the first file's package on texdoc.org.
 fn record(name: &str, row: Row) -> Record {
     let mut r = Record::new();
     r.insert("name".into(), json!(name));

@@ -1,9 +1,7 @@
-//! Renaming a name the document defines.  One declaration defines a
-//! family of names from one key (`\newcounter{step}`: `\c@step`,
-//! `\thestep`, `\p@step`, `\cl@step`, `\theHstep`), so they move
-//! together with every site that spells the key.  The family is the
-//! definitions recorded at one declaration span, the key their subject.
-//! A site the source does not spell stops the rename.
+//! Renaming a name the document defines. One declaration defines a family of names from one key
+//! (`\newcounter{step}`: `\c@step`, `\thestep`, `\p@step`, `\cl@step`, `\theHstep`), so they move
+//! together with every site that spells the key. The family is the definitions one declaration span
+//! records, keyed by their subject. A site the source does not spell stops the rename.
 
 use crate::fixed::HashSet;
 use std::collections::{BTreeMap, BTreeSet};
@@ -145,8 +143,8 @@ fn defined_elsewhere(analysis: &Analysis, name: &str) -> Option<String> {
     }
 }
 
-/// Where a declaration spells its key.  The span is the name when a call
-/// read it (`\newcommand{\greet}`), the defining command otherwise.
+/// Where a declaration spells its key. The span is the name when a call read it
+/// (`\newcommand{\greet}`), the defining command otherwise.
 fn declaration(
     sources: &Sources,
     analysis: &Analysis,

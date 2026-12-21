@@ -71,10 +71,9 @@ pub fn bibtex_file(name: &str, ext: &str) -> String {
     }
 }
 
-/// A database as BibTeX finds it: `⟨name⟩.bib` beside the document, or the
-/// name as given when it carries the extension (BibTeX reads `\bibdata`
-/// names with `.bib` appended; btxdoc, "Using BibTeX").  The project walk
-/// is the fallback, for a database kept in a subdirectory.
+/// A database as BibTeX finds it: `⟨name⟩.bib` beside the document, or the name as given
+/// when it has the extension (btxdoc, "Using BibTeX"). The project walk is the fallback,
+/// for a database in a subdirectory.
 pub fn resolve(analysis: &Analysis, name: &str) -> Option<PathBuf> {
     let base = analysis
         .files
@@ -92,10 +91,8 @@ pub fn resolve(analysis: &Analysis, name: &str) -> Option<PathBuf> {
     {
         return found;
     }
-    // BIBINPUTS (kpathsea manual, "Supported file formats"), resolved the
-    // same way as TEXINPUTS: env, then latexmkrc/Makefile, then satex.yaml.
-    // Relative directories are relative to the build's working directory,
-    // not the document's own.
+    // BIBINPUTS (kpathsea manual) resolves like TEXINPUTS: env, then latexmkrc/Makefile,
+    // then satex.yaml. Relative directories are relative to the build's working directory.
     let bibinputs = crate::project::paths::effective(
         "BIBINPUTS",
         &analysis.project,
@@ -131,10 +128,9 @@ pub fn known(analysis: &Analysis) -> &[Entry] {
 pub const ENTRY_FIELDS: [&str; 5] = ["crossref", "xref", "xdata", "related", "entryset"];
 
 /// The entries of a `.bib` file, read as BibTeX reads them (bibtex.web, "Reading the
-/// database file(s)").  `@string`, `@preamble` and `@comment` declare no key; everything
-/// else is an entry whose key runs from the opening delimiter to the first comma (btxdoc,
-/// "The database files").  An entry that breaks the grammar keeps the fields before the
-/// break, as BibTeX does, and says where it broke.
+/// database file(s)"). `@string`, `@preamble` and `@comment` declare no key; any other
+/// entry's key runs from its opening delimiter to the first comma (btxdoc, "The database
+/// files"). An entry breaking the grammar keeps the fields before the break and says where.
 pub fn entries(text: &str) -> Vec<Entry> {
     read(text, None)
 }
@@ -147,9 +143,9 @@ pub fn database<'a>(texts: impl IntoIterator<Item = &'a str>, style: &[(String, 
     texts.into_iter().flat_map(|text| read(text, Some(&mut strings))).collect()
 }
 
-/// `e` with the fields its `crossref` parent among `all` has and it lacks, each under the names
-/// `to(parent type, type, field)` gives it, its `crossref` dropped as BibTeX drops it for a parent left
-/// out of the list.
+/// `e` with the fields its `crossref` parent in `all` has and it lacks, each under the name
+/// `to(parent type, type, field)` gives it. Its `crossref` is dropped, as BibTeX drops it
+/// for a parent not in the list.
 pub fn inherit(e: &Entry, all: &[Entry], to: impl Fn(&str, &str, &str) -> Vec<String>) -> Entry {
     let Some(parent) = field(e, &["crossref"]).and_then(|k| all.iter().find(|p| p.key.eq_ignore_ascii_case(k))) else {
         return e.clone();

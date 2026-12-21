@@ -59,9 +59,8 @@ impl Platform {
         }
     }
 
-    /// Pick the home directory out of the two variables that can name one.
-    /// Git Bash sets `HOME` to an MSYS path no Win32 API resolves, so on
-    /// Windows `USERPROFILE` is the one to believe.
+    /// Picks the home directory from the two variables that can name one. Git Bash
+    /// sets `HOME` to an MSYS path no Win32 API resolves, so on Windows `USERPROFILE` wins.
     pub(crate) fn home_from(self, home: Option<PathBuf>, profile: Option<PathBuf>) -> Option<PathBuf> {
         match self {
             Platform::Windows => profile.or(home),
@@ -75,13 +74,11 @@ impl Platform {
         self.home_from(var("HOME"), var("USERPROFILE"))
     }
 
-    /// The user's own TEXMF trees under `home`, which take precedence over
-    /// the installation.  A platform can have more than one, since the
-    /// personal tree is the distribution's choice, not the system's: TeX
-    /// Live uses `~/texmf` everywhere including Windows (TeX Live Guide,
-    /// "Personal trees"), MiKTeX `%USERPROFILE%\AppData\Roaming\MiKTeX`
-    /// (MiKTeX manual, "TEXMF root directories"), MacTeX `~/Library/texmf`.
-    /// Which are installed is decided by probing them, not by guessing here.
+    /// The user's own TEXMF trees under `home`, which take precedence over the
+    /// installation. A platform can have several: the personal tree is the
+    /// distribution's choice. TeX Live uses `~/texmf` everywhere (TeX Live Guide,
+    /// "Personal trees"), MiKTeX `%USERPROFILE%\AppData\Roaming\MiKTeX`, MacTeX
+    /// `~/Library/texmf`. Which are installed is decided by probing, not guessing.
     pub fn home_trees_in(self, home: &Path) -> Vec<PathBuf> {
         let texmf = home.join("texmf");
         match self {

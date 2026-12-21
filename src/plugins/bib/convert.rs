@@ -1,8 +1,7 @@
-//! References from other formats as `.bib` entries: BibTeX itself (a Zotero Better BibTeX
-//! export, doi.org's answer, dblp's), RIS, EndNote's refer format, CSL-JSON (Zotero's,
-//! Crossref's) and arXiv's Atom feed, and dblp's search answer. Each format's names for types
-//! and fields are its own: the tables here are the formats' (RIS, refer, CSL), not a style's.
-//! Plain text becomes TeX-safe; a citation key is kept when the source names one.
+//! Converts references from other formats into `.bib` entries: BibTeX (Better BibTeX, doi.org,
+//! dblp), RIS, EndNote's refer, CSL-JSON (Zotero, Crossref), arXiv's Atom feed and dblp search.
+//! Type and field names are each format's own, not a style's. Plain text becomes TeX-safe, and
+//! a citation key is kept when the source names one.
 
 use super::{Entry, entries, safe};
 
@@ -68,8 +67,8 @@ fn tex(text: &str) -> String {
     safe(&text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// The derived parts of an entry: title, author, year as completion shows them; a range
-/// written with `-` or an en dash as BibTeX's `--`.
+/// The derived parts of an entry: title, author, year as completion shows them. A range
+/// written with `-` or an en dash becomes BibTeX's `--`.
 fn tidy(e: &mut Entry) {
     for (name, value) in &mut e.fields {
         match name.as_str() {
@@ -380,8 +379,8 @@ fn dblp(text: &str) -> Vec<Entry> {
         .collect()
 }
 
-/// A DOI as written anywhere (`https://doi.org/10.…`, `doi:10.…`, `10.1000%2Fx`), lowercase,
-/// else none ([`crate::plugins::links::doi`]).
+/// A DOI as written anywhere (`https://doi.org/10.…`, `doi:10.…`, `10.1000%2Fx`), lowercase, else none
+/// ([`crate::plugins::links::doi`]).
 pub fn doi(text: &str) -> Option<String> {
     crate::plugins::links::doi(text).map(|d| crate::plugins::links::doi_key(&d))
 }
@@ -396,8 +395,7 @@ fn title_key(e: &Entry) -> String {
     crate::util::equiv::key(&e.title, crate::util::equiv::Level::Letters)
 }
 
-/// Whether two entries name one work: the same DOI, else the same title (and year when both
-/// have one).
+/// Whether two entries name one work: the same DOI, else the same title (and year, when both have one).
 pub fn same(a: &Entry, b: &Entry) -> bool {
     match (entry_doi(a), entry_doi(b)) {
         (Some(x), Some(y)) => x == y,
@@ -414,7 +412,7 @@ pub fn match_keys(e: &Entry) -> Vec<(bool, String)> {
     entry_doi(e).map(|d| (true, d)).into_iter().chain(title.map(|t| (false, t))).collect()
 }
 
-/// A key for `e` none of `taken` has: the first author's family name, the year and the
+/// A key for `e` that none of `taken` has: the first author's family name, the year, and the
 /// title's first long word (`knuth1984literate`), then `a`, `b`, … .
 pub fn key_for(e: &Entry, taken: &[String]) -> String {
     let ascii =

@@ -14,23 +14,19 @@ pub const BUILD_FILES: [(&str, &str); 7] = [
     ("tectonic.toml", "tectonic"),
 ];
 
-/// One build-configuration file found beside the document (a `latexmkrc`, a
-/// `Makefile`), with the settings [`Project::discover`] could read from it.
+/// A build file beside the document (`latexmkrc`, `Makefile`), with the settings [`Project::discover`] could read.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct BuildFile {
     #[serde(with = "crate::fixed::leaked")]
     pub tool: crate::fixed::Str,
     pub path: PathBuf,
     pub settings: Vec<(String, String)>,
-    /// kpathsea path variables this file sets (`latexmkrc`'s `ensure_path`
-    /// and `$ENV{…}`, a Makefile's `export` and inline `VAR=value engine`),
-    /// each with the raw value read; see [`crate::project::paths`].
+    /// kpathsea path variables this file sets (`ensure_path`, `$ENV{…}`, a Makefile's `export` or inline `VAR=value`),
+    /// with the raw value read; see [`crate::project::paths`].
     pub paths: Vec<(String, String)>,
 }
 
-/// The build files found around the document ([`BuildFile`]s), which is where
-/// satex learns the engine and output format a `latexmk`-driven build would
-/// actually use.
+/// The build files around the document, where satex learns the engine and output format a `latexmk` build uses.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Project {
     pub root: PathBuf,
@@ -68,9 +64,8 @@ impl Project {
             };
             files.push(BuildFile { tool, path, settings, paths });
         }
-        // The user's own `~/.latexmkrc` (latexmk manual, "Configuration/initialization
-        // (rc) files"), read after the project's: a project-level `ensure_path`
-        // outranks it, since [`Project::kpse_paths`] takes the first file per tool.
+        // The user's `~/.latexmkrc`, read after the project's: a project's `ensure_path` outranks it,
+        // since [`Project::kpse_paths`] takes the first file per tool.
         if let Some(home) = crate::project::paths::home_dir() {
             let global = home.join(".latexmkrc");
             if global.is_file() && !files.iter().any(|f| f.path == global) {
@@ -102,11 +97,8 @@ impl Project {
         places
     }
 
-    /// `variable`'s value from the project's build files: `latexmkrc`
-    /// (`ensure_path`, `$ENV{…}`) outranks the Makefile (`export`, inline
-    /// `VAR=value engine`) — the order latexmk itself would set the
-    /// environment up in before running the engine command.  `None` when
-    /// neither sets it, so the caller falls back to `satex.yaml`.
+    /// `variable`'s value from the build files: `latexmkrc` (`ensure_path`, `$ENV{…}`) outranks the Makefile
+    /// (`export`, inline `VAR=value`), as latexmk sets the environment up. `None` when neither sets it.
     pub fn kpse_paths(&self, variable: &str) -> Option<(Vec<String>, crate::project::paths::Source)> {
         for (tool, source) in
             [("latexmk", crate::project::paths::Source::Latexmkrc), ("make", crate::project::paths::Source::Make)]
@@ -124,16 +116,14 @@ impl Project {
         None
     }
 
-    /// The directory the build writes its output to, as the build files spell it
-    /// and where it was read: latexmk's `$aux_dir`, then `$out_dir`, then an
-    /// `-output-directory=` flag in a latexmkrc or Makefile.  `$aux_dir` is first
-    /// because TeX Live's latexmk passes it as `-output-directory` when set.
+    /// The directory the build writes its output to, as the build files spell it: latexmk's `$aux_dir`,
+    /// then `$out_dir`, then an `-output-directory=` flag. `$aux_dir` is first because TeX Live's latexmk
+    /// passes it as `-output-directory` when set.
     pub fn output_dir(&self) -> Option<(String, crate::project::paths::Source)> {
         self.directory(&["aux_dir", "out_dir", OUTPUT_FLAG])
     }
 
-    /// The directory the build leaves its PDF in, as the build files spell it: latexmk moves the
-    /// PDF from `$aux_dir` to `$out_dir`.
+    /// The directory the build leaves its PDF in: latexmk moves it from `$aux_dir` to `$out_dir`.
     pub fn pdf_dir(&self) -> Option<String> {
         self.directory(&["out_dir", OUTPUT_FLAG]).map(|(dir, _)| dir)
     }
@@ -153,9 +143,7 @@ impl Project {
         })
     }
 
-    /// Where a build finds the files the project itself provides, beyond the
-    /// document's own directory: l3build's, then each git submodule's
-    /// directory (`.gitmodules`), which holds packages the project builds with.
+    /// Where a build finds files the project provides beyond the document's directory: l3build's, then each git submodule's (`.gitmodules`).
     pub fn search_paths(&self) -> Vec<PathBuf> {
         let mut paths = self.l3build.as_ref().map(|config| config.search_paths()).unwrap_or_default();
         let modules = std::fs::read_to_string(self.root.join(".gitmodules")).unwrap_or_default();
@@ -238,9 +226,8 @@ fn latexmk_settings(path: &Path) -> Vec<(String, String)> {
 /// Settings key for an output-directory flag found in a build file's text.
 const OUTPUT_FLAG: &str = "output_directory";
 
-/// The value of an `-output-directory=dir`, `--output-directory dir`,
-/// `-outdir=dir` or `-auxdir=dir` flag in `text`, quotes stripped.  A value
-/// built from a variable (`$(OUT)`) cannot be read without running the build.
+/// The value of an `-output-directory=dir`, `--output-directory dir`, `-outdir=dir` or `-auxdir=dir` flag
+/// in `text`, quotes stripped. A value built from a variable (`$(OUT)`) needs the build run.
 fn output_directory_flag(text: &str) -> Option<String> {
     let mut words = text.split_whitespace();
     while let Some(word) = words.next() {
@@ -261,10 +248,8 @@ fn output_directory_flag(text: &str) -> Option<String> {
     None
 }
 
-/// A `'…'`/`"…"` literal's contents, unquoted; `None` when `text` does not
-/// start with a quote.  Perl string concatenation (`'a' . $ENV{…}`) is not
-/// evaluated — only the leading literal is read, the same restriction as
-/// [`latexmk_settings`].
+/// A `'…'`/`"…"` literal's contents, unquoted; `None` when `text` does not start with a quote.
+/// Concatenation (`'a' . $ENV{…}`) is not evaluated: only the leading literal is read, as in [`latexmk_settings`].
 fn quoted_literal(text: &str) -> Option<String> {
     let text = text.trim();
     let quote = text.chars().next().filter(|c| *c == '\'' || *c == '"')?;
@@ -309,12 +294,9 @@ fn add_kpse_path(out: &mut Vec<(String, String)>, variable: &str, value: String)
     }
 }
 
-/// The kpathsea path variables a `latexmkrc` sets: `ensure_path('VAR', dir,
-/// …)` adds directories to it (latexmk manual, "ensure_path"), and
-/// `$ENV{'VAR'} = '…'` sets it outright.  Only a call or assignment on one
-/// line is read, the same restriction as [`latexmk_settings`]; its values are
-/// literals joined by Perl's `.`, where `getcwd()` is `cwd`, the project
-/// directory latexmk runs in.
+/// The kpathsea path variables a `latexmkrc` sets: `ensure_path('VAR', dir, …)` adds directories,
+/// and `$ENV{'VAR'} = '…'` sets it outright. Only a call or assignment on one line is read, as in [`latexmk_settings`].
+/// Values are literals joined by Perl's `.`; `getcwd()` and `cwd()` name the project directory latexmk runs in.
 fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
     let quoted_literal = |text: &str| perl_string(text, cwd);
     let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
@@ -343,11 +325,9 @@ fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
     out
 }
 
-/// The kpathsea path variables a Makefile sets: `export VAR=value`, or the
-/// inline `VAR=value pdflatex …` form a recipe line passes to its shell (GNU
-/// make manual, "Target-specific Variable Values").  A `$VAR`/`$(VAR)`
-/// reference to the variable's own previous value is what the real
-/// environment already carries, so only the literal part before it is read.
+/// The kpathsea path variables a Makefile sets: `export VAR=value`, or the inline `VAR=value pdflatex …`
+/// a recipe line passes to its shell. A `$VAR`/`$(VAR)` reference to the variable's own previous value
+/// is already in the real environment, so only the literal part before it is read.
 fn makefile_paths(path: &Path) -> Vec<(String, String)> {
     let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
     let mut out = Vec::new();
@@ -390,8 +370,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: Perl ends a statement at `;` and a comment runs to the line's end. Pins a
-    /// `$out_dir = 'build'; # comment` read as the directory `build'; # comment`.
+    /// Perl ends a statement at `;`, and a comment runs to the line's end.
+    /// Pins `$out_dir = 'build'; # comment` read as the directory `build'; # comment`.
     #[test]
     fn a_latexmkrc_value_ends_before_its_comment() {
         let dir = std::env::temp_dir().join(format!("satex-latexmkrc-test-{}", std::process::id()));
@@ -403,8 +383,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a latexmkrc names its bundled packages relative to where latexmk runs,
-    /// `getcwd() . '/lib/pkg'`. Pins such a package reported as not installed.
+    /// A latexmkrc names its bundled packages relative to where latexmk runs (`getcwd() . '/lib/pkg'`).
+    /// Pins such a package reported as not installed.
     #[test]
     fn ensure_path_joins_the_working_directory() {
         let sep = crate::project::paths::SEPARATOR;

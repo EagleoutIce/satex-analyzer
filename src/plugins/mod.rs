@@ -1,5 +1,4 @@
-//! What surrounds the document: provider, platform, engine, output.
-//! These are plugins: defaults detected, overridden in `satex.yaml`.
+//! Provider, platform, engine and output: plugins, detected by default and overridden in `satex.yaml`.
 
 pub mod augment;
 pub mod bib;
@@ -33,8 +32,7 @@ use crate::project::build_files::Project;
 use crate::project::config::{Config, Engine};
 
 named_enum! {
-    /// The kind of thing a plugin describes, for reporting: which field of
-    /// [`Plugins`] it names and how [`Plugins::source`] was decided.
+    /// What a plugin describes for reporting: the [`Plugins`] field it names and how [`Plugins::source`] decided it.
     #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
     pub enum Kind {
         Provider => "provider",
@@ -52,18 +50,14 @@ named_enum! {
 }
 
 named_enum! {
-    /// Which format the run starts from.  satex interprets the LaTeX2e kernel,
-    /// `latex.ltx`; a ConTeXt run is only recognized, because its kernel is
-    /// written for ConTeXt's own Lua layer and satex does not interpret it.
-    /// ConTeXt support is therefore EXPERIMENTAL: the document is identified and
-    /// its primitives are known, but nothing the ConTeXt kernel defines is.
+    /// The format a run starts from. satex interprets the LaTeX2e kernel `latex.ltx`.
+    /// ConTeXt is only recognized: its kernel targets ConTeXt's Lua layer, so ConTeXt support is EXPERIMENTAL.
     #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize, serde::Serialize)]
     #[serde(rename_all = "lowercase")]
     pub enum Kernel {
         #[serde(rename = "latex2e")]
         Latex => "latex2e",
-        /// `plain.tex`: Knuth's macros, which satex interprets like the LaTeX
-        /// kernel because they are ordinary TeX (The TeXbook, appendix B).
+        /// `plain.tex`: Knuth's macros, interpreted like the LaTeX kernel since they are ordinary TeX (The TeXbook, appendix B).
         Plain => "plain",
         Context => "context",
         /// No kernel at all: the engine's primitives and nothing else.
@@ -86,18 +80,15 @@ impl Kernel {
         }
     }
 
-    /// The kernel a source asks for.  ConTeXt wraps the body in
-    /// `\starttext`/`\stoptext`, a project's files in pairs of their own, and loads modules with
-    /// `\usemodule` (ConTeXt reference, "Document structure"). None is a LaTeX2e command, so one
-    /// that opens a line settles it, unless `\documentclass` came first: that document only shows
-    /// it.  A Texinfo manual starts with `\input texinfo`, which texi2dvi runs on plain TeX.
+    /// The kernel a source asks for. ConTeXt commands (`\starttext`, `\usemodule`, ConTeXt reference, "Document structure")
+    /// settle it when they open a line, unless `\documentclass` came first, which makes the document only show ConTeXt.
+    /// A Texinfo manual's `\input texinfo` runs on plain TeX (texi2dvi).
     pub fn detect(source: &str) -> Option<Kernel> {
         if Self::opening(source).is_some_and(|name| name != LATEX_OPENING) {
             return Some(Kernel::Context);
         }
-        // `\bye` ends a plain TeX document and is no LaTeX2e command (The TeXbook, chapter 23);
-        // `\input plain` loads the format itself. A LaTeX document says `\documentclass`.
-        // Only code counts: a comment is none.
+        // `\bye` ends plain TeX (The TeXbook, chapter 23) and is no LaTeX2e command. `\input plain` loads the format.
+        // Only code counts, not comments.
         let words = code_words(source);
         let latex = words.iter().any(|(w, _)| matches!(*w, "documentclass" | "documentstyle"));
         let loads = |rest: &str| {
@@ -109,7 +100,7 @@ impl Kernel {
         (plain && !latex).then_some(Kernel::Plain)
     }
 
-    /// The first command at the start of a line that only one of ConTeXt and LaTeX opens a file with.
+    /// The first command opening a line that only ConTeXt or LaTeX uses to open a file.
     fn opening(source: &str) -> Option<&str> {
         source.lines().find_map(|line| {
             let name = line.trim_start().strip_prefix('\\')?;
@@ -118,8 +109,7 @@ impl Kernel {
         })
     }
 
-    /// Whether `source` is a ConTeXt file typeset on its own: a text or a product. Components and
-    /// environments are read through their product.
+    /// Whether `source` is a ConTeXt text or product typeset on its own. Components and environments are read through their product.
     pub fn is_context_document(source: &str) -> bool {
         match Self::opening(source) {
             Some("starttext" | "startproduct") => true,
@@ -245,9 +235,7 @@ impl Plugins {
                     note(Kind::Engine, "build configuration");
                     engine
                 }
-                // Tectonic drives XeTeX (Tectonic documentation, "The TeX
-                // engine"); everything else defaults to pdfTeX, as latexmk
-                // does.
+                // Tectonic drives XeTeX (Tectonic documentation, "The TeX engine"). Everything else defaults to pdfTeX, as latexmk does.
                 None if provider == Some(Provider::Tectonic) => {
                     note(Kind::Engine, "provider");
                     Engine::XeTeX
@@ -269,8 +257,7 @@ impl Plugins {
                     note(Kind::Output, "build configuration");
                     output
                 }
-                // Every engine in use writes PDF by default; `tex` itself
-                // writes DVI.
+                // Engines write PDF by default; `tex` writes DVI.
                 None => {
                     note(Kind::Output, "engine");
                     match engine {
@@ -281,8 +268,7 @@ impl Plugins {
             },
         };
 
-        // latexmk names the program per engine (`$pdflatex`, `$lualatex`,
-        // `$xelatex`, `$latex`); its first word is the binary it runs.
+        // latexmk's `$pdflatex`, `$lualatex`, `$xelatex` and `$latex` name the program; its first word is the binary.
         let program = project
             .setting(engine.program())
             .and_then(|command| command.split_whitespace().next())
@@ -348,10 +334,8 @@ impl Plugins {
         }
     }
 
-    /// The engine a run assumes before the project is read: the configured
-    /// one, else what a `% !TeX program` magic comment names, else pdfTeX,
-    /// the default [`Plugins::detect`] settles on.  Commands that tokenize
-    /// without an analysis need it to pick the input encoding.
+    /// The engine assumed before the project is read: configured, else named by `% !TeX program`, else pdfTeX.
+    /// Commands that tokenize without analysis need it for the input encoding.
     pub fn sniff_engine(cfg: &Config, source: &str) -> Engine {
         if let Some(engine) = cfg.engine {
             return engine;
@@ -366,8 +350,7 @@ impl Plugins {
             })
     }
 
-    /// What the source itself says: magic comments, and — since they name the
-    /// program — the engine they ask for.
+    /// What the source says: magic comments, and the engine they name.
     pub fn read_magic(&mut self, source: &str, cfg: &magic::MagicConfig) {
         self.magic = magic::scan_with(source, cfg);
         let Some(program) =
@@ -388,10 +371,8 @@ impl Plugins {
         }
     }
 
-    /// What the build configuration says about this file in particular:
-    /// l3build typesets its documents with `typesetexe` and checks
-    /// everything else with `stdengine` (l3build manual, "Variables").  A
-    /// configured engine wins, and a magic comment read later does too.
+    /// What the build configuration says about this file: l3build typesets with `typesetexe` and checks
+    /// everything else with `stdengine` (l3build manual, "Variables"). A configured engine or a later magic comment wins.
     pub fn read_build(&mut self, cfg: &Config, project: &Project, file: Option<&std::path::Path>) {
         if cfg.engine.is_some() || project.setting("pdf_mode").is_some() {
             return;
@@ -405,10 +386,8 @@ impl Plugins {
         self.sources.push((Kind::Engine, "build configuration"));
     }
 
-    /// Which format the source itself asks for.  `% !TeX program = context`
-    /// names it outright, `tex` or `pdftex` names plain TeX's. Otherwise
-    /// the ConTeXt commands in the body or a `\bye` do.
-    /// A configured kernel wins over both.
+    /// Which format the source asks for: `% !TeX program = context`, `tex` or `pdftex` name it outright,
+    /// and ConTeXt commands in the body or a `\bye` imply it. A configured kernel wins over both.
     pub fn read_kernel(&mut self, cfg: &Config, source: &str) {
         if cfg.kernel.is_none() {
             self.sniff_kernel(source);
@@ -442,8 +421,7 @@ impl Plugins {
         self.sources.push((Kind::Kernel, how));
     }
 
-    /// The format file this run starts from: the `%&` line in the source, or
-    /// the `-fmt=` the build configuration passes to the engine.
+    /// The format file this run starts from: the `%&` line, or the build configuration's `-fmt=`.
     pub fn read_preload(
         &mut self,
         source: &str,
@@ -459,8 +437,7 @@ impl Plugins {
         }
         let command = project.setting(self.engine.program()).map(str::to_string);
         self.preload = Preload::detect(source, command.as_deref(), base, &self.discovery);
-        // A format dumped from this very file holds its own preamble: read whole, the file
-        // gives the state the format and mylatexformat's skip of that preamble give.
+        // A format dumped from this file holds its preamble: read the file whole, as the format and mylatexformat's skip do.
         if let Some(p) = &mut self.preload
             && p.source
                 .as_ref()
@@ -471,8 +448,7 @@ impl Plugins {
         }
     }
 
-    /// The auxiliary tools a build runs: what the packages imply, what the
-    /// build configuration names, and what the output target needs.
+    /// Auxiliary tools a build runs: those the packages imply, the build configuration names, or the output target needs.
     /// biblatex's backend is `% !BIB program`, else `backend`.
     pub fn read_tools(&mut self, loads: &[(String, Vec<String>)], project: &Project, backend: bib::Backend) {
         let magic = self.magic.iter().find(|m| m.key.eq_ignore_ascii_case("BIB program"));
@@ -490,8 +466,7 @@ impl Plugins {
                 add(tool, &mut self.tools);
             }
         }
-        // latexmk names the programs it will run (latexmk manual, "List of
-        // configuration variables").
+        // latexmk's programs (latexmk manual, "List of configuration variables").
         for file in &project.files {
             for (key, value) in &file.settings {
                 for tool in tool::Tool::all() {
@@ -580,8 +555,7 @@ impl Plugins {
 mod kernel_tests {
     use super::Kernel;
 
-    /// Intuition: the format a file needs is what its code loads or ends with, wherever that
-    /// stands, and never what a comment or a `\\` before a word says. Bug pinned: `\input plain`
+    /// Intuition: a file needs the format its code loads or ends with, never what a comment or a `\\` before a word says. Bug pinned: `\input plain`
     /// ... `\end` was read as LaTeX (false "Missing \begin{document}"), and a `\bye` in a
     /// LaTeX fragment's comment made it plain.
     #[test]

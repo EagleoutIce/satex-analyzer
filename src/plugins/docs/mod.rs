@@ -1,9 +1,8 @@
 //! What a package's own documentation says about a command, for hover.
-//! Each established doc convention is a [`DocPlugin`]: it reads the
-//! package's documented sources (`texmf-dist/source/…`, `…/doc/…`) and
-//! adds entries or links. Mining is best effort and runs off the analysis
-//! thread: a missing or broken file yields nothing, and a lookup never
-//! waits. A package's entries are mined once per process.
+//! Each established doc convention is a [`DocPlugin`]: it reads the package's documented sources
+//! (`texmf-dist/source/…`, `…/doc/…`) and adds entries or links. Mining is best effort and runs off
+//! the analysis thread: a missing or broken file yields nothing, and a lookup never waits. A
+//! package's entries are mined once per process.
 
 mod l3doc;
 mod labels;
@@ -71,12 +70,11 @@ pub const PLUGINS: &[&dyn DocPlugin] =
     &[&ltxdoc::Ltxdoc, &l3doc::L3doc, &labels::Labels, &texdoc::Texdoc, &mined::Mined];
 
 impl Dirs {
-    /// The documented sources of the package `file` belongs to: for
-    /// `⟨root⟩/tex/⟨path⟩/f.sty`, the deepest `⟨root⟩/source/⟨path…⟩` and
-    /// `⟨root⟩/doc/⟨path…⟩` that exist (TDS). Its format folder may differ
-    /// there: pgf runs from `tex/latex/pgf`, its manual is in `doc/generic/pgf`.
-    /// Another format's folder counts only when no third has one by that
-    /// name: `doc/latex/base` and `doc/etex/base` are no plain TeX's.
+    /// The documented sources of the package `file` belongs to: the deepest `⟨root⟩/source/⟨path…⟩`
+    /// and `⟨root⟩/doc/⟨path…⟩` for `⟨root⟩/tex/⟨path⟩/f.sty` that exist (TDS). The format folder may
+    /// differ: pgf runs from `tex/latex/pgf`, its manual is in `doc/generic/pgf`. Another format's
+    /// folder counts only when no third has one by that name: `doc/latex/base` and `doc/etex/base` are
+    /// no plain TeX's.
     pub fn of(config: &DocsConfig, file: &Path) -> Option<Dirs> {
         let parts: Vec<_> = file.parent()?.components().collect();
         let at = parts.iter().rposition(|c| c.as_os_str() == "tex")?;

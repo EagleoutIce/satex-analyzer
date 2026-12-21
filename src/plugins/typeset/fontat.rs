@@ -1,14 +1,14 @@
-//! The font the run set text in at a place: for the playground's echo of letters typed in a
-//! command's argument (`\textbf{…}`, a user's `\kw{…}`) before a build sets them.
+//! The font the run set text in at a place: the playground's echo of letters typed in a
+//! command argument (`\textbf{…}`, a user's `\kw{…}`) before a build sets them.
 
 use super::Facts;
 use crate::analysis::machine::{Analysis, macro_text};
 use serde_json::{Value as Json, json};
 
 /// `satex/fontAt` (`{textDocument, position, char}`): the character the run set just before
-/// `position` (0-based line and column), `char` when given, as its font's style among the
-/// kernel's defaults (`bf it`, as the typeset view's font marks) and its NFSS axes. `null` where
-/// the run set no such character there: text it has not seen yet.
+/// `position` (0-based line and column), `char` when given, as its font style among the
+/// kernel's defaults (`bf it`, as the typeset view's font marks) and NFSS axes. `null` where
+/// the run set no such character: text it has not seen yet.
 pub fn answer(facts: &mut Facts, path: &str, params: &Json) -> Json {
     let a = facts.analysis;
     let at = |k: &str| params["position"][k].as_u64().and_then(|v| u32::try_from(v).ok());
@@ -34,11 +34,10 @@ pub fn answer(facts: &mut Facts, path: &str, params: &Json) -> Json {
     json!({ "style": style, "family": &*state.family, "series": &*state.series, "shape": &*state.shape })
 }
 
-/// Each row of [`Analysis::font_states`] as its family, series and shape
-/// among the kernel's defaults (`\sfdefault`, `\ttdefault`, `\bfdefault`,
-/// `\itdefault`, `\sldefault`, `\scdefault`, fntguide § 2.5): `sf`, `tt`,
-/// `bf`, `it`, `sl`, `sc`, space-separated; empty for the defaults or an
-/// unknown font.
+/// Each [`Analysis::font_states`] row as its family, series and shape among the
+/// kernel's defaults (`\sfdefault`, `\ttdefault`, `\bfdefault`, `\itdefault`,
+/// `\sldefault`, `\scdefault`, fntguide § 2.5): `sf`, `tt`, `bf`, `it`, `sl`, `sc`,
+/// space-separated. Empty for the defaults or an unknown font.
 pub fn font_styles(analysis: &Analysis) -> Vec<String> {
     // A default's text up to the kernel's `\@empty` end marker (`b\@empty`).
     let axis = |names: &[&'static str]| -> Vec<(&'static str, String)> {
@@ -52,7 +51,7 @@ pub fn font_styles(analysis: &Analysis) -> Vec<String> {
         axis(&["itdefault", "sldefault", "scdefault"]),
     );
     let pick = |axis: &[(&'static str, String)], value: &str| axis.iter().find(|(_, d)| d == value).map(|(k, _)| *k);
-    // a series is the default's when its weight (the first letter) is: `\fontseries{b}` is as bold as `bx`
+    // A series matches a default when its weight (first letter) matches: `\fontseries{b}` is as bold as `bx`.
     let weight = |value: &str| series.iter().find(|(_, d)| d.chars().next() == value.chars().next()).map(|(k, _)| *k);
     analysis
         .font_states

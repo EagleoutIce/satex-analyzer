@@ -1,8 +1,7 @@
-//! A macro body pretty-printed: one statement per line, groups and
-//! `\if…\else…\fi` indented, long key lists one key per line. What a
-//! statement spans comes from the meanings the run ended with: a macro's
-//! parameter text (or its LaTeX argument spec), a primitive's syntax. A body
-//! that fits `width` and holds no conditional stays one line.
+//! A macro body pretty-printed: one statement per line, groups and `\if…\else…\fi` indented,
+//! long key lists one key per line. What a statement spans comes from the final meanings: a
+//! macro's parameter text or argument spec, a primitive's syntax. A body that fits `width` and
+//! holds no conditional stays one line.
 
 use crate::engine::builtins::{Cond, Primitive as P};
 use crate::engine::tex::{ArgType, Catcode, Interner, Meaning, ParamItem, Sym, Tok, Token, detokenize};

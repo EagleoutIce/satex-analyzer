@@ -1,15 +1,11 @@
-//! kpathsea search-path variables — `TEXINPUTS`, `BIBINPUTS`, `BSTINPUTS`,
-//! `TFMFONTS`, `ENCFONTS` — resolved the way a real build would see them:
-//! the process environment first, then what the project's `latexmkrc` or
-//! Makefile sets, then `satex.yaml`'s `paths.*` (kpathsea manual, "Path
-//! sources"; latexmk manual, "ensure_path").  [`effective`] follows that
-//! order and expands kpathsea path syntax (`:`-separated, an empty
-//! component for the default path, a trailing `//` for every subdirectory,
-//! a leading `!!` for ls-R-only) against the build's working directory.
+//! kpathsea search-path variables (`TEXINPUTS`, `BIBINPUTS`, `BSTINPUTS`,
+//! `TFMFONTS`, `ENCFONTS`), resolved as a real build sees them: the environment,
+//! then the `latexmkrc` or Makefile, then `satex.yaml`'s `paths.*` (kpathsea
+//! manual, "Path sources"; latexmk manual, "ensure_path"). [`effective`] expands
+//! the syntax against the build's working directory.
 //!
-//! [`crate::engine::loader::Resolver`] searches the expanded directories directly;
-//! [`env_vars`] hands the raw, unexpanded value to a `kpsewhich` child
-//! process so kpathsea resolves it the same way a real build would.
+//! [`crate::engine::loader::Resolver`] searches the expanded directories;
+//! [`env_vars`] hands the raw value to a `kpsewhich` child, which resolves it itself.
 
 use crate::fixed::HashSet;
 use std::path::{Path, PathBuf};
@@ -21,13 +17,11 @@ pub use crate::util::url::{file_url, from_file_url};
 /// The kpathsea variables satex tracks.
 pub const VARIABLES: [&str; 5] = ["TEXINPUTS", "BIBINPUTS", "BSTINPUTS", "TFMFONTS", "ENCFONTS"];
 
-/// The separator kpathsea path variables use (kpathsea manual, "Path
-/// searching"): `:` everywhere but Windows, where it would collide with a
-/// drive letter.
+/// The kpathsea list separator (manual, "Path searching"): `:`, except on Windows,
+/// where it would clash with drive letters.
 pub const SEPARATOR: char = NATIVE.list;
 
-/// Deep enough for a project's own tree; kpathsea itself has no limit, but a
-/// bound keeps a `//` on a huge or cyclic tree from stalling a run.
+/// Depth bound for `//`: kpathsea has none, but a huge or cyclic tree must not stall a run.
 const MAX_RECURSE_DEPTH: usize = 8;
 
 named_enum! {
@@ -42,10 +36,8 @@ named_enum! {
     }
 }
 
-/// One kpathsea path variable, resolved: the raw value — handed to
-/// `kpsewhich`'s environment as-is, so it expands `//` and `!!` itself —
-/// and the directories satex's own resolver searches, already expanded
-/// against the build's working directory.
+/// One kpathsea path variable: the raw value (for `kpsewhich`'s environment, which
+/// expands `//` and `!!` itself) and the directories satex's resolver searches.
 #[derive(Clone, Debug)]
 pub struct Effective {
     pub variable: &'static str,
@@ -57,9 +49,8 @@ pub struct Effective {
 /// One component of a kpathsea path value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Component {
-    /// An empty component: the compile-time default path goes here.  satex
-    /// has no separate default beyond the distribution trees the resolver
-    /// already searches, so this contributes no extra directory of its own.
+    /// An empty component, the compile-time default path. It adds no directory:
+    /// the resolver already searches the distribution trees.
     Default,
     Dir {
         path: PathBuf,
@@ -67,11 +58,9 @@ enum Component {
     },
 }
 
-/// Splits a kpathsea path value on [`SEPARATOR`], reading a leading `!!`
-/// (ls-R only) and a trailing `//` (recursive) off each component.  `!!` is
-/// accepted but otherwise has no separate effect: satex's own lookup always
-/// stats the candidate file directly rather than trusting a directory
-/// listing, so there is no faster path to fall back to.
+/// Splits a kpathsea path value on [`SEPARATOR`], reading a leading `!!` and a
+/// trailing `//` off each component. `!!` has no effect: lookup always stats the
+/// candidate directly, never trusting a directory listing.
 fn parse(value: &str) -> Vec<Component> {
     parse_in(value, NATIVE)
 }
@@ -89,16 +78,15 @@ fn parse_in(value: &str, syntax: Syntax) -> Vec<Component> {
             let mut tail = raw.chars().rev();
             let recursive = tail.next().is_some_and(|c| syntax.is_separator(c))
                 && tail.next().is_some_and(|c| syntax.is_separator(c));
-            // Re-collecting components drops the trailing separators while keeping the
-            // drive prefix and root that trimming the string would leave behind.
+            // Collecting keeps a drive prefix and root that trimming the string would break.
             let path: PathBuf = Path::new(raw).components().collect();
             Component::Dir { path, recursive }
         })
         .collect()
 }
 
-/// A component's directories, relative ones resolved against `cwd` — the
-/// build's working directory, not necessarily the document's.
+/// A component's directories, relative ones against `cwd`, the build's working
+/// directory (not necessarily the document's).
 fn expand(component: &Component, cwd: &Path) -> Vec<PathBuf> {
     match component {
         Component::Default => Vec::new(),
@@ -134,10 +122,9 @@ fn build(raw: String, source: Source, variable: &'static str, cwd: &Path) -> Eff
     Effective { variable, raw, source, dirs }
 }
 
-/// `variable`'s effective value: the process environment, then the
-/// project's `latexmkrc`, then its Makefile, then `config_value`
-/// (`paths.<variable>` in `satex.yaml`, itself set with `--set`).  Relative
-/// directories are resolved against `cwd`, the build's working directory.
+/// `variable`'s effective value: the environment, the project's `latexmkrc`, its
+/// Makefile, then `config_value` (`paths.<variable>` in `satex.yaml`, settable with
+/// `--set`). Relative directories resolve against `cwd`.
 pub fn effective(variable: &'static str, project: &Project, config_value: &[String], cwd: &Path) -> Effective {
     if let Ok(value) = std::env::var(variable)
         && !value.is_empty()
@@ -162,10 +149,9 @@ pub struct OutputDir {
     pub dir: PathBuf,
 }
 
-/// The output directory: the project's build files (`$aux_dir`, `$out_dir`,
-/// an `-output-directory=` flag), then `config_value` (`paths.output_directory`
-/// in `satex.yaml`).  `TEXMFOUTPUT` is not read: web2c only uses it to allow
-/// writes, not to search.  Relative values resolve against `cwd`.
+/// The output directory: the project's build files (`$aux_dir`, `$out_dir`, an
+/// `-output-directory=` flag), then `config_value` (`paths.output_directory`).
+/// `TEXMFOUTPUT` is not read: web2c uses it only to allow writes, not to search.
 pub fn output_dir(project: &Project, config_value: &str, cwd: &Path) -> Option<OutputDir> {
     let (raw, source) = project.output_dir().or_else(|| {
         let value = config_value.trim();
@@ -181,27 +167,25 @@ pub fn effective_all(project: &Project, config: &crate::project::config::PathsCo
     VARIABLES.iter().map(|&variable| effective(variable, project, config.get(variable), cwd)).collect()
 }
 
-/// The variables that resolved to something, as `kpsewhich`'s own
-/// environment: a lookup it makes on satex's behalf then honors the same
-/// search satex used, instead of whatever happened to be in the shell.
+/// The resolved variables as `kpsewhich`'s environment, so its lookups use satex's
+/// search and not the shell's.
 pub fn env_vars(effective: &[Effective]) -> Vec<(String, String)> {
     effective.iter().filter(|e| e.source != Source::Unset).map(|e| (e.variable.to_string(), e.raw.clone())).collect()
 }
 
-/// Whether `file` lies in `dir` or below it, however either is written:
-/// both are made absolute against the working directory first, without
-/// resolving symlinks, so `-f main.tex` and a client's link name agree.
+/// Whether `file` lies in `dir` or below it, however written. Both are made absolute
+/// first, without resolving symlinks, so `-f main.tex` and a client's link name agree.
 pub fn within(dir: &Path, file: &Path) -> bool {
-    // Absolute and without `..`, a path's components are its absolute form already: asked per
-    // call of a document command, so neither the working directory nor a copy is taken.
+    // Absolute and without `..`, a path is already its absolute form. This is asked
+    // per document command, so it takes no cwd or copy.
     let plain = |p: &Path| p.is_absolute() && !p.components().any(|c| c == std::path::Component::ParentDir);
     if plain(dir) && plain(file) {
         return file.starts_with(dir);
     }
     // `..` resolved by name: `doc/../lib/x.sty` is not in `doc`.
     let absolute = |p: &Path| {
-        // satex never changes its working directory, so it is asked once: this runs per
-        // command occurrence, and `std::path::absolute` is a `getcwd` system call each time.
+        // satex never changes its working directory, so it is read once: `getcwd` per
+        // command occurrence is too costly.
         static CWD: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
         let p = match (p.is_absolute(), CWD.get_or_init(|| std::env::current_dir().ok())) {
             (false, Some(cwd)) => cwd.join(p),
@@ -227,12 +211,9 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b)
 }
 
-/// The directory `path` lives in, for a document- or project-relative
-/// lookup: `Path::parent()` returns `Some("")`, not `None`, for a bare file
-/// name, so code that does `.unwrap_or_default()` on it silently gets the
-/// empty path instead of falling back to anything. This maps that case (and
-/// `path` having no parent at all, as `/` or `.` do not) to `.`, so the
-/// result always joins or lists correctly against the working directory.
+/// The directory `path` lives in, for a lookup against the working directory. A bare
+/// name gives `Some("")` from `Path::parent()`, which would silently act as the empty
+/// path. That case and a path with no parent (as `/` has) map to `.`.
 pub fn dir_of(path: &Path) -> PathBuf {
     match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
@@ -253,9 +234,8 @@ mod tests {
         parse_in(value, syntax).iter().map(|c| matches!(c, Component::Dir { recursive: true, .. })).collect()
     }
 
-    /// `within` answers alike for a path however it is written: the short way for
-    /// absolute paths without `..` (asked per document call: 3% of a thesis run went
-    /// into making both absolute anew) and the long way agree.
+    /// `within` answers alike for every spelling of a path: the short way for absolute
+    /// paths without `..` (3% of a thesis run went into making both absolute) and the long way agree.
     #[test]
     fn within_is_one_answer_for_every_spelling() {
         let cwd = std::env::current_dir().unwrap();

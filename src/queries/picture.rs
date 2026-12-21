@@ -1,15 +1,12 @@
-//! A picture as the run drew it. pgf's driver draws through `\pdfliteral`,
-//! so the run holds the picture's PDF content operators (PDF 1.7 § 8.5),
-//! read here the way a viewer reads them: the graphics state stack
-//! (`q`, `Q`, `cm`, `w`, `d`, the colors `g`/`G`, `rg`/`RG`, `k`/`K`, `gs` where its name holds an
-//! opacity), path construction (`m`, `l`, `c`, `v`, `y`, `re`, `h`), clipping (`W`, `W*`) and painting
-//! (`S`, `s`, `f`, `F`, `f*`, `B`, `B*`, `b`, `b*`, `n`).
-//! pgf typesets a node's text before it draws the node's frame, so text
-//! stands at the middle of the next shape painted after it, else where
-//! the drawing stands at the end. A box the run put while drawing ([`PLACE`]) moves the
-//! text in it there, its baseline's left end, and a box placing it again moves it on.
-//! What a box drew while it was made for a register ([`BOXED`]) moves with it the same way.
-//! A literal with a number the run did not know is left out, and the picture says it is approximate.
+//! A picture as the run drew it. pgf's driver draws through `\pdfliteral`, so the run holds the picture's
+//! PDF content operators (PDF 1.7 § 8.5), read as a viewer reads them: the graphics state stack (`q`, `Q`,
+//! `cm`, `w`, `d`, colors, `gs` where its name holds an opacity), path construction (`m`, `l`, `c`, `v`,
+//! `y`, `re`, `h`), clipping (`W`, `W*`) and painting (`S`, `s`, `f`, `F`, `f*`, `B`, `B*`, `b`, `b*`, `n`).
+//! pgf typesets a node's text before it draws the node's frame, so text stands at the middle of the next
+//! shape painted after it, else where the drawing stands at the end. A box the run put while drawing
+//! ([`PLACE`]) moves the text in it to its baseline's left end; a box placing it again moves it on. What a
+//! box drew while made for a register ([`BOXED`]) moves with it. A literal with a number the run did not
+//! know is left out, and the picture says it is approximate.
 
 use serde_json::{Value, json};
 
@@ -218,9 +215,8 @@ impl Canvas {
         }
     }
 
-    /// One literal's operators, operands before each. A color stack's
-    /// push saves the colors before its operators set new ones, its pop
-    /// brings them back.
+    /// One literal's operators, operands first. A color stack's push saves the colors before they change,
+    /// and its pop restores them.
     fn run(&mut self, &Literal { at: call, ref text, chars, .. }: &Literal, at: usize) {
         let text = text.as_str();
         self.at = at;

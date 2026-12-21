@@ -1,9 +1,7 @@
-//! l3build: the LaTeX Project's build system, configured by a `build.lua`
-//! beside the sources (l3build manual, `texdoc l3build`, "The build.lua
-//! file").  The file is Lua, so satex runs it: `texlua` evaluates it with
-//! l3build's own `l3build-variables.lua` for the defaults, in a sandbox that
-//! cannot write, run programs or load code, for at most `l3build.seconds`.
-//! Without `texlua`, or past that time, the plain assignments are read instead.
+//! l3build: the LaTeX Project's build system, configured by a `build.lua` beside the sources
+//! (manual: `texdoc l3build`). satex runs the Lua with `texlua` in a sandbox that cannot write,
+//! run programs or load code, for at most `l3build.seconds`. Without `texlua`, or past that time,
+//! only the plain assignments are read.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -40,12 +38,11 @@ pub struct L3build {
 const REPORTED: [&str; 7] =
     ["module", "sourcefiledir", "supportdir", "testfiledir", "checkengines", "stdengine", "typesetexe"];
 
-/// Runs `build.lua` in a table whose unknown globals are a stub that absorbs
-/// every index, call and concatenation, so a configuration written against
-/// l3build's functions (`options`, `uploadconfig`, `target_list`) still
-/// assigns its variables.  Then `l3build-variables.lua` fills in the rest,
-/// as `l3build.lua` does after `dofile("build.lua")`.  Every string or
-/// list-of-strings global is printed; `=` marks one `build.lua` set.
+/// Runs `build.lua` in a table whose unknown globals are a stub that absorbs every index, call and
+/// concatenation, so configuration written against l3build's functions (`options`, `uploadconfig`,
+/// `target_list`) still assigns its variables. Then `l3build-variables.lua` fills in the rest, as
+/// `l3build.lua` does after `dofile("build.lua")`. Every string or list-of-strings global is
+/// printed; `=` marks one `build.lua` set.
 const EVALUATOR: &str = r#"
 local build, defaults = arg[1], arg[2]
 local stub = setmetatable({}, {})
@@ -118,10 +115,9 @@ end
 "#;
 
 impl L3build {
-    /// The configuration of the bundle `dir` belongs to: the `build.lua` in
-    /// it or in the nearest directory above, within the repository, since
-    /// l3build runs from the bundle's main directory while its tests and
-    /// documentation sit below it.
+    /// The configuration of the bundle `dir` belongs to: the `build.lua` in it or the nearest
+    /// directory above, within the repository. l3build runs from the bundle's main directory while
+    /// its tests and documentation sit below it.
     pub fn read(dir: &Path, settings: &crate::project::config::L3buildConfig) -> Option<L3build> {
         let settings = settings.clone();
         if !settings.enabled {
@@ -130,8 +126,8 @@ impl L3build {
         let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         let home = crate::project::paths::home_dir();
         let mut found = None;
-        // Never above the repository, the home directory, or what another
-        // user owns: a build file there is no part of this bundle.
+        // Never above the repository, the home directory, or a directory another user owns: such a
+        // build file is no part of this bundle.
         for ancestor in dir.ancestors().take_while(|a| Some(*a) != home.as_deref() && owned_alike(&dir, a)) {
             if let Some(name) = settings.files.iter().find(|f| ancestor.join(f).is_file()) {
                 found = Some((ancestor, name.as_str()));
@@ -219,9 +215,9 @@ impl L3build {
         normalize(&joined)
     }
 
-    /// Where the files under development are found: the source and support
-    /// directories, and every directory a `sourcefiles` pattern reaches into
-    /// (l3build copies them all flat into one directory before it runs TeX).
+    /// Where the files under development are: the source and support directories, and every
+    /// directory a `sourcefiles` pattern reaches into (l3build copies them flat into one directory
+    /// before it runs TeX).
     pub fn search_paths(&self) -> Vec<PathBuf> {
         let source = self.dir("sourcefiledir");
         let mut out = vec![source.clone()];
@@ -258,10 +254,9 @@ impl L3build {
         out
     }
 
-    /// What unpacking makes: every file the `.ins` batch files in
-    /// `unpackfiles` generate, with the `.dtx` and guards it comes from
-    /// (docstrip.dtx, "The user interface").  A load of one of them reads the
-    /// `.dtx` the way docstrip would extract it.
+    /// What unpacking makes: every file the `.ins` batch files in `unpackfiles` generate, from the
+    /// `.dtx` and guards (docstrip.dtx, "The user interface"). A load of one reads the `.dtx` as
+    /// docstrip would extract it.
     pub fn unpacked(&self) -> BTreeMap<String, (PathBuf, Vec<String>)> {
         let mut out = BTreeMap::new();
         let source = self.dir("sourcefiledir");
@@ -554,7 +549,6 @@ fn term(tokens: &[String], at: &mut usize, lookup: &dyn Fn(&str) -> Option<Var>)
                 Some(Var::Str(s)) => items.push(s),
                 _ => {
                     known = false;
-                    // Skip to the next item.
                     let mut depth = 0usize;
                     while let Some(t) = tokens.get(*at) {
                         match t.as_str() {

@@ -3,9 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-/// The documentation lines of `text`: a `.dtx`'s `%` lines without it, its
-/// code lines empty, a `.tex`'s lines without comments. A `^^A` comment
-/// joins the next line, as its line end is commented out.
+/// The documentation lines of `text`: a `.dtx`'s `%` lines without the `%`, code lines empty,
+/// a `.tex`'s without comments. A `^^A` comment joins the next line, as its line end is commented out.
 pub fn lines(file: &Path, text: &str) -> Vec<String> {
     numbered(file, text).into_iter().map(|(l, _)| l).collect()
 }
@@ -191,8 +190,8 @@ fn command<'a>(rest: &'a str, code: bool, out: &mut String) -> &'a str {
             out.push('…');
             rest
         }
-        // A command the manual's class defines (`\tikzname`, `\xcolor`): shown, not lost from the
-        // sentence. One with an argument (`\Meta{x}`) stands for that argument.
+        // A command the class defines (`\tikzname`, `\xcolor`) is shown, not lost from the sentence.
+        // One with an argument (`\Meta{x}`) stands for it.
         _ if !code && !rest.starts_with('{') => {
             out.push_str(&format!("`\\{name}`"));
             rest
@@ -334,8 +333,7 @@ pub fn is_sentence(s: &str) -> bool {
     starts && s.trim_end().ends_with(['.', '!', '?', ':', '…']) && s.split_whitespace().count() > 1
 }
 
-/// Whether the prose starts on the usage line itself (`\cmd{\blindtext}\oarg{x} create a text. The`): two words in a
-/// row follow the usage at the line's start.
+/// Whether prose starts on the usage line itself (`\cmd{\blindtext}\oarg{x} create a text. The`): two words follow the usage.
 fn described(line: &str, usage: &str) -> bool {
     let line = render(line, true);
     let Some(after) = line.trim_start().strip_prefix(usage) else { return false };

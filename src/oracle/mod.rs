@@ -428,8 +428,7 @@ pub fn generate(seed: u64, statements: usize) -> String {
     if typeset {
         out.push_str("\\font\\tenrm=cmr10 \\tenrm ");
     }
-    // Pages: an output routine that counts its runs in `\count5`, fired by
-    // a forced break or by a page that fills `\vsize` (tex.web §§ 1005, 1012).
+    // Output routine counting its runs in `\count5`, fired by a forced break or a full page (tex.web §§ 1005, 1012).
     let paged = rng.below(3) == 0;
     if paged {
         out.push_str(&format!(

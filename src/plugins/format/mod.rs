@@ -1,5 +1,5 @@
-//! Output formats.  Each one renders the records a command produced; adding
-//! one is a variant and a `render` arm.
+//! Output formats. Each renders the records a command produced. Adding one is a
+//! variant and a `render` arm.
 
 use clap::ValueEnum;
 

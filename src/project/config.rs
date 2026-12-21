@@ -20,10 +20,9 @@ impl Num for bytesize::ByteSize {
     }
 }
 
-/// Declares `Limits` once: the struct (with serde and docs), `Default`, the name lookup
-/// [`Limits::value`] and the [`Limits::is_precision`] test. `=> precision` marks a limit
-/// that trades precision for a bounded search. `//` notes go before the `///` docs
-/// because `satex-doc` reads the docs out of this source.
+/// Declares `Limits` once: struct, `Default`, [`Limits::value`] and [`Limits::is_precision`].
+/// `=> precision` marks a limit that trades precision for a bounded search. `//` notes go
+/// before the `///` docs because `satex-doc` reads the docs from this source.
 macro_rules! limits {
     ($(#[$sm:meta])* pub struct $S:ident { $($(#[$m:meta])* pub $f:ident : $t:ty = $d:expr $(=> $p:ident)?,)* }) => {
         $(#[$sm])*
@@ -55,53 +54,50 @@ macro_rules! limits {
 }
 
 limits! {
-/// What bounds the analysis: reaching one stops that part of the run and
-/// records an [`Imprecision`](crate::analysis::facts::Severity::Imprecision), so no
-/// input can make satex loop or run out of memory.
+/// What bounds the analysis. Reaching a limit stops that part of the run and records an
+/// [`Imprecision`](crate::analysis::facts::Severity::Imprecision), so no input can make satex
+/// loop or run out of memory.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
         /// Tokens the document may digest, and the kernel on top of that.
     pub steps: u64 = 4_000_000_000,
-        /// Tokens one trial run of a command may read when a hover learns what it does: a sectioning
-        /// command takes a few thousand, hyperref's `\GetTitleString` a million. Eight runs answer one
-        /// question at most.
+        /// Tokens one trial run of a command may read when a hover learns what it does. A sectioning
+        /// command takes a few thousand, hyperref's `\GetTitleString` a million. Eight runs answer
+        /// one question at most.
     pub probe_steps: u64 = 2_000_000,
-        /// Packages a write may try for a name it adds that the run lacks, most loaded first, each a
-        /// small run of the call ([`crate::linter::shared::provider_for`]). 0: the most loaded, untried.
+        /// Packages a write may try for a name the run lacks, most loaded first, each as a small run
+        /// of the call ([`crate::linter::shared::provider_for`]). 0 takes the most loaded untried.
     pub provider_probes: u32 = 4,
     // Measured: tikz with a `\node` reads 8M tokens on a cold cache.
-        /// Tokens one such run may read: past them the package counts as not taking the call. The
-        /// probe's bound, the same on every machine; `probe_seconds` only stops a stuck one.
+        /// Tokens one such run may read. Past them the package counts as not taking the call. The
+        /// same on every machine; `probe_seconds` only stops a stuck run.
     pub provider_steps: u64 = 100_000_000,
-    // The real expl3 reads the Unicode data files while the kernel
-    // is built; that is done once and then cached.
+    // The real expl3 reads the Unicode data files while the kernel is built, once, then cached.
     pub format_steps: u64 = 9_000_000_000,
     // Measured on TeX Live 2026: the heaviest line takes 30M steps with pdfTeX, 32M with XeTeX
     // and 3M with LuaTeX.
-        /// [`Limits::line_steps`] while the kernel is read. A line past it ends the kernel: its
+        /// [`Limits::line_steps`] while the kernel is read. A line past it ends the kernel, as its
         /// rest would be read without what the line defines. 0 turns it off.
     pub format_line_steps: u64 = 128_000_000,
         /// How deep `\input` may nest.
     pub file_depth: u16 = 64,
-        /// How often a macro may re-enter itself, and how often one call site may
-        /// expand without the source moving on: TeX loops are tail recursive.
+        /// How often a macro may re-enter itself, and one call site expand without the source
+        /// moving on. TeX loops are tail recursive.
     pub expansion_depth: u16 = 512,
-    // Measured: kernel helpers (`\hexnumber@`, expl3 mappings) and
-    // pgfkeys over a long `\tikzset` list re-expand one site this often
-    // without looping.
+    // Measured: kernel helpers (`\hexnumber@`, expl3 mappings) and pgfkeys over a long `\tikzset`
+    // list re-expand one site this often without looping.
     pub site_expansions: u32 = 16_384,
-    // Measured: the heaviest line of a long thesis takes 34-67M
-    // steps (about 30 s); a stuck line costs at most 3 times this.
-        /// Steps the run may spend while it reads one source line (the
-        /// innermost file's line, where a cache replay counts for none) before
-        /// the expansion above that line is cut: what it wrote is widened, an
-        /// unknown token stands for the rest, and the line reads on. Every later
-        /// overrun skips the rest of the line. The run stops only with no line
-        /// left to skip to. The termination guard. 0 turns it off.
+    // Measured: the heaviest line of a long thesis takes 34-67M steps (about 30 s); a stuck
+    // line costs at most 3 times this.
+        /// Steps the run may spend on one source line (the innermost file's line, a cache replay
+        /// counts none) before the expansion above it is cut. What it wrote is widened, an unknown
+        /// token stands for the rest, and the line reads on. Every later overrun skips the rest of
+        /// the line. The run stops only with no line left to skip to. The termination guard. 0
+        /// turns it off.
     pub line_steps: u64 = 500_000_000,
-        /// [`Limits::line_steps`] once the document's body has begun, where a line
-        /// typesets rather than loads. 0: the same.
+        /// [`Limits::line_steps`] once the document body has begun, where a line typesets rather
+        /// than loads. 0 keeps `line_steps`.
     pub text_line_steps: u64 = 128_000_000,
         /// `site_forks` inside a value scan, as a factor: its arms join where the scan ends.
     pub scan_site_factor: u32 = 16,
@@ -112,122 +108,111 @@ pub struct Limits {
     pub output_forks: u64 = 0,
         /// Overruns of one line's budget before the run stops: the hard bound of the guard.
     pub line_overruns: u32 = 16,
-    // Measured on a thesis stalled at 60 waiting paths: an entry walked
-    // takes ~300 ns, a step ~150 ns, so one entry costs at least a step.
-        /// Map entries a join, compare or resume of paths walks, and tokens a
-        /// loop of groups hulls, per step charged to the line: work between steps
-        /// counts against `line_steps` too.
+    // Measured on a thesis stalled at 60 waiting paths: an entry walked takes ~300 ns, a step
+    // ~150 ns, so one entry costs at least a step.
+        /// Map entries a join, compare or resume of paths walks, and tokens a loop of groups hulls,
+        /// per step charged to the line. Work between steps counts against `line_steps` too.
     pub walk_per_step: u64 = 1,
     // Real walks open a few dozen texts in a step; past this many they take ~0.1 s.
-        /// Texts the walks inside one step may open (macro bodies, one-of members): past them a
-        /// walk reads what is left as unknown. A walk is not a step, so it is bounded here.
+        /// Texts the walks inside one step may open (macro bodies, one-of members). Past them a
+        /// walk reads the rest as unknown. A walk is not a step, so it is bounded here.
     pub walk_texts: u64 = 100_000,
-    // Measured: a `\newlabel` or `\@writefile` line takes a few
-    // thousand steps; one of unknown text may take any number.
-        /// Steps a line a run wrote may take where satex replays it to see
-        /// what it names (labels, keys). Past them that line names nothing.
+    // Measured: a `\newlabel` or `\@writefile` line takes a few thousand steps; one of unknown
+    // text may take any number.
+        /// Steps a written line may take when satex replays it to see what it names (labels,
+        /// keys). Past them the line names nothing.
     pub replay_steps: u64 = 50_000,
-    // Measured: the kernel's own `\if` chains report a handful of
-    // the same gap while they are still making progress, and no
-    // document needed more than a few before the path repeated
-    // itself.
-        /// How often one construct satex cannot follow may be met at one place
-        /// before the expansion it is in is given up the same way. A path that
-        /// fails at a site once fails there again on every round, so counting
-        /// the failure into the millions says nothing the first one did not.
+    // Measured: the kernel's own `\if` chains report a handful of the same gap while still
+    // progressing, and no document needed more than a few before the path repeated.
+        /// How often one construct satex cannot follow may be met at one place before the
+        /// expansion it is in is given up. A path that fails at a site once fails there on every
+        /// round, so counting into the millions says nothing the first failure did not.
     pub repeat_failures: u32 = 8,
-        /// Wall-clock seconds a run may take before it stops and says so; 0 for
-        /// no limit. Like `memory`, it never changes where a path is cut before that stop.
+        /// Wall-clock seconds a run may take before it stops and says so; 0 for no limit. Like
+        /// `memory`, it never changes where a path is cut before that stop.
     pub seconds: u64 = 600,
-        /// Seconds a run waits for another process that builds the same cache before it builds
-        /// the cache itself. The wait counts toward no step budget, so it is bounded here.
+        /// Seconds a run waits for another process building the same cache before it builds the
+        /// cache itself. The wait counts toward no step budget, so it is bounded here.
     pub lock_seconds: u64 = 60,
         /// Wall-clock seconds one probe document may take (a package tried for a command the run
-        /// lacks): a backstop past `provider_steps`. A probe it stops counts as untried, and is
+        /// lacks), a backstop past `provider_steps`. A stopped probe counts as untried and is
         /// tried again by a later ask. 0 for no limit.
     pub probe_seconds: u64 = 20,
-        /// How many undecided `\if` one command may split into paths. Past them
-        /// the command's result is unknown text, reported as an `assumption`.
-        /// Higher keeps more combinations apart and costs time.
+        /// How many undecided `\if` one command may split into paths. Past them the result is
+        /// unknown text, reported as an `assumption`. Higher keeps more combinations apart and
+        /// costs time.
     pub choices: u16 = 8 => precision,
-        /// How many paths one place in a source line may start, counted over all
-        /// paths. Past them an `\if` there is no longer followed both ways: the
-        /// run takes the effects either branch may have (`site-forks-widened`).
-        /// Lower finishes a `\foreach` with unknown bounds sooner but knows less.
-        /// 0 turns it off.
+        /// How many paths one place in a source line may start, over all paths. Past them an `\if`
+        /// there is no longer followed both ways: the run takes the effects either branch may have
+        /// (`site-forks-widened`). Lower finishes a `\foreach` with unknown bounds sooner but
+        /// knows less. 0 turns it off.
     pub site_forks: u32 = 64 => precision,
-    // Measured: `\the` of a count below 1000 reads apart into one,
-    // two and three digits (pgfmath's octal path, a false error
-    // when merged); a 24-bit random number into eight would fork
-    // past `site_forks`.
-        /// How many digit counts a number of unknown digits is read apart into,
-        /// one path each, when TeX reads it digit by digit (`\the\count` of
-        /// 0..214: one, two, three digits). Past them the longer counts are
-        /// one path whose count stays open. Higher is more precise where code
-        /// compares or prints the count, and forks more for wide ranges
+    // Measured: `\the` of a count below 1000 reads apart into one, two and three digits
+    // (pgfmath's octal path, a false error when merged); a 24-bit random number into eight would
+    // fork past `site_forks`.
+        /// How many digit counts a number of unknown digits is read apart into, one path each,
+        /// when TeX reads it digit by digit (`\the\count` of 0..214: one, two, three digits). Past
+        /// them the longer counts are one path whose count stays open. Higher is more precise
+        /// where code compares or prints the count, and forks more for wide ranges
         /// (`\int_rand:n {16777215}`).
     pub digit_lengths: u8 = 3 => precision,
     // `\list` sets one line per nesting level, wrapfig a few dozen.
-        /// How many lines of a `\parshape` satex keeps, each its indent and
-        /// length. TeX reads every line the count names (tex.web § 1248). The
-        /// lines past these are read but unknown. A count no budget reads
-        /// to its end leaves the shape unknown. Higher keeps long shapes.
+        /// How many lines of a `\parshape` satex keeps, each its indent and length. TeX reads
+        /// every line the count names (tex.web § 1248). Lines past these are read but unknown. A
+        /// count no budget reads to its end leaves the shape unknown. Higher keeps long shapes.
     pub parshape_lines: u32 = 64 => precision,
-        /// How many alternative paths satex keeps at once. Past them the two
-        /// oldest at one place are merged into one. Higher is more precise,
-        /// slower and takes more memory.
+        /// How many alternative paths satex keeps at once. Past them the two oldest at one place
+        /// merge. Higher is more precise, slower and takes more memory.
     pub paths: u16 = 16 => precision,
-        /// Paths one drive keeps waiting before it joins those that stand
-        /// alike (one source position, the same conditionals, groups and
-        /// scans): what their token lists differ in becomes one token that
-        /// stands for either text.
+        /// Paths one drive keeps waiting before it joins those that stand alike (one source
+        /// position, the same conditionals, groups and scans). What their token lists differ in
+        /// becomes one token standing for either text.
     pub alike: u16 = 8,
-        /// Loop heads at one place kept apart because the paths differ in code
-        /// they will still run (an operation stacked or not) before they are
-        /// joined after all. Halved under time pressure.
+        /// Loop heads at one place kept apart because the paths differ in code they will still
+        /// run (an operation stacked or not) before they are joined. Halved under time pressure.
     pub heads_apart: u16 = 32,
-        /// How often one command may split the run per meaning of a name that
-        /// has several, such as `\x` defined differently in two branches. Past
-        /// them, and with 0, the name reads as unknown.
+        /// How often one command may split the run per meaning of a name with several, such as
+        /// `\x` defined differently in two branches. Past them, and with 0, the name reads as
+        /// unknown.
     pub meaning_splits: u16 = 4 => precision,
-        /// How many rounds a loop is followed exactly before values that still
-        /// change become ranges (SEMANTICS § 14). A `\loop` counting to an
-        /// unknown bound has its counter as a range after these rounds.
+        /// How many rounds a loop is followed exactly before values that still change become
+        /// ranges (SEMANTICS § 14). A `\loop` counting to an unknown bound has a range counter
+        /// after these rounds.
     pub widen_after: u16 = 3 => precision,
-        /// How often calls at one place may enter a loop afresh before every further entry counts as a
-        /// pass of it, so the loop is summarized: sibling calls on one line (`\int_to_Hex:n` seven
-        /// times in an `\edef`) stay exact up to this.
+        /// How often calls at one place may enter a loop afresh before further entries count as
+        /// passes of it and the loop is summarized. Sibling calls on one line (`\int_to_Hex:n`
+        /// seven times in an `\edef`) stay exact up to this.
     pub loop_entries: u16 = 256,
         /// How often a call met in a copy of its caller's text (beamer's slides of one frame, an
-        /// enclosing loop's next pass) counts as another call before such copies are passes of the
-        /// loop, so a body replayed per pass (`\foreach`) is summarized.
+        /// enclosing loop's next pass) counts as another call before such copies are loop passes,
+        /// so a body replayed per pass (`\foreach`) is summarized.
     pub loop_copies: u16 = 2,
-        /// How many runs of the build (latexmk's rounds) the analysis takes to
-        /// reach the files' fixpoint. Past them what still changes is unknown.
-        /// 1 runs once, with no file of an earlier run.
+        /// How many runs of the build (latexmk's rounds) the analysis takes to reach the files'
+        /// fixpoint. Past them what still changes is unknown. 1 runs once, with no file of an
+        /// earlier run.
     pub build_runs: u16 = 5,
-        /// The build run after which a file whose lines two runs in a row changed is read as the join
-        /// of both texts (the first run's lines count as changed). 3 lets a number that hangs on a
-        /// page (a figure counted per page, a `varioref` page) settle in the fourth run exact, as
-        /// pdflatex's. At 2 its third run widened it and the last runs read intervals in names.
-        /// 1 widens what the second run changed: a run fewer, less exact.
+        /// The build run after which a file whose lines two runs in a row changed is read as the
+        /// join of both texts (the first run's lines count as changed). 3 lets a number that hangs
+        /// on a page (a figure counted per page, a `varioref` page) settle exactly in the fourth
+        /// run, as pdflatex does. At 2 the third run widened it and the last runs read intervals
+        /// in names. 1 widens what the second run changed: a run fewer, less exact.
     pub build_widen_after: u16 = 3,
-        /// How deep a macro that calls itself while an `\if` is undecided is
-        /// followed before the recursion is assumed to end there.
+        /// How deep a macro that calls itself under an undecided `\if` is followed before the
+        /// recursion is assumed to end.
     pub recursion_depth: u16 = 100 => precision,
-        /// How many loops one run remembers with their merged states. Past
-        /// them the oldest is forgotten, and summarized when it comes back.
+        /// How many loops one run remembers with their merged states. Past them the oldest is
+        /// forgotten and summarized when it returns.
     pub loop_heads: u16 = 512 => precision,
-        /// After this many runs of one call at one place, a call with unknown
-        /// arguments reuses their merged result instead of running again.
-        /// `\pgfmathparse{\x}` with an unknown `\x` is then one step. 0 never does.
+        /// After this many runs of one call at one place, a call with unknown arguments reuses
+        /// their merged result instead of running again, so `\pgfmathparse{\x}` with an unknown
+        /// `\x` is one step. 0 never does.
     pub call_summary_after: u16 = 2 => precision,
         /// How often a macro that peels unknown text may split one rest it put
         /// back at a delimiter before the rest counts as holding no more.
     pub rest_splits: u16 = 8 => precision,
-        /// How many undecided choices one number scan may meet, replays and the
-        /// scans inside it counted, before the expansion around it is cut
-        /// (`\romannumeral` around a computation on unknown digits). 0 never.
+        /// How many undecided choices one number scan may meet, replays and inner scans counted,
+        /// before the expansion around it is cut (`\romannumeral` around a computation on unknown
+        /// digits). 0 never.
     pub scan_forks: u32 = 64 => precision,
         /// How many runs on different arguments teach what a definition's
         /// calls leave, with `analysis.assume_call_learned_effect`. 0 never.
@@ -235,20 +220,21 @@ pub struct Limits {
         /// How many undecided choices a run of a definition that was taught
         /// may meet before it ends with the learned effect.
     pub call_learn_forks: u32 = 2 => precision,
-        /// A main-loop call that ran this many steps cleanly keeps its effect:
-        /// a later call of the same code on the same arguments, while every
-        /// name the run read holds what it held, applies it. 0 never.
+        /// A main-loop call that ran this many steps cleanly keeps its effect. A later call of the
+        /// same code on the same arguments applies it while every name the run read holds what it
+        /// held. 0 never.
     pub call_memo_steps: u32 = 100,
         /// A run longer than this keeps no effect, and stops being recorded.
     pub call_memo_longest: u64 = 200_000,
-        /// Sites a recorded run may meet (a site met again right away once) before it keeps nothing and stops being recorded.
+        /// Sites a recorded run may meet (a site met again right away counts once) before it keeps
+        /// nothing and stops being recorded.
     pub call_memo_uses: u32 = 65_536,
-        /// Writes logged since the last token read from a file before the log
-        /// is folded to one entry per name and group depth.
+        /// Writes logged since the last token read from a file before the log is folded to one
+        /// entry per name and group depth.
     pub write_log: u64 = 1 << 20,
-        /// Runs of one definition that may stay below `call_memo_steps` or
-        /// unclean before its calls are no longer recorded, until it is probed
-        /// again after `probes << n` such calls (`n`: times it ran out).
+        /// Runs of one definition that may stay below `call_memo_steps` or unclean before its
+        /// calls are no longer recorded, until probed again after `probes << n` such calls (`n`:
+        /// times it ran out).
     pub call_memo_probes: u16 = 8,
         /// Lookups of one definition's kept effects that may find none in a row before its calls
         /// are no longer recorded or looked up, probed again as `call_memo_probes` says. 0 never.
@@ -275,10 +261,9 @@ pub struct Limits {
         /// path is ended (the only path is summarized instead): TeX repeats
         /// that state forever; 0 never ends one.
     pub cycle_after: u16 = 2,
-        /// How many steps a lone path on known values may run while no source is read
-        /// before the call sites' loop checks watch it, from then on in windows of a share of
-        /// the stretch. TeX runs such a path as satex does, so the checks only end a loop TeX
-        /// never leaves, later. 0 = always.
+        /// How many steps a lone path on known values may run while no source is read before the
+        /// call sites' loop checks watch it, then in windows of a share of the stretch. The checks
+        /// only end a loop TeX never leaves, later. 0 watches always.
     pub loop_watch_after: u64 = 1_000,
         /// How many possible meanings a name keeps after branches merge. Past
         /// them its meaning is unknown.
@@ -289,40 +274,32 @@ pub struct Limits {
         /// How many names a join pairs at most: past them the rest are joined
         /// apart, as unpaired names are.
     pub join_names: u16 = 64,
-        /// How many control sequences typed unknown text names: a widened
-        /// list of names (`\@elt\bx@A…`) keeps which it may hold. Past them
-        /// it may hold any control sequence. Also how many names with a
-        /// meaning a definition of a name of unknown text may reach (each may
-        /// then mean it too): past them the name is assumed to be a new one.
+        /// How many control sequences typed unknown text names: a widened list of names
+        /// (`\@elt\bx@A…`) keeps which it may hold. Past them it may hold any control sequence.
+        /// Also how many names with a meaning a definition of a name of unknown text may reach
+        /// (each may then mean it too). Past them the name is assumed new.
     pub text_names: u16 = 64,
-        /// How many exact values a count or length keeps after branches merge.
-        /// Past them only its range is kept, so `{1, 5}` becomes `1..5`. Also
-        /// the places an `\openin` stream keeps apart (texts and their lines)
-        /// before it is unknown.
+        /// How many exact values a count or length keeps after branches merge. Past them only its
+        /// range is kept, so `{1, 5}` becomes `1..5`. Also the places an `\openin` stream keeps
+        /// apart (texts and their lines) before it is unknown.
     pub value_set: u16 = 8 => precision,
-        /// How many members a join leaves a number with as a set once
-        /// intervals are among them (`{[0,10], [100,120]}`) before only their
-        /// hull is kept.
+        /// How many members a join leaves a number with as a set once intervals are among them
+        /// (`{[0,10], [100,120]}`) before only their hull is kept.
     pub interval_set: u16 = 4,
-        /// A fallback, off by default: past this percentage of `steps`, and
-        /// again at each further third of what is left, the limits that only
-        /// cost time (paths, sets, choices, loop and recursion widening, call
-        /// summaries, `site_forks`, `line_steps`) are halved, so the run
-        /// degrades its precision and finishes (`precision-degraded`); 100
-        /// never degrades. Steps are counted the same on every machine, so the
-        /// result does not depend on its speed. Seconds and memory never steer
-        /// the run: they only stop it.
+        /// A fallback, off by default. Past this percentage of `steps`, and again at each further
+        /// third of what is left, the limits that only cost time (paths, sets, choices, loop and
+        /// recursion widening, call summaries, `site_forks`, `line_steps`) are halved, so the run
+        /// loses precision and finishes (`precision-degraded`). 100 never degrades. Steps count
+        /// the same on every machine, so the result does not depend on speed. Seconds and memory
+        /// never steer the run, they only stop it.
         #[serde(deserialize_with = "percent")]
     pub degrade_at_percent: u8 = 100,
-    // A `Token` is 16 bytes, so a million of them is 16 MiB: enough
-    // for any argument an expansion really writes, and far below
-    // `memory`.
-        /// Tokens one expansion may add, and tokens one undecided conditional may
-        /// copy into its arms. TeX has no such limit: these only keep one
-        /// pathological read from taking all of `memory`. `steps`, `held_tokens`
-        /// and the recursion widening make a run terminate.
-        /// Only tokens an expansion produces count: an argument scan or a skipped
-        /// arm expands nothing, so it reads only what is already held or a file,
+    // A `Token` is 16 bytes, so a million of them is 16 MiB: enough for any argument an
+    // expansion really writes, and far below `memory`.
+        /// Tokens one expansion may add, and tokens one undecided conditional may copy into its
+        /// arms. TeX has no such limit: these only keep one pathological read from taking all of
+        /// `memory`. `steps`, `held_tokens` and the recursion widening make a run terminate. Only
+        /// tokens an expansion produces count: an argument scan or a skipped arm expands nothing,
         /// and a long argument is shared, not copied, into a replacement text.
     pub expansion_tokens: usize = 1_048_576,
     pub conditional_tokens: usize = 1_048_576,
@@ -338,9 +315,9 @@ pub struct Limits {
         /// words are hyphenated for its marks and its line breaks, and words recur. Memory only.
     pub hyph_words: usize = 50_000,
         /// Items of the lists the run records to break lines and set boxes
-        /// (`crate::engine::linebreak::Arena`, where equal lists share theirs). Past it a list is not
-        /// recorded. Past half of it a run after an edit keeps its own numbering (`Arena::grown`):
-        /// it cannot take the last run's rest and runs to the document's end.
+        /// (`crate::engine::linebreak::Arena`, where equal lists share theirs). Past it a list is
+        /// not recorded. Past half of it a run after an edit keeps its own numbering
+        /// (`Arena::grown`), cannot take the last run's rest and runs to the document's end.
     pub list_items: usize = 1 << 23,
         /// Items of one recorded list (a paragraph, a box, the page's marks). Past it that list is
         /// not recorded: its lines and size stay unknown.
@@ -365,22 +342,20 @@ pub struct Limits {
         /// Entries on the save stack: one per assignment a group may have to undo
         /// (tex.web § 268).
     pub save_stack: usize = 2_000_000,
-    // Enough for the kernel and a large document several times over,
-    // and small enough that a runaway run dies before the machine
-    // starts swapping.
-        /// What this run may hold at once, written the way `ulimit` takes it
-        /// (`512M`, `4GiB`). Zero lifts the limit. Only the `satex` binary counts
-        /// allocations, so a library user gets no limit.
+    // Enough for the kernel and a large document several times over, small enough that a
+    // runaway run dies before the machine swaps.
+        /// What this run may hold at once, written as `ulimit` takes it (`512M`, `4GiB`). Zero
+        /// lifts the limit. Only the `satex` binary counts allocations, so a library user gets no
+        /// limit.
     pub memory: bytesize::ByteSize = bytesize::ByteSize::gib(8),
-        /// What the checkpoints a run keeps for its reruns may copy together.
-        /// Past it every other one goes, as past their number. Zero: only
-        /// their number bounds them. The ones where the document begins stay
-        /// outside it. Results never depend on it, only how far back a rerun
-        /// resumes.
+        /// What the checkpoints a run keeps for its reruns may copy together. Past it every other
+        /// one goes, as past their number. Zero leaves only their number as the bound. The ones
+        /// where the document begins stay outside it. Results never depend on it, only how far
+        /// back a rerun resumes.
     pub checkpoint_memory: bytesize::ByteSize = bytesize::ByteSize::gib(1),
         /// What the checkpoints kept on disk for the next process may take together, in the cache
-        /// directory: a run from the command line then resumes after an edit as one in the editor
-        /// does. The least recently used document's go first. Zero keeps none on disk.
+        /// directory, so a command-line run resumes after an edit as the editor does. The least
+        /// recently used document's go first. Zero keeps none on disk.
     #[serde(serialize_with = "user_only")]
     pub checkpoint_disk: bytesize::ByteSize = bytesize::ByteSize::gib(4),
         /// The steps of a run, those served from caches among them, from which on its checkpoints
@@ -396,14 +371,13 @@ pub struct Limits {
         /// After an edit's line: one kept checkpoint past each of this many pages
         /// shipped, where the next edit's run may meet this one.
     pub checkpoints_after_edit: u32 = 2,
-        /// After an edit where the last run kept no checkpoint nearby, the text before the
-        /// edit is run again from the checkpoint before it to place some: at the edit and
-        /// past it, where the run of the new text may meet the last one. At most this many
-        /// steps past the edit's line.
+        /// After an edit where the last run kept no checkpoint nearby, the text before the edit is
+        /// run again from the checkpoint before it to place some, at the edit and past it, where
+        /// the run of the new text may meet the last one. At most this many steps past the edit's
+        /// line.
     pub checkpoint_meet_steps: u64 = 1 << 22,
-        /// Threads any parallel work may use; 0 lets satex choose. The
-        /// interpreter runs on one thread because TeX's state is one machine, so
-        /// this bounds the file walks around it.
+        /// Threads any parallel work may use; 0 lets satex choose. The interpreter runs on one
+        /// thread because TeX's state is one machine, so this bounds the file walks around it.
     pub threads: usize = 0,
         /// How much the caches in the cache directory may take together.
         /// The least recently used go first. Zero lifts the bound.
@@ -548,12 +522,11 @@ pub fn record_style_choice(dir: &Path, code: &str, choice: StyleChoice) -> Resul
     Ok(path)
 }
 
-/// Records `value` for the scalar `key` under the nested mappings `path`
-/// in the config file at `file`, made if missing, comments kept.
-/// The file is replaced whole (a temporary renamed over it), so a killed
-/// run never leaves half of it. Writers take turns on a lock beside it. A
-/// symlinked file stays a link (its target is replaced), and its
-/// permissions and line endings stay.
+/// Records `value` for the scalar `key` under the nested mappings `path` in the config file at
+/// `file`, made if missing, comments kept. The file is replaced whole (a temporary renamed over
+/// it), so a killed run never leaves half of it. Writers take turns on a lock beside it. A
+/// symlinked file stays a link (its target is replaced), and its permissions and line endings
+/// stay.
 pub fn record_scalar(file: &Path, path: &[&str], key: &str, value: &str) -> Result<(), String> {
     let file = &std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     fn at(p: &Path) -> impl Fn(std::io::Error) -> String + '_ {
@@ -605,10 +578,9 @@ fn unfold(line: &str, name: &str, indent: &str) -> Option<Vec<String>> {
     Some(lines)
 }
 
-/// The lines of `text`, and the block of the nested mappings `path` in them:
-/// its first line, its end and its indent. A missing mapping is added, one
-/// written inline is unfolded into a block ([`unfold`]). `None` when it
-/// cannot be.
+/// The lines of `text` and the block of the nested mappings `path` in them: first line, end and
+/// indent. A missing mapping is added, an inline one unfolded ([`unfold`]). `None` when neither
+/// works.
 fn block(text: &str, path: &[&str]) -> Option<(Vec<String>, usize, usize, String)> {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let (mut from, mut end, mut indent) = (0, lines.len(), String::new());
@@ -662,11 +634,9 @@ fn with_scalar(text: &str, path: &[&str], key: &str, value: &str) -> Option<Stri
     Some(lines.join("\n") + "\n")
 }
 
-/// `text` with `item` in the flow list of `key` (or `key+`), under the
-/// nested mappings `path` (outermost first, maybe empty). A missing
-/// mapping or list is added, the list as `key+`, so it extends what other
-/// layers set. `None` when the key is there but not as a one-line `[…]`
-/// list, or a mapping on the path is written inline.
+/// `text` with `item` in the flow list of `key` (or `key+`) under the mappings `path`. A missing
+/// mapping or list is added, the list as `key+` so it extends what other layers set. `None` when
+/// the key is not a one-line `[…]` list, or a mapping on the path is inline.
 fn with_listed(text: &str, path: &[&str], key: &str, item: &str) -> Option<String> {
     let (mut lines, from, end, indent) = block(text, path)?;
     let found = (from..end).find(|&i| {
@@ -2326,20 +2296,20 @@ pub struct Cache {
     /// Keep each document's whole analysis: a rerun of a document whose
     /// text, settings and every file it read are unchanged executes nothing.
     pub document: bool,
-    /// A build's rerun goes on from a later state of the last run once its own state equals the last
-    /// run's, apart from names and streams the stretch between neither read nor wrote: past a build
-    /// file the preamble read (a note column's `.slnc`), or in the body up to the next read of a
-    /// label the `.aux` changed (`analysis::machine::Checkpoints`).
+    /// A build's rerun goes on from a later state of the last run once its own state equals the
+    /// last run's, apart from names and streams the stretch between neither read nor wrote. That
+    /// is past a build file the preamble read (a note column's `.slnc`), or in the body up to the
+    /// next read of a label the `.aux` changed (`analysis::machine::Checkpoints`).
     pub rejoin: bool,
     /// The most vertices a rerun's state may hold to rejoin a last run that numbered its vertices
     /// otherwise (a build file read before gave more or fewer). Such a rejoin writes both states
     /// anew under this run's numbers, which costs time and memory by their size. 0: never.
     pub rejoin_apart: u32,
     /// The fewest steps of the last run that may be left to skip for a run to look for a way into
-    /// it: comparing two states, numbering a rerun's vertices as the last run's and running the old
-    /// text again around an edit each cost by the state's size, which the steps saved must pay for.
-    /// 0: always look. The language server and `--watch` always do: states placed around an edit
-    /// serve the next ones there.
+    /// it. Comparing two states, numbering a rerun's vertices as the last run's and running the
+    /// old text again around an edit each cost by the state's size, which the steps saved must
+    /// pay for. 0 always looks. The language server and `--watch` always do, as states placed
+    /// around an edit serve the next ones there.
     pub rejoin_steps: u64,
     /// Experimental: a file an `\\input` or `\\include` reads between paragraphs is kept as a package is
     /// (its reads and its effect, in segments) and served where the state agrees with what it read.
@@ -2404,11 +2374,11 @@ pub struct AnalysisConfig {
     /// Assumes the build sees this machine's environment variables, as
     /// Lua's `os.getenv` reads them. `false` makes every variable unknown.
     pub assume_environment: bool,
-    /// Assumes pages break only where something forces it (`\clearpage`,
-    /// `\newpage`, `\end`). `false` also follows a page break wherever the
-    /// page may have filled, one path each way. A page past `\vsize` stands for
-    /// several of TeX's: a `\vsplit` in its output routine leaves nothing over.
-    /// The glue on a page stretches and shrinks by no less than nothing and no more than `\vsize`.
+    /// Assumes pages break only where something forces it (`\clearpage`, `\newpage`, `\end`).
+    /// `false` also follows a page break wherever the page may have filled, one path each way. A
+    /// page past `\vsize` stands for several of TeX's: a `\vsplit` in its output routine leaves
+    /// nothing over. The glue on a page stretches and shrinks by no less than nothing and no
+    /// more than `\vsize`.
     pub assume_forced_page_breaks: bool,
     /// A choice undecided while a page is made takes one arm ([`crate::analysis::machine::Machine`]'s `page_arm`).
     pub assume_page_one_arm: bool,
@@ -2428,10 +2398,9 @@ pub struct AnalysisConfig {
     /// unknown text then writes unknown text, on one path, reported as an
     /// `assumption`. `false` wraps it for real, a path per way it may wrap.
     pub assume_messages_output_only: bool,
-    /// Assumes a `\catcode` through a character satex could not pin down
-    /// (a summarized loop's counter) never names a structural character,
-    /// one of category neither letter nor other (`\ { } % $ & # ^ _`,
-    /// space, end of line, active). Reported as `unknown-char-catcode`.
+    /// Assumes a `\catcode` through a character satex could not pin down (a summarized loop's
+    /// counter) never names a structural character, one of category neither letter nor other
+    /// (`\ { } % $ & # ^ _`, space, end of line, active). Reported as `unknown-char-catcode`.
     /// `false` lets it reach them: the reader splits a path per category.
     pub assume_unknown_char_catcode: bool,
     /// Assumes a call whose run keeps forking on unknown values leaves what
@@ -2856,13 +2825,12 @@ impl Engine {
         Self::PROGRAMS.iter().find(|(p, _)| *p == name).map(|(_, e)| *e)
     }
 
-    /// The programs a magic comment or a build may name, with the engine
-    /// each drives. `latex` and `etex` run pdfTeX writing DVI (TeX Live's
-    /// `fmtutil.cnf`); `tex` is Knuth's TeX, which has no format for LaTeX.
-    /// ConTeXt MkIV runs on LuaTeX and MkXL on LuaMetaTeX, a LuaTeX
-    /// derivative (ConTeXt "LMTX" documentation), and satex models the LuaTeX
-    /// primitives for both, which is why ConTeXt is experimental. The
-    /// ConTeXt kernel itself is not interpreted. See [`crate::plugins::Kernel`].
+    /// The programs a magic comment or a build may name, with the engine each drives. `latex`
+    /// and `etex` run pdfTeX writing DVI (TeX Live's `fmtutil.cnf`). `tex` is Knuth's TeX, which
+    /// has no format for LaTeX. ConTeXt MkIV runs on LuaTeX and MkXL on LuaMetaTeX, a LuaTeX
+    /// derivative (ConTeXt "LMTX" documentation). satex models the LuaTeX primitives for both,
+    /// so ConTeXt is experimental. The ConTeXt kernel itself is not interpreted. See
+    /// [`crate::plugins::Kernel`].
     pub const PROGRAMS: [(&'static str, Engine); 16] = [
         ("pdflatex", Engine::PdfTeX),
         ("lualatex", Engine::LuaTeX),
@@ -2937,13 +2905,11 @@ impl Engine {
 pub use crate::text::Encoding;
 
 named_enum! {
-    /// Which kind of input a run analyzes, and so which `profiles.*` block in
-    /// `satex.yaml` its sensible defaults come from: `document` (the default),
-    /// `package` (`.sty`), `class` (`.cls`), `literate` (`.dtx`/`.ins`) or
-    /// `plain` (plain TeX, no LaTeX). Chosen from the input's extension and,
-    /// where that says nothing, what it starts with ([`Profile::detect`]);
-    /// `--profile NAME` and `profile:` in `satex.yaml` override the automatic
-    /// choice.
+    /// Which kind of input a run analyzes, and so which `profiles.*` block in `satex.yaml` its
+    /// defaults come from: `document` (the default), `package` (`.sty`), `class` (`.cls`),
+    /// `literate` (`.dtx`/`.ins`) or `plain` (plain TeX, no LaTeX). Chosen from the input's
+    /// extension and, where that says nothing, what it starts with ([`Profile::detect`]).
+    /// `--profile NAME` and `profile:` in `satex.yaml` override the choice.
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
     #[serde(rename_all = "lowercase")]
     pub enum Profile {
@@ -2971,13 +2937,11 @@ impl Profile {
         }
     }
 
-    /// The profile `path`/`source` implies: by [`Self::of_name`], else by
-    /// what the source starts with (`\ProvidesClass`/`\ProvidesPackage` or
-    /// `\documentclass`/`\documentstyle` at the first substantial line),
-    /// else `document` if `\documentclass` or `\begin{document}` appears
-    /// anywhere and `plain` if neither ever does. `\begin` counts because
-    /// plain TeX has no environments, so a file that opens one is LaTeX
-    /// even when an `\input` file holds its `\documentclass`.
+    /// The profile `path`/`source` implies: by [`Self::of_name`], else by what the source starts
+    /// with (`\ProvidesClass`/`\ProvidesPackage` or `\documentclass`/`\documentstyle` at the
+    /// first substantial line), else `document` if `\documentclass` or `\begin{document}`
+    /// appears anywhere, else `plain`. `\begin` counts because plain TeX has no environments, so
+    /// a file that opens one is LaTeX even when an `\input` file holds its `\documentclass`.
     pub fn detect(path: Option<&Path>, source: &str) -> Profile {
         let dtx =
             path.and_then(crate::project::literate::Literate::of) == Some(crate::project::literate::Literate::Dtx);
@@ -3035,17 +2999,14 @@ impl Profiles {
 }
 
 impl Default for Profiles {
-    /// The built-in profile defaults, in force even with no `satex.yaml` at
-    /// all. A package or class is read as its author sees it: `@` is a
-    /// letter, its own definitions are not flagged for going unused outside
-    /// what it defines, and the lints that only fit a document with a build
-    /// of its own are off. So are those that read a library as a document:
-    /// it programs in TeX's primitives, states each package it needs itself
-    /// and loads them for the macros its users call, defines colors for
-    /// them, and repeats code where a macro would change when it expands.
-    /// A `.dtx`/`.ins` unpacks to one of those and gets the same defaults.
-    /// Plain TeX has no LaTeX packages or classes to follow, and none of its
-    /// own labels or microtype to suggest.
+    /// The built-in profile defaults, in force even with no `satex.yaml`. A package or class is
+    /// read as its author sees it: `@` is a letter, its own definitions are not flagged as unused
+    /// outside what it defines, and the lints that only fit a document with its own build are
+    /// off. So are those that read a library as a document: it programs in TeX's primitives,
+    /// states each package it needs itself, loads them for the macros its users call, defines
+    /// colors for them, and repeats code where a macro would change when it expands. A
+    /// `.dtx`/`.ins` unpacks to one of those and gets the same defaults. Plain TeX has no LaTeX
+    /// packages or classes to follow, and none of its own labels or microtype to suggest.
     fn default() -> Profiles {
         fn parse(yaml: &str) -> serde_yaml_ng::Value {
             serde_yaml_ng::from_str(yaml).expect("built-in profile default is valid YAML")
@@ -3825,11 +3786,9 @@ const LEGACY_KEYS: &[(&str, &[&str])] = &[
     ("style_prompt", &["lints", "style-prompt"]),
 ];
 
-/// Rewrites every legacy key [`LEGACY_KEYS`] names, and the old `cache:
-/// <bool>` switch (now `cache.enabled`, since `cache:` itself became a
-/// block), into its new nested place, in a raw YAML mapping read from
-/// `context` (a file path, or `--set`) before it is deserialized into
-/// [`Config`].  A key already spelled the new way is left alone.
+/// Rewrites every legacy key [`LEGACY_KEYS`] names, and the old `cache: <bool>` switch (now
+/// `cache.enabled`), into its new nested place in a raw YAML mapping from `context` (a file
+/// path, or `--set`), before it becomes a [`Config`]. A key already spelled the new way stays.
 fn migrate_legacy(value: &mut serde_yaml_ng::Value, context: &str) {
     use serde_yaml_ng::Value;
     let Value::Mapping(map) = value else { return };
@@ -3854,10 +3813,8 @@ fn migrate_legacy(value: &mut serde_yaml_ng::Value, context: &str) {
     }
 }
 
-/// Inserts `value` at `path` inside `map`, creating any mapping the path
-/// passes through. Where `path` already holds a mapping and `value` is one
-/// too (`cache_index:` onto an already-present `cache.index:`), they merge
-/// key by key rather than one replacing the other.
+/// Inserts `value` at `path` inside `map`, creating mappings on the way. Two mappings
+/// (`cache_index:` onto an existing `cache.index:`) merge key by key.
 fn set_nested(map: &mut serde_yaml_ng::Mapping, path: &[&str], value: serde_yaml_ng::Value) {
     use serde_yaml_ng::Value;
     let (last, init) = path.split_last().expect("non-empty path");
@@ -3878,9 +3835,8 @@ fn set_nested(map: &mut serde_yaml_ng::Mapping, path: &[&str], value: serde_yaml
     }
 }
 
-/// The dotted path `--set` should use for `path`, translating a leading
-/// legacy key ([`LEGACY_KEYS`], and bare `cache` for `cache.enabled`) to
-/// where it now lives; any other path is returned unchanged.
+/// The dotted path `--set` should use for `path`: a leading legacy key ([`LEGACY_KEYS`], bare
+/// `cache` for `cache.enabled`) is translated, any other path stays.
 fn migrate_set_path(path: &str) -> String {
     let (head, rest) = path.split_once('.').map_or((path, None), |(h, r)| (h, Some(r)));
     if head == "cache" && rest.is_none() {
@@ -3917,9 +3873,9 @@ fn plain(value: &mut serde_yaml_ng::Value) {
     }
 }
 
-/// Reads `path` as YAML, gives its keys one spelling ([`plain`]), resolves its `<<:` merge keys, and rewrites any
-/// legacy keys ([`migrate_legacy`]) it uses — the common first step of
-/// [`Config::read`], [`Config::merge`] and [`merge_file`].
+/// Reads `path` as YAML, gives its keys one spelling ([`plain`]), resolves `<<:` merge keys and
+/// rewrites legacy keys ([`migrate_legacy`]). The first step of [`Config::read`],
+/// [`Config::merge`] and [`merge_file`].
 fn read_config_value(path: &Path) -> Result<serde_yaml_ng::Value, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut value: serde_yaml_ng::Value =
@@ -3977,8 +3933,8 @@ pub(crate) fn stack_here() -> usize {
 
 impl Limits {
     /// The limits the kernel is read under: the machine's bounds (time, memory, steps, nesting)
-    /// as set, since a kernel one of them cuts is never kept, and the rest at the default. They
-    /// bound the document's analysis, and a kernel read less exactly gains it nothing.
+    /// as set, since a kernel one of them cuts is never kept, the rest at the default. A kernel
+    /// read less exactly gains the document nothing.
     fn of_kernel(self) -> Limits {
         Limits {
             steps: self.steps,
@@ -4009,9 +3965,8 @@ impl Config {
         let mut settings = self.clone();
         settings.source = None;
         settings.cache = crate::project::config::Cache::default();
-        // Only what changes the interpretation keys a cache: not how a
-        // run reports, lints or traces, not its resource limits, and not
-        // the engine as configured (the engine in effect is keyed above).
+        // Only what changes the interpretation keys a cache: not reports, lints, traces, resource
+        // limits, or the configured engine (the engine in effect is keyed above).
         let defaults = crate::project::config::Config::default();
         settings.verbose = 0;
         settings.timings = false;
@@ -4032,9 +3987,9 @@ impl Config {
         settings.depp = defaults.depp.clone();
         settings.lsp = defaults.lsp.clone();
         settings.stream = defaults.stream.clone();
-        // Which files the project takes as given steers reports and fixes only
-        // (`linter::Frozen`); its globs are absolute, so they would key a cache by the folder.
-        // The build, the documentation shown and slices are tools after the run.
+        // Frozen files steer reports and fixes only (`linter::Frozen`) and their globs are
+        // absolute, so they would key a cache by the folder. Build, shown docs and slices run
+        // after the run.
         settings.project = defaults.project.clone();
         (settings.compile, settings.docs, settings.slice) =
             (defaults.compile.clone(), defaults.docs.clone(), defaults.slice.clone());
@@ -4072,8 +4027,7 @@ impl Config {
         (l.degrade_at_percent, l.facts, l.vertices, l.trace, l.steps) = (0, 0, 0, 0, 0);
         // the editor's probes only: no part of what a package does
         (l.probe_contexts, l.probe_seconds, l.provider_steps) = (0, 0, 0);
-        // Which snapshots a run keeps for the next edit: a rerun from any of them says what a
-        // full run says, so they change nothing a cache holds.
+        // Snapshots for the next edit: a rerun from any of them equals a full run.
         (l.checkpoints, l.checkpoint_steps, l.checkpoints_after_edit) = (0, 0, 0);
         (l.checkpoint_memory, l.checkpoint_disk) = Default::default();
         (l.checkpoint_body_share, l.checkpoint_meet_steps, l.checkpoint_disk_steps) = (0, 0, 0);
@@ -4081,21 +4035,21 @@ impl Config {
         (l.call_memo_steps, l.call_memo_longest, l.call_memo_uses, l.call_memo_probes) = Default::default();
         (l.call_memo_dry, l.call_memo_variants, l.call_memo_values, l.call_memo_entries) = Default::default();
         (l.call_memo_bytes, l.call_memo_carry) = Default::default();
-        // How many runs a build makes and when it widens is the build's driver's: a load in any
-        // run sees the files the run before left, which its segments check by lookup and stamp.
+        // Run count and widening belong to the build's driver: a load in any run sees the files
+        // the run before left, which its segments check by lookup and stamp.
         (l.build_runs, l.build_widen_after) = (0, 0);
         settings
     }
 
     /// The configuration the kernel's build runs under, and an [`Config::interpretation`] of it
-    /// the key of its cache: what is left at the default here is so in the build too, and one
+    /// the key of its cache. What is left at the default here is so in the build too, and one
     /// kernel serves every value of it. That is what only the document's run reads (`pretex`,
-    /// `stubs`, `opaque_conditionals`, `at_letter`, the load switches, `bib.early`, and `call_rows`,
-    /// which a kernel's graph of vertices alone never has), every limit
-    /// that trades precision for work ([`Limits::of_kernel`]), and the clock, which is fixed: the
-    /// run's own is installed over it. `analysis` and the `\write18` access are asked for by name
-    /// ([`crate::analysis::machine::Machine::assumes`], [`crate::plugins::Plugins::shell_escape`]):
-    /// a kernel that asked for one set otherwise than the default is stored as the project's own,
+    /// `stubs`, `opaque_conditionals`, `at_letter`, the load switches, `bib.early`, and
+    /// `call_rows`, which a kernel's graph of vertices alone never has), every limit that trades
+    /// precision for work ([`Limits::of_kernel`]), and the clock, which is fixed: the run's own
+    /// is installed over it. `analysis` and the `\write18` access are asked for by name
+    /// ([`crate::analysis::machine::Machine::assumes`], [`crate::plugins::Plugins::shell_escape`]).
+    /// A kernel that asked for one set otherwise than the default is stored as the project's own,
     /// under the whole configuration. With `lookups`, where files are searched is left out too:
     /// only the resolver reads it, and a kernel cache is installed where every lookup finds what
     /// it found (`Format::lookups`).
@@ -4205,29 +4159,24 @@ impl Config {
         Self::discover_layers(dir).0
     }
 
-    /// Every `satex.yaml` in effect for `dir`, merged in this order: the
-    /// built-in defaults; the user's global config
-    /// (`$XDG_CONFIG_HOME/satex/satex.yaml`, falling back to
-    /// `~/.config/satex/satex.yaml`; `%APPDATA%\satex\satex.yaml` on
-    /// Windows); then every `satex.yaml` from the filesystem root down to
-    /// `dir`, outermost first, so a directory's own file wins over an
-    /// ancestor's. `--config` and `--set` (`main.rs`) merge on top of this.
+    /// Every `satex.yaml` in effect for `dir`, merged in this order: the built-in defaults, the
+    /// user's global config (`$XDG_CONFIG_HOME/satex/satex.yaml`, else `~/.config/satex/satex.yaml`,
+    /// `%APPDATA%\satex\satex.yaml` on Windows), then every `satex.yaml` from the filesystem root
+    /// down to `dir`, so a directory's own file wins over an ancestor's. `--config` and `--set`
+    /// (`main.rs`) merge on top.
     ///
-    /// A map merges key by key, recursively; a list replaces the outer
-    /// value entirely, unless the inner file spells the key with a
-    /// trailing `+` (`skip_packages+: […]`), which appends to the outer
-    /// list instead. A file whose merged result does not fit `Config` (an
-    /// unknown key, a value of the wrong type) is left out, the same as a
-    /// single bad file was simply unreadable before — so one bad layer does
-    /// not blank out the ones under it.
+    /// A map merges key by key, recursively. A list replaces the outer value, unless the inner
+    /// file spells the key with a trailing `+` (`skip_packages+: […]`), which appends. A file
+    /// whose merged result does not fit `Config` (an unknown key, a wrong type) is left out, so
+    /// one bad layer does not blank out the ones under it.
     ///
-    /// Returns the merged config and the files that contributed to it, in
-    /// merge order (`satex --version` lists them).
+    /// Returns the merged config and the contributing files in merge order (`satex --version`
+    /// lists them).
     pub fn discover_layers(dir: &Path) -> (Config, Vec<PathBuf>) {
         let mut value = serde_yaml_ng::to_value(Config::default()).unwrap_or(serde_yaml_ng::Value::Null);
         let mut files = Vec::new();
         // Innermost first, up to the first file that ends the cascade
-        // (`project.ignore_other_configs: true`); all of the global file only when none does.
+        // (`project.ignore_other_configs: true`); the global file only when none does.
         let mut layers: Vec<PathBuf> = Vec::new();
         let mut rooted = false;
         // `.` has no ancestors: a bare file name's directory walks up from where it is.
@@ -4255,13 +4204,10 @@ impl Config {
         (cfg, files)
     }
 
-    /// Merges `profiles.<profile>` from this config onto itself, the same
-    /// rule `merge_value` merges a layer with, and records `profile` as
-    /// the one in force. A profile with no block (`document`'s, by
-    /// default) changes nothing but that. Meant to run after the
-    /// discovered `satex.yaml` layers and before `--config`/`--set`
-    /// ([`crate::project::config`] module docs), so either of those still wins over
-    /// what the profile set.
+    /// Merges `profiles.<profile>` from this config onto itself, as `merge_value` merges a
+    /// layer, and records `profile` as the one in force. A profile with no block (`document`'s,
+    /// by default) changes nothing else. Runs after the discovered `satex.yaml` layers and before
+    /// `--config`/`--set` ([`crate::project::config`] module docs), so those still win.
     pub fn apply_profile(&mut self, profile: Profile) -> Result<(), String> {
         let mut overlay = self.profiles.get(profile).clone();
         if !matches!(overlay, serde_yaml_ng::Value::Mapping(_)) {
@@ -4348,11 +4294,11 @@ thread_local! {
 }
 const USER_ONLY: &str = "\0user only";
 
-/// `#[serde(serialize_with = "user_only")]` on a setting: a project's `satex.yaml`, maybe someone
-/// else's, does not set it, only the user's own config, `--config` and `--set` do. Every setting
-/// that names a program, a file satex writes, a folder of its caches, a network address or a port
-/// has it, every switch that reaches the network or starts a background process, and every bound
-/// past which caches that other projects share are deleted.
+/// `#[serde(serialize_with = "user_only")]` on a setting: a project's `satex.yaml`, maybe
+/// someone else's, cannot set it, only the user's own config, `--config` and `--set` can. It
+/// marks every setting that names a program, a file satex writes, a cache folder, a network
+/// address or a port, every switch that reaches the network or starts a background process,
+/// and every bound past which caches shared with other projects are deleted.
 pub(crate) fn user_only<T: Serialize, S: serde::Serializer>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
     if MARKING.get() { serializer.serialize_str(USER_ONLY) } else { value.serialize(serializer) }
 }
@@ -4401,11 +4347,11 @@ fn changes_nothing(base: &serde_yaml_ng::Value, path: &str, value: &serde_yaml_n
     with(Some(value)).is_some_and(|new| Some(new) == with(None))
 }
 
-/// Parts the [`user_only`] settings of `tree` ([`read_config_value`]) from the rest, at the top and
-/// in each `profiles` block. [`Layer::UserOnly`] keeps them alone. [`Layer::Project`] takes them
-/// out and returns the paths refused. One with the value in effect in
-/// `base` changes nothing and is not named. A section that holds such a setting must be a mapping:
-/// serde also reads a struct from a list, by position.
+/// Parts the [`user_only`] settings of `tree` ([`read_config_value`]) from the rest, at the top
+/// and in each `profiles` block. [`Layer::UserOnly`] keeps them alone. [`Layer::Project`] takes
+/// them out and returns the paths refused. One set to the value in effect in `base` changes
+/// nothing and is not named. A section holding such a setting must be a mapping, as serde also
+/// reads a struct from a list, by position.
 fn part_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value, layer: Layer) -> Vec<String> {
     use serde_yaml_ng::Value;
     fn walk(
@@ -4456,10 +4402,9 @@ fn part_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value, 
     refused
 }
 
-/// Merges `path` onto `base` with `merge_value`, and records it in
-/// `files` — but only when the result still fits `Config`; a file that does
-/// not (an unknown key, a value of the wrong type, unreadable, absent) is
-/// left out and `base` is unchanged, so it never blanks out an outer layer.
+/// Merges `path` onto `base` with `merge_value` and records it in `files`, but only when the
+/// result still fits `Config`. A file that does not (unknown key, wrong type, unreadable, absent)
+/// is left out and `base` stays, so it never blanks out an outer layer.
 fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<PathBuf>, layer: Layer) {
     if !path.is_file() {
         return;
@@ -4569,11 +4514,9 @@ fn remove_key(value: &mut serde_yaml_ng::Value, at: &[String], name: &str) {
     }
 }
 
-/// Merges `incoming` onto `base`: a mapping merges key by key, recursively;
-/// anything else (a scalar, a sequence) replaces `base` outright. A
-/// mapping key spelled with a trailing `+` appends its (sequence) value to
-/// the same-named sequence already in `base`, instead of replacing it;
-/// on anything but two sequences the `+` says nothing.
+/// Merges `incoming` onto `base`: a mapping merges key by key, recursively, anything else
+/// replaces `base`. A mapping key with a trailing `+` appends its sequence to the same-named
+/// sequence in `base`. On anything but two sequences the `+` means nothing.
 fn merge_value(base: &mut serde_yaml_ng::Value, incoming: &serde_yaml_ng::Value) {
     use serde_yaml_ng::Value;
     let (Value::Mapping(base_map), Value::Mapping(incoming_map)) = (&mut *base, incoming) else {
@@ -4904,11 +4847,9 @@ mod tests {
         assert!(fresh < 4096 * 4, "{fresh}");
     }
 
-    /// The setup answer is written into a hand-kept file: comments and other
-    /// keys stay, an existing `cache:` block gets the key (or its line
-    /// replaced, so a second answer never leaves two), and a missing one is
-    /// added. A `cache:` written inline is left alone (`None`), since
-    /// rewriting a flow mapping could lose what it holds.
+    /// The setup answer goes into a hand-kept file: comments and other keys stay, an existing
+    /// `cache:` block gets the key (replacing its line, so never two), a missing one is added.
+    /// An inline `cache:` is left alone (`None`), as rewriting a flow mapping could lose content.
     #[test]
     fn a_scalar_is_set_in_place() {
         assert_eq!(with_scalar("", &["cache"], "background", "yes").unwrap(), "cache:\n  background: yes\n");
@@ -4929,9 +4870,8 @@ mod tests {
         assert_eq!(with_scalar("cache: {index: {class: book}}\n", &["cache"], "background", "yes"), None);
     }
 
-    /// The answer replaces the file whole, so a kill mid-write never leaves
-    /// half a config; a CRLF file stays CRLF, its permissions stay, and a
-    /// symlinked config stays a link to the file that changed.
+    /// The answer replaces the file whole, so a kill mid-write leaves no half config. CRLF and
+    /// permissions stay, and a symlinked config stays a link.
     #[test]
     fn a_recorded_scalar_keeps_line_endings_permissions_and_links() {
         let dir =
@@ -4962,9 +4902,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Whether satex starts a background process is the user's choice, never
-    /// a project's (maybe someone else's): a project `satex.yaml` setting
-    /// `cache.background` is ignored, the user's own config is not.
+    /// Starting a background process is the user's choice, never a project's (maybe someone
+    /// else's): a project `cache.background` is ignored, the user's own is not.
     #[test]
     fn only_the_user_config_sets_cache_background() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -4983,10 +4922,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The repo's own `satex.yaml` lists every `limits:` value as documentation,
-    /// but the number a run actually gets when none is set is
-    /// [`Limits::default`]; this checks the two never drift apart, so there is
-    /// one source of truth for what a limit defaults to.
+    /// The repo's `satex.yaml` lists every `limits:` value as documentation, but a run gets
+    /// [`Limits::default`]. Checks the two never drift apart.
     #[test]
     fn the_repo_satex_yaml_lists_the_same_limits_as_limits_default() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(FILE_NAME);
@@ -5144,9 +5081,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The `texlive-compat` range: off by default, `max: latest` is the open
-    /// end, `years` and `min`/`max` contradict, and `--texlive` spells each
-    /// form. A range silently read wrong would check the wrong releases.
+    /// The `texlive-compat` range: off by default, `max: latest` is the open end, `years` and
+    /// `min`/`max` contradict, `--texlive` spells each form. A misread range checks the wrong
+    /// releases.
     #[test]
     fn texlive_range_reads_every_form() {
         let read = |yaml: &str| serde_yaml_ng::from_str::<Texlive>(yaml).unwrap();

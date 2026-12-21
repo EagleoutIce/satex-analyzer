@@ -54,7 +54,7 @@ impl DocPlugin for Ltxdoc {
                 }
             }
         }
-        // tcolorbox's `\begin{docCommand}[opts]{name}{\marg{a}}`: the name and its usage in two groups, the prose after.
+        // tcolorbox's `\begin{docCommand}[opts]{name}{\marg{a}}`: name and usage in two groups, prose after.
         for (env, kind) in &config.named_environments {
             for (at, _, list, after) in anchors(&doc, env) {
                 let after = after.trim_start_matches(|c: char| c.is_whitespace() || c == '%');
@@ -72,7 +72,7 @@ impl DocPlugin for Ltxdoc {
                 }
             }
         }
-        // tikzpingus' `\showkeyexplain[/pingu/]{hat}{color}{default}`: the key in its group, the prose after the groups
+        // tikzpingus' `\showkeyexplain[/pingu/]{hat}{color}{default}`: the key in its group, prose after.
         for (command, nth) in &config.key_commands {
             let open = format!("\\{command}");
             for (at, _) in doc.match_indices(&open).filter(|(at, _)| !quoted(&doc, *at)) {
@@ -90,7 +90,7 @@ impl DocPlugin for Ltxdoc {
                     }
                 }
                 let Some(name) = name.filter(|n| !n.is_empty()) else { continue };
-                // the block up to its end (`\endshowkeyexplain`): a key shown by an example only has the example's call as usage
+                // the block up to `\endshowkeyexplain`: a key shown only by an example has its call as usage
                 let block = rest.split(&format!("\\end{command}")).next().unwrap_or(rest);
                 let example =
                     (block.split_once("listing}").and_then(|(_, l)| l.split_once("\\end{"))).and_then(|(l, _)| {
@@ -194,7 +194,7 @@ impl DocPlugin for Ltxdoc {
                 }
             }
         }
-        // enumitem's and titlesec's `\begin{desc}` with a verbatim usage line, `|\titleformat{<command>}|`, the prose after.
+        // enumitem's and titlesec's `\begin{desc}` with a verbatim usage line, `|\titleformat{<command>}|`, prose after.
         for env in &config.usage_blocks {
             let (open, end) = (format!("\\begin{{{env}}}"), format!("\\end{{{env}}}"));
             for (at, _) in doc.match_indices(&open).filter(|(at, _)| !quoted(&doc, *at)) {
@@ -206,7 +206,7 @@ impl DocPlugin for Ltxdoc {
                 }
             }
         }
-        // oberdiek's `\begin{declcs}{x} \M{a}\end{declcs}`: the name without its backslash, its arguments, then prose
+        // oberdiek's `\begin{declcs}{x} \M{a}\end{declcs}`: the name without its backslash, its arguments, prose
         for env in &config.declare_environments {
             let end = format!("\\end{{{env}}}");
             for (at, _, list, after) in anchors(&doc, env) {

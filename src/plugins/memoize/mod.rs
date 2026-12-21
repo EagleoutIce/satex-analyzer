@@ -1,32 +1,30 @@
-//! memoize (<https://ctan.org/pkg/memoize>): a picture is typeset once and shipped as an
-//! extra page of the document, its extern; a later run includes the page extracted from the
-//! document's PDF instead of running the picture's code. The analysis needs nothing of its own:
-//! satex runs memoize's code, which finds a memo only by the md5 sum of the code it sees
+//! memoize (<https://ctan.org/pkg/memoize>): a picture is typeset once as an extra page of the
+//! document, its extern. Later runs include that page from the PDF instead of running the picture's code.
+//! The analysis needs nothing of its own: memoize finds a memo only by the md5 sum of the code
 //! (memoize.sty `\mmz@cmemo@path`), so an edited picture is compiled again.
 //!
-//! The `satex` build extracts the externs itself (`compile.memoize`): memoize's own TeX method
-//! (memoize.sty `\mmz@tex@extraction@systemcall`) run as a build tool between passes, so no
-//! shell escape and no Perl or Python module is needed, and memoize is told not to extract.
+//! The build extracts the externs (`compile.memoize`) with memoize's own TeX method
+//! (`\mmz@tex@extraction@systemcall`) run between passes. So no shell escape or Perl or Python
+//! module is needed, and memoize is told not to extract.
 
 use std::path::Path;
 
-/// TeX code read before the document: memoize leaves extraction to the build
-/// (memoize.sty `extract/no`). A document's own `extract=` option comes later and wins.
+/// TeX code read before the document: memoize leaves extraction to the build (`extract/no`).
+/// A document's own `extract=` option comes later and wins.
 pub const PRETEX: &str = r"\PassOptionsToPackage{extract=no}{memoize}";
 
-/// Loads memoize before the class, for a document that does not ([`auto`]). Its memos and
-/// externs go where memoize puts them by default (`JOB.memo.dir/`, `JOB.mmz`): TeX may not write
+/// Loads memoize before the class, for a document that does not ([`auto`]). Its memos and externs
+/// go where memoize puts them by default (`JOB.memo.dir/`, `JOB.mmz`), since TeX may not write
 /// into a hidden directory such as `.satex-build` (`openout_any = p`).
 pub const LOAD: &str = r"\RequirePackage{memoize}";
 
-/// What makes a picture's extern differ from the picture typeset in place: anywhere, a position
-/// on the page or an overlay class; in a picture, a reference, a counter, the date, a file.
+/// What makes a picture's extern differ from the picture typeset in place: a position on the page or
+/// an overlay class, in a picture a reference, a counter, the date, or a file.
 const PLACED: [&str; 5] = ["remember picture", "overlay", "current page", "\\tikzexternalize", "{beamer}"];
 const INSIDE: [&str; 10] =
     ["\\label", "\\ref", "\\pageref", "\\cite", "\\the", "\\value", "\\arabic", "\\today", "\\input", "\\pgfmark"];
 
-/// The names the document defines (`\newcommand{\x}`, `\def\x` and the like): a picture that
-/// uses one may read what its code does not show.
+/// Names the document defines (`\newcommand{\x}`, `\def\x`): a picture using one may read what its code does not show.
 fn defined(text: &str) -> Vec<String> {
     let mut names = Vec::new();
     for at in [
@@ -55,12 +53,11 @@ fn defined(text: &str) -> Vec<String> {
     names
 }
 
-/// The TikZ pictures of a document that does not load memoize itself, when there are at least
-/// `least` (0: never) and memoize gives each the output it gives typeset in place: no [`PLACED`]
-/// construct anywhere, no [`INSIDE`] one or name the document defines in a picture, no `\tikz`
-/// command (only environments are judged), and memoize is installed. The files are the main one
-/// (`source`, at `main`) and every other `.tex` file of `dir` the last pass read (`fls`): with no
-/// last pass none is known, and the answer is None.
+/// The TikZ pictures of a document that does not load memoize itself, when there are at least `least`
+/// (0: never) and memoize gives each the output it gives typeset in place. That needs no [`PLACED`]
+/// construct, no [`INSIDE`] one or document-defined name in a picture, no `\tikz` command (only
+/// environments are judged), and an installed memoize. Files are the main one (`source`, at `main`)
+/// and each other `.tex` file of `dir` that the last pass read (`fls`). With no last pass, None.
 pub fn auto(source: &str, main: &Path, fls: &Path, dir: &Path, least: usize) -> Option<usize> {
     let read = std::fs::read_to_string(fls).ok()?;
     let root = dir.canonicalize().ok()?;
@@ -95,15 +92,13 @@ pub fn auto(source: &str, main: &Path, fls: &Path, dir: &Path, least: usize) -> 
         .then_some(bodies.len())
 }
 
-/// Whether the document may load memoize: its source names it, or the last pass loaded it (its
-/// `log` opens `memoize.sty`). Not the `.fls`: TikZ looks for `memoize.sty` without loading it.
-/// [`PRETEX`] is harmless where memoize is never loaded, so a guess suffices.
+/// Whether the document may load memoize: its source names it, or the last pass opened `memoize.sty` in its `log`.
+/// Not the `.fls`: TikZ looks for `memoize.sty` without loading it. [`PRETEX`] is harmless where memoize is not loaded, so a guess suffices.
 pub fn may_load(source: &str, log: &Path) -> bool {
     source.contains("memoize") || std::fs::read(log).is_ok_and(|l| l.windows(12).any(|w| w == b"/memoize.sty"))
 }
 
-/// The externs `.mmz` lists as new (`\mmzNewExtern{path}{page}{width}{height}`, memoize.sty
-/// `record/mmz/new extern`) whose file is not there yet: path, page, width, height.
+/// The externs `.mmz` lists as new (`\mmzNewExtern{path}{page}{width}{height}`) whose file is missing: path, page, width, height.
 fn wanted(mmz: &str, at: &Path) -> Vec<[String; 4]> {
     let args = |line: &str| -> Option<[String; 4]> {
         let mut rest = line.trim().strip_prefix(r"\mmzNewExtern")?;
@@ -117,9 +112,9 @@ fn wanted(mmz: &str, at: &Path) -> Vec<[String; 4]> {
     mmz.lines().filter_map(args).filter(|[path, ..]| !at.join(path).is_file()).collect()
 }
 
-/// The pdfTeX runs that extract each extern `<job>.mmz` in `at` asks for from `<job>.pdf`, as
-/// memoize's TeX method does (memoize-extract-one.tex: the page at its recorded size, checked
-/// within 0.01pt): each run's arguments, its first line and the extern it makes.
+/// The pdfTeX runs extracting each extern `<job>.mmz` asks for from `<job>.pdf`, as memoize's TeX method
+/// does (memoize-extract-one.tex: the page at its recorded size, checked within 0.01pt): each run's
+/// arguments, first line, and the extern it makes.
 pub fn extractions(job: &str, at: &Path) -> Vec<([String; 3], String, String)> {
     let mmz = std::fs::read_to_string(at.join(format!("{job}.mmz"))).unwrap_or_default();
     let run = |[path, page, width, height]: [String; 4]| {
@@ -136,9 +131,9 @@ pub fn extractions(job: &str, at: &Path) -> Vec<([String; 3], String, String)> {
 mod tests {
     use super::*;
 
-    /// memoize is loaded by the build only where every picture's extern is the picture: enough
-    /// pictures, TikZ read by the last pass, and no reference, counter, page position or name the
-    /// document defines in one. Pins an extern that freezes a `\ref` or a `remember picture`.
+    /// The build loads memoize only where every picture's extern equals the picture: enough pictures,
+    /// TikZ read by the last pass, and no reference, counter, page position or document name in one.
+    /// Pins an extern that freezes a `\ref` or a `remember picture`.
     #[test]
     fn memoize_is_loaded_only_where_externs_equal_the_pictures() {
         if std::process::Command::new("kpsewhich").arg("memoize.sty").output().map_or(true, |o| o.stdout.is_empty()) {

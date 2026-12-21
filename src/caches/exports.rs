@@ -18,8 +18,9 @@ pub struct Exports {
     pub files: Vec<String>,
     /// Name (no backslash) to defining files.
     defines: HashMap<String, Vec<u32>>,
-    /// Name a document can write (no `@`, `_`, `:`) to files where it stands right after a command
-    /// that starts its line and that the index knows as no definer (url's `\\DeclareUrlCommand\\url`): candidates a run confirms.
+    /// Name a document can write (no `@`, `_`, `:`) to files where it stands right after a
+    /// command starting its line that the index knows as no definer (url's `\\DeclareUrlCommand\\url`).
+    /// Candidates a run confirms.
     mentions: HashMap<String, Vec<u32>>,
     loads: Vec<Vec<u32>>,
     /// Per name, the shipped index's other packages that may provide it (`+name` in `exports.tsv`).
@@ -33,15 +34,11 @@ pub struct Exports {
     position: std::sync::OnceLock<HashMap<String, u32>>,
 }
 
-/// The commands whose next name is the one they define, as `defs` were
-/// written: the defined name standing right after the command
-/// (`\\newcommand{\\x}`, `\\cs_new:Npn \\x`) on its line in at least half
-/// of its definitions. A command that defines a name it was not given there
-/// (`\\DeclareOption`, `\\@tfor`) is none. `path` gives a file's path, or
-/// none for a file not to look at. A definer that also defines names made
-/// from the given one by a prefix (`\\newenvironment{x}` defines `\\x` and
-/// `\\endx`, ltdefns.dtx) is listed once more with it, after a space:
-/// `newenvironment end`.
+/// The commands whose next name is the one they define: the defined name stands right after
+/// the command (`\\newcommand{\\x}`, `\\cs_new:Npn \\x`) on its line in at least half of its
+/// definitions. A command defining a name it was not given (`\\DeclareOption`) is none.
+/// `path` gives a file's path, or none to skip it. A definer that also defines prefixed names
+/// (`\\newenvironment{x}` defines `\\x` and `\\endx`, ltdefns.dtx) is listed again as `newenvironment end`.
 pub fn written(
     defs: &crate::fixed::Chunked<crate::analysis::facts::Definition>,
     interner: &crate::engine::tex::Interner,
@@ -92,9 +89,8 @@ pub fn written(
     out
 }
 
-/// `text` as a package file's categories tokenize it: LaTeX's with `@` a
-/// letter, and expl3's between `\ExplSyntaxOn` (or `\ProvidesExpl...`) and
-/// `\ExplSyntaxOff` (l3kernel's interface3, "Using the LaTeX3 modules").
+/// `text` as a package file's categories tokenize it: LaTeX's with `@` a letter, and expl3's
+/// between `\ExplSyntaxOn` (or `\ProvidesExpl...`) and `\ExplSyntaxOff` (l3kernel's interface3).
 fn tokenize(text: &str) -> (Vec<crate::engine::tex::Token>, crate::engine::tex::Interner) {
     use crate::engine::tex::{Catcode, CatcodeTable, Tok};
     let (mut latex, mut expl) = (CatcodeTable::latex(), CatcodeTable::latex());
@@ -117,10 +113,8 @@ fn tokenize(text: &str) -> (Vec<crate::engine::tex::Token>, crate::engine::tex::
     (tokens, names)
 }
 
-/// Each control sequence with the name after it, past `{`, `*` and spaces
-/// (`\\newcommand*{\\x}`), or the word braced right after it
-/// (`\\newenvironment{align*}`, the name the call makes a control sequence
-/// of), and the line it stands on.
+/// Each control sequence with the name after it, past `{`, `*` and spaces (`\\newcommand*{\\x}`),
+/// or the word braced right after it (`\\newenvironment{align*}`), and the line it stands on.
 fn pairs<'a>(
     tokens: &'a [crate::engine::tex::Token],
     names: &'a crate::engine::tex::Interner,
@@ -165,8 +159,7 @@ fn pairs<'a>(
     })
 }
 
-/// The definers of a run: the kernel's, those its packages were written
-/// with, and `extra` from `conventions.definers`.
+/// The definers of a run: the kernel's, those its packages use, and `extra` from `conventions.definers`.
 pub fn definers(analysis: &crate::analysis::machine::Analysis, extra: &[String]) -> Vec<String> {
     let path = |file: crate::engine::tex::FileId| {
         (crate::queries::query::origin(analysis, file) != "document")
@@ -337,9 +330,8 @@ impl Exports {
         count
     }
 
-    /// The package that defines `name` itself, the one most files load, directly or through
-    /// others, when several do: the provider a document most likely means (`graphics` for
-    /// `\includegraphics`, which graphicx and tikz load, not adjustbox, which redefines it).
+    /// The package defining `name` itself, the one most files load (directly or through others)
+    /// when several do: the likely provider (`graphics` for `\includegraphics`, not adjustbox).
     pub fn provider(&self, name: &str) -> Option<String> {
         let files = self.defines.get(name)?;
         let best = (files.iter().copied())
@@ -349,9 +341,8 @@ impl Exports {
         Some(self.files[best.2 as usize].clone())
     }
 
-    /// The packages that may provide `name`, most loaded first: those that define it and those
-    /// that load one of them directly, which may change how its call reads its arguments
-    /// (graphicx loads graphics and gives its `\includegraphics` key=value options).
+    /// The packages that may provide `name`, most loaded first: those defining it, and those loading
+    /// one of them directly, which may change how its call reads its arguments (graphicx).
     pub fn candidates(&self, name: &str) -> Vec<String> {
         let Some(files) = self.defines.get(name) else { return Vec::new() };
         let sty = |f: &u32| self.package(*f);
@@ -367,9 +358,8 @@ impl Exports {
         ranked.into_iter().map(|(_, f)| f.clone()).collect()
     }
 
-    /// The packages that name `name` after a command the index knows as no definer and that more
-    /// files load than `pick` ([`Exports::package_for`]'s), most loaded first: a run of each says
-    /// whether it defines it.
+    /// The packages naming `name` after a command the index knows as no definer, and loaded by more
+    /// files than `pick` ([`Exports::package_for`]'s), most loaded first. A run of each says whether it defines it.
     pub fn proposed(&self, name: &str, pick: Option<&str>) -> Vec<String> {
         let Some(files) = self.mentions.get(name) else { return Vec::new() };
         let floor = pick.and_then(|p| self.position().get(&format!("{p}.sty"))).map_or(0, |&f| self.users(f));
@@ -382,9 +372,8 @@ impl Exports {
         ranked.into_iter().map(|(_, f)| f.trim_end_matches(".sty").to_string()).collect()
     }
 
-    /// The other packages that define `name` themselves and every name a document can write that
-    /// `package` defines, and more, so each fits wherever `package` does (xcolor for color's `\\textcolor`):
-    /// most loaded first.
+    /// The other packages defining `name` themselves, and every name `package` defines plus more,
+    /// so each fits where `package` does (xcolor for color's `\\textcolor`). Most loaded first.
     pub fn wider(&self, package: &str, name: &str) -> Vec<String> {
         let public = |n: &str| !n.contains(['@', '_', ':']);
         let Some(&own) = self.position().get(&format!("{package}.sty")) else { return Vec::new() };
@@ -460,11 +449,10 @@ impl Exports {
         })
     }
 
-    /// The names a document can write (no `@` or `_`: no internals), each with the file to load
-    /// for it: [`Exports::package_for`]'s package, else the library that declares it. This is
-    /// what the playground ships ([`Exports::of_names`]): the browser has no installation to read.
-    /// With them, up to `alternatives` other packages that may provide a name ([`Exports::candidates`]):
-    /// a call the usual one rejects (graphics' `\includegraphics[width=…]`) is tried with those.
+    /// The names a document can write (no `@` or `_`), each with the file to load: [`Exports::package_for`]'s
+    /// package, else the library declaring it. The playground ships this ([`Exports::of_names`]), since
+    /// the browser has no installation. Up to `alternatives` other providers ([`Exports::candidates`])
+    /// are tried for a call the usual one rejects (graphics' `\includegraphics[width=…]`).
     pub fn names(&self, alternatives: usize) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = (self.defines.iter())
             .filter(|(name, _)| !name.contains(['@', '_']))
@@ -490,9 +478,8 @@ impl Exports {
         out
     }
 
-    /// The index of [`Exports::names`] written one file a line, its names after it:
-    /// `file<TAB>name<TAB>name…`. Each name is defined by its one file; `+name` names another
-    /// package that may provide it.
+    /// The index of [`Exports::names`], one file a line: `file<TAB>name<TAB>name…`.
+    /// Each name has one defining file; `+name` names another package that may provide it.
     pub fn of_names(text: &str) -> Exports {
         let mut exports = Exports { version: VERSION, ..Exports::default() };
         for line in text.lines() {
@@ -525,11 +512,10 @@ impl Exports {
         (self.defines.iter()).map(|(n, fs)| (n.as_str(), fs.iter().map(|&f| self.files[f as usize].as_str()).collect()))
     }
 
-    /// The package (`.sty`) to load for `name`: of those that define it with what they load
-    /// ([`Exports::providers`]), the one other files load most, the one loading least on a tie. Before
-    /// them a code file's own package, then the most loaded package that defines it itself
-    /// ([`Exports::provider`]): `tikzpicture` is tikz's (`tikz.code.tex`), not that of forest (which
-    /// patches it) or of a pgfplots shim.
+    /// The package (`.sty`) to load for `name`: of those defining it with what they load
+    /// ([`Exports::providers`]), the one other files load most, the one loading least on a tie.
+    /// A code file's own package comes first, then the most loaded package defining it itself
+    /// ([`Exports::provider`]): `tikzpicture` is tikz's, not forest's (which patches it).
     pub fn package_for(&self, name: &str) -> Option<String> {
         // a code file a package of its name inputs (pgf's `tikz.code.tex`, read by `tikz.sty`) is that package's
         let code = self.defines.get(name)?.iter().map(|&f| self.files[f as usize].as_str());
@@ -569,8 +555,8 @@ impl Exports {
     }
 }
 
-/// Whether the text of `file` defines `name` with one of `definers`: its names read once per
-/// process for each set of definers, so what one run's definers found never answers another's.
+/// Whether the text of `file` defines `name` with one of `definers`. Names are read once per
+/// process for each set of definers, so one run's findings never answer another's.
 pub fn defined_in(file: &Path, definers: &HashSet<&str>, name: &str) -> bool {
     type Names = std::sync::Arc<HashSet<String>>;
     type Memo = HashMap<(PathBuf, Vec<String>), Names>;
@@ -653,9 +639,8 @@ fn scan(text: &str, definers: &HashSet<&str>) -> (Vec<String>, Vec<String>, Vec<
     (defined, loaded, mentioned)
 }
 
-/// The names a pgf or TikZ library declares besides macros: arrow tips
-/// (`\pgfdeclarearrow{name = Kite, …}`), shapes (`\pgfdeclareshape{x}`) and
-/// keys (`kite/.style`), each as the word an error about it names.
+/// The names a pgf or TikZ library declares besides macros: arrow tips (`\pgfdeclarearrow{name = Kite, …}`),
+/// shapes (`\pgfdeclareshape{x}`) and keys (`kite/.style`), each as the word an error names.
 fn declared(text: &str) -> Vec<String> {
     static FORMS: std::sync::LazyLock<[regex::Regex; 3]> = std::sync::LazyLock::new(|| {
         [
@@ -698,8 +683,8 @@ fn otf_math_family(data: &[u8]) -> Option<(String, bool)> {
     Some((family, regular))
 }
 
-/// The text of the group after `[options]` that `tokens` start with; a
-/// name in it, which a macro makes, stays a backslash that matches no file.
+/// The text of the group after `[options]` that `tokens` start with. A name in it, which a
+/// macro makes, stays a backslash that matches no file.
 fn group(tokens: &[crate::engine::tex::Token]) -> String {
     use crate::engine::tex::{Catcode, Tok};
     let space = |t: &&crate::engine::tex::Token| matches!(t.tok, Tok::Chr(_, Catcode::Space));
@@ -718,10 +703,8 @@ fn group(tokens: &[crate::engine::tex::Token]) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// The names a file defines depend on the definers asked with: a second
-    /// run that knows `\newcommand` finds `\a`, though a first run that knew
-    /// only `\def` read the file. Pins a process-wide memo keyed by the file
-    /// alone, whose answer was the first caller's in every later run.
+    /// The names a file defines depend on the definers asked with: a run that knows `\newcommand`
+    /// finds `\a`, which a run knowing only `\def` misses. Pins a memo keyed by the file alone.
     #[test]
     fn a_file_is_read_again_for_other_definers() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/scratch/defined-in-test");
@@ -735,9 +718,8 @@ mod tests {
         let _ = std::fs::remove_file(&file);
     }
 
-    /// Intuition: a control character or a bad byte after a backslash is no macro name, and a table of
-    /// names (`satex query exports`) must not print one (a tab, a newline, U+FFFD). Pins the index
-    /// listing `\<tab>` and `\<U+FFFD>` as names.
+    /// A control character or bad byte after a backslash is no macro name, so the names table
+    /// (`satex query exports`) must not print one. Pins `\<tab>` and `\<U+FFFD>` listed as names.
     #[test]
     fn unprintable_names_are_not_defined() {
         let definers = ["def"].into_iter().collect();
@@ -745,9 +727,8 @@ mod tests {
         assert_eq!(defined, ["ok"]);
     }
 
-    /// Intuition: what the index lists depends on the definers, so documents with other packages have
-    /// other indexes. The hole: both were one cache file, and each lint of one after the other read the
-    /// whole installation again (plain TeX's lint took 700 ms, not 7).
+    /// The index depends on the definers, so documents with other packages need other indexes.
+    /// Both shared one cache file, so each lint read the whole installation again (700 ms, not 7).
     #[test]
     fn two_sets_of_definers_keep_their_own_index() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -785,9 +766,8 @@ mod tests {
         assert_eq!(loaded, ["a.sty", "b.sty"]);
     }
 
-    /// Intuition: a name a document can write right after a command that starts its line and that the
-    /// index knows as no definer is a candidate, not a definition: url's `\\DeclareUrlCommand\\url`. Internals (`\\x@y`) are none. Pins
-    /// the index losing url.sty for `\\url` when the run never used url's definer.
+    /// A name right after a line-starting command the index knows as no definer is a candidate,
+    /// not a definition (url's `\\DeclareUrlCommand\\url`). Pins the index losing url.sty for `\\url`.
     #[test]
     fn names_after_unknown_definers_are_candidates() {
         let definers = ["def"].into_iter().collect();
@@ -797,15 +777,10 @@ mod tests {
         assert_eq!(mentioned, ["url"]);
     }
 
-    /// Intuition: the playground's index ships one file per name, plus `+name` for another
-    /// package that may provide it. Pins graphicx being no candidate there for
-    /// `\\includegraphics[width=…]` (the snapshot printer loaded graphics, the build failed), and
-    /// an alternative never becoming the usual provider (`tikzpicture` stays tikz's).
-    /// Intuition: a package fits where another does when it defines the name and all the other
-    /// defines, without requiring it: xcolor for color's `\\textcolor`, though its `table` option
-    /// reaches color through colortbl. One that requires the other (tcolorbox requires tikz) only
-    /// uses it. Pins the snapshot printer loading tcolorbox for a TikZ picture once the index knew
-    /// tcolorbox.
+    /// The playground's index ships one file per name, plus `+name` for other providers. Pins graphicx
+    /// missing as a candidate for `\\includegraphics[width=…]`, and an alternative becoming the usual provider.
+    /// A package fits where another does when it defines the name and all the other defines, without
+    /// requiring it (xcolor for color's `\\textcolor`). Pins tcolorbox loaded for a TikZ picture.
     #[test]
     fn a_wider_package_never_requires_the_narrow_one() {
         let files = ["tikz.sty", "tcolorbox.sty", "color.sty", "xcolor.sty", "colortbl.sty"];
@@ -832,9 +807,8 @@ mod tests {
         assert!(e.names(0).iter().all(|(n, _)| !n.starts_with('+')));
     }
 
-    /// Intuition: `\\newenvironment{align}` defines `\\align` and `\\endalign` (ltdefns.dtx), learned from runs as
-    /// `newenvironment` and `newenvironment end`; a braced word that goes on in code (`{a\\x}`) is none. Pins the index knowing
-    /// amstex's `\\def\\align` only, so `align` was offered with `\\usepackage{amstex}`.
+    /// `\\newenvironment{align}` defines `\\align` and `\\endalign` (ltdefns.dtx), learned from runs as
+    /// `newenvironment` and `newenvironment end`. Pins amstex's `\\def\\align` alone offering `align`.
     #[test]
     fn braced_names_and_their_prefixed_partners_are_read_off_the_text() {
         let definers = ["newenvironment", "newenvironment end"].into_iter().collect();

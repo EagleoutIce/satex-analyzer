@@ -3,9 +3,8 @@
 //! § 7.2 lexical conventions, § 8.4.2 graphics state operators, § 14.6
 //! marked content, § 8.11 optional content).
 
-/// What a payload is, by the primitive that carried it and, for a
-/// `\special`, by the `pdf:` command it starts with (dvipdfmx manual, "PDF
-/// specials").
+/// What a payload is, by the primitive that carried it and, for a `\special`, by
+/// the `pdf:` command it starts with (dvipdfmx manual, "PDF specials").
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Payload<'a> {
     /// Operators placed in the page's content stream.

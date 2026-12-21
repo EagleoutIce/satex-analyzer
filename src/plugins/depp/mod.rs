@@ -1,13 +1,11 @@
-//! depp, the Dependency Printer for TeX Live
-//! (<https://gitlab.com/islandoftex/texmf/depp>, `depp.dtx`).  depp hooks
-//! every file LaTeX reads (`file/before`) and names the TeX Live package it
-//! belongs to by where it sits in the TDS tree, then writes the packages to a
-//! dependency file, `DEPENDS.txt` by default, in TeX Live's format for them.
+//! depp, the Dependency Printer for TeX Live (<https://gitlab.com/islandoftex/texmf/depp>,
+//! `depp.dtx`). depp hooks every file LaTeX reads and names the TeX Live package it belongs to
+//! by its TDS-tree position, then writes the packages to a dependency file (`DEPENDS.txt` by
+//! default) in TeX Live's format.
 //!
-//! satex reads the same files, so it names the same packages with depp's
-//! rule and holds them against the dependency file the project keeps: a
-//! package the run needs that the file does not list is missing, and one the
-//! file lists that no file of the run comes from is unused.
+//! satex names the same packages with depp's rule and holds them against the project's
+//! dependency file: a needed package missing from it is missing, and a listed one that no file
+//! of the run comes from is unused.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,11 +20,9 @@ use crate::engine::tex::Span;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DeppConfig {
-    /// Patterns over a file's directory whose last capture names the
-    /// package, tried in order.  depp's own: a file under
-    /// `tex/⟨format⟩/⟨package⟩/` belongs to `⟨package⟩`, and a font file to
-    /// the last directory under `fonts/` (depp.dtx,
-    /// `\_@@_guess_package_from_path:nnn`).
+    /// Patterns over a file's directory, the last capture naming the package, tried in order.
+    /// depp's own: `tex/⟨format⟩/⟨package⟩/` belongs to `⟨package⟩`, and a font file to the last
+    /// directory under `fonts/` (depp.dtx, `\_@@_guess_package_from_path:nnn`).
     pub rules: Vec<String>,
     /// Directory names that are not the package's name: `latex/base` is the
     /// `latex` package (depp.dtx, `\_@@_list_deps:`).
@@ -75,8 +71,7 @@ pub struct Needed {
     pub files: Vec<String>,
 }
 
-/// One line of the dependency file (TeX Live's `DEPENDS.txt`: an optional
-/// `hard` or `soft` directive, package names, `#` comments).
+/// One line of TeX Live's `DEPENDS.txt`: an optional `hard` or `soft` directive, package names, `#` comments.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Declared {
     pub package: String,
@@ -139,8 +134,7 @@ impl Depp {
                 None => needed.push(Needed { package, span, files: vec![path.clone()] }),
             }
         }
-        // `package` mode leaves out what every LaTeX installation has
-        // (depp.dtx, option `package`).
+        // `package` mode leaves out what every LaTeX installation has (depp.dtx, option `package`).
         if option("package").is_some_and(|v| v != "false") {
             needed.retain(|n| n.package != "latex");
         }
@@ -149,8 +143,8 @@ impl Depp {
             .unwrap_or_default();
         needed.retain(|n| !ignored.contains(&n.package));
 
-        // `add-binaries` adds `latex-bin`, and `luatex` under LuaTeX, or the
-        // packages it names; `set-binaries` replaces that list (depp.dtx).
+        // `add-binaries` adds `latex-bin` and `luatex` under LuaTeX, or the packages it names.
+        // `set-binaries` replaces that list (depp.dtx).
         let mut binaries = Vec::new();
         if let Some(value) = option("add-binaries").filter(|v| v != "false") {
             binaries = match option("set-binaries") {
@@ -176,8 +170,7 @@ impl Depp {
             .and_then(|s| s.to_str())
             .unwrap_or("texput")
             .to_string();
-        // `dependency-file=jobname` writes `\jobname-DEPENDS.txt`, and the
-        // default, `CTAN`, writes `DEPENDS.txt` (depp.dtx).
+        // `dependency-file=jobname` writes `\jobname-DEPENDS.txt`, the default `CTAN` writes `DEPENDS.txt` (depp.dtx).
         let name = match option("dependency-file").as_deref() {
             None | Some("CTAN") => "DEPENDS.txt".to_string(),
             Some("jobname") => format!("{jobname}-DEPENDS.txt"),

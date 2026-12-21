@@ -1,9 +1,7 @@
-//! The slice oracle: a slice must typeset its criterion exactly as the
-//! original does.  Each criterion line is sliced as a standalone file,
-//! both are built with the real engine, and the region SyncTeX gives for
-//! the line is cut out of each PDF, rendered and compared pixel by pixel,
-//! with the text `pdftotext` reads from it.  `satex-oracle --slice` runs it
-//! over whole corpora, the slice tests on a few criteria.
+//! The slice oracle: a slice must typeset its criterion exactly as the original does.
+//! Each criterion line is sliced into a standalone file and both are built with the real engine.
+//! The region SyncTeX gives for the line is cut from each PDF, rendered, and compared pixel by pixel,
+//! with the text `pdftotext` reads from it. `satex-oracle --slice` runs it over corpora.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -65,8 +63,7 @@ fn run(cmd: &mut Command) -> bool {
     cmd.output().is_ok_and(|o| o.status.success())
 }
 
-/// Build `main` in `dir` as a latexmk would: twice, with BibTeX when the
-/// first run asked for it, and once more.
+/// Builds `main` in `dir` as latexmk does: twice, with BibTeX if the first run asked for it, and once more.
 pub fn build(dir: &Path, main: &str, engine: &str) -> bool {
     let pass = || {
         run(Command::new(engine)
@@ -85,9 +82,8 @@ pub fn build(dir: &Path, main: &str, engine: &str) -> bool {
     pass() && pass()
 }
 
-/// Where `line` of `file` went, from the `.synctex.gz` beside `pdf`: on the
-/// first page that holds any of its material, the line boxes (the outermost
-/// hbox in a vbox) around that material, joined; in PDF coordinates.
+/// Where `line` of `file` went, from the `.synctex.gz` beside `pdf`: on the first page holding its
+/// material, the line boxes (the outermost hbox in a vbox) around that material, joined, in PDF coordinates.
 fn region(dir: &Path, pdf: &str, file: &str, line: u32) -> Option<(i64, [f64; 4])> {
     let synctex = Path::new(pdf).with_extension("synctex.gz");
     let out = Command::new("gzip").arg("-dc").arg(dir.join(synctex)).output().ok()?;
@@ -155,8 +151,7 @@ fn region(dir: &Path, pdf: &str, file: &str, line: u32) -> Option<(i64, [f64; 4]
     Some((first, [x0 - PAD, height - bottom - PAD, x1 + PAD, height - top + PAD]))
 }
 
-/// The region of `pdf` cut out as a page of its own, rendered: the PNG and
-/// the text on it.
+/// The region of `pdf` cut out as a page of its own, rendered: the PNG and the text on it.
 /// Whether `tool` runs here.
 fn installed(tool: &str) -> bool {
     Command::new(tool).arg("-v").output().is_ok()
@@ -205,8 +200,7 @@ impl Document {
         Ok(Document { dir: dir.to_path_buf(), main: main.to_string(), work: work.to_path_buf(), engine })
     }
 
-    /// Every line of the document's own files that holds code: the main file
-    /// and what it inputs, as `(file, line)` relative to the document.
+    /// Every code line of the document's files (main file and inputs), as `(file, line)` relative to the document.
     pub fn criteria(&self) -> Vec<(String, u32)> {
         let original = self.work.join("original");
         let mut files = vec![self.main.clone()];
@@ -232,8 +226,7 @@ impl Document {
         out
     }
 
-    /// The standalone slices for `criteria`, written into their own
-    /// directories: the run happens once for all of them.
+    /// The standalone slices for `criteria`, each in its own directory. The run happens once for all of them.
     pub fn slice_all(&self, criteria: &[(String, u32)], trim: bool) -> Vec<(String, u32, PathBuf)> {
         let path = self.work.join("original").join(&self.main);
         let source = std::fs::read_to_string(&path).unwrap_or_default();
@@ -267,8 +260,7 @@ impl Document {
         out
     }
 
-    /// Build the slice in `dir` and compare the criterion's region.  The
-    /// verdict is kept in `dir`, so a run can be resumed.
+    /// Builds the slice in `dir` and compares the criterion's region. The verdict is kept there, so a run can resume.
     pub fn check(&self, file: &str, line: u32, dir: &Path) -> Verdict {
         if let Some(v) = std::fs::read_to_string(dir.join("verdict")).ok().and_then(|t| Verdict::parse(&t)) {
             return v;
@@ -306,7 +298,7 @@ impl Document {
         if size(before.1) != size(after.1) {
             return Verdict::Mismatch(format!("the region is {:?} instead of {:?}", after.1, before.1));
         }
-        // The cut is pdflatex, then poppler's pdftocairo and pdftotext: say which is missing.
+        // The cut needs pdflatex, then poppler's pdftocairo and pdftotext: say which is missing.
         if let Some(tool) = ["pdflatex", "pdftocairo", "pdftotext"].into_iter().find(|t| !installed(t)) {
             return Verdict::Fail(format!("cutting a region out needs `{tool}`, which is not installed"));
         }

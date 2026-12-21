@@ -1,5 +1,5 @@
-//! Code languages (`Ty::Key(KeyKind::Language)`): the listings languages the run defined and
-//! those its language files declare, and the Pygments lexers minted hands its code to.
+//! Code languages (`Ty::Key(KeyKind::Language)`): the listings languages the run
+//! defined, those its language files declare, and the Pygments lexers it hands code to.
 
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::{KeyKind, Ty};
@@ -18,8 +18,8 @@ pub struct Lang {
     pub source: String,
 }
 
-/// listings' key for a name as written: `[LaTeX] TeX` is `tex$latex`, as `\lst@NormedDef`
-/// lowercases and drops spaces.
+/// listings' key for a name as written: `[LaTeX] TeX` is `tex$latex`, as
+/// `\lst@NormedDef` lowercases and drops spaces.
 pub fn listings_key(name: &str) -> String {
     let n: String = name.chars().filter(|c| !c.is_whitespace() && !"{}".contains(*c)).collect();
     let n = n.to_lowercase();
@@ -78,8 +78,8 @@ fn document_casing(analysis: &Analysis) -> BTreeMap<String, String> {
     out
 }
 
-/// The words at the spans the run typed a code language in the project's files, in their order:
-/// the run types one where listings formed its driver from it.
+/// Words at the spans typed as a code language in the project's files, in order:
+/// listings forms its driver from one.
 pub fn used(analysis: &Analysis) -> Vec<String> {
     let mut spans: Vec<_> = (analysis.facts.types.iter())
         .filter(|(s, t)| **t == Ty::Key(KeyKind::Language) && analysis.project_file(s.file))
@@ -107,8 +107,8 @@ pub fn used(analysis: &Analysis) -> Vec<String> {
 }
 
 /// The listings languages: those the run defined, then those its language files
-/// (`\lstlanguagefiles`) declare, with whether that set is whole (the list of files was known).
-/// `None` without listings.
+/// (`\lstlanguagefiles`) declare. The flag says whether that set is whole (the
+/// file list was known). `None` without listings.
 pub fn listings(analysis: &Analysis) -> Option<(Vec<Lang>, bool)> {
     let files = analysis.interner.lookup("lstlanguagefiles").and_then(|s| {
         let m = analysis.env.meaning(s);
@@ -141,7 +141,7 @@ pub fn listings(analysis: &Analysis) -> Option<(Vec<Lang>, bool)> {
             true => format!("{}:{}", base.unwrap_or_default(), d.span.line),
             false => base.unwrap_or_default(),
         };
-        // the document's own definition says where it is, over the file that declares it too
+        // The document's own definition says where it is, over the file that declares it too
         if analysis.project_file(d.span.file) || !keys.contains_key(&key) {
             keys.insert(key, source);
         }
@@ -156,8 +156,8 @@ pub fn listings(analysis: &Analysis) -> Option<(Vec<Lang>, bool)> {
     Some((langs.collect(), files.is_some()))
 }
 
-/// The Pygments lexers, `pygmentize -L lexers` read once (each lexer's first alias, its other
-/// aliases), else the completion seed.
+/// Pygments lexers from `pygmentize -L lexers`, read once: each lexer's first
+/// alias, then its others. Else the completion seed.
 pub fn pygments(analysis: &Analysis) -> Vec<Lang> {
     static LEXERS: OnceLock<Option<Vec<Lang>>> = OnceLock::new();
     let program = &analysis.settings.type_plugins.language.pygmentize;

@@ -1,10 +1,8 @@
-//! What a comment block right above a definition documents: the command,
-//! per parameter what it takes (`% #1: the name`), and an example.
-//!
-//! Packages write these blocks in several styles: `% #1 = …` lines (pgf),
-//! a usage line of `{<name>}` groups (etoolbox), a blank line or `%` rules
-//! between block and code, an `Example:` section, and the doc classes'
-//! markup (`% \begin{macro}{\foo}`, `\cs{x}`) in code comments.
+//! What a comment block right above a definition documents: the command, per parameter
+//! what it takes (`% #1: the name`), and an example. Packages write these blocks in several
+//! styles: `% #1 = …` lines (pgf), a usage line of `{<name>}` groups (etoolbox), a blank line
+//! or `%` rules before the code, an `Example:` section, and doc classes' markup
+//! (`% \begin{macro}{\foo}`, `\cs{x}`).
 
 #[derive(Default, Debug, PartialEq)]
 pub struct DocComment {
@@ -15,10 +13,9 @@ pub struct DocComment {
     pub example: Vec<String>,
 }
 
-/// The comment block that ends on the line above 1-based `line` of
-/// `source` (one blank line may stand between), and the comment that ends
-/// that line. A `#n` in the text becomes `⟨argn⟩`, the name the usage line
-/// gives that argument.
+/// The comment block that ends on the line above 1-based `line` of `source` (one blank line may
+/// stand between), and the comment on that line. A `#n` in the text becomes `⟨argn⟩`, the name the
+/// usage line gives that argument.
 pub fn above(source: &str, line: usize, markers: &[String]) -> Option<DocComment> {
     let lines: Vec<&str> = source.lines().collect();
     let at = line.checked_sub(1)?;
@@ -54,10 +51,8 @@ pub fn above(source: &str, line: usize, markers: &[String]) -> Option<DocComment
     Some(doc)
 }
 
-/// What the comment block heading `source` (a package's hand-written
-/// header, url.sty's) says of `\name`: a line `% \name{ }   text` whose
-/// usage column a gap of two spaces or a colon ends, with the lines below
-/// indented to its text. The usage, then the text.
+/// What the header comment of `source` says of `\name`: a line `% \name{ }   text` whose usage
+/// column ends at two spaces or a colon, with the lines below indented to its text. The usage, then the text.
 pub fn header(source: &str, name: &str) -> Option<(String, String)> {
     let block: Vec<&str> = source.lines().map_while(|l| l.trim_start().strip_prefix('%')).collect();
     let cs = format!("\\{name}");
@@ -128,7 +123,7 @@ fn arg_names(text: &str) -> String {
 fn parse(block: &[&str]) -> Option<DocComment> {
     let mut doc = DocComment::default();
     let indent = |raw: &str| raw.len() - raw.trim_start().len();
-    // The doc classes' markup in a code comment (`\begin{macro}{\foo}`): rendered as the manuals are.
+    // Doc classes' markup in a code comment (`\begin{macro}{\foo}`), rendered as the manuals do.
     let markup = block.iter().any(|l| names_a_command(l.trim()));
     let mut in_example = false;
     let mut usage = Vec::new();

@@ -1,8 +1,7 @@
-//! Single keys pressed while a run goes on, read without Enter and without
-//! echo. Only where stdin is the foreground terminal, on Linux. The guard
-//! [`Keys`] restores the terminal when it drops, also while a panic unwinds.
-//! Ctrl+C, Ctrl+\ and Ctrl+Z arrive as bytes here, so the terminal is
-//! restored before their signal takes effect.
+//! Single keys pressed while a run goes on, read without Enter and echo. Only
+//! where stdin is the foreground terminal, on Linux. The guard [`Keys`] restores
+//! the terminal when it drops, also while a panic unwinds. Ctrl+C, Ctrl+\ and
+//! Ctrl+Z arrive as bytes here, so the terminal is restored before their signal takes effect.
 
 /// Reads keys on a thread of its own until dropped.
 pub struct Keys {

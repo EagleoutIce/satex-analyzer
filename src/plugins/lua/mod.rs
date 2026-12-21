@@ -1,13 +1,12 @@
 //! Lua in a LuaTeX run: `\directlua`, `\latelua`, `\luaescapestring` and
 //! the catcode tables (LuaTeX manual, "Lua related primitives", "Catcode
-//! tables").  Packages built on them — `luacode`, expl3's `\lua_now:n`,
-//! `ltluatex` — are run from their own source like any other.
+//! tables"). Packages built on them (`luacode`, expl3's `\lua_now:n`,
+//! `ltluatex`) run from their own source like any other.
 //!
-//! A chunk is the expanded argument turned into a string, as LuaTeX
-//! receives it; it is recorded and run in the run's Lua state
-//! ([`super::lua_run`]), and what it prints is read back.  A chunk that
-//! does not run to its end leaves unknown output, and the names its text
-//! defines through the token library unknown.
+//! A chunk is the expanded argument as LuaTeX hands it to Lua. It runs in the
+//! run's Lua state ([`super::lua_run`]), and its printed output is read back.
+//! A chunk that does not run to its end leaves unknown output, and the names
+//! its text defines through the token library unknown.
 
 pub mod run;
 
@@ -21,9 +20,8 @@ use crate::engine::builtins::{LoadKind, LuaOp, OccKind, Primitive};
 use crate::engine::tex::{Catcode, CatcodeTable, Meaning, Span, Sym, Tok, Token};
 use crate::engine::value::Value;
 
-/// The Lua files a run has read and its Lua state.  The catcode tables
-/// themselves live in the save stack's table of meanings (`table_slot`),
-/// so the format and package caches carry them like any other assignment.
+/// The Lua files a run has read and its Lua state. The catcode tables live in
+/// the save stack's meanings (`table_slot`), so the caches carry them like any assignment.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Lua {
     read: HashSet<PathBuf>,
@@ -43,8 +41,8 @@ impl Lua {
     }
 }
 
-/// Whether the one Lua state is `m`'s own: a copy of a machine (a checkpoint) whose state
-/// went on without it is not a place to go on from.
+/// Whether the one Lua state is `m`'s own. A checkpoint whose state went on
+/// without it is no place to go on from.
 pub fn in_step(m: &Machine) -> bool {
     run::in_step(m)
 }
@@ -84,8 +82,7 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
             let code = chunk_text(m);
             let late = op == LuaOp::Late;
             m.occurrence(OccKind::Lua, code.trim().to_string(), late.then(|| "latelua".to_string()), span);
-            // `\latelua` runs at shipout, and what it prints then goes into
-            // the page, not into the input satex reads.
+            // `\latelua` runs at shipout: what it prints goes into the page, not the input.
             if late {
                 for module in &Chunk::read(&code).modules {
                     load(m, module, span);
@@ -146,9 +143,9 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
     }
 }
 
-/// `\catcodetable n`: the table in force keeps what was done to it, and
-/// table `n` comes in force.  The number is a local assignment, and so is
-/// every catcode the switch changes, so a group undoes both.
+/// `\catcodetable n`: the table in force keeps its changes, and table `n`
+/// comes in force. The number and every catcode the switch changes are local
+/// assignments, so a group undoes both.
 fn select(m: &mut Machine, n: i64) {
     let current = current_table(m);
     let slot = m.intern("catcodetable");
@@ -166,11 +163,10 @@ fn select(m: &mut Machine, n: i64) {
     }
 }
 
-/// Where table `n` is kept: a name no tokenizer produces, bound to what
-/// `\csname` would make of it anyway, `\relax`, with the table as its value
-/// — each character whose catcode differs from LaTeX's, as a character
-/// token of that catcode.  Tables are global (LuaTeX manual, "Catcode
-/// tables").
+/// Where table `n` is kept: a name no tokenizer produces, bound to `\relax`
+/// as `\csname` would bind it anyway, with the table as its value: each
+/// character whose catcode differs from LaTeX's, as a character token of that
+/// catcode. Tables are global (LuaTeX manual, "Catcode tables").
 fn table_slot(m: &mut Machine, n: i64) -> Sym {
     m.intern(&format!("catcodetable {n}"))
 }
@@ -208,13 +204,13 @@ pub fn current_table(m: &mut Machine) -> i64 {
     m.env.value(slot).as_int().unwrap_or(0)
 }
 
-/// `\luatexversion` without a `luatex` on `PATH` (a browser, a machine without TeX), of the
-/// release whose `\pdftexversion` and `\XeTeXversion` stand in too: LuaTeX 1.24 (TeX Live 2026).
+/// `\luatexversion` without a `luatex` on `PATH` (a browser, a machine without
+/// TeX): LuaTeX 1.24 (TeX Live 2026), whose `\pdftexversion` and `\XeTeXversion` stand in too.
 const LUATEX_VERSION: i64 = 124;
 
-/// `\luatexversion` of the installed engine, as `luatex --version` states it, else
-/// [`LUATEX_VERSION`]: LaTeX's own Lua code compares it at every start of a job, so an unknown
-/// one would leave all it defines unknown.
+/// `\luatexversion` of the installed engine, as `luatex --version` states it,
+/// else [`LUATEX_VERSION`]. LaTeX's Lua code compares it at every job start, so
+/// an unknown one would leave all it defines unknown.
 pub fn engine_version(cfg: &crate::project::config::Config) -> i64 {
     let cache = crate::caches::format::enabled_cache_dir(cfg);
     let answer = crate::caches::distribution::probed("luatex", "version", cache.as_deref(), || {
@@ -294,10 +290,9 @@ fn string_tokens(text: &str, span: Span) -> Vec<Token> {
         .collect()
 }
 
-/// What one `tex.print` puts into the input: `print` makes every string a
-/// line of its own, `sprint` continues the current one, and a leading number
-/// picks the catcode table they are read with (-1 the one in force, -2
-/// only other and space).
+/// What one `tex.print` puts into the input: `print` makes each string a line
+/// of its own, `sprint` continues the current one, and a leading number picks
+/// the catcode table (-1: the one in force, -2: only other and space).
 pub(super) fn print_tokens(m: &mut Machine, print: &Print, span: Span) -> Vec<Token> {
     let text = match print.lines {
         true => print.strings.iter().map(|s| format!("{s}\n")).collect::<String>(),
@@ -347,9 +342,9 @@ pub(super) fn load(m: &mut Machine, module: &Module, span: Span) -> Option<(Path
     Some((path, file?))
 }
 
-/// What a chunk that did not run to its end may have done, as far as its
-/// text tells: the names it defines through the token library may mean
-/// anything, and the modules it loads, read the same way, are loads.
+/// What a chunk that did not finish may have done, as far as its text tells:
+/// the names it defines through the token library may mean anything, and the
+/// modules it loads are loads.
 fn unfinished(m: &mut Machine, code: &str, span: Span, depth: usize) {
     let chunk = Chunk::read(code);
     undefine(m, code, code);
@@ -366,7 +361,7 @@ fn unfinished(m: &mut Machine, code: &str, span: Span, depth: usize) {
     }
 }
 
-/// The names the part `rest` of Lua text `code` that did not run defines
+/// The names that the part `rest` of Lua text `code`, which did not run, defines
 /// through the token library may mean anything.
 pub(super) fn undefine(m: &mut Machine, code: &str, rest: &str) {
     let named: HashSet<String> =
@@ -377,9 +372,9 @@ pub(super) fn undefine(m: &mut Machine, code: &str, rest: &str) {
     }
 }
 
-/// Where a module is: `require` looks for `name.lua`, with the dots of a
-/// dotted name standing for directories, and `dofile` names the file
-/// itself (Lua manual § 6.3; LuaTeX searches with kpathsea, "Lua modules").
+/// Where a module is: `require` looks for `name.lua` (dots stand for
+/// directories), and `dofile` names the file itself (Lua manual § 6.3; LuaTeX
+/// searches with kpathsea, "Lua modules").
 fn find(m: &mut Machine, module: &Module, span: Span) -> Option<PathBuf> {
     let names: Vec<String> = match module.file {
         true => vec![module.name.clone()],
@@ -447,17 +442,16 @@ impl Chunk {
     }
 }
 
-/// The functions of LuaTeX's token library that define the control
-/// sequence their first argument names (LuaTeX manual, "The token library").
+/// The LuaTeX token library functions that define the control sequence named
+/// by their first argument (LuaTeX manual, "The token library").
 const DEFINING: [&str; 3] = ["set_lua", "set_macro", "set_char"];
 
 fn is_name(token: &str) -> bool {
     token.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
 }
 
-/// Where the first argument of a call of a defining function starting at
-/// `at` is: `token.set_lua(…)`, or a name standing for one, called with
-/// parentheses or with a bare string.
+/// The first argument of a defining call at `at`: `token.set_lua(…)`, or a
+/// name for one, called with parentheses or a bare string.
 fn defining_call(tokens: &[String], at: usize, definers: &HashSet<String>) -> Option<usize> {
     let after = if tokens[at] == "token"
         && tokens.get(at + 1).is_some_and(|t| t == ".")
@@ -484,8 +478,7 @@ fn defining_call(tokens: &[String], at: usize, definers: &HashSet<String>) -> Op
 
 /// The names a chunk defines through the token library: literal first
 /// arguments of `token.set_lua` and its relatives, of locals bound to them,
-/// and of functions that pass their first parameter on to one (expl3.lua's
-/// `luacmd`).
+/// and of functions passing their first parameter on to one (expl3.lua's `luacmd`).
 fn defined_names(tokens: &[String]) -> Vec<String> {
     let mut definers: HashSet<String> = HashSet::default();
     for at in 1..tokens.len() {
@@ -530,9 +523,8 @@ fn defined_names(tokens: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Calls Lua function `id`, or the one of bytecode register `id` (see
-/// [`run::function`]).  When that does not run to its end, what
-/// it reads and what it puts back are unknown.
+/// Calls Lua function `id`, or the one of bytecode register `id` ([`run::function`]).
+/// When that does not run to its end, what it reads and puts back is unknown.
 pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Span) {
     match id.and_then(|id| run::function(m, id, bytecode, span)) {
         Some(tokens) => m.push_tokens(Rc::from(tokens)),
@@ -546,8 +538,7 @@ pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Spa
 }
 
 /// The `end` of the block `tokens[at]` opens: `function`, `if`, `do` (also
-/// ending `while` and `for` headers) and `repeat` open one, `end` and
-/// `until` close it.
+/// ending `while` and `for` headers) and `repeat` open one; `end` and `until` close it.
 fn block_end(tokens: &[String], at: usize) -> Option<usize> {
     let opens = |t: &str| matches!(t, "function" | "if" | "do" | "repeat");
     opens(tokens.get(at)?).then_some(())?;
@@ -578,9 +569,8 @@ fn argument(tokens: &[String], at: usize) -> Option<String> {
     None
 }
 
-/// Lua's tokens, as far as satex reads Lua: names and numbers, strings as
-/// their value behind a `"`, and punctuation; comments are dropped (Lua
-/// manual § 3.1).
+/// Lua's tokens as far as satex reads Lua: names and numbers, strings as their
+/// value behind a `"`, and punctuation. Comments are dropped (Lua manual § 3.1).
 pub fn lex(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();

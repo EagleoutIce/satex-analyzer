@@ -5,9 +5,7 @@ use std::time::{Duration, Instant};
 use crate::engine::tex::{FileId, Sym};
 
 named_enum! {
-    /// One stage of a run: discovering the TeX installation, reading the format,
-    /// reading the document, running end-of-document hooks. [`Timings::phases`]
-    /// records how long each took.
+    /// One stage of a run. [`Timings::phases`] records how long each took.
     #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
     pub enum Phase {
         Discovery => "discovery",
@@ -24,8 +22,8 @@ named_enum! {
 /// Tokens, line count, and first line's text of a writing line's output.
 pub type Written = (u64, u32, String);
 
-/// Where the run's time went: per-[`Phase`] totals, always clocked (a few clock reads a run), and
-/// token counts per file, line and macro, only when the run asked for them: they slow every read.
+/// Per-[`Phase`] totals, always clocked. Token counts per file, line and macro
+/// only when enabled, as they slow every read.
 #[derive(Clone, Default)]
 pub struct Timings {
     enabled: bool,
@@ -35,24 +33,19 @@ pub struct Timings {
     stack: Vec<(FileId, Instant, Duration)>,
     /// How often each macro was expanded: where a slow run loops.
     calls: crate::fixed::HashMap<Sym, u64>,
-    /// Tokens read since a project file's line was last read, per line:
-    /// what each line of the document costs, packages' work included.
+    /// Tokens per project line, packages' work included.
     site: Option<(FileId, u32)>,
-    /// Tokens of `site` not yet added to `sites`: a hash per token cost more than the count.
+    /// Tokens of `site` not yet in `sites`: a hash per token costs more than a count.
     site_tokens: u64,
     sites: crate::fixed::HashMap<(FileId, u32), u64>,
-    /// What running each written line where it is read back cost, per
-    /// writing line: its tokens, how many lines, and the first line's text.
+    /// Cost of each written line where it is read back, per writing line.
     written: crate::fixed::HashMap<(FileId, u32), Written>,
-    /// Phases timed after the analysis is finished, so behind a lock: the
-    /// command that reads the analysis only has it by shared reference.
+    /// Phases timed after the analysis, behind a lock: readers hold only `&self`.
     after: crate::fixed::Mutex<Vec<(Phase, Duration)>>,
-    /// Always counted: tokens read since the main file's line was last
-    /// read, per line (`main_line`, 0 before the first), what a view's heat shows.
+    /// Always counted: tokens per main-file line (`main_line`, 0 before the first).
     main_line: u32,
     main_lines: Vec<u64>,
-    /// Tokens read in all, and that count where `main_line` began: its tokens are added to
-    /// `main_lines` when the line changes, not one by one.
+    /// Tokens read in all, and at the start of `main_line`. Folded into `main_lines` on change.
     main_tokens: u64,
     main_since: u64,
     /// Each lint rule's last run over this analysis: its time and findings.
@@ -64,7 +57,7 @@ impl Timings {
         Self { enabled, ..Default::default() }
     }
 
-    /// Whether tokens are counted: the fast paths step aside then, so a benchmark must not ask for it.
+    /// Whether tokens are counted. The fast paths step aside then, so benchmarks must not enable it.
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
@@ -214,9 +207,8 @@ impl Timings {
         }
     }
 
-    /// Credits a file with tokens a replayed package-cache segment stands
-    /// for: the segment did not read them token by token this run, so
-    /// [`Self::count_token`] never saw them.
+    /// Credits the tokens a replayed package-cache segment stands for, which
+    /// [`Self::count_token`] never saw.
     pub fn credit_tokens(&mut self, file: FileId, tokens: u64) {
         if !self.enabled || tokens == 0 {
             return;
@@ -268,8 +260,8 @@ impl Timings {
 mod tests {
     use super::*;
 
-    /// `--stats-json` reports phases, and the benchmarks run with it. The hole: it switched the token
-    /// counts on too, whose reads leave the fast paths, so the published times were of a slower satex.
+    /// `--stats-json` reports phases for the benchmarks. It once also counted tokens, which leave the
+    /// fast paths, so the published times came from a slower satex.
     #[test]
     fn phases_are_clocked_without_counting_tokens() {
         let mut t = Timings::new(false);

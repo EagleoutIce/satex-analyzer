@@ -26,9 +26,8 @@ pub struct Discovery {
     pub respects_ignores: bool,
 }
 
-/// How deep the walk goes.  A document tree keeps its chapters a level or
-/// two down (`chapters/`, `sections/figures/`), and going deeper mostly
-/// finds build output.
+/// Walk depth. Chapters sit a level or two down (`chapters/`,
+/// `sections/figures/`); deeper mostly finds build output.
 const MAX_DEPTH: usize = 4;
 
 /// The build configurations satex recognizes beside a document.
@@ -44,8 +43,8 @@ pub fn scan_top(root: &Path) -> Discovery {
     walk(root, 1, &crate::project::config::Config::discover(root), 1)
 }
 
-/// How much of a file is read to tell a document from an input: both
-/// `\documentclass` and the `% !TeX` lines stand at the top.
+/// Bytes read to tell a document from an input: `\documentclass` and the
+/// `% !TeX` lines stand at the top.
 const HEAD: usize = 64 * 1024;
 
 /// What one file of a project is.
@@ -89,7 +88,7 @@ pub fn is_document(text: &str) -> bool {
         || crate::plugins::magic::scan(text).iter().any(|m| m.key.eq_ignore_ascii_case("TeX program"))
 }
 
-/// The root a `% !TeX root` line in `text`, the file at `path`, names.
+/// The root that a `% !TeX root` line in `text` names, relative to `path`.
 pub fn declared_root(path: &Path, text: &str) -> Option<PathBuf> {
     super::magic::scan(text)
         .into_iter()
@@ -118,8 +117,7 @@ fn names_by_pattern(text: &str, stem: &str, name: &str) -> bool {
     static ARG: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let arg = ARG.get_or_init(|| regex::Regex::new(r"\{([^{}\s]*#[1-9][^{}\s]*)\}").expect("valid regex"));
     arg.captures_iter(text).any(|c| {
-        // a name around the parameter (`fancyqr-style-#1.code`): a bare `{#1}` is a macro's argument
-        // and would name every file
+        // A bare `{#1}` is a macro's argument and would name every file.
         if !c[1].chars().any(|ch| ch.is_alphanumeric() && !c[1].contains(&format!("#{ch}"))) {
             return false;
         }
@@ -136,10 +134,9 @@ fn classify(path: &Path) -> Option<Found> {
         return found(Kind::Build);
     }
     match path.extension().and_then(|e| e.to_str()) {
-        // A `.dtx` holds its documentation and its code, and the `.ins`
-        // beside it says which files docstrip makes of them; the
-        // `\documentclass` in a `.dtx` belongs to the driver that typesets
-        // the documentation, so neither file is a document.
+        // A `.dtx` holds its docs and code, and the `.ins` beside it says which
+        // files docstrip makes. The `\documentclass` in a `.dtx` belongs to the
+        // driver typesetting the docs, so neither file is a document.
         Some("dtx" | "fdd" | "ins") => found(Kind::Literate),
         Some("tex" | "ltx" | "Rnw") => {
             let head = head_of(path);
@@ -153,17 +150,15 @@ fn classify(path: &Path) -> Option<Found> {
     }
 }
 
-/// The same walk on `threads` threads.  More than one runs the parallel
-/// walker, which is what makes a large project tree cheap to look at; one
-/// keeps the walk on this thread.
-/// Under the run's settings `cfg`: its `project.root` names the root over every guess.
+/// The same walk on `threads` threads: more than one runs the parallel walker,
+/// which makes a large tree cheap to look at. Under the run's settings `cfg`,
+/// `project.root` names the root over every guess.
 pub fn scan_with(root: &Path, threads: usize, cfg: &crate::project::config::Config) -> Discovery {
     walk(root, threads, cfg, MAX_DEPTH)
 }
 
 fn walk(root: &Path, threads: usize, cfg: &crate::project::config::Config, depth: usize) -> Discovery {
-    // `Path::parent` of a bare file name is the empty path, which names the
-    // current directory everywhere else but walks nothing here.
+    // The empty path (`Path::parent` of a bare file name) walks nothing; it means the current directory.
     let root = match root.as_os_str().is_empty() {
         true => Path::new("."),
         false => root,
@@ -196,10 +191,9 @@ fn walk(root: &Path, threads: usize, cfg: &crate::project::config::Config, depth
             .collect(),
     };
 
-    // The parallel walker hands files back in whatever order its threads
-    // finish in, and `read_dir` is not sorted either.  `declared_root` takes
-    // the first `% !TeX root` it meets, so the walk order would decide which
-    // one a project with several of them starts from.
+    // The parallel walker returns files in thread finish order, and `read_dir`
+    // is unsorted. `declared_root` takes the first `% !TeX root` it meets, so
+    // the walk order would pick the root of a project with several.
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let mut found = Discovery { root: root.to_path_buf(), respects_ignores: true, ..Discovery::default() };
     for file in files {
@@ -241,9 +235,9 @@ fn walk(root: &Path, threads: usize, cfg: &crate::project::config::Config, depth
     found
 }
 
-/// What [`scan_with`] and the rules that list folders depend on under `root`: the folders and
-/// files that may change it, there or not, and the names of the project's files, those a build
-/// or SaTeX itself writes (its cache may lie in the project) left out.
+/// What [`scan_with`] and the folder-listing rules depend on under `root`: the
+/// folders and files that may change it, there or not, and the project's file
+/// names, minus those a build or SaTeX writes (its cache may lie in the project).
 pub fn surroundings(root: &Path, cfg: &crate::project::config::Config) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let root = if root.as_os_str().is_empty() { Path::new(".") } else { root };
     let mut watched = crate::project::build_files::Project::places(root, &cfg.l3build);
@@ -273,8 +267,8 @@ pub fn surroundings(root: &Path, cfg: &crate::project::config::Config) -> (Vec<P
     (watched, names)
 }
 
-/// The project files under `root` (the walk's depth and ignores) whose path `hit` accepts:
-/// read only when asked, so files a build writes never change what discovery found.
+/// The project files under `root` (the walk's depth and ignores) that `hit`
+/// accepts. Read only when asked, so files a build writes never change what discovery found.
 pub fn files_where(root: &Path, hit: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let root = if root.as_os_str().is_empty() { Path::new(".") } else { root };
     let mut builder = ignore::WalkBuilder::new(root);
@@ -303,9 +297,7 @@ impl Discovery {
             .iter()
             .min_by_key(|path| rank(path))
             .or_else(|| self.inputs.iter().min_by_key(|path| rank(path)))
-            // A `.dtx` bundle has no document to start from: what it is
-            // about is the code in the `.dtx`, which is also what the `.ins`
-            // beside it extracts.
+            // A `.dtx` bundle has no document. Its code is what the `.ins` beside it extracts.
             .or_else(|| {
                 self.literate
                     .iter()
@@ -316,11 +308,10 @@ impl Discovery {
             .cloned()
     }
 
-    /// How likely `path` is the root, least first: a build file or an
-    /// `% arara:` line naming it, then the document closest to the
-    /// directory, then the one naming most of the project's other files (a
-    /// thesis over the standalone figure beside it), preferring `main.tex`
-    /// and the directory's own name.
+    /// How likely `path` is the root, least first: a build file or `% arara:`
+    /// line naming it, then the document closest to the directory, then the
+    /// one naming most other project files (a thesis over the standalone
+    /// figure beside it), preferring `main.tex` and the directory's own name.
     fn rank(&self, path: &Path) -> (bool, usize, std::cmp::Reverse<usize>, bool, bool, PathBuf) {
         let name = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
@@ -353,9 +344,10 @@ impl Discovery {
         roots
     }
 
-    /// The documents that name `file` anywhere in their text, directly or through inputs that do,
-    /// nearest first: [`Self::candidate_roots`] reads only a file's head, where a chapter's
-    /// `\\input` may stand far below. For one question about one file (the CLI given an input).
+    /// The documents that name `file` anywhere in their text, directly or
+    /// through inputs, nearest first. [`Self::candidate_roots`] reads only a
+    /// file's head, where a chapter's `\\input` may stand far below. For one
+    /// question about one file (the CLI given an input).
     pub fn naming_roots(&self, file: &Path) -> Vec<PathBuf> {
         let full = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
         let files: Vec<(&PathBuf, String)> = self.documents.iter().chain(&self.inputs).map(|p| (p, full(p))).collect();
@@ -493,9 +485,9 @@ mod tests {
         assert!(names_by_pattern("\\input{fancyqr-style-#1.code}", "fancyqr-style-x", "fancyqr-style-x.code"));
     }
 
-    /// A vendored bundle's `build.lua` names its own examples: only the
-    /// project's top-level build files hint at the root, so the thesis at the
-    /// top wins. `project.root` in `satex.yaml` names it over every guess.
+    /// A vendored bundle's `build.lua` names its own examples, so only the
+    /// project's top-level build files hint at the root: the thesis at the top
+    /// wins. `project.root` in `satex.yaml` overrides every guess.
     #[test]
     fn a_vendored_build_file_names_no_root() {
         let dir = std::env::temp_dir().join(format!("satex-root-{}", std::process::id()));
@@ -541,9 +533,8 @@ mod tests {
         assert!(found.documents.iter().any(|p| p.ends_with("paper.tex")));
         assert!(found.packages.iter().any(|p| p.ends_with("mypackage.sty")));
         assert!(found.build.iter().any(|p| p.ends_with("latexmkrc")));
-        // Two documents sit in the fixture, neither named after the directory
-        // and neither pointing at the other, so the choice is the first by
-        // name and the caller is told it was a choice.
+        // Two documents, neither named after the directory nor pointing at the
+        // other: the choice is the first by name, and the caller is told so.
         assert_eq!(found.root_document(), Some(PathBuf::from("tests/fixtures/project/options.tex")));
         assert_eq!(found.rival_roots().len(), 2);
     }

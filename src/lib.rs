@@ -1,17 +1,15 @@
 //! SaTeX: static analysis for TeX and LaTeX.
 //!
-//! An abstract interpreter that runs a document the way the engine would —
-//! the real `latex.ltx`, expl3 and package code, with TeX, e-TeX, pdfTeX and
-//! XeTeX primitives implemented in Rust — and records what it saw: definitions,
-//! uses, a dependency graph (data and control dependencies), occurrences such
-//! as labels, citations and environments, and the places it could not decide.
-//! Values it cannot know stay unknown, undecided conditionals are analyzed on
-//! every path, and budgets bound every run.  The semantics are specified in
-//! [`SEMANTICS.md`](https://eagleoutice.github.io/satex-analyzer/SEMANTICS).
+//! An abstract interpreter that runs a document the way the engine would: the real
+//! `latex.ltx`, expl3 and package code, with the TeX, e-TeX, pdfTeX and XeTeX primitives
+//! implemented in Rust. It records definitions, uses, a dependency graph, occurrences
+//! (labels, citations, environments) and the places it could not decide. Unknown values
+//! stay unknown, undecided conditionals run on every path, and budgets bound every run.
+//! The semantics are in [`SEMANTICS.md`](https://eagleoutice.github.io/satex-analyzer/SEMANTICS).
 //!
-//! The `satex` command-line tool is the main interface (`lint`, `explain`,
-//! `slice`, `query`, `summary`, `lsp`, …); see the
-//! [documentation](https://eagleoutice.github.io/satex-analyzer/).  As a library:
+//! The `satex` command-line tool is the main interface (`lint`, `explain`, `slice`,
+//! `query`, `summary`, `lsp`, …), see the [documentation](https://eagleoutice.github.io/satex-analyzer/).
+//! As a library:
 //!
 //! ```no_run
 //! use satex::project::config::Config;
@@ -29,7 +27,7 @@
 //!
 //! Entry points: [`analysis::machine::Machine::analyze`] runs a document,
 //! [`queries::query`] answers questions about the result, [`linter`] reports findings,
-//! [`project::config::Config`] holds every setting of `satex.yaml`.
+//! and [`project::config::Config`] holds every `satex.yaml` setting.
 
 #[macro_use]
 pub mod util;
@@ -56,8 +54,8 @@ pub fn analyze(source: &str, path: Option<&Path>, cfg: &Config) -> Analysis {
     Machine::analyze(source, path, cfg)
 }
 
-/// Push onto a stack the path snapshots share. A shared stack is copied
-/// with room to grow, so that the push does not copy it a second time.
+/// Pushes onto a stack that path snapshots share. A shared stack is copied with room to
+/// grow, so the push does not copy it twice.
 pub(crate) fn push_shared<T: Clone>(stack: &mut std::rc::Rc<Vec<T>>, item: T) {
     if let Some(own) = std::rc::Rc::get_mut(stack) {
         own.push(item);
@@ -69,28 +67,25 @@ pub(crate) fn push_shared<T: Clone>(stack: &mut std::rc::Rc<Vec<T>>, item: T) {
     *stack = std::rc::Rc::new(copy);
 }
 
-/// Hash collections with fixed keys, so iteration order is the same every
-/// run: with the std's random keys one run in about eight took other paths.
+/// Hash collections with fixed keys: iteration order is the same every run. With the std's
+/// random keys, about one run in eight took other paths.
 pub mod fixed {
     #[macro_export]
     macro_rules! probe_sz { ($($n:literal => $e:expr),* $(,)?) => {{ let mut v: Vec<(&'static str, usize)> = Vec::new(); $( let b = $crate::analysis::budget::in_use(); let x = $e.clone(); let d = $crate::analysis::budget::in_use().saturating_sub(b); drop(x); v.push(($n, d >> 10)); )* v }} }
     pub type Hasher = crate::engine::tex::NameHash;
     pub type HashMap<K, V> = std::collections::HashMap<K, V, Hasher>;
     pub type HashSet<K> = std::collections::HashSet<K, Hasher>;
-    /// For tables that are only looked up, or whose iteration is sorted
-    /// before use: no order of theirs is ever seen, so a fast hash will do.
+    /// For tables only looked up, or iterated sorted before use: a fast hash will do.
     pub type LookupMap<K, V> = std::collections::HashMap<K, V, crate::engine::tex::NameHash>;
     pub type LookupSet<K> = std::collections::HashSet<K, crate::engine::tex::NameHash>;
     /// A map a clone shares: one place to pick the pointer kind.
     pub type SharedMap<K, V> = rpds::HashTrieMap<K, V, archery::RcK, crate::engine::tex::NameHash>;
 
-    /// A map a clone shares, for tables written once per site: a plain hash table
-    /// in front takes the writes, and when it is full or a checkpoint is about to
-    /// copy the map ([`HotMap::settle`]) it is frozen whole into a shared layer.
-    /// Layers of like size merge, so a map of n entries has about log2(n / HOT)
-    /// of them and an entry is copied that often in all, with no allocation of its
-    /// own (a trie allocated a node per entry). A clone copies the front table and
-    /// a pointer per layer. Newer layers override older ones.
+    /// A map a clone shares, for per-site tables. A plain hash table in front takes the
+    /// writes. When it is full, or a checkpoint copies the map ([`HotMap::settle`]), it is
+    /// frozen into a shared layer. Layers of like size merge, so an entry is copied about
+    /// log2(n / HOT) times and needs no node of its own (a trie allocated one per entry).
+    /// A clone copies the front table and a pointer per layer. Newer layers win.
     pub struct HotMap<K, V> {
         layers: Vec<std::rc::Rc<LookupMap<K, V>>>,
         hot: LookupMap<K, V>,
@@ -168,8 +163,7 @@ pub mod fixed {
                 return;
             }
             let full = std::mem::take(&mut self.hot);
-            // Sized as the last: a run that fills the front table once fills it again,
-            // and growing it moves every entry each time it doubles.
+            // Sized as the last: a full table fills again, and growing it moves every entry.
             self.hot.reserve(full.len());
             self.layers.push(std::rc::Rc::new(full));
             while let [.., older, newer] = self.layers.as_slice()
@@ -188,8 +182,8 @@ pub mod fixed {
             }
         }
 
-        /// Every entry becomes `f` of it. Always called with the same `f`, which leaves what it made
-        /// as it is: only entries written since the last call are looked at.
+        /// Every entry becomes `f` of it. Always called with the same `f`; only entries written
+        /// since the last call are looked at.
         pub fn renew(&mut self, f: impl Fn(&mut V)) {
             let mut written: LookupMap<K, V> = Default::default();
             for layer in self.layers.drain(self.renewed..) {
@@ -227,8 +221,7 @@ pub mod fixed {
 
     impl<K: Eq + std::hash::Hash + Clone, V: Clone> Clone for HotMap<K, V> {
         fn clone(&self) -> Self {
-            // An empty front table keeps the room [`HotMap::settle`] gave it: a copy (a
-            // checkpoint, which settles first) need not.
+            // An empty front table keeps the room [`HotMap::settle`] gave it; a copy needs none.
             let hot = if self.hot.is_empty() { LookupMap::default() } else { self.hot.clone() };
             HotMap { layers: self.layers.clone(), hot, renewed: self.renewed }
         }
@@ -260,10 +253,8 @@ pub mod fixed {
     impl<K: Eq + std::hash::Hash + Clone + serde::Serialize + 'static, V: Clone + serde::Serialize + 'static>
         serde::Serialize for HotMap<K, V>
     {
-        /// Sorted by key hash: one content, one encoding, whatever layers it had
-        /// (cache files are compared by their bytes). A trie gave the same but
-        /// allocated a node per entry. Among run states ([`shared::states`]) as its
-        /// layers, which the states share.
+        /// Sorted by key hash: one content, one encoding, whatever its layers (cache files are
+        /// compared by bytes). Among run states ([`shared::states`]) the layers are shared.
         fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
             use std::hash::BuildHasher;
             if shared::states() {
@@ -300,9 +291,9 @@ pub mod fixed {
     mod hot_map_tests {
         use super::HotMap;
 
-        /// The layered map reads as a plain map through any mix of inserts,
-        /// updates, removes, settles (layer merges) and clones, and a clone
-        /// taken earlier keeps what it had. Pins the trie replaced by layers.
+        /// The layered map reads as a plain map through any mix of inserts, updates, removes,
+        /// settles and clones. A clone taken earlier keeps what it had. Pins the layers that
+        /// replaced the trie.
         #[test]
         fn layers_read_as_one_map() {
             let mut map: HotMap<u32, u32> = HotMap::default();
@@ -343,10 +334,10 @@ pub mod fixed {
             }
         }
 
-        /// Renewing a map in place of making it anew: every entry is renewed, whichever layer held
-        /// it and through any merge, and a clone taken before keeps its own. Entries that stood
-        /// since the last call are not looked at: a package load's end looked at every call site
-        /// of the run, so a preamble cost the square of its loads.
+        /// Renews a map in place: every entry is renewed whichever layer holds it, and a clone
+        /// taken before keeps its own. Entries that stood since the last call are skipped: a
+        /// package load's end looked at every call site of the run, so a preamble cost the
+        /// square of its loads.
         #[test]
         fn renewing_reaches_every_entry_and_looks_only_at_new_ones() {
             let mut map: HotMap<u32, u32> = HotMap::default();
@@ -378,10 +369,8 @@ pub mod fixed {
             }
         }
 
-        /// `insert_get` is `insert_mut` that hands back the entry: for a new key, one held in the
-        /// front table, and one frozen in a layer, it is the new value, written through the
-        /// reference it returns and read back by `get`, the old one shadowed. Pins the one-probe
-        /// insert a site table uses to read the site it just wrote.
+        /// `insert_get` is `insert_mut` that hands back the entry, in front or in a layer, so a
+        /// site table reads the site it just wrote in one probe. Pins that one-probe insert.
         #[test]
         fn insert_get_gives_the_entry_it_wrote() {
             let mut map: HotMap<u32, u32> = HotMap::default();
@@ -394,9 +383,9 @@ pub mod fixed {
             assert_eq!((map.get(&1), map.size()), (Some(&31), 1));
         }
 
-        /// A filled front table is frozen and a new one made at its size, so a run that meets a
-        /// new site per token never grows it by doubling; a copy (a checkpoint, which settles
-        /// first) takes none of that room. Pins the per-site cost of the run loop.
+        /// A filled front table is frozen and a new one made at its size, so a new site per token
+        /// never grows it by doubling. A copy takes none of that room. Pins the per-site cost
+        /// of the run loop.
         #[test]
         fn settled_room_stays_with_the_map() {
             let mut map: HotMap<u32, u32> = HotMap::default();
@@ -411,8 +400,8 @@ pub mod fixed {
 
     #[cfg(test)]
     mod chunked_tests {
-        /// Chunks past the first are made whole: a list that filled one grows on, and a chunk
-        /// grown by doubling copies its elements about twice. A small list stays small.
+        /// Chunks past the first are made whole: doubling would copy each element about twice.
+        /// A small list stays small.
         #[test]
         fn later_chunks_are_made_whole() {
             let mut list: super::Chunked<u64> = super::Chunked::default();
@@ -434,8 +423,8 @@ pub mod fixed {
         }
     }
 
-    /// A vector whose copies share its chunks until one is written: a
-    /// checkpoint of a run copies the bindings of every name.
+    /// A vector whose copies share chunks until one is written: a checkpoint copies the
+    /// bindings of every name.
     #[derive(Clone, Debug)]
     pub struct Chunked<T>(Vec<std::rc::Rc<Vec<T>>>, usize, std::marker::PhantomData<T>);
 
@@ -501,8 +490,7 @@ pub mod fixed {
         }
     }
 
-    /// `items` as a sequence of known length, which postcard needs: an iterator that filters
-    /// or walks a tree knows no length up front.
+    /// `items` as a sequence of known length (postcard needs it): a filtering iterator has none.
     pub fn seq<S: serde::Serializer, T: serde::Serialize>(
         items: impl IntoIterator<Item = T>,
         s: S,
@@ -619,8 +607,8 @@ pub mod fixed {
         }
     }
 
-    /// Serde for an `Rc` written once inside [`shared::with`]: a later copy
-    /// of the same pointer is its index. Outside, the value as serde writes it.
+    /// Serde for an `Rc` inside [`shared::with`]: a later copy of the pointer is written as its
+    /// index. Outside, the value as serde writes it.
     pub mod shared {
         use serde::de::DeserializeOwned;
         use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -742,9 +730,9 @@ pub mod fixed {
             within(false, f)
         }
 
-        /// [`with`] for whole run states: a list in chunks is written as its chunks and a
-        /// layered map as its layers, so states that share those write them once. The bytes
-        /// then depend on how each was built, not on its content alone.
+        /// [`with`] for whole run states: chunked lists and layered maps are written as chunks and
+        /// layers, so states that share them write them once. The bytes then depend on how each
+        /// was built.
         pub fn with_states<R>(f: impl FnOnce() -> R) -> R {
             within(true, f)
         }
@@ -781,9 +769,8 @@ pub mod fixed {
             Seen(u32),
         }
 
-        /// How many of `names` the last list of names written in this table begins with, which
-        /// `names` then replaces: the copies of one run's interner each add names to the last.
-        /// None outside a table.
+        /// How many leading names the last list written here shares with `names`, which then
+        /// replace them. None outside a table.
         pub fn names_kept(names: &crate::engine::tex::Names) -> usize {
             TABLE.with_borrow_mut(|t| {
                 let Some(Table { names: last, .. }) = t else { return 0 };
@@ -981,8 +968,8 @@ pub mod fixed {
                     .all(|(a, b)| std::rc::Rc::ptr_eq(a, b) || a.iter().zip(b.iter()).all(|(x, y)| eq(x, y)))
         }
 
-        /// Where the elements are not `eq` to `other`'s, in order; a longer one's rest too.
-        /// Chunks both still share are skipped.
+        /// Where the elements differ from `other`'s, in order (a longer one's rest too). Shared
+        /// chunks are skipped.
         pub fn differing(&self, other: &Self, eq: impl Fn(Option<&T>, Option<&T>) -> bool) -> Vec<usize> {
             let mut out = Vec::new();
             for c in 0..self.0.len().max(other.0.len()) {
@@ -1004,7 +991,7 @@ pub mod fixed {
             (i < self.1).then(|| &self.0[i / CHUNK][i % CHUNK])
         }
 
-        /// As `slice::partition_point`: the first index where `pred` stops holding (the list is partitioned by it).
+        /// As `slice::partition_point`: the first index where `pred` stops holding.
         pub fn partition_point(&self, mut pred: impl FnMut(&T) -> bool) -> usize {
             let (mut lo, mut hi) = (0, self.1);
             while lo < hi {
@@ -1040,15 +1027,13 @@ pub mod fixed {
             (i < self.1).then(|| &mut self[i])
         }
 
-        /// Whether the last chunk has room: every chunk but the last is full, and an empty
-        /// list may keep one empty chunk ([`Chunked::clear`]).
+        /// Whether the last chunk has room: all chunks but the last are full.
         fn room(&self) -> bool {
             self.0.len() * CHUNK > self.1
         }
 
-        /// Appends; a chunk a copy still shares is copied first (one chunk at most).
-        /// Chunks past the first are made whole at once: a list that filled one grows on,
-        /// and a chunk grown by doubling copies its elements about twice.
+        /// Appends. A chunk a copy still shares is copied first (one chunk at most). Chunks past
+        /// the first are made whole at once.
         pub fn push(&mut self, value: T) {
             if !self.room() {
                 self.0.push(std::rc::Rc::new(Vec::with_capacity(if self.1 == 0 { 0 } else { CHUNK })));
@@ -1095,8 +1080,8 @@ pub mod fixed {
             }
         }
 
-        /// Empties the list. Its first chunk stays when no copy shares it: a list filled and
-        /// emptied again and again (a fork's trail per command) allocates nothing.
+        /// Empties the list. The first chunk stays unless a copy shares it, so a fork's trail
+        /// allocates nothing per command.
         pub fn clear(&mut self) {
             self.0.truncate(1);
             match self.0.first_mut().and_then(std::rc::Rc::get_mut) {
@@ -1206,10 +1191,10 @@ pub mod fixed {
         }
     }
 
-    /// A [`HotMap`] is the trie it fronts: every lookup, size, iteration and comparison
-    /// agrees with a plain [`SharedMap`] given the same writes, across settles and copies,
-    /// and its encoding depends on its content only. Pins the per-call site tables: a stale trie entry shadowing a newer front one
-    /// would bring back a site's old repeat count, and the format cache's bytes would change.
+    /// A [`HotMap`] agrees with a plain [`SharedMap`] on every lookup, size, iteration and
+    /// comparison given the same writes, across settles and copies. Its encoding depends on
+    /// content only. Pins the per-call site tables: a stale layer entry shadowing a newer
+    /// front one would bring back a site's old repeat count, and the cache's bytes would change.
     #[cfg(test)]
     #[test]
     fn hot_map_is_the_trie_it_fronts() {
@@ -1252,9 +1237,9 @@ pub mod fixed {
         }
     }
 
-    /// A [`Chunked`] behaves as a `Vec` would, and a copy shares the chunks it does not write.
-    /// Pins the record lists checkpoints share: a wrong `truncate` or `pop` near a chunk border
-    /// would drop or keep one record, and `flat` must write a `Vec`'s bytes, else cache files change.
+    /// A [`Chunked`] behaves as a `Vec` would; a copy shares the chunks it does not write.
+    /// Pins the checkpoint record lists: a wrong `truncate` or `pop` at a chunk border drops
+    /// or keeps a record, and `flat` must write a `Vec`'s bytes, else cache files change.
     #[cfg(test)]
     #[test]
     fn chunked_is_a_vec_that_copies_share() {
@@ -1286,11 +1271,11 @@ pub mod fixed {
         assert!(back.0.iter().eq(plain.iter()));
     }
 
-    /// Among run states ([`shared::with_states`]) a list in chunks and a layered map are written
-    /// as their chunks and layers: a copy adds what it wrote since, and both read back sharing
-    /// the rest, each with its own content. In a plain table a list stays a `Vec`'s bytes.
-    /// Pins the checkpoints on disk: five states of a thesis were 763 MB, every list whole in
-    /// each, though in memory a state cost a fiftieth of that.
+    /// In run states ([`shared::with_states`]) a chunked list and a layered map are written as
+    /// their chunks and layers: a copy adds what it wrote since, and both read back sharing the
+    /// rest. In a plain table a list stays a `Vec`'s bytes. Pins the checkpoints on disk: five
+    /// states of a thesis took 763 MB with every list whole in each, though in memory a state
+    /// cost a fiftieth of that.
     #[cfg(test)]
     #[test]
     fn run_states_write_what_they_share_once() {
@@ -1331,9 +1316,8 @@ pub mod fixed {
         assert_eq!(in_table, postcard::to_allocvec(&plain).expect("encodes"));
     }
 
-    /// Cutting a list back to a chunk border, or past the end, leaves the chunks a copy
-    /// shares shared: a checkpoint's rewind would otherwise copy a full chunk for nothing.
-    /// And a log kept in a `RefCell` (`Env`'s read log) writes a `Vec`'s bytes too.
+    /// Cutting a list back to a chunk border leaves the chunks a copy shares shared, so a
+    /// rewind copies nothing. A log in a `RefCell` (`Env`'s read log) writes a `Vec`'s bytes too.
     #[cfg(test)]
     #[test]
     fn chunked_truncate_keeps_untouched_chunks_shared() {
@@ -1354,9 +1338,9 @@ pub mod fixed {
         assert!(back.0.borrow().iter().eq(plain.iter()));
     }
 
-    /// A list emptied and filled again per command (a fork's write trail) keeps its one
-    /// chunk, so a push allocates nothing. A chunk a copy shares is let go instead, and
-    /// the kept empty chunk is invisible: equal, alike, no difference, written as empty.
+    /// A list emptied per command (a fork's write trail) keeps its one chunk, so a push
+    /// allocates nothing. A shared chunk is let go instead. The kept empty chunk is invisible:
+    /// equal, and written as empty.
     #[cfg(test)]
     #[test]
     fn chunked_clear_keeps_an_unshared_chunk_unseen() {
@@ -1375,8 +1359,7 @@ pub mod fixed {
         assert!((c.0.is_empty(), copy.iter().copied().eq([1, 2])) == (true, true), "a shared chunk is let go");
     }
 
-    /// Serde for a [`Chunked`] as the plain sequence a `Vec` writes: a record
-    /// list that checkpoints share is stored as it was before.
+    /// Serde for a [`Chunked`] as a `Vec` writes it, so stored caches read the same.
     pub mod flat {
         use super::{Chunked, shared};
 
@@ -1445,9 +1428,9 @@ pub mod fixed {
         }
     }
 
-    /// Per slot, the assignment its binding came from ([`crate::engine::env::Env`]),
-    /// with an upper bound of each chunk's newest stamp: what was written after
-    /// a mark is found without visiting every slot. Stored as the plain stamps.
+    /// Per slot, the assignment its binding came from ([`crate::engine::env::Env`]). Each chunk
+    /// keeps an upper bound of its newest stamp, so writes after a mark are found without
+    /// visiting every slot. Stored as plain stamps.
     #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
     #[serde(from = "Chunked<u64>", into = "Chunked<u64>")]
     pub struct Stamps {
@@ -1529,9 +1512,8 @@ pub mod fixed {
 mod stamps_tests {
     use crate::fixed::{Chunked, Stamps};
 
-    /// `after` skips chunks by their newest stamp: it must find exactly what a
-    /// scan of every slot finds, through restores to older stamps, growth and a
-    /// cache round trip (which stores only the stamps).
+    /// `after` skips chunks by their newest stamp. It must find exactly what a scan of every
+    /// slot finds, through restores to older stamps, growth and a cache round trip.
     #[test]
     fn after_finds_what_a_full_scan_finds() {
         let mut stamps = Stamps::filled(3000, 0);

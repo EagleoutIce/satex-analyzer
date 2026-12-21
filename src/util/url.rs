@@ -29,15 +29,14 @@ impl Syntax {
     }
 }
 
-/// What a `file://` URL's path escapes: everything but the unreserved set
-/// (RFC 3986 § 2.3), the `/` separator, and `:`, whose encoded form in a
-/// drive letter is what breaks the round trip back to a path.
+/// What a `file://` path escapes: everything but the unreserved set (RFC 3986
+/// § 2.3), `/`, and `:`. Escaping `:` would break the round trip of a drive letter.
 pub const URL_PATH: &percent_encoding::AsciiSet =
     &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~').remove(b'/').remove(b':');
 
-/// `path` as a `file://` URL: slash-separated and percent-encoded, without
-/// the extended-length prefix `fs::canonicalize` returns on Windows.  The
-/// path should be absolute; a relative one is rooted as it stands.
+/// `path` as a `file://` URL: slash-separated, percent-encoded, without the
+/// extended-length prefix `fs::canonicalize` gives on Windows. Should be
+/// absolute; a relative path is rooted as it stands.
 pub fn file_url(path: &Path) -> String {
     url_in(&path.to_string_lossy(), NATIVE)
 }

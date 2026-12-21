@@ -23,9 +23,8 @@ impl Provider {
         }
     }
 
-    /// The distribution's kpathsea program, for the lookups satex makes
-    /// outside [`crate::caches::distribution`].  Tectonic has none: it resolves from
-    /// its own bundle, so nothing can be asked of it.
+    /// The distribution's kpathsea program, for lookups made outside
+    /// [`crate::caches::distribution`]. Tectonic has none: it resolves from its own bundle.
     pub fn kpsewhich(self) -> Option<&'static str> {
         match self {
             Provider::TexLive | Provider::MikTeX => Some(self.locator()),
@@ -39,9 +38,8 @@ impl Provider {
         provider.or_else(Provider::detect)?.kpsewhich()
     }
 
-    /// The distribution's package manager, when it has one (TeX Live
-    /// manual, `tlmgr`; MiKTeX manual, `miktex packages`).  Tectonic has
-    /// none: it carries one bundle and takes what a document needs out of it.
+    /// The distribution's package manager, if any (TeX Live manual, `tlmgr`; MiKTeX
+    /// manual, `miktex packages`). Tectonic has none: it takes what a document needs from its bundle.
     pub fn manager(self) -> Option<&'static str> {
         match self {
             Provider::TexLive => Some("tlmgr"),
@@ -57,10 +55,8 @@ impl Provider {
             .find(|provider| crate::project::paths::which(provider.locator()).is_ok())
     }
 
-    /// Query the provider's version string.
-    /// The installed version, asked once per installation: the answer is
-    /// cached against the program's own stamp, since starting the engine
-    /// costs more than everything else a warm run does.
+    /// The installed version, asked once per installation and cached against the
+    /// program's own stamp, since starting the engine costs more than the rest of a warm run.
     pub fn version(self, cache: Option<&std::path::Path>) -> Option<String> {
         let (program, argument) = match self {
             Provider::TexLive => ("tex", "--version"),

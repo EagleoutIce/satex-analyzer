@@ -1,13 +1,13 @@
-//! Document caches: a run's whole [`Analysis`], one file per document
-//! (a run under other settings or of an edited text replaces it), and served again while the document's text, the settings, the
-//! installation's trees and every file the run read or looked for are what
-//! they were. A served run executes nothing. A build `limits.seconds` cut
-//! between two runs is kept with the files its next run reads, and the next
-//! process goes on from there.
-//! A finished build is kept with the files it left (`.aux`, `.toc`, `.bbl`):
-//! once the document is edited (or `--stats` measures it), its next build starts from them, as latexmk
-//! starts from the files on disk. It ends when a run writes what it read, the
-//! same test as for a build from nothing, mostly after one run.
+//! Document caches: a run's whole [`Analysis`], one file per document (a run under other
+//! settings or of an edited text replaces it). It is served again while the document's text,
+//! the settings, the installation's trees and every file the run read or looked for are
+//! unchanged. A served run executes nothing. A build cut by `limits.seconds` between runs is
+//! kept with the files its next run reads, and the next process goes on from there.
+//!
+//! A finished build is kept with the files it left (`.aux`, `.toc`, `.bbl`): once the
+//! document is edited (or `--stats` measures it), its next build starts from them, as latexmk
+//! starts from files on disk. It ends when a run writes what it read, the same test as for a
+//! build from nothing, mostly after one run.
 
 use crate::analysis::machine::{Analysis, BuildPending, Unfinished};
 use crate::caches::format::{self, Digest};
@@ -113,8 +113,8 @@ fn environment() -> Vec<(String, String)> {
 
 pub type Judge = fn(&Analysis, &Path, &str, &str) -> bool;
 
-/// Whether a run stands for the second text of a file as for the first, which it read: the language
-/// server's rule for an edit (`lsp::output_fresh`), a layer above. Not set, every edit makes a run.
+/// Whether a run stands for a file's second text as for the first, which it read (the language
+/// server's rule, `lsp::output_fresh`). Not set, every edit makes a run.
 pub static JUDGE: std::sync::OnceLock<Judge> = std::sync::OnceLock::new();
 
 /// The served analysis, or the recording a run makes, for `source` at `path`.
@@ -377,10 +377,9 @@ impl Drop for Recording {
 }
 
 impl Recording {
-    /// Stores `analysis`, and makes it the copy a later run is served: a map
-    /// iterates in the order its decoding inserted, so both runs see the
-    /// same. A run a budget stopped is stored too, unless it built caches:
-    /// then the next run gets further in the same time.
+    /// Stores `analysis` as the copy a later run is served. Maps iterate in insertion order,
+    /// so both runs see the same order. A run a budget stopped is stored too, unless it built
+    /// caches: then the next run gets further in the same time.
     pub(crate) fn store(self, analysis: &mut Analysis) {
         let reads = reads_of(analysis, crate::project::overlay::recorded());
         let pending = analysis.build_pending.take().map(|p| *p);
@@ -465,8 +464,8 @@ mod tests {
     }
 
     /// Intuition: the stored print must belong to the text that was judged, not to the file as it is
-    /// when the store is written. Bug pinned: a save between the judgement and the rewrite gave the
-    /// newest text's print beside the older text, so the next lint served a run for a text nobody judged.
+    /// when stored. Bug pinned: a save between judgement and rewrite paired the newest text's print
+    /// with the older text, so the next lint served a run for a text nobody judged.
     #[test]
     fn a_save_between_judging_and_storing_leaves_the_file_stale() {
         let d = dir("renew");

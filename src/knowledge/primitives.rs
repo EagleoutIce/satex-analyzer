@@ -65,11 +65,9 @@ const SYNTAX: &[(&str, &str, bool)] = &[
     ("dimexpr", "⟨dimen expression⟩\\relax", true),
 ];
 
-/// The syntax line for `\name` hovered in `path` at `line`:`col`, when its
-/// meaning there is the primitive of that name: the document has no
-/// definition of it before that place, and the kernel left it alone.
-/// Whether `name`'s hover may name its syntax as a primitive, which depends
-/// on where it stands ([`syntax`]).
+/// The syntax line for `\name` hovered at `line`:`col` of `path`, when the name
+/// there is still the primitive: no definition before that place, and the kernel
+/// left it alone. Depends on where it stands ([`syntax`]).
 pub fn positional(name: &str) -> bool {
     SYNTAX.iter().any(|(n, ..)| *n == name)
 }

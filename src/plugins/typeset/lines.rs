@@ -1,16 +1,18 @@
-//! A paragraph's lines as the run's own breaker ([`crate::engine::linebreak::line_break`]) set
-//! them: one place for the Typeset view, the echo and the comparison with pdfTeX. The run notes
-//! where each line ends in its text ([`crate::analysis::facts::Text::lines`]), here mapped from
-//! the broken list to characters and read back per paragraph.
+//! A paragraph's lines as the run's breaker ([`crate::engine::linebreak::line_break`])
+//! set them: one place for the Typeset view, the echo and the comparison with
+//! pdfTeX. The run notes where each line ends in its text
+//! ([`crate::analysis::facts::Text::lines`]), mapped here from the broken list to
+//! characters and read back per paragraph.
 
 use crate::analysis::facts::{LineEnd, Text};
 #[cfg(test)]
 use crate::engine::linebreak::{Breaking, Kp};
 
-/// The lines of the paragraph set in characters `from..to` as `shown` shows each character (a
-/// ligature at its first letter, the rest empty), a hyphen after one broken at a discretionary;
-/// `None` where its lines are not all known. `off` says a character is not on the page with them
-/// (a box lost unused, a footnote's text). A ligature a line break cuts shows its letters.
+/// The lines of the paragraph set in characters `from..to`, as `shown` shows
+/// each character (a ligature at its first letter, the rest empty; a hyphen after
+/// one broken at a discretionary). `None` where its lines are not all known. `off`
+/// marks a character not on the page with them (a box lost unused, a footnote's
+/// text). A ligature a line break cuts shows its letters.
 pub fn of_paragraph(
     text: &Text,
     shown: &[String],
@@ -77,7 +79,7 @@ mod tests {
         Broken { height: 0, depth: 0, excess: 0, natural: 0, disc: false, at, set: (0.0, 0) }
     }
 
-    /// Intuition: "ab cd ef" with each glue pushed after its space was noted (counts 3 and 6): a line
+    /// Intuition: "ab cd ef" with each glue pushed after its space was noted (counts 3 and 6). A line
     /// ending at glue ends after its space, one at a hyphen point after the letters before it, the
     /// last at the paragraph's end, past the `\parfillskip` the breaker appended. Pins line ends
     /// counted from the wrong item or lost on the appended glue.

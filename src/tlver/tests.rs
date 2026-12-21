@@ -152,10 +152,9 @@ fn identification_lines() {
     assert_eq!(ident("no line"), None);
 }
 
-/// A fake installation: `walk` must refuse a tree without TFM files, find the year in `release-texlive.txt`,
-/// the kernel date in `latex.ltx`, each input file's package from the
-/// TeX Live database and its identification, and skip documentation; the
-/// layers then pack, load and build into a database that answers for it.
+/// A fake installation: `walk` refuses a tree without TFM files, reads the year from
+/// `release-texlive.txt`, the kernel date from `latex.ltx`, each file's package and identification,
+/// and skips documentation. The layers then pack, load and build into a database that answers for it.
 #[test]
 fn walk_pack_and_build_a_fake_tree() {
     use super::extract::{Layer, build_dir, pack, walk};

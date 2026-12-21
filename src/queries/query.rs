@@ -20,8 +20,7 @@ use crate::engine::tex::{FileId, Meaning, Span, Sym, Tok, detokenize};
 
 pub type Record = Map<String, Json>;
 
-/// A comparison a filter test uses: equals, matches a regex, numeric
-/// ordering, and so on. Part of a [`Filter::Test`].
+/// A comparison in a [`Filter::Test`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
     Eq,
@@ -35,8 +34,7 @@ pub enum Op {
     Contains,
 }
 
-/// A boolean expression over a [`Record`]'s fields, as `satex query --filter`
-/// and friends parse it: field tests combined with `and`/`or`/`not`.
+/// A boolean expression over a [`Record`]'s fields, parsed from `--filter`.
 #[derive(Debug)]
 pub enum Filter {
     Always,
@@ -76,7 +74,7 @@ impl Filter {
             Filter::Test { field, op, operand, regex } => {
                 let Some(value) = record.get(field) else { return false };
                 let text = render_field(value);
-                // a name is written with or without its backslash: `name=twice` finds `\twice`
+                // `name=twice` also finds `\twice`
                 let bare = if field == "name" { text.strip_prefix('\\') } else { None };
                 match op {
                     Op::Eq => text == *operand || bare == Some(operand.as_str()),
@@ -265,9 +263,7 @@ impl FilterParser {
     }
 }
 
-/// One of the named views `satex query` can print: definitions, expansions,
-/// dependencies, the dependency graph, and so on, each backed by its own
-/// function in this module.
+/// The named views `satex query` prints, each backed by a function here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Query {
     Definitions,
@@ -285,33 +281,26 @@ pub enum Query {
     SideEffects,
     Project,
     Plugins,
-    /// Takes the text to look for, so [`run`] cannot answer it; see
-    /// [`produces`].
+    /// Takes the text to look for: see [`produces`].
     Produces,
-    /// What this run could not follow, grouped by cause.
     Gaps,
     /// The pgfkeys registered when the run ended; see [`pgfkeys`].
     Pgfkeys,
-    /// The keys an environment or command's optional argument accepts;
-    /// takes a name, so [`run`] cannot answer it; see [`options`].
+    /// Takes a name: see [`options`].
     Options,
-    /// The text the run computes the document typesets; see [`typeset`].
+    /// See [`typeset`].
     Typeset,
-    /// The arrow tips and patterns the run declared, drawn by TeX; see
-    /// [`crate::queries::preview::sheet`].
+    /// Drawn by TeX: see [`crate::queries::preview::sheet`].
     Previews,
-    /// The installation's names and the run's keys with their documentation: the library
-    /// search's index ([`crate::queries::library::library`]).
+    /// Library search index: [`crate::queries::library::library`].
     Library,
-    /// The editor's type plugins, their types and features ([`crate::lsp::plugins`]).
+    /// Type plugins: [`crate::lsp::plugins`].
     TypePlugins,
-    /// PDF tagging as `\DocumentMetadata` set it up ([`crate::analysis::tagging`]).
+    /// PDF tagging as `\DocumentMetadata` set it up: [`crate::analysis::tagging`].
     Tagging,
-    /// The names installed packages define, each with the file to load for it
-    /// ([`crate::linter::shared::export_names`]).
+    /// Names installed packages define, with their load file: [`crate::linter::shared::export_names`].
     Exports,
-    /// Where a punctuation character became a letter or stopped being one,
-    /// per user file: what names can be typed where ([`letters`]).
+    /// Punctuation that became a letter, per user file: [`letters`].
     Letters,
 }
 
@@ -354,7 +343,7 @@ impl Query {
         Self::ALL.iter().find(|(_, q)| *q == self).map(|(n, _)| *n).unwrap_or("query")
     }
 
-    /// What the query is asked for, the heading it stands under in `--list` and the wiki.
+    /// The heading the query stands under in `--list` and the wiki.
     pub fn group(self) -> &'static str {
         match self {
             Query::Definitions | Query::Letters | Query::Options | Query::Pgfkeys | Query::Exports | Query::Library => {
@@ -405,7 +394,7 @@ impl Query {
         }
     }
 
-    /// What the query answers, in a few words: the one place `--list`, the wiki and the playground read.
+    /// The one-line answer `--list`, the wiki and the playground show.
     pub fn about(self) -> &'static str {
         match self {
             Query::Definitions => "every macro, environment and register the document or its packages define",
@@ -442,10 +431,9 @@ impl Query {
     }
 }
 
-/// What the run could not follow, one row per cause with how often it
-/// happened and where it first did.  Widening a recursion or analyzing both
-/// arms of an undecided conditional is how satex stays sound, so neither is
-/// here; what is here are the constructs it could not interpret at all.
+/// One row per cause the run could not interpret, with its count and first place.
+/// Widened recursions and both-arm analyses of undecided conditionals are sound
+/// choices, not gaps, so they are not listed.
 fn gaps(analysis: &Analysis) -> Vec<Record> {
     let mut seen: Vec<(&'static str, usize, &crate::analysis::facts::Diagnostic)> = Vec::new();
     for diagnostic in &analysis.facts.diagnostics {
@@ -470,10 +458,8 @@ fn gaps(analysis: &Analysis) -> Vec<Record> {
         .collect()
 }
 
-/// What the main file's top-level calls did, at most 8 lines: what a macro
-/// inserts and what it defines, the text a primitive sets, and each
-/// conditional's outcome. `rows` are trace records, `file` the main file's
-/// short name.
+/// The main file's top-level calls, at most 8 lines: what a macro inserts and
+/// defines, the text a primitive sets, and each conditional's outcome.
 pub fn compact_trace(rows: &[Record], file: &str, source: &str) -> Vec<String> {
     fn f<'a>(r: &'a Record, k: &str) -> &'a Json {
         static NULL: Json = Json::Null;
@@ -485,7 +471,7 @@ pub fn compact_trace(rows: &[Record], file: &str, source: &str) -> Vec<String> {
     let short = |s: &str, n: usize| {
         if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s.to_string() }
     };
-    // The call as written: from its column to the first space.
+    // From the call's column to the first space.
     let written = |r: &Record| {
         let (l, c) = (f(r, "line").as_u64().unwrap_or(0) as usize, f(r, "col").as_u64().unwrap_or(1) as usize);
         let text = lines.get(l.wrapping_sub(1)).and_then(|t| t.get(c.saturating_sub(1)..)).unwrap_or("");
@@ -553,37 +539,32 @@ pub fn compact_trace(rows: &[Record], file: &str, source: &str) -> Vec<String> {
 }
 
 /// The text the document typesets, one record per paragraph, then the
-/// named assumptions it rests on. Text set under an undecided conditional
-/// reads `{taken|not taken}`, one choice per conditional. Text set in a box
-/// reads `⟦…⟧`: it reaches the page only if the box is used. `c…` is a
-/// character a loop set any number of times. `·` is a gap where the line
-/// breaker may set a hyphen (tex.web § 923). A run cut short ends in a
-/// `⟨?⟩` paragraph with `cut` set: `kernel` when the kernel was read only
-/// partly (it is then the only paragraph), `run` when the document was. A
-/// paragraph no page break may part from what follows (a heading) has `kept`.
-/// One whose end some path made and another may not have has `open`.
-/// `│` is a thin `\vrule` (a table's `|`), `―` an `\hrule` (`\hline`),
-/// `▬` a wider `\vrule` (`\rule`).
-/// A page `\shipout` sent out is a `page` record after the paragraph it
-/// followed. A paragraph set wholly in boxes the run never saw placed is
-/// `held`; `placed` ranks it by when its box went onto a shipped list.
-/// `align` also marks glue that may stretch or shrink with its spec: `fill`
-/// (infinite in a line), `hskip`, `vskip` (between lines) and `parskip`, as
-/// `fill 0.0pt plus 1.0fill`. It marks `sub`/`sup` … `scriptend`,
-/// `hide` … `show` (text set off the page), `frame` … `frameend` (rules
-/// drawn around boxes), `pose A B C D N` … `poseend` (a box of `N` characters under a matrix,
-/// `\rotatebox`, `\scalebox`), `ground COLOR` … `groundend` (a `\colorbox`'s ground under its text)
-/// and `bar W H` (a `\rule`'s size in pt).
-/// `keys` lists the labels, references and citations of the user's files
-/// with the place in `detail` where each stands. `fonts` lists where the
-/// font changes, as [`font_styles`] names it.
-/// A `choice` key before a `{…|…}` names the conditional's node, as its
-/// cause's `on` does, its `arms` the text of the first path and of the
-/// others: true and false where the cause has a `test`. `align` marks a limit `over` or `under` its operator
-/// (tagged `L`) and `eqno`/`leqno` before an equation's number. `envs` names
-/// every environment of the user's a paragraph stands in, `origins` where
-/// its characters were read when elsewhere than where they were set (a
-/// `\title`'s argument). Boxes lost unused (a measurement) set nothing.
+/// named assumptions it rests on. Text under an undecided conditional reads
+/// `{taken|not taken}`. Text in a box reads `⟦…⟧`: it reaches the page only
+/// if the box is used. `c…` is a character a loop sets any number of times.
+/// `·` is a possible hyphen gap (tex.web § 923). A run cut short ends in a
+/// `⟨?⟩` paragraph with `cut`: `kernel` if only the kernel was read partly
+/// (then it is the only paragraph), `run` if the document was. `kept` marks a
+/// paragraph no page break may part from what follows (a heading), `open` one
+/// whose end some path made and another may not have.
+/// `│` is a `\vrule` (a table's `|`), `―` an `\hrule`, `▬` a wider `\vrule` (`\rule`).
+/// A `page` record follows the paragraph before a `\shipout`. A paragraph set
+/// wholly in boxes never placed is `held`; `placed` ranks it by when its box shipped.
+/// `align` also marks glue that may stretch or shrink: `fill` (infinite in a
+/// line), `hskip`, `vskip` (between lines) and `parskip`, as `fill 0.0pt plus 1.0fill`.
+/// It marks `sub`/`sup` … `scriptend`, `hide` … `show` (text set off the page),
+/// `frame` … `frameend` (rules around boxes), `pose A B C D N` … `poseend` (a box
+/// of `N` characters under a matrix, `\rotatebox`, `\scalebox`), `ground COLOR`
+/// … `groundend` (a `\colorbox`'s ground under its text) and `bar W H` (a `\rule`'s size in pt).
+/// `keys` lists the labels, references and citations of the user's files with
+/// the place in `detail` where each stands. `fonts` lists where the font changes,
+/// as [`font_styles`] names it.
+/// A `choice` key before a `{…|…}` names the conditional's node, as its cause's
+/// `on` does, and its `arms` the text of each path: true and false where the cause has a `test`.
+/// `align` marks a limit `over` or `under` its operator (tagged `L`) and `eqno`/`leqno`
+/// before an equation's number. `envs` names every environment a paragraph stands in,
+/// `origins` where its characters were read if not where set (a `\title`'s argument).
+/// Boxes lost unused (a measurement) set nothing.
 /// `linebreaks` lists a paragraph's lines as the run's breaker set them, where all are known.
 fn typeset(analysis: &Analysis) -> Vec<Record> {
     let mut out = Vec::new();
@@ -602,7 +583,7 @@ struct Rows<'a> {
 impl Rows<'_> {
     fn push(&mut self, row: Record) {
         let is = |k: &str, v: Json| row.get(k) == Some(&v);
-        // a paragraph that set nothing and stands on no line (`\end{document}`'s closing `\par`) is no row
+        // `\end{document}`'s closing `\par` sets nothing on a line: no row
         let blank = is("kind", json!("paragraph")) && is("line", json!(0)) && is("detail", json!(""));
         if !self.cut && !blank {
             (self.sink)(row);
@@ -618,9 +599,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     let marks = script_marks(text, &mut math);
     // each mark with its place in `text.align`: rules set before it go first
     let mut aligns = text.align.iter().zip(&marks).enumerate().filter(|(_, (_, m))| !m.is_empty()).peekable();
-    // A kernel read only partly leaves the document names the engine's
-    // format defines (`\documentclass` set as text), so none of the text is
-    // sure; a run that stopped early never set the rest.
+    // A partly read kernel leaves format names as text (`\documentclass`), so no text is sure.
     let kernel_cut = analysis
         .facts
         .diagnostics
@@ -641,9 +620,8 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         }
     };
     let (on_page, lost) = reach(text);
-    // The keys the user's files define and use (an occurrence with a role), each set as a
-    // `KEY` mark before the first character read past it. The preamble sets no text: a key
-    // declared there (`\newglossaryentry`) stands nowhere on the page.
+    // The user's keys (occurrences with a role), each marked `KEY` before the first character read
+    // past it. A key in the preamble (`\newglossaryentry`) stands nowhere on the page.
     let body = analysis
         .facts
         .occurrences
@@ -671,9 +649,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         set.into_iter().map(|(from, _, sketch, to, _)| (from, to, sketch)).collect();
     let mut sketches: Vec<Json> = Vec::new();
     let pictures_at: Vec<(Span, Span)> = pictures.iter().map(|p| (p.0, p.1)).collect();
-    // the environment of the user's text each character was set in (a figure, a listing): a paragraph
-    // ends where it changes, and says which one it was set in
-    // a picture is one whatever environments it holds (a scope)
+    // A paragraph ends where its environment (a figure, a listing) changes. A picture is one environment.
     let inner = |e: &(Span, Span, String)| {
         pictures_at.iter().any(|(from, to)| {
             from.file == e.0.file
@@ -690,11 +666,10 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             envs[..begun].iter().rposition(|(f, t, _)| f.file == s.file && s.line <= t.line)
         })
     };
-    // each rule with the environment it was set in: one opening an environment is not the last one's
+    // A rule's environment is where it was set: an opening rule is not the last one's.
     let rule_envs: Vec<Option<usize>> = text.rules.iter().map(|r| env_at(r.2)).collect();
     let mut rules = text.rules.iter().zip(rule_envs).peekable();
-    // the innermost environment's name; the outermost one as `outer`: its name, the line it
-    // begins on (one per instance, a frame) and the labels set in it
+    // `outer`: the outermost environment, its start line (one per instance) and labels.
     let tag_env = |record: &mut Record, k: usize| {
         record.insert("env".into(), json!(envs[k].2));
         let within = |s: &Span, (f, t, _): &(Span, Span, String)| {
@@ -707,7 +682,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         let labels: Vec<&str> =
             named.iter().filter(|(s, kind, _)| *kind == "label" && within(s, outer)).map(|n| n.2).collect();
         record.insert("outer".into(), json!({"env": outer.2, "line": outer.0.line, "labels": labels}));
-        // every environment it stands in, outermost first, with the lines it begins and ends on
+        // Outermost first, with each one's start and end lines.
         let chain: Vec<Json> = envs
             .iter()
             .filter(|e| within(from, e))
@@ -722,8 +697,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     let mut ink_off = false;
     // the paragraph's first character on the page
     let mut seg_from: Option<u32> = None;
-    // the order in which the run put a character's box on a list it shipped: TeX's order on the page
-    // (a frame's title box goes above its body, though set after it)
+    // A character's box rank in page order: a frame's title goes above its body, though set after it.
     let rank = |i: u32| text.placed.iter().position(|r| r.0 <= i && i < r.1);
     let mut foot = String::new();
     let push_foot = |out: &mut Rows, foot: &mut String, at: Span, keys: &mut Keys<'_>| {
@@ -736,7 +710,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         record.insert("footnote".into(), json!(true));
         out.push(record);
     };
-    // where the paragraph's and its footnotes' characters stand, and which files the user wrote (no `.aux`)
+    // Where the paragraph's and its footnotes' characters stand, and the user's files (no `.aux`).
     let (mut places, mut foot_places, mut foot_keys) = (Places::default(), Places::default(), Keys::new());
     let mut documents: HashMap<FileId, &'static str> = HashMap::default();
     let bodies = Bodies::new(analysis);
@@ -754,13 +728,13 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     let mut ended: Option<u32> = None;
     // where the paragraph being set began: its `\parskip` is the one in force there
     let mut began = 0usize;
-    // a page `\shipout` sent out, after the paragraph it followed: its number and the user's line then
+    // A page `\shipout`, after the paragraph it followed: its number and line.
     let mut pages = text.pages.iter().enumerate().peekable();
-    // pages filled before the `k`th shipped, where pages break only where forced: each one more page
+    // Pages filled before the `k`th shipped; pages break only where forced.
     let filled = |k: usize, sure: bool| text.fills.iter().filter(|f| f.2 as usize <= k && (f.1 || !sure)).count();
-    // a page whose length had no bound before page group `g` ends: any number of pages may have filled
+    // Unbounded page length before group `g` ends: any number of pages may have filled.
     let open = |g: usize| text.open_pages.iter().any(|&o| (o as usize) < g);
-    // a page only some paths ship may be missing: each one before lowers the least number
+    // A page only some paths ship may be missing: each one lowers the least page number.
     let unsure = |pages: &[(u32, Span, bool)]| pages.iter().filter(|p| !p.2).count();
     let shipped = |k: usize, at: Span, last: bool| {
         let (lo, n) = (k + 1 + filled(k, true) - unsure(&text.pages[..k]), k + 1 + filled(k, false));
@@ -784,7 +758,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         record.insert("detail".into(), json!(detail));
         record
     };
-    // a page the run did not break, though it filled there: pdfTeX breaks it at or before here
+    // A page the run did not break though it filled: pdfTeX breaks it at or before here.
     let mut fills = text.fills.iter().enumerate().peekable();
     let fill = |k: usize, sure: bool, at: Span| {
         let shipped = text.fills[k].2 as usize;
@@ -804,8 +778,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         record.insert("detail".into(), json!(detail));
         record
     };
-    // the pages shipped and filled before the character at `i`, in the order they came: a fill
-    // before the page shipped after it
+    // Pages shipped and filled before `i`, in order: a fill precedes the page shipped after it.
     let total = text.pages.len();
     let mut breaks = |out: &mut Rows, i: usize, site: Span| loop {
         let page = pages.peek().filter(|(_, p)| p.0 as usize <= i).map(|(k, _)| *k);
@@ -819,7 +792,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             break;
         }
     };
-    // the framed boxes and those turned or scaled, each a mark at its ends: nested, a frame around a pose
+    // Framed, turned or scaled boxes, each marked at its ends, nested as they are.
     let pose = |&(from, to, m): &(u32, u32, [i32; 4])| {
         let [a, b, c, d] = m.map(|v| f64::from(v) / 1000.0);
         (from, to, format!("pose {a} {b} {c} {d} {}", to - from), "poseend")
@@ -870,7 +843,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                 framed = if mark == "frameend" { Some(end) } else { framed };
                 grounded = if mark == "groundend" { Some(end) } else { grounded };
             }
-            // the rules at its place (a `\toprule`) and the marks set before them, in the order they were set
+            // Rules here (a `\toprule`) and the marks set before them, in set order.
             loop {
                 let before = (line.len(), keys.len());
                 let held = aligns.peek().filter(|(_, a)| a.0.0 as usize <= i).map_or(u32::MAX, |(k, _)| *k as u32);
@@ -906,7 +879,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     for (i, (c, spot)) in text.chars.chars().zip(&text.at).enumerate() {
         // a box lost unused (a measurement) never reaches the page
         if lost[i] {
-            // a paragraph's end there ends it before the next character kept
+            // The paragraph's end ends it before the next kept character.
             if text.pars.binary_search(&(i as u32)).is_ok() {
                 ended.get_or_insert(i as u32);
             }
@@ -924,8 +897,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                 .iter()
                 .take_while(|(s, ..)| s.file == site.file && (s.line, s.col) < (site.line, site.col))
                 .count();
-        // a key read from where a paragraph begins on (`\ref` opening it) is that paragraph's, and
-        // so is one in the environment it begins (`\begin{lemma}\label{l}`)
+        // A key read from a paragraph's start (`\ref` opening it), or in the environment it begins (`\begin{lemma}\label{l}`), is its.
         let starts = text
             .par_starts
             .binary_search_by_key(&end.unwrap_or(i as u32), |s| s.0)
@@ -940,7 +912,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             });
         put_keys(&named[from..cut], &mut line, &mut choice, &mut keys);
         next_key.insert(site.file, upto);
-        // a key of the file the character was read from, where the user's line stands for it (a `.bbl`)
+        // A key of the file read from, where the user's line stands for it (a `.bbl`).
         let read = spot.span;
         let read_keys = match read.file != site.file {
             true => {
@@ -990,7 +962,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         }
         let lands = on_page[i] && !c.is_empty() && !c_is_space(&c);
         let piece = if boxed { format!("{}{c}{}", note("⟦"), note("⟧")) } else { c };
-        // an insert's text (a footnote) goes to the foot, after the paragraph that set it
+        // An insert (a footnote) goes to the foot after the paragraph that set it.
         if text.inserts.iter().any(|&(a, b)| (a..b).contains(&(i as u32))) {
             if !piece.trim().is_empty() {
                 foot_places.mark(analysis, &mut documents, &bodies, site, spot, &piece, &mut foot, &mut foot_keys);
@@ -1056,8 +1028,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             foot_places = Places::default();
             breaks(&mut out, i, site);
             style = "";
-            // each row marks its own sites: the next paragraph set by the same call (`\maketitle`'s
-            // date after its author) has no mark of this one to follow
+            // Each row marks its own sites: `\maketitle`'s date follows no mark of the author line.
             places = Places::default();
         }
         put_keys(&named[cut..upto], &mut line, &mut choice, &mut keys);
@@ -1227,8 +1198,7 @@ fn put_keys<'a>(
     }
 }
 
-/// A rule between characters as its note; a bar with its size first, as an
-/// alignment mark `bar W H` (pt), so a view draws it that large.
+/// A rule between characters, as a `bar W H` mark (size in pt).
 fn rule_note(line: &mut String, keys: &mut Keys<'_>, rule: Rule) {
     if let Rule::Bar(w, h) = rule {
         line.push(KEY);
@@ -1237,10 +1207,8 @@ fn rule_note(line: &mut String, keys: &mut Keys<'_>, rule: Rule) {
     line.push_str(&note(rule.glyph()));
 }
 
-/// The character ranges set while the drawing stood far off the page: the
-/// driver's literals moved the origin by a translation (`1 0 0 1 x y cm`) of
-/// at least `OFF_PAGE` bp and had not moved it back, as pgf's
-/// `\pgfsys@begininvisible` does for beamer's covered text.
+/// Character ranges set far off the page: a `1 0 0 1 x y cm` of at least
+/// `OFF_PAGE` bp not moved back, as pgf's `\pgfsys@begininvisible` does for beamer's covered text.
 pub(crate) fn invisible(
     literals: &crate::fixed::Chunked<crate::analysis::facts::Literal>,
 ) -> Vec<std::ops::Range<u32>> {
@@ -1268,8 +1236,7 @@ pub(crate) fn invisible(
     out
 }
 
-/// Per character: whether a placed box carried it to the page, and whether it was set only in
-/// boxes lost unused.
+/// Per character: whether a placed box carried it to the page, or only lost boxes set it.
 pub(crate) fn reach(text: &crate::analysis::facts::Text) -> (Vec<bool>, Vec<bool>) {
     let mark = |ranges: &[(u32, u32)]| {
         let mut out = vec![false; text.at.len()];
@@ -1287,14 +1254,13 @@ pub(crate) fn reach(text: &crate::analysis::facts::Text) -> (Vec<bool>, Vec<bool
 /// How many characters of what a call typesets a hover shows.
 const PREVIEW: usize = 100;
 
-/// What the call at `at` typesets, as Markdown: the characters set while the
-/// user's file was read at the one place past the call, in a code span; what
-/// an undecided conditional sets either way as its alternatives, `a` / `b`;
-/// at most [`PREVIEW`] characters, then `…`.
+/// What the call at `at` typesets as Markdown: the characters read up to the
+/// place past it, at most [`PREVIEW`] then `…`, in a code span; an undecided
+/// conditional's arms as `a` / `b`.
 pub fn typeset_by(analysis: &Analysis, at: Span) -> Option<String> {
     let text = &analysis.facts.text;
     let pos = |s: &Span| (s.line, s.col);
-    // the next call the file itself makes, not one inside this call's expansion: the reader stands at most there
+    // The next call the file makes itself, not one in this call's expansion: the reader stops there at most.
     let next = analysis
         .facts
         .expansions
@@ -1310,8 +1276,7 @@ pub fn typeset_by(analysis: &Analysis, at: Span) -> Option<String> {
                 crate::engine::mode::Modes::INTERNAL_VERTICAL.union(crate::engine::mode::Modes::RESTRICTED_HORIZONTAL),
             )
     };
-    // what it sets: the text this file's reader set right after it, and all read from other files (a `.toc`,
-    // an `\input`) on the way
+    // What it sets: the text read right after it from this file, and all text read from other files on the way.
     let here = |i: usize| text.site[i].file == at.file;
     let n = text.site.len().min(text.at.len());
     let start = (0..n).rev().find(|&i| here(i) && pos(&text.site[i]) <= pos(&at)).map_or(0, |i| i + 1);
@@ -1375,9 +1340,8 @@ enum Cause {
 /// whether the run set no character in it.
 type Drawn = (Span, String, Json, Span, bool);
 
-/// What the document's own files set that holds no character the run saw:
-/// an environment with none between its `\begin` and `\end` (a
-/// `tikzpicture`), a graphic. Each where it begins, in reading order.
+/// Pictures and graphics of the user's files holding no character the run saw
+/// (an empty `tikzpicture`), each where it begins, in reading order.
 fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
     let text = &analysis.facts.text;
     let mut sites: Vec<(FileId, u32, u32)> = text.site.iter().map(|s| (s.file, s.line, s.col)).collect();
@@ -1484,8 +1448,7 @@ fn attach_picture(analysis: &Analysis, record: &mut Record, pictures: &[(Span, S
     }
 }
 
-/// Whether the source begins environment `name` itself at `at`: beamer's own
-/// (a `pgfpicture` run inside `\begin{frame}`) are reported at the frame's place.
+/// Whether `at` begins environment `name` itself: beamer's own `pgfpicture` inside `\begin{frame}` reports at the frame's place.
 fn written_by(analysis: &Analysis) -> impl FnMut(&str, Span) -> bool + '_ {
     let mut source = Sources::default();
     // a text read from no file (an unsaved buffer) cannot tell: kept
@@ -1530,7 +1493,7 @@ impl Sources {
     }
 }
 
-/// The environments the user's files begin themselves, `document` aside, as the places they begin and end.
+/// The environments the user's files begin, `document` aside, with their start and end.
 pub(crate) fn environments(analysis: &Analysis) -> Vec<(Span, Span, String)> {
     let mut open: Vec<(&str, Span)> = Vec::new();
     let mut out = Vec::new();
@@ -1553,10 +1516,9 @@ pub(crate) fn environments(analysis: &Analysis) -> Vec<(Span, Span, String)> {
     out
 }
 
-/// Each character as set: a space an `\unskip` took is empty, one a font's ligature program joins to the one
-/// before (tex.web § 1035) is empty, and that one shows the ligature, as
-/// TeX's text conventions write it in Unicode (`--` an en dash). Second, at
-/// each ligature's first character, what the font joined and the glyph set.
+/// Each character as set: an `\unskip`ed space and a ligature's joined-in character (tex.web § 1035)
+/// are empty, and the first shows the ligature in Unicode (`--` an en dash). At each ligature's
+/// first character: what the font joined and the glyph set.
 fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
     let text = &analysis.facts.text;
     let mut fonts = crate::plugins::typeset::Fonts::of(analysis);
@@ -2146,9 +2108,8 @@ fn note(s: &str) -> String {
     format!("{}{s}{}", NOTE.0, NOTE.1)
 }
 
-/// A paragraph all of whose text was set in boxes the run never saw placed
-/// (a float the run could not follow to its page) is held, not measured:
-/// its text without the box notes. Text boxed among placed text stays boxed.
+/// A paragraph wholly in never-placed boxes (a float the run could not follow) is held:
+/// its text without box notes. Text boxed among placed text stays boxed.
 fn held(line: &str) -> Option<String> {
     let (open, close) = (note("⟦"), note("⟧"));
     let visible = |s: &str| unmarked(s).chars().any(|c| c != KEY && !c.is_whitespace());
@@ -2401,12 +2362,10 @@ fn tidy(line: &str) -> String {
         .to_string()
 }
 
-/// The paragraphs [`typeset`] computes (text, and whether it is `open`:
-/// on some path it goes on into the next) paired in order with the ones an
-/// engine set. A computed one that may be empty and does not match the next
-/// set one stands alone. An open one that does not cover the next set one
-/// is taken with the ones it may go on into. Each pair holds the set text
-/// (empty: none) and the range of computed paragraphs.
+/// [`typeset`]'s paragraphs paired in order with the engine's. A computed paragraph
+/// that may be empty and does not match stands alone; an open one (it may go on into
+/// the next) not covering the next set one pairs with the ones it may go on into.
+/// Each pair: the set text (empty: none) and the computed range.
 pub fn pair_paragraphs(computed: &[(String, bool)], set: &[String]) -> Vec<(String, std::ops::Range<usize>)> {
     let text = |r: std::ops::Range<usize>| computed[r].iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(" ");
     let mut pairs = Vec::new();
@@ -2507,14 +2466,12 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         Query::Project => project(analysis),
         Query::Plugins => plugins(analysis),
         Query::TypePlugins => crate::lsp::plugins::list(analysis),
-        // The text to look for arrives with `--text`, which `run` has no
-        // room for: `cmd::query` calls `produces` directly.
+        // `--text` arrives too late for `run`: `cmd::query` calls `produces` directly.
         Query::Produces => Vec::new(),
         Query::Gaps => gaps(analysis),
         Query::Pgfkeys => pgfkeys(analysis, None),
         Query::Library => crate::queries::library::library(analysis),
-        // The name to look up arrives with `--for`, which `run` has no room
-        // for: `cmd::query` calls `options` directly.
+        // `--for` arrives too late for `run`: `cmd::query` calls `options` directly.
         Query::Options => Vec::new(),
         Query::Typeset => typeset(analysis),
         Query::Tagging => tagging(analysis),
@@ -3019,9 +2976,7 @@ fn project(analysis: &Analysis) -> Vec<Record> {
         );
         out.push(record);
     }
-    // What the walk of the project directory found, which is where a run
-    // with no file named on the command line starts from.  A tree can hold
-    // thousands of them, and `count` is what the row is really for.
+    // Where a run with no file named starts. A tree can hold thousands, so `count` is what the row is for.
     for (kind, paths) in analysis.plugins.discovery.rows() {
         if paths.is_empty() {
             continue;
@@ -3058,9 +3013,7 @@ fn diagnostics(analysis: &Analysis) -> Vec<Record> {
         .collect()
 }
 
-/// Which way `satex slice` walks the [`crate::analysis::graph::DependencyGraph`] from its
-/// criteria: backward to what they depend on, or forward to what depends on
-/// them.
+/// Direction of the `satex slice` walk from its criteria: backward (what they depend on) or forward (what depends on them).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Direction {
     Backward,
@@ -3152,10 +3105,8 @@ fn resolve(analysis: &Analysis, names: &[String], at: Option<&At>) -> Vec<NodeId
     out
 }
 
-/// What `--at` names.  A [`Span`] is a point, so the construct at a position
-/// is the last one that begins at or before the column; a position that
-/// precedes everything on the line — a leading brace, say — names the first
-/// construct there rather than nothing.
+/// What `--at` names: a [`Span`] is a point, so the construct at it is the last one beginning
+/// at or before its column, or the line's first one for a leading brace.
 fn at_position(analysis: &Analysis, at: &At) -> Vec<NodeId> {
     let Some(file) = at.file(analysis) else { return Vec::new() };
     if let Some(end) = at.end {
@@ -3193,9 +3144,8 @@ fn at_position(analysis: &Analysis, at: &At) -> Vec<NodeId> {
 }
 
 pub fn slice(analysis: &Analysis, names: &[String], at: Option<&At>, direction: Direction) -> Vec<Record> {
-    // A point on a line no construct stands for (plain text, a macro body's
-    // line): the brace-balanced lines around it, as a range. A line of only
-    // a comment stays empty.
+    // A point on no construct's line (plain text, a macro body): the brace-balanced lines around it.
+    // A comment-only line stays empty.
     let region = at.filter(|a| a.end.is_none()).and_then(|a| {
         let file = a.file(analysis)?;
         if analysis.graph.vertices.iter().any(|v| v.span.file == file && v.span.line == a.line) {
@@ -3238,10 +3188,8 @@ pub fn slice(analysis: &Analysis, names: &[String], at: Option<&At>, direction: 
     records
 }
 
-/// Slice on every occurrence or definition `filter` accepts, for example
-/// `kind=begin-environment and key=figure` to slice to every figure: the
-/// criteria are a query over the same records `satex query occurrences` and
-/// `satex query definitions` print, not a name or a position.
+/// Slice on each occurrence or definition `filter` accepts, e.g. `kind=begin-environment and key=figure`:
+/// a query over the records `satex query occurrences` and `satex query definitions` print.
 pub fn slice_matching(analysis: &Analysis, filter: &Filter, direction: Direction) -> Vec<Record> {
     let criteria: Vec<NodeId> = occurrences(analysis)
         .into_iter()
@@ -3253,9 +3201,8 @@ pub fn slice_matching(analysis: &Analysis, filter: &Filter, direction: Direction
     slice_from(analysis, criteria, direction)
 }
 
-/// The last vertex a backward slice may reach: the one before the first
-/// construct of the main file that follows every criterion.  No limit when a
-/// criterion lies outside the main file.
+/// The last vertex a backward slice reaches: the one before the first main-file construct after
+/// every criterion, or none if a criterion lies outside the main file.
 fn slice_limit(analysis: &Analysis, criteria: &[NodeId]) -> NodeId {
     let main = analysis.main_file;
     let spans: Vec<_> = criteria.iter().filter_map(|&id| analysis.graph.vertex(id)).map(|v| v.span).collect();
@@ -3389,15 +3336,11 @@ fn slice_from(analysis: &Analysis, criteria: Vec<NodeId>, direction: Direction) 
 /// same kind as the one sliced, which runs and gives the criterion the same
 /// value.
 ///
-/// Every kept line is grown to the smallest brace-balanced region around it,
-/// so that a definition whose body runs over several lines comes out whole.
-/// A line of an `\input` file is laid out where the file became visible; a
-/// line of a package or a class is represented by the line that loads it,
-/// since its own lines only make sense inside it.  The text is kept a line
-/// at a time, so everything the run did on a kept line is part of the slice
-/// too, and so are the frame the file runs in — its class, its `document`
-/// environment, the end of a plain run — the category codes its lines were
-/// read under, and the environments around the lines it keeps.
+/// Each kept line grows to the smallest brace-balanced region around it, so a multi-line definition comes out whole.
+/// An `\input` line sits where its file became visible; a package's or class's lines are
+/// represented by the line that loads it. Text is kept a line at a time, so everything the run
+/// did on a kept line is part of the slice, and so are the frame (class, `document`, the end of
+/// a plain run), the catcodes the lines were read under, and the surrounding environments.
 pub fn reconstruct(analysis: &Analysis, slice: &[Record], source: &str) -> String {
     reconstruct_mapped(analysis, slice, source).0
 }
@@ -3413,11 +3356,9 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
     let mut texts: BTreeMap<FileId, Vec<String>> = BTreeMap::new();
     texts.insert(analysis.main_file, source.lines().map(str::to_string).collect());
     let frame = frame(analysis, &texts[&analysis.main_file]);
-    // The frame reads what the whole run wrote (`\begin{document}` reads the
-    // `.aux` file), and so does an environment's end: what stands after the
-    // slice is kept out of what they pull in.
-    // The statement of the document's own files the run reached last, to
-    // its end: the vertex before the next line of that file.
+    // The frame and an environment's end read what the whole run wrote (`\begin{document}` reads the
+    // `.aux`): what stands after the slice is kept out of what they pull in.
+    // The statement the run reached last in the document's own files runs to the next line of that file.
     let reach = |ids: &mut dyn Iterator<Item = NodeId>| {
         let main = analysis.main_file;
         let last = ids
@@ -3435,11 +3376,8 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
             None => NodeId(u32::MAX),
         }
     };
-    // Trimmed, the frame keeps its lines but not what it reads: what only
-    // `\begin{document}` reads (package hooks, the `.aux` file) is no
-    // dependency of the criterion.
-    // The document's own catcode changes stay either way: they decide how
-    // every later line reads. A package's stay inside its load.
+    // Trimmed, the frame keeps its lines but not what only `\begin{document}` reads (package hooks, `.aux`).
+    // The document's catcode changes stay either way; a package's stay inside its load.
     let trim = analysis.settings.slice.trim;
     let construct = frame_construct(analysis, &frame);
     let loads = slice_bound(analysis, NodeId(u32::MAX), None).opaque;
@@ -3493,9 +3431,7 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
         nodes.extend(backward(analysis, &extra, limit));
     };
     let lines = whole_inputs(analysis, lines, &mut texts);
-    // Sorted by where the line belongs in the main file: a line of the main
-    // file by its own number, a line of an `\input` file by the position
-    // where that file became visible.
+    // Sorted by place in the main file: a main-file line by its number, an `\input` line by where its file appeared.
     let mut chunks: Vec<((u32, u32, u32), FileId, u32)> = Vec::new();
     for (&file, numbers) in &lines {
         let key = |line: u32| {
@@ -3508,9 +3444,7 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
             }
         };
         for &number in numbers {
-            // An `\input` line whose file is inlined right where it stands
-            // is not run itself: running it too would read the file a
-            // second time, on top of the copy already in the slice.
+            // An `\input` line whose file is inlined here is not run itself: it would read the file twice.
             if let Some(target) = input_stand_in(analysis, file, number)
                 && lines.contains_key(&target)
             {
@@ -3543,9 +3477,7 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
     (out, std::iter::repeat_n(None, added).chain(origin).collect())
 }
 
-/// An `\input` file every code line of which is kept is read by its own
-/// load line instead of being inlined: it runs the same, and stays where
-/// the run put it.  Inner files first, so a whole chain folds up.
+/// An `\input` file whose code lines are all kept is read by its own load line, not inlined. Inner files first.
 fn whole_inputs(
     analysis: &Analysis,
     mut lines: BTreeMap<FileId, BTreeSet<u32>>,
@@ -3574,10 +3506,8 @@ fn whole_inputs(
     }
 }
 
-/// `slice.standalone`: the reconstruction as one file that compiles in an
-/// empty directory.  Every local file it reads goes in front of it as
-/// `filecontents*`, and every graphic becomes `example-image` with the
-/// bounding box of the original, so it takes the same room.
+/// `slice.standalone`: the reconstruction as one file compiling in an empty directory. Local files go
+/// in front as `filecontents*`; each graphic becomes `example-image` with the original's bounding box.
 fn standalone(analysis: &Analysis, text: &str, inlined: &BTreeMap<FileId, BTreeSet<u32>>) -> String {
     let main = Path::new(analysis.file_name(analysis.main_file));
     let main_dir = main.parent().unwrap_or_else(|| Path::new(""));
@@ -3657,17 +3587,13 @@ fn example_image(dir: &Path, file: &str, options: &str) -> Option<String> {
     Some(std::iter::once(bb).chain(rest).collect::<Vec<_>>().join(","))
 }
 
-/// The project's own files a reconstruction needs beside it to compile: a
-/// local package or class (found beside the document rather than in the
-/// distribution) and the graphics and bibliography files it names, each with
-/// the path an exported project keeps it at, relative to the main file's own
-/// directory. Only files the reconstructed text actually names are listed,
-/// so a slice that never reaches a figure does not pull its image along.
+/// Project files a reconstruction needs beside it: local packages and classes, and the graphics and
+/// bibliographies it names, each at the path an exported project keeps it (relative to the main file).
+/// Only files the text names are listed, so a slice that never reaches a figure does not pull its image.
 pub fn project_files(analysis: &Analysis, text: &str) -> Vec<(PathBuf, PathBuf)> {
     let main_dir = Path::new(analysis.file_name(analysis.main_file)).parent().unwrap_or_else(|| Path::new(""));
     let local = |path: &Path| !analysis.distribution.roots.iter().any(|root| path.starts_with(root));
-    // both sides canonical: a main file named without a folder (`-f paper.tex`) has the folder `""`, which every
-    // absolute path starts with, and its copy was named by the absolute path (filecontents writing the user's file)
+    // Both sides canonical: `-f paper.tex` has folder `""`, and its copy is named by the absolute path.
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let main_abs = canonical(if main_dir.as_os_str().is_empty() { Path::new(".") } else { main_dir });
     let relative_to_main = |path: &Path| -> PathBuf {
@@ -3711,10 +3637,8 @@ pub fn project_files(analysis: &Analysis, text: &str) -> Vec<(PathBuf, PathBuf)>
     out
 }
 
-/// What every run of the main file needs whatever the criterion: the class
-/// it is set in, its `document` environment, its identification when it is
-/// a package or a class, the category codes it changes, and what ends the
-/// run: `\end{document}`, or the last line of a plain run.
+/// What every run of the main file needs whatever the criterion: its class, `document`
+/// environment, identification (for a package or class), catcodes it changes, and what ends the run.
 struct Frame {
     nodes: Vec<NodeId>,
     lines: Vec<u32>,
@@ -4062,11 +3986,8 @@ fn unanswered_peeks(
         .collect()
 }
 
-/// Where lines `first..=last` of `file` go in the reconstruction: in the
-/// file itself when it is the main file or one that it, or a file it
-/// inlines, `\input`s; at the line that loads it otherwise, since the lines
-/// of a package or a class only make sense inside it; nowhere when the run
-/// began with it already there.
+/// Where lines `first..=last` of `file` go: in place for the main file or an `\input` it inlines,
+/// else at the line that loads it (a package's or class's lines only make sense inside it), nowhere if the run began with it loaded.
 fn home(analysis: &Analysis, file: FileId, first: u32, last: u32) -> Option<(FileId, Vec<u32>)> {
     if inlined(analysis, file) {
         return Some((file, (first..=last).collect()));
@@ -4077,10 +3998,8 @@ fn home(analysis: &Analysis, file: FileId, first: u32, last: u32) -> Option<(Fil
     home(analysis, at.file, at.line, at.line)
 }
 
-/// The file an `\input` at `(file, line)` reads, when that file's own lines
-/// are inlined right there instead of being represented by the load line:
-/// running the load for real, on top of the inlined copy, would read it
-/// twice.
+/// The file an `\input` at `(file, line)` reads, when inlined there rather than represented by its load line
+/// (running both would read it twice).
 fn input_stand_in(analysis: &Analysis, file: FileId, line: u32) -> Option<FileId> {
     analysis.facts.loads.iter().find_map(|load| {
         (load.kind == LoadKind::Input && load.span.file == file && load.span.line == line)
@@ -4101,10 +4020,8 @@ fn straight(analysis: &Analysis, v: &crate::analysis::graph::Vertex) -> bool {
     v.within.and_then(|w| analysis.graph.vertex(w)).is_none_or(|w| input && !inlined(analysis, w.span.file))
 }
 
-/// Whether a file's own lines go into the reconstruction: the main file,
-/// and a file that one of those reads as input rather than as a package or
-/// a class. Not a file the build writes (`.aux`, `.toc`): the slice's own
-/// build writes it again, and the line that reads it stays.
+/// Whether a file's own lines go into the reconstruction: the main file and what it reads as input,
+/// not packages or classes. Not build-written files (`.aux`, `.toc`): the slice's build writes them again.
 fn inlined(analysis: &Analysis, file: FileId) -> bool {
     if file != analysis.main_file && analysis.settings.load.is_build_file(Path::new(analysis.file_name(file))) {
         return false;
@@ -4114,8 +4031,7 @@ fn inlined(analysis: &Analysis, file: FileId) -> bool {
         if file == analysis.main_file {
             return true;
         }
-        // Installation files are never the document's to inline: a load deep
-        // in the kernel's bootstrap would otherwise be pinned on the main file.
+        // Installation files are never inlined: a load deep in the kernel would pin on the main file.
 
         let Some(load) = loaded_by(analysis, file) else { return false };
         if matches!(load.kind, LoadKind::Package | LoadKind::Class | LoadKind::Inherited) {
@@ -4129,10 +4045,8 @@ fn inlined(analysis: &Analysis, file: FileId) -> bool {
 /// The wanted lines grown until their braces balance: for each one, the
 /// smallest run of lines around it that begins and ends at brace depth zero.
 ///
-/// Only braces count.  A group opened with `\begingroup` is not closed by
-/// anything on the same line often enough for counting it to pay: a macro
-/// body that opens one and leaves its `\endgroup` to another macro would
-/// drag the rest of the file into every slice below it.
+/// Only braces count: a macro that opens a `\begingroup` and leaves its `\endgroup` to another
+/// would drag the rest of the file into every slice below it.
 fn balanced_lines(text: &[&str], wanted: &BTreeSet<u32>) -> BTreeSet<u32> {
     let mut before = Vec::with_capacity(text.len());
     let mut depth = 0i32;
@@ -4216,8 +4130,7 @@ pub fn switches(analysis: &Analysis, all: bool) -> Vec<Record> {
         if def.mac.is_some() && truth.is_none() {
             continue;
         }
-        // a conditional made by `\newif`, or any name that now means `\iftrue` or `\iffalse`
-        // (`\let\my@ifdraft\iffalse`, an expl3 bool), whatever it is called
+        // A `\newif` conditional, or any name meaning `\iftrue` or `\iffalse` (`\let\my@ifdraft\iffalse`).
         let declared = (dialect.starts_with("new") || dialect.starts_with("provide"))
             && (name.starts_with("if") || dialect.contains("if"));
         if truth.is_none() && !declared {
@@ -4598,11 +4511,8 @@ fn option_handler(analysis: &Analysis, package: &str) -> (Vec<String>, Vec<Strin
     (out, passed)
 }
 
-/// `satex controls`: what each of `names` governs, or with none named the
-/// document's switches (every one with `all`), in document order.  Several
-/// names answer in one table: each row keeps the switch or option it
-/// belongs to in `for`, so one answer is still traceable to the name that
-/// asked for it.
+/// `satex controls`: what each of `names` governs, or with none named the document's switches
+/// (all with `all`), in document order. Several names share one table; each row's `for` names its name.
 pub fn controls_of(analysis: &Analysis, names: &[String], all: bool) -> Vec<Record> {
     let mut records = if names.is_empty() {
         switches(analysis, all)
@@ -4858,12 +4768,10 @@ pub fn identity(analysis: &Analysis) -> Identity<'_> {
     let body = analysis.document_depth.is_some();
     let context = analysis.plugins.kernel == crate::plugins::Kernel::Context;
     let kind = match analysis.files.get(main as usize).map(|file| file.kind) {
-        // satex recognizes a ConTeXt document but does not interpret the
-        // ConTeXt kernel, so it says no more than that it is one.
+        // satex does not interpret the ConTeXt kernel: it reports only that the file is ConTeXt.
         _ if context => "ConTeXt document (experimental)",
-        // A `.dtx` is documentation and code in one file, and a `.ins` is the
-        // batch file that extracts the code: neither is a document, and what
-        // satex read of a `.dtx` is what docstrip extracts from it.
+        // A `.dtx` is docs and code, a `.ins` extracts the code: neither is a document.
+        // satex reads a `.dtx` as docstrip extracts it.
         _ if analysis.literate.is_some() => {
             analysis.literate.map(crate::project::literate::Literate::as_str).unwrap_or_default()
         }
@@ -4921,10 +4829,8 @@ pub fn render_json(records: &[Record]) -> String {
     serde_json::to_string_pretty(records).unwrap_or_else(|e| e.to_string())
 }
 
-/// Whether a name reads as satex's own internal bookkeeping rather than
-/// something a document ever spells: empty (a placeholder symbol with
-/// nothing to show), or holding a character that cannot print on a line of
-/// its own.
+/// Whether a name is satex's own bookkeeping, never spelled by a document: empty (a placeholder),
+/// or holding a character that cannot print on its own line.
 fn unprintable_name(name: &str) -> bool {
     name.is_empty() || name.chars().any(|c| c.is_control())
 }
@@ -5230,9 +5136,7 @@ fn scope_rows_from(analysis: &Analysis, prior: Option<(&Analysis, &ScopeRows)>) 
     for i in 0..analysis.interner.len() as u32 {
         crate::util::progress::pause();
         let sym = Sym(i);
-        // A name the document defines later, but not yet at this position,
-        // is not the kernel's meaning to show — `env.meaning` is the run's
-        // final state, not this position's.
+        // A name the document defines later is not the kernel's meaning: `env.meaning` is the run's final state.
         if recorded.contains(&sym) {
             continue;
         }
@@ -5242,11 +5146,8 @@ fn scope_rows_from(analysis: &Analysis, prior: Option<(&Analysis, &ScopeRows)>) 
         }
         let name = analysis.interner.name(sym);
         let tag = meaning.kind();
-        // Without `all`, only what reads as an invokable command: not the
-        // registers and character meanings the kernel carries one of for
-        // every number and character it has ever seen, which would
-        // otherwise outnumber the useful primitives and macros many times
-        // over.
+        // Without `all`: invokable commands only, not the registers and characters the kernel holds one of
+        // per number, which would outnumber the useful names many times over.
         if unprintable_name(name) {
             continue;
         }
@@ -5401,15 +5302,10 @@ pub fn math_only(analysis: &Analysis, sym: Sym, depth: u8) -> bool {
     }
 }
 
-/// How many arguments a command consumes, as a range: what its parameter
-/// text says, plus what it reaches for when it dispatches on a star or on the
-/// next character.  `max` is `null` when it is unbounded (`\csname`,
-/// `\halign`); `render::plain` turns this back into `1-3` or `1+` for text,
-/// CSV and Markdown output.
-/// What this command was seen to read, numbered in the order it read it:
-/// `{1}` a mandatory argument, `[2]` an optional one, `*` a star form.  The
-/// interpreter records it while the command runs, so it describes what the
-/// command really consumes rather than what a table says it should.
+/// Arguments a command consumes, as a range: its parameter text, plus what it dispatches on (a star, the next character).
+/// `max` is `null` when unbounded (`\csname`, `\halign`); `render::plain` shows `1-3` or `1+`.
+/// What the command was seen to read, in order: `{1}` mandatory, `[2]` optional, `*` a star.
+/// Recorded while it runs, so it is what the command really consumes.
 fn observed_shape(
     analysis: &Analysis,
     sym: crate::engine::tex::Sym,
@@ -5458,10 +5354,8 @@ pub fn signature(
     probed(analysis, sym, Some(mac), Some(crate::analysis::probe::State::End)).filter(|p| p.complete).map(|p| p.spec)
 }
 
-/// `view` is `None` where a listing reports many names at once and only
-/// what the definition itself says is wanted: its ltcmd specification or
-/// its parameter text.  Otherwise the probe says what a call reads.  Either
-/// is written in one notation ([`crate::analysis::probe::raw_of`]).
+/// `view` is `None` where a listing wants only the definition's own spec (ltcmd or parameter text);
+/// otherwise the probe says what a call reads. Both use one notation ([`crate::analysis::probe::raw_of`]).
 /// Whether a body ends in a command, which may read on past the call (`\sqrt␣` ends in `\sqrtsign`).
 fn hands_on(m: &crate::engine::tex::MacroDef) -> bool {
     let last = m.replacement_text.iter().rev().find(|t| !t.is_space()).map(|t| t.tok);
@@ -5540,11 +5434,8 @@ fn probed(
     })
 }
 
-/// How many arguments a command consumes, as `{min, max}`: the mandatory
-/// items of its signature, and all of them; `max` is `null` when it is
-/// unbounded (`\csname`, `\halign`) or the probe could not see the end.
-/// A primitive's bounds are what satex was seen to read for it, or its
-/// catalog entry.
+/// Arguments a command consumes, as `{min, max}`: its mandatory items. `max` is `null` when unbounded
+/// (`\csname`, `\halign`) or unseen. A primitive's bounds are what was seen of it, else its catalog entry.
 /// The fewest arguments `def` takes.
 pub fn takes_min(analysis: &Analysis, def: &crate::analysis::facts::Definition) -> Option<u8> {
     Some(takes_of(analysis, def.name, def.mac.as_deref(), None).get("min")?.as_u64()? as u8)
@@ -5857,14 +5748,10 @@ fn shape_of(
     format!("{cs}{declared}")
 }
 
-/// What this macro's body actually expanded while it ran, distinct from
-/// `calls` (the names its body merely names): every [`crate::analysis::facts::Expansion`]
-/// recorded with this macro as its caller (`within`), deduplicated and
-/// capped so the record stays a summary rather than a full trace.  Empty for
-/// a macro this run never invoked, even one with calls in its body.  Split by
-/// the body's conditional nesting, read from meanings: a name outside every
-/// `\if…` arm always runs (`expands`), the outermost tests too, one inside
-/// an arm may (`may_expand`).
+/// What the macro's body expanded while it ran, unlike `calls` (names merely named): each
+/// [`crate::analysis::facts::Expansion`] with this macro as caller, deduplicated and capped.
+/// Empty if never invoked. Split by conditional nesting: a name outside every `\if…` arm, or in
+/// an outermost test, always runs (`expands`); one inside an arm may (`may_expand`).
 fn insert_expands(record: &mut Record, analysis: &Analysis, sym: Sym, mac: &crate::engine::tex::MacroDef) {
     use crate::engine::builtins::Primitive as P;
     let mut always = BTreeSet::new();
@@ -5983,15 +5870,10 @@ fn body_of(
     }
 }
 
-/// Where a command is documented and a link that opens it: expl3 names in
-/// interface3, a package's own manual on CTAN, a LaTeX2e command in the
-/// kernel sources, and a primitive in the TeX reference manual, which has an
-/// anchor per control sequence.  `kernel` is true for a name with no
-/// definition site of its own (the interpreted kernel set) or one defined
-/// inside the format file.
-/// `"class"` for a name defined in a file `\documentclass` loaded, `"package"`
-/// otherwise — the field `explain` labels the defining package or class
-/// with, and what its `documentation` line calls it.
+/// Where a command is documented, and the link opening it: expl3 names in interface3, a package's
+/// manual on CTAN, a LaTeX2e command in the kernel sources, a primitive in the TeX reference (an anchor each).
+/// `kernel` is true for a name with no site of its own or one defined in the format file.
+/// `"class"` for a name a loaded `\documentclass` defined, else `"package"`: the label `explain` gives.
 fn class_or_package(analysis: &Analysis, package: Option<Sym>, file: FileId) -> &'static str {
     match (package, analysis.files.get(file as usize).map(|f| f.kind)) {
         (Some(_), Some(LoadKind::Class)) => "class",
@@ -6229,11 +6111,8 @@ fn uses_in(analysis: &Analysis, sym: Sym, window: Window) -> u32 {
         .sum()
 }
 
-/// The other names the call that made `def` defined: the names a
-/// `\newcounter{x}` (`\c@x`, `\thex`, …) or a `\newtcolorbox` makes
-/// together. Package code's definitions stand at the document's call that
-/// ran it, so they share its place; the document's own `\def`s each stand
-/// where they are written.
+/// The other names one call defined together (`\newcounter{x}`'s `\c@x`, `\thex`). Package code's
+/// definitions share the document's call that ran it; the document's own `\def`s stand where written.
 /// Split as `creates` is: names a document spells, then the code's own.
 fn defined_together(analysis: &Analysis, def: &crate::analysis::facts::Definition) -> [Vec<String>; 2] {
     let mut out: [Vec<String>; 2] = Default::default();
@@ -6271,9 +6150,8 @@ fn source_comment(analysis: &Analysis, at: Span) -> Option<crate::knowledge::doc
     crate::knowledge::doccomment::above(&text, at.line as usize, &analysis.settings.docs.comment_markers)
 }
 
-/// Every meaning `def`'s name held before it, oldest first, ending at `def`: the kernel's, then each
-/// earlier definition (a package's, the document's), each with the names a `\let` saved its
-/// predecessor as. `None` when `def` is the name's only meaning.
+/// Every earlier meaning of `def`'s name, oldest first, each with the names a `\let` saved it as.
+/// `None` if `def` is the only meaning.
 fn redefinition_chain(analysis: &Analysis, def: &crate::analysis::facts::Definition) -> Option<Json> {
     use crate::analysis::facts::Definition;
     let mut prior: Vec<&Definition> = analysis
@@ -6404,9 +6282,7 @@ fn record_for_def(analysis: &Analysis, def: &crate::analysis::facts::Definition,
         record.insert("kind".into(), json!("primitive"));
     }
     record.insert("uses".into(), json!(uses_in(analysis, def.name, window)));
-    // What this run actually expanded while executing the body, not what
-    // the body merely names (that duplicated this and is what the `calls`
-    // query is for).
+    // What the run expanded while executing the body (`calls` gives the names it merely names).
     if let Some(mac) = def.mac.as_deref() {
         insert_expands(&mut record, analysis, def.name, mac);
         insert_creates(&mut record, analysis, def.name);
@@ -6641,9 +6517,8 @@ fn slot_types(
     (named, types)
 }
 
-/// The run called `sym` and no call raised an error: its uses decide, not a
-/// probe that calls it in text mode outside any environment, where
-/// `\mathcal` errs though every use, in math, did not.
+/// The run called `sym` without error: its uses decide, not a text-mode probe, where `\mathcal` errs
+/// though math uses did not.
 fn went_through(analysis: &Analysis, sym: Sym) -> bool {
     analysis.facts.expansions.iter().any(|e| e.name == sym && e.node.is_some())
         && !analysis.facts.raised.iter().any(|r| r.name == sym)
@@ -6865,10 +6740,7 @@ fn lasting(def: &crate::analysis::facts::Definition, top: &HashMap<FileId, u16>)
     def.global || top.get(&def.span.file).is_none_or(|t| def.depth <= *t)
 }
 
-/// The environments open at `node`, outermost first, replayed from the
-/// `BeginEnvironment`/`EndEnvironment` occurrences the run recorded up to
-/// it: what a name was actually called under, generically, from running
-/// the document rather than from a table of environment names.
+/// The environments open at `node`, outermost first, replayed from the recorded begin and end occurrences.
 fn context_at(analysis: &Analysis, node: NodeId) -> Vec<Sym> {
     let mut occurrences: Vec<&crate::analysis::facts::Occurrence> = analysis
         .facts
@@ -6903,11 +6775,8 @@ fn context_path(analysis: &Analysis, ctx: &[Sym]) -> String {
     ctx.iter().map(|s| analysis.interner.name(*s)).collect::<Vec<_>>().join(" > ")
 }
 
-/// Several environment stacks a meaning holds under, as one label, hedged
-/// with `"e.g."` — this is what specific calls or probes actually saw,
-/// never the full story a name's *definitions* can give (`def_context_label`
-/// derives that from the mechanism instead): `"outside environments"`,
-/// `"e.g. in enumerate, itemize"`, or a mix of both.
+/// The environment stacks a meaning holds under, as one hedged label (`"outside environments"`,
+/// `"e.g. in enumerate, itemize"`, or both): what calls or probes saw, not the full story (`def_context_label`).
 fn where_label(analysis: &Analysis, contexts: &[Vec<Sym>]) -> String {
     let outside = contexts.iter().any(|c| c.is_empty());
     let rest: Vec<String> = contexts.iter().filter(|c| !c.is_empty()).map(|c| context_path(analysis, c)).collect();
@@ -6918,15 +6787,10 @@ fn where_label(analysis: &Analysis, contexts: &[Vec<Sym>]) -> String {
     }
 }
 
-/// Environments whose static reach (`crate::analysis::probe`'s call-graph closure)
-/// includes `via` — every environment that could run the code that made a
-/// definition while `via` was expanding, generically: `\list` is reached by
-/// `itemize`, `enumerate`, `description`, and whatever else is built on it,
-/// found from the run's own call graph, never a table of environment names.
-/// How far an environment's begin-code is walked to see whether it reaches
-/// `via`: shallow, so a mechanism specific to a few environments (`\list`)
-/// is told apart from generic machinery nearly everything reaches
-/// eventually (`\@ifdefinable`, on the way to almost any `\newcommand`).
+/// Environments whose static call-graph reach includes `via`: those that could run the code making a
+/// definition while `via` expands (`\list` reaches `itemize`, `enumerate`). From the run's call graph, not a name table.
+/// How far a begin-code walk goes: shallow, so a mechanism of a few environments (`\list`) is told
+/// apart from generic code nearly everything reaches (`\@ifdefinable`).
 const MECHANISM_DEPTH: usize = 2;
 const MECHANISM_CAP: usize = 200;
 
@@ -7005,12 +6869,8 @@ fn meaning_identity(analysis: &Analysis, def: &crate::analysis::facts::Definitio
     }
 }
 
-/// A name's distinct meanings, told apart by the environment context each
-/// definition was made in, when that context varies — `None` when every
-/// definition of `sym` was made in the same place, so the preamble/document
-/// split already tells its (at most two) meanings apart.  Definitions that
-/// read the same are one meaning, shown once, with every context it holds
-/// under.
+/// A name's distinct meanings, by the environment each definition was made in; `None` when all were
+/// made in one place (the preamble/document split already tells those apart). Equal bodies are one meaning, shown once.
 fn context_meanings(analysis: &Analysis, sym: Sym) -> Option<Vec<Record>> {
     let mut defs: Vec<&crate::analysis::facts::Definition> =
         analysis.facts.defs.iter().filter(|d| d.name == sym).collect();
@@ -7055,13 +6915,9 @@ fn context_meanings(analysis: &Analysis, sym: Sym) -> Option<Vec<Record>> {
     Some(records)
 }
 
-/// Environment-context meanings for a name with no redefinition of its
-/// own, when calling it did something different depending on what was
-/// open at the time (`\item` outside a list versus inside one built on
-/// `\trivlist`): one record per distinct error the run actually raised —
-/// or did not — across every context the name was really called in.
-/// `None` when the run only ever called it in one context, so `base` is
-/// the whole story.
+/// Meanings by environment context for a name without its own redefinition, when calling it differed
+/// by what was open (`\item` outside a list or inside `\trivlist`): one record per distinct error across the
+/// contexts it was really called in. `None` if only one context was seen, so `base` is the whole story.
 fn split_by_environment(analysis: &Analysis, sym: Sym, base: &Record) -> Option<Vec<Record>> {
     let mut contexts: Vec<Vec<Sym>> = vec![Vec::new()];
     for e in analysis.facts.expansions.iter().filter(|e| e.name == sym) {
@@ -7142,18 +6998,13 @@ fn meanings_by_error(
     )
 }
 
-/// `satex explain`: what one or more names mean, from the recorded
-/// definition site closest to where it is asked about, or the kernel's own
-/// meaning for a name this run never redefined.
+/// `satex explain`: what names mean, from the definition site nearest the place asked about,
+/// or the kernel's meaning for a name never redefined.
 ///
-/// Without a `@location` suffix and without `all`, a name with several
-/// definitions is shown twice at most: its meaning right before
-/// `\begin{document}` and its meaning at the end of the run, when those
-/// differ (a package's definition survives to become the one shown alone
-/// far more often than not, so the common case is still one record).  A
-/// `@location` suffix asks for one specific meaning instead; `all` lists
-/// every recorded definition.  Returns the records plus a hint per name
-/// that had definitions left out, for the caller to show as a footer.
+/// Without a `@location` suffix or `all`, a name with several definitions shows at most two: its
+/// meaning before `\begin{document}` and at the run's end, when they differ. A `@location` asks for
+/// one meaning; `all` lists every definition. Returns the records plus a footer hint per name with
+/// definitions left out.
 pub fn explain(analysis: &Analysis, names: &[String], all: bool) -> Result<(Vec<Record>, Vec<String>), String> {
     explain_at(analysis, names, all, None)
 }
@@ -7226,9 +7077,7 @@ pub fn explain_at(
             continue;
         }
         let before = out.len();
-        // Definitions made in different environments are different
-        // meanings on their own axis; the preamble/document split below is
-        // only reached when that axis has nothing to say.
+        // Definitions made in different environments are their own axis; the preamble/document split applies only when that axis is silent.
         if let Some(meanings) = context_meanings(analysis, sym) {
             out.extend(meanings);
         } else {
@@ -7718,16 +7567,10 @@ pub fn stored_keys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
     keys
 }
 
-/// Whether a called name is a key dispatcher, and if so, the prefix the
-/// same dialect stores its keys under: pgfkeys and l3keys keep their own
-/// store ([`pgfkeys`] reads it), and every keyval dialect — keyval itself,
-/// xkeyval, and a package's own copy — installs a key's code under a prefix
-/// tied to its setter's own name: keyval's `\setkeys` stores `KV@…`
-/// (`offered_options` relies on the same convention for package options),
-/// and a private copy renamed to fit its package, like enumitem's
-/// `\enitkv@setkeys`, stores `enitkv@…` right alongside it.  Recognizing the
-/// convention rather than any one package's spelling of it is what keeps
-/// this generic instead of a table of packages.
+/// Whether a called name is a key dispatcher, and the prefix its keys are stored under. pgfkeys and
+/// l3keys keep their own store ([`pgfkeys`]); each keyval dialect (keyval, xkeyval, a package's private
+/// copy like enumitem's `\enitkv@setkeys`) stores keys under a prefix tied to its setter's name
+/// (`KV@…`, `enitkv@…`). The convention, not one package's spelling, keeps this generic.
 /// Whether `key`, declared by a call of `name`, is the key family that call sets
 /// (`\\pgfkeys{/demo/.cd,…}` names `/demo`), by what its code was seen reading: an option path,
 /// no entry a document declares (`\\newglossaryentry{graph}` sets the family `glossentry`).
@@ -7752,18 +7595,10 @@ enum KeyDialect<'a> {
     Keyval(&'a str),
 }
 
-/// The key family and dialect a name's code was observed reading its
-/// optional argument with: the first argument of a call [`key_dispatch`]
-/// recognizes, made somewhere in what that name's own code called while it
-/// ran — read from the call the interpreter recorded, not looked up in a
-/// table.  enumitem's `itemize` reads its keys several helpers deep
-/// (`\itemize` → `\enit@itemize` → … → `\enitkv@setkeys{enumitem}{…}`), so
-/// this walks the dynamic call tree breadth-first from `sym` rather than
-/// looking only at its immediate calls; a handful of levels covers every
-/// dialect this run has been seen to nest that deep.  An environment is
-/// asked for by its base name (`itemize`, not `\begin{itemize}`):
-/// `\newenvironment` makes the code that reads `[…]` the environment's own
-/// macro.
+/// The key family and dialect a name's code read its optional argument with: the first argument of a
+/// call [`key_dispatch`] recognizes, in the dynamic call tree below `sym`, walked breadth-first
+/// (enumitem's `itemize` reads its keys several helpers deep). Read from recorded calls, not a table.
+/// Environments are asked for by base name (`itemize`, not `\begin{itemize}`).
 fn key_family(analysis: &Analysis, sym: Sym) -> Vec<(KeyDialect<'_>, Vec<String>)> {
     // The static call graph, not `within`: `\@testopt`-style dispatch
     // re-invokes the command with no enclosing macro. What ran still answers,
@@ -7773,10 +7608,8 @@ fn key_family(analysis: &Analysis, sym: Sym) -> Vec<(KeyDialect<'_>, Vec<String>
     for e in &analysis.facts.expansions {
         by_name.entry(e.name).or_default().push(e);
     }
-    // A name the run gave many different meanings is scratch storage
-    // (`\reserved@a`, `\next`): an edge through it links unrelated code, so
-    // the walk does not pass it. Nor does it go further than a call chain
-    // a command's own options plausibly travel.
+    // Names with many meanings (`\reserved@a`, `\next`) are scratch storage: an edge through one links unrelated code.
+    // The walk also stops at chains a command's options do not travel.
     const SCRATCH_DEFS: usize = 4;
     const MAX_DEPTH: usize = 6;
     let mut bodies: HashMap<Sym, BTreeSet<String>> = HashMap::default();
@@ -7855,13 +7688,9 @@ fn key_family(analysis: &Analysis, sym: Sym) -> Vec<(KeyDialect<'_>, Vec<String>
     candidates.into_iter().map(|(_, dialect, found)| (dialect, found)).collect()
 }
 
-/// `satex query options`: the keys an environment or command's optional
-/// argument accepts, from the key family its own code was observed to read
-/// them under — `\begin{itemize}[…]` reads enumitem's `itemize` family once
-/// enumitem is loaded, the kernel's own `\item[…]` otherwise (no keys: an
-/// empty list, not a guess).  Falls back to the call shape `explain` would
-/// show when the name takes an optional argument but not through a
-/// recognized key dispatcher (`enumerate`'s label template, for one).
+/// `satex query options`: the keys an environment or command's optional argument accepts, from the key
+/// family its code was seen reading. `\begin{itemize}[…]` reads enumitem's `itemize` family once enumitem
+/// is loaded, else none. Without a key dispatcher, falls back to the call shape `explain` shows (`enumerate`'s label template).
 pub fn options(analysis: &Analysis, name: &str) -> Vec<Record> {
     let wanted = crate::engine::tex::bare_name(name);
     let Some(sym) = analysis.interner.lookup(wanted) else { return Vec::new() };
