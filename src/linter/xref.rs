@@ -526,9 +526,11 @@ fn hand_written_author(report: &mut Report) {
         let line = source.line(span.line);
         let Some(call) = line.char_indices().nth(span.col as usize - 1).map(|(b, _)| b) else { continue };
         let rest = &line[call..];
-        let name_len = rest[1..].find(|c: char| !c.is_ascii_alphabetic()).map_or(rest.len(), |k| k + 1);
+        // The span may start on a character after the call, `Hä~\cite{…}` in a caption: no slicing before the check.
+        let Some(word) = rest.strip_prefix('\\') else { continue };
+        let name_len = word.find(|c: char| !c.is_ascii_alphabetic()).map_or(rest.len(), |k| k + 1);
         let name = &rest[1..name_len];
-        if !rest.starts_with('\\') || !matches!(name, "cite" | "citep" | "parencite" | "autocite") {
+        if !matches!(name, "cite" | "citep" | "parencite" | "autocite") {
             continue;
         }
         // The arguments as written, up to the key's closing brace.

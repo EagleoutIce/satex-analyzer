@@ -301,6 +301,17 @@ fn an_et_al_author_becomes_the_citation_of_the_loaded_package() {
     assert_eq!(replacements(&biblatex), [r"\textcite{lps20}"], "{biblatex:?}");
 }
 
+/// A cite in a caption after a non-ASCII word: the author check sliced the line before it checked for the
+/// backslash, split the `ä`, and the whole lint panicked, so a thesis lost every finding, its missing file too.
+#[test]
+fn a_cite_after_a_non_ascii_word_in_a_caption_does_not_stop_the_lint() {
+    let body = "\\usepackage[T1]{fontenc}\n\\usepackage[backend=bibtex]{biblatex}\n\\addbibresource{refs.bib}\n\\begin{document}\n\
+                \\begin{figure}\n\\caption[Short]{Text by Hä~\\cite{Häk20} and more.}\n\\end{figure}\n\
+                \\printbibliography\n\\end{document}\n";
+    let bib = "@article{Häk20, author = {Häk, Ada}, title = {T}, year = 2020}\n";
+    records("etal-umlaut", body, bib, "hand-written-author");
+}
+
 #[test]
 fn an_et_al_author_the_entry_does_not_start_with_gets_a_hint() {
     let body = "\\usepackage{natbib}\n\\begin{document}\nAs Plass et al.~\\cite{lps20} and Knuth et al. \\cite{knuth84} say.\n\
