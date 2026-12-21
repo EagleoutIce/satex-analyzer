@@ -591,6 +591,14 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             None => records.insert(0, active),
         }
     }
+    // an environment's command heads as the `\\begin` that runs it
+    let title = code(
+        &analysis
+            .interner
+            .lookup(name)
+            .and_then(|s| query::environment_name(analysis, s))
+            .map_or_else(|| format!("\\{name}"), |e| format!("\\begin{{{e}}}")),
+    );
     let mut markdown = String::new();
     if records.is_empty() {
         let path = analysis.file_name(analysis.main_file).to_string();
@@ -599,13 +607,13 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             if analysis.plugins.kernel.is_experimental() {
                 // satex's own line is of LaTeX's command, not of this kernel's
                 let kernel = "Not known: ConTeXt's kernel is not interpreted.";
-                return Some(format!("### {}\n\n{kernel}\n\n", code(&format!("\\{name}"))));
+                return Some(format!("### {title}\n\n{kernel}\n\n"));
             }
             // a name only a file the run writes holds (`\indexentry`): satex's own line
             let does = query::describe(name)?;
-            return Some(format!("### {}\n\n{does}\n\n", code(&format!("\\{name}"))));
+            return Some(format!("### {title}\n\n{does}\n\n"));
         }
-        markdown.push_str(&format!("### {}: not reached by the analysis\n\n", code(&format!("\\{name}"))));
+        markdown.push_str(&format!("### {title}: not reached by the analysis\n\n"));
         for site in &sites {
             markdown.push_str(&format!("{} (source scan)\n\n", code(&format!("{}:{}", site.path, site.pos.line))));
         }
@@ -620,8 +628,8 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         let at = text("path").zip(record.get("line").and_then(Json::as_u64)).map(|(p, l)| (p, l as usize));
         let found = crate::queries::said::said(analysis, name, at, false);
         match text("when") {
-            Some(w) => markdown.push_str(&format!("### {}: {}\n\n", code(&format!("\\{name}")), prose(w))),
-            None => markdown.push_str(&format!("### {}\n\n", code(&format!("\\{name}")))),
+            Some(w) => markdown.push_str(&format!("### {title}: {}\n\n", prose(w))),
+            None => markdown.push_str(&format!("### {title}\n\n")),
         }
         let via = found.via.as_ref().map(|v| format!(" (as {})", code(v))).unwrap_or_default();
         // satex's own line first; the chain of sources follows with its origin

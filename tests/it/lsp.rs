@@ -3244,7 +3244,8 @@ fn hover_pairs_begin_and_end() {
     assert!(hover.contains("itemize") && hover.to_lowercase().contains("environment"), "{hover}");
     assert!(hover.contains("`\\begin` on line 4, `\\end` on line 6"), "{hover}");
     let document = argument_hover("hdoc", TYPED, 2, 10);
-    assert!(document.contains("document") && document.to_lowercase().contains("environment"), "{document}");
+    // the environment heads as the `\begin` that opens it
+    assert!(document.contains("`\\begin{document}`"), "{document}");
 }
 
 #[test]
@@ -3659,7 +3660,7 @@ fn definition_answers_every_place_primitives_and_environments() {
     assert!(env.to_string().contains("listings"), "{env}");
     let hover = ask("textDocument/hover", "lstlisting}");
     let hover = hover["contents"]["value"].as_str().unwrap_or_default();
-    assert!(hover.contains("`lstlisting`") && hover.contains("listings"), "{hover}");
+    assert!(hover.contains("`\\begin{lstlisting}`") && hover.contains("listings"), "{hover}");
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -10089,4 +10090,31 @@ fn a_manager_lens_agrees_with_the_manager() {
         server.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// `\begin`'s argument is an environment's name however a `\newenvironment` also declared it:
+/// the hover names the type so, not as a bare key.
+#[test]
+fn begin_hover_names_an_environment() {
+    let text = "\\documentclass{article}\n\\newenvironment{mybox}{[}{]}\n\\begin{document}\n\\begin{mybox}x\\end{mybox}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("begin-env-type", text);
+    let h = hover_at(&mut server, &uri, text, 3, "\\begin", 2);
+    assert!(h.contains("`\\begin{⟨environment name⟩}`") && h.contains("About *environment name*"), "{h}");
+    assert!(!h.contains("⟨key⟩") && !h.contains("About *key*"), "{h}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An environment's name heads its hover as the `\begin` that opens it, once, not as its
+/// inner command `\mybox`.
+#[test]
+fn environment_hover_heads_as_begin() {
+    let text = "\\documentclass{article}\n\\newenvironment{mybox}[1]{[#1}{]}\n\\begin{document}\n\\begin{mybox}{a}x\\end{mybox}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("env-heading", text);
+    let h = hover_at(&mut server, &uri, text, 3, "mybox", 2);
+    assert!(h.starts_with("### `\\begin{mybox}`"), "{h}");
+    assert_eq!(h.matches("### ").count(), 1, "{h}");
+    assert!(!h.contains("`\\mybox`"), "{h}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
 }

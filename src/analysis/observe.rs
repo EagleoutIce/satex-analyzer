@@ -94,13 +94,23 @@ pub fn csname(m: &mut Machine, name: &str, span: Span, next: Option<Token>) {
     if matches!(role, CsnameRole::Use | CsnameRole::Test | CsnameRole::LetTo) {
         read_name(m, name);
     }
+    if matches!(role, CsnameRole::Use | CsnameRole::Test | CsnameRole::LetTo) {
+        named_color(m, name, role, span);
+    }
+}
+
+/// An `\ifcsname…\endcsname` just tested `name`: a read, and a color's test (`\@ifundefinedcolor`).
+pub fn tested(m: &mut Machine, name: &str, span: Span) {
+    read_name(m, name);
+    named_color(m, name, CsnameRole::Test, span);
+}
+
+/// A use of `name` where it is a color's control sequence.
+fn named_color(m: &mut Machine, name: &str, role: CsnameRole, span: Span) {
     // A document color's control sequence carries an extra literal
     // backslash before `color@` (`\@backslashchar`), unlike xcolor's own
     // dispatch macros like "color@rgb" — COLOR_NAME_PREFIX tells them apart.
-    if let Some(color_name) = name.strip_prefix(COLOR_NAME_PREFIX)
-        && !color_name.is_empty()
-        && matches!(role, CsnameRole::Use | CsnameRole::Test | CsnameRole::LetTo)
-    {
+    if let Some(color_name) = name.strip_prefix(COLOR_NAME_PREFIX).filter(|c| !c.is_empty()) {
         color_use(m, name, color_name, role, span);
     }
 }
@@ -129,11 +139,13 @@ fn color_use(m: &mut Machine, full: &str, color_name: &str, role: CsnameRole, sp
     // the document's call, not the package macro that formed the name
     let span = m.call_site(span);
     let defined = color_name_defined(m, full);
+    let call = m.file_call.map(|(_, at)| m.own_site(at));
     m.out.facts.color_uses.push(crate::analysis::facts::ColorUse {
         name: crate::engine::source::as_written(color_name).into_owned(),
         role,
         defined,
         span,
+        call,
         via: m.file_call.map(|(sym, _)| sym),
         package: m.package(),
         certain: m.exact(),

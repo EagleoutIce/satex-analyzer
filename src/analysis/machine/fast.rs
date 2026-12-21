@@ -1986,7 +1986,7 @@ impl Machine<'_> {
                 // e-TeX: a name read as `\csname` reads it, looked up (the full machine interns it too).
                 Cond::Csname => {
                     let (name, ..) = self.fast_name(lists, steps, &mut taken)?;
-                    crate::analysis::observe::read_name(self, &name);
+                    crate::analysis::observe::tested(self, &name, Span::default());
                     let sym = self.intern(&name);
                     self.last_named_cs = Some(sym);
                     return self.fast_defined(sym);

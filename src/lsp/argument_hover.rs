@@ -76,14 +76,16 @@ fn environment_hover(analysis: &Analysis, path: &str, pos: Pos, key: &str) -> Op
             _ => pairs.extend(open.pop().map(|b| (b, o))),
         }
     }
-    let mut md = super::handlers::heading("environment", key);
+    // the definition heads as its `\begin{key}`, else the kind and key do
+    let definition = command_hover(analysis, key, None);
+    let (mut md, rest) = match definition.as_deref().and_then(|d| d.split_once("\n\n")) {
+        Some((head, rest)) => (format!("{head}\n\n"), rest),
+        None => (super::handlers::heading("environment", key), "No definition recorded by the run.\n"),
+    };
     if let Some((b, e)) = pairs.iter().find(|(b, e)| b.span.line == pos.line || e.span.line == pos.line) {
         md.push_str(&format!("`\\begin` on line {}, `\\end` on line {}\n\n", b.span.line, e.span.line));
     }
-    match command_hover(analysis, key, None) {
-        Some(definition) => md.push_str(&definition),
-        None => md.push_str("No definition recorded by the run.\n"),
-    }
+    md.push_str(rest);
     Some(md)
 }
 

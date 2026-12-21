@@ -38,8 +38,8 @@ impl RoleKind {
             RoleKind::Occ(OccKind::BeginEnvironment | OccKind::EndEnvironment) => Ty::Key(KeyKind::Environment),
             RoleKind::Occ(OccKind::Key | OccKind::KeyUse) => Ty::Key(KeyKind::Declared),
             RoleKind::Occ(OccKind::Entry) => Ty::Key(KeyKind::Entry),
-            // What a tool's input line carries says nothing of the argument's kind.
-            RoleKind::Occ(OccKind::Write) => Ty::Bottom,
+            // What a tool's input line or a message carries says nothing of the argument's kind.
+            RoleKind::Occ(OccKind::Write | OccKind::Message) => Ty::Bottom,
             RoleKind::Occ(_) => Ty::Key(KeyKind::Any),
             RoleKind::Load(LoadKind::Class) => Ty::File(F::Cls),
             RoleKind::Load(LoadKind::Package) => Ty::File(F::Sty),
@@ -645,6 +645,12 @@ pub fn arg_types(roles: &[Role]) -> Vec<(usize, Ty)> {
         let file = |o: &Role| !matches!(o.kind, RoleKind::Type(_)) && matches!(o.ty(), Ty::File(_));
         match r.kind {
             RoleKind::Type(t) => t != Ty::Name || !others(&|o| !matches!(o.kind, RoleKind::Type(_))),
+            // a key some call declared is of the kind another read of it names (`\\begin{mybox}` reads `\\mybox`)
+            _ if r.ty() == Ty::Key(KeyKind::Declared)
+                && others(&|o| matches!(o.ty(), Ty::Key(k) if k != KeyKind::Declared && k != KeyKind::Any)) =>
+            {
+                false
+            }
             _ => !others(&|o| matches!(o.kind, RoleKind::Type(t) if t != Ty::Name)) && (file(r) || !others(&file)),
         }
     };
@@ -655,6 +661,8 @@ pub fn arg_types(roles: &[Role]) -> Vec<(usize, Ty)> {
             None => out.push((r.arg, r.ty())),
         }
     }
+    // a message or a tool's line naming the argument types nothing
+    out.retain(|(_, t)| *t != Ty::Bottom);
     out.sort_by_key(|(arg, _)| *arg);
     out
 }
@@ -892,10 +900,14 @@ fn calls(analysis: &Analysis) -> Vec<Call> {
         .occurrences
         .iter()
         .map(|o| (o.call.map_or(o.span, |c| c.1), Some(o.span), o.key.as_str(), RoleKind::Occ(o.kind)));
+    // a name the call formed xcolor's `\color@⟨name⟩` of is a color's, whatever relation also keys it
+    let colors = (analysis.facts.color_uses.iter())
+        .filter_map(|u| Some((u.call?, None, u.name.as_str(), RoleKind::Type(Ty::Key(KeyKind::Color)))));
     let loads =
         analysis.facts.loads.iter().map(|l| (l.call.unwrap_or(l.span), None, l.name.as_str(), RoleKind::Load(l.kind)));
     let mut texts: crate::fixed::HashMap<crate::engine::tex::FileId, Option<(String, Vec<usize>)>> = Default::default();
     occurrences
+        .chain(colors)
         .chain(loads)
         .filter_map(|(at, own, key, kind)| {
             let (text, starts) = texts

@@ -334,6 +334,9 @@ pub struct ColorUse {
     pub defined: bool,
     /// Where the document's call stands.
     pub span: Span,
+    /// Where the document's call that formed the name starts, as its other reads name it.
+    #[serde(default)]
+    pub call: Option<Span>,
     pub via: Option<Sym>,
     pub package: Option<Sym>,
     pub certain: bool,

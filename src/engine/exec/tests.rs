@@ -310,12 +310,12 @@ impl Machine<'_> {
                 let (name, _, _, spelled) = self.scan_csname_at(at, true);
                 // One of several names that all agree.
                 if let Some(names) = spelled {
-                    names.iter().for_each(|n| crate::analysis::observe::read_name(self, n));
+                    names.iter().for_each(|n| crate::analysis::observe::tested(self, n, at));
                     operands.extend(names.iter().map(|n| self.intern(n)));
                     return self.spelled_defined(&names);
                 }
                 let name = name.ok()?;
-                crate::analysis::observe::read_name(self, &name);
+                crate::analysis::observe::tested(self, &name, at);
                 let sym = self.intern(&name);
                 self.last_named_cs = Some(sym);
                 operands.push(sym);

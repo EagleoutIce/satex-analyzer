@@ -5486,7 +5486,7 @@ fn robust_inner(
 
 /// The environment `\begin{name}` runs `sym` for: a macro `\name` beside a macro `\endname`, as
 /// `\begin` and `\end` call them (ltmiscen), or a definition recorded as an environment's half.
-fn environment_name(analysis: &Analysis, sym: crate::engine::tex::Sym) -> Option<String> {
+pub(crate) fn environment_name(analysis: &Analysis, sym: crate::engine::tex::Sym) -> Option<String> {
     let cs = analysis.interner.cs(sym);
     let name = crate::engine::tex::bare_name(&cs);
     let end = analysis.interner.lookup(&format!("end{name}"));

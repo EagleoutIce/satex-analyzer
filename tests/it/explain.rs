@@ -1531,3 +1531,28 @@ const ENVS: &str = r#"\documentclass{article}
 \begin{quote}Q\end{quote}
 \end{document}
 "#;
+
+/// A color's name reads as one wherever the run formed xcolor's `\color@⟨name⟩` of it, whether by `\csname`
+/// or by `\ifcsname` (`\colorlet`'s source test), and an error message naming it types nothing. Pins
+/// `\colorlet{p}{nosuch}` and `\color{dup}` as color names, with no bare key nor declared key.
+#[test]
+fn colors_read_as_color_names() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{xcolor}\n\\definecolor{dup}{rgb}{1,0,0}\n\\begin{document}\n\
+                  \\colorlet{p}{nosuch}\n\\color{dup}\\textcolor{dup}{q}\n\\end{document}\n";
+    let text = explained("explain-colors", "colors.tex", source, &["colorlet", "color", "textcolor"]);
+    let line = |key: &str, name: &str| {
+        let block = text
+            .split("\n\\")
+            .find(|b| b.trim_start_matches('\\').starts_with(&format!("{name} @")))
+            .unwrap_or_default();
+        block.lines().find_map(|l| l.trim_start().strip_prefix(key)).map(|v| v.trim().to_string()).unwrap_or_default()
+    };
+    assert!(line("usage", "colorlet").ends_with("{⟨color name⟩}"), "{text}");
+    assert!(line("types", "colorlet") == "#4 color name", "{text}");
+    assert!(line("usage", "color").ends_with("{⟨color name⟩}"), "{text}");
+    assert!(line("usage", "textcolor").starts_with(r"\textcolor{⟨color name⟩}"), "{text}");
+    assert!(["colorlet", "color", "textcolor"].iter().all(|n| !line("types", n).contains("key")), "{text}");
+}
