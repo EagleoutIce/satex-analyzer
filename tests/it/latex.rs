@@ -7495,3 +7495,82 @@ fn a_sandbox_means_the_documents_definitions_by_their_numbers() {
         assert!(defs.iter().all(|&d| name(&sandbox.out, d).as_deref() == Some(made)), "\\{made}: {defs:?}");
     }
 }
+
+/// Intuition: an engine parameter's value belongs to the parameter, not to whatever its name
+/// means now. latex.ltx makes `\everypar` a `\newtoks` and sets the primitive through
+/// `\tex_everypar:D`, so redefining the name must leave the primitive's value alone. Checked for
+/// every parameter of TeX82: set through a copy while the name is a macro, then the name is made
+/// `\relax`, and the copy must still read what was set. Bug pinned: the redefinition dropped the
+/// value, so wrapfig's `\let\everypar\everypar` emptied the primitive and every list in a float
+/// said "Something's wrong--perhaps a missing \item".
+#[test]
+fn a_parameter_keeps_its_value_when_its_name_is_redefined() {
+    use satex::engine::builtins::{Primitive, primitive_names};
+    let mut wrong = Vec::new();
+    for (name, p) in primitive_names(satex::project::config::Engine::Tex) {
+        // The page builder's and the list's own quantities are no `eqtb` entries (tex.web
+        // §§ 1242-1245): `\pagegoal` and kin, and `\spacefactor`, which vertical mode refuses.
+        if name.starts_with("page") || name == "spacefactor" {
+            continue;
+        }
+        let (value, register) = match p {
+            Primitive::IntegerParameter => ("12", "\\count0"),
+            Primitive::DimenParameter => ("3pt", "\\dimen0"),
+            Primitive::GlueParameter { mu: false } => ("3pt plus 1pt", "\\skip0"),
+            Primitive::GlueParameter { mu: true } => ("3mu plus 1mu", "\\muskip0"),
+            // `\the\output` shows the list in its own braces (tex.web § 1226).
+            Primitive::TokensParameter if name == "output" => ("{x}", "\\toks0={{x}}\\relax"),
+            Primitive::TokensParameter => ("{x}", "\\toks0"),
+            _ => continue,
+        };
+        let set = if register.ends_with("\\relax") { register.to_string() } else { format!("{register}={value}") };
+        let source = format!(
+            "\\let\\saved\\{name} \\def\\{name}{{}}\\saved={value} \\let\\{name}\\relax {set} \
+             \\edef\\got{{\\the\\saved}}\\edef\\want{{\\the{}}}\\ifx\\got\\want\\def\\ok{{}}\\fi",
+            register.split('=').next().unwrap_or(register)
+        );
+        if crate::support::undefined(&crate::support::analyze_plain(&source), "ok") {
+            wrong.push(name.clone());
+        }
+    }
+    wrong.sort();
+    assert!(wrong.is_empty(), "lost their value: {wrong:?}");
+}
+
+/// Intuition: what satex reports for a list environment in a float must be what pdfLaTeX reports,
+/// whatever the document did to the name `\everypar` first. The family: each way a package puts
+/// the parameter's name back (wrapfig's `\let\everypar\everypar`, a save and restore, wrapfig
+/// itself), each list environment, in a float, a minipage and the body. Bug pinned: after
+/// wrapfig every `center` in a figure gave a false "missing \item" error.
+#[test]
+fn a_list_in_a_float_after_everypar_is_put_back_errs_as_latex_does() {
+    if !installed() {
+        return;
+    }
+    let lists = ["center", "flushleft", "quote", "verse"];
+    let mut body = String::new();
+    for list in lists {
+        for (open, close) in
+            [("\\begin{figure}", "\\end{figure}"), ("\\begin{minipage}{3cm}", "\\end{minipage}"), ("", "")]
+        {
+            body.push_str(&format!("{open}\n\\begin{{{list}}}\nx\n\\end{{{list}}}\n{close}\n"));
+        }
+        body.push_str("\\begin{itemize}\\item y\\end{itemize}\n");
+    }
+    for (tag, preamble) in [
+        ("self", "\\let\\everypar\\everypar"),
+        ("saved", "\\let\\savedpar\\everypar \\let\\everypar\\savedpar"),
+        ("wrapfig", "\\usepackage{wrapfig}"),
+    ] {
+        let source = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\\end{{document}}\n");
+        let Some(want) = crate::support::pdflatex_error_lines(&source) else { return };
+        let found = crate::tex_end::lint(tag, &source);
+        let mut got: Vec<u32> = found
+            .iter()
+            .filter(|f| f.contains(" raised-error ") || f.contains(" undefined-control-sequence "))
+            .filter_map(|f| f.split(' ').next()?.parse().ok())
+            .collect();
+        got.dedup();
+        assert_eq!(got, want, "{tag}: {found:#?}");
+    }
+}

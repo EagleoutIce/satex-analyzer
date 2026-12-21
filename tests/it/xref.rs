@@ -409,3 +409,59 @@ fn a_command_that_looks_ahead_cites_at_each_call() {
         .collect();
     assert_eq!(cites, calls, "{line}");
 }
+
+/// Intuition: `\label` records `\@currentlabel`, which a float empties until its `\caption`, so a
+/// `\label` before the caption gets an empty number: `\ref` prints nothing, and the label is of no
+/// kind, whatever counter a previous float stepped. Checked over a family: figure and table, alone
+/// or after another float, with and without hyperref, against a `\label` after the caption and a
+/// label only `\pageref` reads. Bug pinned: satex said nothing about the empty `\ref`, and after a
+/// table it claimed `Figure~\ref{fig:a}` named a table.
+#[test]
+fn a_label_before_the_caption_has_no_number() {
+    let mut n = 0;
+    for float in ["figure", "table"] {
+        for before in ["", "\\begin{table}\\caption{T}\\label{tab:t}\\end{table}\n"] {
+            for package in ["", "\\usepackage{hyperref}\n"] {
+                n += 1;
+                let kind = if float == "figure" { "Figure" } else { "Table" };
+                let body = format!(
+                    "{package}\\begin{{document}}\n{before}\
+                     \\begin{{{float}}}\\label{{x:a}}\\caption{{A}}\\end{{{float}}}\n\
+                     \\begin{{{float}}}\\caption{{B}}\\label{{x:b}}\\end{{{float}}}\n\
+                     \\begin{{{float}}}\\label{{x:c}}\\caption{{C}}\\end{{{float}}}\n\
+                     {kind}~\\ref{{x:a}} and {kind}~\\ref{{x:b}}, page \\pageref{{x:c}}.\n\\end{{document}}\n"
+                );
+                let found = records(&format!("unnumbered{n}"), &body, "", "unnumbered-label");
+                if !crate::support::installed() {
+                    return;
+                }
+                let at: Vec<String> = found.iter().map(|r| r["message"].to_string()).collect();
+                assert!(at.len() == 1 && at[0].contains("x:a"), "{float} {before:?} {package:?}: {at:#?}");
+                let mismatch = records(&format!("mismatch{n}"), &body, "", "reference-name-mismatch");
+                assert!(mismatch.is_empty(), "{float} {before:?} {package:?}: {mismatch:#?}");
+            }
+        }
+    }
+}
+
+/// Intuition: a reference's finding says what the run did with the typed `\label`. amsmath drops
+/// one in `align*`, so the reference is undefined, and the reason is what the run defines, not
+/// what the text holds. `gather*` keeps it with an empty number, so `\eqref` prints `()`. Bug
+/// pinned: the first said "no `\label{eq:a}` anywhere in the document" beside the typed label,
+/// the second said nothing.
+#[test]
+fn a_label_in_a_starred_display_is_said_for_what_it_is() {
+    for (env, code, said) in
+        [("align*", "undefined-reference", "defines no label `eq:a`"), ("gather*", "unnumbered-label", "empty number")]
+    {
+        let body = format!(
+            "\\usepackage{{amsmath}}\n\\begin{{document}}\n\\begin{{{env}}}a=b\\label{{eq:a}}\\end{{{env}}}\nSee \\eqref{{eq:a}}.\n\\end{{document}}\n"
+        );
+        let found = records(&format!("starred-{}", env.trim_end_matches('*')), &body, "", code);
+        if !crate::support::installed() {
+            return;
+        }
+        let got: Vec<String> = found.iter().map(|r| r["message"].to_string()).collect();
+        assert!(got.len() == 1 && got[0].contains(said), "{env}: {got:#?}");
+    }
+}

@@ -1378,7 +1378,8 @@ fn undefined_reference(report: &mut Report) {
             report.add(span, &key, "the reference names no label".to_string(), None);
             continue;
         }
-        let message = format!("no `\\label{{{key}}}` anywhere in the document{}", via.unwrap_or_default());
+        // What the run defines, not what the text types: amsmath drops a `\\label` in `align*`.
+        let message = format!("the run defines no label `{key}`{}", via.unwrap_or_default());
         let fix = respell_fix(report, span, &key, &keys);
         match fix.filter(|_| report.unread("defined").is_none()) {
             Some(fix) => report.add_fix(span, &key, message, fix),

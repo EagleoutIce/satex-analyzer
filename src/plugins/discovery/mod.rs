@@ -77,12 +77,12 @@ fn head_of(path: &Path) -> String {
 }
 
 /// Whether `text` is a document's own: it names its class or opens it,
-/// names the program that runs it (`% !TeX program = tex`), ends the
-/// way plain TeX does (`\bye`), or is a ConTeXt text or product.
+/// names the program that runs it (`% !TeX program = tex`), is plain TeX
+/// ([`crate::plugins::Kernel::detect`]), or is a ConTeXt text or product.
 pub fn is_document(text: &str) -> bool {
     text.contains("\\documentclass")
         || text.contains("\\begin{document}")
-        || text.contains("\\bye")
+        || crate::plugins::Kernel::detect(text) == Some(crate::plugins::Kernel::Plain)
         || crate::plugins::Kernel::is_context_document(text)
         || crate::plugins::magic::scan(text).iter().any(|m| m.key.eq_ignore_ascii_case("TeX program"))
 }

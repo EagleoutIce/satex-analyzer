@@ -95,11 +95,18 @@ impl Kernel {
         if Self::opening(source).is_some_and(|name| name != LATEX_OPENING) {
             return Some(Kernel::Context);
         }
-        // `\bye` ends a plain TeX document and is no LaTeX2e command
-        // (The TeXbook, chapter 23); a LaTeX document says `\documentclass`.
-        let texinfo = source.trim_start().starts_with("\\input texinfo");
-        let plain = texinfo || source.contains("\\bye") && !source.contains("\\documentclass");
-        plain.then_some(Kernel::Plain)
+        // `\bye` ends a plain TeX document and is no LaTeX2e command (The TeXbook, chapter 23);
+        // `\input plain` loads the format itself. A LaTeX document says `\documentclass`.
+        // Only code counts: a comment is none.
+        let words = code_words(source);
+        let latex = words.iter().any(|(w, _)| matches!(*w, "documentclass" | "documentstyle"));
+        let loads = |rest: &str| {
+            let arg = rest.trim_start().trim_start_matches('{');
+            let stem = &arg[..arg.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(arg.len())];
+            matches!(stem, "plain" | "eplain" | "texinfo")
+        };
+        let plain = words.iter().any(|&(w, rest)| w == "bye" || w == "input" && loads(rest));
+        (plain && !latex).then_some(Kernel::Plain)
     }
 
     /// The first command at the start of a line that only one of ConTeXt and LaTeX opens a file with.
@@ -123,6 +130,27 @@ impl Kernel {
 }
 
 const LATEX_OPENING: &str = "documentclass";
+
+/// The control words of `source`'s code, each with the rest of its line: what follows a `%`
+/// is a comment, and `\\bye` is a control symbol and a word.
+fn code_words(source: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    for line in source.lines() {
+        let mut at = 0;
+        while let Some(k) = line[at..].find(['\\', '%']).map(|k| at + k) {
+            if line.as_bytes()[k] == b'%' {
+                break;
+            }
+            let rest = &line[k + 1..];
+            let n = rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len());
+            if n > 0 {
+                out.push((&rest[..n], &rest[n..]));
+            }
+            at = k + 1 + n.max(rest.chars().next().map_or(0, char::len_utf8));
+        }
+    }
+    out
+}
 const CONTEXT_OPENINGS: [&str; 6] =
     ["starttext", "startproduct", "startproject", "startcomponent", "startenvironment", "usemodule"];
 
@@ -539,5 +567,35 @@ impl Plugins {
             rows.push((Kind::Depp, found.describe(), how));
         }
         rows
+    }
+}
+
+#[cfg(test)]
+mod kernel_tests {
+    use super::Kernel;
+
+    /// Intuition: the format a file needs is what its code loads or ends with, wherever that
+    /// stands, and never what a comment or a `\\` before a word says. Bug pinned: `\input plain`
+    /// ... `\end` was read as LaTeX (false "Missing \begin{document}"), and a `\bye` in a
+    /// LaTeX fragment's comment made it plain.
+    #[test]
+    fn the_kernel_is_read_from_code_alone() {
+        let plain =
+            ["\\input plain\nHello.\n\\end\n", "\\input eplain\nHi.\\end", "\\input{plain}\nX\\end", "Hello.\n\\bye\n"];
+        let latex = [
+            "\\section{A}\n% end with \\bye\n",
+            "Text \\\\bye and more.\n",
+            "\\documentclass{article}\n\\begin{document}\\bye\\end{document}\n",
+            "% \\input plain\n\\section{B}\n",
+            "\\byebye\n",
+        ];
+        for lead in ["", "% a comment\n", "\n\n", "Grüße.\n"] {
+            for s in plain {
+                assert_eq!(Kernel::detect(&format!("{lead}{s}")), Some(Kernel::Plain), "{lead:?}{s:?}");
+            }
+            for s in latex {
+                assert_eq!(Kernel::detect(&format!("{lead}{s}")), None, "{lead:?}{s:?}");
+            }
+        }
     }
 }

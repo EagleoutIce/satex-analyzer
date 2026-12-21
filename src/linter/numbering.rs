@@ -8,6 +8,7 @@ use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{CatcodeTable, Span};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan, Text};
+use crate::linter::xref::label_text;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
 pub static RULES: &[Rule] = &[
@@ -81,6 +82,28 @@ Fix by writing the label's own name, or `\\Cref`.",
         fixes: &[Applicability::Unsafe],
         engines: &[],
         run: reference_name_mismatch,
+    },
+    Rule {
+        code: "unnumbered-label",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "label records no number",
+        explanation: "\
+`\\label` records the number the last numbered thing set (`\\@currentlabel`).
+A `\\label` before the kernel `\\caption` of its float, or before anything
+numbered at all, records an empty number, so `\\ref` to it prints nothing.
+
+A finding needs the label's number, as `\\ref` reads it back on every path,
+to be empty, and a reference that prints it (`\\ref`, `\\eqref`, `\\cref`).
+`\\pageref` and `\\nameref` alone are fine.
+
+Fix by moving the `\\label` after the command that numbers (`\\caption`,
+`\\section`, `\\item`).",
+        references: &[Ref { source: Source::Source2e, at: "ltxref.dtx" }],
+        fixes: &[],
+        engines: &[],
+        run: unnumbered_label,
     },
     Rule {
         code: "unreferenced-numbered-display",
@@ -335,6 +358,37 @@ fn name_before(line: &[char], at: usize) -> Option<(usize, String)> {
     (letters - start >= 2 && !odd).then_some((start, word))
 }
 
+fn unnumbered_label(report: &mut Report) {
+    // References that print the number: all but the page's and the title's (`\pageref`, `\nameref`).
+    let (analysis, edits) = (report.analysis(), report.edits());
+    let command = |span: Span| {
+        let (_, text) = edits.text(span.file)?;
+        let line: String = text.line(span.line).chars().skip(span.col as usize).collect();
+        Some(line.chars().take_while(char::is_ascii_alphabetic).collect::<String>())
+    };
+    let mut refs: HashMap<&str, usize> = HashMap::default();
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Ref) {
+        if command(o.span).is_some_and(|c| !c.ends_with("pageref") && !c.ends_with("nameref")) {
+            *refs.entry(o.key.as_str()).or_default() += 1;
+        }
+    }
+    let labels = report.analysis().facts.occurrences.iter().filter(|o| o.kind == OccKind::Label);
+    let found: Vec<(Span, String, usize)> = labels
+        .filter(|o| label_text(report.analysis(), &o.key).is_some_and(|n| n.is_empty()))
+        .filter_map(|o| Some((report.site(o).0, o.key.clone(), *refs.get(o.key.as_str())?)))
+        .collect();
+    for (span, key, n) in found {
+        let refs = if n == 1 { "its reference prints".to_string() } else { format!("its {n} references print") };
+        let message = format!("`\\label{{{key}}}` records an empty number, so {refs} nothing");
+        report.add(
+            span,
+            &key,
+            message,
+            Some("move the `\\label` after what numbers it (`\\caption`), or into a numbered display".into()),
+        );
+    }
+}
+
 /// The counter each label was set after, read off what `\label` wrote
 /// (scope-correct, unlike a counter register read later): cleveref's
 /// `\newlabel{k@cref}{{[section][1][]1}...}`, else hyperref's anchor
@@ -354,6 +408,11 @@ pub(crate) fn label_counters(analysis: &Analysis) -> HashMap<&str, String> {
         analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label).map(|o| o.key.as_str()).collect();
     let mut out = HashMap::default();
     for &label in &labels {
+        // An empty number is no number, whatever counter stepped last (a
+        // previous float's): no kind is claimed for it.
+        if label_text(analysis, label).is_some_and(|n| n.is_empty()) {
+            continue;
+        }
         let cref = format!("\\newlabel{label}@cref[");
         let plain = format!("\\newlabel{label}");
         let found = lines.iter().rev().find_map(|l| {

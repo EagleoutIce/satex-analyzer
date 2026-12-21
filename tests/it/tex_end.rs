@@ -3,7 +3,7 @@
 //! (TeX Live 2026) for the same input.
 
 /// `satex lint` of `source` as a LaTeX document on disk: each finding as `line code message`.
-fn lint(tag: &str, source: &str) -> Vec<String> {
+pub(crate) fn lint(tag: &str, source: &str) -> Vec<String> {
     let dir = crate::support::tmp_root().join(format!("satex-tex-end-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("doc.tex"), source).unwrap();

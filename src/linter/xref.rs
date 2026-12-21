@@ -134,7 +134,7 @@ Fix by naming the type after `\\usepackage{cleveref}`:
 
 /// What `\ref{key}` prints: the first group of `\r@key`, read from the
 /// `.aux` file the run wrote.
-fn label_text(analysis: &Analysis, key: &str) -> Option<String> {
+pub(crate) fn label_text(analysis: &Analysis, key: &str) -> Option<String> {
     let sym = analysis.interner.lookup(&format!("r@{key}"))?;
     let crate::engine::tex::Meaning::Macro(m) = analysis.env.meaning(sym) else { return None };
     let toks = &m.replacement_text;
