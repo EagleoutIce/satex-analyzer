@@ -1,4 +1,4 @@
-<svg class="map" viewBox="0 0 900 502" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The architecture of SaTeX as dataflow. The files of the project become characters, tokens, expanded tokens, executed commands and typeset pages. Each stage reads and writes the state of the path: input, store, groups, tests and typeset lists. The machine copies and joins states, every step adds to the graph and the facts, and lints, queries and the editor read those.">
+<svg class="map" viewBox="0 0 900 502" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The architecture of SaTeX as dataflow. The files of the project become characters, tokens, expanded tokens, executed commands and typeset pages. Each stage reads and writes the state of the path: input, store, groups, conditionals and mode. The machine copies and joins states, every step adds to the graph and the facts, and lints, queries and the editor read those.">
 <style>
 .map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}
 @media(prefers-color-scheme:dark){.map{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-data:#2dd4bf}}
@@ -31,28 +31,28 @@
 <path class="mp-arrow" d="M520 126L568 126" marker-end="url(#mp-tip)"/>
 <path class="mp-arrow" d="M700 126L748 126" marker-end="url(#mp-tip)"/>
 <rect class="mp-zone" x="8" y="218" width="884" height="62" rx="8"/><text class="mp-h" x="18" y="234">the state of the path</text>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="30" y="238" width="260" height="32" rx="4"/><text class="mp-t" x="160" y="258.5">W input</text></g></a>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="350" y="238" width="200" height="32" rx="4"/><text class="mp-t" x="450" y="258.5">E store</text></g></a>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="575" y="238" width="70" height="32" rx="4"/><text class="mp-t" x="610" y="258.5">S groups</text></g></a>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="660" y="238" width="70" height="32" rx="4"/><text class="mp-t" x="695" y="258.5">C tests</text></g></a>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="750" y="238" width="130" height="32" rx="4"/><text class="mp-t" x="815" y="258.5">M typeset</text></g></a>
+<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="30" y="238" width="220" height="32" rx="4"/><text class="mp-t" x="140" y="258.5">I input</text></g></a>
+<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="270" y="238" width="200" height="32" rx="4"/><text class="mp-t" x="370" y="258.5">E store</text></g></a>
+<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="485" y="238" width="80" height="32" rx="4"/><text class="mp-t" x="525" y="258.5">S groups</text></g></a>
+<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="580" y="238" width="140" height="32" rx="4"/><text class="mp-t" x="650" y="258.5">C conditionals</text></g></a>
+<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="750" y="238" width="130" height="32" rx="4"/><text class="mp-t" x="815" y="258.5">M mode</text></g></a>
 <path class="mp-arrow" d="M95 236L95 146" marker-end="url(#mp-tip)"/><text class="mp-l" x="101" y="195">next characters</text>
-<path class="mp-arrow" d="M420 146C420 191,250 191,250 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="207" y="181">the body, put in front</text>
-<path class="mp-arrow" d="M455 236L455 146" marker-end="url(#mp-tip)"/><text class="mp-l" x="401" y="203">the body</text>
-<path class="mp-arrow" d="M595 146C595 191,520 191,520 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="483.5" y="185">new values</text>
-<path class="mp-arrow" d="M625 146C625 191,610 191,610 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="617.5" y="215">groups</text>
-<path class="mp-arrow" d="M660 146C660 191,695 191,695 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="691.5" y="195">tests</text>
+<path class="mp-arrow" d="M420 146C420 191,230 191,230 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="197" y="181">the body, put in front</text>
+<path class="mp-arrow" d="M440 236L440 146" marker-end="url(#mp-tip)"/><text class="mp-l" x="386" y="203">the body</text>
+<path class="mp-arrow" d="M595 146C595 191,462 191,462 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="454.5" y="185">new values</text>
+<path class="mp-arrow" d="M625 146C625 191,525 191,525 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="575" y="215">groups</text>
+<path class="mp-arrow" d="M660 146C660 191,650 191,650 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="669" y="195">tests</text>
 <path class="mp-arrow" d="M815 146L815 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="821" y="195">boxes, lines</text>
-<rect class="mp-zone" x="8" y="344" width="430" height="62" rx="8"/><text class="mp-h" x="18" y="360">which paths and rounds there are</text>
+<rect class="mp-zone" x="8" y="344" width="430" height="62" rx="8"/><text class="mp-h" x="18" y="360">which paths and passes there are</text>
 <a href="#5-both-arms-of-an-undecided-conditional"><g class="mp-box mp-work"><rect x="30" y="364" width="125" height="32" rx="16"/><text class="mp-t" x="92.5" y="384.5">5 both arms</text></g></a>
 <a href="#6-unknown-values"><g class="mp-box mp-work"><rect x="165" y="364" width="125" height="32" rx="16"/><text class="mp-t" x="227.5" y="384.5">6 unknowns</text></g></a>
 <a href="#7-loops-and-recursion"><g class="mp-box mp-work"><rect x="300" y="364" width="125" height="32" rx="16"/><text class="mp-t" x="362.5" y="384.5">7 loops</text></g></a>
-<rect class="mp-zone" x="478" y="344" width="414" height="62" rx="8"/><text class="mp-h" x="488" y="360">between runs</text>
+<rect class="mp-zone" x="478" y="344" width="414" height="62" rx="8"/><text class="mp-h" x="488" y="360">between rounds</text>
 <a href="#9-files-and-repeated-runs"><g class="mp-box mp-work"><rect x="498" y="364" width="180" height="32" rx="16"/><text class="mp-t" x="588" y="384.5">9 files it writes</text></g></a>
 <a href="#12-caches-and-the-run-after-an-edit"><g class="mp-box mp-work"><rect x="696" y="364" width="184" height="32" rx="16"/><text class="mp-t" x="788" y="384.5">12 kept effects</text></g></a>
 <path class="mp-arrow" d="M95 282L95 342" marker-end="url(#mp-tip)"/><text class="mp-l" x="101" y="316">copied for each arm</text>
 <path class="mp-arrow" d="M300 342L300 282" marker-end="url(#mp-tip)"/><text class="mp-l" x="306" y="316">joined, widened</text>
-<path class="mp-arrow" d="M588 342L588 282" marker-end="url(#mp-tip)"/><text class="mp-l" x="594" y="316">read by the next run</text>
+<path class="mp-arrow" d="M588 342L588 282" marker-end="url(#mp-tip)"/><text class="mp-l" x="594" y="316">read by the next round</text>
 <path class="mp-arrow" d="M788 282L788 342" marker-end="url(#mp-tip)"/><text class="mp-l" x="794" y="316">saved, loaded</text>
 <path class="mp-arrow" d="M458 282L458 432" marker-end="url(#mp-tip)"/><text class="mp-l" x="464" y="423">every step</text>
 <rect class="mp-zone" x="8" y="434" width="462" height="60" rx="8"/><text class="mp-h" x="18" y="450">the record of the run</text>

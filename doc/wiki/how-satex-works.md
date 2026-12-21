@@ -4,13 +4,13 @@
 
 # How SaTeX works
 
-SaTeX runs a document the way TeX does, but on values that may be unknown. A **run** is one pass of the document from its first line to its end, with every path. SaTeX keeps a **record** of what happened: the **graph** of which use read which definition and which test decided it, and the facts.
+SaTeX runs a document the way TeX does, but on values that may be unknown. A **run** reads the document once, from its first line to its end. SaTeX keeps a **record** of what happened: the **graph** of which use read which definition and which test decided it, and the **facts**, such as labels, typeset text and errors.
 Lints, queries and most editor features read their answers from that record.
 [Why TeX is hard to analyze](challenges.md) says why it takes a run, and the [comparison page](other-tools.md) what other tools do.
 
 ## The running example
 
-The film below runs `example.tex`, listed under it. Each frame is one step, and the numbers on the left name the stages below that are at work. A LaTeX document is run several times, so that `\ref` finds what `\label` wrote ([stage 9](#9-files-and-repeated-runs)). The film shows the last of these rounds.
+The film below runs `example.tex`, listed under it. Each frame is one step. The lit chips along its top are the stages at work, numbered as the sections below. A LaTeX document is run several times, so that `\ref` finds what `\label` wrote ([stage 9](#9-files-and-repeated-runs)). The film shows the last of these rounds.
 
 ![SaTeX reads the example line by line](img/how-run.svg)
 
@@ -46,24 +46,25 @@ The playground is the same program compiled to WebAssembly. Nothing you type the
 
 ## What SaTeX knows at a point
 
-A **path** is one state the run follows. At each point of the run a path has a state $`D = \langle W, E, S, C, M \rangle`$. All paths share one record $`\langle G, F \rangle`$, which only grows.
+Where a test cannot be decided, SaTeX follows both arms ([stage 5](#5-both-arms-of-an-undecided-conditional)). Each way through the run is a **path**. At each point a path has a state $`D = \langle I, E, S, C, M \rangle`$, and all paths share one record $`\langle G, F \rangle`$ that only grows.
+Most letters are the first letter of the part's name. Two follow custom: $`E`$ is the **e**nvironment, as semantics texts call the store, and $`S`$ is TeX's **s**ave stack, which holds the groups. $`D`$ is a **d**escription, since one $`D`$ stands for many real states.
 
 | Part | Holds | In the example, after line 10 |
 |---|---|---|
-| $`W`$ input | the tokens and characters still to read | line 11 and the rest of the file |
+| $`I`$ input | the tokens and characters still to read | line 11 and the rest of the file |
 | $`E`$ store | for each name its possible meanings, for each register its value, for each character its code | `\parity` is `odd` or `even`, `\stars` is 0..3 |
 | $`S`$ groups | the open groups, each with the old values its end puts back | the group of `document` |
-| $`C`$ control | the open conditionals, and the undecided tests this path stands under | empty: both arms of line 8 have been joined |
+| $`C`$ conditionals | the open conditionals, and the undecided tests this path stands under | empty: both arms of line 8 have been joined |
 | $`M`$ mode | the mode, and the boxes, lines and page being built | a paragraph with `The draw is …` |
 | $`G`$ graph | which use read which definition, which test decided it | `\parity` on line 9 reads both definitions of line 8 |
 | $`F`$ facts | calls, labels, files, typeset text, errors | the label `sec:intro` |
 
-Where a value is unknown, the state holds a description of all values it can have: an interval, a set, a text with gaps. $`\gamma(D)`$ is the set of real TeX states that $`D`$ describes.
+Where a value is unknown, the state holds a description of all values it can have: an interval, a set, a text with gaps. $`\gamma(D)`$, the **concretization** of $`D`$, is the set of real TeX states that $`D`$ describes.
 
-Two functions give a command $`c`$ its meaning. $`\mathbb{T}⟦c⟧(\sigma)`$ is what TeX does with it in a real state $`\sigma`$. $`\mathbb{E}⟦c⟧(D)`$ is what SaTeX does with it: the state after $`c`$, or one state per path. SaTeX is **sound** if it covers all that TeX can do:
+Two functions give a command $`c`$ its meaning, $`\mathbb{T}`$ for TeX and $`\mathbb{A}`$ for the analysis. $`\mathbb{T}⟦c⟧(\sigma)`$ is what TeX does with $`c`$ in a real state $`\sigma`$. $`\mathbb{A}⟦c⟧(D)`$ is what SaTeX does with it: the state after $`c`$, or one state per path. SaTeX is **sound** if it covers all that TeX can do:
 
 ```math
-\sigma \in \gamma(D) \quad\Longrightarrow\quad \mathbb{T}⟦c⟧(\sigma) \in \gamma\bigl(\mathbb{E}⟦c⟧(D)\bigr)
+\sigma \in \gamma(D) \quad\Longrightarrow\quad \mathbb{T}⟦c⟧(\sigma) \in \gamma\bigl(\mathbb{A}⟦c⟧(D)\bigr)
 ```
 
 For `\stars` on line 10 this says: whichever of 0, 1, 2, 3 the engine draws, it lies in 0..3.
@@ -71,13 +72,13 @@ The Lean model proves this for the commands listed in [PROOF-STATUS](../../seman
 
 ## How a command takes effect
 
-Each stage below defines $`\mathbb{E}`$ for its commands. A definition lists only the parts of $`D`$ and of the record that change. The notation:
+Each stage below defines $`\mathbb{A}`$ for its commands. A definition lists only the parts of $`D`$ and of the record that change. The notation:
 
 | Notation | Meaning |
 |---|---|
-| $`\mathbb{E}⟦c⟧(D)`$ | SaTeX's evaluation of $`c`$ in the state $`D`$ |
+| $`\mathbb{A}⟦c⟧(D)`$ | SaTeX's evaluation of $`c`$ in the state $`D`$ |
 | $`D[E := \dots]`$ | $`D`$ with another store, the rest as before |
-| $`t \cdot W`$ | input that starts with $`t`$ |
+| $`t \cdot I`$ | input that starts with $`t`$ |
 | $`\mathrm{code}_E(c)`$ | the category code of the character $`c`$ in the store $`E`$ |
 | $`E[x \mapsto v]`$ | the store with $`x`$ set to $`v`$ |
 | $`G \oplus_C v`$ | the graph with the vertex $`v`$ added, and an edge `control-dependency` from $`v`$ to each test in $`C`$ |
@@ -86,7 +87,7 @@ Each stage below defines $`\mathbb{E}`$ for its commands. A definition lists onl
 | $`E \sqcap t`$ | the meet: the store with each value narrowed to the members for which the test $`t`$ holds |
 | $`D_1 \mathbin{\nabla} D_2`$ | the widening: a join that gives up a bound that still moves, so a loop ends |
 
-An **effect** $`e = \langle R, \Delta, \Gamma \rangle`$ is what a command or a package did. It has the names it read with their values, the changes it made to the store, and what it added to the record. SaTeX gets an effect in one of three ways:
+An **effect** $`e = \langle R, \Delta, \Gamma \rangle`$ is what a command or a package did: $`R`$ the names it **r**ead with their values, $`\Delta`$ the **d**ifference it made to the store, and $`\Gamma`$, a Greek G, what it added to the **g**raph and the facts. SaTeX gets an effect in one of three ways:
 
 | | When | Result |
 |---|---|---|
@@ -94,10 +95,10 @@ An **effect** $`e = \langle R, \Delta, \Gamma \rangle`$ is what a command or a p
 | **replay it** | the same code ran before, and every name it read holds what it held then | the same as a run, only faster ([kept effects](domains.md#kept-effects), [package caches](domains.md#package-caches)) |
 | **summarize it** | a loop or call on unknown values does not end by itself | covers every run, less precise, and reported ([call summaries](domains.md#call-summaries), [learned effects](domains.md#learned-effects)) |
 
-A **replay** applies a kept effect instead of running the code again. A **summary** is an effect that covers every pass of a loop or every call on unknown values. The replay of the effect $`\langle R, \Delta, \Gamma \rangle`$ of $`c`$ is the definition below. $`\Gamma`$ moves to the place of the new call:
+A **replay** applies a kept effect instead of running the code again. A **summary** is an effect that covers every pass of a loop or every call on unknown values. A replay of $`c`$ applies $`\Delta`$ and moves $`\Gamma`$ to the place of the new call:
 
 ```math
-\mathbb{E}⟦c⟧(D) = D\,[\,E := E[\Delta],\; G := G \cup \Gamma_{\text{moved}}\,] \qquad \text{if } E \text{ agrees with } R
+\mathbb{A}⟦c⟧(D) = D\,[\,E := E[\Delta],\; G := G \cup \Gamma_{\text{moved}}\,] \qquad \text{if } E \text{ agrees with } R
 ```
 
 ## Where its knowledge comes from
@@ -148,10 +149,10 @@ char                      cat 10  @ 1:25
 … 163 more lines omitted
 ```
 
-**The effect.** The codes are part of the store. Reading the character $`c`$ at the front of the input $`W = c \cdot W'`$ gives the token $`(c, \mathrm{code}_E(c))`$ and the state with the rest of the input:
+**The effect.** The codes are part of the store. Reading the character $`c`$ at the front of the input $`I = c \cdot I'`$ gives the token $`(c, \mathrm{code}_E(c))`$ and the state with the rest of the input:
 
 ```math
-D\,[W := W']
+D\,[I := I']
 ```
 
 After `` \catcode`\$=0 `` the same text reads as other tokens, because $`E`$ differs. The Lean model has the same reader ([`LineTok`](../../semantics/lean/Satex/Concrete.lean#Satex.Concrete.LineTok), [`alineTok_sound`](../../semantics/lean/Satex/Mouth.lean#Satex.Soundness.alineTok_sound)).
@@ -190,7 +191,7 @@ The trace shows the same for `\section` and `\label`: SaTeX runs the code of the
 **The effect.** A call $`v`$ of $`x`$ with the arguments $`\bar t`$, where $`E(x)`$ is a macro with the body $`b`$ defined at $`d`$:
 
 ```math
-\mathbb{E}⟦x\,\bar t\,⟧(D) = D \text{ with } \begin{cases} W := b[\bar t / \#] \cdot W \\ G := G \oplus_C v, \quad v \xrightarrow{\text{expands}} d, \quad v \xrightarrow{\text{argument}} \bar t \end{cases}
+\mathbb{A}⟦x\,\bar t\,⟧(D) = D \text{ with } \begin{cases} I := b[\bar t / \#] \cdot I \\ G := G \oplus_C v, \quad v \xrightarrow{\text{expands}} d, \quad v \xrightarrow{\text{argument}} \bar t \end{cases}
 ```
 
 For line 7, $`x`$ is `\greet`, $`\bar t`$ is `World`, and the input now starts with `Hello, World!`. If $`x`$ has several meanings, each gives a path of its own ([stage 5](#5-both-arms-of-an-undecided-conditional)). In Lean: [`Expand`](../../semantics/lean/Satex/Concrete.lean#Satex.Concrete.Expand), [`MatchParams`](../../semantics/lean/Satex/Concrete.lean#Satex.Concrete.MatchParams).
@@ -221,7 +222,7 @@ $ satex explain \stars -f doc/src/wiki/how/example.tex
 **The effect.** A definition $`d`$ of $`x`$ with the body $`b`$:
 
 ```math
-\mathbb{E}⟦\texttt{\textbackslash def}\,x\{b\}⟧(D) = D \text{ with } \begin{cases} E := E[x \mapsto b] \\ S := S \text{ with the old } E(x) \text{ saved in the innermost group} & \text{if the definition is local} \\ G := G \oplus_C d, \quad d \xrightarrow{\text{side-effect-on-call}} v & \text{if a call } v \text{ made it} \end{cases}
+\mathbb{A}⟦\texttt{\textbackslash def}\,x\{b\}⟧(D) = D \text{ with } \begin{cases} E := E[x \mapsto b] \\ S := S \text{ with the old } E(x) \text{ saved in the innermost group} & \text{if the definition is local} \\ G := G \oplus_C d, \quad d \xrightarrow{\text{side-effect-on-call}} v & \text{if a call } v \text{ made it} \end{cases}
 ```
 
 For line 1, $`x`$ is `\greet` and $`b`$ is `Hello, #1!`. The end of a group puts the saved values back. In Lean: [`AState.assign`](../../semantics/lean/Satex/Abstract.lean#Satex.Abstract.AState.assign).
@@ -251,13 +252,13 @@ assumption  clock-assumed
 **The effect.** An undecided test $`t`$ gives one state per arm. Each stands under $`t`$, so all it defines depends on $`t`$:
 
 ```math
-\mathbb{E}⟦t⟧(D) = \{\, D_{\text{true}},\; D_{\text{false}} \,\} \qquad \begin{aligned} D_{\text{true}} &= D\,[C := C \cdot t,\; E := E \sqcap t] \\ D_{\text{false}} &= D\,[C := C \cdot \neg t,\; E := E \sqcap \neg t] \end{aligned}
+\mathbb{A}⟦t⟧(D) = \{\, D_{\text{true}},\; D_{\text{false}} \,\} \qquad \begin{aligned} D_{\text{true}} &= D\,[C := C \cdot t,\; E := E \sqcap t] \\ D_{\text{false}} &= D\,[C := C \cdot \neg t,\; E := E \sqcap \neg t] \end{aligned}
 ```
 
 Where both have the same input left, the same groups and the same conditionals, they become one state. Its store has for each name what either had:
 
 ```math
-\mathbb{E}⟦\texttt{\textbackslash fi}⟧ = D_{\text{true}} \sqcup D_{\text{false}} \qquad \text{with } E(x) = E_{\text{true}}(x) \cup E_{\text{false}}(x), \quad C \text{ without } t
+\mathbb{A}⟦\texttt{\textbackslash fi}⟧ = D_{\text{true}} \sqcup D_{\text{false}} \qquad \text{with } E(x) = E_{\text{true}}(x) \cup E_{\text{false}}(x), \quad C \text{ without } t
 ```
 
 | | `\parity` | `\greet` |
@@ -359,7 +360,7 @@ Hits: \the\hits.
 **The effect.** $`D_n`$ is the state at the start of pass $`n`$, and $`b`$ the body of the loop. The loop is done when $`D_{n+1} = D_n`$:
 
 ```math
-D_{n+1} = \begin{cases} D_n \sqcup \mathbb{E}⟦b⟧(D_n) & \text{in the first passes} \\ D_n \mathbin{\nabla} \mathbb{E}⟦b⟧(D_n) & \text{after } \texttt{limits.widen\_after} \text{ passes that grew} \end{cases}
+D_{n+1} = \begin{cases} D_n \sqcup \mathbb{A}⟦b⟧(D_n) & \text{in the first passes} \\ D_n \mathbin{\nabla} \mathbb{A}⟦b⟧(D_n) & \text{after } \texttt{limits.widen\_after} \text{ passes that grew} \end{cases}
 ```
 
 The widening $`\nabla`$ gives up a bound that still moves. A bound of a range that still moves becomes the largest or smallest number of its type. A set of meanings that still grows becomes the set of all meanings. That can happen only a few times per value, so the passes end. A loop that still grows after that is replaced by a summary of all it can do. In Lean: [`loopHead_sound`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.loopHead_sound), [`widen_chain_changes_le_two`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.widen_chain_changes_le_two).
@@ -419,9 +420,11 @@ SaTeX builds the same way. The files a round writes live in memory, and the firs
 
 Line 6 writes the label `sec:intro`. The next round reads it, so the first reference on line 12 is `1`. No line writes `sec:outro`, so the second one stays `??` in every round.
 
-Another round runs only if a changed line names something the last round read: a label, a citation or a macro. A line that only changes what the table of contents typesets needs no round. A new round resumes from the last state saved before the first read of a changed file. Where its state equals the last round's state again, it takes the rest of that round instead of running it (`cache.rejoin`). A file whose lines still change after `limits.build_widen_after` (3) rounds is read as the join of its texts, so the result covers each of the values it alternates between. Past `limits.build_runs` (5) rounds the build stops and reports the limit `build_runs`.
+- **When another round runs.** Only if a changed line names something the last round read: a label, a citation or a macro. A line that only changes what the table of contents typesets needs no round.
+- **Where it starts.** A new round resumes from the last state saved before the first read of a changed file. Where its state equals the last round's state again, it takes the rest of that round instead of running it (`cache.rejoin`).
+- **When the rounds stop.** A file whose lines still change after `limits.build_widen_after` (3) rounds is read as the join of its texts, so the result covers each of the values it alternates between. Past `limits.build_runs` (5) rounds the build stops and reports the limit `build_runs`.
 
-**The effect.** Let $`\mathcal{B}(A)`$ be the files a round leaves when it finds the files $`A`$. SaTeX runs rounds until the files stay the same:
+**The effect.** Let $`\mathcal{B}(\mathit{aux})`$ be the auxiliary files a round leaves when it finds the files $`\mathit{aux}`$, with $`\mathcal{B}`$ for **b**uild. SaTeX runs rounds until the files stay the same:
 
 | Round | finds | leaves |
 |---|---|---|
@@ -429,7 +432,7 @@ Another round runs only if a changed line names something the last round read: a
 | 2 | `sec:intro` is 1 | `sec:intro` is 1 |
 
 ```math
-A_0 = \emptyset, \qquad A_{n+1} = \mathcal{B}(A_n), \qquad \text{done when } A_{n+1} = A_n
+\mathit{aux}_0 = \emptyset, \qquad \mathit{aux}_{n+1} = \mathcal{B}(\mathit{aux}_n), \qquad \text{done when } \mathit{aux}_{n+1} = \mathit{aux}_n
 ```
 
 Round 2 changes nothing, so the build is done. This is a second fixpoint around the one of [stage 7](#7-loops-and-recursion): each round runs the whole document, and the loops inside it settle on their own. The Lean model covers one round, not the build.
@@ -458,7 +461,7 @@ The count the test reads is set on line 10 or by the `\advance` of an earlier pa
 **The effect.** A use $`u`$ of $`x`$ gets an edge to each definition that can reach it. These are the ones $`E(x)`$ holds at that point, since a certain definition replaces the earlier ones and a join keeps both:
 
 ```math
-\mathbb{E}⟦u⟧(D) = D \text{ with }\; G := G \oplus_C u, \quad u \xrightarrow{\text{reads}} d \text{ for each } d \in E(x)
+\mathbb{A}⟦u⟧(D) = D \text{ with }\; G := G \oplus_C u, \quad u \xrightarrow{\text{reads}} d \text{ for each } d \in E(x)
 ```
 
 The pictures draw the edges in the direction of time, from the definition to its use. A [slice](queries.md#slice) of a name is everything one reaches from it over these edges. The graph is not part of the Lean model.
@@ -527,7 +530,6 @@ So does this one.
 \end{document}
 ```
 
-
 | Part | What happens | Why |
 |---|---|---|
 | kernel, class, lines 1 to 3 | not run | a saved state behind line 3 holds all they did |
@@ -538,10 +540,10 @@ So does this one.
 The comparison takes in the store, the groups, the tests, the lists being typeset and all the run remembers of places in the edited lines ([`src/analysis/machine/checkpoint.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/checkpoint.rs), `Machine::differs_from`).
 If one name differs, the rest is still reused as long as the last run never used that name after this point.
 
-**Why this is safe.** A run is a function of its state and of the text it still has to read. So if the new run reaches the unread rest $`W`$ in the state $`D`$ that the old run had there, the old results for $`W`$ hold:
+**Why this is safe.** The state holds the input still to read, so the rest of a run depends on its state alone. Write $`\mathbb{A}^{*}(D)`$ for the rest of the run from $`D`$. If the new run reaches a state the old run had, the old results from there on hold:
 
 ```math
-D_{\mathrm{new}} = D_{\mathrm{old}} \implies \mathbb{E}⟦W⟧(D_{\mathrm{new}}) = \mathbb{E}⟦W⟧(D_{\mathrm{old}})
+D_{\mathrm{new}} = D_{\mathrm{old}} \implies \mathbb{A}^{*}(D_{\mathrm{new}}) = \mathbb{A}^{*}(D_{\mathrm{old}})
 ```
 
 How soon the states are equal depends on the edit. A changed word changes the state only up to the end of its paragraph or page. After that the states are equal again. A new `\newcommand` stays in the store: the rest is still reused if it never used that name. A new `\label` changes what later labels are counted from, so the run goes on to the end.

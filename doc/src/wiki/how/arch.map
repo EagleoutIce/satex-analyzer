@@ -1,5 +1,5 @@
 size 900 502
-alt The architecture of SaTeX as dataflow. The files of the project become characters, tokens, expanded tokens, executed commands and typeset pages. Each stage reads and writes the state of the path: input, store, groups, tests and typeset lists. The machine copies and joins states, every step adds to the graph and the facts, and lints, queries and the editor read those.
+alt The architecture of SaTeX as dataflow. The files of the project become characters, tokens, expanded tokens, executed commands and typeset pages. Each stage reads and writes the state of the path: input, store, groups, conditionals and mode. The machine copies and joins states, every step adds to the graph and the facts, and lints, queries and the editor read those.
 zone 8 8 884 62 on disk
 box files data 30 26 150 32 - project
 box inst data 320 26 270 32 - LaTeX kernel, classes, packages
@@ -18,28 +18,28 @@ arrow 340 126 388 126
 arrow 520 126 568 126
 arrow 700 126 748 126
 zone 8 218 884 62 the state of the path
-box W data 30 238 260 32 #what-satex-knows-at-a-point W input
-box E data 350 238 200 32 #what-satex-knows-at-a-point E store
-box S data 575 238 70 32 #what-satex-knows-at-a-point S groups
-box C data 660 238 70 32 #what-satex-knows-at-a-point C tests
-box M data 750 238 130 32 #what-satex-knows-at-a-point M typeset
+box I data 30 238 220 32 #what-satex-knows-at-a-point I input
+box E data 270 238 200 32 #what-satex-knows-at-a-point E store
+box S data 485 238 80 32 #what-satex-knows-at-a-point S groups
+box C data 580 238 140 32 #what-satex-knows-at-a-point C conditionals
+box M data 750 238 130 32 #what-satex-knows-at-a-point M mode
 arrow 95 236 95 146 | next characters
-arrow 420 146 250 236 | the body, put in front | -128 -10
-arrow 455 236 455 146 | the body | -54 12
-arrow 595 146 520 236 | new values | -74 -6
-arrow 625 146 610 236 | groups | 0 24
-arrow 660 146 695 236 | tests | 14 4
+arrow 420 146 230 236 | the body, put in front | -128 -10
+arrow 440 236 440 146 | the body | -54 12
+arrow 595 146 462 236 | new values | -74 -6
+arrow 625 146 525 236 | groups | 0 24
+arrow 660 146 650 236 | tests | 14 4
 arrow 815 146 815 236 | boxes, lines
-zone 8 344 430 62 which paths and rounds there are
+zone 8 344 430 62 which paths and passes there are
 box s5 work 30 364 125 32 #5-both-arms-of-an-undecided-conditional 5 both arms
 box s6 work 165 364 125 32 #6-unknown-values 6 unknowns
 box s7 work 300 364 125 32 #7-loops-and-recursion 7 loops
-zone 478 344 414 62 between runs
+zone 478 344 414 62 between rounds
 box s9 work 498 364 180 32 #9-files-and-repeated-runs 9 files it writes
 box s12 work 696 364 184 32 #12-caches-and-the-run-after-an-edit 12 kept effects
 arrow 95 282 95 342 | copied for each arm
 arrow 300 342 300 282 | joined, widened
-arrow 588 342 588 282 | read by the next run
+arrow 588 342 588 282 | read by the next round
 arrow 788 282 788 342 | saved, loaded
 arrow 458 282 458 432 | every step | 6 66
 zone 8 434 462 60 the record of the run

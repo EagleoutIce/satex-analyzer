@@ -1,5 +1,3 @@
-<!-- generated from doc/src/wiki/type-plugins.md.in by satex-doc; do not edit -->
-
 # Editor plugins
 
 An editor plugin is a small tool that appears where it fits: a color picker on a color, a converter on a length, a table editor on a table. Each one is tied to a type, such as *color* or *length*, and shows wherever the document has text of that type.

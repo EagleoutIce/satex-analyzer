@@ -1,20 +1,21 @@
-<!-- generated from doc/src/wiki/configuration.md.in by satex-doc; do not edit -->
-
 <p align="center"><a href="https://eagleoutice.github.io/satex-analyzer/"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/wiki/img/satex-wide.svg" alt="SaTeX: Static Analysis for (La)TeX and Friends" width="600"></a></p>
 
 # Configuration
 
 Where the settings of `satex.yaml` come from, and every setting with its default. The limits and assumptions it sets belong to the stages in [how SaTeX works](how-satex-works.md).
 
-SaTeX merges `satex.yaml` layers, later ones winning:
+SaTeX builds one config from layers. Each layer only says what it changes, and a later layer wins over an earlier one:
 
 1. the built-in defaults ([below](#settings)),
 2. your global config (`~/.config/satex/satex.yaml`, `%APPDATA%\satex\satex.yaml` on Windows),
-3. every `satex.yaml` from the filesystem root down to the input file's directory,
-4. `--config FILE`,
-5. `--set PATH=VALUE` (repeatable, e.g. `--set limits.memory=8GiB`).
+3. every `satex.yaml` from the filesystem root down to the input file's directory, so the closest file wins,
+4. the [profile](#profiles) block for the kind of input (`.sty`, `.cls`, document, ...),
+5. `--config FILE`,
+6. `--set PATH=VALUE` (repeatable, e.g. `--set limits.memory=8GiB`).
 
-Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). An unknown key or a value of the wrong type is ignored with a warning, and the rest of the file applies. A file that is no valid YAML is ignored as a whole. A `--set` that cannot apply ends the run with exit code 1 instead. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address, no port and no bound past which shared caches are deleted: such a setting says "only your own config sets it" below, works in 2, 4 and 5, and is ignored with a warning in 3. A project with `project.ignore_other_configs: true` leaves out the rest of 2 and the files above it, never these settings. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
+A document can also change settings for a stretch of its own text with `%\satex@configure` ([lint rules](lints.md)). That is no layer, it acts while the run reads that text.
+
+Mappings merge recursively. A list replaces the outer one unless its key ends in `+` (`load.skip+: [extra]`). An unknown key or a value of the wrong type is ignored with a warning, and the rest of the file applies. A file that is no valid YAML is ignored as a whole. A `--set` that cannot apply ends the run with exit code 1 instead. A project's `satex.yaml` (3) may be someone else's. It sets no program, no file SaTeX writes, no cache folder, no network address, no port and no bound past which shared caches are deleted: such a setting says "only your own config sets it" below, works in 2, 5 and 6, and is ignored with a warning in 3. A project with `project.ignore_other_configs: true` (like `root = true` in `.editorconfig`) leaves out the rest of 2 and the files above it, never these settings. `--no-config` ignores every file but keeps `--set`. `satex --version` lists the merged files.
 
 Rule settings (`lints`, `lint_off`) belong to the [lint rules](lints.md). The `lsp` and `completion` keys belong to the [language server](lsp.md). `limits` is explained [below](#configurable-limits-for-the-analysis).
 
@@ -35,7 +36,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 ## Plugins
 
-A plugin picks a default from the machine, the installation and the build files. `satex.yaml` can override each. `satex query plugins -f FILE` shows what was chosen and why ([queries](queries.md#plugins)).
+A plugin picks a default from the machine, the installation and the build files. `satex.yaml` can override each. `satex query plugins -f FILE` shows what was chosen and why ([queries](queries.md#plugins)). Each plugin has a switch under `plugins:` that turns it off. How to add one is in the [developer guide](../developing.md#plugins).
 
 | Plugin | Values | Detected from |
 | --- | --- | --- |
@@ -47,6 +48,8 @@ A plugin picks a default from the machine, the installation and the build files.
 | build system | {{build-systems}} | the build file beside the document |
 | tools | `biber`, `bibtex`, `makeindex`, `xindy`, `makeglossaries`, … | the commands the document uses (`plugins.tools`) |
 | magic | `% !TeX`, `% !BIB`, `% arara:` | the leading comment block, only narrows a default |
+| packages | the distribution's package manager (`tlmgr`) | off by default, only your own config turns it on: names the package that ships a missing file |
+| docs | the packages' own manuals | `plugins.docs`: what a command does, for hovers |
 | discovery | root candidates, own classes and packages, build files, bibliographies | a scan like git's (`.gitignore` respected) |
 
 - **Engines.** TeX, e-TeX and pdfTeX are modelled in full. LuaTeX and XeTeX are **experimental**: every primitive is known, but their effects are not modelled. ConTeXt is **experimental** too: its kernel is not interpreted. Nothing is reported about such a document's text or commands, and every run of it ends as incomplete (`context-kernel`). `satex compile` builds it with `context`.
@@ -107,11 +110,11 @@ A profile is a partial config chosen by the input's kind. A `.sty` is read as it
 | --- | --- |
 | `package` | `.sty`, a `.dtx` without `\ProvidesClass`, or a file starting with `\ProvidesPackage` |
 | `class` | `.cls`, a `.dtx` with `\ProvidesClass` |
-| `literate` | `.ins` |
+| `literate` | `.ins` (a `.dtx` counts as `package` or `class`) |
 | `document` | `\documentclass` anywhere |
 | `plain` | none of the above |
 
-`--profile NAME` or `profile:` forces one. It merges after the discovered layers and before `--config`/`--set`.
+The first match in the table wins. `--profile NAME` or `profile:` in a `satex.yaml` forces one instead (`--profile` wins, and a `profile:` in a `--config` file is too late to count). The chosen profile's `profiles.NAME` block merges as layer 4 above: after the `satex.yaml` files, so it wins over their top-level keys, and before `--config` and `--set`. A kind without a block changes nothing. The built-in defaults already hold blocks for `package`, `class`, `literate` (the same as `package`) and `plain`, and an empty one for `document`. Copy them from the commented [`satex.yaml`](../../satex.yaml) to change them.
 
 ```yaml
 profile: package            # forces one. --profile wins

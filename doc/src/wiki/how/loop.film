@@ -1,5 +1,5 @@
 source doc/src/wiki/how/example.tex
-alt The loop of line 4 with an unknown count, step by step: the count is a range, the test parts the path, the rounds are joined, and the loop ends when a round adds nothing new.
+alt The loop of line 4 with an unknown count, step by step: the count is a range, the test parts the path, the passes are joined, and the loop ends when a pass adds nothing new.
 show 4 10-11
 key 9
 
@@ -14,7 +14,7 @@ def set 10 \stars
 
 frame 11:1-5 3,7
 why 3 \rate is a macro, so its body takes its place.
-why 7 The first round starts.
+why 7 The first pass starts.
 in \rate
 to {{pick: ^ +body +(.*)$ :: satex explain \rate -f doc/src/wiki/how/example.tex}}
 use call 11 \rate
@@ -25,21 +25,21 @@ why 4 \ifnum compares two numbers.
 why 6 0..3 > 0 can be true or false.
 in \ifnum\stars>0
 to \ifnum 0..3>0 ?
-set C round 1: \ifnum | undecided | open
+set C pass 1: \ifnum | undecided | open
 use test 4 \ifnum | open
 edge set test
 
 frame 4:61-63 5
 why 5 If it is false, \stars was 0 and the loop is over. That state waits behind the loop.
 in \fi
-set C round 1: \ifnum | false | open
+set C pass 1: \ifnum | false | open
 set E \stars | 0
 set E \stars behind the loop | 0
 
 frame 4:11-25 5
 why 5 If it is true, \stars was 1..3.
 in *\advance\stars-1 \expandafter\rate\fi
-set C round 1: \ifnum | true | open
+set C pass 1: \ifnum | true | open
 set E \stars | 1..3 | open
 
 frame 4:26-43 4,8
@@ -58,26 +58,26 @@ why 3 \expandafter closes the test before \rate is called again.
 why 4 \fi ends the test.
 in \expandafter\rate\fi
 to \rate
-drop C round 1: \ifnum
+drop C pass 1: \ifnum
 
 frame 4:56-60 3,7
 why 3 The same body is put in again.
-why 7 The second round starts with 0..2.
+why 7 The second pass starts with 0..2.
 in \rate
 to {{pick: ^ +body +(.*)$ :: satex explain \rate -f doc/src/wiki/how/example.tex}}
 use again 4 \rate
 edge rate again
 
 frame 4:11-25 7
-why 7 Round 2 starts inside what round 1 started with, so the two are joined.
-in round 1: \stars 0..3, round 2: \stars 0..2
+why 7 Pass 2 starts inside what pass 1 started with, so the two are joined.
+in pass 1: \stars 0..3, pass 2: \stars 0..2
 to 0..3 ⊔ 0..2 = 0..3
 set E \stars | 0..3 | open
 edge less test
 
 frame 4:11-25 7
-why 7 The join is the same as before. No later round can add a value.
-in round 2: \stars 0..3, round 3: \stars 0..2
+why 7 The join is the same as before. No later pass can add a value.
+in pass 2: \stars 0..3, pass 3: \stars 0..2
 to 0..3 ⊔ 0..2 = 0..3, unchanged
 
 frame 11:1-5 5,7

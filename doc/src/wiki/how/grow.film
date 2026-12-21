@@ -1,40 +1,40 @@
 source doc/src/wiki/how/grow.tex
-alt A counter without an upper bound: three rounds are followed exactly, the next ones are joined, then widening keeps the lower end and drops the moving upper one, and TeX's wrap-around past 2147483647 moves the lower end too.
+alt A counter without an upper bound: three passes are followed exactly, the later ones are joined, then widening keeps the lower end and drops the moving upper one, and TeX's wrap-around past 2147483647 moves the lower end too.
 show 3-4 6-7
 key 6
 
 frame 6:1-4 3,7
 why 3 \try is a macro that can call itself.
-why 7 The first rounds are followed one by one.
+why 7 The first passes are followed one by one.
 in \try
 to \ifnum\hits<0 \relax\fi \ifnum\pdfuniformdeviate 2>0 \advance\hits1 \expandafter\try\fi
-set E round 1: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){0})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
+set E pass 1: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){0})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
 
 frame 4:3-16 4,7
 why 4 \advance adds one.
 why 7 The count is still exact.
 in \advance\hits1 \expandafter\try\fi
 to \try
-set E round 2: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){1})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
+set E pass 2: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){1})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
 
 frame 4:3-16 4,7
 why 4 \advance adds one.
 why 7 The count is still exact.
 in \advance\hits1 \expandafter\try\fi
 to \try
-set E round 3: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){2})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
+set E pass 3: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){2})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
 
 frame 4:3-16 7
-why 7 From here on a round starts from the join of the rounds before it: each value they had, still exact.
-in round 3: \hits {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){2})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}, round 4: \hits one more
+why 7 From here on a pass starts from the join of the passes before it: each value they had, still exact.
+in pass 3: \hits {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){2})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}, pass 4: \hits one more
 to the values of both
-set E round 4: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){3})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
+set E pass 4: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){3})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
 
 frame 4:3-16 7
 why 7 The upper end moved again. Joining alone would never end.
-in round 4: \hits {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){3})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}, round 5: \hits one more
+in pass 4: \hits {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){3})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}, pass 5: \hits one more
 to the values of both
-set E round 5: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){4})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
+set E pass 5: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){4})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
 
 frame 3:34-61 3
 why 3 The head joins the pass into what it held. Widening keeps the lower end, which stayed, and drops the upper end, which kept moving, to 2147483647, TeX's largest count.
@@ -46,7 +46,7 @@ frame 4:3-16 4
 why 4 \advance past 2147483647 wraps to -2147483648: TeX checks no overflow there (tex.web § 1238). So the lower end moves as well.
 in {{pick: widen +\\ifnum +\S+ +\S+ ∇ \S+ = (\S+) :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}, then \advance\hits1
 to {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){5})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}}
-set E round 6: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){5})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
+set E pass 6: \hits | {{pick: (?s:.*expand +\\try +\S+ +@ \S+:6:1.*?(?:branch +\\ifnum +\S+ < 0.*?){5})branch +\\ifnum +(\S+) < 0 :: satex trace --lines 6:7 -f doc/src/wiki/how/grow.tex}} | open
 
 frame 7:7-15 3,8
 why 3 \the gives the number as text.

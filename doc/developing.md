@@ -16,6 +16,67 @@ Run once per clone:
 scripts/setup-hooks.sh
 ```
 
+## The code
+
+This section is the map. [How SaTeX works](wiki/how-satex-works.md) explains what the run does. Here you learn where the code lives.
+
+### The layers
+
+SaTeX runs a document once and keeps the result in one value, an `Analysis`. Everything else only reads it.
+So the code has four layers, from bottom to top:
+
+| layer | directories | job |
+| --- | --- | --- |
+| settings and the world | `src/project`, `src/plugins`, `src/caches`, `src/knowledge`, `src/tlver`, `src/util` | `Config` (all of `satex.yaml`), the files on disk, detected defaults (the plugins: provider, platform, engine, output), stored runs, facts about TeX and TeX Live |
+| the run | `src/engine`, `src/analysis` | the interpreter. It ends in an `Analysis`: the graph, the facts, the typeset text |
+| readers of the run | `src/linter`, `src/queries`, `src/lsp` | lint rules, queries, the editor features. They never change the run |
+| frontends | `src/cli`, `src/main.rs`, `src/bin` | commands, output formats, the server for the playground |
+
+`src/engine` and `src/analysis` are one layer in two directories. `Machine` is the interpreter, defined in `src/analysis/machine*`.
+`src/engine` holds its `impl Machine` blocks for primitives (`exec.rs`, `commands.rs`, `linebreak.rs`) and the concrete TeX objects (`tex.rs`: tokens, meanings, `Interner`). Expect them to name each other.
+`src/analysis/graph.rs` is the dependency graph, `facts.rs` is what the run saw, `roles.rs` is the type of each command argument, and `budget.rs` bounds every run.
+
+Two kinds of "plugin" exist, and they are unrelated.
+`src/plugins` are environment plugins: what surrounds the document. `Plugins::resolve` picks them from `satex.yaml` and the document, and they sit in `analysis.plugins`.
+`src/lsp/plugins` are type plugins: editor features triggered by the type of the lattice at the cursor ([types](wiki/types.md), [writing one](wiki/writing-type-plugins.md)).
+
+The other directories:
+
+- `src/oracle` and `src/bin/satex-oracle.rs` compare SaTeX with real `pdftex` runs.
+- `src/bin/satex-doc` generates the documentation, `satex-playground` serves the site, `satex-vscode` builds the extension. `cargo playground` and `cargo vscode` are aliases for the last two.
+- `tests/it` are the integration tests, `semantics/lean` the Lean model, `editors/` the VS Code and IntelliJ plugins, `doc/site` the website and playground, `vendor/` Lua.
+
+### The data flow of one run
+
+`satex lint -f doc.tex` does this:
+
+1. `src/main.rs` parses the arguments (`src/cli/mod.rs` defines `Command`) and loads `Config` from every `satex.yaml` (`src/project/config.rs`).
+2. `Machine::analyze` (`src/analysis/machine/start.rs`) asks the document cache (`src/caches/document.rs`). On a hit it returns the stored `Analysis` and executes nothing.
+3. On a miss `Plugins::resolve` picks the plugins. Then `Machine::build` runs the document, once per round until the `.aux` files settle (`limits.build_runs`).
+4. Each round loads the kernel format from `src/caches/format.rs`, or builds it from `latex.ltx` on the first run. Packages load from their own caches.
+5. The machine reads tokens (`mouth`, `gullet`), expands macros and executes primitives (`src/engine/exec.rs`). Every step adds to the graph and the facts. An undecided test forks the path, and the arms join again at the `\fi`.
+6. The `Analysis` comes back. `linter::lint` (`src/linter/mod.rs`) runs every `Rule` over it and returns `Record`s. A query does the same through `queries::query::run`.
+7. `src/cli/render.rs` prints the records as text, JSON, CSV or for an editor.
+
+`satex lsp` is the same path behind a different front. One engine thread owns the `Machine` state, which is not `Send`. Each edit marks the document dirty, and after `lsp.debounce_ms` of quiet the thread analyzes it again and answers hover, completion and code actions from the new `Analysis`.
+`src/lsp` calls `cli::query::answer_request`, so a request the editor sends is the same JSON a `satex query --request` file holds.
+
+As a library, `satex::analyze(source, path, &Config)` gives the `Analysis`, `satex::linter::lint(&analysis)` its findings. The example is in `src/lib.rs`.
+
+### Where to add a feature
+
+| you want | you add | notes |
+| --- | --- | --- |
+| a lint rule | a `Rule` in a `RULES` list under `src/linter`, and the list in `linter::all()` | the rule carries its code, category, explanation and fix. The lint table in the wiki is generated from it |
+| a query | a variant of `Query` and an arm in `queries::query::run` (`src/queries/query.rs`), and an entry in `Query::ALL` | it returns `Record`s, so every output format works |
+| a primitive | its `Primitive` in `src/engine/builtins.rs`, its effect in `exec.rs` or `commands.rs` | read exactly the operands TeX reads. `doc/primitive-facts.md` lists what the real engines register |
+| an editor feature for a type | a `TypePlugin` in `src/lsp/plugins`, added to `PLUGINS` | one plugin, all editors |
+| an environment default | a module in `src/plugins`, a field in `Plugins` and a setting in `Config` | detection first, `satex.yaml` overrides |
+| a setting | a field in `Config` (`src/project/config.rs`) | its doc comment feeds the configuration page, and `satex-doc` writes `satex.schema.json` |
+| a command | a variant of `Command` in `src/cli/mod.rs` and an arm in `src/main.rs` | keep logic in a reader, not in the command |
+
+Every change to an abstract domain or a join also updates `doc/src/wiki/domains.md.in`. A bug gets an MWE test first (see Regression tests).
+
 ## Build profiles
 
 | profile | command | use it for | rebuild after an edit |
@@ -159,6 +220,19 @@ Collect evidence before changing code: which construct, path, and limit.
 | What does a macro look like to satex? | `satex explain <name> -f doc.tex` |
 | Does a larger limit help? | `--set limits.<name>=<value>` |
 
+`-v` flags stack, and each level adds to the one before. They print to stderr and never change the result.
+
+| flag | adds |
+| --- | --- |
+| `-v` | files read, why a cache was or was not used, the build rounds |
+| `-vv` | a progress line every 100000 tokens with the file, line and open macros, and the time of each phase |
+| `-vvv` | a progress line every 1000 tokens, and why two runs or two states did not meet (checkpoints, caches) |
+| `-vvvv` | the most detailed: cut and summarized calls, widenings, how many paths are live and where, the lines that take the most steps, and with `--stats` every line's cost |
+
+`SATEX_WHY_APART=1` prints, each time the number of waiting paths reaches a new peak, what keeps those paths from joining. `--state` gives the same reasons per step.
+
+A step in a trace carries a depth, so `satex trace --format json` and `jq` answer most questions without the stepper. The [stepper](wiki/queries.md#the-stepper) is the same data on a terminal.
+
 To shrink a failing document, remove half and check if the gap stays, then repeat.
 A package-level bug usually shrinks to a few lines, which become the regression test.
 
@@ -171,6 +245,21 @@ Use a separate worktree instead:
 ```sh
 git worktree add target/scratch/base HEAD
 ```
+
+## Plugins
+
+SaTeX has four plugin mechanisms. None has a shared trait. Each is a list of entries in one module, so a new plugin is one more line.
+
+| Mechanism | What it does | Where | Add one by |
+| --- | --- | --- | --- |
+| Environment | Decides the provider, platform, engine, kernel, output, build system, tools and preloaded format before the document is read | `src/plugins/mod.rs`, `Plugins::resolve` (line 209) and the `read_*` methods | a module under `src/plugins/`, a `Kind` and a `Plugins` field, a `plugins.<name>` switch in `PluginSwitches` (`src/project/config.rs`) |
+| Package augmentation | Lets one package veto or reword a lint finding | `src/plugins/augment/mod.rs`, `MODULES` (line 37) | a file with a `Module { package, review }` |
+| Typesetting | Answers one language server request from the run's end state | `src/plugins/typeset/mod.rs`, `PLUGINS` (line 35) | a `Plugin { name, request, enabled, answer }` and a switch in `TypesetSwitches` |
+| Doc convention | Mines a package's manual for what its commands do | `src/plugins/docs/mod.rs`, trait `DocPlugin` (line 62), `PLUGINS` (line 70) | a type that implements `mine` or `link` |
+
+Editor plugins are a fifth, separate mechanism with a trait of its own: see [writing an editor plugin](wiki/writing-type-plugins.md).
+
+An environment plugin runs once per run. `Plugins::resolve` takes configuration first, then build files, then the machine. The source is read afterwards (`Machine::read_plugins`, `src/analysis/machine/drive.rs:157`): build files per file, magic comments, shell escape, kernel. `Plugins::sources` records what decided each value, and `satex query plugins` prints it. A plugin switched off under `plugins:` in `satex.yaml` keeps its default and never reads the document.
 
 ## Documentation
 

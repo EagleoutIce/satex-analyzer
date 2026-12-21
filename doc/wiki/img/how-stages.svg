@@ -1,4 +1,4 @@
-<svg class="map" viewBox="0 0 900 118" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The twelve stages above, and below them the parts they read and write: the input W, the store E, the open groups S, the undecided tests C, what is being typeset M, the graph G and the facts F.">
+<svg class="map" viewBox="0 0 900 118" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The twelve stages above, and below them the parts they read and write: the input I, the store E, the open groups S, the conditionals C, the mode M, the graph G and the facts F.">
 <style>
 .map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}
 @media(prefers-color-scheme:dark){.map{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-data:#2dd4bf}}
@@ -25,11 +25,11 @@
 <a href="#10-the-graph-of-definitions-and-uses"><g class="mp-box mp-chip"><rect x="673.8" y="6" width="70" height="24" rx="12"/><text class="mp-t" x="708.8" y="22.5">10 graph</text></g></a>
 <a href="#11-results-read-off-the-run"><g class="mp-box mp-chip"><rect x="748" y="6" width="70" height="24" rx="12"/><text class="mp-t" x="783" y="22.5">11 results</text></g></a>
 <a href="#12-caches-and-the-run-after-an-edit"><g class="mp-box mp-chip"><rect x="822.2" y="6" width="70" height="24" rx="12"/><text class="mp-t" x="857.2" y="22.5">12 effects</text></g></a>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="6" y="86" width="122" height="24" rx="4"/><text class="mp-t" x="67" y="102.5">W input</text></g></a>
+<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="6" y="86" width="122" height="24" rx="4"/><text class="mp-t" x="67" y="102.5">I input</text></g></a>
 <a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="133.6" y="86" width="122" height="24" rx="4"/><text class="mp-t" x="194.6" y="102.5">E store</text></g></a>
 <a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="261.2" y="86" width="122" height="24" rx="4"/><text class="mp-t" x="322.2" y="102.5">S groups</text></g></a>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="388.8" y="86" width="122" height="24" rx="4"/><text class="mp-t" x="449.8" y="102.5">C tests</text></g></a>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="516.4" y="86" width="122" height="24" rx="4"/><text class="mp-t" x="577.4" y="102.5">M typeset</text></g></a>
+<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="388.8" y="86" width="122" height="24" rx="4"/><text class="mp-t" x="449.8" y="102.5">C conditionals</text></g></a>
+<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="516.4" y="86" width="122" height="24" rx="4"/><text class="mp-t" x="577.4" y="102.5">M mode</text></g></a>
 <a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="644" y="86" width="122" height="24" rx="4"/><text class="mp-t" x="705" y="102.5">G graph</text></g></a>
 <a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="771.6" y="86" width="122" height="24" rx="4"/><text class="mp-t" x="832.6" y="102.5">F facts</text></g></a>
 

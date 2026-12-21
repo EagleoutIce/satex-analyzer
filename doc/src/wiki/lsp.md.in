@@ -1,5 +1,3 @@
-<!-- generated from doc/src/wiki/lsp.md.in by satex-doc; do not edit -->
-
 <p align="center"><a href="https://eagleoutice.github.io/satex-analyzer/"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/wiki/img/satex-wide.svg" alt="SaTeX: Static Analysis for (La)TeX and Friends" width="600"></a></p>
 
 # Language Server
@@ -52,6 +50,33 @@ satex lsp --port 9257 --host 0.0.0.0
 **Definition fallback.** When the run stopped before a later file defines a name, the server scans the sources: breadth-first through `\input`, `\include`, `\usepackage`, … (at most 200 files), looking for `\def`, `\newcommand`, `\NewDocumentCommand`, `\cs_new:Npn` and relatives. Hover marks such a site as not reached.
 
 **Rename** moves every name one declaration made: `\newcounter{step}` renames `\c@step`, `\thestep`, `\p@step`, `\cl@step`, `\theHstep` and every `{step}` use. `\newenvironment{note}` renames `\begin{note}`/`\end{note}` too. It is refused, with the site named, when a new name is taken, a file may not be edited, or a built name has no spelled site.
+
+### Custom messages
+
+Besides standard LSP, the server speaks a few `satex/` messages. Standard clients ignore them. The [VS Code extension](vscode.md) and the playground use them. A request is answered from the last finished run unless it says otherwise.
+
+| Request | Params | Answer |
+| --- | --- | --- |
+| `satex/typeset` | `{textDocument}` | the paragraphs the document's own files set, as rows ([`typeset`](queries.md#typeset)) |
+| `satex/commandText` | `{textDocument, …}` | what a control word typesets alone: its characters, kerns and raised or lowered boxes ([typesetting plugins](configuration.md#plugins)) |
+| `satex/written` | `{textDocument}` | per file the build wrote: `{name, texts, runs}`, the possible texts and the text of each run |
+| `satex/caches` | `{textDocument}` | lines for the timing pop-up: the run's size, the slowest files, limits hit, lint rule times, cache use |
+| `satex/holds` | `{file, built, now, others?}` | the incremental plugin that proves a build of the text `built` gives what the text `now` gives, else `null`. `others` maps each other file's path to its text |
+| `satex/dialog` | `{textDocument, position}` | the state of the table or image dialog at the position, or `null` |
+| `satex/dialogApply` | `{textDocument, kind, range, state, op}` | the edit a dialog writes. `kind: "snapshot"` with `nodes` prints widget nodes instead |
+| `satex/style` | `{code, answer}` | records the answer to a style prompt in `satex.yaml` (`off` or `keep`). Also a `workspace/executeCommand` |
+
+The three `workspace/executeCommand` commands are `satex/query`, `satex/style` and `satex/newDocument`.
+
+| Notification | Direction | Params |
+| --- | --- | --- |
+| `satex/status` | server to client | what the engine is doing now: `text` (empty when idle), and as known `phase` (`format`, `package`, `preamble`, `document`, `lint`, `probe`), `file`, `line`, `files`, `lines`, `ms`, `paths`, `run`, `runs`. A status bar shows `text` |
+| `satex/runInfo` | server to client | how incremental a run was: `{uri, version, ms, resumedLine, ranSteps, steps, placedSteps}` |
+| `satex/settled` | server to client | `{uri, diagnostics, version}`: the findings of an unfinished run that no later run changes, also the early provisional ones ([lints](lints.md#early-findings)). `publishDiagnostics` stays for complete results |
+| `satex/styleCandidates` | server to client | `{candidates}`: the rules that may be the project's style, for the prompt above |
+| `satex/typesetRows` | server to client | rows of the Typeset view while a run goes on and once it ends: `{uri, version, rows, part, more}`. A `preview` marks rows a later set replaces, `serial` a final set. `keep` and `base` say that the first `keep` rows of the set `serial = base` stand, `patch` replaces a paragraph of it. Sent only for the document named by `satex/analyze` `typeset` |
+| `satex/analyze` | client to server | `{first?, typeset?, files?}`. `first`: analyze this document before the others. `typeset`: send its rows early. `files: true`: files outside the documents changed. Used by the playground |
+| `satex/more` | server to client | other documents still wait for a `satex/analyze` of their own. Playground only |
 
 ### Completion
 

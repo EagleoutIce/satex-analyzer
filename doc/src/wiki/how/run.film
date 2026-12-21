@@ -49,7 +49,7 @@ def rate 4 \rate
 frame 5:1-16 3,4,9
 why 3 \begin is a macro: it opens a group and calls \document.
 why 4 The group is open until \end{document}.
-why 9 The .aux file of the last run is read here.
+why 9 The .aux file of the last round is read here.
 step {{pick: ^(\d+) +expand +\\begin .*example\.tex:5:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \begin{document}
 to \document
@@ -61,7 +61,7 @@ frame 6:1-32 3,4,8,9
 why 3 \section is a macro of article.cls.
 why 4 The section counter goes up by one.
 why 8 The heading is set.
-why 9 The label is written to the .aux file for the next run.
+why 9 The label is written to the .aux file for the next round.
 step {{pick: ^(\d+) +expand +\\section .*example\.tex:6:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \section{Intro}\label{sec:intro}
 to {{pick: ^l\.6 \\section ⇒ (\\@startsection \{section\}\{1\}) :: satex trace --format compact -f doc/src/wiki/how/example.tex}} …
@@ -170,7 +170,7 @@ edge num less if
 
 frame 4:44-60 3,7
 why 3 \expandafter first closes the test with \fi, then \rate is replaced by its body.
-why 7 \rate calls itself. A second round starts with a smaller count.
+why 7 \rate calls itself. A second pass starts with a smaller count.
 step {{pick: ^(\d+) +expand +\\rate .*example\.tex:4:56$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \expandafter\rate\fi
 to \rate
@@ -179,7 +179,7 @@ edge less num
 
 frame 11:1-5 5,7
 why 5 The arm that stops has \stars at 0.
-why 7 Another round would add nothing new, so the loop ends.
+why 7 Another pass would add nothing new, so the loop ends.
 in \rate
 to \fi
 drop C \ifnum
@@ -189,7 +189,7 @@ set M … The draw is {{pick: draw is (\S+)\.  ? :: satex query typeset -f doc/s
 frame 12:5-19 3,8,9
 why 3 \ref is a macro that looks the label up.
 why 8 The number is set.
-why 9 The number 1 comes from the .aux file of the last run.
+why 9 The number 1 comes from the .aux file of the last round.
 step {{pick: ^(\d+) +expand +\\ref .*example\.tex:12:5$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in See \ref{sec:intro}
 to See {{pick: See (1) and :: satex query typeset -f doc/src/wiki/how/example.tex}}
@@ -201,7 +201,7 @@ edge label ref
 frame 12:25-39 3,8,9
 why 3 \ref finds no such label.
 why 8 Two question marks are set.
-why 9 No run wrote this label to the .aux file.
+why 9 No round wrote this label to the .aux file.
 step {{pick: ^(\d+) +expand +\\ref .*example\.tex:12:25$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in and \ref{sec:outro}.
 to and {{pick: and (\?\?)\. :: satex query typeset -f doc/src/wiki/how/example.tex}}.
