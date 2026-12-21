@@ -7558,8 +7558,10 @@
    * `data-shown` names and is drawn again only for a newer one), the pages wanted drawn (in or near view). */
   var pdfViewer = null, pdfGen = 0, pdfIO = null, pdfDrawing = null, pdfTexted = 0;
   /** The last key typed into the pages, and how long a page typed on waits after it before a build swaps in. */
-  var pdfKeyAt = -Infinity, pdfHoldTimer = 0;
+  var pdfKeyAt = -Infinity, pdfHoldTimer = 0, pdfHeldSince = 0;
   const PDF_HOLD = 400;
+  /** How long the page typed on is held at most: keys that never pause (a build per key) would hold it forever. */
+  const PDF_HELD_MAX = 1000;
   const pdfWant = new Set();
   /** The build's PDF opened, where pdf.js is at hand; without it (or a PDF) the pane shows the server's page images. */
   let pdfOpening = null;
@@ -7586,15 +7588,18 @@
     // the page typed on first: its change is the one waited for
     const typed = (e) => pdfCaret?.view === 'pdf' && +e.dataset.page === pdfCaret.page ? -1 : 0;
     // the page typed on keeps its echo while the keys go on (a pause of PDF_HOLD ms) and while the build lacks what
-    // was typed and a newer one is coming: a build that predates a key never swaps in under it. Other pages update.
+    // was typed and a newer one is coming, PDF_HELD_MAX at most: keys that never pause still see builds land. Other pages update.
     const coming = !!pdfAuto?.want || $('play-pdf').classList.contains('pdf-running');
-    const idle = performance.now() - pdfKeyAt, hold = typed({ dataset: { page: pdfCaret?.page } }) < 0 && (idle < PDF_HOLD || coming && pdfBuiltText(pdf) !== editor.text());
-    if (hold && idle < PDF_HOLD) { clearTimeout(pdfHoldTimer); pdfHoldTimer = setTimeout(pdfDrawNext, PDF_HOLD - idle + 10); }
+    const due = [...pdfWant].filter((e) => e.isConnected && e.dataset.shown !== String(gen)), echo = due.filter((e) => e.querySelector('.pdf-echo'));
+    const now = performance.now(), idle = now - pdfKeyAt;
+    let hold = due.some((e) => typed(e) < 0) && (idle < PDF_HOLD || coming && pdfBuiltText(pdf) !== editor.text());
+    const heldFor = hold ? now - (pdfHeldSince ||= now) : (pdfHeldSince = 0);
+    if (heldFor >= PDF_HELD_MAX) { hold = false; pdfHeldSince = 0; }
+    else if (hold) { clearTimeout(pdfHoldTimer); pdfHoldTimer = setTimeout(pdfDrawNext, Math.min(PDF_HELD_MAX - heldFor, idle < PDF_HOLD ? PDF_HOLD - idle : Infinity) + 10); }
     // the pages an echo stands on (its rows went on to the next page, a push moved its text) swap in one frame, held
     // together: one by one, the first swapped (the build now holds the text) ends the echo while the others still show
     // the old build, and the rows on them blink out until they are drawn
-    const due = [...pdfWant].filter((e) => e.isConnected && e.dataset.shown !== String(gen)), echo = due.filter((e) => e.querySelector('.pdf-echo'));
-    const held = hold && due.some((e) => typed(e) < 0) ? new Set([...due.filter((e) => typed(e) < 0), ...echo]) : new Set();
+    const held = hold ? new Set([...due.filter((e) => typed(e) < 0), ...echo]) : new Set();
     const el = due.filter((e) => !held.has(e)).sort((a, b) => typed(a) - typed(b) || away(a) - away(b))[0];
     if (!el) {
       // words and links of a browser build come from pdf.js, after the pages in view

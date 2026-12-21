@@ -68,7 +68,7 @@ export default [
   { kind: 'user', name: 'u-table-add-col-while-editing', pdf: true, source: PAPER, word: { word: 'numbers.' },
     do: [{ pdf: 'numbers.' }, INSERT, { wait: 300 }, row('Table'), { wait: 2500 },
       { type: 'Item' }, { key: 'Tab' }, { type: 'Cost' },
-      { do: { press: { sel: 'dialog.sd-dialog[open] .sd-ins', title: 'column at the end' } } }, { do: { press: { sel: 'dialog.sd-dialog[open] .tv-primary' } } }, { wait: 1000 }],
+      { do: { press: { sel: 'dialog.sd-dialog[open] .sd-ins', title: 'column at the end' } } }, { do: { press: { sel: 'dialog.sd-dialog[open] footer .sd-primary' } } }, { wait: 1000 }],
     expect: [{ has: /\\begin\{tabular\}\{lll\}\n\s*Item & Cost/ }],
     steps: 'a paper, built; click after "numbers." in the PDF, Insert ▸ Table; type Item, Tab, Cost in the grid; click + (a column at the end): NotFoundError replaceChildren … moved in a blur event handler' },
   { kind: 'user', name: 'u-paren-autoclose', do: [{ editor: '\\greet{world}' }, { type: ' \\(x\\)' }, { wait: 500 }],
