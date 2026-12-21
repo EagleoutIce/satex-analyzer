@@ -17,6 +17,8 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Playground
 
+- `fix` **Drags in scopes.** A node dragged inside a scaled, flipped or turned scope landed elsewhere, and the first node after `\begin{scope}` could not be dragged at all. [`8877c66`](https://github.com/EagleoutIce/satex-analyzer/commit/8877c66)
+- `fix` **Edge names.** "Add edge" between two unnamed nodes gave both the same name, and could reuse an existing coordinate's name. [`8877c66`](https://github.com/EagleoutIce/satex-analyzer/commit/8877c66)
 - `fix` **Escape keeps edits.** Escape on the unsaved bar discarded a dialog's edits, and reopening a dialog dropped unwritten ones. [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884)
 - `fix` **One engine rule.** The playground guessed the engine from packages, and now takes the `% !TeX program` comment or pdfTeX, as the CLI does. [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884)
 - `fix` **PDF draws while typing.** A build that landed mid-draw threw the drawn page away. [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884)
