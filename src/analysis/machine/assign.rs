@@ -9,9 +9,8 @@ impl<'a> Machine<'a> {
         self.env.save_after(token);
     }
 
-    /// Give a register a value: a definition of that register at this point.
-    /// The value does not depend on the one it held, so a scratch register
-    /// written here does not drag in whatever wrote it last.
+    /// Give a register a value: a definition here, independent of the value it held,
+    /// so a scratch register does not drag in its last writer.
     pub fn assign(&mut self, name: Sym, value: crate::engine::value::Value, global: bool, span: Span) {
         self.assign_through(name, name, value, global, span);
     }
@@ -30,8 +29,8 @@ impl<'a> Machine<'a> {
         self.assign_with(via, name, value, global, span, false);
     }
 
-    /// An assignment built out of the old value: `\advance`, `\multiply`,
-    /// `\divide`.  It reads the definitions in force.
+    /// An assignment from the old value (`\advance`, `\multiply`, `\divide`). It reads
+    /// the definitions in force.
     pub fn assign_from_old(
         &mut self,
         via: Sym,
@@ -95,8 +94,8 @@ impl<'a> Machine<'a> {
         self.record_with(Step::Assign, name, span, || shown);
     }
 
-    /// Sets `name` to `value` by a definition here that reads the ones it replaces, as
-    /// [`Machine::assign`] records one. Reads them first: they are older than this write.
+    /// Sets `name` to `value` as [`Machine::assign`] records it, reading the definitions
+    /// it replaces first, since they are older than this write.
     pub fn note_assignment(&mut self, name: Sym, value: crate::engine::value::Value, global: bool, span: Span) {
         let within = self.within.last().map(|(_, node)| *node);
         let node = self.out.graph.push(VertexTag::VariableDefinition, name, span, within, &self.cds);
@@ -144,12 +143,11 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// `\catcode` through a character number satex could not pin down
-    /// (tex.web § 1232): each character `abs` spans (all for `None`) keeps
-    /// its old category or takes one of `cats`. The save stack cannot put
-    /// back what was never one character's, so the enclosing group does not end it.
-    /// Under `analysis.assume_unknown_char_catcode` a structural character
-    /// (category neither letter nor other) is assumed not to be the one.
+    /// `\catcode` through a character number satex cannot pin down (tex.web § 1232): each
+    /// character `abs` spans (all for `None`) keeps its category or takes one of `cats`.
+    /// The save stack cannot restore what was never one character's, so the group does not
+    /// end it. Under `analysis.assume_unknown_char_catcode` a structural character (neither
+    /// letter nor other) is assumed not to be the one.
     pub fn set_catcodes_reach(&mut self, abs: Option<crate::engine::value::Num>, cats: u16, span: Span) {
         let top = i64::from(char::MAX as u32);
         let (lo, hi) = abs.map_or((0, top), |n| (n.lo.clamp(0, top), n.hi.clamp(0, top)));
@@ -266,8 +264,7 @@ impl<'a> Machine<'a> {
         self.end_line = EndLineChar(value);
     }
 
-    /// The `\par` token follows what `\partokenname` last named, kept as a value so that a
-    /// cache or a format brings it back.
+    /// The `\par` token follows `\partokenname`, kept as a value so a cache or format restores it.
     pub(crate) fn sync_par(&mut self) {
         // Looked up only: a new name here would number the document's names differently.
         let named = self.out.interner.lookup(&format!("{}par", crate::engine::commands::ENGINE));

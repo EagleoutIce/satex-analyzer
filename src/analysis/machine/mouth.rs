@@ -66,16 +66,14 @@ impl<'a> Machine<'a> {
 
     /// The next token, ending a scan that the end of a file interrupts.
     ///
-    /// tex.web §§ 336-339: a file ending mid-scan (definition, argument, skipped
-    /// conditional) ends that scan and returns nothing. A read outside a scan
-    /// goes on in the file that opened this one, so `\futurelet` in `\@ifnextchar`
-    /// sees past the end of an `\input` file.
+    /// tex.web §§ 336-339: a file ending mid-scan ends that scan and returns nothing.
+    /// A read outside a scan goes on in the file that opened this one, so `\futurelet`
+    /// in `\@ifnextchar` sees past the end of an `\input` file.
     pub fn next_token(&mut self) -> Option<Token> {
         self.read(false)
     }
 
-    /// Every token read counts against the budget, so that a runaway loop in
-    /// any reader terminates and not just the main one.
+    /// Every token read counts against the budget, so a runaway loop in any reader terminates.
     pub(super) fn read(&mut self, across_files: bool) -> Option<Token> {
         let token = match self.list_token() {
             Some(token) => token,
@@ -85,12 +83,11 @@ impl<'a> Machine<'a> {
             self.ambient_read(token);
         }
         self.count_brace(&token, 1);
-        // Both checks begin with a cheap test, asked here first: they are hot.
+        // Both checks start with a cheap test: they are hot.
         if self.cell_base == Some(self.align_state) && self.template_end_read(token) {
             return self.read(across_files);
         }
-        // tex.web § 336: `check_outer_validity` runs on every token `get_next`
-        // reads, not only where a file ends.
+        // tex.web § 336: `check_outer_validity` runs on every token read, not only at a file's end.
         if self.scanner != Scanner::Normal
             && let Some(space) = self.outer_while_scanning(token)
         {
@@ -105,8 +102,7 @@ impl<'a> Machine<'a> {
             self.noexpanded = None;
             return Some(token);
         }
-        // tex.web § 358: the marker goes, and the token after it is read as
-        // `\relax` would be, whatever its meaning.
+        // tex.web § 358: the marker goes, and the token is read as `\relax` would be, whatever its meaning.
         let token = self.read_token(across_files)?;
         self.count_brace(&token, 1);
         self.noexpanded = Some(token);
@@ -854,14 +850,12 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// TeX reports groups still open when a job ends (tex.web § 1335). satex checks
-    /// this at every file boundary: a file returning at deeper nesting than it began
-    /// has lost a `}` or `\endgroup` to an approximation, and leaving the level open
-    /// would make a later unrelated `}` undo definitions made since. The level is
-    /// given up without restoring, so those definitions survive.
-    /// A file ending inside a conditional leaves it open, reported as an incomplete
-    /// `\if` (tex.web § 336). Its levels go with it: what follows is not governed by
-    /// a test the file never finished.
+    /// TeX reports groups still open when a job ends (tex.web § 1335). satex checks at
+    /// every file boundary: a file returning deeper than it began has lost a `}` or
+    /// `\endgroup` to an approximation. Leaving the level open would make a later
+    /// unrelated `}` undo definitions made since, so it is dropped without restoring.
+    /// A file ending inside a conditional leaves it open (an incomplete `\if`, § 336);
+    /// its levels go with it, as nothing after it is governed by that unfinished test.
     pub(super) fn balance_conditionals(&mut self, file: FileId, depth: usize) {
         if self.conds.len() <= depth {
             return;
@@ -1459,9 +1453,9 @@ impl<'a> Machine<'a> {
         false
     }
 
-    /// The category a token acts with.  A control sequence `\let` to a
-    /// character carries that character's category and behaves exactly like
-    /// it (tex.web § 1063, The TeXbook ch. 24: `\bgroup` is an implicit `{`).
+    /// The category a token acts with. A control sequence `\let` to a character
+    /// carries that character's category and behaves exactly like it (tex.web § 1063;
+    /// The TeXbook ch. 24: `\bgroup` is an implicit `{`).
     pub fn category_of(&self, token: Token) -> Option<Catcode> {
         match token.tok {
             Tok::Chr(_, catcode) => Some(catcode),

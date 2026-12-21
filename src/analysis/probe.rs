@@ -1,10 +1,8 @@
-//! What a command takes, found by running it: a sandbox copy of the machine
-//! reads the command followed by probe characters, and whatever the main
-//! loop does not get to typeset itself the command consumed.  Comparing runs
-//! that offer `*`, `[P]` or neither in front of a row of `X`s tells a star,
-//! an optional and a mandatory argument apart without knowing how the
-//! command reads them (`\@ifstar`, `\@testopt`, ltcmd, a parameter text, a
-//! primitive — all look the same from here).
+//! What a command takes, found by running it. A sandbox copy of the machine
+//! reads the command followed by probe characters; what the main loop does
+//! not typeset is the command's. Runs offering `*`, `[P]` or nothing before a
+//! row of `X`s tell a star, an optional and a mandatory argument apart, whatever
+//! reads them (`\@ifstar`, `\@testopt`, ltcmd, a parameter text, a primitive).
 
 use crate::analysis::machine::{Analysis, Machine};
 use crate::project::config::{Config, Limits};
@@ -14,12 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::engine::tex::{ArgSpec, ArgType, FileId, Sym, Token};
 
-/// Runs one question may take, each up to `limits.probe_steps`: a question costs at most this many
-/// runs' tokens plus one run.
+/// Runs' worth of tokens one question may read (each run up to `limits.probe_steps`), plus one run.
 const QUESTION_RUNS: u64 = 8;
 
-/// Set while a request waits for the engine: probes run in the
-/// [`background`] stop, and what they found is not kept.
+/// Set while a request waits for the engine: [`background`] probes stop, and what they found is not kept.
 pub static WANTED: AtomicBool = AtomicBool::new(false);
 
 static STOPPING: AtomicBool = AtomicBool::new(false);
@@ -29,8 +25,7 @@ static STOPPING: AtomicBool = AtomicBool::new(false);
 struct Context {
     /// Nobody waits for it: [`background`].
     background: bool,
-    /// When the run a lint reads began: its probes share the run's
-    /// `limits.seconds` instead of each starting afresh.
+    /// When the lint's run began: its probes share `limits.seconds` rather than each starting afresh.
     started: Option<std::time::Instant>,
     /// Whether the run is no longer wanted (a newer edit came): [`cancellable`].
     cancel: Option<Rc<dyn Fn() -> bool>>,
@@ -61,8 +56,7 @@ pub(crate) fn run_started() -> Option<std::time::Instant> {
     CONTEXT.with_borrow(|c| c.started)
 }
 
-/// `f` with the probes it runs held to the time budget of the run that
-/// began at `started`.
+/// `f`, its probes held to the time budget of the run begun at `started`.
 pub fn within_run<T>(started: Option<std::time::Instant>, f: impl FnOnce() -> T) -> T {
     within(|c| c.started = started, f)
 }
@@ -78,8 +72,8 @@ pub fn background<T>(f: impl FnOnce() -> T) -> Option<T> {
     )
 }
 
-/// `f`, a run that stops at its next budget check once `cancelled` says so; whether it did.
-/// What such a run leaves is no analysis of anything: the caller drops it.
+/// `f`, stopped at its next budget check once `cancelled` says so; also whether it was.
+/// Its leftovers are no analysis: the caller drops them.
 pub fn cancellable<T>(cancelled: Box<dyn Fn() -> bool>, f: impl FnOnce() -> T) -> (T, bool) {
     within(
         |c| c.cancel = Some(cancelled.into()),
@@ -93,10 +87,9 @@ pub fn cancellable<T>(cancelled: Box<dyn Fn() -> bool>, f: impl FnOnce() -> T) -
 /// What unwinds a request [`abandonable`] once a newer text made it stale.
 pub struct Abandoned;
 
-/// `f`, a question nobody waits for once `cancelled` says a newer text came: `None` then, and
-/// not begun when it says so already. It unwinds at its next budget check or pause instead of returning what its stopped probes
-/// found, so no cache along the way keeps a half answer (a `OnceLock` whose init unwinds stays
-/// empty), and the newer text's run starts at once.
+/// `f`, a question nobody waits for: `None` once `cancelled` says a newer text came, and not begun if it already does.
+/// It unwinds at its next budget check or pause rather than returning a half answer, so no cache keeps one
+/// (a `OnceLock` whose init unwinds stays empty), and the newer text's run starts at once.
 pub fn abandonable<T>(cancelled: Box<dyn Fn() -> bool>, f: impl FnOnce() -> T) -> Option<T> {
     // stale before it began: not begun
     if cancelled() {
@@ -129,8 +122,7 @@ pub(crate) fn pass_abandoned(payload: Box<dyn std::any::Any + Send>) -> Box<dyn 
     payload
 }
 
-/// `f`, a request answered in a pause of other work: none of that work's background,
-/// deadline or cancellation holds for it.
+/// `f`, a request answered in another work's pause: that work's background, deadline and cancellation do not apply.
 pub fn apart<T>(f: impl FnOnce() -> T) -> T {
     within(|c| *c = Context::default(), f)
 }
@@ -139,8 +131,7 @@ fn stale() -> bool {
     CONTEXT.with_borrow(|c| c.cancel.clone()).is_some_and(|c| c())
 }
 
-/// Asked at the machine's budget checks: every 16th asks [`cancellable`]'s test, which may
-/// call out of the wasm module.
+/// Asked at budget checks; every 16th asks [`cancellable`]'s test, which may call out of the wasm module.
 pub(crate) fn run_cancelled() -> bool {
     let n = POLLS.get().wrapping_add(1);
     POLLS.set(n);
@@ -161,8 +152,7 @@ pub(crate) fn preempted() -> bool {
     STOPPING.load(Ordering::Relaxed) || (CONTEXT.with_borrow(|c| c.background) && WANTED.load(Ordering::Relaxed))
 }
 
-/// Whether what the probes under `cfg` just found is whole: nothing stopped them early.
-/// Only then is it cached.
+/// Whether the probes' findings are whole, nothing having stopped them early. Only then are they cached.
 fn whole(cfg: &Config) -> bool {
     !preempted() && !past_run_deadline(cfg) && !stale()
 }
@@ -190,37 +180,31 @@ impl Spent {
         Some(watch)
     }
 }
-/// Mandatory arguments offered: TeX's parameter texts stop at nine (The
-/// TeXbook, chapter 20), so reading all of these means reading on.
+/// Mandatory arguments offered. TeX's parameter texts stop at nine (The TeXbook, chapter 20), so reading all of them means reading on.
 const TAIL: usize = 10;
-/// One mandatory argument as a call writes it: a group reads the same to
-/// an undelimited parameter, a verbatim reader and a box.
+/// One mandatory argument as a call writes it: a group reads the same to an undelimited parameter, a verbatim reader and a box.
 const ARG: &str = "{X}";
 /// Arguments looked for, star and optional ones included.
 const MAX_ITEMS: usize = 12;
 /// Macro arguments one run remembers, for finding a default.
 const MAX_BOUND: usize = 4096;
 
-/// A probed signature: `complete` is false where the probe could not tell
-/// what follows the items it found.
+/// A probed signature. `complete` is false where the probe could not tell what follows the items.
 #[derive(Clone, Debug)]
 pub struct Probed {
     pub spec: ArgSpec,
     pub complete: bool,
-    /// The `\errmessage` the command raises when called with no optional
-    /// arguments, as `\usepackage` does once the document has begun.
+    /// The `\errmessage` raised when called with no optional arguments, as `\usepackage` does once the document has begun.
     pub error: Option<String>,
-    /// The other forms a call may take where the item that picks one
-    /// leads elsewhere: a star's own arguments (`\@ifstar\a\b`), the
-    /// text read when an optional argument is left out (`\b` delimited).
+    /// Other forms a call may take where an item leads elsewhere: a star's own arguments (`\@ifstar\a\b`),
+    /// or the text read when an optional argument is left out (`\b` delimited).
     pub forms: Vec<ArgSpec>,
-    /// An environment's reading ended at a grab of its body, up to its `\end` (`\collect@@body`,
-    /// xparse `+b`): the items are all `\begin` reads, the body is none of them.
+    /// An environment's reading ended at a grab of its body up to `\end` (`\collect@@body`, xparse `+b`):
+    /// the items are `\begin` reads, the body is none of them.
     pub body: bool,
 }
 
-/// One macro argument a probe run bound: which probe characters it holds,
-/// and its text when it holds none.
+/// One macro argument a probe run bound: its probe characters, or its text when it has none.
 #[derive(Clone, Debug)]
 pub struct Bound {
     pub mac: Sym,
@@ -231,10 +215,7 @@ pub struct Bound {
     pub text: Option<String>,
 }
 
-/// What a sandbox run watches: the probe file, the first of its characters
-/// the main loop took itself, and the macro arguments bound on the way.
-/// What a parameter text wanted where the probe offered something else
-/// (tex.web §§ 392, 398).
+/// What a parameter text wanted where the probe offered something else (tex.web §§ 392, 398).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Want {
     /// Required text: `\def\a x#1{…}` called without the `x`.
@@ -245,8 +226,7 @@ pub enum Want {
     Group,
 }
 
-/// The first place a probe run failed a parameter text: the offset of the
-/// probe character, and the wanted text as it is written.
+/// The first place a probe run failed a parameter text: the probe character's offset and the wanted text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Demand {
     pub at: usize,
@@ -254,6 +234,7 @@ pub struct Demand {
     pub want: Want,
 }
 
+/// What a sandbox run watches: the probe file, the first of its characters the main loop took, and the macro arguments bound.
 #[derive(Clone)]
 pub struct Watch {
     pub(crate) file: FileId,
@@ -261,9 +242,8 @@ pub struct Watch {
     pub demand: Option<Demand>,
     /// Names `\let` or `\futurelet` to a probe character, by its offset.
     peeked: crate::fixed::HashMap<Sym, usize>,
-    /// Characters a peeked probe character was compared with by `\ifx`:
-    /// what the command looks for there (`\@ifnextchar`, ltcmd's `t`, `d`,
-    /// `e`), by offset.
+    /// What the command looks for at a peeked probe character, compared by `\ifx`
+    /// (`\@ifnextchar`, ltcmd's `t`, `d`, `e`), by offset.
     pub looked_for: Vec<(usize, char)>,
     /// What TeX's scanners read a probe character as, by offset: a keyword
     /// (`to`, `plus`, `=`) or a quantity (`number`, `dimen`, `glue`).
@@ -273,15 +253,13 @@ pub struct Watch {
     /// How many errors the run raised.
     pub errors: usize,
     pub reached: Option<usize>,
-    /// Reached inside a list the command opened (a box), not a group of
-    /// the main loop's own.
+    /// Reached inside a list the command opened (a box), not the main loop's group.
     pub boxed: bool,
     pub exhausted: bool,
     /// Tokens the sandbox read up to the end of this run.
     pub steps: u64,
     pub error: Option<String>,
-    /// The engine's own errors the run raised, each with whether it is
-    /// certain (no approximation on the way), for [`call_fault`].
+    /// The engine's errors the run raised, each flagged certain if no approximation was on the way ([`call_fault`]).
     pub raised: Vec<(String, bool)>,
     /// The run left the probe name a conditional (`\newif\ifP` made it one).
     pub switch: bool,
@@ -369,8 +347,6 @@ impl Watch {
     }
 }
 
-/// What `sym` takes where the run ended, or at `\begin{document}` with
-/// `preamble`; computed once per name and view.
 /// Which state of the run a probe starts from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum State {
@@ -382,6 +358,7 @@ pub enum State {
     Start,
 }
 
+/// What `sym` takes at state `at`, computed once per name and view.
 pub fn probe(analysis: &Analysis, sym: Sym, at: State) -> Option<Probed> {
     // A conditional reads a test, then skips text (tex.web §§ 494-500):
     // what it skips is no argument (a `\newif` switch is `\iffalse`).
@@ -414,9 +391,9 @@ pub fn probe(analysis: &Analysis, sym: Sym, at: State) -> Option<Probed> {
     found
 }
 
-/// [`probe`] at the run's end, and for a command that raises an error alone before it reads its
-/// arguments (`\caption` outside a float) the first complete probe inside the environments whose
-/// code shares the rarest part of its reach: what a completion shows. Kept as that probe.
+/// [`probe`] at the run's end. For a command that raises an error alone before reading its arguments
+/// (`\caption` outside a float), the first complete probe inside an environment whose code shares the rarest
+/// part of its reach. Kept as that probe, and what a completion shows.
 pub fn probe_inside(analysis: &Analysis, sym: Sym) -> Option<Probed> {
     let bare = probe(analysis, sym, State::End);
     if !bare.as_ref().is_some_and(|p| p.error.is_some() && (!p.complete || p.spec.items.is_empty())) {
@@ -448,8 +425,7 @@ pub fn probe_inside(analysis: &Analysis, sym: Sym) -> Option<Probed> {
     Some(found)
 }
 
-/// The innermost environments the document's own calls of `sym` stand in: each call's place
-/// inside the `\begin`/`\end` pairs of its file.
+/// The innermost environments the document's calls of `sym` stand in: each call's place inside its file's `\begin`/`\end` pairs.
 fn called_in(analysis: &Analysis, sym: Sym) -> Vec<Sym> {
     use crate::engine::builtins::OccKind;
     let key = |s: crate::engine::tex::Span| (s.line, s.col);
@@ -473,9 +449,8 @@ fn called_in(analysis: &Analysis, sym: Sym) -> Vec<Sym> {
     out
 }
 
-/// The environments whose code sets up what `sym` reads: names their reach defines (`\@float`
-/// defines `\@captype`) or calls that `sym`'s reach expands, each weighted by how few
-/// environments reach it, so machinery every one reaches (`\@ifnextchar`) says little.
+/// Environments whose code sets up what `sym` reads: names their reach defines (`\@float` defines `\@captype`)
+/// or calls `sym`'s reach expands, weighted by how few environments reach them, so common machinery (`\@ifnextchar`) counts little.
 fn rare_environments(analysis: &Analysis, sym: Sym) -> Vec<Sym> {
     let mut reach = closure(analysis, sym);
     // and the names its macros' texts name without calling them (`\ifx\@captype\@undefined`)
@@ -512,12 +487,9 @@ fn rare_environments(analysis: &Analysis, sym: Sym) -> Vec<Sym> {
     ranked.into_iter().map(|(_, env)| env).collect()
 }
 
-/// What `sym`'s braced arguments are, for a command the run never called:
-/// one probe call with a marker in each argument, and what it made of the
-/// text that holds a marker, with what the code put around it: an
-/// occurrence (`\ref{m}` reads the label `m`), a load or a file looked for
-/// and not found (`\usetikzlibrary{m}` looks for `tikzlibrarym.code.tex`),
-/// a color looked up. Cached per analysis.
+/// What `sym`'s braced arguments are, for a command the run never called: one probe call with a marker in each argument,
+/// and what the code made of the text around each marker: an occurrence (`\ref{m}` reads the label `m`), a load or a file
+/// looked for and not found (`\usetikzlibrary{m}` looks for `tikzlibrarym.code.tex`), or a color looked up. Cached per analysis.
 pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::roles::Role> {
     use crate::analysis::roles::{KeyKind, RoleKind, Ty};
     use crate::engine::builtins::LoadKind;
@@ -538,7 +510,7 @@ pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::rol
             .chain(facts.loads.iter().map(|l| (l.name.as_str(), RoleKind::Load(l.kind))))
             .chain(facts.absent.iter().map(|a| (a.as_str(), RoleKind::Load(LoadKind::Conditional))))
             .chain(facts.color_uses.iter().map(|u| (u.name.as_str(), RoleKind::Type(Ty::Key(KeyKind::Color)))))
-            // a color the call defined (`\colorlet{⟨name⟩}`, `\definecolor`): a color's name, no declared key
+            // A color the call defines (`\colorlet`, `\definecolor`): a name, no declared key.
             .chain(facts.colors.iter().map(|c| (c.name.as_str(), RoleKind::Type(Ty::Key(KeyKind::Color)))));
         for (key, kind) in keys {
             let Some((arg, marker)) = markers.iter().enumerate().find(|(_, m)| key.contains(m.as_str())) else {
@@ -564,11 +536,8 @@ fn past_run_deadline(cfg: &Config) -> bool {
     cfg.limits.seconds > 0 && run_started().is_some_and(|s| s.elapsed().as_secs() >= cfg.limits.seconds)
 }
 
-/// Environments worth calling `sym` inside, generically: names the loaded
-/// kernel, class or packages made an environment (both `\⟨name⟩` and
-/// `\end⟨name⟩` defined) whose begin-code's own reach (the static call
-/// graph, `record_calls`) overlaps what `sym`'s reach already touches —
-/// never a table of environment names. Bounded in count for cost.
+/// Environments worth calling `sym` inside: kernel, class or package environments whose begin-code reach
+/// (the static call graph, `record_calls`) overlaps `sym`'s. Never a table of names. Bounded for cost.
 const MAX_CONTEXTS: usize = 16;
 /// How far the static call graph is walked from a name, and how many
 /// names that walk may collect, on both sides of the comparison.
@@ -581,12 +550,9 @@ pub(crate) fn closure(analysis: &Analysis, start: Sym) -> crate::fixed::HashSet<
     closure_bounded(analysis, start, CLOSURE_DEPTH, CLOSURE_CAP)
 }
 
-/// [`closure`], with its own depth and count bound: a shallow walk finds
-/// only a name's direct machinery (`itemize` calling `\list`), a deep one
-/// its every last resort (`\@ifdefinable`, which nearly everything that
-/// defines a command reaches eventually) — the two answer different
-/// questions, so callers that want "the mechanism a definition site is
-/// specific to" ask shallow.
+/// [`closure`] with its own bounds. A shallow walk finds a name's direct machinery (`itemize` calling `\list`),
+/// a deep one its last resorts (`\@ifdefinable`, reached by nearly every definer). The mechanism a definition
+/// site is specific to needs the shallow one.
 pub(crate) fn closure_bounded(analysis: &Analysis, start: Sym, depth: usize, cap: usize) -> crate::fixed::HashSet<Sym> {
     let mut seen = crate::fixed::HashSet::default();
     seen.insert(start);
@@ -616,10 +582,8 @@ pub(crate) fn closure_bounded(analysis: &Analysis, start: Sym, depth: usize, cap
 /// Bound on how many environments [`all_environments`] enumerates, for cost.
 const MAX_ENVIRONMENTS: usize = 4096;
 
-/// Every name the loaded kernel, class or packages made an environment:
-/// both `\⟨name⟩` and `\end⟨name⟩` defined. What `explain` derives "which
-/// environments reach this" from, generically, instead of a table of
-/// environment names.
+/// Every name the loaded kernel, class or packages made an environment: both `\⟨name⟩` and `\end⟨name⟩` defined.
+/// `explain` derives "which environments reach this" from it, not from a table.
 pub(crate) fn all_environments(analysis: &Analysis) -> Vec<Sym> {
     let mut found = Vec::new();
     for i in 0..analysis.interner.len() as u32 {
@@ -655,23 +619,15 @@ fn candidate_environments(analysis: &Analysis, sym: Sym) -> Vec<Sym> {
     ranked.into_iter().take(MAX_CONTEXTS).map(|(_, env)| env).collect()
 }
 
-/// What a bare call to `sym` does — nothing follows it, the way `\item`
-/// alone in a document does — outside any environment when `context` is
-/// `None`, or after really entering it there (`\begin{name}`, run to
-/// completion, real kernel code): the `\errmessage` it reaches, if any.
-/// This asks the same question a real use in the run answers (`raised`),
-/// not what the command's signature is — a probe run that decides `\item`
-/// takes an optional argument no longer counts as "the plain call took
-/// nothing", the signature probe's own condition for reporting an error.
+/// The `\errmessage` a bare call to `sym` reaches: nothing follows it, as `\item` alone in a document. Outside any
+/// environment when `context` is `None`, else after really entering it (`\begin{name}`, run to completion).
+/// Asks what a real use answers (`raised`), not the signature: an optional item the run decides on no longer counts as the plain call taking nothing.
 fn probe_bare_error(analysis: &Analysis, sym: Sym, context: Option<Sym>, spent: &Spent) -> Option<String> {
     let cfg = sandbox_config(&analysis.settings);
     let watch = spent.run(|| {
         let mut machine = Machine::sandbox(&cfg, analysis, State::End)?;
-        // A real `\item` alone in a document is never truly at EOF right after
-        // it — something else always follows, even if only `\end{…}` — and a
-        // lookahead such as `\@ifnextchar[` needs a real token to compare, not
-        // an empty file, to take the branch a real call would. `.` is inert to
-        // read as text and, in `catcode 12`, never a delimiter of its own.
+        // Something always follows a real call (at least `\end{…}`), and a lookahead such as `\@ifnextchar[` needs a real token to compare.
+        // `.` is inert as text and, at catcode 12, never a delimiter.
         Some(run_in(&mut machine, context, sym, "."))
     })?;
     if watch.exhausted {
@@ -680,12 +636,10 @@ fn probe_bare_error(analysis: &Analysis, sym: Sym, context: Option<Sym>, spent: 
     watch.error
 }
 
-/// The errors TeX raises when each of `syms` is called like a function on
-/// unknown arguments in the document body: each mandatory argument (and a
-/// required delimited one) holds unknown text, every optional item is left
-/// out. Only an error certain whatever the arguments are counts. A name whose
-/// call ran clean, ran out of budget, or has an item no call text spells (a
-/// `\def`'s parameter text) gives none: no guess.
+/// The errors TeX raises when each of `syms` is called on unknown arguments in the document body: mandatory and
+/// required delimited arguments hold unknown text, optional items are left out. Only an error certain whatever
+/// the arguments are counts. A name whose call ran clean, ran out of budget, or has an item no call text spells
+/// (a `\def`'s parameter text) gives none: no guess.
 pub fn call_faults(analysis: &Analysis, syms: &[Sym]) -> Vec<(Sym, String)> {
     let shapes: Vec<(Sym, Vec<ArgType>)> = syms
         .iter()
@@ -734,10 +688,8 @@ pub fn call_faults(analysis: &Analysis, syms: &[Sym]) -> Vec<(Sym, String)> {
     out
 }
 
-/// What calling `sym` alone raises outside any environment (`None`), and
-/// inside each environment [`candidate_environments`] found worth trying —
-/// the run's own kernel code, not a guess. Computed once per name and
-/// cached.
+/// What calling `sym` alone raises outside any environment (`None`), and inside each [`candidate_environments`]
+/// worth trying: the run's own kernel code, not a guess. Cached per name.
 pub fn probe_contexts(analysis: &Analysis, sym: Sym) -> Vec<(Option<Sym>, Option<String>)> {
     if let Some(found) = analysis.context_probes.lock().ok().and_then(|p| p.get(&sym).cloned()) {
         return found;
@@ -766,15 +718,12 @@ fn run_in(machine: &mut Machine, context: Option<Sym>, sym: Sym, text: &str) -> 
     watch
 }
 
-/// Really `\begin{env}` in `machine`, for its side effects only: what a
-/// probe run afterwards sees. Reuses `run_probe`'s own plumbing — nothing
-/// follows `{name}` in the file it reads, so the main loop just runs the
-/// environment's begin-code to completion and then finds it at EOF.
-/// The tokens it read.
+/// Really `\begin{env}` in `machine`, for its side effects: what a later probe sees. Reuses `run_probe`: nothing
+/// follows `{name}`, so the main loop runs the begin-code to completion and then finds EOF. Returns the tokens it read.
 fn enter_environment(machine: &mut Machine, env: Sym) -> u64 {
     let Some(begin) = machine.out.interner.lookup("begin") else { return 0 };
     let name = machine.out.interner.name(env).to_string();
-    // a lookahead (`\@ifnextchar[` in `\@float`) needs a token to compare, as in `probe_bare_error`
+    // As in `probe_bare_error`: a lookahead needs a token to compare.
     machine.run_probe(begin, &format!("{{{name}}}\\relax ")).steps
 }
 
@@ -804,9 +753,7 @@ struct Prober<'c, 'a> {
     analysis: &'a Analysis,
     sym: Sym,
     at: State,
-    /// An environment to really `\begin` in the sandbox, real kernel code
-    /// and all, before probing `sym`: what it takes and raises inside
-    /// that environment instead of outside every one.
+    /// An environment to really `\begin` in the sandbox before probing `sym`: what `sym` takes and raises inside it.
     context: Option<Sym>,
     /// Runs already made, by probe text.
     seen: std::cell::RefCell<crate::fixed::HashMap<String, Option<Rc<Watch>>>>,
@@ -816,15 +763,13 @@ struct Prober<'c, 'a> {
 }
 
 impl Prober<'_, '_> {
-    /// How many characters of `prefix` + `extra` + the `X`s the command
-    /// consumed beyond `prefix`, and what the run bound; `None` when the
-    /// run could not say.
+    /// Characters of `prefix` + `extra` + the `X`s the command consumed beyond `prefix`, and what the run bound; `None` if it could not say.
     fn run(&self, prefix: &str, extra: &str) -> Option<(usize, Rc<Watch>)> {
         self.run_on(prefix, format!("{prefix}{extra}{}{}", ARG.repeat(TAIL), self.closer().unwrap_or_default()))
     }
 
-    /// Whether the call's reading from `prefix` on is its body: `\end{name}` right there ends it, read
-    /// whole and nothing wanted (an argument still to come takes `\end` itself and runs on).
+    /// Whether the reading from `prefix` on is the body: `\end{name}` right there ends it, read whole with nothing wanted.
+    /// (An argument still to come takes `\end` and runs on.)
     fn body_at(&self, prefix: &str) -> bool {
         let Some(end) = self.closer() else { return false };
         let text = format!("{prefix}{end}");
@@ -853,13 +798,12 @@ impl Prober<'_, '_> {
         // An argument a parameter text wanted delimited, and did not get,
         // was not read (tex.web § 398).
         let consumed = watch.demand.as_ref().map_or(consumed, |d| consumed.min(d.at));
-        // Stopped inside the prefix: the command handed what the probe
-        // offered to the main loop (a box's contents), and read no further.
+        // Stopped inside the prefix: the command handed what it was offered to the main loop (a box's contents).
         Some((consumed.saturating_sub(prefix.len()), watch))
     }
 
-    /// `\end{name}` where `sym` opens environment `name` (a macro `\name` beside a macro `\endname`, as
-    /// `\begin` and `\end` call them): offered after the arguments, so a body grab ends where a document's does.
+    /// `\end{name}` where `sym` opens environment `name` (macros `\name` and `\endname`): offered after the arguments,
+    /// so a body grab ends where a document's does.
     fn closer(&self) -> Option<String> {
         let name = self.analysis.interner.name(self.sym);
         let end = self.analysis.interner.lookup(&format!("end{name}"))?;
@@ -879,9 +823,8 @@ impl Prober<'_, '_> {
         Some(Probed { spec: ArgSpec { items, raw }, complete, error, forms, body: self.body.get() })
     }
 
-    /// Items from `prefix` on, with `items` found before it; `bare` is where
-    /// an optional argument is left out. With `branch`, forms an item leads
-    /// to are derived as well.
+    /// Items from `prefix` on, after `items` found before it; `bare` is where an optional argument is left out.
+    /// With `branch`, the forms an item leads to are derived too.
     fn derive_from(
         &self,
         mut prefix: String,
@@ -900,8 +843,7 @@ impl Prober<'_, '_> {
             }
         };
         let mut complete = true;
-        // A star is not given on the way on: the starred form of a command
-        // may take other arguments than the one described (`\section*`).
+        // A star is not given on the way on: a starred form may take other arguments (`\section*`).
         let mut star_seen = false;
         // A `#{` delimiter wants a group next, which is the probe's to offer.
         let mut group_next = false;
@@ -912,10 +854,8 @@ impl Prober<'_, '_> {
                     complete = false;
                     break;
                 };
-                // The `{` that ended the text before it is the one offered,
-                // so the group it opens may still be read whole (xparse
-                // `lm`) or by what it is handed to (`\def\a#1#{\hbox#1}`); only
-                // that `{` read is it put back (`\def\a#1#{`).
+                // The offered `{` may still open a group read whole (xparse `lm`) or handed on (`\def\a#1#{\hbox#1}`);
+                // only a bare `{` read is put back (`\def\a#1#{`).
                 let n = match (&w.demand, w.reached) {
                     (Some(d), Some(reached))
                         if d.at == prefix.len()
@@ -943,8 +883,7 @@ impl Prober<'_, '_> {
             if prefix.is_empty() {
                 error = plain.error.as_deref().and_then(|e| e.lines().next()).map(|e| e.trim().to_string());
             }
-            // An empty text up to a `{` found earlier is an item already
-            // taken; it wants nothing more.
+            // An empty text up to a `{` found earlier is an item already taken.
             let demand =
                 plain.demand.clone().filter(|d| !(d.at < prefix.len() && d.want == Want::Until && d.text == "{"));
             // What was offered so far is not what the command wants.
@@ -952,9 +891,8 @@ impl Prober<'_, '_> {
                 complete = false;
                 break;
             }
-            // An optional item adds just itself to what is consumed, or leads
-            // elsewhere (`\@ifnextchar[\a\b`), unless it is what the plain
-            // call was refused for (`\def\a[#1]`).
+            // An optional item adds just itself, or leads elsewhere (`\@ifnextchar[\a\b`),
+            // unless the plain call was refused for it (`\def\a[#1]`).
             let at = prefix.len();
             let refused = |extra: &str| {
                 plain.demand.as_ref().is_some_and(|d| {
@@ -964,8 +902,7 @@ impl Prober<'_, '_> {
             let adds = |extra: &str| {
                 self.run(&prefix, extra)
                     .filter(|(n, w)| {
-                        // Taken as text of a delimited argument, it is no item
-                        // of its own (`\def\a#1#{…}` reads `*` as well).
+                        // Taken as text of a delimited argument, it is no item (`\def\a#1#{…}` reads `*` as well).
                         !w.delimited.contains(&at)
                             && *n == base + extra.len()
                             && (same_demand(&plain, w, extra.len())
@@ -973,9 +910,8 @@ impl Prober<'_, '_> {
                     })
                     .map(|(_, w)| w)
             };
-            // A star form may read other arguments (`\@ifstar\a\b`). Where a
-            // control sequence is wanted (`\newif`) a star is no form, unless
-            // the command looks for one there itself.
+            // A star form may read other arguments (`\@ifstar\a\b`). Where a control sequence is wanted (`\newif`),
+            // a star is no form unless looked for.
             let looked = plain.looked_for.contains(&(at, '*'));
             let cs_here = plain.demand.is_none() && wants_cs(&plain, at);
             let star_same = !star_seen && (!cs_here || looked) && adds("*").is_some();
@@ -1001,10 +937,8 @@ impl Prober<'_, '_> {
                 }
                 continue;
             }
-            // Characters the command looked for here, in the order it did:
-            // an optional argument, a flag taken alone, an embellishment
-            // followed by an argument, or the opening of a delimited
-            // argument whose closing it then wants.
+            // Characters the command looked for here, in its order: an optional argument, a flag,
+            // an embellishment followed by an argument, or the opening of a delimited argument.
             let mut order: Vec<char> =
                 plain.looked_for.iter().filter(|(p, c)| *p == at && *c != '*').map(|(_, c)| *c).collect();
             if !order.contains(&'[') {
@@ -1014,8 +948,7 @@ impl Prober<'_, '_> {
             for c in order {
                 if c == '[' {
                     if let Some(given) = &optional {
-                        // Left out, the call reads on elsewhere (`\@ifnextchar[\a\b`,
-                        // `\b` delimited): that is a form of its own.
+                        // Left out, the call reads on elsewhere (`\@ifnextchar[\a\b`, `\b` delimited): a form of its own.
                         if !same_demand(&plain, given, 3) {
                             form(prefix.clone(), items.clone(), Some(at));
                         }
@@ -1025,8 +958,8 @@ impl Prober<'_, '_> {
                     continue;
                 }
                 let open = c.to_string();
-                // A character after which the command wants a delimiter opens a delimited argument
-                // (ltcmd `d()`): taken alone it only seems a flag, its argument running to the end.
+                // A character after which a delimiter is wanted opens a delimited argument (ltcmd `d()`).
+                // Taken alone it only seems a flag.
                 let close = self.run(&prefix, &open).and_then(|(_, w)| {
                     w.demand.clone().filter(|d| d.at == at + 1 && d.want == Want::Until).map(|d| d.text)
                 });
@@ -1059,8 +992,8 @@ impl Prober<'_, '_> {
                     .map(|(_, k)| k.clone())
                     .or_else(|| wants_cs(w, p).then(|| "cs".to_string()))
             };
-            // A scan the macro's own text began and that has all it needs: what TeX still looks for
-            // (`plus` after `\hskip 1pt`) is no argument. One that began in the call goes on there.
+            // A scan the macro's own text began and has all it needs: what TeX still looks for (`plus` after `\hskip 1pt`)
+            // is no argument. One begun in the call goes on there.
             let begun = base == 0
                 && matches!(self.analysis.env.meaning(self.sym), crate::engine::tex::Meaning::Macro(_))
                 && demand.is_none()
@@ -1187,8 +1120,8 @@ impl Prober<'_, '_> {
                 // Wanted further on: what comes before it is read first.
                 Some(_) => {}
                 None if base == 0 => break,
-                // all that was offered read up to the environment's `\end`: from here its body, no
-                // argument, or an argument before it
+                // Everything offered was read up to the environment's `\end`: from here its body, no argument,
+                // or an argument before it
                 None if base >= TAIL * ARG.len() && self.body_at(&prefix) => {
                     self.body.set(self.body.get() || branch);
                     break;
@@ -1280,11 +1213,9 @@ pub fn raw_of(items: &[ArgType]) -> String {
     raw
 }
 
-/// The default an optional argument has, when it shows: the argument that
-/// holds the given `[P]` (of the last call that is handed what follows it
-/// as well, when there is one: the call the arguments are delivered to)
-/// holds text of its own when `[P]` is left out.  The macro must be called
-/// as often in both runs, or they did not go the same way through it.
+/// The default an optional argument shows: the argument holding the given `[P]` (of the last call handed what
+/// follows it, when there is one) holds text of its own when `[P]` is left out. The macro must be called as often
+/// in both runs, or they went different ways.
 fn default(given: &Watch, plain: &Watch, at: usize) -> Option<String> {
     let calls = |w: &Watch, b: &Bound| w.bound.iter().filter(|c| c.mac == b.mac && c.param == b.param).count();
     let holds = |b: &Bound| b.positions == [at];
@@ -1310,10 +1241,8 @@ fn default(given: &Watch, plain: &Watch, at: usize) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// Intuition: a question about an older text gives way to the newer text at its next pause,
-    /// whole: nothing it was building is kept. Pins [`abandonable`]: before, a hover or a
-    /// completion asked after a run held the page's single worker up to 0.3 s while the next
-    /// keystroke's run waited; a `OnceLock` filled on the way stays empty, a fresh question answers.
+    /// Intuition: a question about an older text gives way to the newer text at its next pause, whole: nothing it built is kept.
+    /// Pins [`abandonable`]: before, a stale hover or completion held the page's single worker up to 0.3 s while the next keystroke's run waited.
     #[test]
     fn a_question_a_newer_text_made_stale_unwinds_whole() {
         let cell = std::sync::OnceLock::<u32>::new();

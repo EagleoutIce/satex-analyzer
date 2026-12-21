@@ -6,9 +6,8 @@ use super::{Analysis, Machine};
 use std::rc::Rc;
 
 impl Machine<'_> {
-    /// [`super::RunHooks::provisional`]: the state equals `old`'s apart from the page being built, so
-    /// the last run's rest, spliced in, is what a lax page model shows; its pages are marked
-    /// not exact. Once per run; this run goes on exact.
+    /// [`super::RunHooks::provisional`]: the state equals `old`'s but for the page being built, so the
+    /// last run's rest, spliced in, is what the lax page model shows. Its pages are not exact. Once per run, this run goes on exact.
     pub(super) fn lax_splice(&mut self, old: &Machine, reads: usize) {
         if !self.checkpoints.on.as_mut().is_some_and(|t| t.prior.rest_holds(reads)) {
             return;
@@ -47,7 +46,7 @@ impl Machine<'_> {
         {
             return;
         }
-        // where the rest's pages break, the lax model does not know
+        // Where the rest's pages break, the lax model cannot know.
         for page in end.out.facts.text.pages.iter_mut().filter(|p| p.0 >= since.2) {
             page.2 = false;
         }
@@ -57,18 +56,17 @@ impl Machine<'_> {
     }
 }
 
-/// A machine's path state as two runs that differ by an edit before here are compared:
-/// the source position, the document mark and the open calls' absolute counts left out
-/// ([`super::calls::CallRec::alike_view`]); `lax` also leaves out the page being built.
+/// A machine's path state, as two runs differing by an edit before here are compared. Leaves out the
+/// source position, the document mark and absolute call counts ([`super::calls::CallRec::alike_view`]). `lax` also leaves out the page.
 pub(super) fn comparable_path(m: &Machine, lax: bool, since: Parted) -> String {
     format!("{:?}", comparable_state(m, lax, since))
 }
 
-/// The source read, the groups opened and the assignments made when two runs parted.
+/// The source read, groups opened and assignments made when two runs parted.
 pub(super) type Parted = (u64, u64, u64);
 
-/// [`comparable_path`] before it is written out. A loop is named by the source read when
-/// it began: one begun since the runs parted (`since`) is named by how long ago.
+/// [`comparable_path`] before it is written out. A loop is named by the source read when it began,
+/// or by how long ago if it began since the runs parted (`since`).
 pub(super) fn comparable_state(m: &Machine, lax: bool, since: Parted) -> super::PathState {
     let from = since.0;
     let mut p = super::PathState { source_progress: 0, doc_mark: 0, ..m.save_path() };
@@ -80,7 +78,7 @@ pub(super) fn comparable_state(m: &Machine, lax: bool, since: Parted) -> super::
     };
     p.loop_bounds = p.loop_bounds.iter().map(|(id, bound, (_, n))| (ago(id), bound, (0, n))).collect();
     p.summary_of = Rc::new(p.summary_of.iter().map(|&id| ago(id)).collect());
-    // A token list holds the group and the assignment count it was pushed at: likewise.
+    // A token list holds the group and assignment count it was pushed at, likewise.
     let (groups, assigned) = (m.env.group_ids().0, m.env.assignments);
     for frame in p.input.0.iter_mut() {
         if let super::Frame::Tokens { at, .. } = frame
@@ -91,13 +89,12 @@ pub(super) fn comparable_state(m: &Machine, lax: bool, since: Parted) -> super::
             (at.1, at.2) = (ago(groups, at.1, since.1), ago(assigned, at.2, since.2));
         }
     }
-    // `align_state` counts only inside an alignment cell (tex.web § 342): an alignment reads
-    // it against its own base ([`Machine::cell_base`]), so outside one its value is no state.
+    // `align_state` counts only inside an alignment cell (tex.web § 342). Outside one it is no state.
     if p.cell_base.is_none() {
         p.align_state = 0;
     }
     if lax {
-        // the output routines fired so far, and the braces they read: the page builder's.
+        // Output routines fired so far, and the braces they read: the page builder's.
         p.pages = 0;
     }
     p
@@ -108,23 +105,20 @@ fn bytes<T: serde::Serialize + ?Sized>(t: &T) -> Option<Vec<u8>> {
     postcard::to_allocvec(t).ok()
 }
 
-/// Equal bytes: only for values without hash maps, whose order differs between equal maps.
+/// Equal bytes. Only for values without hash maps, whose order differs between equal maps.
 pub(super) fn same<T: serde::Serialize + ?Sized>(a: &T, b: &T) -> bool {
     matches!((bytes(a), bytes(b)), (Some(x), Some(y)) if x == y)
 }
 
-/// `end` becomes `new`'s rows, updated by what the last run changed after
-/// `at`, and the rows it added. Rows are kept per index (a site's row is
-/// updated in place), so a row both runs hold differently must be one the
-/// rest cannot touch: placed on an edited line, of which no token is left.
-/// Only the rows that differ are read and written: the end keeps the others, and the
-/// chunks it shares with the last run's end.
+/// `end` becomes `new`'s rows, updated by what the last run changed after `at`, and the rows it added.
+/// Rows are kept per index and a site's row is updated in place, so a row both runs hold differently must
+/// lie on an edited line no token of which is left. Only differing rows are read and written.
 fn rows<T: PartialEq + Clone, R: Rows<T>>(new: &R, at: &R, end: &mut R, edited: impl Fn(&T) -> bool) -> bool {
     if end.count() < at.count() {
         return false;
     }
     let differing = new.differing(at);
-    // This run holds the rows the last one held here: the end's stand as they are, none is copied.
+    // This run holds the rows the last one held here: the end's stand, none is copied.
     let Some(&first) = differing.first() else { return true };
     // The row this run holds at `i`, if the end may take it: the rest left the last run's alone.
     let mine = |i: usize, end: &dyn Fn(usize) -> Option<T>| match (new.row(i), at.row(i)) {
@@ -136,7 +130,7 @@ fn rows<T: PartialEq + Clone, R: Rows<T>>(new: &R, at: &R, end: &mut R, edited: 
         (Some(mine), None) if edited(mine) => Some(Some(mine.clone())),
         _ => None,
     };
-    // No row came or went: each one that differs is set where it stands.
+    // No row came or went: each differing one is set where it stands.
     if new.count() == at.count() {
         let read = |i: usize| end.row(i).cloned();
         let Some(set) = differing.iter().map(|&i| mine(i, &read)).collect::<Option<Vec<_>>>() else { return false };
@@ -145,7 +139,7 @@ fn rows<T: PartialEq + Clone, R: Rows<T>>(new: &R, at: &R, end: &mut R, edited: 
         }
         return true;
     }
-    // Rows came or went: the end's rows from the first that differs are placed anew.
+    // Rows came or went: the end's rows from the first differing one are placed anew.
     let read = |i: usize| end.row(i).cloned();
     let Some(head) = (first..new.count().max(at.count())).map(|i| mine(i, &read)).collect::<Option<Vec<_>>>() else {
         return false;
@@ -156,14 +150,11 @@ fn rows<T: PartialEq + Clone, R: Rows<T>>(new: &R, at: &R, end: &mut R, edited: 
     true
 }
 
-/// The rows of a run that rejoins the last one: this run's (`mine`), with what the last run did
-/// to its rows from its state `at` to its later state `end`. A row it ran again in place is
-/// found by the site that names it (`sites`: per site of `end`'s run its row there, at `at` and
-/// in this run), so rows this run added before the meeting move nothing; the rows it added come
-/// after this run's, as [`super::Machine::rows_renumbered`] numbers them. `None` where a row it
-/// changed is named by no site both runs held at that row, or where a site that made a row past
-/// `at` already has one here. A changed row this run holds otherwise than at `at` takes the
-/// rest's change as `rerun` gives it (mine, at, end); `None` where it gives none.
+/// The rows of a run rejoining the last one: this run's (`mine`), with what the last run did to its rows
+/// from state `at` to `end`. A row rerun in place is found by the site naming it (`sites`: per site of `end`'s run its row there, at `at` and in this run), so rows added
+/// before the meeting move nothing. Added rows follow this run's ([`super::Machine::rows_renumbered`]).
+/// `None` where a changed row has no common site, or a site that made a row past `at` has one here.
+/// A changed row held otherwise than at `at` takes the rest's change from `rerun`, or `None` if it gives none.
 pub(super) fn rows_by_site<T: Clone + PartialEq>(
     mine: &crate::fixed::Chunked<T>,
     at: &crate::fixed::Chunked<T>,
@@ -204,8 +195,7 @@ pub(super) fn rows_by_site<T: Clone + PartialEq>(
 }
 
 /// [`rows_by_site`]'s `rerun` for expansions: a site met again adds to its count and modes
-/// ([`super::Machine::expand`]). Rows apart only by their count take the rest's added count;
-/// rows apart by their modes cannot tell which the rest added: refused.
+/// ([`super::Machine::expand`]). Rows differing only by count take the rest's count. Rows differing by modes are refused: which the rest added is unknown.
 pub(super) fn expansion_rerun(
     mine: &crate::analysis::facts::Expansion,
     at: &crate::analysis::facts::Expansion,
@@ -220,11 +210,10 @@ pub(super) fn expansion_rerun(
 
 type Definitions = crate::fixed::Chunked<crate::analysis::facts::Definition>;
 
-/// The definitions of a run that rejoins the last one: this run's (`mine`), then the rows the last
-/// run added after its state `at`. Each row it made again since (`made`, by its row) has the text it
-/// left, and is certain only if every one was ([`crate::analysis::facts::Definition::rerun`]).
-/// `sites` as for [`rows_by_site`]. Gives this run's row of each one made again too. `None` where
-/// such a row is none both runs held, or where only the last run's was uncertain before.
+/// The definitions of a run rejoining the last one: this run's (`mine`), then the rows the last run
+/// added after `at`. A row made again since (`made`) has the text it left, certain only if all were
+/// ([`crate::analysis::facts::Definition::rerun`]). `sites` as for [`rows_by_site`]. Also gives this run's row of each one
+/// made again. `None` where such a row is not held by both, or only the last run's was uncertain before.
 pub(super) fn definitions_by_site(
     mine: &Definitions,
     at: &Definitions,
@@ -233,7 +222,7 @@ pub(super) fn definitions_by_site(
     made: impl Fn(usize) -> bool,
 ) -> Option<(Definitions, Vec<(usize, usize)>)> {
     let n = at.len();
-    // Changed another way than by being made again (a tag): not known how.
+    // Changed other than by being made again (a tag): not known how.
     if end.len() < n || end.differing(at, |a, b| a == b).into_iter().any(|r| r < n && !made(r)) {
         return None;
     }
@@ -319,11 +308,9 @@ impl<T: Clone + PartialEq> Rows<T> for crate::fixed::Chunked<T> {
     }
 }
 
-/// `end` becomes `new` with the entries the last run changed after `at`. An
-/// entry this run holds differently from the last must be one the rest of the
-/// run cannot touch: on an edited line (`window`), when no token of it is left,
-/// or one that counts its visits, which the rest left as `at` has it.
-/// Written where it stands: the end takes this run's entries that differ, nothing is copied.
+/// `end` becomes `new` with the entries the last run changed after `at`. An entry this run holds
+/// differently must be one the rest cannot touch: on an edited line (`window`) with no token left,
+/// or one that counts visits the rest left as `at` has them. Written in place: nothing is copied.
 fn keyed<K: std::hash::Hash + Eq + Clone, V: PartialEq + Clone, S: std::hash::BuildHasher>(
     new: &std::collections::HashMap<K, V, S>,
     at: &std::collections::HashMap<K, V, S>,
@@ -352,12 +339,10 @@ trait Offsets: Sized + Clone + PartialEq {
     fn moved(&self, by: Move) -> Option<Self>;
 }
 
-/// Where the characters the runs set differently begin and where, in the last run's count,
-/// they end, and by how much the later ones moved.
+/// Where the differently set characters begin and end, in the last run's count, and how far later ones moved.
 type Move = (u32, u32, i64);
 
-/// An offset before the characters set differently stays, one after them moves,
-/// one among them is not known.
+/// An offset before the differing characters stays, one after them moves, one among them is unknown.
 fn shift(x: u32, (resume, from, by): Move) -> Option<u32> {
     match x {
         _ if x < resume => Some(x),
@@ -428,10 +413,8 @@ offset_first!(
     (u32, crate::engine::value::Num)
 );
 
-/// `end` becomes `new`'s list and the rest's additions, moved by `by` (a
-/// longer word moves every later character). The rest may only add, and what
-/// it reads of the list, its last entry against the characters set so far,
-/// must stand alike in both runs.
+/// `end` becomes `new`'s list and the rest's additions, moved by `by` (a longer word moves every later character).
+/// The rest may only add, and what it reads of the list (its last entry against the characters so far) must match in both runs.
 fn offsets<T: Offsets>(new: &[T], at: &[T], end: &mut Vec<T>, (now, then, by): (u32, u32, Move)) -> bool {
     let rel = |l: &[T], len: u32| l.last().map(|x| i64::from(x.first()) - i64::from(len));
     let reads_alike = match (rel(new, now), rel(at, then)) {
@@ -444,8 +427,7 @@ fn offsets<T: Offsets>(new: &[T], at: &[T], end: &mut Vec<T>, (now, then, by): (
     true
 }
 
-/// [`crate::analysis::facts::Text`] spliced: per character this run's then
-/// the rest's, offsets moved, and how they move. A stack the rest pops must be alike here.
+/// [`crate::analysis::facts::Text`] spliced: per character this run's, then the rest's, offsets moved. A stack the rest pops must match here.
 fn splice_text(
     new: &crate::analysis::facts::Text,
     at: &crate::analysis::facts::Text,
@@ -453,8 +435,7 @@ fn splice_text(
     resume: u32,
 ) -> Result<Move, &'static str> {
     let k = at.at.len();
-    // Characters both runs set alike before the edited ones keep their offsets, the ones
-    // set alike after them move together.
+    // Characters both runs set alike keep their offsets before the edit, and move together after it.
     let from = (resume as usize).min(k).min(new.at.len());
     let resume = from + new.at[from..].iter().zip(&at.at[from..k]).take_while(|(a, b)| a == b).count();
     let (mine, theirs): (Vec<char>, Vec<char>) =
@@ -538,8 +519,8 @@ fn splice_text(
     lists.into_iter().find(|(ok, _)| !ok).map_or(Ok(by), |(_, what)| Err(what))
 }
 
-/// [`splice_out`] for what a run records outside its analysis and relates once it ends
-/// ([`crate::analysis::observe::relate`]): the lines written, the names read, the names defined from keys.
+/// [`splice_out`] for what a run records outside its analysis ([`crate::analysis::observe::relate`]):
+/// the lines written, the names read, the names defined from keys.
 pub(super) fn splice_records(
     new: &Machine,
     at: &Machine,
@@ -547,7 +528,7 @@ pub(super) fn splice_records(
     window: Option<Window>,
 ) -> Result<(), &'static str> {
     let span = |s: Span| window.is_none_or(|w| s.file == w.0 && (w.1..=w.2).contains(&s.line));
-    // The names read are indexed: left as they are where this run read what the last one had.
+    // The names read are indexed: kept where this run read what the last one had.
     let reindex = !Rows::differing(&new.name_reads.list, &at.name_reads.list).is_empty();
     let mut reads = if reindex { std::mem::take(&mut end.name_reads).list } else { Default::default() };
     let a = rows(&new.written_lines, &at.written_lines, &mut end.written_lines, |r| span(r.place()));
@@ -617,11 +598,9 @@ use crate::fixed::HashSet;
 use std::collections::BTreeSet;
 members! { HashSet: std::hash::Hash, Eq; BTreeSet: Ord; }
 
-/// The last run's end `end` with this run's record up to here (`new`) in
-/// place of its own (`at`). Every field is listed: a new one must say how.
-/// Rows may differ on the edited lines of `window`, or anywhere without one
-/// ([`Machine::rejoin`], where nothing the rest reads differs).
-/// End names are this run's where it holds them all, else must equal its own.
+/// The last run's end `end` with this run's record up to here (`new`) in place of its own (`at`).
+/// Every field is listed: a new one must say how. Rows may differ on the edited lines of `window`,
+/// or anywhere without one ([`Machine::rejoin`]). End names are this run's where it holds them all, else must equal its own.
 #[rustfmt::skip]
 pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, window: Option<Window>, resume: u32, lax: bool, joined: bool) -> Result<(), &'static str> {
     let span = |s: &Span| window.is_none_or(|w| s.file == w.0 && (w.1..=w.2).contains(&s.line));
@@ -643,11 +622,11 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     // What this run recorded must be what the last one had here: the rest then leaves the same.
     let alike = [
         // This run began with the last run's names ([`super::Checkpoints::analyze`]): the end takes its.
-        // Or both runs hold the same names here: the end's are those plus the rest's.
+        // Or both hold the same names here: the end's are those plus the rest's.
         (more_names || new.interner.holds(&at.interner) && at.interner.holds(&new.interner) && interner.holds(&at.interner), "names"),
-        // The edited line's nodes sit at other columns: the end takes this run's; the provisional one keeps the last run's.
-        // Or this run was seeded with the last run's vertices: the end's graph is this run's and what
-        // the rest made. A rejoin joined it already ([`super::Machine::rejoin`], no window).
+        // The edited line's nodes sit at other columns: the end takes this run's, the provisional one the last run's.
+        // Or this run was seeded with the last run's vertices: the end's graph is this run's plus the rest's.
+        // A rejoin joined it already ([`super::Machine::rejoin`], no window).
         (match new.graph.holds(&at.graph) {
             true => window.is_none() || new.graph.rejoined_alike(&at.graph, graph).map(|g| *graph = g).is_some(),
             false => new.graph.len() == at.graph.len() && (lax || graph.splice(&new.graph, &at.graph, span)),
@@ -668,7 +647,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         ((&new.fonts, &new.font_states, &new.catcodes, new.exhausted) == (&at.fonts, &at.font_states, &at.catcodes, at.exhausted), "fonts"),
         ((&new.written, &new.written_runs, new.build_runs, &new.class_caches)
             == (&at.written, &at.written_runs, at.build_runs, &at.class_caches), "caches"),
-        // Which loads were served or recorded is a report: only a rejoined run may have met them otherwise.
+        // Which loads were served or recorded is a report, so only a rejoined run may differ.
         (new.package_caches == at.package_caches || window.is_none() && package_caches.starts_with(&at.package_caches), "caches met"),
         (new.preamble.is_some() == at.preamble.is_some()
             && new.kernel.is_some() == at.kernel.is_some() && same(&new.settings, &at.settings), "settings"),
@@ -683,22 +662,20 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         package_caches.splice(..at.package_caches.len(), new.package_caches.iter().cloned());
     }
     let by = splice_text(&n.text, &a.text, text, resume)?;
-    // A literal holds the characters set before it. The rest's move with them; the last
-    // run's before the meeting line are compared as this run would have set them.
+    // A literal holds the characters set before it. The rest's move with them. The last run's before the meeting line are compared as this run set them.
     let moved = |c: u32| if c < by.1 { c } else { u32::try_from(i64::from(c) + by.2).unwrap_or(u32::MAX) };
     let at_literals: crate::fixed::Chunked<_> = (a.literals.iter().cloned()).map(|l| crate::analysis::facts::Literal { chars: moved(l.chars), ..l }).collect();
     for (i, l) in literals.iter_mut().enumerate() {
         l.chars = match i < a.literals.len() { true => moved(l.chars), false => shift(l.chars, by).ok_or("literals")? };
     }
-    // Reports: the working sets' final sizes are the end's; a peak is the higher of both runs'.
+    // Reports: final working-set sizes are the end's, a peak is the higher of both runs'.
     for (end, new) in [(loop_heads, new.loop_heads), (peak_paths, new.peak_paths),
         (peak_output_paths, new.peak_output_paths), (memory_reported, new.memory_reported)] {
         *end = (*end).max(new);
     }
-    // The characters of a paragraph are counted where it ends, from where the end before began. The
-    // rest counts the edited paragraph's as this run set them if the sum so far moved as the
-    // characters did (a paragraph that reaches into its footnote's text counts it twice, and then
-    // the rest's counts reach back over the edit): its pending part moves the sum by the difference.
+    // A paragraph's characters are counted where it ends. The rest counts the edited paragraph as this run set
+    // it only if the sum so far moved as the characters did (not so when a paragraph reaching into its footnote
+    // counts it twice). Its pending part then moves the sum by the difference.
     let horizontal = |a: &Analysis, from: usize| {
         let at = a.facts.text.at.get(from..).unwrap_or_default();
         at.iter().filter(|s| s.modes == crate::engine::mode::Modes::HORIZONTAL).count() as i64
@@ -727,20 +704,20 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (rows(&n.letters, &a.letters, letters, |r| s(&r.0)), "letters"),
         (joined || rows(&n.expansions, &a.expansions, expansions, |r| s(&r.span)), "expansions"),
         (rows(&n.loads, &a.loads, loads, |r| s(&r.span)), "loads"),
-        // Raised in a package's file by a call on an edited line: that call's place is what moved.
+        // Raised in a package's file by a call on an edited line: that call's place moved.
         (rows(&n.occurrences, &a.occurrences, occurrences, |r| {
             s(&r.span) || [r.expanded, r.call.map(|c| c.1), r.site.map(|c| c.1)].iter().flatten().any(s)
         }), "occurrences"),
         (rows(&n.literals, &at_literals, literals, |r| s(&r.at)), "literals"),
         // A repeat is counted on its first row, which `diag_seen` names by index.
         (n.diagnostics.len() == a.diagnostics.len() && rows(&n.diagnostics, &a.diagnostics, diagnostics, |r| s(&r.span)), "diagnostics"),
-        // Skips stand at occurrence counts: alike, the end's stand as they are.
+        // Skips stand at occurrence counts: alike, so the end's stand.
         (n.skips == a.skips, "skips"),
         (rows(&n.groups, &a.groups, groups, |r| s(&r.0)), "groups"), (rows(&n.raised, &a.raised, raised, |r| s(&r.span)), "raised"),
         (rows(&n.conditionals, &a.conditionals, conditionals, |r| s(&r.at)), "conditionals"),
         (rows(&n.quantities, &a.quantities, quantities, |r| s(&r.span)), "quantities"),
         (rows(&n.colors, &a.colors, colors, |r| s(&r.span)), "colors"), (rows(&n.items, &a.items, items, |r| s(&r.span)), "items"),
-        // Keyed by label, not by place: the end keeps the last run's where they agree.
+        // Keyed by label, not place: the end keeps the last run's where they agree.
         (n.label_counters == a.label_counters, "label counters"),
         (rows(&n.color_uses, &a.color_uses, color_uses, |r| s(&r.span)), "color uses"),
         (rows(&n.color_stack, &a.color_stack, color_stack, |r| s(&r.span)), "color stack"),

@@ -1,10 +1,9 @@
-//! The fast concrete path: what TeX's gullet does where nothing is unknown and nobody observes.
+//! The fast concrete path: TeX's gullet where nothing is unknown and nobody observes.
 //!
-//! A handler peeks at the tokens it needs in the list on top, checks that all of them are
-//! concrete, and only then commits. Declining changes nothing: the full machine takes the same
-//! token, so every hand-over is a token boundary. A fast region is exact TeX (tex.web
-//! §§ 389-399): the full machine's termination heuristics do not run in it, budgets and
-//! [`Machine::fast_loop`] bound it instead. `fast: false` turns it off.
+//! A handler peeks at the tokens it needs, checks they are all concrete, then commits.
+//! Declining changes nothing: the full machine takes the same token. Inside a fast region
+//! TeX is exact (tex.web §§ 389-399), so budgets and [`Machine::fast_loop`] bound it instead
+//! of the full machine's termination heuristics. `fast: false` turns it off.
 
 use super::{Frame, Machine, Runaway, SHARED_ARGUMENT};
 use crate::engine::env::NodeId;
@@ -66,8 +65,7 @@ impl Machine<'_> {
         if shared || len > self.cfg.limits.expansion_tokens.saturating_add(handed.saturating_mul(params)) {
             return false;
         }
-        // The same few bodies again and again with nothing read: TeX would go on for ever. The
-        // full machine takes it and cuts it.
+        // The same bodies again with nothing read: TeX would loop forever. The full machine cuts it.
         let progress = self.loop_progress();
         if self.fast_loop.round(Rc::as_ptr(&m.replacement_text).cast::<u8>() as usize, progress, read)
             > self.limits.site_expansions
@@ -230,12 +228,11 @@ mod tests {
         arguments.iter().map(text).collect()
     }
 
-    /// Intuition: the fast path binds arguments by TeX's rules (tex.web §§ 391-399), each of
-    /// which has a case here: spaces before an undelimited argument go, a group loses its
-    /// braces, a delimiter inside braces is no delimiter, a delimited argument that is one
-    /// group loses its braces and one that only starts with a group keeps them, and text
-    /// that ends before the arguments do is left to the full machine. Pins a fast path that
-    /// would bind other text than the full machine and still build a kernel.
+    /// Intuition: the fast path binds arguments by TeX's rules (tex.web §§ 391-399): spaces before
+    /// an undelimited argument go, a group loses its braces, a delimiter inside braces is no
+    /// delimiter, a delimited argument that is one group loses its braces, one that only starts
+    /// with a group keeps them, and text ending early is left to the full machine. Pins a fast
+    /// path binding other text than the full machine would.
     #[test]
     fn arguments_are_bound_as_tex_binds_them() {
         let bound = |params: &str, input: &str| {

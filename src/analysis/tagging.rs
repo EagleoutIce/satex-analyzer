@@ -1,9 +1,9 @@
 //! PDF tagging as the run set it up: `\DocumentMetadata` (latex-lab), pdfmanagement and tagpdf.
-//! Nothing here is a table of the tagging code's names. The facts are what the kernel's own
-//! accessors return in a sandbox at the run's end: `\GetDocumentProperties` for what
-//! `\DocumentMetadata` and hyperref recorded, `\tag_if_active:TF` for whether the tagging code
-//! tags, `\pdf_version:` for the PDF version, the marked content the run wrote, and the
-//! installation's `latex-tagging-status.ltx` run as TeX for each loaded file's status (what
+//! No table of the tagging code's names: the facts are what the kernel's own accessors return
+//! in a sandbox at the run's end. `\GetDocumentProperties` gives what `\DocumentMetadata` and
+//! hyperref recorded, `\tag_if_active:TF` whether the tagging code tags, `\pdf_version:` the
+//! PDF version. The marked content comes from the run. The installation's
+//! `latex-tagging-status.ltx`, run as TeX, gives each loaded file's status (as
 //! `check-tagging-status` prints).
 
 use crate::analysis::facts::Load;
@@ -42,8 +42,8 @@ impl Val {
 pub struct Tagging {
     /// `document/tagging`: `active` or `inactive`, as `\DocumentMetadata` declared it.
     pub tagging: Val,
-    /// `\tag_if_active:TF` at `\begin{document}`, `1` or `0`: what the tagging code itself asks
-    /// before it tags. `\tagpdfsetup` after the class may differ from the declaration.
+    /// `\tag_if_active:TF` at `\begin{document}`, `1` or `0`: what the tagging code asks before
+    /// it tags (`\tagpdfsetup` after the class may differ).
     pub running: Val,
     /// The tagging code's own files the run read (status 8): the modules `testphase` chose.
     pub modules: Vec<String>,
@@ -136,15 +136,15 @@ fn read(analysis: &Analysis) -> Option<Tagging> {
     let mut exprs: Vec<String> = PROPERTIES.iter().map(|p| format!("\\GetDocumentProperties{{{p}}}")).collect();
     // the kernel's predicate, which tagpdf redefines: no name of its switches is read here
     exprs.push("\\ifcsname tag_if_active:TF\\endcsname\\csname tag_if_active:TF\\endcsname{1}{0}\\fi".into());
-    // No property set and nothing tagging (no `\DocumentMetadata`): nothing to look up, and the status file is costly.
+    // Nothing set and nothing tagging: no lookup, and the status file is costly.
     let unset = |v: &[Val]| v[..RUNNING].iter().all(|v| *v == Val::Empty) && v[RUNNING].text() != Some("1");
     if unset(&evaluate(analysis, State::End, None, &exprs)?) {
         return None;
     }
     exprs.push("\\ifcsname pdf_version:\\endcsname\\csname pdf_version:\\endcsname\\fi".into());
-    // `\begin{document}`'s state: what `\DocumentMetadata` and the preamble set, before the
-    // kernel guesses a language, and the loads to look up (every package is loaded by then);
-    // the end's: what the PDF gets. A run without `\begin{document}` has only the end.
+    // State at `\begin{document}` (what `\DocumentMetadata` and the preamble set, before the
+    // kernel guesses a language, and the loads to look up) and at the end (what the PDF gets).
+    // A run without `\begin{document}` has only the end.
     let loads: Vec<(usize, String)> = files(analysis);
     let mut with_status = exprs.clone();
     with_status.extend(lookups(&loads));
@@ -314,9 +314,9 @@ fn file_name(load: &Load) -> Option<String> {
 /// Each of `exprs` expanded (`\edef`) in the run's `state`, after `prelude` (a file the
 /// installation has) ran there; `None` when no sandbox can be made.
 fn evaluate(analysis: &Analysis, state: State, prelude: Option<&str>, exprs: &[String]) -> Option<Vec<Val>> {
-    // a sandbox that loads nothing but the prelude, with the probes' step budget per line; the
-    // cache stays on: with nothing loaded it only serves the installation's roots, which a fresh
-    // `kpsewhich` probe takes 0.3 s for
+    // A sandbox that loads only the prelude, with the probes' step budget per line. The cache
+    // stays on: with nothing loaded it serves only the installation's roots, which a fresh
+    // `kpsewhich` probe takes 0.3 s for.
     let mut cfg = analysis.settings.clone();
     (cfg.load.packages, cfg.load.classes, cfg.load.format) = (false, false, false);
     (cfg.record_arguments, cfg.verbose, cfg.trace, cfg.timings) = (false, 0, false, false);

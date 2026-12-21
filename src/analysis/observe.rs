@@ -18,20 +18,17 @@ pub fn arg_type(m: &mut Machine, span: Span, ty: Ty) {
     typed(m, span, ty);
 }
 
-/// [`arg_type`] without a note for the open records. Repeating it changes nothing, so a replay
-/// makes it once however often its run read the token.
+/// [`arg_type`] without the open-record note. Repeats change nothing, so a replay makes it once.
 pub fn typed(m: &mut Machine, span: Span, ty: Ty) {
     if !m.own_file(span.file) || m.out.facts.types.len() >= m.cfg.limits.facts {
         return;
     }
-    // The token a `\csname` formed stands at the name's first character:
-    // what reads that token as a name (`\def`) reads it, not this text.
+    // A `\csname`'s token stands at the name's first character: a name reader (`\def`) reads it.
     if ty == Ty::Cs && m.out.facts.slots.contains_key(&span) {
         return;
     }
     let slot = m.out.facts.types.entry(span).or_insert(crate::analysis::roles::Ty::Bottom);
-    // ... and what reads a register so formed reads the register.
-    // An overlay specification likewise: its decoding reads its parts, not this text.
+    // Likewise a register formed by `\csname`, and an overlay spec: readers see its parts.
     if ty == Ty::Overlay {
         *slot = ty;
     }
@@ -39,7 +36,7 @@ pub fn typed(m: &mut Machine, span: Span, ty: Ty) {
         return;
     }
     *slot = slot.join(ty);
-    // a length: the font its `em` and `ex` are read in
+    // Lengths record the font their `em` and `ex` read in.
     if matches!(ty, Ty::Dimen | Ty::Glue | Ty::Reg(RegKind::Dimen | RegKind::Skip)) {
         let font = m.observed_font_state();
         let fonts = m.out.facts.length_fonts.entry(span).or_default();
@@ -77,7 +74,7 @@ pub fn slot(m: &mut Machine, name: &str, from: usize, at: Span) {
         return;
     }
     let prefix: String = name.chars().take(from).collect();
-    // a color's or a listings language's control sequence: the text is such a name
+    // A color or listings-language name: the text is such a name.
     if let Some((_, kind)) = NAMED.iter().find(|(p, _)| *p == prefix) {
         arg_type(m, at, crate::analysis::roles::Ty::Key(*kind));
     }
@@ -107,9 +104,8 @@ pub fn tested(m: &mut Machine, name: &str, span: Span) {
 
 /// A use of `name` where it is a color's control sequence.
 fn named_color(m: &mut Machine, name: &str, role: CsnameRole, span: Span) {
-    // A document color's control sequence carries an extra literal
-    // backslash before `color@` (`\@backslashchar`), unlike xcolor's own
-    // dispatch macros like "color@rgb" — COLOR_NAME_PREFIX tells them apart.
+    // A document color's name has an extra `\@backslashchar` before `color@`, unlike
+    // xcolor's dispatch macros like "color@rgb": COLOR_NAME_PREFIX tells them apart.
     if let Some(color_name) = name.strip_prefix(COLOR_NAME_PREFIX).filter(|c| !c.is_empty()) {
         color_use(m, name, color_name, role, span);
     }
@@ -131,8 +127,7 @@ const NAMED: [(&str, crate::analysis::roles::KeyKind); 2] = [
 /// A use, test, or `\colorlet` source of `\color@⟨name⟩`. `full` is the
 /// control sequence's own name text, for looking its meaning up.
 fn color_use(m: &mut Machine, full: &str, color_name: &str, role: CsnameRole, span: Span) {
-    // A package's own use is recorded too: the cache carries the fact and
-    // a replay pushes it again, so cache hit and miss report the same.
+    // Package uses are recorded too: a replay pushes the cached fact again, so hit and miss agree.
     if m.out.facts.color_uses.len() >= m.cfg.limits.facts {
         return;
     }
@@ -157,7 +152,7 @@ fn color_name_defined(m: &mut Machine, full: &str) -> bool {
     sym.is_some_and(|sym| !matches!(m.env.meaning(sym), crate::engine::tex::Meaning::Undefined))
 }
 
-/// The control sequence of color `name` as a fact holds it: the engine reads the written name in its own encoding.
+/// The control sequence of color `name` as facts hold it, in the engine's encoding.
 fn color_cs(name: &str) -> String {
     format!("{COLOR_NAME_PREFIX}{}", crate::engine::source::recode(name))
 }
@@ -273,10 +268,9 @@ fn parse_stored_color(m: &Machine, body: &[Token]) -> Option<crate::engine::valu
     Some(crate::engine::value::Colors::exact(color))
 }
 
-/// The `\XC@definec@lor` expansions with all five arguments, by the color
-/// name each read, oldest first, and how many expansions were scanned for
-/// them: [`declared_spec`] reads only what came since, not every expansion
-/// once per color (quadratic under beamer's themes).
+/// `\XC@definec@lor` expansions with five arguments, by the color name each read,
+/// oldest first, and how many were scanned: [`declared_spec`] reads only new ones
+/// (quadratic per color under beamer's themes).
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ColorSpecs {
     scanned: usize,
@@ -374,8 +368,7 @@ pub fn drawing(m: &Machine) -> bool {
     lits.len() < m.cfg.limits.facts && lits.iter().rev().take_while(|l| Some(l.at) == at).any(|l| !only_colors(&l.text))
 }
 
-/// Whether a literal changes the color and draws nothing. A text in color is no drawing: its box needs no
-/// note, and a call that sets one stays one a replay can stand for.
+/// Whether a literal only changes the color. A colored text is no drawing: its box needs no note.
 fn only_colors(text: &str) -> bool {
     text.starts_with(PUSH_COLOR)
         || text == POP_COLOR
@@ -457,9 +450,7 @@ pub fn boxed(m: &mut Machine, register: Option<i64>, from: u32, ranges: &[(u32, 
 /// A `\pdfcolorstack` the run executed (pdfTeX manual § 4.19): `stack` is
 /// `None` when [`Machine::scan_int`] could not decide it.
 pub fn color_stack(m: &mut Machine, stack: Option<i64>, op: crate::analysis::facts::StackOp, span: Span) {
-    // A driver's own `\pdfcolorstack` (pdftex.def sets the page's starting
-    // color this way) is recorded too, so an unbalanced push inside a
-    // package is still reported.
+    // Driver stacks count too (pdftex.def sets the page's start color): a package's unbalanced push is reported.
     if m.out.facts.color_stack.len() >= m.cfg.limits.facts {
         return;
     }
@@ -485,9 +476,8 @@ pub struct OccContext {
 /// The element biber reads a database from in the `.bcf`.
 const DATASOURCE: &str = "bcf:datasource";
 
-/// A line a `\write` handed a file: the command it starts with (empty for
-/// text such as a `.bcf`'s XML), the text of its arguments, and the names
-/// running it where the file is read back defined.
+/// A line a `\write` handed a file: its leading command (empty for text like a
+/// `.bcf`'s XML), its arguments, and the names defined where the file is read back.
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WrittenLine {
     head: String,
@@ -785,7 +775,7 @@ pub fn current_environment(m: &mut Machine) -> Option<Rc<str>> {
     };
     m.currenvir.0 = Some(sym);
     let crate::engine::tex::Meaning::Macro(mac) = m.env.observed_meaning(sym) else { return None };
-    // The text of the same definition is the same: kept with it, so the address stays its own.
+    // Same definition, same text: cached with it.
     if let Some((had, text)) = &m.currenvir.1
         && std::rc::Rc::ptr_eq(had, &mac)
     {
@@ -819,9 +809,7 @@ pub fn environment_opened(m: &mut Machine, outer: Option<Rc<str>>, span: Span) {
         m.out.preamble = Some(Box::new((m.env.snapshot(), (*m.catcodes).clone())));
         m.line_sandbox = None;
     } else {
-        // `document` itself is not on the stack: `document_depth` already
-        // answers the preamble/document axis. This is only user
-        // environments nested inside it.
+        // `document` is not on the stack: `document_depth` marks it. Only user environments nest here.
         let sym = m.intern(&name);
         crate::push_shared(&mut m.env_stack, sym);
     }
@@ -910,11 +898,10 @@ pub fn write(m: &mut Machine, tokens: &[Token], stream: i64) {
         return;
     }
     let Some((_, span)) = m.file_call else { return };
-    // A stream never opened writes to the log (tex.web § 1370). A fragment
-    // run without `\begin{document}` never opens `\@auxout`, so what it
-    // writes there stands in for a line of it, as does what a probe writes: it starts
-    // where the run ended, its files closed. A package writing to a closed stream
-    // (`\typeout` to `\@unused`) only logs.
+    // An unopened stream writes to the log (tex.web § 1370). Without `\begin{document}`
+    // no `\@auxout` opens, so a fragment's writes there stand for `.aux` lines, as a
+    // probe's do (it starts where the run ended, its files closed). A package writing
+    // to a closed stream (`\typeout` to `\@unused`) only logs.
     match m.stream_files.get(&stream).cloned() {
         Some(file) => {
             m.out.facts.written_files.insert(file);
@@ -927,11 +914,9 @@ pub fn write(m: &mut Machine, tokens: &[Token], stream: i64) {
     line(m, tokens, span);
 }
 
-/// A deferred `\write` is expanded at shipout, where the output routine
-/// has `\protect` act as `\noexpand` (latex.ltx, `\@outputpage`). The
-/// page it ships with is the current one under the named assumption that
-/// pages break only where forced (`analysis.assume_forced_page_breaks`);
-/// without it its number (`\count0`, LaTeX's `\c@page`) is not known.
+/// A deferred `\write` expands at shipout, where `\protect` acts as `\noexpand`
+/// (latex.ltx, `\@outputpage`). Its page is the current one only under
+/// `analysis.assume_forced_page_breaks` (pages break only where forced); else `\count0` is unknown.
 pub(crate) fn shipped(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
     m.env.push_group(crate::engine::env::GroupKind::SemiSimple, Span::default());
     if !m.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) {
@@ -949,9 +934,8 @@ pub(crate) fn shipped(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
     out
 }
 
-/// [`shipped`] for a `\write` made now: the groups its command opened since
-/// the last source token are closed by the shipout, under the same assumption
-/// (`\protected@write` lets `\thepage` be `\relax` only in its own group).
+/// [`shipped`] for a `\write` made now: the shipout closes the groups its command
+/// opened since the last source token (`\protected@write` lets `\thepage` be `\relax` only in its own group).
 pub(crate) fn shipped_later(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
     if m.env.depth() <= m.source_depth() {
         return shipped(m, tokens);
@@ -965,9 +949,8 @@ pub(crate) fn shipped_later(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
     out
 }
 
-/// A written line, run where its file is read back: the kernel's state at
-/// `\begin{document}`, where the `.aux` file is read. A line an argument
-/// carries (`\@writefile{toc}{\contentsline…}`) is written onward.
+/// A written line, run where its file is read back: the kernel state at
+/// `\begin{document}`. A line an argument carries (`\@writefile{toc}{\contentsline…}`) is written onward.
 fn line(m: &mut Machine, tokens: &[Token], span: Span) {
     let context = m.occurrence_context();
     let Some((head, mut at)) = head(m, tokens) else {
@@ -1044,8 +1027,8 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
         let steps = sandbox.out.steps;
         m.out.timings.written_line((span.file, span.line), steps, &text);
     }
-    // The counter latex.ltx's `\refstepcounter` last stepped names the label's kind.
-    // Only where the line names no anchor: `{⟨label⟩}{⟨page⟩}`, no `{⟨name⟩}{⟨anchor⟩}…`.
+    // The counter `\refstepcounter` last stepped names the label's kind, where the line
+    // names no anchor (`{⟨label⟩}{⟨page⟩}`, no `{⟨name⟩}{⟨anchor⟩}…`).
     let groups = |t: &str| {
         t.chars()
             .scan(0i32, |d, c| {
@@ -1063,7 +1046,6 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
         let current = m.out.interner.lookup("@currentcounter").and_then(|s| m.env.slot(s)?.meaning.as_macro().cloned());
         let counter = current.map(|mac| m.text_of(&mac.replacement_text)).unwrap_or_default();
         let restyled = !counter.is_empty() && printer_restyled(m, &format!("the{counter}"), 4);
-        // The counter only where the line names no anchor.
         let counter = if args.get(1).is_some_and(|data| groups(data) < 4) { counter } else { String::new() };
         if !counter.is_empty() || restyled {
             m.out.facts.label_counters.push((key.clone(), counter, restyled));
@@ -1378,10 +1360,9 @@ pub fn relate(m: &mut Machine) {
             declared.push((at, key, i));
         }
     }
-    // Two lines from one call (`\label` and cleveref's `\newlabel{⟨key⟩@cref}`)
-    // each give a key: one inside the other is the key the document gave,
-    // and the rest a package's addition around it. Not so two the document spells at two places
-    // (an `align` writes all its labels at its end).
+    // Two lines of one call (`\label`, cleveref's `\newlabel{⟨key⟩@cref}`) each give a key:
+    // the inner one is the document's, the rest a package's addition. Not so two places the
+    // document spells (an `align` writes all its labels at its end).
     let spelled: Vec<Span> = declared.iter().map(|d| lines[d.2].at(&d.1).0).collect();
     let spans: Vec<Span> = declared.iter().map(|d| lines[d.2].span).collect();
     let mut at_span: crate::fixed::HashMap<Span, Vec<usize>> = crate::fixed::HashMap::default();
@@ -1415,10 +1396,9 @@ pub fn relate(m: &mut Machine) {
         shapes[at].2.get_or_insert_with(|| lines[i].head.clone());
     }
     let declaring: crate::fixed::HashSet<usize> = declared.iter().map(|d| d.2).collect();
-    // Text a `\documentclass` or `\usepackage` call was given as an option
-    // is that option wherever it is written again (babel writes its
-    // languages to the `.aux`), never a key a read name was made from. The
-    // option is recorded at its call, which may begin lines above it.
+    // A `\documentclass` or `\usepackage` option is that option wherever written again
+    // (babel writes its languages to the `.aux`), never a key. It is recorded at its call,
+    // which may begin lines above it.
     let options: crate::fixed::HashSet<(crate::engine::tex::FileId, &str)> = m
         .out
         .facts
@@ -1572,10 +1552,9 @@ pub fn relate(m: &mut Machine) {
         let name = m.name(read.name);
         let key = every.iter().find_map(|(shape, run)| {
             let key = name.strip_prefix(shape.0.as_str())?.strip_suffix(shape.1.as_str())?;
-            // a declared key is told by the shape alone: a body that builds it (`\\ref{sec:#1}` in a macro
-            // called `\\body{1}`) does not spell it in the file; an undeclared one must stand in the call
-            // (only a key a written line declares, a label: one declared as the call runs is read by
-            // code that walks them all, acro's `\\begin{document}`)
+            // A declared key is told by the shape alone: a body that builds it (`\\ref{sec:#1}` in
+            // `\\body{1}`) does not spell it in the file. An undeclared one must stand in the call;
+            // only a key a written line declares is read by code that walks them all (acro's `\\begin{document}`).
             let told = first(key, shape).is_some_and(|f| !f.1) || read.parts.iter().any(|part| part == key);
             (!key.is_empty() && told).then(|| (key.to_string(), first(key, shape), *run))
         });
@@ -1754,11 +1733,8 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
     let op = match op {
         PdfOp::Extension if m.scan_keyword("literal") => PdfOp::Literal,
         PdfOp::Extension if m.scan_keyword("obj") => PdfOp::Object,
-        // Extensions that take general texts (LuaTeX manual, "PDF
-        // extensions"): read, so they are no text. Others read what follows
-        // by their own syntax, which the run leaves in the input as before.
-        // LuaTeX manual, "PDF variables": a name, then the value its kind
-        // takes; the value is the backend's, not the run's.
+        // LuaTeX's "PDF variables": a name, then a value of its kind, which is the backend's, not the run's.
+        // Others read what follows by their own syntax, which the run leaves in the input as before.
         PdfOp::Variable => {
             let level = m.pdf_variable_level();
             m.read_equals();
@@ -1937,9 +1913,6 @@ pub struct Quantities {
     after_letter: bool,
 }
 
-/// A character typeset outside package code: a digit run and the letters set
-/// right after it become a [`crate::analysis::facts::Quantity`]. A space token ends
-/// the run, so `2 ms` is not one.
 /// A rule the document set, between the characters around it: a table's
 /// `|` (`\vrule`), `\hline` (`\hrule`) or a `\rule` bar, by its
 /// `scan_rule_spec` sizes (tex.web § 463). A strut, no wider or taller than
@@ -2161,6 +2134,9 @@ pub fn math_atom(m: &mut Machine, code: i64, span: Span) {
 /// What a math atom without a text character stands as in the typeset text.
 pub const GLYPH: char = '\u{2b1a}';
 
+/// A character typeset outside package code: a digit run and the letters set
+/// right after it become a [`crate::analysis::facts::Quantity`]. A space token ends
+/// the run, so `2 ms` is not one.
 pub fn typeset(m: &mut Machine, c: char, span: Span) {
     if m.package().is_some() || m.reading_format() {
         *m.quantity = Quantities::default();

@@ -1,15 +1,11 @@
-//! What a command's arguments are: a label it defines, a key it references,
-//! a file it reads, and the [`Ty`] TeX's scanners read it as. Completion and
-//! signatures ask this.
-//!
-//! Three sources, in this order:
-//! - the run's evidence: the calls that made an occurrence or a load,
-//!   matched to the braced argument that held its key or name, and the
-//!   tokens a scanner read, matched to the braced argument they stand in;
+//! What a command's arguments are: the label, key, file or [`Ty`] each one
+//! holds. Completion and signatures ask this. Three sources, in order:
+//! - the run's evidence: the calls that made an occurrence or a load, and
+//!   the scanned tokens, matched to the braced argument holding their key;
 //! - the flow through the project's macro bodies: an argument handed on,
-//!   behind a literal prefix or not, to an argument with a role has it too;
-//! - a seed of the kernel's and common packages' conventions, for commands
-//!   the project does not redefine.
+//!   behind a literal prefix or not, to a role-bearing argument has it too;
+//! - a seed of kernel and package conventions, for commands the project
+//!   does not redefine.
 
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::{LoadKind, OccKind};
@@ -50,9 +46,7 @@ impl RoleKind {
     }
 }
 
-/// What a key names. The kind is what conventions and lints match on:
-/// a label's prefix, a citation's database entry, a key list's option.
-/// `Any` is a key of no known kind, the join of two kinds.
+/// What a key names, which conventions and lints match on. `Any` joins two kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum KeyKind {
     Label,
@@ -74,9 +68,7 @@ pub enum KeyKind {
 }
 
 /// What an expl3 variable holds, by the module of the function that made or
-/// set it (`\tl_set:Nn`, `\seq_new:N`; interface3, "Naming functions and
-/// variables"). Register-backed kinds (`int`, `dim`, `skip`, `muskip`,
-/// `box`, `ior`/`iow`) are registers of their kind instead.
+/// set it (`\tl_set:Nn`, `\seq_new:N`). Register-backed kinds are registers instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum VarKind {
     Tl,
@@ -140,8 +132,7 @@ impl VarKind {
 }
 
 /// What a file argument is read as: the extension its program adds and the
-/// installation tree (kpathsea's `TEXINPUTS`, `BIBINPUTS`, `BSTINPUTS`) it
-/// searches. `Any` is a file of no known kind, the join of two kinds.
+/// kpathsea path it searches (`TEXINPUTS`, `BIBINPUTS`, `BSTINPUTS`). `Any` joins two kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum FileKind {
     Tex,
@@ -159,9 +150,8 @@ pub enum FileKind {
     Any,
 }
 
-/// Each kind's extension, label (as signatures and hovers say it) and the
-/// installation's tree of such files, empty where none: the run decides a
-/// graphic's extension, and the `.tex` files of the tree are documentation.
+/// Each kind's extension, label and installed tree. Empty where none: the run
+/// decides a graphic's extension, and `.tex` trees are documentation.
 const FILE_KINDS: [(FileKind, &str, &str, &str); 10] = [
     (FileKind::Tex, "tex", "TeX file", ""),
     (FileKind::Sty, "sty", "package", "tex"),
@@ -208,10 +198,9 @@ impl std::fmt::Display for RoleKind {
     }
 }
 
-/// What text an argument holds, as TeX reads it. Ordered by the texts each
-/// admits, so a join goes up to the nearest common one: a register's name
-/// is text of its value's kind, and a dimension is glue without stretch
-/// (tex.web §§ 440, 448, 461, 1224).
+/// What text an argument holds, as TeX reads it. A join goes up to the
+/// nearest common text: a register's name is text of its value's kind, and a
+/// dimension is glue without stretch (tex.web §§ 440, 448, 461, 1224).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Ty {
     Bottom,
@@ -549,10 +538,9 @@ pub fn roles(analysis: &Analysis, cmd: &str) -> Vec<Role> {
     roles_typed(analysis, &sources(analysis).typed, cmd)
 }
 
-/// [`roles`], and for a command whose arguments the run never saw name
-/// anything (no occurrence, load, key or file) what one probe call shows
-/// they name. The probe runs once per command and analysis: for the
-/// argument at the cursor, never for lists ([`roles_many`]).
+/// [`roles`] for a command the run never saw name anything: what one probe
+/// call shows, once per command and analysis, for the argument at the cursor
+/// only (never lists, see [`roles_many`]).
 pub fn roles_probed(analysis: &Analysis, cmd: &str) -> Vec<Role> {
     let names = |r: &Role| match r.kind {
         RoleKind::Occ(_) | RoleKind::Load(_) => true,
@@ -589,8 +577,7 @@ pub fn roles_many(analysis: &Analysis, cmds: &[&str]) -> Vec<Vec<Role>> {
 
 fn roles_typed(analysis: &Analysis, typed: &Typed, cmd: &str) -> Vec<Role> {
     let mut out = roles_at(analysis, typed, cmd, 0);
-    // An argument that defines a key is not also a use of it: the run
-    // reading its own label back is no reference.
+    // A defining argument is no use of its key, even when the run reads it back.
     let defines = |arg: usize, out: &[Role]| {
         out.iter()
             .any(|r| r.arg == arg && matches!(r.kind, RoleKind::Occ(OccKind::Label | OccKind::BibItem | OccKind::Key)))
@@ -638,8 +625,7 @@ fn roles_typed(analysis: &Analysis, typed: &Typed, cmd: &str) -> Vec<Role> {
 /// The type of each argument `roles` names: what TeX read it as, else
 /// what its other roles make it (a key, a file). Sorted by argument.
 pub fn arg_types(roles: &[Role]) -> Vec<(usize, Ty)> {
-    // A bare name is refined by what the argument is used as, and a key
-    // the program reading it as a file is a file.
+    // A bare name takes its type from its uses, a key read as a file included.
     let read = |r: &&Role| {
         let others = |f: &dyn Fn(&Role) -> bool| roles.iter().any(|o| o.arg == r.arg && f(o));
         let file = |o: &Role| !matches!(o.kind, RoleKind::Type(_)) && matches!(o.ty(), Ty::File(_));
@@ -681,7 +667,7 @@ type Typed = Vec<(String, usize, Ty, bool)>;
 fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>) {
     // Each file's text and where its lines start.
     let mut texts: crate::fixed::HashMap<crate::engine::tex::FileId, Option<(String, Vec<usize>)>> = Default::default();
-    // Whether each file is the project's, asked once per file (a path walk and a file test each), not per definition.
+    // Asked once per file, not per definition: a path walk and a file test each.
     let own: Vec<bool> =
         (0..analysis.files.len()).map(|f| analysis.project_file(f as crate::engine::tex::FileId)).collect();
     let own = |f: crate::engine::tex::FileId| own.get(usize::from(f)).copied().unwrap_or(false);
@@ -1216,11 +1202,9 @@ pub fn yields(analysis: &Analysis, mac: &crate::engine::tex::MacroDef) -> Option
     }
 }
 
-/// Whether `cmd` reads a release date from the text after it: its
-/// arguments flow, through the calls that read on past their own body, to a
-/// macro that splits them at slashes, as `\@ifl@t@r` does with
-/// `\@parse@version`. Found from the bodies alone, so the same holds for
-/// every command that reads one.
+/// Whether `cmd` reads a release date from the text after it: its arguments
+/// flow, through calls reading past their body, to a macro splitting them at
+/// slashes (`\@ifl@t@r` via `\@parse@version`). Found from the bodies alone.
 pub fn takes_release(analysis: &Analysis, cmd: &str) -> bool {
     let Some(sym) = analysis.interner.lookup(cmd) else { return false };
     let bodies = Bodies(analysis);
@@ -1276,10 +1260,10 @@ fn date_slots(bodies: &Bodies<'_>, sym: Sym, depth: usize, known: &mut Known) ->
     out
 }
 
-/// The places among the arguments of `mac` (counting those a tail call
-/// reads past its own parameters) its body reads as a date: one whose text
-/// a macro with a `/`-delimited parameter splits, or one passed to a place
-/// that is itself such a date. A `\csname` forms a name, so no date.
+/// The places among the arguments of `mac` (counting those a tail call reads
+/// past its own parameters) its body reads as a date: one a macro splits at
+/// `/`, or one passed to a place that is itself such a date. A `\csname`
+/// forms a name, so no date.
 fn body_date_slots(bodies: &Bodies<'_>, mac: &MacroDef, depth: usize, known: &mut Known) -> Vec<usize> {
     use crate::engine::builtins::Primitive as P;
     if mac.parameter_text.items.iter().any(|i| matches!(i, ParamItem::Lit(Tok::Chr('/', _)))) {

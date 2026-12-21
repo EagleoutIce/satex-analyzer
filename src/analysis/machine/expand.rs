@@ -13,10 +13,10 @@ impl<'a> Machine<'a> {
         if !noted {
             self.note_cs(sym, span);
         }
-        // Text a join or a gap left: what the path does next is not known exactly.
-        // What it may do is done: the names its text holds, or the macros a
-        // join left it one of (D11); a name of no known shape is reported.
-        // Read to expand: a text of ambient characters moves them along ([`Env::meaning_to_move`]).
+        // Text a join or a gap left: its next step is not known.
+        // What it may do is done: the names it holds, or the macros a join left it one of (D11).
+        // A name of no known shape is reported.
+        // Read to expand: ambient characters move along ([`Env::meaning_to_move`]).
         let meaning = self.env.meaning_to_move(sym);
         let unknown = matches!(meaning, Meaning::Unknown);
         if unknown {
@@ -55,8 +55,7 @@ impl<'a> Machine<'a> {
                 if !noted {
                     self.note_primitive(sym, span);
                 }
-                // tex.web § 1038: a command that is neither a character nor
-                // expands ends the word being set.
+                // tex.web § 1038: a command that is neither a character nor expands ends the word.
                 // A boundary decides itself.
                 if !crate::engine::builtins::expandable(p)
                     && !matches!(
@@ -85,16 +84,14 @@ impl<'a> Machine<'a> {
                 let node = self.reference(sym, span);
                 let named = if kind.is_constant() { MeaningKind::Char } else { MeaningKind::Register };
                 self.count_expansion(sym, span, named, node, Vec::new());
-                // A `\chardef` constant in the stomach typesets its character (tex.web
-                // § 1038); only a register takes an assignment. `\newbox` makes a
-                // `\chardef` (plain.tex `\alloc@`), which also typesets its character.
+                // A `\chardef` constant typesets its character (tex.web § 1038). Only a register takes
+                // an assignment; `\newbox` makes a `\chardef` (plain.tex `\alloc@`).
                 if matches!(kind, crate::engine::tex::RegKind::Char | crate::engine::tex::RegKind::Box) {
                     if !self.horizontal_material(Token::new(Tok::Cs(sym), span)) {
                         match self.env.value(sym).as_int().and_then(|c| u32::try_from(c).ok()) {
                             Some(c) => {
-                                // A name code built around the document's text (`\T1\textquotedbl`
-                                // from the encoding it chose) sets a character of the code's, not
-                                // one the document wrote: it is no part of the document's text.
+                                // A name code built around the text (`\T1\textquotedbl` from the encoding it
+                                // chose) sets a character of the code's, not one the document wrote.
                                 match self.carried.foreign_names.contains(&(sym, span)) {
                                     true => crate::analysis::observe::word_break(self),
                                     false => self.note_char(c, span),
@@ -130,22 +127,19 @@ impl<'a> Machine<'a> {
                         self.widen_recent();
                         self.env.set_recent(recent);
                     }
-                    // tex.web § 1269: a register assignment is a prefixed
-                    // command too, and hands back the `\afterassignment`
-                    // token once it is done (`\@defaultunits`).
+                    // tex.web § 1269: a register assignment is prefixed too, and hands back the
+                    // `\afterassignment` token (`\@defaultunits`).
                     if let Some(token) = self.after_assignment.take() {
                         self.unread(token);
                     }
                 }
             }
             other => {
-                // tex.web § 1211: whatever the command is, a prefix before it
-                // is spent.
+                // tex.web § 1211: a prefix is spent by whatever command follows.
                 self.prefixes = Default::default();
                 let node = self.reference(sym, span);
-                // tex.web § 232: only category 13 runs a meaning, bound to that
-                // character (§ 344). A marker standing for a name has no such bound;
-                // `domains.md` records that as a limit.
+                // tex.web § 232: only category 13 runs a meaning, bound to that character (§ 344).
+                // A marker standing for a name has no such bound; `domains.md` records that as a limit.
                 if let Some(c) = self.unknown_chars.get(&span).copied() {
                     self.force_reference(sym, span);
                     let bound = self.active_sym(c);
@@ -159,8 +153,7 @@ impl<'a> Machine<'a> {
                     Meaning::Char(..) => MeaningKind::Char,
                     _ => MeaningKind::Unknown,
                 };
-                // Unknown text run where no region's summary bounds it: what
-                // it does is not known, and assumed to touch nothing.
+                // Unknown text no region's summary bounds: assumed to touch nothing.
                 if sym == self.unknown && !self.scratch.summarized.contains(&span) {
                     self.diagnose(
                         Severity::Assumption,
@@ -170,16 +163,15 @@ impl<'a> Machine<'a> {
                     );
                 }
                 self.count_expansion(sym, span, kind, node, Vec::new());
-                // An implicit `{`, `}` or `$` acts like the character it was
-                // `\let` to (tex.web § 1063): `\bgroup` opens a group.
+                // An implicit `{`, `}` or `$` acts like the character it was `\let` to
+                // (tex.web § 1063): `\bgroup` opens a group.
                 self.do_character(Token::new(Tok::Cs(sym), span));
             }
         }
     }
 
-    /// tex.web § 370: expanding an undefined name, in the stomach or in any
-    /// expanding scan, is an error, and the name expands to nothing. `raise`
-    /// where the run's own path ends on it: a scan of text reads on.
+    /// tex.web § 370: expanding an undefined name is an error, and it expands to nothing. `raise`
+    /// where the run's own path ends on it; a scan of text reads on.
     pub(crate) fn undefined(&mut self, sym: Sym, span: Span, raise: bool) {
         let node = self.reference(sym, span);
         let kind = self.undefined_kind();
@@ -191,11 +183,9 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// An undefined name met here: [`MeaningKind::UndefinedApproximated`]
-    /// on a path that approximated since the paths parted, where the
-    /// engine's error is a possible one ([`Machine::certain_error`]). On an
-    /// arm no undecided conditional names (a joined value read apart) it is
-    /// TeX's in some runs.
+    /// An undefined name met here is [`MeaningKind::UndefinedApproximated`] on a path that approximated
+    /// since the paths parted: a possible error ([`Machine::certain_error`]). On an arm no undecided
+    /// conditional names (a joined value read apart) it is TeX's in some runs.
     pub(crate) fn undefined_kind(&mut self) -> MeaningKind {
         match (self.approximated || self.after_cut(), self.cds.is_empty() && self.on_paths()) {
             (true, _) => MeaningKind::UndefinedApproximated,
@@ -216,20 +206,17 @@ impl<'a> Machine<'a> {
         self.count_site(name, span, meaning, node, arguments, watch, |_| ());
     }
 
-    /// Whether the loop checks run at this call. A lone path that approximated nothing and took
-    /// no arm of a split runs as TeX runs it (an arm may hold unknown values its test did not
-    /// pin, so it is no run of TeX's): no check changes what it does but end a loop TeX never leaves (a cut, or
-    /// `endless-loop`). So they wait until the source has stood still for
-    /// `limits.loop_watch_after` steps. Then they watch in windows: the first
-    /// `1 / 2^`[`WATCH_SHARE`] of each doubling of that stretch, so a window spans more rounds
-    /// of a loop each time and one TeX never leaves is ended with the report of a watched run,
-    /// at most some constant factor of steps later. A long finite computation pays the checks
-    /// for that share only. [`Machine::charge`] bounds the line whatever they do. Paths apart,
-    /// an approximation, a package
-    /// being recorded, a pending loop cut or a call of `sym` open more than `recursion_depth`
-    /// times (a nesting recursion meets `expansion_depth` long before the source stood still)
-    /// watch at once. The sites then start over ([`LoopWatch::since`]): the rounds run
-    /// unwatched never reached them.
+    /// Whether the loop checks run at this call. A lone path that approximated nothing and took no arm
+    /// of a split runs as TeX runs it (an arm may hold unknown values its test did not pin, so it is no
+    /// run of TeX's). Checks may end a loop TeX never leaves (a cut, or `endless-loop`), so they wait
+    /// until the source has stood still for `limits.loop_watch_after` steps. Then they watch in windows:
+    /// the first `1 / 2^`[`WATCH_SHARE`] of each doubling of that stretch. A window spans more rounds of
+    /// a loop each time, so a loop TeX never leaves ends with a watched run's report, at most a constant
+    /// factor of steps later. A long finite computation pays the checks for that share only.
+    /// [`Machine::charge`] bounds the line whatever they do. Paths apart, an approximation, a package
+    /// being recorded, a pending loop cut or a call of `sym` open more than `recursion_depth` times (a
+    /// nesting recursion meets `expansion_depth` long before the source stood still) watch at once. The
+    /// sites then start over ([`LoopWatch::since`]): the rounds run unwatched never reached them.
     pub(super) fn watch_loops(&mut self, sym: Option<Sym>) -> bool {
         let (apart, files) = (self.on_paths(), self.file_calls.len());
         let (steps, w) = (self.out.steps, &mut self.loop_watch);
@@ -286,11 +273,9 @@ impl<'a> Machine<'a> {
         watch: bool,
         f: impl FnOnce(&Site) -> R,
     ) -> R {
-        // A join left the name undefined on some arm (env.rs `join`): it runs
-        // with the meaning it has elsewhere, and where it was undefined TeX
-        // stops here (tex.web § 370), as the conditionals its definitions
-        // hang on decide. A possible error, never a certain one.
-        // Only a new fact asks: a site met again keeps its first.
+        // A join left the name undefined on some arm (env.rs `join`): it runs with the meaning it has
+        // elsewhere. Where it is undefined TeX stops here (tex.web § 370), as the conditionals decide.
+        // A possible error, never a certain one. A site met again keeps its first fact.
         let fact_of = |m: &Self| match m.env.peek(name.0) {
             Some(b) if b.may.as_ref().is_some_and(|m| m.contains(&Meaning::Undefined)) && !meaning.undefined() => {
                 let graph = &m.out.graph;
@@ -305,9 +290,8 @@ impl<'a> Machine<'a> {
         self.note_use(calls::Use::Expansion(span, name, self.mode), 1);
         // Unwatched, the loop checks' counters stand ([`Machine::watch_loops`]).
         let progress = if watch { self.site_progress() } else { 0 };
-        // The macro whose text held the call, as its vertex was made: a list
-        // used up by the call's last token has ended since (tex.web § 390).
-        // Only a new fact needs it: a site met again keeps its first.
+        // The macro whose text held the call, as its vertex was made: a list used up by the call's last
+        // token has ended since (tex.web § 390). A site met again keeps its first fact.
         let within = |m: &Self| match node.and_then(|n| m.out.graph.vertex(n)) {
             Some(v) => v.within.and_then(|w| m.out.graph.vertex(w)).map(|w| w.name),
             None => m.within.last().map(|(sym, _)| *sym),
@@ -323,9 +307,8 @@ impl<'a> Machine<'a> {
             let tokenized = m.input.ahead_tokenized() || parameters();
             Expansion { name, span, package, node, meaning, within, arguments, cds, count, mode, depth, tokenized }
         };
-        // A site this run already had before a package being cached reached
-        // it: the package records the fact it would have made, for a run
-        // that does not have the site.
+        // A site the run had before a package was cached: the package records the fact it would make,
+        // for a run without the site.
         let earlier = self.package_capture.as_ref().filter(|_| reached).and_then(|capture| {
             let site = self.expansion_sites.get(&(span, name)).filter(|site| site.fact() < capture.expansions_start)?;
             let unmet = !capture.log.touched.contains_key(&(span, name));
@@ -345,14 +328,12 @@ impl<'a> Machine<'a> {
         // Unwatched, the lookup above has just missed it.
         if watch && let Some(site) = self.expansion_sites.get_mut(&(span, name)) {
             site.save((span, name), &mut self.undo, self.undo_mark, false);
-            // A loop re-expands one site while the source stands still
-            // (`\loop … \repeat`, expl3's mapping functions). A helper
-            // called again from a later line has made progress, so its
-            // count starts over — the per-site bound only bites a loop.
+            // A loop re-expands one site while the source stands still (`\loop … \repeat`, expl3's mapping
+            // functions). A helper called again from a later line made progress: its count starts over.
+            // The per-site bound only bites a loop.
             site.repeats = if site.progress == progress { site.repeats.saturating_add(1) } else { 1 };
-            // A recursion begins where no expansion of this name is open
-            // and the site starts a new run of repeats, or where the site
-            // was forgotten ([`Site::fresh`]): a cut never widens what was
+            // A recursion begins where no expansion of this name is open and the site starts a new run of
+            // repeats, or where the site was forgotten ([`Site::fresh`]). A cut never widens what was
             // written before it was met again.
             if (!active || site.progress == u64::MAX) && site.repeats == 1 {
                 site.recent = written;
@@ -416,9 +397,8 @@ impl<'a> Machine<'a> {
         self.expansion_sites.insert_get((span, name), Site { saved, ..Site::fresh(fact) });
     }
 
-    /// A conditional at `at` was evaluated: `taken` is the arm its test
-    /// selected, `None` when undecided.  Package code is left out, as a
-    /// cached package's run would not see it.
+    /// A conditional at `at` was evaluated: `taken` is the arm its test selected, `None` when undecided.
+    /// Package code is left out: a cached package's run would not see it.
     pub(crate) fn note_conditional(&mut self, name: Sym, at: Span, taken: Option<Option<u32>>) {
         if !self.packages.is_empty() {
             return;
@@ -430,8 +410,8 @@ impl<'a> Machine<'a> {
         });
     }
 
-    /// `f` on the conditional at `at`, as the run knows it and as a recording met it: a replay
-    /// adds what the recorded file met, not what was met before it.
+    /// `f` on the conditional at `at`, as the run knows it and as a recording met it. A replay adds what
+    /// the recorded file met, not what was met before it.
     pub(super) fn on_conditional(&mut self, name: Sym, at: Span, f: impl Fn(&mut Conditional)) {
         let on = |facts: &mut Vec<Conditional>, sites: &mut crate::fixed::LookupMap<Span, usize>| {
             let index = *sites.entry(at).or_insert_with(|| {
@@ -446,9 +426,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Where the undecided test of the conditional at `at` ended: the top
-    /// frame's next place, looked at without reading. A peek would give
-    /// the token back as a frame of its own, and loop keys see it.
+    /// Where the undecided test of the conditional at `at` ended: the top frame's next place, looked at
+    /// without reading. A peek would give the token back as a frame of its own, which loop keys see.
     pub(crate) fn note_test_end(&mut self, at: Span) {
         if !self.packages.is_empty() {
             return;
@@ -482,10 +461,9 @@ impl<'a> Machine<'a> {
         });
     }
 
-    /// `\pickup@font` over a font name with unknown parts (an unknown size,
-    /// family or shape): the font is some font of unknown metrics. Loading
-    /// `<enc>/<family>/…` would search every file name the unknown text
-    /// could spell, on every path.
+    /// `\pickup@font` over a font name with unknown parts (size, family or shape): the font has unknown
+    /// metrics. Loading `<enc>/<family>/…` would search every file name the unknown text could spell, on
+    /// every path.
     pub(super) fn unknown_font_pick(&mut self, sym: Sym, span: Span) -> bool {
         let (pick, name, load) = match self.font_watch.pick {
             Some(pair) => pair,
@@ -529,15 +507,12 @@ impl<'a> Machine<'a> {
         true
     }
 
-    /// A hash of a call's arguments and of the input left after them, the
-    /// number of input levels that input stands on, and the same hash of
-    /// its lowest `below` levels, if it has that many: what a call met a
-    /// level deeper would hash to if the input under it were unchanged.
-    /// A level is a list with tokens left, a file or a boundary; a used-up
-    /// list holds nothing a later read could meet.
-    /// A token list counts by its length and first [`SHAPE_TOKENS`] tokens.
-    /// Last, on an approximated path, the shape as [`Machine::vague_hash`]
-    /// sees it, if the arguments hold rests of unknown text: the call walks it.
+    /// A hash of a call's arguments and of the input after them, the number of input levels that input
+    /// stands on, and the same hash of its lowest `below` levels (if it has that many): what a call met
+    /// a level deeper would hash to if the input under it were unchanged. A level is a list with tokens
+    /// left, a file or a boundary; a used-up list holds nothing a later read could meet. A token list
+    /// counts by its length and first [`SHAPE_TOKENS`] tokens. On an approximated path with rests of
+    /// unknown text in the arguments, the shape is [`Machine::vague_hash`]'s: the call walks it.
     pub(super) fn call_shape_hash(
         &self,
         arguments: &[Vec<Token>],
@@ -551,9 +526,8 @@ impl<'a> Machine<'a> {
             a.iter().for_each(|t| h.write_u64(t.key_word()));
             walks |= vague && self.vague_hash(a, &mut v);
         }
-        // Each level's hash is chained onto the levels under it and kept with its frame
-        // ([`Shapes`]): only the frames read or pushed since the last call are hashed.
-        // The loose hashes chain and are kept the same way, filled by approximated calls.
+        // Each level's hash chains onto the levels under it and is kept with its frame ([`Shapes`]): only
+        // frames read or pushed since the last call are hashed. Loose hashes are kept the same way.
         let (mut shapes, mut loose) = self.input.shapes();
         for (i, frame) in self.input.iter().enumerate().skip(shapes.len()) {
             let (under, levels) = i.checked_sub(1).map_or((0, 0), |i| shapes[i]);
@@ -598,8 +572,8 @@ impl<'a> Machine<'a> {
                 };
                 loose.push((g.finish(), held || rests));
             }
-            // Rests waiting in the input count as walked: a loop that cut a call over unknown
-            // text meets fresh rests of the cut each round, though its arguments hold none.
+            // Rests waiting in the input count as walked: a loop cutting a call over unknown text meets fresh
+            // rests of the cut each round, though its arguments hold none.
             let (top, held) = loose.last().copied().unwrap_or_default();
             walks |= held;
             v.write_u64(top);
@@ -626,12 +600,11 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// The hash of what list `toks` holds from `pos` on: its length and first
-    /// [`SHAPE_TOKENS`] tokens, or with `loose` the window as [`Machine::vague_hash`] sees
-    /// it (without the length: a pile of rests in front grows every round), where it holds
-    /// rests. Memoized by list and position ([`Machine::shape_memo`]), by content, never by
-    /// address: the memo holds the list, so its address names this content.
-    /// Also whether the loose hash came from rests.
+    /// The hash of what list `toks` holds from `pos` on: its length and first [`SHAPE_TOKENS`] tokens,
+    /// or with `loose` the window [`Machine::vague_hash`] sees, without the length (a pile of rests in
+    /// front grows every round). Memoized by list and position ([`Machine::shape_memo`]) and by content,
+    /// never by address: the memo holds the list, so its address names this content. Also returns whether
+    /// the loose hash came from rests.
     fn list_shape(&self, toks: &Rc<[Token]>, pos: usize, loose: bool) -> (u64, bool) {
         use std::hash::{BuildHasher, Hash, Hasher};
         let slot = ((toks.as_ptr() as usize / 8) ^ pos.wrapping_mul(0x9e37)) % SHAPE_MEMO;
@@ -657,10 +630,9 @@ impl<'a> Machine<'a> {
         (vague.unwrap_or(entry.2), vague.is_some())
     }
 
-    /// Hashes `toks` into `v` as a loop over unknown text sees them: a rest
-    /// of unknown text by its class, never its serial (each round splits
-    /// off a fresh one), and a run of rests of one class as one. Whether
-    /// `toks` held a rest.
+    /// Hashes `toks` into `v` as a loop over unknown text sees them: a rest by its class, never its serial
+    /// (each round splits off a fresh one), and a run of rests of one class as one. Returns whether `toks`
+    /// held a rest.
     pub(super) fn vague_hash(&self, toks: &[Token], v: &mut impl std::hash::Hasher) -> bool {
         let (mut last, mut any) = (None, false);
         for t in toks {
@@ -685,15 +657,13 @@ impl<'a> Machine<'a> {
         Some(crate::engine::tex::NameHash.hash_one((class, tail.trim_start_matches(|c: char| c.is_ascii_digit()))))
     }
 
-    /// The one summary of a call: what it would expand to is unknown text,
-    /// and what the rounds before it assigned may hold anything of its
-    /// kind (tex.web § 366: the call is replaced by its expansion, so
-    /// dropping it would claim it expanded to nothing).
-    /// Whether the round since the last expansion at `key`, with the same
-    /// arguments, input and nesting and no file read, wrote the names the
-    /// round before it wrote, back to what they held then, and changed
-    /// nothing else: TeX is in the state it was in, though it assigned
-    /// (tex.web § 366). Notes this round's writes for the next.
+    /// The one summary of a call: its expansion is unknown text, and what the rounds before it assigned
+    /// may hold anything of its kind. tex.web § 366: the call is replaced by its expansion, so dropping it
+    /// would claim it expanded to nothing.
+    /// Whether the round since the last expansion at `key`, with the same arguments, input and nesting and
+    /// no file read, wrote the names the round before it wrote, back to what they held then, and changed
+    /// nothing else: TeX is in the state it was in, though it assigned (tex.web § 366). Notes this
+    /// round's writes for the next.
     pub(super) fn rewrites_last_round(
         &mut self,
         key: (Span, Sym),
@@ -724,9 +694,9 @@ impl<'a> Machine<'a> {
             then.extend(names.iter().map(|&s| (s, self.env.peek(s.0).cloned())));
             return false;
         }
-        // Rounds that change only numbers, in a row: past `recursion_depth` of them off TeX's
-        // own run the numbers widen (forced convergence), so a loop counting past every
-        // bound it tests meets its state again and ends as a cycle.
+        // Rounds that change only numbers, in a row: past `recursion_depth` of them, off TeX's own run, the
+        // numbers widen (forced convergence). A loop counting past every bound it tests meets its state
+        // again and ends as a cycle.
         let numbers = then.iter().zip(&names).all(|((a, x), &b)| {
             let now = self.env.peek(b.0);
             *a == b
@@ -761,7 +731,7 @@ impl<'a> Machine<'a> {
         if self.cfg.verbose >= 4 {
             crate::util::progress::note!("satex: call \\{} at {span:?} cut: {reason}", self.name(sym));
             {
-                // Print the open expansions, innermost first, with repeats counted, to show what a nesting cycles through.
+                // Print the open expansions, innermost first, with repeats counted.
                 let mut chain: Vec<(Sym, usize)> = Vec::new();
                 for f in &self.input {
                     if let Frame::Tokens { expanding: Some(s), .. } = f {
@@ -793,11 +763,9 @@ impl<'a> Machine<'a> {
             span,
             format!("\\{}: {reason}. What it would expand to and assign is not known", self.name(sym)),
         );
-        // A nesting recursion is cut back to where it began, but never past
-        // the current file. The text its rounds stacked up would only run
-        // after it returned, which it never does. Hitting `expansion_depth`
-        // is also reported as a limit. A call site that repeats without
-        // nesting is summarized like a loop.
+        // A nesting recursion is cut back to where it began, never past the current file: the text its
+        // rounds stacked would run only after it returned, which it never does. Hitting `expansion_depth`
+        // is also reported as a limit. A call site that repeats without nesting is summarized like a loop.
         if key == "expansion_depth" {
             self.limit_reached(key, span);
         }
@@ -812,9 +780,8 @@ impl<'a> Machine<'a> {
         }
         self.approximated = true;
         self.scratch.summarized.insert(span);
-        // The skipped rounds would write the same names as the rounds that ran,
-        // so widen only the names written since the recursion began. Writes
-        // before it, or undone by a closed group, are not the call's.
+        // The skipped rounds would write the names the rounds that ran did, so widen only the names written
+        // since the recursion began. Writes before it, or undone by a closed group, are not the call's.
         let mark = self.expansion_sites.get(&(span, sym)).map_or(0, |site| site.recent);
         self.widen_since(mark);
         self.taint_after_cut();
@@ -851,19 +818,16 @@ impl<'a> Machine<'a> {
         }
 
         self.end_calls_at_hop(sym, &m, span, head);
-        // Decide on widening before reading the arguments. Otherwise a cut
-        // tail-recursive loop would have already consumed the next round's
-        // tokens, and with them the rest of the file.
+        // Decide on widening before reading the arguments: a cut tail-recursive loop would otherwise have
+        // consumed the next round's tokens, and with them the rest of the file.
         self.end_used_up_lists();
         let watch = self.watch_loops(Some(sym));
         if watch {
             let depth = self.open_depth(sym);
-            // A round that finds the input under the last round read on (popped,
-            // replaced or read further) begins a new recursion: a cut widens only
-            // what was written since. The source line need not have moved.
-            // The repeat count only counts while the source position does not move.
-            // Otherwise a site that tripped once would stay tripped (it once stopped
-            // `\DeclareMathSymbol` after 32 calls).
+            // A round that finds the input under the last round read on (popped, replaced or read further)
+            // begins a new recursion: a cut widens only what was written since. The source line need not
+            // have moved. The repeat count counts only while the source position stays put; otherwise a site
+            // that tripped once stays tripped (it once stopped `\DeclareMathSymbol` after 32 calls).
             let progress = self.site_progress();
             let repeats = self.expansion_sites.get_mut(&(span, sym)).and_then(|site| {
                 if site.rest.under.0 != u32::MAX
@@ -878,10 +842,9 @@ impl<'a> Machine<'a> {
                 self.note_recent_site((span, sym), progress);
             }
             let site = repeats.unwrap_or(0);
-            // On an approximated path, a call site open more than `recursion_depth`
-            // times at once is a recursion over unknown values that nests instead
-            // of reading on, and no round would end it. With known values it runs
-            // as in TeX.
+            // On an approximated path, a call site open more than `recursion_depth` times at once is a
+            // recursion over unknown values that nests instead of reading on; no round would end it. With
+            // known values it runs as in TeX.
             let rounds = usize::from(self.limits.recursion_depth);
             if usize::from(depth) > rounds && self.approximated {
                 let graph = &self.out.graph;
@@ -938,9 +901,8 @@ impl<'a> Machine<'a> {
                 .collect();
             watch.bound(sym, &arguments, &delimited);
         }
-        // tex.web §§ 395-396: a runaway after a scan took unknown text to hold
-        // no delimiter refutes that arm, satex's own split: the other arm ended
-        // the argument in that text.
+        // tex.web §§ 395-396: a runaway after a scan that took unknown text to hold no delimiter refutes
+        // that arm (satex's own split). The other arm ended the argument in that text.
         if self.runaway != Runaway::No && std::mem::take(&mut self.arm_assumed) && self.may_refute(span) {
             self.runaway = Runaway::No;
             self.refute();
@@ -1038,9 +1000,8 @@ impl<'a> Machine<'a> {
             let visits = last.repeats;
 
             let depth = self.open_depth(sym);
-            // Compare this expansion's arguments with the last one at this site. A
-            // recursion that re-enters the same site without reading further only
-            // terminates if its arguments get smaller.
+            // Compare the arguments with the last ones at this site. A recursion re-entering the site without
+            // reading further terminates only if its arguments get smaller.
             let size: usize = arguments.iter().map(Vec::len).sum();
             let below = last.rest.levels;
             let (shape, levels, under, vague) = self.call_shape_hash(&arguments, below);
@@ -1059,18 +1020,15 @@ impl<'a> Machine<'a> {
                     let since = site.rest.assigned;
                     let rest = &mut *site.rest;
                     let outside = nest.0 >= rest.nest.0 && nest.1 >= rest.nest.1;
-                    // Deeper on the input stack, with the last round's input still
-                    // unread below what that round left on top, and nothing written
-                    // since: this round reads what the last one did and stacks the
-                    // same again (tex.web § 366).
+                    // Deeper on the input stack, with the last round's input still unread below what that round
+                    // left on top and nothing written since: this round stacks the same again (tex.web § 366).
                     let stacked = under == Some(rest.shape) && levels > rest.levels && rest.effective == effective;
-                    // At a shallower scan than the last round: nested scans are
-                    // unwinding (l3fp's `\__fp_fixed_div_int_pack:Nw` closes one
-                    // `\numexpr` each time), which ends with the scans. The count is
-                    // kept, so a recursion that dips between rounds still counts.
+                    // At a shallower scan than the last round, nested scans are unwinding (l3fp's
+                    // `\__fp_fixed_div_int_pack:Nw` closes one `\numexpr` each time) and end with the scans. The
+                    // count is kept, so a recursion that dips between rounds still counts.
                     let unwinding = self.step_depth < rest.scans;
-                    // Deeper in groups only counts inside the last round's innermost
-                    // group: a sibling path met the site in groups of its own.
+                    // Deeper in groups counts only inside the last round's innermost group: a sibling path met the
+                    // site in groups of its own.
                     let inside = self.env.group_id_at(rest.nest.1) == rest.group;
                     let grew = outside && inside && !unwinding && (stacked || rest.shape == shape && nest != rest.nest);
                     rest.deeper = if grew {
@@ -1126,11 +1084,9 @@ impl<'a> Machine<'a> {
                     span,
                     format!("\\{} meets the state it was in before: possible endless loop", self.name(sym)),
                 );
-                // A call in a loop's body (`\null` in `\@whilesw`) repeats with
-                // the loop, and cutting it leaves the loop running. The loop is
-                // the outermost expansion opened since this call's last round. A
-                // carrier that is not called again leaves the cut to the next
-                // round here.
+                // A call in a loop's body (`\null` in `\@whilesw`) repeats with the loop, and cutting it alone
+                // leaves the loop running. The loop is the outermost expansion opened since this call's last
+                // round. A carrier not called again leaves the cut to the next round here.
                 let carrier = self.loop_carrier(since);
                 match (alone, carrier) {
                     (true, Some(carrier)) if carrier != sym && cycled == u32::from(self.limits.cycle_after) => {
@@ -1148,14 +1104,12 @@ impl<'a> Machine<'a> {
                     (false, _) => return self.end_path(),
                 }
             }
-            // The state of the last round but for the rests of unknown text the
-            // call walks, `widen_after` rounds in a row: a loop over unknown text
-            // that need not fork. Cut like a loop (forced convergence), never an
-            // endless loop: TeX may end it.
-            // At least one repeat: `widen_after: 0` must not cut calls that never recurred.
-            // A call in a loop's body is cut through its loop, as above: cut alone, it is cut
-            // again each pass and the loop never ends (an `\ior_map_inline:Nn` over lines of
-            // unknown text).
+            // The state of the last round but for the rests of unknown text the call walks, `widen_after`
+            // rounds in a row: a loop over unknown text that need not fork. Cut like a loop (forced
+            // convergence), never an endless loop: TeX may end it.
+            // At least one repeat: `widen_after: 0` must not cut calls that never recurred. A call in a loop's
+            // body is cut through its loop: cut alone, it is cut again each pass and the loop never ends (an
+            // `\ior_map_inline:Nn` over lines of unknown text).
             let after = u32::from(self.limits.widen_after).max(1);
             if !flipped && vagued >= after {
                 match self.loop_carrier(since) {
@@ -1182,9 +1136,8 @@ impl<'a> Machine<'a> {
             let stuck = nesting
                 || (abandoned && visits > rounds && visits <= self.limits.site_expansions)
                 || (self_fixed_point && !shrinking && visits > rounds && visits <= self.limits.site_expansions);
-            // A recursion that assigns in every round escapes `repeats`, so also
-            // count rounds that read nothing new (tex.web § 366). The factor 16 was
-            // measured.
+            // A recursion assigning in every round escapes `repeats`, so count rounds that read nothing new
+            // too (tex.web § 366). The factor 16 was measured.
             let never_read = self.limits.site_expansions.saturating_mul(16);
             let spinning = self.approximated && unread > never_read;
             if depth >= self.limits.expansion_depth || visits > self.limits.site_expansions || stuck || spinning {
@@ -1207,9 +1160,8 @@ impl<'a> Machine<'a> {
                     _ if stuck => "recursion_depth",
                     _ => "site_expansions",
                 };
-                // Every round the same, in the same state, each on the last one's
-                // input: on a path TeX takes this never returns, and TeX's stacks
-                // overflow (tex.web § 94), a fatal error.
+                // Every round the same, in the same state, each on the last one's input: on a path TeX takes,
+                // this never returns and TeX's stacks overflow (tex.web § 94), a fatal error.
                 if nesting && stacked > u32::from(self.limits.widen_after) {
                     let msg = format!("TeX capacity exceeded, sorry (\\{} never returns)", self.name(sym));
                     // on TeX's own path, met with no approximation behind it, the run ends here as TeX's does
@@ -1225,8 +1177,7 @@ impl<'a> Machine<'a> {
             }
         }
 
-        // The detail is what this exact definition inserts; later definitions
-        // of the same name must not replace it.
+        // The detail is what this exact definition inserts. Later definitions of the name must not replace it.
         let interner = &self.out.interner;
         let inserts = (self.cfg.trace)
             .then(|| substitute(&m, &arguments, 512).map(|b| crate::engine::tex::detokenize(&b, interner)))
@@ -1242,10 +1193,9 @@ impl<'a> Machine<'a> {
                 arguments: arguments.iter().map(|a| text(a)).collect(),
             }));
         }
-        // The budget bounds what an expansion adds. Its arguments were already
-        // in the input (a `filecontents` line read from the file is one
-        // argument, however long), and each `#n` copies one.
-        // A text no longer than the budget stays within it whatever its copies hold.
+        // The budget bounds what an expansion adds. Its arguments are already in the input (a `filecontents`
+        // line is one argument, however long), and each `#n` copies one. A text no longer than the budget
+        // stays within it whatever its copies hold.
         let budget = self.cfg.limits.expansion_tokens;
         let limit = match m.replacement_text.len() <= budget {
             true => usize::MAX,
@@ -1287,8 +1237,8 @@ impl<'a> Machine<'a> {
             self.project_call = Some((sym, first.span));
         }
         if self.cfg.record_arguments {
-            // Only arguments the document wrote. Library calls would fill
-            // `limits.vertices` before the document is read.
+            // Only arguments the document wrote: library calls would fill `limits.vertices` before the
+            // document is read.
             for argument in arguments.iter().filter(|a| !a.is_empty()) {
                 let first = argument[0];
                 if !self.own_file(first.span.file) {
@@ -1307,8 +1257,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Whether `sym`'s expansion is a configured stub (`stubs:`): only while
-    /// its definition is not the document's own.
+    /// Whether `sym` is a configured stub (`stubs:`): only while its definition is not the document's own.
     pub(super) fn stubbed(&mut self, sym: Sym, definition: Option<NodeId>) -> bool {
         if self.cfg.stubs.is_empty() || self.building_kernel {
             return false;
@@ -1345,8 +1294,8 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// A stub (`stubs:`) in place of the expansion: the arguments are read
-    /// and recorded, the result left, and `sets` made unknown.
+    /// A stub (`stubs:`) in place of the expansion: arguments are read and recorded, the result left, and
+    /// `sets` unknown.
     pub(super) fn expand_stub(&mut self, sym: Sym, node: NodeId, span: Span) {
         use crate::engine::tex::ArgType;
         use crate::project::config::{StubKind, StubResult};
@@ -1446,8 +1395,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The unknown text a stub result stands for, typed with the narrowest
-    /// class the configuration names. `None` for a box.
+    /// The unknown text a stub result stands for, typed with the narrowest class the configuration names.
+    /// `None` for a box.
     pub(super) fn stub_text(&mut self, result: &crate::project::config::StubResult, span: Span) -> Option<Vec<Token>> {
         use crate::project::config::{StubKind, StubResult};
         let dimension = TextClass::NUMBER.union(TextClass::LETTER);
@@ -1480,8 +1429,8 @@ impl<'a> Machine<'a> {
         crate::engine::mode::Dim::range(lo, hi)
     }
 
-    /// One bound: a length register's current interval end, or a dimension
-    /// in `pt`, `bp`, `in`, `cm`, `mm` or `sp` (a bare number is `pt`).
+    /// One bound: a length register's current end, or a dimension in `pt`, `bp`, `in`, `cm`, `mm` or `sp`
+    /// (a bare number is `pt`).
     pub(super) fn stub_bound(&mut self, text: &str, low: bool) -> i64 {
         let max = crate::engine::value::MAX_DIMEN;
         let text = text.trim();
@@ -1530,8 +1479,8 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// The topmost input level that holds anything, with [`input_at`]'s mark of
-/// it: what the arguments of a call were read from.
+/// The topmost input level that holds anything (with [`input_at`]'s mark): what a call's arguments
+/// were read from.
 /// Whether `frame` is a level of the input: a list with tokens left, a file or a boundary.
 fn shape_level(frame: &Frame) -> bool {
     match frame {
@@ -1550,8 +1499,8 @@ fn input_mark(input: &Input) -> (u32, u64) {
     at.map_or((u32::MAX, 0), |i| (u32::try_from(i).unwrap_or(u32::MAX), input_at(input, i)))
 }
 
-/// Where input level `i` stands: its list and position. Changes when the
-/// level is read on, popped or replaced.
+/// Where input level `i` stands: its list and position. Changes when the level is read on, popped or
+/// replaced.
 fn input_at(input: &Input, i: usize) -> u64 {
     let (a, b) = match input.get(i) {
         Some(Frame::Tokens { toks, pos, .. }) => (toks.as_ptr() as usize, *pos),

@@ -5,8 +5,8 @@ use super::*;
 /// The names a machine holds, the first after the empty one whatever the engine. No file can
 /// spell the odd ones with the catcodes a run starts with.
 ///
-/// Those a learned run's writes are named by (`calls::HANDED`) are among them: made when one is
-/// first learned, they numbered every later name by how the calls before were run.
+/// Names a learned run's writes use (`calls::HANDED`) are among them: made when first learned,
+/// they numbered every later name by how the earlier calls ran.
 const FIRST_NAMES: [&str; 17] = [
     "\u{2}handed argument:0",
     "\u{2}handed argument:1",
@@ -493,9 +493,8 @@ impl<'a> Machine<'a> {
         analysis
     }
 
-    /// [`Machine::analyze`] without writing the checkpoints yet: the caller says its findings,
-    /// then stores them ([`Deferred::store`]). Written aside and renamed, so a process stopped
-    /// before it stores leaves the files whole.
+    /// [`Machine::analyze`] without writing the checkpoints yet; the caller stores them later
+    /// ([`Deferred::store`]). Written aside and renamed, so a stopped process leaves them whole.
     pub fn analyze_later(source: &str, path: Option<&Path>, cfg: &'a Config) -> (Analysis, Option<Deferred<'a>>) {
         use crate::caches::document::{Lookup, lookup};
         match lookup(source, path, cfg) {
@@ -509,11 +508,10 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// [`Machine::analyze_once`], and for a package or class that uses
-    /// names it never defines, once more after what the packages on disk
-    /// say it expects loaded (`load.expect_detect`), kept when that run
-    /// defines more of them. With `disk`, the build goes on from the checkpoints
-    /// the last process left and leaves its own ([`checkpoint::disk`]).
+    /// [`Machine::analyze_once`]. A package or class that uses names it never
+    /// defines runs once more, after what the packages on disk expect loaded
+    /// (`load.expect_detect`), kept when that run defines more. With `disk`, the
+    /// build resumes from the last process's checkpoints ([`checkpoint::disk`]).
     pub(super) fn analyze_expecting(
         source: &str,
         path: Option<&Path>,
@@ -595,12 +593,10 @@ impl<'a> Machine<'a> {
         (first, later)
     }
 
-    /// The build as latexmk runs it (challenge 11): runs of the document
-    /// until the files it reads back (`.aux`, `.toc`, ...) are what the run
-    /// before wrote. The files live in the overlay, never on disk. A run
-    /// resumes from the last checkpoint before the first read of a file
-    /// that changed. Past `limits.build_runs` the files that still change
-    /// are read as unknown text.
+    /// The build as latexmk runs it (challenge 11): runs until the files read back
+    /// (`.aux`, `.toc`, ...) match the run before. The files live in the overlay,
+    /// never on disk. A run resumes from the last checkpoint before the first read
+    /// of a changed file. Past `limits.build_runs`, still changing files are read as unknown text.
     pub fn analyze_build(source: &str, path: Option<&Path>, cfg: &'a Config) -> Analysis {
         match path.filter(|_| cfg.limits.build_runs > 1) {
             Some(path) => Machine::build(&mut checkpoint::Checkpoints::new(cfg), source, path, cfg, false),
@@ -609,9 +605,8 @@ impl<'a> Machine<'a> {
     }
 
     /// [`Machine::analyze_build`] from `checkpoints`. With `keep`, they hold the build's
-    /// files, so the next build of an edit starts from them (the language server's).
-    /// The overlay has them only while the build goes: another document's run, or this file's once
-    /// it is no document, would read them as files of the project.
+    /// files for the next build of an edit (the language server's). The overlay has
+    /// them only while the build runs, else another run would read them as project files.
     pub fn build(
         checkpoints: &mut checkpoint::Checkpoints<'a>,
         source: &str,
@@ -630,10 +625,9 @@ impl<'a> Machine<'a> {
         // Each file's line keys the last run changed ([`line_changes`]).
         let mut moved: HashMap<PathBuf, HashSet<String>> = HashMap::default();
         let mut run = 1;
-        // `limits.seconds` bounds the build, not each run: a run starts only
-        // while the time left would let one more as long as the last finish.
-        // The clock starts once the first run has its kernel in place.
-        // Package caching is one-time work, no part of the budget ([`Analysis::caching`]).
+        // `limits.seconds` bounds the build, not each run: a run starts only if
+        // the time left fits one as long as the last. The clock starts once the
+        // kernel is in place. Package caching is no part of the budget ([`Analysis::caching`]).
         (checkpoints.build_started, checkpoints.build_caching) = (None, std::time::Duration::ZERO);
         checkpoints.least = if keep { 0 } else { cfg.cache.rejoin_steps };
         let elapsed = |c: &Checkpoints| {
@@ -686,9 +680,8 @@ impl<'a> Machine<'a> {
             CUT_NOW.set(false);
             laps.lap("run");
             analysis.build_runs = run;
-            // A `.bbl` the run made itself when it looked for one ([`Machine::early_tool_file`]) is
-            // the build's. One the run then did not read is no file of this run: gone, so the one
-            // made below from the whole run counts as new, as it did before runs made any.
+            // A `.bbl` the run made when it looked for one ([`Machine::early_tool_file`]) is
+            // the build's. One the run did not read is gone, so the one made below counts as new.
             if let Some(at) = early.filter(|at| crate::project::overlay::holds(at)) {
                 placed.push(at.clone());
                 if !analysis.files.iter().any(|f| Path::new(&f.path).components().eq(at.components())) {
@@ -760,12 +753,10 @@ impl<'a> Machine<'a> {
             // the run started with the earlier runs' caching ([`Checkpoints::build_caching`])
             checkpoints.build_caching = analysis.caching;
             let took = elapsed(checkpoints).saturating_sub(before);
-            // What this run read that a build file defines: the keys it
-            // referenced (`\ref` tests `\r@⟨key⟩`) and the macros it expanded
-            // (`\@abspage@last` at each shipout) or defined (a note column's
-            // `\slnc@note`, for the lines its read loop would execute). A
-            // changed line naming none of them changes nothing the run depends on.
-            // Built for the first changed line: a run that left its files as they were asks for neither.
+            // What the run read or defined that a build file defines: keys (`\ref`
+            // tests `\r@⟨key⟩`), expanded macros (`\@abspage@last`), and defined ones
+            // (`\slnc@note`, for lines its read loop would run). A changed line naming none of them changes nothing the run depends on.
+            // Built for the first changed line only.
             let referenced = std::cell::LazyCell::new(|| -> crate::fixed::HashSet<String> {
                 let read = |o: &&Occurrence| matches!(o.kind, OccKind::Ref | OccKind::Cite | OccKind::KeyUse);
                 analysis.facts.occurrences.iter().filter(read).map(|o| format!("{{{}}}", o.key)).collect()
@@ -822,15 +813,11 @@ impl<'a> Machine<'a> {
                         looked.iter().any(|p| p.components().eq(at.components()))
                             && (missing(&at) && !new.trim().is_empty() || others(old, new) || matters(old, new))
                     });
-                    // A line a rerun changed again (a label's page that moves on),
-                    // or anything before the last run, is read as the join of both
-                    // texts: a widening, so the build settles. The first run read no
-                    // file, so its lines changing is the usual second run. Lines only
-                    // added (`\bibcite`), or changed once (a width measured from a list
-                    // the run before renumbered), stay exact. Once widened, a file is only
-                    // joined, so its text only grows. A file the build before left joined stays
-                    // so: this build's first run read the join, and a text the join holds ends
-                    // the build as it ended that one.
+                    // A line changed again by a rerun (a label's page that moves on) is
+                    // read as the join of both texts: a widening, so the build settles.
+                    // Lines only added (`\bibcite`) or changed once stay exact. A widened
+                    // file is only joined, so its text only grows; a file the build before
+                    // left joined stays so, and the build ends as that one did.
                     let left_joined = || run == first && now.as_deref().is_some_and(joined);
                     let changes = text.as_ref().map(|t| line_changes(now.as_deref().unwrap_or_default(), t));
                     let before = moved.insert(at.clone(), changes.clone().unwrap_or_default()).unwrap_or_default();
@@ -928,10 +915,9 @@ impl<'a> Machine<'a> {
                 });
                 break analysis;
             }
-            // A rerun of build files this run read may rejoin this run's states past their reads
-            // ([`Machine::rejoin`]): it costs the stretches it cannot skip, not this run's time.
-            // It starts while time is left. A cut ends it soundly: the report is this run's,
-            // and a later process goes on from the files.
+            // A rerun of the files this run read may rejoin its states ([`Machine::rejoin`]),
+            // costing only the stretches it cannot skip. A cut ends it soundly: the report
+            // is this run's, and a later process goes on from the files.
             let rejoins = cfg.cache.rejoin && changed.iter().filter(|c| c.2).all(|(at, ..)| !missing(at));
             let names = changed.iter().filter(|c| c.2).filter_map(|(at, ..)| at.file_name());
             crate::util::progress::again(&names.map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>());
@@ -964,10 +950,9 @@ impl<'a> Machine<'a> {
                 hear(&analysis);
             }
             run += 1;
-            // Its tables would stay beside the next run's: only its files are kept, to run it
-            // again should the next run stop. Where the time left holds no two runs as long as
-            // this one, the next may stop at the time limit and leave none for this one again:
-            // the run is kept encoded.
+            // Its tables would stay beside the next run's, so only its files are kept, to
+            // run it again should the next stop. If the time left cannot hold two runs as
+            // long as this one, the run is kept encoded.
             let clock = std::time::Instant::now();
             complete = match cfg.limits.seconds > 0 && elapsed(checkpoints) + took * 2 >= budget {
                 true => Report::keep(analysis, cfg.verbose >= 2),
@@ -1014,9 +999,8 @@ impl<'a> Machine<'a> {
         gone
     }
 
-    /// Build run `run` once more, from the files it read ([`Report::Files`]): `undo` holds the
-    /// files as they were before each run since, the latest run first. The runs left the
-    /// files as they are now, and so does this one. Its time is its own: the build's may be up.
+    /// Build run `run` once more, from the files it read ([`Report::Files`]). `undo` holds the
+    /// files as before each later run, latest first. Its time is its own, not the build's.
     fn run_again(
         checkpoints: &mut checkpoint::Checkpoints<'a>,
         source: &str,
@@ -1076,11 +1060,10 @@ impl<'a> Machine<'a> {
         Some(base.join(path.file_stem()?).with_extension("bbl"))
     }
 
-    /// The build's `.bbl`, made when its first run looks for it, from what the run cited so
-    /// far: where `\bibliography` stands after the citations, the bibliography tool's input
-    /// is complete, so the run that writes the citations reads their entries too and the
-    /// build needs a run less. At the run's end the build makes the file from the whole run
-    /// and compares: a citation that came later changes it, and the build goes round again.
+    /// The build's `.bbl`, made when its first run looks for it, from the citations so far.
+    /// Where `\bibliography` stands after the citations, the tool's input is complete, so
+    /// the build needs a run less. At the run's end the file is made from the whole run and
+    /// compared: a later citation changes it, and the build goes round again.
     pub(crate) fn early_tool_file(&mut self, name: &str) {
         let name = name.trim();
         if self.building_kernel
@@ -1168,9 +1151,9 @@ impl<'a> Machine<'a> {
         Some((at, Some(text)))
     }
 
-    /// The `.ind` makeindex would make from the `.idx` the run wrote, in its default style:
-    /// entries sorted by their sort key (`key@shown`), sub-entries after `!`, the pages of one
-    /// entry merged, a page's format after `|` (`|textbf`). None without index entries.
+    /// The `.ind` makeindex makes from the `.idx` the run wrote, in its default style:
+    /// sorted by sort key (`key@shown`), sub-entries after `!`, one entry's pages merged,
+    /// a page format after `|` (`|textbf`). None without index entries.
     pub(super) fn virtual_ind(analysis: &Analysis, path: &Path) -> Option<(PathBuf, Option<String>)> {
         let at = path.with_extension("ind");
         let idx = analysis.written.iter().find(|(name, _)| name.ends_with(".idx")).and_then(|(_, t)| t.as_deref());
@@ -1266,9 +1249,8 @@ impl<'a> Machine<'a> {
         let literate = path.and_then(crate::project::literate::Literate::of);
         let stripped = (literate == Some(crate::project::literate::Literate::Dtx))
             .then(|| crate::project::literate::code_view(source, &crate::project::literate::Guards::AllButDriver));
-        // The magic comments and what the plugins read stay with the file as
-        // it was written: they live in comment lines, which is where a `.dtx`
-        // keeps its documentation.
+        // Magic comments stay with the file as written: they live in comment lines,
+        // where a `.dtx` keeps its documentation.
         let code = stripped.as_deref().unwrap_or(source);
         m.out.timings.start(Phase::Discovery);
         m.out.distribution = m.resolver.distribution().clone();
@@ -1319,13 +1301,11 @@ impl<'a> Machine<'a> {
         m.install_ambient();
         m.env.sets = set_limits(&m.cfg.limits);
         // What the kernel wrote (latex.ltx's `texsys.aux` holds the clock) is the
-        // format build's, not the document's: kept, it made every package cache
-        // root differ from one minute to the next.
+        // format build's: kept, it made every package cache root differ per minute.
         m.outputs = Rc::default();
-        // Building the kernel is its own phase and happens once, so the
-        // document's time budget starts once the format is in place. A cold
-        // run charging it to the document reported a `budget-exhausted` gap
-        // a warm run never had.
+        // Building the kernel happens once and is its own phase: the document's
+        // budget starts once the format is in place. Charging it to the document
+        // reported a `budget-exhausted` gap that warm runs never had.
         m.started = std::time::Instant::now();
         // The engine's `-interaction` overrides what the format dumped
         // (tex.web § 1337).
@@ -1359,9 +1339,8 @@ impl<'a> Machine<'a> {
         if around.is_none() {
             m.push_expected(kind);
         }
-        // tex.web § 1337: `\everyjob` is read first, after the format is in
-        // place: what it sets from the clock (expl3's `\c_sys_year_int`) is
-        // the run's, not the kernel cache's.
+        // tex.web § 1337: `\everyjob` runs after the format is in place, so what it
+        // sets from the clock (expl3's `\c_sys_year_int`) is the run's, not the cache's.
         let job = m.intern("everyjob");
         if let crate::engine::value::Value::Toks(toks) = m.env.value(job)
             && !toks.is_empty()
@@ -1492,13 +1471,10 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// The field name and the internal macro `\title`, `\author` and `\date`
-    /// store their argument in. Rendered through hyperref's
-    /// `\pdfstringdef` when loaded, which expands what it can and drops
-    /// what only sets type; `Metadata::source` keeps the raw token list.
-    /// `\maketitle` reads them inside the document body, so satex renders
-    /// each as it is set: a macro the body defines is still defined then,
-    /// gone once the environment closes.
+    /// The field name and the internal macro (`\title`, `\author`, `\date`) store the
+    /// argument in. Rendered through hyperref's `\pdfstringdef` when loaded, which drops
+    /// what only sets type; `Metadata::source` keeps the raw tokens. `\maketitle` reads
+    /// them inside the body, so each is rendered as it is set, while the body's macros are defined.
     pub(super) const METADATA: [(&'static str, &'static str); 3] =
         [("title", "@title"), ("author", "@author"), ("date", "@date")];
 
@@ -1556,11 +1532,9 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// The document-properties form of a token list.  With hyperref loaded
-    /// its own `\pdfstringdef\⟨cs⟩{⟨text⟩}` makes it (hyperref manual,
-    /// "PDF strings"), and `\⟨cs⟩` is read back.  Without it the list is
-    /// expanded, and what is left of it as characters is the text. Run it
-    /// [`Machine::aside`]: it changes the state.
+    /// The document-properties form of a token list: hyperref's `\pdfstringdef\⟨cs⟩{⟨text⟩}`
+    /// (hyperref manual, "PDF strings") makes it when loaded, else the expanded list's
+    /// characters. Run it in [`Machine::aside`]: it changes the state.
     pub(super) fn expand_as_pdf_string(&mut self, tokens: &[Token], span: Span) -> Vec<Token> {
         // hyperref's PDF string, else what LaTeX writes text with
         // (`\protected@edef`, `\protect` as `\noexpand`): a robust `\\`
@@ -1593,13 +1567,9 @@ impl<'a> Machine<'a> {
         expanded
     }
 
-    /// The text an expanded token list contributes to a PDF string.
-    ///
-    /// A PDF string holds characters, so that is what survives: letters,
-    /// other characters and spaces. Everything else sets type rather than
-    /// text and hyperref removes it after expanding what it can
-    /// (hyperref.sty, `\HyPsd@CheckCatcodes`). Math is dropped with its
-    /// delimiters, since a formula is not text either.
+    /// The text an expanded token list contributes to a PDF string: its characters
+    /// and spaces. Other commands set type, and hyperref removes them after
+    /// expanding what it can (hyperref.sty, `\HyPsd@CheckCatcodes`). Math goes with its delimiters.
     pub(super) fn pdf_string_text(&self, tokens: &[Token]) -> String {
         let mut out = String::new();
         let mut i = 0;
@@ -1632,8 +1602,8 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// What the process spent so far, as `/proc/self/stat` counts it (Linux): CPU seconds (user
-/// and system), page faults (minor and major) and resident bytes. Said per build run at `-v`.
+/// What the process spent so far, from `/proc/self/stat` (Linux): CPU seconds, page faults
+/// and resident bytes. Reported per build run at `-v`.
 #[derive(Default)]
 struct RunStat {
     cpu: f64,
@@ -1644,7 +1614,7 @@ struct RunStat {
 impl RunStat {
     fn now() -> Option<RunStat> {
         let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
-        // Fields after the command name, which may hold spaces: state is field 3 of proc(5).
+        // Fields after the command name (which may hold spaces); state is field 3 of proc(5).
         let at = |i: usize| stat.rsplit_once(')')?.1.split_whitespace().nth(i - 3)?.parse::<u64>().ok();
         let (minor, major, user, system) = (at(10)?, at(12)?, at(14)?, at(15)?);
         // Clock ticks: USER_HZ is 100 on every Linux ABI.

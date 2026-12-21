@@ -11,12 +11,12 @@ use crate::engine::tex::{Span, Sym};
 /// In a kept edge, the call the run was charged to: a replay's own. No graph has so many vertices.
 const CALLER: NodeId = NodeId(u32::MAX);
 
-/// The run's own call where that is another: a replay's is its own. In no [`Part`], as the runs
-/// that share one are other calls.
+/// The run's own call where that is another; a replay's is its own. In no [`Part`]: runs that share one
+/// are other calls.
 const OWN: NodeId = NodeId(u32::MAX - 1);
 
-/// The call the run's own was made in, where that is another than both: a global assignment at the
-/// end of the run's text is its effect. As [`OWN`] in no [`Part`].
+/// The call the run's own was made in, if another: a global assignment at the run's end is its effect.
+/// As [`OWN`] in no [`Part`].
 const OUTER: NodeId = NodeId(u32::MAX - 2);
 
 /// An edge of a run, its ends vertices or the [`CALLER`].
@@ -73,8 +73,8 @@ impl Names {
     }
 }
 
-/// The edges of a run, with those of the effects replayed in it: shared, not copied,
-/// so keeping an effect costs what its own run added.
+/// The edges of a run and of the effects replayed in it. Shared, not copied: keeping an effect costs
+/// what its own run added.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Edges {
     /// In the order made, until they are [`Sorted`]: the same list then, held once.
@@ -100,14 +100,12 @@ struct Edges {
 /// The own edges of some [`Edges`] by what they hang on.
 #[derive(Debug)]
 struct Sorted {
-    /// First those that hang on no caller, so a graph needs them once, then those that do, then
-    /// those of a vertex made at the caller's own place ([`Edges::place`]).
+    /// Those hanging on no caller first, so a graph needs them once, then the others, then those of a vertex made at the caller's place ([`Edges::place`]).
     own: Rc<[Charge]>,
     ends: [u32; 2],
     /// [`spot`]s of its vertices, its parts' too, but for those at `place`.
     spots: u64,
-    /// Apart, if `own` has others: all with no end at a token of the call's file, which a replay
-    /// may have elsewhere.
+    /// Apart, if `own` has others: those with no end at a token of the call's file, which a replay may place elsewhere.
     rest: Option<Part>,
 }
 
@@ -125,8 +123,7 @@ struct Again {
 /// So many edges at least are worth a part.
 const SHARED: usize = 8;
 
-/// A graph ([`CallLog::graph`]), one stretch of it in which one call was charged, and where the
-/// document's call stands: meanwhile no other call ran a definition, so what was charged stays.
+/// A graph ([`CallLog::graph`]) and one stretch of it in which one call was charged, with where the document's call stands. Meanwhile no other call ran a definition, so the charge stays.
 type Turn = (u64, u64, Span);
 
 /// Parts deeper than this are copied: what walks them does so by recursion.
@@ -152,8 +149,8 @@ impl Part {
     }
 }
 
-/// A bit for where a vertex of a run stands, whose call stands at `place`: few of the bits are
-/// taken, as only what stands in the call's file has one by its line.
+/// A bit for where a vertex of a run stands, given the call's `place`. Few bits are taken: only what
+/// stands in the call's file has one, by line.
 fn spot(place: Span, at: Span) -> u64 {
     match at.file == place.file {
         true => 1 << (at.line % 60),
@@ -275,8 +272,7 @@ impl Edges {
                 edges.dedup();
                 edges
             });
-            // One entry per vertex, with all its kinds: [`super::edges::Edges::add_all`] looks
-            // only for those the row had before.
+            // One entry per vertex, all its kinds: [`super::edges::Edges::add_all`] looks only at those the row had before.
             let mut row: Vec<(NodeId, EdgeKind)> = Vec::with_capacity(out.len());
             for (_, to, kind) in out {
                 let kind = EdgeKind(kind.0 & !EdgeKind::MENTION.0);
@@ -297,8 +293,7 @@ impl Edges {
     }
 }
 
-/// When a kept effect's links were made last and what they found, then each definition the first
-/// so many of them read, once.
+/// When a kept effect's links were made last, what they found, and each definition the first so many read.
 #[derive(Debug, Default, Clone)]
 struct LastRead(Turn, Reading, Option<(usize, Box<[NodeId]>)>);
 
@@ -319,8 +314,7 @@ struct Heads {
 /// What a run added to the graph. An entry twice does no harm: an edge is added once.
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CallEdges {
-    /// The names it read before it wrote them: a replay reads the definitions in force at its
-    /// own place (equal values are not one definition).
+    /// The names read before written: a replay reads the definitions in force at its own place (equal values are not one definition).
     links: RefCell<Rc<[(NodeId, Sym, EdgeKind)]>>,
     /// The definitions it ran, and how often.
     makers: RefCell<Rc<[(NodeId, u32)]>>,
@@ -337,8 +331,7 @@ pub(crate) struct CallEdges {
 }
 
 impl CallEdges {
-    /// Whether a replay adds the same to the graph by both. Where the runs' calls stood counts only
-    /// if a vertex stands there: a replay has that one at its own call.
+    /// Whether a replay adds the same to the graph by both. Where the runs' calls stood counts only if a vertex stands there.
     pub(crate) fn alike(&self, other: &CallEdges, graph: &DependencyGraph) -> bool {
         let links = |e: &CallEdges| {
             let mut all = e.links.borrow().to_vec();
@@ -377,8 +370,7 @@ impl CallEdges {
             + size_of_val(&edges.parts[..])
     }
 
-    /// Whether a replay knows the call each edge hangs on where a run's own call and the one around it
-    /// are the one charged, or not, as in `one`: an effect on a call that was both tells not which.
+    /// Whether a replay knows the call each edge hangs on, where a run's own call and the one around it are the same charged call, as in `one`: an effect on a call that was both does not say which.
     pub(crate) fn fits(&self, one: [bool; 2]) -> bool {
         !self.edges.0.side || self.one == one
     }
@@ -440,9 +432,7 @@ pub(crate) struct LogMark {
 /// How many slots the tables of entries logged lately have.
 const LATELY: usize = 1 << 10;
 
-/// What the graph gets while calls are recorded, one log for all open records: each remembers
-/// where the log stood when it began ([`CallLog::open`]). An entry the innermost record holds
-/// already is not logged again, so a loop's log grows by what is new.
+/// What the graph gets while calls are recorded: one log for all open records, each remembering where the log stood when it began ([`CallLog::open`]). An entry the innermost record holds is not logged again, so a loop's log grows by what is new.
 #[derive(Debug)]
 pub(crate) struct CallLog {
     on: bool,
@@ -599,9 +589,7 @@ impl CallLog {
         }
     }
 
-    /// What a record opened at `mark` holds, charged to `reader`. Names written after the
-    /// assignment `began` are the run's own, and what hangs on a vertex at its arguments' tokens, `gone` for
-    /// a replay, is apart. `calls` are the run's own and the one around it. `None` where another graph took over meanwhile.
+    /// What a record opened at `mark` holds, charged to `reader`. Names written after the assignment `began` are the run's own. What hangs on a vertex at its arguments' tokens (`gone` for a replay) is apart. `calls` are the run's own and the one around it. `None` where another graph took over meanwhile.
     pub(crate) fn since(
         &mut self,
         mark: LogMark,

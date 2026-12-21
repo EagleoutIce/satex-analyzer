@@ -1,7 +1,5 @@
-//! Directives in the document's comments: `%\satex@assert{…}`,
-//! `%\satex@assume{…}`, `%\satex@configure{…}` and `%\satex@scratch{…}`. TeX skips them. The run
-//! checks or assumes a condition, or changes a setting, where it reads them
-//! (doc/src/wiki/lints.md.in, "Assertions").
+//! Directives in document comments (`%\satex@assert{…}`, `@assume`, `@configure`, `@scratch`) that TeX skips.
+//! The run checks or assumes a condition, or changes a setting, where it reads them (doc/src/wiki/lints.md.in, "Assertions").
 
 use super::*;
 use crate::engine::builtins::Cond;
@@ -99,13 +97,11 @@ struct Atom {
 }
 
 impl Machine<'_> {
-    /// Runs the directives the reader passed in a user's file before
-    /// `token`. `token` is put back and read after them.
+    /// Runs the directives the reader passed before `token`, which is put back and read after them.
     pub(super) fn run_directives(&mut self, token: Token) -> bool {
         self.restore_settings();
-        // A lookahead or an argument may have read past the comment, but the
-        // directive still runs before the next token. Check read-only first,
-        // since a mutable borrow of a shared frame copies it.
+        // A lookahead may have read past the comment, but the directive still runs before the next token.
+        // Check read-only first: a mutable borrow of a shared frame copies it.
         let none = |f: &Frame| matches!(f, Frame::File { mouth, .. } if mouth.directives.is_empty());
         let top_file = || self.input.iter().rev().find(|f| matches!(f, Frame::File { .. }));
         // Asked per step: while no directive was ever made, the walk down the stack finds none.
@@ -128,8 +124,7 @@ impl Machine<'_> {
         true
     }
 
-    /// A file ended with directives the main loop has not run yet. Hand them
-    /// to the enclosing file, or run them now at the end of the main file.
+    /// A file ended with directives not yet run: hand them to the enclosing file, or run them at the end of the main file.
     pub(super) fn pass_directives_on(&mut self, mouth: &mut Mouth) {
         if mouth.directives.is_empty() {
             return;

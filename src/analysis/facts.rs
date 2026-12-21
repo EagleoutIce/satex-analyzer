@@ -7,8 +7,7 @@ use crate::engine::builtins::{DefMode, LoadKind, OccKind};
 use crate::engine::env::NodeId;
 use crate::engine::tex::{FileId, MacroDef, Span, Sym, Token};
 
-/// A name an expl3 module function took as its variable, where the user's
-/// file passed it.
+/// A name an expl3 module function took as its variable, passed by the user's file.
 #[derive(PartialEq, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct VarUse {
     pub name: Sym,
@@ -18,8 +17,7 @@ pub struct VarUse {
     pub span: Span,
 }
 
-/// One `\def`-family definition or assignment the run observed: what name,
-/// by which command, with what meaning. Part of [`Facts::defs`].
+/// A `\def`-family definition or assignment the run observed. Part of [`Facts::defs`].
 #[derive(PartialEq, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Definition {
     pub name: Sym,
@@ -38,29 +36,21 @@ pub struct Definition {
     pub redefines: bool,
     pub certain: bool,
     pub cds: Vec<ControlDep>,
-    /// The environments open when this definition was made, outermost
-    /// first (`\@currenvir` at the time, generalized to the whole stack):
-    /// empty outside any environment.  What `explain` groups a name's
-    /// distinct meanings by, alongside `depth`/`global` for group nesting.
+    /// The environments open at the definition, outermost first (`\@currenvir`, generalized to the whole stack).
+    /// What `explain` groups a name's meanings by.
     #[serde(with = "crate::fixed::shared")]
     pub context: Rc<[Sym]>,
-    /// The macro expanding right when this definition was made, innermost
-    /// (`Machine::within`'s top), when there was one: `\list` for `\list`'s
-    /// own `\def\@itemlabel{#1}`, re-run at the same source site by every
-    /// environment built on it.  What `explain` derives "which environments
-    /// reach this" from, generically, instead of the raw environment stack.
+    /// The macro expanding at the definition, innermost (`Machine::within`'s top): `\list` for its own
+    /// `\def\@itemlabel{#1}`, re-run by every environment built on it. What `explain` derives
+    /// "which environments reach this" from.
     pub via: Option<Sym>,
-    /// The name is a token the document's own files hold (tex.web § 1215,
-    /// `get_r_token`): written there, or built by a `\csname` written
-    /// there.  A name package code builds for the document is not.
+    /// The name is a token the document's files hold (tex.web § 1215, `get_r_token`): written there,
+    /// or built by a `\csname` written there. Not one package code builds.
     pub spelled: bool,
-    /// The definition is part of the text the file's current call reads: a
-    /// statement on the file's own path, not a line of a macro body that
-    /// runs per call.
+    /// On the file's own path, not in a macro body that runs per call.
     pub stated: bool,
-    /// The site this fact is recorded under: the defining command's, also
-    /// where `span` shows the name (`Machine::def_command`). A cache
-    /// replays it under the same site, so cold and served runs agree.
+    /// The defining command's site (`Machine::def_command`), which a cache replays so cold and
+    /// served runs agree.
     pub key: Span,
 }
 
@@ -69,8 +59,8 @@ impl Definition {
         self.mac.as_ref().map_or(0, |m| m.arity())
     }
 
-    /// A site's definition run again: certain only if every run was, its latest text.
-    /// Writes only a change, so a chunk a checkpoint shares stays shared.
+    /// A site's definition run again: certain only if every run was. Writes only a change, so a
+    /// shared chunk stays shared.
     pub fn rerun(defs: &mut crate::fixed::Chunked<Definition>, i: usize, certain: bool, mac: Option<Rc<MacroDef>>) {
         let same = |d: &Definition| match (&d.mac, &mac) {
             (Some(a), Some(b)) => Rc::ptr_eq(a, b),
@@ -85,11 +75,9 @@ impl Definition {
     }
 }
 
-/// One `\errmessage`-family error a real call in the run raised, while
-/// `name` was on the call stack (`Machine::within`): what `explain` shows
-/// beside a probed error for a meaning that only misbehaves in some
-/// contexts (`\item` outside a list, say), found by running the document,
-/// not guessed from a table of names.
+/// A `\errmessage`-family error a real call raised while `name` was on the call stack
+/// (`Machine::within`). `explain` shows it beside a probed error, for a meaning that misbehaves
+/// only in some contexts (`\item` outside a list).
 #[derive(PartialEq, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RaisedError {
     pub name: Sym,
@@ -108,9 +96,7 @@ impl RaisedError {
     }
 }
 
-/// The kind of meaning an [`Expansion`] found at its control sequence:
-/// primitive, macro, register, character, undefined, or merely known to
-/// exist ([`crate::engine::tex::Meaning::Unknown`]).
+/// The meaning an [`Expansion`] found at its control sequence.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum MeaningKind {
     Primitive,
@@ -118,11 +104,9 @@ pub enum MeaningKind {
     Register,
     Char,
     Undefined,
-    /// Undefined, met on a path the analysis approximated since the paths
-    /// parted: TeX may never expand it there.
+    /// Undefined on a path the analysis approximated: TeX may never expand it there.
     UndefinedApproximated,
-    /// Undefined, met on an arm no undecided conditional names (a joined
-    /// value read apart): some runs expand it there.
+    /// Undefined on an arm no undecided conditional names: some runs expand it.
     UndefinedOnArm,
     Unknown,
 }
@@ -147,9 +131,7 @@ impl MeaningKind {
     }
 }
 
-/// One control sequence expanded or executed: its [`MeaningKind`], the
-/// arguments it took, and how many times the site fired. Part of
-/// [`Facts::expansions`].
+/// A control sequence expanded or executed. Part of [`Facts::expansions`].
 #[derive(PartialEq, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Expansion {
     pub name: Sym,
@@ -165,8 +147,7 @@ pub struct Expansion {
     pub mode: crate::engine::mode::Modes,
     /// The group level at the first use; 0 for one a package cache replays.
     pub depth: u16,
-    /// What the call read was tokens before it ran (its parameters, a list it stands in): a
-    /// catcode change it makes, as `\url`'s, cannot reach it. Of the first use.
+    /// The call read tokens before it ran, so a catcode change it makes (as `\url`'s) cannot reach it.
     #[serde(default)]
     pub tokenized: bool,
 }
@@ -220,8 +201,7 @@ pub struct Load {
     pub depth: u16,
     /// Made on every path: no undecided conditional encloses it.
     pub certain: bool,
-    /// The call in the user's own files the load happened under
-    /// (`\usetikzlibrary{calc}` for `tikzlibrarycalc.code.tex`).
+    /// The user's call the load happened under (`\usetikzlibrary{calc}` for `tikzlibrarycalc.code.tex`).
     pub call: Option<Span>,
 }
 
@@ -233,25 +213,20 @@ pub struct Occurrence {
     pub kind: OccKind,
     pub key: String,
     pub detail: Option<String>,
-    /// Where it stands: the call the file made (a reference or an accent:
-    /// the innermost command of that call's own text), or, for a key
-    /// derived from a written line, the key's own text.
+    /// Where it stands: the file's call (a reference or an accent: its innermost command),
+    /// or the key's own text for a key from a written line.
     pub span: Span,
-    /// Where `span` was reached from: the call that expanded the full
-    /// target, or the `\write` whose line declared the key.
+    /// Where `span` was reached from: the call that expanded the target, or the `\write` that declared the key.
     pub expanded: Option<Span>,
-    /// The call read straight from a file that was running: the site a
-    /// key built in a macro body belongs to.
+    /// The call read straight from a running file: the site a key built in a macro body belongs to.
     pub call: Option<(Sym, Span)>,
-    /// The innermost command of `call`'s own text it came out of: a
-    /// `\begin` inside the call's braced argument.
+    /// The innermost command of `call`'s text it came from: a `\begin` in the call's braced argument.
     pub site: Option<(Sym, Span)>,
     pub package: Option<Sym>,
     pub node: NodeId,
     /// The sectioning unit this stands in, or `None` before the first one.
     pub section: Option<Rc<str>>,
-    /// Whether every run reaches it: not on one of several paths, and not
-    /// after the mode was widened to several.
+    /// Whether every run reaches it: not on one of several paths, nor after a mode widening.
     pub certain: bool,
 }
 
@@ -275,24 +250,18 @@ pub struct Quantity {
     pub certain: bool,
 }
 
-/// A color the run defined, read off the `\color@⟨name⟩` macro xcolor
-/// stores it in (xcolor § 2.5): `\definecolor`, `\providecolor`,
-/// `\colorlet` and `\definecolorset` all end in one of these, so the fact
-/// is what the interpreter did and not a list of names.
+/// A color the run defined, read off the `\color@⟨name⟩` macro xcolor stores it in (xcolor § 2.5).
+/// `\definecolor`, `\providecolor`, `\colorlet` and `\definecolorset` all end there.
 #[derive(PartialEq, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ColorDef {
     pub name: String,
-    /// The part of `name` the document's call wrote: `comments` for the
-    /// `xlst@colors@lst@comments` a package's `\lstcolorlet{comments}` makes.
+    /// The part of `name` the document wrote: `comments` for `xlst@colors@lst@comments` from `\lstcolorlet{comments}`.
     pub shown: String,
-    /// The definition `\let`s another color's control sequence: xcolor's
-    /// `\colorlet` given a spec that is exactly a defined color's name.
+    /// The definition `\let`s another color: `\colorlet` given exactly a defined color's name.
     pub alias: bool,
-    /// The color as xcolor stored it, always in one of its core models
-    /// (`\XC@coremodel`).  `None` when satex could not read the macro.
+    /// The color as xcolor stored it, in a core model (`\XC@coremodel`). `None` when satex could not read the macro.
     pub value: Option<crate::engine::value::Colors>,
-    /// The model and the spec the document's own call wrote, before xcolor
-    /// converted them.  `None` when no document call made the definition.
+    /// The model and spec the document's call wrote, before xcolor converted them. `None` when no document call made it.
     pub declared: Option<(crate::engine::value::Model, String)>,
     /// Where the declared spec stands, for a finding that names it.
     pub spec_span: Option<Span>,
@@ -322,9 +291,7 @@ pub struct ListItem {
     pub certain: bool,
 }
 
-/// A color named by a `\csname\color@⟨name⟩\endcsname` the run formed:
-/// xcolor reaches every color by that one control sequence, so a use, a
-/// test and a `\colorlet` source all arrive here (xcolor § 2.5).
+/// A color named by a `\csname\color@⟨name⟩\endcsname` the run formed. xcolor reaches every color through it (xcolor § 2.5).
 #[derive(PartialEq, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ColorUse {
     pub name: String,
@@ -334,7 +301,7 @@ pub struct ColorUse {
     pub defined: bool,
     /// Where the document's call stands.
     pub span: Span,
-    /// Where the document's call that formed the name starts, as its other reads name it.
+    /// Where the document's call that formed the name starts.
     #[serde(default)]
     pub call: Option<Span>,
     pub via: Option<Sym>,
@@ -353,9 +320,7 @@ named_enum! {
     }
 }
 
-/// One `\pdfcolorstack` the run executed: which stack, what it did to it,
-/// and where.  [`crate::linter::pdf`] balances the pushes against the pops
-/// the way it balances `q` against `Q`.
+/// One `\pdfcolorstack` the run executed. [`crate::linter::pdf`] balances pushes against pops, as it does `q` against `Q`.
 #[derive(PartialEq, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct ColorStack {
     /// The stack number, `None` when the run could not decide it.
@@ -365,10 +330,8 @@ pub struct ColorStack {
     pub certain: bool,
 }
 
-/// The font in force at a moment of the run, as LaTeX's font selection
-/// holds it (fntguide § 2): the five macros `\selectfont` reads, and the
-/// font the engine had actually loaded.  [`Facts`] keeps one row per
-/// distinct state and [`Spot`] points at it.
+/// The font in force at a moment of the run (fntguide § 2): the macros `\selectfont` reads and the
+/// loaded font. [`Facts`] keeps one row per distinct state; [`Spot`] points at it.
 #[derive(Clone, Default, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FontState {
     /// `\cf@encoding`.
@@ -387,9 +350,8 @@ pub struct FontState {
     pub page: Rc<str>,
     /// `\languagename`: whose conventions (quotation marks) the text follows, empty without babel.
     pub language: Rc<str>,
-    /// `\the\font`, 0 for none: what [`crate::analysis::machine::Analysis::fonts`]
-    /// names the metrics of.  NFSS says what the document asked for, this
-    /// says what the engine loaded, and a lint needs both.
+    /// `\the\font`, 0 for none: the metrics [`crate::analysis::machine::Analysis::fonts`] names.
+    /// NFSS says what the document asked for, this what the engine loaded.
     pub font: u16,
 }
 
@@ -400,28 +362,20 @@ impl FontState {
     }
 }
 
-/// One character the run typeset outside package code, with where the
-/// token that made it stood and the modes it was set in (tex.web § 211).
-/// Recorded before TeX's ligature program runs, so `--` is still two
-/// characters here.
+/// A character the run typeset outside package code, with its token's place and modes (tex.web § 211).
+/// Recorded before the ligature program, so `--` is still two characters.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Spot {
     pub span: Span,
-    /// The font it was set in, as an index into
-    /// [`crate::analysis::machine::Analysis::font_states`], 0 when the run did not
-    /// know.  A `u16` keeps the struct at the 16 bytes it had without it.
+    /// Index into [`crate::analysis::machine::Analysis::font_states`], 0 when unknown. A `u16` keeps the struct at 16 bytes.
     pub font_state: u16,
     pub modes: crate::engine::mode::Modes,
-    /// Whether something that is not a character came right before it, so
-    /// TeX starts a new word and no ligature joins it to the character
-    /// before (tex.web § 1034).
+    /// Whether a non-character came right before it, so no ligature joins it (tex.web § 1034).
     pub broken: bool,
-    /// Whether a box began or ended, or a box's list was placed, since the
-    /// character before it.  Characters are kept in the order TeX set them,
-    /// so the two may not stand side by side on the page.
+    /// Whether a box began, ended or was placed since the character before it. Characters stay in
+    /// TeX's set order, so they may not sit side by side on the page.
     pub apart: bool,
-    /// Whether every run sets it: not on one of several paths through an
-    /// undecided conditional, and not after the mode was widened.
+    /// Whether every run sets it: no undecided conditional or mode widening around it.
     pub certain: bool,
 }
 
@@ -446,43 +400,33 @@ pub struct Overfull {
     pub target: crate::engine::value::Scaled,
     /// Some visit was not surely overfull.
     pub unsure: bool,
-    /// How many visits there were: a place the rest of a run left alone has the same count in both
-    /// runs' states, which is what lets a run that met the last one take this run's entry.
+    /// How many visits there were. A run that left the place alone keeps the same count, so a later run can reuse its entry.
     pub visits: u32,
 }
 
-/// Every character the run typeset outside package code, in order: the
-/// document as the reader sees it, with each character's source position.
-/// [`Facts::text`] holds it, and the typographic lints read it.
+/// Every character the run typeset outside package code, in order, with its source position.
+/// The typographic lints read it.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Text {
     pub chars: String,
     /// One per character of `chars`, in the same order.
     pub at: Vec<Spot>,
-    /// Characters a box holds that the run placed over something drawn: `start..end` of
-    /// `chars` and the font state whose `color` filled a rule under them (`\colorbox`'s
-    /// `\color@block`), `None` when a literal or special drew it in a color satex does not read.
-    /// Innermost first: the first entry holding a character is its background.
+    /// Character ranges drawn over with a rule's color (`\colorbox`'s `\color@block`), with its font
+    /// state, or `None` when a literal or special drew it. Innermost first.
     pub backgrounds: Vec<(u32, u32, Option<u16>)>,
-    /// The output routine drew with a literal or special (a page background, a watermark): the
-    /// page under the text may not be white.
+    /// The output routine drew a page background or watermark: the page under the text may not be white.
     pub page_drawn: bool,
-    /// Where a character's overhang cannot reach the next one: after a
-    /// `\/` (tex.web § 1113) or at a paragraph's end, as the number of
-    /// characters set before it, ascending.
+    /// Where a character's overhang stops: after `\/` (tex.web § 1113) or at a paragraph's end, as the characters before, ascending.
     pub closed: Vec<u32>,
     /// Where `\par` ended a paragraph, as the number of characters set
     /// before it, ascending.
     pub pars: Vec<u32>,
-    /// Where a paragraph began (tex.web § 1091): the number of characters set before it, and
-    /// the command of the user's files that began it. A key read from there on is the paragraph's.
+    /// Where a paragraph began (tex.web § 1091): the characters before it, and the user's command that began it.
+    /// Keys read later belong to the paragraph.
     pub par_starts: Vec<(u32, Span)>,
-    /// The ends in `pars` a `\penalty` of at least 10000 follows before any
-    /// further text: no page break may part the paragraph from what comes
-    /// next, as after a heading (LaTeX's `\@xsect`, plain's `\beginsection`).
+    /// The `pars` ends a `\penalty` of at least 10000 follows: no page break may part the paragraph from what comes next.
     pub kept: Vec<u32>,
-    /// The ends in `pars` some path made and another may not have: there
-    /// the paragraph may go on, ascending.
+    /// The `pars` ends that only some path made: there the paragraph may go on.
     pub open: Vec<u32>,
     /// For a character set under an undecided conditional: its index, the
     /// outermost conditional's node and the arm taken. One both arms set
@@ -498,31 +442,23 @@ pub struct Text {
     pub hyphens: Vec<u32>,
     /// How many characters [`crate::engine::hyph`] has looked at.
     pub hyphenated: u32,
-    /// One per character: the place in the user's own files whose reading
-    /// set it, the innermost such file being read (the call site, not the
-    /// macro body).
+    /// One per character: the innermost place in the user's files that read it (the call site, not the macro body).
     pub site: Vec<Span>,
     /// Character ranges (start, end) of boxes placed on a list or shipped,
     /// so their text reaches the page.
     pub placed: Vec<(u32, u32)>,
-    /// Character ranges of boxes lost unused: a register overwritten or put back at a group's
-    /// end (tex.web § 283) while nothing else held them. Never on the page unless also `placed`.
+    /// Character ranges of boxes lost unused (tex.web § 283). Not on the page unless also `placed`.
     pub dropped: Vec<(u32, u32)>,
-    /// Character ranges set into a box register (`\\setbox`): on the page only where also
-    /// `placed`. A box measured and never used, or held by a path a join left, is not.
+    /// Character ranges set into a box register. On the page only if also `placed`.
     #[serde(default)]
     pub boxed: Vec<(u32, u32)>,
     /// Character ranges (start, end) set in an `\insert` (a footnote's text): the page
     /// places them at its foot, not where they were set.
     pub inserts: Vec<(u32, u32)>,
-    /// Rules set between characters (tex.web § 463): the number of
-    /// characters set before each, its kind, the user's line it was set from
-    /// and the number of [`Text::align`] marks before it, which orders the
-    /// two at one place (a `\bottomrule` before its alignment's end).
+    /// Rules set between characters (tex.web § 463): the characters before each, its kind, its source,
+    /// and the [`Text::align`] marks before it (orders a `\bottomrule` before its alignment's end).
     pub rules: Vec<(u32, Rule, Span, u32)>,
-    /// An alignment's (`\halign`, a `tabular`'s) parts, an `\hbox to` set
-    /// in the line and leaders between characters: the number of characters
-    /// set before each.
+    /// Alignment parts (`\halign`, a `tabular`), `\hbox to` boxes and leaders in the line, as the characters before each.
     pub align: Vec<(u32, Align)>,
     /// For a character set in math mode: its index and the math code
     /// (`\mathcode`: class, family and slot) it was set with, ascending.
@@ -530,42 +466,32 @@ pub struct Text {
     /// For a character `\accent` set an accent over (tex.web § 1123): its index and the accent's
     /// slot in the font, ascending.
     pub accents: Vec<(u32, u16)>,
-    /// Where an `\unskip` took glue set as a space off the list (§ 1105): the number of characters
-    /// set before. Which spaces are gone: [`Text::taken`].
+    /// Where an `\unskip` took a space off the list (§ 1105), as the characters before. See [`Text::taken`].
     pub unskips: Vec<u32>,
-    /// For the first character of a paragraph: the width of `\parskip` (sp)
-    /// the run had there, when it was exactly one value.
+    /// For a paragraph's first character: the `\parskip` width (sp), when one value.
     pub skips: Vec<(u32, crate::engine::value::Scaled)>,
-    /// For the first character of a paragraph: how its lines are aligned,
-    /// from `\leftskip` and `\rightskip` as the run had them there.
+    /// For a paragraph's first character: its line alignment, from `\leftskip` and `\rightskip`.
     pub just: Vec<(u32, Just)>,
-    /// For the first character of a paragraph: what stood before it and `\parindent` there.
+    /// For a paragraph's first character: what stood before it, and `\parindent`.
     pub indents: Vec<(u32, Indent)>,
-    /// Where `\shipout` sent a page out: the number of characters set
-    /// before it, ascending, the place in the user's files read then, and
-    /// whether every path ships it (`false`: only some may).
+    /// Where `\shipout` sent a page: the characters before it, ascending, its place in the user's files,
+    /// and whether every path ships it.
     pub pages: Vec<(u32, Span, bool)>,
-    /// Where the page passed another `\vsize` while pages break only where forced
-    /// (`analysis.assume_forced_page_breaks`): pdfTeX breaks a page before it, surely when the
-    /// shortest the page can be has passed it (`true`), else when the page may have; then the
-    /// number of pages shipped before it.
+    /// Where a page passed another `\vsize` while pages break only where forced (`analysis.assume_forced_page_breaks`):
+    /// `true` when the shortest page surely has passed it, else it may have. Then the pages shipped before it.
     pub fills: Vec<(u32, bool, u32)>,
-    /// The pages, by how many were shipped before, whose length had no upper bound: any
-    /// number of pages may have filled there.
+    /// Pages, by pages shipped before, with no upper bound on their length.
     pub open_pages: Vec<u32>,
-    /// Character ranges of boxes used in a box that has rules on its sides
-    /// and no text of its own (`\fbox`): one framed box around them.
+    /// Character ranges of boxes framed by rules on a box with no text of its own (`\fbox`).
     pub frames: Vec<(u32, u32)>,
     /// Character ranges of boxes placed under a matrix `\pdfsetmatrix` set (`\rotatebox`, `\scalebox`):
     /// its `a b c d` in thousandths (pdfTeX manual § 8.9.9).
     #[serde(default)]
     pub poses: Vec<(u32, u32, [i32; 4])>,
-    /// Where a paragraph's lines broke with all known (tex.web § 815): the
-    /// characters set before and the parameters the breaker read there.
+    /// Where a paragraph's lines broke with all parameters known (tex.web § 815), and the parameters read.
     #[serde(default)]
     pub breaks: Vec<(u32, crate::engine::linebreak::Params)>,
-    /// Where the lines of paragraphs on no enclosing horizontal list end, as the run's
-    /// breaker made them: the characters set before, and how ([`crate::plugins::typeset::lines`]).
+    /// Where lines of paragraphs outside any horizontal list end, as the run's breaker made them ([`crate::plugins::typeset::lines`]).
     #[serde(default)]
     pub lines: Vec<(u32, LineEnd)>,
 }
@@ -577,18 +503,16 @@ pub enum LineEnd {
     Line,
     /// A line ends at a discretionary hyphen (§ 1035 `pre_break`).
     Hyphen,
-    /// A line ends where the run did not follow the breaker: the paragraph's lines are not known.
+    /// The run did not follow the breaker here: the lines are not known.
     Unknown,
 }
 
-/// A paragraph's start: the width set before its first character (the indent box, \
-/// void after `\noindent` or a heading's `\lastbox`) and `\parindent`, when one value.
+/// A paragraph's start: the width before its first character, and `\parindent` when one value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Indent {
     pub lead: crate::engine::mode::Dim,
     pub parindent: Option<crate::engine::value::Scaled>,
-    /// How far the lines start right of the margin: `\parshape`'s indent (a list's) and `\leftskip`.
-    /// Any length where `\hangindent` or an unknown value decides.
+    /// How far lines start right of the margin: `\parshape`, `\leftskip`. Any length where `\hangindent` or an unknown value decides.
     pub margin: crate::engine::mode::Dim,
 }
 
@@ -615,9 +539,7 @@ impl Just {
     }
 }
 
-/// Where an alignment begins, ends a cell (`&`) or a row (`\cr`), and
-/// ends; where a box of a set width begins in the line and ends (a table of
-/// contents' `\numberline`, its page number), and where leaders fill it.
+/// Alignment begin, cell, row and end; a set-width box in a line (a TOC's `\numberline`); and leaders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Align {
     Begin,
@@ -630,8 +552,7 @@ pub enum Align {
     Leaders,
     /// A forced line break in a paragraph (`\\`, `\newline`: a penalty of -10000).
     Break,
-    /// Glue in a line that stretches infinitely (`\hfil`, `\hfill`, `\hss`,
-    /// `\hspace{\fill}`): where it stands in a box or cell sets how the rest sits in it.
+    /// Infinitely stretching glue (`\hfil`, `\hss`, `\hspace{\fill}`): it sets how the rest of a box or cell sits.
     Fill(crate::engine::value::Glue),
     /// Other glue that may stretch or shrink: in a line (`false`, an `\hskip`) or
     /// between lines (`true`, `\vfill`, a `\vskip` with `plus`).
@@ -720,8 +641,7 @@ impl Text {
         }
     }
 
-    /// The text in runs of one font state, in order. A page of prose is a few runs, so what only
-    /// depends on the font or the color is asked once per run.
+    /// The text in runs of one font state, in order, so font-only queries run once per run.
     pub fn runs(&self) -> impl Iterator<Item = Run<'_>> {
         let (mut start, mut rest) = (0, self.chars.as_str());
         self.at.chunk_by(|a, b| a.font_state == b.font_state).map(move |run| {
@@ -735,7 +655,7 @@ impl Text {
         })
     }
 
-    /// How many rows it holds besides its characters: a run that leaves the count alone set no mark.
+    /// How many rows it holds besides its characters.
     pub(crate) fn marks(&self) -> usize {
         self.backgrounds.len()
             + self.closed.len()
@@ -763,8 +683,7 @@ impl Text {
             + self.unskips.len()
     }
 
-    /// The spaces an `\unskip` took off their list. One set again right there (the kernel does so
-    /// around an italic correction) is the space taken, at its own place.
+    /// The spaces an `\unskip` took. A space set again right there (the kernel does so around an italic correction) is the one taken.
     pub fn taken(&self) -> Vec<u32> {
         let mut out: Vec<u32> = Vec::new();
         let (mut chars, mut seen) = (self.chars.chars(), 0);
@@ -790,24 +709,18 @@ impl Text {
     }
 }
 
-/// How sure the interpreter is about what it saw. [`Diagnostic::severity`]
-/// carries it, from a plain note up to an imprecision the analysis had to
-/// make.
+/// How sure the interpreter is about what it saw, carried by [`Diagnostic::severity`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Severity {
     Info,
     Warning,
-    /// The analysis had to widen here, and says so.  Widening and an
-    /// undecided conditional are how satex stays sound, not places it failed.
+    /// The analysis widened here. Widening and undecided conditionals keep satex sound; they are not failures.
     Imprecision,
-    /// A construct satex cannot follow yet: an engine primitive it does not
-    /// interpret, a scan that ran off its end, a budget it could not keep
-    /// within.  These are the analysis's real limits: what follows may be
-    /// wrong.
+    /// A construct satex cannot follow yet (an unknown primitive, a scan past its end, a missed budget).
+    /// What follows may be wrong.
     Unsupported,
-    /// A soundiness assumption the run made where it could not follow every
-    /// run (a loop is taken to end, a file to close the groups it opened):
-    /// the results are sound if it holds.
+    /// An assumption the run made where it could not follow every run (a loop ends, a file closes its groups).
+    /// Sound if it holds.
     Assumption,
 }
 
@@ -823,9 +736,7 @@ impl Severity {
     }
 }
 
-/// Assumption rows about the run's surroundings, which satex.yaml sets
-/// (the clock, a stub, how pages break and fill, that library code
-/// compiles): the findings are stated under them.
+/// Assumption rows about the run's surroundings, set in satex.yaml. Findings are stated under them.
 pub const PREMISES: [&str; 8] = [
     "clock-assumed",
     "stubbed",
@@ -837,9 +748,7 @@ pub const PREMISES: [&str; 8] = [
     "expected-load",
 ];
 
-/// Assumption rows whose doubt a typed unknown value carries on: digits
-/// read whole stay unknown digits, and say so wherever they are read. Only
-/// their own command rests on them.
+/// Assumption rows whose doubt a typed unknown value carries on: digits read whole stay unknown wherever read.
 pub const CARRIED: [&str; 1] = ["digits-read-as-one-token"];
 
 /// Why what the run did after a row may not be what TeX does
@@ -852,9 +761,7 @@ pub enum Rest {
     Gap,
 }
 
-/// One thing the analysis wants the user to know: a message, a [`Severity`],
-/// and the [`Span`] it concerns. [`Facts::diagnostics`] is what `satex
-/// lint`'s correctness rules and `query diagnostics` read.
+/// One message for the user, with its [`Severity`] and [`Span`]. Read by `satex lint` and `query diagnostics`.
 #[derive(PartialEq, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Diagnostic {
     pub severity: Severity,
@@ -865,20 +772,15 @@ pub struct Diagnostic {
     /// How many times the run raised it: identical diagnostics at one place
     /// are one row.
     pub count: u32,
-    /// The innermost place in the user's own files that led here: `span`
-    /// itself when it is one, `None` when nothing on the input stack is.
+    /// The innermost place in the user's files that led here: `span` itself if it is one.
     pub origin: Option<Span>,
     /// How many [`Occurrence`]s the run had recorded when it first raised
     /// this: its place in run order among them.
     pub after: usize,
 }
 
-/// Whether all the run does after a row of this severity and code rests on
-/// it: no finding after it in run order is certain. The one place that says
-/// which rows do: a gap, and an assumption that stands in for state the
-/// run lost and that no value carries.
 /// Codes of code the run did not follow: what it would have written there is unknown. A call
-/// summarized by its effect runs no body, so it writes none of its output.
+/// summarized by its effect runs no body, so writes none of its output.
 pub const SKIPS: &[&str] = &[
     "undecided-condition",
     "undecided-number",
@@ -890,6 +792,8 @@ pub const SKIPS: &[&str] = &[
     "call-summarized",
 ];
 
+/// Whether all the run does after a row rests on it: no later finding is certain.
+/// Gaps, and assumptions standing in for state no value carries.
 pub fn rest(severity: Severity, code: &str) -> Option<Rest> {
     match severity {
         Severity::Unsupported => Some(Rest::Gap),
@@ -915,9 +819,8 @@ impl Diagnostic {
     }
 }
 
-/// A row that says where in the source it stands: each of its places, writable. Two runs that
-/// differ by an edit hold such rows alike apart from the places on the edited lines
-/// ([`crate::analysis::machine::Since`]).
+/// A row with source places, each writable. Two runs that differ by an edit hold such rows alike,
+/// apart from places on the edited lines ([`crate::analysis::machine::Since`]).
 pub trait Placed {
     fn places(&mut self, f: &mut dyn FnMut(&mut Span));
 }
@@ -962,39 +865,28 @@ pub struct Facts {
     pub defs: crate::fixed::Chunked<Definition>,
     /// The files `\write` handed lines to, as `\openout` named them.
     pub written_files: std::collections::BTreeSet<String>,
-    /// The files `\openin` or `\pdffilesize` looked for and did not find:
-    /// what an installation that has them would read.
+    /// The files `\openin` or `\pdffilesize` looked for and did not find: what an installation that has them would read.
     pub absent: std::collections::BTreeSet<String>,
-    /// The project's files the document names and a run that missed the document's end never read.
-    /// One that reached it left them out as the document says (`\iffalse`, `comment`).
+    /// The project's files the document names that a run missing the end never read.
+    /// A run reaching the end leaves out what the document says (`\iffalse`, `comment`).
     #[serde(default)]
     pub unread: std::collections::BTreeSet<std::path::PathBuf>,
-    /// The paths they found: the run takes another path without them, so a
-    /// copy of the installation (the playground's) must hold them too.
+    /// The paths found: a copy of the installation (the playground's) must hold them too.
     #[serde(default)]
     pub found: std::collections::BTreeSet<String>,
-    /// The files whose bytes the run took past the mouth (`\read`, `\pdfmdfivesum file`): their
-    /// comments reach the run, which no edit of a comment may leave standing.
+    /// Files whose bytes the run read raw (`\read`, `\pdfmdfivesum file`): their comments reach the run.
     #[serde(default)]
     pub raw_read: std::collections::BTreeSet<String>,
-    /// What each command was seen to read, as `{}` for a mandatory argument,
-    /// `[]` for an optional one and `*` for a star: observed while it ran,
-    /// not declared anywhere.
+    /// What each command was seen to read: `{}` mandatory, `[]` optional, `*` star. Observed, not declared.
     pub shapes: crate::fixed::HashMap<Sym, String>,
-    /// What TeX read each token of the user's files as, joined over the
-    /// run ([`crate::analysis::roles::Ty`]): a scanner's quantity, a register an
-    /// assignment named, a register's name a `\csname` formed.
+    /// What TeX read each token of the user's files as, joined over the run ([`crate::analysis::roles::Ty`]).
     pub types: crate::fixed::LookupMap<Span, crate::analysis::roles::Ty>,
-    /// The font states ([`crate::analysis::machine::Analysis::font_states`] rows) in force where a
-    /// length was scanned at a span of the user's files: what its `em` and `ex` mean there.
+    /// The font states where a length was scanned: what its `em` and `ex` mean there.
     pub length_fonts: crate::fixed::LookupMap<Span, Vec<u16>>,
-    /// Each expl3 variable a module function of the user's files made or
-    /// set, with that function ([`crate::analysis::roles::VarKind::of_function`]):
-    /// what the conventions lints check names against.
+    /// Each expl3 variable a module function of the user's files made or set ([`crate::analysis::roles::VarKind::of_function`]).
+    /// The conventions lints check names against it.
     pub vars: Vec<VarUse>,
-    /// Where a non-alphabetic character became a letter or stopped being
-    /// one, at the user's line that caused it (`\makeatletter`); a file's
-    /// line 0 for the letters it opened with: what names can be typed where.
+    /// Where a non-letter became a letter or stopped being one (`\makeatletter`). Line 0 holds the letters a file opened with.
     pub letters: Vec<(crate::engine::tex::Span, char, bool)>,
     #[serde(with = "crate::fixed::flat")]
     pub expansions: crate::fixed::Chunked<Expansion>,
@@ -1010,34 +902,25 @@ pub struct Facts {
     /// skips code there too.
     #[serde(default)]
     pub skips: Vec<usize>,
-    /// What each `\csname` site formed its control sequence for, the first
-    /// time it ran.
+    /// What each `\csname` site formed its control sequence for, at its first run.
     pub csnames: crate::fixed::HashMap<Span, CsnameRole>,
-    /// Per first character of text the user's files wrote into a
-    /// `\csname` name, what the code put before it: the kind of name
-    /// typed there (`pgf@sh@ns@` a node, `r@` a label). Completion offers
-    /// the names defined with the same prefix.
+    /// Per first character the user typed into a `\csname` name, the prefix the code put before it
+    /// (`pgf@sh@ns@` for a node, `r@` for a label). Completion offers names with that prefix.
     pub slots: crate::fixed::HashMap<Span, String>,
-    /// `\begingroup … \endgroup` read straight from a user's file over several
-    /// lines: where each opened and where it closed.
+    /// `\begingroup … \endgroup` read from a user's file over several lines: where each opened and closed.
     pub groups: Vec<(Span, Span)>,
-    /// Real `\errmessage`s the run reached, attributed to every name on the
-    /// call stack at the time (`explain` filters by the one it was asked
-    /// about). Deduplicated by name, text and context.
+    /// Real `\errmessage`s the run reached, attributed to every name on the call stack (`explain` filters by name).
+    /// Deduplicated by name, text and context.
     pub raised: Vec<RaisedError>,
     /// The modes each space token was read in outside package code
     /// (tex.web § 1043: glue in horizontal mode, nothing otherwise).
     pub spaces: crate::fixed::HashMap<Span, crate::engine::mode::Modes>,
-    /// The spaces whose glue a character, box or rule followed on its list,
-    /// so it shows: neither a paragraph's end (tex.web § 816) nor
-    /// `\unskip` (§ 1105) took it away.
+    /// Spaces whose glue a character, box or rule followed, so it shows (not taken by § 816 or § 1105).
     pub kept_spaces: crate::fixed::HashSet<Span>,
-    /// The document's commands whose own code ran `\par` (tex.web § 1094):
-    /// each ends a paragraph, as `\section` does through `\@startsection`.
+    /// The document's commands whose code ran `\par` (tex.web § 1094), e.g. `\section` via `\@startsection`.
     #[serde(default)]
     pub paragraph_enders: crate::fixed::HashSet<Sym>,
-    /// What TeX packs wider than its target (tex.web §§ 664-666), by the
-    /// user's call that ended it and its [`Overfull::kind`].
+    /// What TeX packs wider than its target (tex.web §§ 664-666), keyed by the user's call that ended it and the [`Wide`] kind.
     #[serde(default)]
     pub overfull: crate::fixed::HashMap<(Span, Wide), Overfull>,
     /// Every conditional the run evaluated outside package code.
@@ -1049,9 +932,8 @@ pub struct Facts {
     pub colors: crate::fixed::Chunked<ColorDef>,
     /// Every `\item` of the document's files that stepped a list counter, in order.
     pub items: Vec<ListItem>,
-    /// Each label where its `\newlabel` was written: its `\@currentcounter` for a kernel whose
-    /// `\label` writes no anchor naming the counter (TeX Live 2022), else empty, and whether
-    /// its counter's printer was redefined since `\begin{document}`, as `\appendix` does.
+    /// Per label where its `\newlabel` was written: its `\@currentcounter` on TeX Live 2022 (else empty),
+    /// and whether its counter's printer was redefined since `\begin{document}` (as `\appendix` does).
     #[serde(default)]
     pub label_counters: Vec<(String, String, bool)>,
     /// Every `\color@⟨name⟩` the run formed a control sequence for.
@@ -1090,7 +972,7 @@ impl Conditional {
         Self { name, at, arms: Vec::new(), fi: None, taken: Vec::new(), undecided: false, test_end: None }
     }
 
-    /// Adds what `met`, the same conditional met later, knows of it.
+    /// Adds what the later meeting `met` knows.
     pub fn merge(&mut self, met: &Self) {
         let arms: Vec<Span> = met.arms.iter().filter(|at| !self.arms.contains(at)).copied().collect();
         self.arms.extend(arms);
@@ -1120,8 +1002,7 @@ pub enum CsnameRole {
 }
 
 impl Facts {
-    /// Whether code the run did not follow ([`SKIPS`]) lies between the `from`th and the `to`th
-    /// occurrence, any time it was skipped: what it wrote there is unknown.
+    /// Whether code the run did not follow ([`SKIPS`]) lies between occurrences `from` and `to`.
     pub fn skipped_between(&self, from: usize, to: usize) -> bool {
         let first = self.skips.partition_point(|&m| m < from);
         self.skips.get(first).is_some_and(|&m| m <= to)
@@ -1155,12 +1036,9 @@ impl Facts {
     }
 }
 
-/// The conditionals a name a user gives may mean, each with how it got
-/// there, by LaTeX's naming conventions: `\\name` itself, the switch
-/// `\\ifname` that `\\newif` makes for the stem `name`, and the switches the
-/// option `name` sets: its handler `\\ds@name` calls `\\stemtrue` or
-/// `\\stemfalse`. The handler is read from its definitions, as
-/// `\\ProcessOptions` lets it to `\\relax`.
+/// The conditionals a user-given name may mean, by LaTeX's conventions: the name, the `\\newif` switch
+/// `\\ifname`, and the switches the option `name` sets via its handler `\\ds@name` (read from its
+/// definitions, as `\\ProcessOptions` lets it to `\\relax`).
 pub fn switches_named(
     interner: &crate::engine::tex::Interner,
     defs: &crate::fixed::Chunked<Definition>,
@@ -1185,16 +1063,13 @@ pub fn switches_named(
     out
 }
 
-/// A `\pdfliteral` the run wrote (pgf's driver draws through them): its
-/// PDF content operators, where the document's call stands, and how many
-/// characters were typeset before it, so text set between two literals is
-/// placed where the drawing stands then.
+/// A `\pdfliteral` the run wrote (pgf draws through them): its operators, the document's call, and the characters typeset before it.
 #[derive(PartialEq, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Literal {
     pub at: Span,
     pub text: String,
     pub chars: u32,
-    /// Written by the output routine (a header's picture): where it ran is not where the document drew it.
+    /// Written by the output routine (a header's picture), so not where the document drew it.
     #[serde(default)]
     pub page: bool,
 }

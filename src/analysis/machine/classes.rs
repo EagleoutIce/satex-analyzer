@@ -1,6 +1,5 @@
-//! Token classes: the concrete tokens an abstract token may stand for.
-//! One view for every kind (typed digits, typed text, one-of texts,
-//! repetitions, unknown text), read by the conditionals and the scans.
+//! Concrete tokens an abstract token may stand for, for every kind.
+//! Read by the conditionals and the scans.
 
 use super::Machine;
 use crate::engine::tex::{
@@ -8,9 +7,8 @@ use crate::engine::tex::{
 };
 use crate::engine::tex::{Meaning, Sym};
 
-/// The concrete tokens a token may be. Character codes are exact, or an
-/// `UNKNOWN_*` code for the range it names
-/// ([`crate::engine::tex::may_equal_unknown_char`]).
+/// The concrete tokens a token may be. Codes are exact, or an `UNKNOWN_*`
+/// range code ([`crate::engine::tex::may_equal_unknown_char`]).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TokenClass {
     pub chars: Vec<(u32, Catcode)>,
@@ -25,8 +23,8 @@ pub(crate) struct TokenClass {
 }
 
 /// What `\if` and `\ifcat` compare: a character code and category.
-/// tex.web § 506 gives a control sequence code 256, past every 8-bit
-/// character; XeTeX's `too_big_usv` is past every Unicode one.
+/// A control sequence gets code 256 (tex.web § 506), past every 8-bit
+/// character, as XeTeX's `too_big_usv` is past every Unicode one.
 pub(crate) type Operand = (u32, u8);
 pub(crate) const CONTROL_SEQUENCE: Operand = (0x11_0000, 16);
 
@@ -75,8 +73,7 @@ impl TokenClass {
         Self { chars: Vec::new(), text: class, cs, empty: !one, several: true }
     }
 
-    /// The characters text of `class` may begin with, one code standing
-    /// for each range.
+    /// The characters text of `class` may begin with, one code per range.
     fn text_chars(class: TextClass) -> Vec<(u32, Catcode)> {
         let mut chars = Vec::new();
         let other = Catcode::Other;
@@ -209,8 +206,7 @@ impl Machine<'_> {
                 if text.is_empty() {
                     class.empty = true;
                 }
-                // A repetition lists itself as a member. Skip that member and
-                // classify the other tokens.
+                // A repetition lists itself as a member: skip it.
                 let mut may_be_empty = true;
                 for x in text.iter().filter(|x| x.tok != t.tok) {
                     let c = self.token_class(*x, first);
@@ -227,8 +223,7 @@ impl Machine<'_> {
             }
             return class;
         }
-        // Untyped unknown digits may carry a sign, so the first character
-        // is any character of category other.
+        // Untyped unknown digits may start with a sign: any other-category char.
         if sym == self.unknown_digits || sym == self.unknown_more {
             let chars = vec![(crate::engine::tex::UNKNOWN_CHAR as u32, Catcode::Other)];
             let text = TextClass::DIGIT;
@@ -236,8 +231,7 @@ impl Machine<'_> {
         }
         if self.name(sym).starts_with(crate::engine::scan::TYPED_DIGITS) {
             let other = |c: char| (c as u32, Catcode::Other);
-            // Only a slice that starts at the first digit has a known first
-            // digit: the number has no leading zero.
+            // Only a slice starting at the first digit has a known first digit (no leading zero).
             let num = self.typed_digits_of(sym).filter(|_| self.typed_slice(sym).is_none_or(|(.., i, _)| i == 0));
             let mut chars: Vec<(u32, Catcode)> = match (num, first) {
                 (Some(num), true) => crate::engine::scan::first_digits(num).into_iter().map(other).collect(),
@@ -260,9 +254,8 @@ impl Machine<'_> {
         TokenClass::one(t.tok)
     }
 
-    /// The operands `\if` may read from `t` as its first token, a
-    /// control sequence by its meaning; `None` where a member must be
-    /// expanded first, or may be empty, or any token.
+    /// Operands `\if` may read from `t` as first token, a control sequence by meaning.
+    /// `None` where a member must be expanded first, may be empty, or is any token.
     pub(crate) fn class_operands(&self, t: Token, noexpanded: bool) -> Option<Vec<Operand>> {
         let class = self.token_class(t, true);
         if class.empty {

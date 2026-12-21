@@ -9,15 +9,14 @@
 use std::alloc::System;
 use std::alloc::{GlobalAlloc, Layout};
 
-/// The allocator the count wraps (feature `mimalloc`): mimalloc's plain entry points
-/// where every block it hands out is aligned enough, its aligned ones (a slower path
-/// that takes a call more per allocation) only for the rest.
+/// The allocator the count wraps (feature `mimalloc`). Plain entry points
+/// serve blocks aligned to a word, the slower aligned ones the rest.
 #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
 struct System;
 
 #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
 impl System {
-    /// mimalloc aligns every block to a word at least.
+    /// mimalloc aligns every block to at least a word.
     const PLAIN: usize = std::mem::size_of::<usize>();
 }
 
@@ -26,8 +25,7 @@ unsafe impl GlobalAlloc for System {
     #[inline]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if layout.align() <= Self::PLAIN {
-            // SAFETY: a nonzero size (GlobalAlloc's contract); the block is word-aligned,
-            // which is all the layout asks.
+            // SAFETY: nonzero size (GlobalAlloc's contract); word alignment is all the layout asks.
             return unsafe { libmimalloc_sys::mi_malloc(layout.size()) }.cast();
         }
         unsafe { mimalloc::MiMalloc.alloc(layout) }
@@ -53,26 +51,23 @@ use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
 /// What the whole process holds, for allocations made outside any run.
 static PROCESS: Counter = Counter::new();
-/// Everything live in the process, every run's share included: a run
-/// alone in the process answers for it ([`charged`]).
+/// Everything live in the process, every run's share included.
 static TOTAL: AtomicI64 = AtomicI64::new(0);
 /// `limits.memory`, 0 for none.
 static LIMIT: AtomicUsize = AtomicUsize::new(0);
-/// Runs going on now, nested ones not counted ([`Run::start`]).
+/// Runs going on now, not counting nested ones ([`Run::start`]).
 static RUNS: AtomicUsize = AtomicUsize::new(0);
-/// Whether a run alone answers for the whole process ([`whole_process`]).
+/// Whether a run alone answers for the process ([`whole_process`]).
 static WHOLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Live and peak bytes. Live may dip below zero where a run frees what was
-/// allocated before it began; reads clamp at zero.
+/// Live and peak bytes. Live may dip below zero when a run frees older blocks; reads clamp at zero.
 pub struct Counter {
-    // 64 bits on wasm32 too: its memory reaches 4 GiB, past `isize`
+    // 64 bits on wasm32 too: its memory reaches 4 GiB.
     live: AtomicI64,
     peak: AtomicUsize,
-    /// Set once the run holds more than `limits.memory`: it stops at its
-    /// next step instead of its next periodic check.
+    /// Set once the run holds more than `limits.memory`: it stops at its next step.
     over: std::sync::atomic::AtomicBool,
-    /// What the run held when it first passed `limits.memory` ([`Counter::admit`]).
+    /// What the run held when it first passed `limits.memory`.
     crossed: AtomicUsize,
 }
 
@@ -86,17 +81,12 @@ impl Counter {
         }
     }
 
-    /// Whether the run may hold `now` bytes after an allocation of `last`
-    /// under `limit`, noting when it first holds more than the limit.
+    /// Whether the run may hold `now` bytes after an allocation of `last` under `limit`.
     ///
-    /// The interpreter stops itself at the limit between tokens. A refused
-    /// allocation ends the process with Rust's "memory allocation failed"
-    /// (Rust cannot unwind from one), so the block that takes a run past
-    /// its limit is granted, up to the limit's own size (a table that
-    /// doubles, one copy): the run stops at its next token ([`over`]).
-    /// Refused, instead of the machine swapping, is what a run goes on to
-    /// take inside that one step past half the limit more, and a block no
-    /// run under the limit could hold.
+    /// A refused allocation aborts the process (Rust cannot unwind from one), so the
+    /// block that crosses the limit is granted, up to the limit's size. The run then
+    /// stops at its next token ([`over`]). Until then it may take half the limit more,
+    /// and a block no run under the limit could hold is refused.
     fn admit(&self, now: usize, last: usize, limit: usize) -> bool {
         if limit == 0 || now <= limit {
             return true;
@@ -114,7 +104,7 @@ impl Counter {
 }
 
 thread_local! {
-    /// The run this thread allocates for; none outside one.
+    /// The run this thread allocates for. None outside a run.
     static CURRENT: Cell<Option<&'static Counter>> = const { Cell::new(None) };
 }
 
@@ -122,8 +112,7 @@ fn current() -> &'static Counter {
     CURRENT.try_with(Cell::get).ok().flatten().unwrap_or(&PROCESS)
 }
 
-/// One run's counter. Threads the run starts enter it too ([`Run::enter`]).
-/// It lives as long as the process: a few bytes a run, never a dangling one.
+/// One run's counter. Its threads enter it too ([`Run::enter`]). Leaked, so never dangling.
 #[derive(Clone, Copy)]
 pub struct Run(&'static Counter);
 
@@ -132,7 +121,7 @@ impl Run {
     pub fn start() -> (Run, Entered) {
         let run = Run(Box::leak(Box::new(Counter::new())));
         let mut entered = run.enter();
-        // A run inside another (a package cache, a probe) is part of it.
+        // A run nested in another (a package cache, a probe) is part of it.
         entered.outermost = entered.outer.is_none();
         if entered.outermost {
             RUNS.fetch_add(1, Ordering::Relaxed);
@@ -155,7 +144,7 @@ impl Run {
 /// Restores the thread's previous run when dropped.
 pub struct Entered {
     outer: Option<&'static Counter>,
-    /// Whether this started a run of its own, counted in [`RUNS`].
+    /// Whether this started a run, counted in [`RUNS`].
     outermost: bool,
 }
 
@@ -169,26 +158,24 @@ impl Drop for Entered {
     }
 }
 
-/// Makes a run alone in the process answer for all of it. The binary
-/// does; a test process, whose memory is many tests' leftovers, does not.
+/// Lets a run alone in the process answer for all of it. Set by the binary, not by tests.
 pub fn whole_process(on: bool) {
     WHOLE.store(on, Ordering::Relaxed);
 }
 
-/// Keeps the pages of freed memory for the next allocations (`keep_freed` in `satex.yaml`).
-/// mimalloc hands them back to the system after a delay, and a run that frees and grows big
-/// tables then faults every page in again: a fifth of a long text's cycles. An explicit
+/// Keeps freed pages for reuse (`keep_freed` in `satex.yaml`). Otherwise a run that frees and
+/// regrows big tables faults every page in again, a fifth of a long text's cycles. An explicit
 /// `MIMALLOC_PURGE_DELAY` wins.
 #[cfg_attr(not(all(feature = "mimalloc", not(target_os = "emscripten"))), allow(unused_variables))]
 pub fn keep_freed(on: bool) {
     #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
     if on && std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
-        // SAFETY: sets one option to a plain value; mimalloc reads its options atomically at any time.
+        // SAFETY: sets one option to a plain value, which mimalloc reads atomically.
         unsafe { libmimalloc_sys::mi_option_set(PURGE_DELAY, -1) };
     }
 }
 
-/// `mi_option_purge_delay` in mimalloc.h (v2 and v3); libmimalloc-sys names no constant for it.
+/// `mi_option_purge_delay` in mimalloc.h (v2, v3). libmimalloc-sys names no constant.
 #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
 const PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
 
@@ -197,23 +184,21 @@ pub fn set_limit(bytes: u64) {
     LIMIT.store(usize::try_from(bytes).unwrap_or(usize::MAX), Ordering::Relaxed);
 }
 
-/// The system allocator, counting what is live.  Only the binary installs it,
-/// so a library user gets a count of zero and no memory limit.
+/// The system allocator, counting what is live. Only the binary installs it, so
+/// library users get a count of zero and no limit.
 pub struct Counted;
 
 thread_local! {
-    /// Bytes this thread allocated (or freed, negative) for its counter that
-    /// the counter does not hold yet: an atomic update per allocation was a
-    /// hot cost, so they go in batches of [`BATCH`].
+    /// Bytes (negative when freed) not yet in the counter. Flushed per [`BATCH`],
+    /// since an atomic update per allocation is a hot cost.
     static PENDING: Cell<isize> = const { Cell::new(0) };
 }
 
 /// How far a thread's count may run ahead of its counter.
 const BATCH: isize = 256 << 10;
 
-/// Counts `bytes` more as live (negative: freed); false, counting nothing,
-/// when the run may not hold them ([`Counter::admit`]).
-/// Inline, its rare batch flush out of line: every allocation and free runs it.
+/// Counts `bytes` as live (negative: freed). False, counting nothing, when the run may not hold them.
+/// Inlined, with the rare batch flush out of line: every allocation and free runs it.
 #[inline(always)]
 fn count(bytes: isize) -> bool {
     match PENDING.try_with(|p| {
@@ -248,15 +233,13 @@ fn settle() {
     }
 }
 
-/// Adds `bytes` to the counter; where the run may not hold them
-/// ([`Counter::admit`]) it takes back `last`, the allocation asked for, and says no.
+/// Adds `bytes` to the counter. Where the run may not hold them, takes back `last` and refuses.
 fn flush(bytes: isize, last: isize) -> bool {
     let counter = current();
     let (bytes, last) = (bytes as i64, last as i64);
     let now = counter.live.fetch_add(bytes, Ordering::Relaxed) + bytes;
     TOTAL.fetch_add(bytes, Ordering::Relaxed);
-    // The run's own bytes only: a run past the limit stops between
-    // tokens ([`charged`]), never by failing another's allocation.
+    // Only the run's own bytes count: a run over the limit stops between tokens, never by failing another's allocation.
     let admitted = counter.admit(now.max(0) as usize, last.max(0) as usize, LIMIT.load(Ordering::Relaxed));
     if !admitted && last > 0 && !std::ptr::eq(counter, &PROCESS) {
         counter.live.fetch_sub(last, Ordering::Relaxed);
@@ -269,11 +252,8 @@ fn flush(bytes: isize, last: isize) -> bool {
     true
 }
 
-/// What an allocation of `size` bytes takes from the system allocator.
-/// Assumption, after glibc's malloc and dlmalloc (wasm): a header word
-/// before the block, 16-byte granules, and a smallest chunk of four words.
-/// A run of small allocations (tokens, names, tree nodes) takes about
-/// twice what it asks for, which counting `size` alone missed.
+/// What an allocation of `size` bytes takes from the system: a header word, 16-byte
+/// granules, four words at least (glibc and dlmalloc). Small allocations take about twice their size.
 fn footprint(size: usize) -> usize {
     const WORD: usize = std::mem::size_of::<usize>();
     (size + WORD).max(4 * WORD).next_multiple_of(16)
@@ -305,7 +285,7 @@ unsafe impl GlobalAlloc for Counted {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        // Counted first: the free is then the last call, nothing kept across it.
+        // Counted first, so the free is the last call.
         give(footprint(layout.size()));
         unsafe { System.dealloc(pointer, layout) };
     }
@@ -334,11 +314,8 @@ pub fn in_use() -> usize {
     current().live()
 }
 
-/// What `limits.memory` is checked against. Runs side by side each answer
-/// for their own count. A run alone in the binary answers for all of it:
-/// what the process allocated outside the run too (the format, caches
-/// shared between runs), and, where the system says, what is resident
-/// (allocator slack, mapped files), whichever is more.
+/// What `limits.memory` is checked against. Runs side by side count their own. A run alone
+/// in the binary counts all of it: the process's allocations or, where known, the resident size, whichever is more.
 pub fn charged() -> usize {
     let own = in_use();
     if !WHOLE.load(Ordering::Relaxed) || RUNS.load(Ordering::Relaxed) > 1 {
@@ -353,9 +330,8 @@ pub fn live() -> usize {
     TOTAL.load(Ordering::Relaxed).max(0) as usize
 }
 
-/// Resident bytes of the process, read again once [`RESIDENT_EVERY`] passed
-/// or the count moved by a 64th of the limit since (a file read, too slow
-/// for every check); 0 where unknown.
+/// Resident bytes, re-read every [`RESIDENT_EVERY`] ms or after the count moves by a 64th of the limit
+/// (a file read is too slow per check). 0 where unknown.
 fn resident() -> usize {
     static CLOCK: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
     static READ_AT: AtomicUsize = AtomicUsize::new(0);
@@ -378,15 +354,14 @@ fn resident() -> usize {
 /// Milliseconds between two reads of the resident size.
 const RESIDENT_EVERY: usize = 50;
 
-/// The resident set size the system reports: Linux's `/proc/self/statm`
-/// (pages); none elsewhere, where the count alone is checked.
+/// The resident set size from Linux's `/proc/self/statm`. None elsewhere.
 fn read_resident() -> Option<usize> {
     if !cfg!(target_os = "linux") {
         return None;
     }
     let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
     let pages: usize = statm.split_whitespace().nth(1)?.parse().ok()?;
-    // 4 KiB pages: the size every Linux target satex builds for uses.
+    // 4 KiB pages on every Linux target satex builds for.
     Some(pages << 12)
 }
 
@@ -407,8 +382,7 @@ mod tests {
 
     #[test]
     fn counts_what_it_hands_out() {
-        // The library's own tests do not install this allocator, so the count
-        // only has to stay consistent, not non-zero.
+        // Tests do not install this allocator, so the count only has to stay consistent.
         let before = in_use();
         let block = vec![0u8; 1 << 20];
         let held = in_use();
@@ -417,22 +391,20 @@ mod tests {
         assert!(peak() >= held);
     }
 
-    /// The block that takes a run past its limit is granted, so the run can
-    /// stop at its next token; what it takes after that is bounded. Pins
-    /// the aborts "memory allocation of 536870996 bytes failed": one table
-    /// that doubled from under the limit to past one and a half times it.
+    /// The block that crosses the limit is granted, so the run stops at its next token, and
+    /// later growth is bounded. Pins the abort "memory allocation of 536870996 bytes failed".
     #[test]
     fn the_block_that_passes_the_limit_is_granted() {
         const LIMIT: usize = 1000;
         let run = Counter::new();
         assert!(run.admit(LIMIT, 10, LIMIT) && !run.over.load(Ordering::Relaxed));
-        // One block from under the limit to twice it: granted.
+        // One block from under the limit to twice it is granted.
         assert!(run.admit(2 * LIMIT, LIMIT, LIMIT));
         assert!(run.over.load(Ordering::Relaxed), "the run stops at its next token");
-        // Until then it may take half the limit more, and no more.
+        // After that it may take half the limit more, no more.
         assert!(run.admit(2 * LIMIT + LIMIT / 2, 1, LIMIT));
         assert!(!run.admit(2 * LIMIT + LIMIT / 2 + 1, 1, LIMIT));
-        // A run that passed the limit by one byte is held to half the limit more as well.
+        // A run one byte over the limit is held to half the limit more too.
         let run = Counter::new();
         assert!(run.admit(LIMIT + 1, 1, LIMIT) && run.admit(LIMIT + 1 + LIMIT / 2, LIMIT / 2, LIMIT));
         assert!(!run.admit(LIMIT + 2 + LIMIT / 2, 1, LIMIT));
@@ -450,9 +422,8 @@ mod tests {
         assert!(std::ptr::eq(run.0, handed.0));
     }
 
-    /// Intuition: with `keep_freed` mimalloc never hands freed pages back, so a run that
-    /// frees a big table and makes the next one reuses them, with no page faults.
-    /// Pins the option id: a wrong one would set some other option and keep the faults.
+    /// With `keep_freed`, mimalloc keeps freed pages, so a regrown table faults no page.
+    /// Pins the option id: a wrong one sets another option and keeps the faults.
     #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
     #[test]
     fn keeping_freed_memory_turns_purging_off() {

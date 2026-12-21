@@ -4,13 +4,11 @@ use super::*;
 
 impl<'a> Machine<'a> {
     pub fn define(&mut self, name: Sym, meaning: Meaning, by: Sym, mode: DefMode, span: Span) -> NodeId {
-        // A command that has defined something has read its arguments.
+        // A defining command has read its arguments.
         self.finish_shape();
-        // tex.web §§ 489-510: `\fi`, `\else` and `\or` close conditionals;
-        // library code of a document that compiles never makes them
-        // anything else. Here an approximation fed it the name: the path
-        // is no run of the document.
-        // The names themselves: a name `\let` to one may be redefined.
+        // tex.web §§ 489-510: `\fi`, `\else` and `\or` close conditionals. Library code of a compiling
+        // document never redefines them, so an approximation fed the name is no run of the document. The
+        // names are checked, not meanings: a name `\let` to one may be redefined.
         if matches!(self.name(name), "fi" | "else" | "or")
             && !self.own_file(span.file)
             && self.assumes("assume_compiles", |a| a.assume_compiles)
@@ -22,9 +20,8 @@ impl<'a> Machine<'a> {
         if let Meaning::Register(kind, index) = &meaning {
             self.note_register_origin(*kind, *index);
         }
-        // A name made `\relax` reads as undefined (`\@ifundefined`): a
-        // reference to a missing label leaves its `\r@⟨key⟩` so (hyperref's
-        // `\NR@@setref`), which declares no key.
+        // A name made `\relax` reads as undefined (`\@ifundefined`). A missing label's reference leaves its `\r@⟨key⟩`
+        // so (hyperref's `\NR@@setref`), which declares no key.
         if !meaning.is_relax() {
             crate::analysis::observe::defined_name(self, name);
         }
@@ -37,7 +34,7 @@ impl<'a> Machine<'a> {
         }
         let prefixes = self.take_prefixes();
         let global = prefixes.global;
-        // Whether the document spelled the name: asked only when a fact is made.
+        // Whether the document spelled the name, asked only when a fact is made.
         let name_token = self.name_token.take();
         let (redefines, relative) = match self.redefines_hint.take() {
             Some((hinted, before)) if hinted == name => before,
@@ -57,8 +54,7 @@ impl<'a> Machine<'a> {
             self.out.graph.edge(node, body, EdgeKind::DEFINED_BY);
             let replacement = m.replacement_text.rc();
             self.record_calls(name, &replacement);
-            // What the body names, it depends on, whether or not it is ever
-            // expanded.
+            // What the body names, it depends on, expanded or not.
             for token in replacement.iter() {
                 let Tok::Cs(callee) = token.tok else { continue };
                 let defs = self.env.link_defs(callee);
@@ -66,9 +62,7 @@ impl<'a> Machine<'a> {
             }
         }
 
-        // `\renewcommand` and friends test that the name is already there
-        // (latex.ltx, `\@ifundefined`), so they read the definition they
-        // replace. `\def` and `\newcommand` do not.
+        // `\renewcommand` and friends test that the name exists (latex.ltx, `\@ifundefined`), so they read the definition they replace. `\def` and `\newcommand` do not.
         if mode == DefMode::Renew {
             let defs = self.env.link_defs(name);
             self.link_reads(node, name, &defs);
@@ -76,8 +70,7 @@ impl<'a> Machine<'a> {
 
         let certain = self.def_certain(mac.as_deref());
         let environment = (&*spelled == "@currenvir").then(|| crate::analysis::observe::current_environment(self));
-        // One of several names was defined: each may now mean it. So may
-        // each name typed text lists: its first token is one of them.
+        // One of several names was defined: each may now mean it, as may each name typed text lists.
         let token = Token::new(Tok::Cs(name), span);
         let typed = self.typed_shape(token).map(|(_, _, cs)| cs).unwrap_or_default();
         let mut names: Vec<String> = Vec::new();
@@ -85,7 +78,7 @@ impl<'a> Machine<'a> {
             names.extend(spelled.map(str::to_string));
         }
         names.extend(typed.iter().map(|&cs| self.name(cs).to_string()));
-        // A name over unknown digits stands for the names they spell: a lookup reads those.
+        // A name over unknown digits stands for the names they spell.
         if !spelled.is_ascii() && spelled.contains(|c| crate::engine::tex::unknown_number_chars(c).is_some()) {
             names.extend(crate::engine::exec::number_spellings(&spelled));
         }
@@ -104,14 +97,12 @@ impl<'a> Machine<'a> {
             self.name_pattern(name)
         };
         if pattern.as_ref().is_some_and(|(p, s)| p.is_empty() && s.is_empty()) {
-            // Typed text of bounded length may spell names that have a
-            // meaning: each may now mean this one too.
+            // Typed text of bounded length may spell names that have a meaning: each may now mean this one too.
             let len = self.text_length(&[token]);
             let class = self.typed_shape(token).filter(|_| len.1.is_some()).map(|shape| shape.0);
             let reached = class.is_some_and(|class| self.may_reach("", "", class, len, &meaning, global));
-            // Assumption: the name is a fresh one. It redefines no name
-            // spelled out elsewhere and, unless reached above, none that has
-            // a meaning; a lookup of unknown text stays unknown.
+            // Assumption: the name is fresh. It redefines no name spelled out elsewhere, or any with a meaning unless reached above.
+            // A lookup of unknown text stays unknown.
             let said = match reached {
                 true => "names with a meaning it may spell may mean it now, any other is assumed new",
                 false => "it is assumed to be a new name",
@@ -152,10 +143,8 @@ impl<'a> Machine<'a> {
                 spelled.len() >= p.len() + s.len() && spelled.starts_with(p) && spelled.ends_with(s)
             });
             let mut binding = Binding::new(meaning, node);
-            // An engine parameter's value lives on its primitive's name, whatever
-            // the name means now: latex.ltx makes `\everypar` a `\newtoks` and
-            // sets the primitive through `\tex_everypar:D`, and a later
-            // `\let\everypar\everypar` (wrapfig) must not drop what it holds.
+            // An engine parameter's value lives on its primitive's name, whatever the name means now: latex.ltx makes
+            // `\everypar` a `\newtoks` and sets the primitive through `\tex_everypar:D`, and a later `\let\everypar\everypar` (wrapfig) must not drop what it holds.
             let home = |m: &Self| {
                 crate::engine::builtins::primitive_names(m.out.plugins.engine)
                     .get(spelled.as_str())
@@ -174,15 +163,13 @@ impl<'a> Machine<'a> {
         if let Some(outer) = environment {
             crate::analysis::observe::environment_opened(self, outer, span);
         }
-        // A global definition made while expanding outlives the expansion,
-        // which is the effect worth tracking.
+        // A global definition made while expanding outlives the expansion: that is the effect to track.
         if let (true, Some(caller)) = (global, within) {
             self.out.graph.edge(node, caller, EdgeKind::SIDE_EFFECT_ON_CALL);
         }
         if let Some(call) = self.out.graph.reader {
             self.out.graph.made_by(node, call);
-            // Placed at the file's call (see `register_def`), the definition
-            // is that call's effect.
+            // Placed at the file's call (see `register_def`), the definition is that call's effect.
             if self.out.graph.vertex(call).is_some_and(|v| v.span.file == span.file && v.span != span) {
                 self.out.graph.edge(node, call, EdgeKind::SIDE_EFFECT_ON_CALL);
             }
@@ -190,25 +177,20 @@ impl<'a> Machine<'a> {
 
         let shown = self.cfg.trace.then(|| self.meaning_text(name));
         self.record_with(Step::Define, name, span, || shown);
-        // The fact's site is the defining command's even where it is shown
-        // at the name: one command defining names handed from many places
-        // stays one site, as the run's joins of its texts expect.
+        // The fact's site is the defining command's, even where shown at the name, so one command
+        // defining names handed from many places stays one site, as the joins of its texts expect.
         let site = match self.def_command.take() {
             Some((place, command)) if place == span => command,
             _ => span,
         };
         let existing = self.definition_sites.get(&(site, name, self.package())).copied();
         self.note_use(calls::Use::Definition(site, name, self.package()), 1);
-        // Kernel code re-run in a new environment (`\list`'s own `\def\@itemlabel{#1}`,
-        // once per `\begin{itemize}`/`\begin{enumerate}`) hits the same site every time.
-        // Without this, the first context seen there would be the only one `explain`
-        // ever finds, so a context not already on record gets its own fact.
+        // Kernel code re-run in a new environment (`\list`'s `\def\@itemlabel{#1}`) hits the same site each time.
+        // Without its own fact, the first context would be the only one `explain` ever finds.
         let current_context = self.env_stack.clone();
         let context_is_new =
             existing.is_some_and(|i| self.context_is_new(i, name, span, self.package(), &current_context));
-        // A package being cached records the fact it would have made even
-        // where this run already has one for the site: a run that replays
-        // it may not.
+        // A package being cached records its fact even where this run has one for the site: a replay may not.
         if existing.is_none() || self.package_capture.is_some() || context_is_new {
             {
                 let own_name = name_token.is_some_and(|t| {
@@ -222,9 +204,7 @@ impl<'a> Machine<'a> {
                         && !self.carried.foreign_names.contains(&(name, t.span))
                         && self.written_since(t.span, name)
                 });
-                // What LaTeX calls a counter is a count register in the
-                // namespace `\value` reads (ltcounts), and a length is a
-                // skip register (`\newlength` is `\newskip`).
+                // A LaTeX counter is a count register in the namespace `\value` reads (ltcounts). A length is a skip register.
                 let counter = match register {
                     Some(crate::engine::tex::RegKind::Count) => {
                         let prefix = self.counter_namespace();
@@ -236,9 +216,7 @@ impl<'a> Machine<'a> {
                     (_, Some(rest)) => ("counter", Some(self.intern(&rest))),
                     _ if switch.is_some() => ("switch", switch),
                     (Some(crate::engine::tex::RegKind::Skip), None) => ("length", None),
-                    // clsguide § 4.5: `\DeclareOption{⟨option⟩}` stores the
-                    // option's code as `\ds@⟨option⟩`, which `\ProcessOptions`
-                    // runs.
+                    // clsguide § 4.5: `\DeclareOption{⟨option⟩}` stores the code as `\ds@⟨option⟩`, which `\ProcessOptions` runs.
                     _ if mac.is_some() && spelled.starts_with("ds@") && spelled.len() > 3 => {
                         ("option", Some(self.intern(&spelled[3..])))
                     }
@@ -248,8 +226,7 @@ impl<'a> Machine<'a> {
                     Some(base) if matches!(tag, "macro" | "alias") => ("environment", Some(base)),
                     _ => (tag, subject),
                 };
-                // Made by the command the file called: `\newcommand` runs
-                // `\def` and `\newbool` runs `\newif`.
+                // Made by the command the file called: `\newcommand` runs `\def`, `\newbool` runs `\newif`.
                 let by = match self.file_call {
                     Some((call, at))
                         if call != name && at.file == span.file && self.env.meaning(call).as_macro().is_some() =>
@@ -320,13 +297,12 @@ impl<'a> Machine<'a> {
         node
     }
 
-    /// Site `i`'s fact met its definition again, with `mac`: it holds the text each path last
-    /// gave it. A path running it again replaces its own, another path's is an alternative
-    /// (`one of`). A replayed call's definitions meet it so too ([`super::calls`]).
+    /// Site `i`'s fact met its definition again, with `mac`. It holds the text each path last gave.
+    /// A path running it again replaces its own text. Another path's text is an alternative (`one of`). Replays meet it too ([`super::calls`]).
     pub(super) fn site_rerun(&mut self, i: usize, span: Span, certain: bool, mac: Option<Rc<MacroDef>>) {
         let (id, had) = (self.path_id, self.out.facts.defs[i].mac.clone());
         let mac = match self.on_paths() {
-            // Every run takes this path: its text replaces what the paths before gave.
+            // Every run takes this path: its text replaces what earlier paths gave.
             false => {
                 self.scratch.site_texts.remove(&i);
                 mac
@@ -340,8 +316,7 @@ impl<'a> Machine<'a> {
                     self.scratch.site_texts.insert(i, SiteRuns { runs, ..SiteRuns::default() });
                 }
                 let site = self.scratch.site_texts.get_mut(&i).expect("recorded");
-                // One copy per text, spans and all: paths that ran the same code hold the same
-                // one, so the join below compares addresses, not texts, however many paths passed.
+                // One copy per text, spans and all: paths running the same code share it, so the join compares addresses, not texts.
                 let held = |d: &Rc<MacroDef>| {
                     let known = site.runs.iter().filter(|r| r.2 == key).filter_map(|r| r.1.as_ref());
                     known.into_iter().find(|k| identical_text(k, d)).cloned()
@@ -375,8 +350,7 @@ impl<'a> Machine<'a> {
         made[i] = self.env.touched.now();
     }
 
-    /// Whether a definition of `mac` made now is certain: not one of many, as one with unknown
-    /// text in it is, or one made on a path before it has met the others again.
+    /// Whether a definition of `mac` made now is certain: not one of many, nor with unknown text, nor made on a path that has not met the others.
     pub(super) fn def_certain(&self, mac: Option<&MacroDef>) -> bool {
         self.cds.is_empty()
             && !self.on_paths()
@@ -384,9 +358,8 @@ impl<'a> Machine<'a> {
             && !mac.is_some_and(|m| self.has_unknown(&m.replacement_text))
     }
 
-    /// The texts paths gave one definition site, as one: the text they
-    /// share, else a one-of token of them, past `limits.meaning_set` or for
-    /// differing parameters unknown text. Made with no effect on the run.
+    /// The texts paths gave one definition site, joined: the text they share, else a one-of token of them,
+    /// or unknown text past `limits.meaning_set` or for differing parameters. Has no effect on the run.
     /// `stands`: no path's text changed since the last join.
     pub(super) fn site_text(&mut self, i: usize, span: Span, stands: bool) -> Option<Rc<MacroDef>> {
         let site = self.scratch.site_texts.get_mut(&i).expect("recorded");
@@ -394,7 +367,7 @@ impl<'a> Machine<'a> {
             return mac;
         }
         let same = same_text_def;
-        // Many paths hold few distinct texts: compare in full only texts whose keys are alike.
+        // Many paths hold few distinct texts: compare in full only texts with alike keys.
         let mut defs: Vec<Rc<MacroDef>> = Vec::new();
         let mut seen: crate::fixed::LookupMap<u64, Vec<usize>> = Default::default();
         for (_, d, key) in &site.runs {
@@ -421,9 +394,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The texts a site's fact stands for: each of its one-of token's
-    /// ([`Self::join_site_texts`]), else its own. A site whose record a load's end
-    /// dropped starts from them.
+    /// The texts a site's fact stands for: each one-of token's ([`Self::join_site_texts`]), else its own.
+    /// A site whose record a load's end dropped starts from them.
     pub(super) fn site_members(&self, mac: Option<Rc<MacroDef>>) -> Vec<Option<Rc<MacroDef>>> {
         let one_of = |d: &MacroDef| match &d.replacement_text[..] {
             [t] => self.site_one_ofs.get(&t.cs()?).cloned(),
@@ -438,9 +410,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// [`Self::site_text`]'s join of the distinct texts. The one-of token it
-    /// names is kept apart from the run's bindings ([`Machine::site_one_ofs`]):
-    /// bound now, a run's own one-of of the same texts would take its texts.
+    /// [`Self::site_text`]'s join of the distinct texts. Its one-of token is kept apart from the run's
+    /// bindings ([`Machine::site_one_ofs`]), else a run's own one-of of the same texts would take them.
     pub(super) fn join_site_texts(&mut self, defs: &[Rc<MacroDef>], every: bool, span: Span) -> Option<Rc<MacroDef>> {
         let last = match defs.len() {
             0 => return None,
@@ -450,8 +421,7 @@ impl<'a> Machine<'a> {
         let alike = every && defs.iter().all(|d| d.parameter_text == last.parameter_text);
         let sym = match alike && defs.len() <= usize::from(self.limits.meaning_set) {
             true => {
-                // Named by its texts alone, without the class a run's one-of name
-                // ends with ([`Self::one_of_sym`]): read from no state, met by no path.
+                // Named by its texts alone, without the class a run's one-of name ends with ([`Self::one_of_sym`]).
                 let mut ids: Vec<u128> =
                     defs.iter().map(|d| explore::text_hash(&d.replacement_text, |s| self.name(s).to_owned())).collect();
                 ids.sort_unstable();
@@ -496,15 +466,14 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// From here on nothing is recorded that only a report reads, or it is again ([`Machine::unrecorded`]).
+    /// From here on (`on`) nothing only a report reads is recorded, or it is again ([`Machine::unrecorded`]).
     pub(crate) fn record_nothing(&mut self, on: bool) {
         (self.unrecorded, self.out.graph.vertices_only) = (on, on);
     }
 
-    /// Whether the expansion was written in the source macro's replacement
-    /// text, not handed to it as an argument: its expansion reached this one.
+    /// Whether the expansion was written in the source macro's replacement text, not passed in as an argument.
     pub(super) fn observe_call(&mut self, sym: Sym, span: Span) {
-        // The call open innermost is the one whose text the name is read from.
+        // The innermost open call is the one whose text the name is read from.
         let Some(source) = self.within.last().map(|&(s, _)| s).filter(|_| span != Span::default() && !self.unrecorded)
         else {
             return;
@@ -512,9 +481,9 @@ impl<'a> Machine<'a> {
         if self.out.observed.has(source, sym) {
             return;
         }
-        // Looked up unlogged: what the analysis notes is no read of the run's.
+        // Looked up unlogged: the analysis's own lookups are no reads of the run.
         let Some(Meaning::Macro(m)) = self.env.peek(source.0).map(|b| &b.meaning) else { return };
-        // A name handed to the caller is asked about at each call: the last answers are kept.
+        // A name passed to the caller is asked about at each call, keeping the last answers.
         let asked = &mut self.scratch.unwritten;
         if asked.is_empty() {
             asked.resize(UNWRITTEN, None);
@@ -533,10 +502,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Calls a body makes through `\csname…\endcsname` of characters
-    /// (`\csname lstlisting@\endcsname`), added at the run's end when every
-    /// name is interned: only names the run left defined, so no name is made.
-    /// A name the body defines (`\expandafter\def\csname…`) is no call.
+    /// Calls a body makes through `\csname…\endcsname` of characters (`\csname lstlisting@\endcsname`).
+    /// Added at the run's end, once names are interned, and only for names the run left defined, so no name is made. A name the body defines is no call.
     pub(super) fn link_csname_calls(&mut self) {
         let prim = |m: &Self, t: &Token| t.cs().and_then(|cs| m.env.meaning(cs).prim());
         let mut edges = Vec::new();
@@ -569,7 +536,7 @@ impl<'a> Machine<'a> {
                         _ => None,
                     })
                     .collect();
-                // A name with a meaning: one only numbered (by an earlier run's text) calls nothing.
+                // A name with a meaning: one only numbered by an earlier run's text calls nothing.
                 let callee = chars.filter(|_| !defines).and_then(|c| self.out.interner.lookup(&c));
                 if let Some(callee) = callee.filter(|&c| self.env.is_defined(c)) {
                     edges.push((name, callee));
@@ -585,10 +552,8 @@ impl<'a> Machine<'a> {
         if self.unrecorded {
             return;
         }
-        // A redefinition replaces what the name calls. Without clearing, a
-        // scratch name the kernel reuses (`\reserved@a`, `\@gtempa`, ...)
-        // would keep every callee any of its bodies ever had, inventing
-        // cycles that `unguarded-recursion` and `recursion` report as real.
+        // A redefinition replaces what the name calls. Without clearing, a reused scratch name (`\reserved@a`, `\@gtempa`)
+        // keeps every old callee, inventing cycles that `unguarded-recursion` and `recursion` report as real.
         let callees = body.iter().filter_map(|t| match t.tok {
             Tok::Cs(callee) => Some(callee),
             _ => None,
@@ -599,9 +564,8 @@ impl<'a> Machine<'a> {
         self.out.observed.clear(name);
     }
 
-    /// A machine that starts where `analysis` ended, or at its
-    /// `\begin{document}` with `preamble`, to run [`crate::analysis::probe`]s in:
-    /// what it finds is not recorded anywhere, and `cfg` bounds it.
+    /// A machine starting where `analysis` ended, or at `\begin{document}` with `preamble`, to run [`crate::analysis::probe`]s in.
+    /// Its findings are recorded nowhere, and `cfg` bounds it.
     pub fn sandbox(cfg: &'a Config, analysis: &Analysis, at: crate::analysis::probe::State) -> Option<Self> {
         use crate::analysis::probe::State;
         let (env, catcodes) = match (at, &analysis.preamble, &analysis.kernel) {
@@ -633,8 +597,7 @@ impl<'a> Machine<'a> {
         m.sync_par();
         m.halted = false;
         m.out.steps = 0;
-        // Nobody is there to answer, but a read from the terminal (a file
-        // the probe named that does not exist) must not end the run.
+        // Nobody answers, but a terminal read (a file the probe named that does not exist) must not end the run.
         let mode = m.intern("interactionmode");
         m.env.set_value(mode, crate::engine::value::Value::Unknown, true);
         Some(m)

@@ -3,15 +3,13 @@
 use super::*;
 
 impl<'a> Machine<'a> {
-    /// Appends to the execution trace when `trace` is on.  The kernel is not
-    /// traced: a cached one brings no events, so the trace is the document's
-    /// whatever state the cache was in.
+    /// Appends to the execution trace when `trace` is on. The kernel is not traced: a cached one brings no events, so the
+    /// trace is the document's whatever state the cache was in.
     pub fn record(&mut self, kind: Step, name: Sym, span: Span) {
         self.record_with(kind, name, span, || None::<&str>);
     }
 
-    /// Whether the innermost file being read lies outside the main file's
-    /// directory: a package or kernel file.
+    /// Whether the innermost file being read lies outside the main file's directory: a package or kernel file.
     pub(crate) fn reading_library(&self) -> bool {
         let file = self.input.iter().rev().find_map(|f| match f {
             Frame::File { mouth, .. } => Some(mouth.here().file),
@@ -38,9 +36,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Whether `--lines`/`--steps` keep an event at `span`: a line range
-    /// keeps the main file's tokens on those lines and everything the calls
-    /// there do, in macro bodies and in the files they read.
+    /// Whether `--lines`/`--steps` keep an event at `span`: a line range keeps the main file's tokens on those lines and
+    /// everything the calls there do, in macro bodies and in the files they read.
     pub(in crate::analysis) fn in_trace_range(&self, span: Span) -> bool {
         let steps = self.cfg.trace_steps.is_none_or(|(a, b)| (a..=b).contains(&self.read.saturating_sub(1)));
         let lines = self.cfg.trace_lines.is_none_or(|(a, b)| {
@@ -71,8 +68,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Character `c` of the current font set at `span`. A space in the text is glue, so slot 32 of
-    /// an 8-bit font, where one shows something, is the visible space.
+    /// Character `c` of the current font set at `span`. A space in the text is glue, so slot 32 of an 8-bit font, where one
+    /// shows something, is the visible space.
     pub(crate) fn note_char(&mut self, c: u32, span: Span) {
         match char::from_u32(c) {
             Some(' ') if !crate::engine::source::reads_unicode() => self.note_text('\u{2423}', span),
@@ -120,8 +117,7 @@ impl<'a> Machine<'a> {
         files.into()
     }
 
-    /// [`Machine::record`] with a detail, only built when the trace is kept so
-    /// a run without one does not pay for its text.
+    /// [`Machine::record`] with a detail, built only when the trace is kept, so a run without one does not pay for its text.
     pub fn record_with<D: Into<Box<str>>>(
         &mut self,
         kind: Step,
@@ -199,8 +195,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The input still to be read: up to `tokens` queued tokens, top of
-    /// the input stack first, then up to `chars` of the file being read.
+    /// The input still to be read: up to `tokens` queued tokens, top of the input stack first, then up to `chars` of the file being read.
     pub(super) fn ahead(&self, tokens: usize, chars: usize) -> (Vec<Token>, String) {
         let mut queued: Vec<Token> = Vec::new();
         for frame in self.input.iter().rev() {
@@ -221,17 +216,15 @@ impl<'a> Machine<'a> {
         (queued, String::new())
     }
 
-    /// Record a construct satex cannot follow yet, once per name and code:
-    /// the run reports what it could not do instead of quietly doing nothing.
+    /// Records a construct satex cannot follow yet, once per name and code, so the run reports it instead of silently doing nothing.
     pub fn note_gap(&mut self, code: &'static str, name: Sym, span: Span) {
         let cs = self.out.interner.cs(name).to_string();
         let message = format!("{cs} is not interpreted here, so its effect is not in this analysis");
         self.note_gap_with(code, name, span, Severity::Imprecision, message);
     }
 
-    /// A gap whose subject is not a control sequence, so it brings its own
-    /// message and severity.  `name` still keys it, so one subject is
-    /// recorded once.
+    /// A gap whose subject is not a control sequence: it brings its own message and severity. `name` still keys it, so one
+    /// subject is recorded once.
     pub fn note_gap_with(&mut self, code: &'static str, name: Sym, span: Span, severity: Severity, message: String) {
         if !self.gaps.insert((code, name)) {
             self.raise_gap(severity, code);
@@ -247,8 +240,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// A gap the constructs around it widen for, whether or not it was
-    /// reported before.
+    /// A gap the constructs around it widen for, reported before or not.
     pub(super) fn raise_gap(&mut self, severity: Severity, code: &'static str) {
         if matches!(severity, Severity::Unsupported | Severity::Assumption) && WIDEN_ON.contains(&code) {
             self.gaps_raised = self.gaps_raised.saturating_add(1);
@@ -267,14 +259,12 @@ impl<'a> Machine<'a> {
         if crate::analysis::facts::SKIPS.contains(&code) {
             self.mark_skip();
         }
-        // What TeX would say about text a cut left after its `\unknown` is
-        // not known: that text may have been taken as arguments.
+        // TeX's message about text a cut left after its `\unknown` is unknown: that text may have been taken as arguments.
         if severity == Severity::Warning && self.after_cut() {
             severity = Severity::Imprecision;
         }
-        // An engine error in the document after an approximation elsewhere on
-        // the path: the approximation may have no part in it, so it is said as
-        // a possible one. What drops the path stays strict ([`Machine::certain_error`]).
+        // An engine error after an approximation elsewhere on the path may have no part in it, so it is said as a possible
+        // one. What drops the path stays strict ([`Machine::certain_error`]).
         if severity == Severity::Warning && self.approximated {
             match TEX_ERRORS.iter().find(|(c, _)| *c == code) {
                 Some((_, text)) => self.possible_tex_error(text.unwrap_or(&message), span),
@@ -282,19 +272,15 @@ impl<'a> Machine<'a> {
                 None => {}
             }
         }
-        // The engine's errors satex reports itself, met on a path that
-        // approximated since the paths parted: the approximation may be
-        // what led there, so they are not TeX's for certain.
+        // Engine errors satex reports itself, met on a path that approximated since the paths parted: the approximation may
+        // be what led there, so they are not TeX's for certain.
         if severity == Severity::Warning && self.approximated && ENGINE_WARNINGS.contains(&code) {
             severity = Severity::Imprecision;
         }
         self.raise_gap(severity, code);
         match TEX_ERRORS.iter().find(|(c, _)| *c == code) {
-            // An engine error on a command satex approximated: the run may
-            // not be TeX's there, so it is satex's gap, cut when it repeats.
-            // On a path that approximated since the paths parted the error
-            // may be the approximation's, as [`Machine::certain_error`]
-            // judges it: a possible error, not TeX's.
+            // An engine error on a command satex approximated may not be TeX's: it is satex's gap, cut when it repeats. On a
+            // path that approximated since the paths parted, [`Machine::certain_error`] judges it a possible error, not TeX's.
             Some((_, text))
                 if self.scratch.approximations != self.scratch.approximations_at_command
                     || self.after_cut()
@@ -325,13 +311,12 @@ impl<'a> Machine<'a> {
             }
             None => {}
         }
-        // What TeX does on an arm (raised above as it may be) it does not do
-        // in every run ([`Machine::exact`]): its row is no certain one.
+        // What TeX does on an arm (raised above as it may be) is not done in every run ([`Machine::exact`]): its row is no
+        // certain one.
         if severity == Severity::Warning && !self.exact() {
             severity = Severity::Imprecision;
         }
-        // A runaway has read its file to where it gave up: the command in
-        // the user's files that started it is the place, not that end.
+        // A runaway read its file to where it gave up: the command that started it, in the user's files, is the place.
         let origin = match code {
             "runaway-argument" if !self.own_file(span.file) => self.project_site.or_else(|| self.user_origin(span)),
             _ => self.user_origin(span),
@@ -341,9 +326,8 @@ impl<'a> Machine<'a> {
             self.note_row(i);
             self.log_raise(i);
             let d = &mut self.out.facts.diagnostics[i];
-            // The same gap at the same place over and over is one path
-            // repeating itself, not new information: it is counted up to
-            // `limits.repeat_failures`, and then the path is given up.
+            // The same gap at the same place again is one path repeating itself, not new information: it is counted up to
+            // `limits.repeat_failures`, then the path is given up.
             let bound = self.cfg.limits.repeat_failures;
             let cuts =
                 matches!(severity, Severity::Unsupported | Severity::Assumption) || CUT_IMPRECISE.contains(&code);
@@ -355,8 +339,8 @@ impl<'a> Machine<'a> {
                     return;
                 }
                 d.count += 1;
-                // A named assumption met again is as sound as the first time
-                // (TeX's own error cascade repeats one): only a gap is said.
+                // A named assumption met again is as sound as the first time (TeX's own error cascade repeats one): only a gap
+                // is said.
                 if d.count == bound && severity != Severity::Assumption {
                     self.scratch.repeat_cut = Some((code, span));
                 }
@@ -396,9 +380,8 @@ impl<'a> Machine<'a> {
         (d.severity == severity && d.message == message).then_some(i)
     }
 
-    /// The raises of `rows` ([`Machine::raised_rows`]) were made on a
-    /// path refuted as no run of the document: a row only such raises
-    /// made is not reported. Rows still count, so repeats are cut as before.
+    /// The raises of `rows` ([`Machine::raised_rows`]) made on a path refuted as no run of the document: a row only such
+    /// raises made is not reported. Rows still count, so repeats are cut as before.
     pub(crate) fn retract(&mut self, rows: &[usize]) {
         for &i in rows {
             self.diag_live[i] = self.diag_live[i].saturating_sub(1);
@@ -424,10 +407,8 @@ impl<'a> Machine<'a> {
         self.diag_raised_base + self.diag_raised.len()
     }
 
-    /// Logs a raise of row `i` for [`Machine::retract`]. Only whether a row has
-    /// a raise left counts, so a row the innermost run in flight already
-    /// logged is not logged or counted again: a run's log holds each row once,
-    /// however often its code repeats the raise.
+    /// Logs a raise of row `i` for [`Machine::retract`]. Only whether a row has a raise left counts, so a row the innermost run
+    /// already logged is not logged or counted again: a run's log holds each row once, however often its code repeats the raise.
     pub(super) fn log_raise(&mut self, i: usize) {
         self.last_raised = i;
         if self.row_logged_at.len() <= i {
@@ -464,9 +445,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The innermost place in the user's own files on the input stack:
-    /// `span` itself when it is one. A package being loaded ends the
-    /// search, as its errors are its own.
+    /// The innermost place in the user's own files on the input stack: `span` itself when it is one. A package being loaded
+    /// ends the search, as its errors are its own.
     pub(super) fn user_origin(&mut self, span: Span) -> Option<Span> {
         /// Frames looked through.
         const DEPTH: usize = 64;
@@ -497,8 +477,7 @@ impl<'a> Machine<'a> {
         None
     }
 
-    /// The place in the user's own files being read right now, the
-    /// innermost such file frame: where the call that led to `span` stands.
+    /// The place in the user's own files being read now, the innermost such file frame: where the call that led to `span` stands.
     /// `span` itself where no such frame is open.
     pub(crate) fn call_site(&mut self, span: Span) -> Span {
         /// Frames looked through.
@@ -515,15 +494,13 @@ impl<'a> Machine<'a> {
         span
     }
 
-    /// Named things get a vertex too, so that a label, a citation or a
-    /// section heading can be a slicing criterion.  The vertex is returned so
-    /// that the caller can wire it to what the name stands for.
+    /// Named things get a vertex too, so that a label, a citation or a section heading can be a slicing criterion. The caller
+    /// wires the returned vertex to what the name stands for.
     pub fn occurrence(&mut self, kind: OccKind, key: String, detail: Option<String>, span: Span) -> Option<NodeId> {
         // A command that has acted has read its arguments.
         self.finish_shape();
-        // A call that records the same key twice made one occurrence, but
-        // every literal a call hands the PDF writer is content of its own:
-        // `q … q … Q … Q` from one `\tcolorbox` must stay balanced.
+        // A call recording the same key twice made one occurrence, but every literal it hands the PDF writer is content of its
+        // own: `q … q … Q … Q` from one `\tcolorbox` must stay balanced.
         let seen = self.said_before(kind, &key, span);
         // A kept effect says it again where it is replayed ([`calls`]).
         if self.env.memo_recording() {
@@ -537,9 +514,9 @@ impl<'a> Machine<'a> {
         Some(node)
     }
 
-    /// The occurrence a call recording `kind` and `key` at `span` again makes no new one for.
-    /// Only one made since the innermost open file was opened: a recorded load would else lack what
-    /// the document said before it, and its cache serves documents that did not.
+    /// The occurrence a call recording `kind` and `key` at `span` again makes no new one for. Only one made since the innermost
+    /// open file was opened: a recorded load would else lack what the document said before it, and its cache serves documents
+    /// that did not.
     pub(crate) fn said_before(&self, kind: OccKind, key: &str, span: Span) -> Option<NodeId> {
         let occurrences = &self.out.facts.occurrences;
         let since = self.file_calls.last().map_or(0, |&(.., from)| occurrences.len().saturating_sub(from));
@@ -547,8 +524,7 @@ impl<'a> Machine<'a> {
         recent.find(|o| o.span == span && o.kind == kind && o.key == key && o.call == self.file_call).map(|o| o.node)
     }
 
-    /// Where what the running call does stands: the innermost command the
-    /// file call's own text wrote (`\ref` in `\footnote{see \ref{a}}`),
+    /// Where the running call stands: the innermost command the file call's own text wrote (`\ref` in `\footnote{see \ref{a}}`),
     /// else the file call, else `span`.
     pub fn own_site(&self, span: Span) -> Span {
         self.text_site.or(self.file_call).map_or(span, |(_, at)| at)
@@ -624,14 +600,13 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// The macros currently expanding, outermost first: what `\errmessage`
-    /// reached during any of these ran while they were on the way.
+    /// The macros expanding now, outermost first: what `\errmessage` reached during any of these ran while they were on the way.
     pub(crate) fn call_stack(&self) -> impl Iterator<Item = Sym> + '_ {
         self.outer_calls().iter().map(|(sym, _)| *sym)
     }
 
-    /// The calls the innermost file's lines are read within, outermost first: the
-    /// innermost of those that opened it and the ones made since.
+    /// The calls the innermost file's lines are read within, outermost first: the innermost of those that opened it, then those
+    /// made since.
     pub(crate) fn file_calls(&self) -> &[(Sym, crate::engine::env::NodeId)] {
         self.within.get(self.file_base().saturating_sub(1)..).unwrap_or_default()
     }
@@ -645,8 +620,8 @@ impl<'a> Machine<'a> {
             .unwrap_or(0)
     }
 
-    /// How often `sym` is expanding inside the innermost file: an expansion open below
-    /// the file is no level of a recursion its lines make (as [`Machine::file_calls`]).
+    /// How often `sym` expands inside the innermost file: an expansion open below the file is no level of a recursion its lines
+    /// make ([`Machine::file_calls`]).
     pub(crate) fn open_depth(&self, sym: Sym) -> u16 {
         let depth = self.expanding.get(sym.0 as usize).copied().unwrap_or(0);
         if depth == 0 {
@@ -656,18 +631,15 @@ impl<'a> Machine<'a> {
         depth.saturating_sub(below.iter().filter(|(s, _)| *s == sym).count() as u16)
     }
 
-    /// Every enclosing call, outermost first, for a reader that looks past the innermost:
-    /// counted, so a package recorded without such a look serves under any outer calls.
+    /// Every enclosing call, outermost first, for a reader that looks past the innermost. Counted, so a package recorded without
+    /// such a look serves under any outer calls.
     pub(crate) fn outer_calls(&self) -> &[(Sym, crate::engine::env::NodeId)] {
         self.outer_calls_used.set(self.outer_calls_used.get() + 1);
         &self.within
     }
 
-    /// A `use` vertex for `sym`, wired to whatever currently defines it.
-    ///
-    /// Names that carry no definition site (the primitives the format
-    /// provides, and undefined names) get no vertex: they would dominate the
-    /// graph without adding an edge to it.
+    /// A `use` vertex for `sym`, wired to whatever currently defines it. Names with no definition site (the format's primitives,
+    /// undefined names) get no vertex: they would dominate the graph without adding an edge.
     pub fn reference(&mut self, sym: Sym, span: Span) -> Option<NodeId> {
         let defs = self.env.defs(sym);
         if defs.is_empty() {
@@ -682,8 +654,7 @@ impl<'a> Machine<'a> {
         self.link_reads(node, sym, &defs);
     }
 
-    /// A `use` vertex even for a name with no definition site, for the places
-    /// that need something to hang a control dependency on.
+    /// A `use` vertex even for a name with no definition site, for places that need something to hang a control dependency on.
     pub fn force_reference(&mut self, sym: Sym, span: Span) -> NodeId {
         let within = self.within.last().map(|(_, n)| *n);
         self.out.graph.push(VertexTag::Use, sym, span, within, &self.cds)
@@ -693,10 +664,8 @@ impl<'a> Machine<'a> {
         std::mem::take(&mut self.prefixes)
     }
 
-    /// The definition sites a binding carries once `node` has defined `name`:
-    /// just `node`, or `node` added to the sites already there when the
-    /// definition is made under an undecided condition and the analysis has
-    /// to keep the arms it has already walked as possible.
+    /// The definition sites a binding carries once `node` has defined `name`: just `node`, or `node` added to the sites already
+    /// there when the definition is made under an undecided condition, so the arms already walked stay possible.
     pub(super) fn def_sites(&self, name: Sym, node: NodeId) -> crate::engine::env::Defs {
         if self.cds.is_empty() {
             return smallvec::smallvec![node];
@@ -708,9 +677,8 @@ impl<'a> Machine<'a> {
         defs
     }
 
-    /// `\⟨x⟩` and `\end⟨x⟩` defined at one place are an environment
-    /// (ltdefns, `\newenvironment`): the half defined first is retagged
-    /// when the second arrives.
+    /// `\⟨x⟩` and `\end⟨x⟩` defined at one place are an environment (ltdefns, `\newenvironment`): the half defined first is
+    /// retagged when the second arrives.
     pub(super) fn environment_half(&mut self, spelled: &str, span: Span) -> Option<Sym> {
         let (base, partner) = match spelled.strip_prefix("end") {
             Some(base) if !base.is_empty() => (base.to_string(), base.to_string()),
@@ -728,11 +696,9 @@ impl<'a> Machine<'a> {
                 found = true;
             }
         }
-        // A capture logs a definition as it is made, so the retag above
-        // would not reach it: a run that loaded the cache would call the
-        // half the macro it was first taken for.
-        // Nested loads replayed between the halves log more, so it goes by index, not by
-        // a window.
+        // A capture logs a definition as it is made, so the retag above would not reach it: a run that loaded the cache would
+        // call the half the macro it was first taken for. Nested loads replayed between the halves log more, so it goes by
+        // index, not by a window.
         if let Some(capture) = &mut self.package_capture {
             let log = &mut capture.log;
             for &i in log.defined_at.get(&(partner, span)).map_or(&[][..], Vec::as_slice) {
@@ -745,9 +711,8 @@ impl<'a> Machine<'a> {
         found.then(|| self.intern(&base))
     }
 
-    /// What `\newif\if⟨x⟩` makes (ltdefns): `\if⟨x⟩`, a name `\let` to
-    /// `\iftrue` or `\iffalse`, and `\⟨x⟩true` and `\⟨x⟩false`, macros
-    /// whose whole body is such a `\let`.  The switch is named by `⟨x⟩`.
+    /// What `\newif\if⟨x⟩` makes (ltdefns): `\if⟨x⟩`, a name `\let` to `\iftrue` or `\iffalse`, and `\⟨x⟩true` and `\⟨x⟩false`,
+    /// macros whose whole body is such a `\let`. The switch is named by `⟨x⟩`.
     pub(super) fn switch_of(&mut self, meaning: &Meaning, spelled: &str) -> Option<Sym> {
         use crate::engine::builtins::Cond;
         let base = match meaning {
@@ -791,9 +756,8 @@ impl<'a> Machine<'a> {
         Some(prefix)
     }
 
-    /// The texts `body` spells when each one-of token in it is one of its
-    /// texts, at most `limits.meaning_set` of them; `None` without such a
-    /// token or past the bound.
+    /// The texts `body` spells when each one-of token in it is one of its texts, at most `limits.meaning_set` of them; `None`
+    /// without such a token or past the bound.
     pub(super) fn spelled_bodies(&self, body: &[Token]) -> Option<Vec<Rc<[Token]>>> {
         let limit = usize::from(self.limits.meaning_set);
         let mut bodies: Vec<Vec<Token>> = vec![Vec::new()];
@@ -820,10 +784,8 @@ impl<'a> Machine<'a> {
         Some(bodies.into_iter().map(Rc::from).collect())
     }
 
-    /// A macro whose body holds texts a join left is one of the bodies
-    /// they spell where a test asks whether it is empty (`\ifx` with an
-    /// empty macro, tex.web § 507, as LaTeX's list loops do): the test
-    /// then splits per body, and each arm keeps its own.
+    /// A macro whose body holds texts a join left is one of the bodies they spell where a test asks whether it is empty
+    /// (`\ifx` with an empty macro, tex.web § 507, as LaTeX's list loops do): the test then splits per body, each arm keeping its own.
     pub(crate) fn spread_joined_body(&mut self, t: Token) {
         let Some(sym) = t.cs() else { return };
         let Meaning::Macro(m) = self.env.meaning(sym) else { return };

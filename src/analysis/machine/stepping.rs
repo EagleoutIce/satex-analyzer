@@ -372,17 +372,13 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Every collection the run appends to has a ceiling. The first one that
-    /// is reached stops the analysis instead of growing the process.
-    /// Trade precision for finishing, as the budget runs low (off by
-    /// default): past `degrade_at_percent` of `limits.steps`, and again
-    /// at each further third of what is left, every limit that only costs
-    /// time is halved from what `cfg.limits` says (down to 1): paths and
-    /// sets kept apart, choices per command, loop and recursion widening,
-    /// call summaries and the fork and line budgets. So the work left per
-    /// line shrinks as the budget does and the run converges instead of
-    /// stopping. Every result stays an over-approximation: a lower limit
-    /// only joins, widens or cuts sooner.
+    /// Every collection a run appends to has a ceiling: the first one reached stops the analysis instead of
+    /// growing the process.
+    /// Trade precision for finishing as the budget runs low (off by default). Past `degrade_at_percent` of
+    /// `limits.steps`, and at each further third of what is left, every limit that only costs time is halved
+    /// (down to 1): paths and sets kept apart, choices per command, loop and recursion widening, call summaries,
+    /// fork and line budgets. The work left per line then shrinks, so the run converges. Every result stays an
+    /// over-approximation: a lower limit only joins, widens or cuts sooner.
     pub(super) fn degrade(&mut self, key: &'static str, used: u64) {
         let start = u64::from(self.limits.degrade_at_percent);
         if start >= 100 || used < start {
@@ -432,11 +428,9 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The one place work besides reading tokens is paid: a driver
-    /// iteration that read no token (a re-meet, a summary pass, a join, a
-    /// resume) costs one step's walk. So the line guard bounds every loop.
-    /// The map entries a join, compare or resume walks are paid too, to the
-    /// line, so many paths waiting at one line cannot stall it.
+    /// The one place work besides reading tokens is paid: a driver iteration that reads no token (a re-meet,
+    /// a summary pass, a join, a resume) costs one step's walk, so the line guard bounds every loop. Map entries
+    /// a join, compare or resume walks are paid too, to the line, so many paths at one line cannot stall it.
     pub(in crate::analysis) fn charge(&mut self, mark: &mut u64) {
         // A token read again without a step ([`Machine::unread_uncounted`]) was a read.
         let reread = std::mem::take(&mut self.reread);
@@ -457,10 +451,9 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The guard as if it had just checked. A read load is checked every `CHECK_INTERVAL`
-    /// steps and a replayed one not at all, so where the next check falls, and with it where
-    /// a line is cut, would depend on the cache: both start counting anew at the load's end.
-    /// What is dropped (under one interval of steps, and the walks) was the load's own.
+    /// The guard as if it had just checked. A read load is checked every `CHECK_INTERVAL` steps, a replayed one
+    /// not at all, so where the next check falls (and where a line is cut) would depend on the cache. Both start
+    /// counting anew at the load's end. What is dropped (under one interval of steps, and the walks) was the load's own.
     pub(super) fn settle_guard(&mut self) {
         (self.guard.step, self.checked_at, self.walked) = (self.out.steps, self.out.steps, 0);
         self.env.walked.take();
@@ -561,18 +554,13 @@ impl<'a> Machine<'a> {
         true
     }
 
-    /// Drops every token list being read, down to the file, and closes what
-    /// their text opened ([`Machine::close_since`]). Their closers are dropped
-    /// with them, so otherwise the file's next `}` or `\fi` would close one of
-    /// their levels instead of its own (tex.web § 336 balances a file end the
-    /// same way). With `own`, stop at the first list that still holds the
-    /// document's text. With `called`, stop at the first list entered before
-    /// the document's text was last read: a command the document called
-    /// continues, so its closers and resets stay (`\include` resets
-    /// `\@auxout`). Without `whole`, also at a library list holding tokens
-    /// placed at the document's text beside its own. The list the cut command
-    /// reads from always goes, since its rest is mid-command. Returns the
-    /// groups and conditionals closed.
+    /// Drops every token list being read, down to the file, and closes what their text opened
+    /// ([`Machine::close_since`]). Their closers go too, else the file's next `}` or `\fi` would close one of
+    /// their levels (tex.web § 336). `own` stops at the first list holding the document's text. `called` stops
+    /// at the first list entered before the document's text was last read: a caller such as `\include`
+    /// continues. Without `whole`, a library list holding tokens placed beside the document's text stops it too.
+    /// The list the cut command reads from always goes, as its rest is mid-command. Returns the groups and
+    /// conditionals closed.
     pub(super) fn give_up_lists(&mut self, own: bool, called: bool, whole: bool) -> (usize, usize) {
         let (mut at, mut dropped) = (None, Vec::new());
         // The list the cut command read from is cut mid-command, so it always goes.
@@ -589,15 +577,11 @@ impl<'a> Machine<'a> {
             if own && mine > 0 {
                 break;
             }
-            // A list below it that was entered before the document's text was
-            // last read is a caller of that text (`\include` around a chapter):
-            // it continues. A line-budget cut (`whole`) gives up the rest of the
-            // command: a list entered since is part of it, also when it holds
-            // document tokens (an argument, a map's items). Any other cut gives
-            // up only the expansion it is in, so library code holding such
-            // tokens (or the unknowns an earlier cut left there) continues, and
-            // the command around it still runs its closers (a tagged graphic's
-            // structure end).
+            // A list below it entered before the document's text was last read is a caller of that text
+            // (`\include` around a chapter): it continues. A line-budget cut (`whole`) gives up the whole command,
+            // lists entered since included, even with document tokens (an argument, a map's items). Any other cut
+            // gives up only its own expansion, so library code holding such tokens (or unknowns an earlier cut left)
+            // continues, and the command around it still runs its closers (a tagged graphic's structure end).
             let entered = matches!(self.input.last(), Some(Frame::Tokens { at, .. }) if at.2 < self.doc_mark);
             let holds = !whole && mine > 0 && mine < pending.len();
             if called && !reading && (entered || holds) {
@@ -639,11 +623,9 @@ impl<'a> Machine<'a> {
         closed
     }
 
-    /// Closes the conditionals above `at.0` and the groups opened after group
-    /// `at.1`, as their closers would (tex.web §§ 281-283, 496). Restored
-    /// values that were written after assignment `at.2` are widened
-    /// ([`crate::engine::env::Env::close_since`]). Returns the groups and
-    /// conditionals closed.
+    /// Closes the conditionals above `at.0` and the groups opened after group `at.1`, as their closers would
+    /// (tex.web §§ 281-283, 496). Restored values written after assignment `at.2` are widened
+    /// ([`crate::engine::env::Env::close_since`]). Returns the groups and conditionals closed.
     pub(crate) fn close_since(&mut self, at: (usize, u64, u64), keep_many: bool) -> (usize, usize) {
         // Groups closed here restore categories a name was looked at under.
         self.looked.set(None);
@@ -684,12 +666,11 @@ impl<'a> Machine<'a> {
     }
 
     /// tex.web § 989 `output_active`: an output group is open (§§ 1025, 1100).
-    /// Whether the page being made passed `\vsize` while pages break only where forced
-    /// (`analysis.assume_forced_page_breaks`): it stands for several of TeX's pages, so what an
-    /// output routine splits off to a page's height (a note column, an insert) is spread over
-    /// them. The assumption then covers the split too: nothing is left over for a next page.
-    /// Else a column of all the page's notes overflows, the class adds a page for the rest,
-    /// and the next run places every note anew: the build never settles.
+    /// Once a page passes `\vsize` with forced breaks only (`analysis.assume_forced_page_breaks`), it stands for
+    /// several of TeX's pages. What an output routine splits off to a page's height (a note column, an insert)
+    /// is spread over them, and the assumption covers the split too: nothing is left for a next page.
+    /// Else a column of all the page's notes overflows, the class adds a page for the rest, and the next run
+    /// places every note anew: the build never settles.
     pub(crate) fn page_holds_several(&self) -> bool {
         let text = &self.out.facts.text;
         let shipped = text.pages.len() as u32;
@@ -796,11 +777,10 @@ impl<'a> Machine<'a> {
             && !self.own_file(opener.file)
     }
 
-    /// A fault opened by library code at `opener` (a runaway scan) on an arm
-    /// over unknown text. Under `analysis.assume_compiles` the arm is refuted,
-    /// whatever error it raised before: it is dropped while another path
-    /// continues, or kept with TeX's recovery if it is the last. Each drop is
-    /// reported (`assumed-compiles`). Returns whether it was refuted.
+    /// A fault opened by library code at `opener` (a runaway scan) on an arm over unknown text. Under
+    /// `analysis.assume_compiles` the arm is refuted, whatever error it raised: dropped while another path
+    /// continues, or kept with TeX's recovery if it is the last. Each drop is reported (`assumed-compiles`).
+    /// Returns whether it was refuted.
     pub(crate) fn refute_library_fault(&mut self, text: &str, opener: Span) -> bool {
         let unknown_arm = self.took_unknown_arm();
         self.refute_if(unknown_arm, text, opener)
@@ -924,13 +904,12 @@ impl<'a> Machine<'a> {
         self.push_tokens(Rc::from(vec![unknown]));
     }
 
-    /// Whether a recursion that follows the document's own nesting is given up at `depth`
-    /// levels: a step inside a scan ([`Machine::step`]), a quantity inside a quantity
-    /// ([`Machine::internal_quantity`]). Then what the expansion assigned becomes unknown, its
-    /// pending lists are dropped, and the run continues.
-    /// `limits.nesting` decides, the same on every thread and build. The stack is the backstop
-    /// for levels of unusual size and for what nests without a step (a loop's passes): a quarter
-    /// of `limits.stack` used since the run began ([`crate::project::config::on_stack`] left half free).
+    /// Whether a recursion following the document's own nesting is given up at `depth` levels: a step inside a
+    /// scan ([`Machine::step`]), a quantity inside a quantity ([`Machine::internal_quantity`]). Then what the
+    /// expansion assigned is unknown, its pending lists are dropped, and the run goes on.
+    /// `limits.nesting` decides, the same on every thread and build. The stack is the backstop for odd-sized
+    /// levels and for nesting without a step (a loop's passes): a quarter of `limits.stack` used since the run
+    /// began ([`crate::project::config::on_stack`] left half free).
     pub(crate) fn nested_out(&mut self, depth: u32) -> bool {
         let stack = self.stack_spent();
         if depth < self.cfg.limits.nesting && !stack {
@@ -997,15 +976,13 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The termination guard. It runs on every check, whatever path, scan or
-    /// replay the step is in. The steps since the last check are charged to
-    /// the source line being read (and the line `\read` took last), summed
-    /// over all paths. Past `limits.line_steps`, the expansion above the line
-    /// is cut (skipped, and continued with an unknown token). Past it again,
-    /// the rest of the line is skipped. A third time, or with no line left to
-    /// skip, the run stops. A path parked on the line before a cut gets the
-    /// cut when it runs again. A kernel is read exactly or not at all: a line of it past
-    /// `limits.format_line_steps` ends it there. Returns whether the run stopped.
+    /// The termination guard, run on every check whatever the path, scan or replay. The steps since the last
+    /// check are charged to the source line being read (and the line `\read` took last), summed over all paths.
+    /// Past `limits.line_steps` the expansion above the line is cut (skipped, and continued with an unknown
+    /// token). Past it again the rest of the line is skipped. A third time, or with no line left to skip, the
+    /// run stops. A path parked on the line before a cut gets the cut when it runs again.
+    /// A kernel is read exactly or not at all: a line of it past `limits.format_line_steps` ends it there.
+    /// Returns whether the run stopped.
     pub(super) fn guard_line(&mut self) -> bool {
         self.walked += self.env.walked.take();
         let per = self.walk_per_step();
@@ -1093,10 +1070,9 @@ impl<'a> Machine<'a> {
         self.guard.forks.get(&(self.guard_key(self.position_span()), site)).copied().unwrap_or(0)
     }
 
-    /// Counts a choice at `site`, per source line, over all paths and replays.
-    /// Past `limits.site_forks` no path forks there again and the caller
-    /// widens instead (an undecided conditional skips its arms and applies
-    /// what they may do). Returns whether the limit is passed.
+    /// Counts a choice at `site` per source line, over all paths and replays. Past `limits.site_forks` no path
+    /// forks there again: the caller widens instead (an undecided conditional skips its arms and applies what
+    /// they may do). Returns whether the limit is passed.
     pub(crate) fn hot_site(&mut self, site: Span) -> bool {
         // An undecided choice is decided by counts of the line, not by names read.
         self.env.memo_odd();
@@ -1163,11 +1139,9 @@ impl<'a> Machine<'a> {
         self.resync();
     }
 
-    /// The main loop continues after a skipped region. What was assigned
-    /// since the last source token becomes unknown, the remaining token lists
-    /// are dropped down to the file, and categories changed since are either
-    /// their old or new value. Changes the skipped rest would make are assumed
-    /// not made.
+    /// The main loop goes on after a skipped region. What was assigned since the last source token is unknown,
+    /// the remaining token lists are dropped down to the file, and categories changed since are either their old
+    /// or new value. Changes the skipped rest would make are assumed not made.
     pub(super) fn resync(&mut self) {
         // Groups closed here restore categories a name was looked at under.
         self.looked.set(None);

@@ -12,8 +12,7 @@ use crate::engine::env::NodeId;
 use crate::engine::tex::{FileId, Interner, Span, Sym};
 
 named_enum! {
-    /// What kind of program point a [`Vertex`] stands for: a value, a use, a
-    /// macro call, or the definition of a variable or macro.
+    /// A program point: a value, a use, a macro call, or a variable or macro definition.
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, serde::Deserialize)]
     #[serde(rename_all = "kebab-case")]
     pub enum VertexTag {
@@ -25,9 +24,8 @@ named_enum! {
     }
 }
 
-/// How one [`Vertex`] depends on another, as a bit set so that parallel edges
-/// between the same two vertices collapse into one. [`DependencyGraph::slice_until`]
-/// filters a walk by which kinds it follows.
+/// How one [`Vertex`] depends on another, as a bit set: parallel edges collapse
+/// into one. [`DependencyGraph::slice_until`] filters a walk by kind.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Serialize, serde::Deserialize)]
 pub struct EdgeKind(pub u16);
 
@@ -38,9 +36,8 @@ impl EdgeKind {
     pub const ARGUMENT: EdgeKind = EdgeKind(1 << 3);
     pub const SIDE_EFFECT_ON_CALL: EdgeKind = EdgeKind(1 << 4);
     pub const CONTROL: EdgeKind = EdgeKind(1 << 5);
-    /// Given to [`DependencyGraph::edge`] with `READS`: a name a macro body
-    /// mentions, which it depends on without reading it when it is made,
-    /// so no call that made the name is charged.  Never stored.
+    /// With `READS` to [`DependencyGraph::edge`]: a name a macro body mentions
+    /// without reading it, so no call that made the name is charged. Never stored.
     pub const MENTION: EdgeKind = EdgeKind(1 << 15);
 
     const NAMES: [(EdgeKind, &'static str); 6] = [
@@ -80,16 +77,14 @@ impl std::ops::BitOrAssign for EdgeKind {
 }
 
 /// One branch a [`Vertex`] depends on: the vertex `on` that decided it, and
-/// whether this path was the one `taken`. Recorded when a conditional is
-/// undecided and every arm is analyzed in turn.
+/// whether this path `taken` it. Recorded for each arm of an undecided conditional.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, serde::Deserialize)]
 pub struct ControlDep {
     pub on: NodeId,
     pub taken: bool,
 }
 
-/// One node of the [`DependencyGraph`]: a control sequence or key, tagged with
-/// a [`VertexTag`], at the [`Span`] it was seen.
+/// A node of the [`DependencyGraph`]: a control sequence or key, with its [`VertexTag`] and [`Span`].
 #[derive(PartialEq, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Vertex {
     pub tag: VertexTag,
@@ -97,61 +92,46 @@ pub struct Vertex {
     pub key: bool,
     pub span: Span,
     pub cds: Vec<ControlDep>,
-    /// Enclosing macro definition, if the vertex was created while expanding
-    /// one; the analogue of flowR's `subflow`.
+    /// Enclosing macro definition, if made while expanding one (flowR's `subflow`).
     pub within: Option<NodeId>,
 }
 
-/// The program's dependency graph: [`Vertex`]es for definitions, calls and
-/// uses, connected by [`EdgeKind`] edges. [`DependencyGraph::slice_until`] is what
-/// `satex slice` walks.
+/// Vertices for definitions, calls and uses, joined by [`EdgeKind`] edges.
+/// `satex slice` walks it with [`DependencyGraph::slice_until`].
 #[derive(PartialEq, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct DependencyGraph {
     /// Shared in chunks by checkpoints and forks, stored as a plain list.
     #[serde(with = "crate::fixed::flat")]
     pub vertices: crate::fixed::Chunked<Vertex>,
-    /// `limits.vertices` (0: none): past it a new site shares one overflow vertex, so
-    /// the graph stops growing while the analysis goes on.
+    /// `limits.vertices` (0: none): past it, a new site shares one overflow vertex.
     pub cap: usize,
     overflow: Option<NodeId>,
-    /// Outgoing edges, indexed by source vertex ([`edges::Edges`]).
+    /// Outgoing edges by source vertex ([`edges::Edges`]).
     edges: edges::Edges,
-    /// One vertex per source site.  A macro body that is read several times —
-    /// because a package is analyzed under both arms of an undecided
-    /// conditional, or because a loop is unrolled — describes the same
-    /// program point every time.
+    /// One vertex per source site. A macro body read several times (a package under
+    /// both arms of an undecided conditional, or an unrolled loop) is one program point.
     sites: crate::fixed::HotMap<(Span, Sym, VertexTag), NodeId>,
-    /// The last line a construct that began at a span reached, for the ones
-    /// whose arguments ran past their own line.  Only spans that reach
-    /// further than their own line are in here.
+    /// Last line reached by a construct whose arguments ran past its own line.
     extents: HashMap<Span, u32>,
     /// The call read from a file whose expansion last ran a definition site.
-    /// A definition vertex stands for its site in every expansion that runs
-    /// it, so what reads the definition reads the call that made it now.
+    /// The definition vertex stands for its site, so its readers read that call now.
     made_by: Dense<NodeId, NodeId>,
-    /// How many times each name has been defined so far, counting every run of a
-    /// definition site.
+    /// Number of definitions of each name so far, counting every run of a definition site.
     defs_of: Dense<Sym, u32>,
-    /// The call read from a file whose expansion is running, if any: what
-    /// it reads is read on behalf of that call.  Set through
-    /// [`DependencyGraph::set_reader`].
+    /// The call read from a file whose expansion is running, if any: what it reads
+    /// is charged to that call. Set through [`DependencyGraph::set_reader`].
     pub reader: Option<NodeId>,
-    /// For each call that was [`DependencyGraph::reader`]: how many vertices
-    /// there were when it last stopped being it.  A vertex made later is
-    /// nothing its expansion can have read.
+    /// For each call that was [`DependencyGraph::reader`], the vertex count when it
+    /// stopped being it. Later vertices were not readable by its expansion.
     ends: HashMap<NodeId, NodeId>,
-    /// While a package cache is being captured: the vertices it reached, new
-    /// or not, in the order it first reached them.
+    /// While a package cache is captured: the vertices reached, new or not, in first-reached order.
     touched: Option<(crate::fixed::HashSet<NodeId>, Vec<NodeId>)>,
-    /// The call read from a file when each touched vertex was first
-    /// reached, in the same order.
+    /// The call read from a file when each touched vertex was first reached, in the same order.
     touched_readers: Vec<Option<NodeId>>,
-    /// While a package cache is being captured: every edge added, in order,
-    /// with the call a read was charged to, and each `made_by` among them
-    /// as an edge of no kind; every extent noted.
+    /// While a package cache is captured: every edge added in order, with the call a read
+    /// was charged to, `made_by` entries as edges of no kind, and every extent noted.
     log: Option<GraphLog>,
-    /// Vertices only, no edges, extents or makers: set while building a
-    /// kernel whose graph is dropped once it is cached, which reads none of them.
+    /// Vertices only, no edges, extents or makers. For a kernel graph dropped once cached.
     #[serde(skip)]
     pub vertices_only: bool,
     #[serde(skip)]
@@ -159,51 +139,45 @@ pub struct DependencyGraph {
     /// What the calls being recorded add ([`charges`]).
     #[serde(skip)]
     pub(crate) calls: charges::CallLog,
-    /// In a build's rerun: the last run's vertices it has not made yet ([`DependencyGraph::seed`]).
+    /// In a build's rerun: the last run's vertices not made yet ([`DependencyGraph::seed`]).
     seed: Option<Box<Seed>>,
 }
 
-/// A rerun's table seeded with the last run's vertices: each keeps its number there, so the
-/// rerun's states compare with that run's as they are, and new ones come after. A seeded vertex
-/// stands for nothing until the rerun makes it. Numbers then no longer tell the order vertices
-/// were made in: a stamp does ([`DependencyGraph::stamp`]).
+/// A rerun's table seeded with the last run's vertices, each keeping its number so states
+/// compare as before; new ones come after. A seeded vertex stands for nothing until made.
+/// Numbers no longer give creation order, a stamp does ([`DependencyGraph::stamp`]).
 #[derive(PartialEq, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Seed {
     /// The first vertex made out of order.
     lo: u32,
     /// One past the last run's last vertex.
     hi: u32,
-    /// For each vertex from `lo` on, how many were made before it; [`UNMADE`] for one not made yet.
+    /// For each vertex from `lo`, how many were made before it; [`UNMADE`] if not yet made.
     #[serde(with = "crate::fixed::flat")]
     stamps: crate::fixed::Chunked<u32>,
     /// How many vertices were made.
     made: u32,
-    /// The unmade ones in a build file by file, name and tag, in the order the last run made them,
-    /// and how many of each this run took: lines there move from run to run, so a vertex there is
-    /// the k-th of its kind ([`DependencyGraph::renumbering`]).
+    /// Unmade build-file vertices by file, name and tag, in the last run's order, with how
+    /// many this run took. Lines move between runs, so a vertex is the k-th of its kind.
     loose: HashMap<(FileId, Sym, VertexTag), (Vec<u32>, usize)>,
 }
 
 /// The stamp of a vertex not made yet ([`Seed::stamps`]).
 const UNMADE: u32 = u32::MAX;
 
-/// What a macro call did to the graph when it was last met at a site ([`DependencyGraph::call`]),
-/// as far as it is the same for every call read from a file that reaches it: the site, the name of
-/// the one it is made within, the definitions read, and the call's vertex; then the count of
-/// forgotten callees when it was met ([`DependencyGraph::callees_forgotten`]), and the call record
-/// that holds it and when the name was written last ([`charges::CallLog`]).
+/// What a macro call did when last met at a site ([`DependencyGraph::call`]), where that
+/// is the same for every reading file: the site, the enclosing name, the definitions read,
+/// and the call's vertex. Then the forgotten-callee count ([`DependencyGraph::callees_forgotten`])
+/// and the call record with the name's last write time ([`charges::CallLog`]).
 type CallRow = ((Span, Sym, VertexTag, Option<Sym>, [NodeId; 2], usize), NodeId, u64, (u64, u64));
 
-/// One [`CallRow`] per site, found by the site in one probe, and the count of forgotten callees.
-/// No part of what a graph is: every two are equal, a copy starts empty, none is stored.
+/// One [`CallRow`] per site, found in one probe, plus the forgotten-callee count.
+/// Not part of a graph's value: all are equal, a copy starts empty, none is stored.
 #[derive(Default)]
 struct CallRows(Vec<Option<CallRow>>, u64);
 
-/// A table by the number of its key, a name or a vertex: as dense as these are, a slot each and
-/// no hashing. A slot holds one more than its value's number, 0 for none.
-///
-/// Stored as its entries, each as what it is: another run numbers its names and vertices
-/// otherwise, so a bare number would name another one there.
+/// A table keyed by a name or vertex number: one slot each, no hashing. A slot holds the
+/// value plus one, 0 for none. Stored as entries, since another run numbers them differently.
 #[derive(Clone, PartialEq)]
 struct Dense<K, V>(Vec<u32>, std::marker::PhantomData<(K, V)>);
 
@@ -314,10 +288,10 @@ pub(crate) fn use_call_rows(on: bool) {
 #[derive(PartialEq, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct GraphLog {
     pub edges: Vec<(NodeId, NodeId, EdgeKind, Option<NodeId>)>,
-    /// Reads linked to whatever defines a name, not to particular vertices:
-    /// where among the edges, from what, which name, charged to which call.
+    /// Reads linked to a name's definition, not to vertices: position among the edges,
+    /// source, name, charged call.
     pub links: Vec<(usize, NodeId, Sym, Option<NodeId>, EdgeKind)>,
-    /// Set while such a read's own edges are made, which are not logged.
+    /// Set while such a read's own edges are made. Those are not logged.
     pub linking: bool,
     pub extents: Vec<(Span, u32)>,
 }
@@ -329,20 +303,17 @@ impl DependencyGraph {
 }
 
 impl Vertex {
-    /// How the name should be written: `\foo` for a control sequence, the
-    /// bare text for a key.
+    /// `\foo` for a control sequence, the bare text for a key.
     pub fn render(&self, it: &Interner) -> String {
         if self.key { it.name(self.name).to_string() } else { it.cs(self.name) }
     }
 }
 
-/// What keeps a slice from following every edge: a last vertex, and the file
-/// whose calls a body vertex answers to.
+/// Limits a slice: a last vertex, and the file whose calls a body vertex answers to.
 pub struct SliceBound {
     pub limit: NodeId,
     pub home: Option<crate::engine::tex::FileId>,
-    /// Calls reached only through what they define, never as a whole: a
-    /// load is used by way of its file's definitions.
+    /// Calls reached only through what they define, never whole: a load is used via its file's definitions.
     pub opaque: crate::fixed::HashSet<NodeId>,
 }
 
@@ -350,17 +321,13 @@ pub struct SliceBound {
 const SCRATCH_DEFS: u32 = 16;
 
 impl DependencyGraph {
-    /// After an edit: `self`, the last run's graph at its end, takes this run's vertices up
-    /// to where both runs met (`new`) for the ones the last run had there (`at`). The runs made
-    /// the same vertices up to there, apart from where on the `edited` lines a vertex sits, and
-    /// the rest changed none of those. `false`, with `self` unchanged, otherwise. Edges may
-    /// differ (a build file read anew links its reads otherwise): the end takes this run's and
-    /// what the rest added ([`edges::Edges::splice`]).
+    /// After an edit: `self`, the last run's graph, takes this run's vertices up to where the
+    /// runs met (`new`), and the last run's own vertices there (`at`). They match except where
+    /// an `edited` line moved a vertex. Edges may differ: the end takes this run's, plus what
+    /// the rest added ([`edges::Edges::splice`]). Returns `false`, with `self` unchanged, otherwise.
     ///
-    /// `sites` and `wide` are not compared: both follow from what is. A site is its vertex's
-    /// span, name and tag ([`DependencyGraph::push_site`], vertices are never removed or renamed),
-    /// so the sites differ exactly where the vertices do; `wide` indexes `out`. Only the
-    /// vertices that differ are read and written, so the cost is the edit's, not the graph's.
+    /// `sites` and `wide` are not compared: both follow from the vertices ([`DependencyGraph::push_site`]).
+    /// Only differing vertices are touched, so the cost is the edit's, not the graph's.
     pub(crate) fn splice(&mut self, new: &Self, at: &Self, edited: impl Fn(&Span) -> bool) -> bool {
         let moved =
             |a: &Vertex, b: &Vertex| edited(&a.span) && edited(&b.span) && Vertex { span: b.span, ..a.clone() } == *b;
@@ -393,7 +360,7 @@ impl DependencyGraph {
             self.vertices[i].span = new.vertices[i].span;
             self.sites.insert_mut(site(&new.vertices[i]), NodeId::at(i));
         }
-        // Edges and the reads' ends: this run's, and what the last run's rest added to them.
+        // Edges and read ends: this run's, plus what the last run's rest added.
         self.edges.splice(&new.edges, &at.edges);
         let rest: Vec<(NodeId, NodeId)> =
             self.ends.iter().filter(|(k, v)| at.ends.get(*k) != Some(*v)).map(|(k, v)| (*k, *v)).collect();
@@ -404,13 +371,11 @@ impl DependencyGraph {
         true
     }
 
-    /// Each vertex of `t`, which a run made from `c` on, by the number this graph's run gives it.
-    /// That run met `c`'s state numbered apart. A vertex is its site, so one `c` holds is the one
-    /// here at its site. In a `loose` file (one the build writes, whose lines move from run to
-    /// run) it is the one of its name and tag there that comes as often before: states that
-    /// name it are compared under this map, so a wrong match only makes them differ. One made since is made anew past this graph's, in the same order.
-    /// A vertex of `c` with none here maps to `u32::MAX`: any state or edge naming it refuses
-    /// later. `None` where two have one, or one made since has a site here.
+    /// Maps each vertex of `t`, made from `c` on, to its number here. `c` was numbered apart.
+    /// A vertex is its site, so the same site matches. In a `loose` file (one the build writes,
+    /// whose lines move) it is the k-th of its name and tag. A wrong match only makes states differ.
+    /// Vertices made since follow in order. A vertex of `c` with no match here maps to `u32::MAX`,
+    /// and any state naming it refuses later. `None` where two map to one, or a new vertex has a site here.
     pub(crate) fn renumbering(&self, c: &Self, t: &Self, loose: impl Fn(FileId) -> bool) -> Option<Vec<u32>> {
         let n = c.vertices.len();
         if t.vertices.len() < n || [self, c, t].iter().any(|g| g.overflow.is_some()) {
@@ -452,10 +417,9 @@ impl DependencyGraph {
         Some(map)
     }
 
-    /// This graph, at the state a run met numbered apart (`c`), with what the run went on to
-    /// make from `c` to `t` added under the numbers `map` gives ([`DependencyGraph::renumbering`]).
-    /// A vertex, edge kind, maker or end the stretch added is added here. `None` where the
-    /// stretch changed a vertex this graph holds otherwise, or ends a read before `c`'s last vertex.
+    /// This graph at `c`'s state, with the stretch from `c` to `t` added under the numbers
+    /// `map` gives ([`DependencyGraph::renumbering`]). `None` where the stretch changed a vertex
+    /// held otherwise, or ends a read before `c`'s last vertex.
     pub(crate) fn rejoined(&self, c: &Self, t: &Self, map: &[u32]) -> Option<Self> {
         let n = c.vertices.len();
         let quiet = |g: &Self| g.touched.is_none() && g.log.is_none() && !g.vertices_only && g.cap == self.cap;
@@ -476,7 +440,7 @@ impl DependencyGraph {
         for v in t.vertices.iter_from(n) {
             end.push_vertex(vertex(v)?);
         }
-        // A site met again keeps only the branches every visit had ([`DependencyGraph::push_site`]).
+        // A site met again keeps only the branches every visit had.
         for b in t.vertices.differing(&c.vertices, |x, y| x == y).into_iter().filter(|&b| b < n) {
             let a = get(NodeId::at(b))?.index();
             if Some(&end.vertices[a]) != vertex(&c.vertices[b]).as_ref() {
@@ -484,7 +448,7 @@ impl DependencyGraph {
             }
             end.vertices[a] = vertex(&t.vertices[b])?;
         }
-        // An edge only ever gains kinds ([`edges::Edges::splice`]).
+        // An edge only ever gains kinds.
         let (te, ce) = (t.edges.table(), c.edges.table());
         let mut added = Vec::new();
         for b in te.differing(ce, |x, y| x == y) {
@@ -509,7 +473,7 @@ impl DependencyGraph {
         for (s, k) in t.defs_of.iter() {
             end.defs_of.add(s, k.saturating_sub(c.defs_of.get(s).unwrap_or(0)));
         }
-        // An end counts the vertices made by then: one past `c`'s last is one past this graph's.
+        // Ends count made vertices: one past `c`'s last is one past this graph's.
         let count = |v: NodeId| (v.index() >= n).then(|| NodeId::at(self.vertices.len() + v.index() - n));
         for (k, v) in t.ends.iter().filter(|(k, v)| c.ends.get(*k) != Some(*v)) {
             end.ends.insert(get(*k)?, count(*v)?);
@@ -521,11 +485,10 @@ impl DependencyGraph {
         Some(end)
     }
 
-    /// [`DependencyGraph::rejoined`] for a graph seeded with the vertices of the run `c` and `t`
-    /// are states of ([`DependencyGraph::holds`]): all three number a vertex alike, so no map is
-    /// needed. Each vertex `t` made that this graph has not is made here as `t` holds it, in the
-    /// order `t`'s run made them: first the ones `c` held already, then the stretch's. `None` where
-    /// the stretch changed a vertex this graph holds otherwise, or ends a read before `c`'s last.
+    /// [`DependencyGraph::rejoined`] for a graph seeded from the run `c` and `t` are states of
+    /// ([`DependencyGraph::holds`]). All three number vertices alike, so no map is needed. Each
+    /// vertex `t` made that this graph lacks is made here as `t` holds it, in `t`'s making order.
+    /// `None` where the stretch changed a vertex held otherwise, or ends a read before `c`'s last.
     pub(crate) fn rejoined_alike(&self, c: &Self, t: &Self) -> Option<Self> {
         let quiet = |g: &Self| g.touched.is_none() && g.log.is_none() && !g.vertices_only && g.cap == self.cap;
         if ![c, t].iter().all(|g| quiet(g)) || !quiet(self) || !self.holds(t) {
@@ -542,8 +505,8 @@ impl DependencyGraph {
                 end.vertices[b] = t.vertices[b].clone();
             }
         }
-        // What the stretch made, not made here yet. One `c` held that this run has not made stays
-        // unmade: the states are equal, so nothing names it, and what would is refused below.
+        // Made by the stretch, not here yet. A vertex `c` held and this run never made stays
+        // unmade: nothing names it, and what would is refused below.
         let made = c.made() as u32;
         let mut fresh: Vec<(u32, usize)> = (0..t.vertices.len())
             .map(|i| (t.stamp(NodeId::at(i)), i))
@@ -596,8 +559,7 @@ impl DependencyGraph {
         for (s, k) in t.defs_of.iter() {
             end.defs_of.add(s, k.saturating_sub(c.defs_of.get(s).unwrap_or(0)));
         }
-        // An end counts the vertices made by then: one made past `c`'s last is made past `base`
-        // here. A stretch vertex this run had made already leaves a gap: the end reaches further.
+        // Ends count made vertices: `c`'s last maps past `base`. A stretch vertex already made here leaves a gap.
         for (k, v) in t.ends.iter().filter(|(k, v)| c.ends.get(*k) != Some(*v)) {
             end.ends.insert(*k, NodeId(base + v.0.checked_sub(made)?));
         }
@@ -608,16 +570,15 @@ impl DependencyGraph {
         Some(end)
     }
 
-    /// For a seeded graph, each vertex's number once only the made ones are kept, in the order
-    /// they were made: its stamp. `u32::MAX` for one never made. `None` outside a seeded run: the
-    /// numbers are that order already.
+    /// For a seeded graph: each vertex's stamp, its number among the made ones in making order;
+    /// `u32::MAX` if never made. `None` outside a seeded run, where numbers already give that order.
     pub(crate) fn compaction(&self) -> Option<Vec<u32>> {
         self.seed.as_ref()?;
         Some((0..self.vertices.len()).map(|i| self.stamp(NodeId::at(i))).collect())
     }
 
-    /// The graph with vertex `i` numbered `map[i]` ([`DependencyGraph::compaction`]), the ones
-    /// `map` drops left out with what names them. Ends count vertices made, as stamps do: kept.
+    /// The graph with vertex `i` numbered `map[i]` ([`DependencyGraph::compaction`]); dropped
+    /// vertices go with what names them. Ends count made vertices, as stamps do.
     pub(crate) fn compacted(&self, map: &[u32]) -> Self {
         let get = |id: NodeId| map.get(id.index()).copied().filter(|&a| a != u32::MAX).map(NodeId);
         let mut order: Vec<(u32, usize)> =
@@ -738,9 +699,8 @@ impl DependencyGraph {
         previous.map(|(_, order)| order).unwrap_or_default()
     }
 
-    /// The vertex for a site, made as it is given when there is none yet,
-    /// without the edges [`DependencyGraph::push`] adds: a package cache
-    /// replays those itself.
+    /// The vertex for a site, made as given if there is none yet. No edges: a package
+    /// cache replays those itself ([`DependencyGraph::push`]).
     pub fn push_vertex(&mut self, vertex: Vertex) -> NodeId {
         let site = (vertex.span, vertex.name, vertex.tag);
         if let Some(id) = self.site_id(site) {
@@ -768,14 +728,13 @@ impl DependencyGraph {
         if was != site(&vertex) && self.sites.get(&was) == Some(&id) {
             self.sites.remove(&was);
         }
-        // Also where it stood there already: a build file's site may name another unmade one.
+        // Also where it stood: a build file's site may name another unmade one.
         self.sites.insert_mut(site(&vertex), id);
         self.vertices[id.index()] = vertex;
     }
 
-    /// The vertex standing for `site`: one made there, else in a seeded rerun the one it makes
-    /// there. In a build file that is the next unmade one of its kind ([`Seed::loose`]), else
-    /// the one seeded at the site.
+    /// The vertex standing for `site`: one made there, else in a seeded rerun the next unmade
+    /// one of its kind in a build file ([`Seed::loose`]), else the one seeded at the site.
     fn site_id(&mut self, site: (Span, Sym, VertexTag)) -> Option<NodeId> {
         let found = self.sites.get(&site).copied();
         if found.is_some_and(|id| self.is_made(id)) {
@@ -805,8 +764,8 @@ impl DependencyGraph {
         }
     }
 
-    /// When vertex `id` was made: how many were made before it. [`UNMADE`] for a seeded one not
-    /// made yet. Outside a seeded rerun its number.
+    /// When vertex `id` was made: how many were made before it. [`UNMADE`] if a seeded one is
+    /// not made yet. Outside a seeded rerun, its number.
     pub fn stamp(&self, id: NodeId) -> u32 {
         match &self.seed {
             Some(seed) if id.0 >= seed.lo => seed.stamps.get((id.0 - seed.lo) as usize).copied().unwrap_or(UNMADE),
@@ -824,14 +783,14 @@ impl DependencyGraph {
         self.seed.as_ref().map_or(self.vertices.len(), |s| s.made as usize)
     }
 
-    /// Seeds this graph, a build rerun's at the state it resumed from, with the vertices of the
-    /// last run's `end` past that state: each keeps its number, unmade until this run makes it
-    /// at its site, or in a `loose` file (a build file, whose lines move) as the k-th of its kind
-    /// ([`Seed::loose`]). Refused, with nothing seeded, where this graph is not where `end`'s began.
+    /// Seeds a build rerun's graph, at the state it resumed from, with the vertices of the last
+    /// run's `end` past that state. Each keeps its number, unmade until made at its site, or as
+    /// the k-th of its kind in a `loose` file ([`Seed::loose`]). Refused, with nothing seeded,
+    /// unless this graph is where `end` began.
     pub(crate) fn seed(&mut self, end: &Self, loose: impl Fn(FileId) -> bool) -> Result<(), &'static str> {
         let n = self.vertices.len();
         let site = |v: &Vertex| (v.span, v.name, v.tag);
-        // A vertex in a build file may sit elsewhere at `end` (made later at another line).
+        // A build file's vertex may sit elsewhere at `end` (made later, at another line).
         let kin = |v: &Vertex| (v.span.file, v.name, v.tag);
         if end.vertices.len() < n {
             return Err("the end holds fewer vertices");
@@ -861,9 +820,9 @@ impl DependencyGraph {
                 self.vertices[i] = v.clone();
             }
         }
-        // A later vertex's site may name one here already: in a build file the last run made an
-        // unmade one at another line, then a new one at the line that one stood for
-        // ([`DependencyGraph::make`]). An unmade one gives up the site, a made one keeps it.
+        // A later vertex's site may name an existing one. In a build file the last run made an
+        // unmade one at another line, then a new one where it stood ([`DependencyGraph::make`]).
+        // An unmade one gives up the site; a made one keeps it.
         for (k, v) in end.vertices.iter_from(n).enumerate() {
             let made =
                 |id: NodeId| id.0 < seed.lo || seed.stamps.get((id.0 - seed.lo) as usize).is_none_or(|&s| s != UNMADE);
@@ -946,14 +905,12 @@ impl DependencyGraph {
 
     /// The edges a vertex gets when it is made.
     fn new_edges(&mut self, id: NodeId, within: Option<NodeId>, cds: &[ControlDep]) {
-        // A control dependency is an edge like any other, so that slicing is
-        // one walk in each direction rather than a walk plus a special case.
+        // A control dependency is an ordinary edge, so slicing needs one walk per direction.
         for cd in cds {
             self.edge(id, cd.on, EdgeKind::CONTROL);
         }
-        // What an expansion produced is part of what the call read from the
-        // file depends on.  Not of the macro it was produced in: that vertex
-        // stands for every expansion of its site, before and after this one.
+        // An expansion's product belongs to the call read from the file, not to
+        // the macro: its vertex stands for every expansion of its site.
         if let Some(parent) = within {
             self.add_edge(self.reader.unwrap_or(parent), id, EdgeKind::EXPANDS);
         }
@@ -985,8 +942,7 @@ impl DependencyGraph {
         *slot = (*slot).max(line);
     }
 
-    /// The last line of the construct that began at `span`, when it ran past
-    /// the line it started on.
+    /// The last line of the construct at `span`, if it ran past its first line.
     pub fn extent(&self, span: Span) -> Option<u32> {
         self.extents.get(&span).copied()
     }
@@ -1021,8 +977,7 @@ impl DependencyGraph {
             return;
         }
         if let Some(log) = &mut self.log {
-            // In the order of the edges too: a read after it is charged to
-            // this call, one before it to the one before.
+            // In edge order: reads after it are charged to this call, earlier ones to the previous.
             log.edges.push((def, call, EdgeKind::default(), None));
         }
         self.calls.maker(def, times);
@@ -1032,19 +987,15 @@ impl DependencyGraph {
         self.made_by.set(def, call);
     }
 
-    /// The vertex of a macro call or use (`tag`) of `name` at `span` that reads the
-    /// definitions `defs`: [`DependencyGraph::push`] and a read edge to each.
+    /// The vertex of a macro call or use (`tag`) of `name` at `span` reading `defs`: a
+    /// [`DependencyGraph::push`] plus a read edge to each. If the site, the caller's name and
+    /// the definitions match its last time, the site's row answers in one probe and only the
+    /// reader's edges are added. Not while edges or vertices are logged (a log keeps every
+    /// repeat), nor under a control dependency (the vertex keeps their intersection). While calls
+    /// are recorded, the innermost record gets the call's additions once ([`charges::CallLog`]).
     ///
-    /// Where the site, the caller's name and the definitions are the ones of its last time, the
-    /// vertex and its edges are there: the site's row answers, one probe in place of one per
-    /// table, and only the edges of the call being read for are added. Not while edges or
-    /// vertices are logged (a log keeps every repeat), nor under a control dependency (the
-    /// vertex keeps their intersection). While calls are recorded, the innermost record gets what
-    /// the call adds once ([`charges::CallLog`]).
-    ///
-    /// Also whether the row answered and no callee was forgotten since: then the call was met
-    /// before in the same context, made within a call of the same name, so what its caller
-    /// notes of it is noted already.
+    /// Also whether the row answered with no callee forgotten since: the call was met before in
+    /// the same context, so its notes are already in place.
     pub fn call(
         &mut self,
         tag: VertexTag,
@@ -1135,9 +1086,8 @@ impl DependencyGraph {
         self.edges.add(from, to, kind);
     }
 
-    /// `reader` read the definition `def`. A vertex inside a macro body stands for every expansion
-    /// of it, so the dependency on the call that made the definition belongs to the call from the
-    /// file this read is part of.
+    /// `reader` read the definition `def`. A macro-body vertex stands for every expansion, so the
+    /// dependency on the call that made `def` goes to the call of the file being read.
     fn charge_maker(&mut self, reader: NodeId, def: NodeId) {
         if let Some(call) = self.maker(def)
             && call != reader
@@ -1159,8 +1109,8 @@ impl DependencyGraph {
         self.add_edge(from, to, kind);
     }
 
-    /// Record a read linked to whatever defines `name`; the edges made for
-    /// it until [`DependencyGraph::end_link`] are not logged.
+    /// Record a read linked to whatever defines `name`. Edges made for it until
+    /// [`DependencyGraph::end_link`] are not logged.
     pub fn begin_link(&mut self, from: NodeId, name: Sym, kind: EdgeKind) {
         let reader = self.reader;
         if let Some(log) = &mut self.log {
@@ -1206,9 +1156,9 @@ impl DependencyGraph {
         Self::with_cap(self.cap)
     }
 
-    /// The graph of a run that starts from this one's bindings ([`Machine::sandbox`]). It goes on
-    /// with this one's numbers: the definitions a binding names are the same vertices in both, and
-    /// a new one never has their number. Vertices only, as no report reads it.
+    /// The graph of a run starting from this one's bindings ([`Machine::sandbox`]). It keeps this
+    /// one's numbers, so a binding's definitions are the same vertices and new ones never reuse
+    /// a number. Vertices only, as no report reads it.
     ///
     /// [`Machine::sandbox`]: crate::analysis::machine::Machine::sandbox
     pub(crate) fn beside(&self) -> Self {
@@ -1253,30 +1203,23 @@ impl DependencyGraph {
         self.defs_of.iter()
     }
 
-    /// The names the run defines over and over, like `\toks@` or `\reserved@a`:
-    /// a definition of one is only ever read soon after it is made.
+    /// Names defined over and over, like `\toks@`: a definition of one is read only soon after it is made.
     fn scratch_names(&self) -> crate::fixed::HashSet<Sym> {
         self.definitions().filter(|&(_, n)| n >= SCRATCH_DEFS).map(|(name, _)| name).collect()
     }
 
-    /// Backward: what the criteria depend on.  Forward: what depends on them.
-    /// The two are exact transposes because they walk the same relation.
-    /// Vertices past `bound.limit` are not followed.  A body vertex stands for
-    /// every expansion of its macro, so its edges reach calls that ran after
-    /// the criterion and cannot have influenced it.
+    /// Backward: what the criteria depend on. Forward: what depends on them. Both walk one
+    /// relation. Vertices past `bound.limit` are not followed: a body vertex stands for every
+    /// expansion, so its edges reach calls that ran after the criterion.
     pub fn slice_until(&self, criteria: &[NodeId], kinds: EdgeKind, forward: bool, bound: &SliceBound) -> Vec<NodeId> {
         let transposed = forward.then(|| self.transposed());
         let mut kept = vec![false; self.vertices.len()];
-        // Each vertex travels with the call of the home file it was reached
-        // from: a body vertex stands for every expansion, and only the call
-        // this one came through made what it defines.
+        // Each vertex travels with the home-file call it was reached from: only that call made what it defines.
         let scratch = self.scratch_names();
         let is_scratch = |id: NodeId| scratch.contains(&self.vertices[id.index()].name);
         let file_of = |id: NodeId| self.vertices[id.index()].span.file;
-        // Each vertex also travels with the last vertex it may be: what an
-        // expansion read was made before it ended (`ends`), and a body
-        // vertex's edges from later expansions point past that.
-        // That bound only falls along a path: the highest first meets each vertex once per call.
+        // Each vertex also travels with the last vertex it may be: what an expansion read was
+        // made before it ended (`ends`). The highest bound first meets each vertex once per call.
         let mut open: std::collections::BinaryHeap<(NodeId, NodeId, Option<NodeId>)> =
             criteria.iter().map(|&c| (bound.limit, c, None)).collect();
         let mut seen: crate::fixed::HashSet<(NodeId, Option<NodeId>)> = Default::default();
@@ -1309,10 +1252,9 @@ impl DependencyGraph {
                 {
                     continue;
                 }
-                // Scratch state is rewritten all the time, so what one file
-                // reads of it says nothing about the file that wrote it last.
-                // An edge that touches the file being sliced is its own, and
-                // may be the only way to what wrote it (`\DeclareOption`).
+                // Scratch state is rewritten all the time, so one file's reads say nothing about
+                // the file that wrote it last. An edge touching the sliced file may be the only
+                // way to its writer (`\DeclareOption`).
                 if !forward
                     && kind.intersects(EdgeKind(EdgeKind::READS.0 | EdgeKind::DEFINED_BY.0))
                     && (is_scratch(node) || is_scratch(*other))
@@ -1404,8 +1346,8 @@ impl DependencyGraph {
     }
 }
 
-/// What each name calls, for names numbered as they are met: the part of a [`CallGraph`] a
-/// format brings, stored as it is read and shared by every copy.
+/// What each name calls, numbered as names are met. The part of a [`CallGraph`] a format
+/// brings, stored as read and shared by every copy.
 #[derive(Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(from = "(Vec<Sym>, Vec<u32>, Vec<u32>)", into = "(Vec<Sym>, Vec<u32>, Vec<u32>)")]
 pub struct Calls {
@@ -1476,10 +1418,8 @@ impl Calls {
     }
 }
 
-/// A call graph over control-sequence names, derived from the bodies of macro
-/// definitions rather than from the [`DependencyGraph`], so that macros that
-/// are never invoked are still covered. [`crate::analysis::machine::Analysis::calls`]
-/// holds the one for a run.
+/// Calls between control-sequence names, from macro bodies rather than the [`DependencyGraph`],
+/// so never-invoked macros are covered too. [`crate::analysis::machine::Analysis::calls`] holds a run's.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct CallGraph {
     /// The format's: its nodes come first.
@@ -1495,19 +1435,18 @@ pub struct CallGraph {
     /// The calls of the nodes past the base's, in their order.
     #[serde(with = "crate::fixed::flat")]
     edges: crate::fixed::Chunked<Vec<u32>>,
-    /// Per node of the base, where `anew` has its calls now ([`CallGraph::NONE`]: as the base).
+    /// Per node of the base, where `anew` holds its calls ([`CallGraph::NONE`] if unchanged).
     /// Empty until one changes.
     #[serde(with = "crate::fixed::flat")]
     changed: crate::fixed::Chunked<u32>,
     #[serde(with = "crate::fixed::flat")]
     anew: crate::fixed::Chunked<Vec<u32>>,
-    /// While a package cache is being captured: every distinct `node` and
-    /// `add` since the last `clear` of its name, and every `clear`, in order.
+    /// While a package cache is captured: each distinct `node` and `add` since the last
+    /// `clear` of its name, and every `clear`, in order.
     log: Option<(crate::fixed::LookupSet<CallEvent>, Vec<CallEvent>)>,
 }
 
-/// Equal where the same names are numbered alike and call the same. The lists skip the chunks
-/// two copies share.
+/// Equal where names are numbered alike and call alike. The lists skip chunks two copies share.
 impl PartialEq for CallGraph {
     fn eq(&self, other: &Self) -> bool {
         if self.len() != other.len() || self.log != other.log {
@@ -1536,7 +1475,7 @@ impl CallGraph {
         CallGraph { base, ..CallGraph::default() }
     }
 
-    /// What the format it began with calls.
+    /// The calls of the format it began with.
     pub(crate) fn base(&self) -> &Calls {
         &self.base
     }
@@ -1629,7 +1568,7 @@ impl CallGraph {
                 }
                 self.log = Some((seen, order));
             }
-            // The list keeps its room: what `s` calls now follows.
+            // Keeps the list's room for the new calls.
             if !self.calls(i).is_empty() {
                 self.calls_mut(i).clear();
             }
@@ -1692,10 +1631,10 @@ impl CallGraph {
         }
     }
 
-    /// This graph, which a run made from `at` on, as a run from `new` instead makes it: `new`'s
-    /// calls, and what the run since `at` did to each name it touched. Names are only ever added
-    /// and a name's calls are only cleared or grown, so the first `at.len()` are `at`'s.
-    /// `None` where the run touched a name whose calls `new` and `at` hold otherwise.
+    /// This graph, with a run from `new` instead of `at` applied: `new`'s calls, plus what the
+    /// run since `at` did to each name it touched. Names are only added and calls only cleared
+    /// or grown, so the first `at.len()` names are `at`'s. `None` where the run touched a name
+    /// whose calls `new` and `at` hold otherwise.
     pub fn spliced(&self, new: &CallGraph, at: &CallGraph) -> Option<CallGraph> {
         if new == at {
             return Some(self.clone());
@@ -1742,9 +1681,8 @@ impl CallGraph {
         })
     }
 
-    /// Names that are directly or mutually recursive: the strongly
-    /// connected components of the call graph, one of more than one name
-    /// being a cycle of macros calling one another.
+    /// Directly or mutually recursive names: the strongly connected components that
+    /// form a cycle of macros calling one another.
     pub fn recursive(&self) -> Vec<(Sym, Vec<Sym>)> {
         let mut out = Vec::new();
         strongly_connected(
@@ -1761,8 +1699,8 @@ impl CallGraph {
         out
     }
 
-    /// [`CallGraph::recursive`], only the cycles whose names all are among `names`. The whole
-    /// graph, a format's included, is walked only where those call one another in a circle.
+    /// [`CallGraph::recursive`], only cycles whose names are all in `names`. The walk enters
+    /// the format's graph only where those call one another in a circle.
     pub(crate) fn recursive_among(&self, names: impl Iterator<Item = Sym>) -> Vec<(Sym, Vec<Sym>)> {
         let inner: crate::fixed::LookupSet<Sym> = names.collect();
         let mut any = false;
@@ -1786,11 +1724,10 @@ fn escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// The strongly connected components (Tarjan) of `graph`'s nodes that are `inside`, reached from
-/// `roots`, each handed to `each` (in the order
-/// its nodes leave the stack) before the ones that reach it, iteratively so a long chain of
-/// calls cannot overflow the stack. One buffer for all of them: most components are one node,
-/// and a vector each cost the lint rule reading them most of its time in the browser.
+/// Tarjan's strongly connected components of the `inside` nodes reached from `roots`, each
+/// handed to `each` before the components that reach it. Iterative, so a long call chain
+/// cannot overflow the stack. One buffer serves all: a vector per component cost the lint
+/// rule most of its browser time.
 fn strongly_connected(
     graph: &CallGraph,
     roots: impl Iterator<Item = usize>,
@@ -1867,9 +1804,8 @@ mod vertices_only_tests {
     use super::{DependencyGraph, EdgeKind, VertexTag};
     use crate::engine::tex::{Span, Sym};
 
-    /// A kernel build keeps only vertices: its graph is dropped once the kernel is
-    /// cached. The ids must be the ones a full graph hands out, since the run keeps
-    /// them (open calls, control dependencies), while no edge is stored.
+    /// A kernel build keeps only vertices, as its graph is dropped once cached. Ids must
+    /// match a full graph's, since the run keeps them, while no edge is stored.
     #[test]
     fn a_vertices_only_graph_numbers_vertices_as_a_full_one_and_keeps_no_edges() {
         let build = |vertices_only| {
@@ -1903,11 +1839,9 @@ mod call_splice_tests {
         g
     }
 
-    /// Intuition: a rerun that goes on from the last run's state at a later place takes the
-    /// calls its own start recorded and what the last run's rest added. A name whose calls
-    /// the two starts recorded otherwise keeps this run's, where the rest left it alone.
-    /// Bug pinned: the splice wanted both starts' graphs equal. A build file missing in the
-    /// first run left a macro calling an unknown name there, so no rerun went on from it.
+    /// A rerun resuming at a later state takes its start's calls plus the last run's rest.
+    /// Pins that the splice need not see both starts equal: a build file missing in the
+    /// first run left a macro calling an unknown name, so no rerun went on from it.
     #[test]
     fn a_spliced_call_graph_keeps_this_runs_start_and_the_rests_calls() {
         let (at, new) = (graph(&[(1, 2), (3, 9)]), graph(&[(1, 2)]));
@@ -1919,22 +1853,20 @@ mod call_splice_tests {
         full.add(Sym(4), Sym(1));
         full.add(Sym(1), Sym(5));
         assert!(spliced == full, "the splice is the graph the run from `new` makes");
-        // The rest adds to the name both starts recorded otherwise: what the run makes is unknown here.
+        // The rest adds to a name both starts recorded otherwise: unknown here, so refused.
         rest.add(Sym(3), Sym(1));
         assert!(rest.spliced(&new, &at).is_none());
     }
 
-    /// Intuition: every run begins with the calls of the format's macros, which are the same each
-    /// time: they are kept beside the format and shared, and the run notes what it changes. Pins
-    /// that the shared start is not seen: whatever a run does, the graph is the one that had
-    /// made the format's calls itself, and the shared ones stay as they were.
+    /// A graph over a format's shared calls equals one that made them itself, after any change.
+    /// Pins that the shared base stays untouched.
     #[test]
     fn a_graph_over_a_formats_calls_is_one_that_made_them_itself() {
         use crate::engine::tex::{Span, Tok, Token};
         let text = |names: &[u32]| -> Vec<Token> {
             names.iter().map(|&n| Token::new(Tok::Cs(Sym(n)), Span::default())).collect()
         };
-        // 7 and 8 call each other, 9 itself, 3 only others.
+        // 7 and 8 call each other, 9 calls itself.
         let macros =
             [(Sym(7), text(&[8, 2, 8])), (Sym(8), text(&[7])), (Sym(9), text(&[9, 1])), (Sym(3), text(&[2, 7]))];
         let calls = || macros.iter().map(|(name, text)| (*name, &text[..]));
@@ -1971,9 +1903,8 @@ mod call_splice_tests {
         assert!(CallGraph::over(base) == CallGraph::over(Calls::of(calls()).into()), "the shared calls are untouched");
     }
 
-    /// Intuition: a run asks for circles among the few macros its document defined. Those are
-    /// looked for alone, and the whole graph only where there is one. Pins that the answer is the
-    /// whole one's, filtered: a circle that leaves the names asked for is none of theirs.
+    /// Circles among some names equal the whole graph's circles filtered to them. A circle
+    /// leaving the asked names is none of theirs.
     #[test]
     fn circles_among_some_names_are_the_whole_graphs_that_stay_within_them() {
         let g = graph(&[(1, 2), (2, 1), (2, 3), (3, 4), (4, 3), (5, 5), (6, 1), (4, 5)]);
@@ -1985,9 +1916,8 @@ mod call_splice_tests {
         }
     }
 
-    /// Intuition: a node is found by its name's number, whatever names lie between or beyond.
-    /// Pins the dense index: a name never added, below the highest node's number or past it,
-    /// is no node, and an edge is found between names added far apart.
+    /// Nodes are found by name number through the dense index. A name never added is no node,
+    /// whether below or past the highest added one.
     #[test]
     fn a_call_graph_finds_its_nodes_by_name_number() {
         let mut g = graph(&[(3000, 2), (2, 3000)]);
@@ -2001,10 +1931,8 @@ mod call_splice_tests {
 mod seeded {
     use super::*;
 
-    /// Intuition: a stored graph is read back where names and vertices have other numbers, and
-    /// both are mapped as they are written or read. A table by number must hand its keys and
-    /// values to that. Bug pinned: one stored as its bare slots counted the definitions of one
-    /// name for another after a resume.
+    /// A stored table is mapped by what its numbers mean, as names and vertices renumber on
+    /// read. Bug pinned: storing bare slots counted one name's definitions for another after a resume.
     #[test]
     fn a_table_by_number_is_stored_by_what_its_numbers_mean() {
         let (mut made, mut defs) = (Dense::<NodeId, NodeId>::default(), Dense::<Sym, u32>::default());
@@ -2026,13 +1954,9 @@ mod seeded {
         g.push(VertexTag::MacroCall, Sym(name), at(file, line), None, &[])
     }
 
-    /// Intuition: a rerun seeded with the last run's vertices makes them in its own order, so a
-    /// number no longer tells when a vertex was made; its stamp does. A package cache captured
-    /// after the rerun made a new vertex, which then makes a seeded one, must take that one for
-    /// its own (made during the capture), though its number is below every number the capture
-    /// began with. Bug pinned: the capture told its own vertices by number (`id >= first_new`),
-    /// so it would store such a vertex as one that existed before the load: a replay elsewhere
-    /// would then not make it, nor its edges.
+    /// A seeded vertex made during a capture counts as made there, though its number is low.
+    /// Bug pinned: the capture judged by number (`id >= first_new`), so it stored such a
+    /// vertex as pre-load, and a replay would then miss it and its edges.
     #[test]
     fn a_seeded_vertex_made_during_a_capture_counts_as_made_there() {
         let mut end = DependencyGraph::default();
@@ -2060,10 +1984,9 @@ mod seeded {
         let _ = b;
     }
 
-    /// Intuition: lines of a build file move from run to run (a label written earlier now), so a
-    /// rerun takes the last run's vertices there by kind and order, as [`DependencyGraph::renumbering`]
-    /// does: the k-th call of a name in that file is the last run's k-th, wherever it sits.
-    /// Bug pinned: matched by place alone, one more `.aux` line numbered every later one apart.
+    /// Build-file vertices match by kind and order, not place: the k-th call of a name is the
+    /// last run's k-th, as [`DependencyGraph::renumbering`]. Bug pinned: matching by place
+    /// alone, one more `.aux` line numbered every later one apart.
     #[test]
     fn a_seeded_vertex_in_a_build_file_is_taken_by_kind_and_order() {
         let mut end = DependencyGraph::default();
@@ -2079,11 +2002,8 @@ mod seeded {
         assert_eq!(g.made(), 3);
     }
 
-    /// Intuition: a seeded run's end may hold an unmade vertex at the site where it made another
-    /// of the same kind (the build file's lines moved). Seeded from that end, the next run makes
-    /// the first of the kind there: the site must then name the one it made. Bug pinned: a
-    /// vertex made where it stood already left the site naming the unmade one, so a later
-    /// rejoin made that one there too, and the graph held two vertices at one site.
+    /// A site made after an unmade vertex of its kind named that one must name the made vertex.
+    /// Bug pinned: the stale site made a later rejoin make the unmade one too, so one site held two vertices.
     #[test]
     fn a_site_names_the_vertex_made_there_though_another_stood_there() {
         let mut first = DependencyGraph::default();
@@ -2101,12 +2021,9 @@ mod seeded {
         assert_eq!(g.made(), 1);
     }
 
-    /// Intuition: a seeded run makes an unmade build-file vertex at another line (the lines
-    /// moved), which frees the line it stood for, then a new vertex at that line. The next run
-    /// resumes from a state of that run taken before, where the line still names the unmade one:
-    /// seeding it with the end must hand the line to the end's new vertex, not refuse. Bug
-    /// pinned: such a site refused the whole seed ("a site of the end's later vertices has one
-    /// here"), so a thesis's fourth run fell back to renumbering and was refused as too big.
+    /// Seeding hands a site, named by an unmade vertex at the resumed state, to the end's new
+    /// vertex there. Bug pinned: such a site refused the whole seed, so a thesis's fourth run
+    /// fell back to renumbering and was refused as too big.
     #[test]
     fn a_seed_takes_a_site_an_unmade_vertex_named_at_the_resumed_state() {
         let mut before = DependencyGraph::default();
@@ -2125,10 +2042,7 @@ mod seeded {
         assert_eq!(g.made(), 2);
     }
 
-    /// Intuition: a build file's lines moved, so the first vertex of a kind now stands where the
-    /// second did, and the second, not made yet, is made further down. A graph seeded from there
-    /// finds both at their sites.
-    /// Pins: moving the unmade one to its new site took the old site from the made one.
+    /// An unmade vertex that moves to a new site leaves its old site to the made one there.
     #[test]
     fn an_unmade_vertex_that_moves_leaves_its_old_site_to_the_made_one() {
         let mut before = DependencyGraph::default();

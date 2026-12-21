@@ -1,8 +1,8 @@
 //! Where allocations come from (`--features alloc-sites`, a developer build):
-//! with `SATEX_ALLOC_SITES=<file>` every `SATEX_ALLOC_EVERY`th allocation or reallocation
-//! (default 100003) appends its call stack to the file, frames from the
-//! allocator inward cut off. Samplers that walk frame pointers lose the
-//! allocating function, as glibc's `malloc` keeps none.
+//! with `SATEX_ALLOC_SITES=<file>`, every `SATEX_ALLOC_EVERY`th allocation or
+//! reallocation (default 100003) appends its call stack, frames from the
+//! allocator inward cut off. Frame-pointer samplers lose the allocating
+//! function, as glibc's `malloc` keeps none.
 
 use std::cell::Cell;
 use std::io::Write;

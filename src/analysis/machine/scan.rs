@@ -17,13 +17,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Whether the gullet expands this control sequence: TeX calls `expand`
-    /// only for the commands above `max_command` (tex.web § 366).
-    /// A command that puts nothing on a math list: an expansion, an
-    /// assignment other than a math character, a prefix, `\relax`, a
-    /// semi-simple group, a message or a deferred token.
-    /// Before a script: what adds nothing to the list, so the script is
-    /// still the next atom (whatsits, assignments, prefixes).
+    /// Whether the command adds nothing to a math list, so a script after it is still the next atom:
+    /// a whatsit, an assignment other than a math character, a prefix, a message or a deferred token.
     pub(super) fn script_transparent(&self, sym: Sym) -> bool {
         use crate::engine::builtins::{PdfOp, Primitive as P, Syntax};
         match self.env.meaning(sym) {
@@ -43,9 +38,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// tex.web §§ 1151, 1158, 1163, 1165, 1176: a script, `\underline`, `\overline`,
-    /// `\mathord` … `\mathinner`, `\radical` and `\mathaccent` take the next token
-    /// as their operand ([`Machine::math_operand`]), also a library macro's
+    /// tex.web §§ 1151, 1158, 1163, 1165, 1176: a script, `\underline`, `\overline`, `\mathord` … `\mathinner`,
+    /// `\radical` and `\mathaccent` take the next token as operand ([`Machine::math_operand`]), also a library macro's
     /// (`\sqrt`'s `\radical`), whose operand the document may give.
     pub(crate) fn await_math_operand(&mut self, at: Span) {
         if self.mode.meets(crate::engine::mode::Modes::ANY_MATH) && !self.reading_format() {
@@ -53,12 +47,10 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// tex.web § 1151 `scan_math`: after expansion, spaces and `\relax`, the
-    /// operand must be a character, a math character or a `{` (explicit or
-    /// implicit). Anything else is "Missing { inserted" (§ 403): TeX reads it
-    /// again inside the math group it opened, as this does. Where the token's
-    /// meaning or the mode is undecided the error is possible, and the path,
-    /// read on without the group, approximates. `true` when the group opened.
+    /// tex.web § 1151 `scan_math`: after expansion, spaces and `\relax`, the operand is a character, a math character or `{`
+    /// (explicit or implicit). Else "Missing { inserted" (§ 403): TeX reads the token again in the math group it opened.
+    /// An undecided meaning or mode makes the error possible; the path reads on without the group, approximately.
+    /// `true` when the group opened.
     pub(super) fn math_operand(&mut self, token: Token) -> bool {
         let Some(at) = self.math_operand else { return false };
         let fits = match token.tok {
@@ -102,9 +94,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// What `sym`'s meaning is to `scan_math` ([`Machine::math_operand`]):
-    /// `None` when skipped or expanded on the way, else whether it is an
-    /// operand, `Some(None)` when its meanings disagree.
+    /// `sym`'s operand meaning for `scan_math` ([`Machine::math_operand`]): `None` when skipped or expanded on the way,
+    /// else whether it is an operand; `Some(None)` when its meanings disagree.
     pub(super) fn operand_meaning(&mut self, sym: Sym) -> Option<Option<bool>> {
         use crate::engine::tex::RegKind;
         let of = |m: &mut Self, meaning: &Meaning| match meaning {
@@ -136,11 +127,9 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// A letter or other character as an operand (§ 1151): a math character,
-    /// unless its `\mathcode` is active, when its active character is read
-    /// in its place and is the operand to judge (`None`), as the main loop
-    /// does in math. An unknown code, or one active where the mode may not be
-    /// math, is undecided.
+    /// A letter or other character as operand (§ 1151): a math character, unless its `\mathcode` is active. Then the
+    /// active character is read in its place and judged, as the main loop does in math. An unknown code, or an active
+    /// one where the mode may not be math, is undecided.
     pub(super) fn math_char_operand(&mut self, c: char) -> Option<Option<bool>> {
         let engine = self.out.plugins.engine;
         let math = self.mode.within(crate::engine::mode::Modes::ANY_MATH);
@@ -164,8 +153,7 @@ impl<'a> Machine<'a> {
             Meaning::Primitive(P::Register(
                 crate::engine::tex::RegKind::MathChar | crate::engine::tex::RegKind::UMathChar,
             )) => false,
-            // A `\mathchardef` constant is one atom, which `math_code_char`
-            // adds, and so are `\mathchar` and `\delimiter` in inline math.
+            // The same atom: `\mathchar` and `\delimiter` in inline math too.
             Meaning::Register(crate::engine::tex::RegKind::MathChar, _) => true,
             Meaning::Primitive(P::Command(crate::engine::builtins::Syntax::Number))
                 if self.math_char_command(sym).is_some()
@@ -186,21 +174,17 @@ impl<'a> Machine<'a> {
             // tex.web §§ 1275, 1285-1288: `\openin`, `\closein` and a case
             // change act at once and leave no node.
             Meaning::Primitive(P::OpenIn | P::CloseIn | P::CaseShift(_)) => true,
-            // A type for the next atom, or limits on the last (tex.web §§ 1156, 1159), or a
-            // fraction of the list so far, which `math_fraction` follows (§ 1181).
+            // A type for the next atom, limits on the last (tex.web §§ 1156, 1159), or a fraction of the list so far (§ 1181).
             Meaning::Primitive(P::Command(
                 crate::engine::builtins::Syntax::MathComp(_)
                 | crate::engine::builtins::Syntax::Limits
                 | crate::engine::builtins::Syntax::Fraction { .. }
-                // These say themselves what they do to the size.
                 | crate::engine::builtins::Syntax::UMath(_)
                 | crate::engine::builtins::Syntax::Deferred,
             )) => true,
-            // Glue and kerns, `\mskip` and `\mkern` in math units, are no
-            // atoms: `append_item` adds their width (tex.web §§ 732, 761).
-            // A penalty is none either and has no width (§ 730).
-            // `\unskip`, `\unkern` and `\unpenalty` take an item away or
-            // nothing, which `remove_item` follows (tex.web § 1105).
+            // Glue, kerns, `\mskip` and `\mkern` are no atoms: `append_item` adds their width (tex.web §§ 732, 761).
+            // A penalty has no width (§ 730). `\unskip`, `\unkern` and `\unpenalty` take an item away (or nothing),
+            // which `remove_item` follows (tex.web § 1105).
             Meaning::Primitive(
                 P::Typeset(
                     crate::engine::builtins::Typeset::Glue
@@ -238,17 +222,15 @@ impl<'a> Machine<'a> {
             Meaning::Primitive(P::Mode(crate::engine::builtins::ModeCmd::Horizontal(
                 crate::engine::builtins::Material::Rule { .. } | crate::engine::builtins::Material::Boundary { .. },
             ))) => true,
-            // A style node, and a choice of lists the style picks, which
-            // `mode_command` follows (tex.web §§ 731, 1171-1174); an equation
-            // number, a formula of its own (§ 1142).
+            // A style node, and a choice of lists the style picks, which `mode_command` follows (tex.web §§ 731, 1171-1174);
+            // an equation number is a formula of its own (§ 1142).
             Meaning::Primitive(P::Mode(
                 crate::engine::builtins::ModeCmd::MathStyle(_)
                 | crate::engine::builtins::ModeCmd::MathChoice
                 | crate::engine::builtins::ModeCmd::EqNo
                 | crate::engine::builtins::ModeCmd::LeftRight { .. },
             )) => true,
-            // A box is an ordinary atom, whose size `append_item` adds, also
-            // raised or lowered, or copied from a register (tex.web § 1076).
+            // A box is an ordinary atom, whose size `append_item` adds, also raised, lowered or copied from a register (tex.web § 1076).
             Meaning::Primitive(P::Mode(
                 crate::engine::builtins::ModeCmd::Box(
                     crate::engine::builtins::BoxCmd::HBox
@@ -259,8 +241,7 @@ impl<'a> Machine<'a> {
                 )
                 | crate::engine::builtins::ModeCmd::Shift { vertical: true },
             )) => true,
-            // What puts nothing on any list puts none on a math list: a font's settings
-            // (`\pdfnobuiltintounicode`, `\pdffontattr`, `\pdffontexpand`; pdfTeX manual).
+            // Nothing on any list: a font's settings (`\pdfnobuiltintounicode`, `\pdffontattr`, `\pdffontexpand`; pdfTeX manual).
             Meaning::Primitive(p) => {
                 crate::engine::builtins::expandable(p)
                     || crate::engine::builtins::assignment(p)
@@ -271,8 +252,7 @@ impl<'a> Machine<'a> {
             }
             // tex.web § 370: an undefined name is an error and adds nothing.
             Meaning::Undefined => !self.may_be_defined(sym),
-            // An implicit brace, `$` or space acts as the character it was
-            // `\let` to (§ 1063): `\bgroup` opens a math group as `{` does.
+            // An implicit brace, `$` or space acts as the character it was `\let` to (§ 1063): `\bgroup` opens a math group as `{` does.
             Meaning::Char(_, Catcode::Begin | Catcode::End | Catcode::Math | Catcode::Space) => true,
             meaning => self.expandable_meaning(&meaning),
         }
@@ -287,11 +267,9 @@ impl<'a> Machine<'a> {
         self.expandable_meaning(&self.env.meaning_to_move(sym))
     }
 
-    /// The meaning an active character carries (tex.web § 344).  Active
-    /// characters have their own region of the table of equivalents
-    /// (tex.web § 222, `active_base`), apart from the control symbol of the
-    /// same character: `~` and `\~` are two meanings, and `\csname ~\endcsname`
-    /// is the control symbol.
+    /// The meaning of an active character (tex.web § 344). Active characters have their own region of the table of
+    /// equivalents (tex.web § 222, `active_base`), apart from the control symbol of the same character: `~` and `\~`
+    /// are two meanings, and `\csname ~\endcsname` is the control symbol.
     pub fn active_sym(&mut self, c: char) -> Sym {
         self.intern(&format!("{}{c}", crate::engine::tex::ACTIVE))
     }
@@ -303,8 +281,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The `\outer` macro `token` names. An active character met for the first time names none,
-    /// and is not interned for the question.
+    /// The `\outer` macro `token` names. An active character met for the first time names none; it is not interned.
     pub(crate) fn outer_name(&self, token: Token) -> Option<Sym> {
         let name = match token.tok {
             Tok::Chr(c, Catcode::Active) => self.out.interner.lookup(&format!("{}{c}", crate::engine::tex::ACTIVE)),
@@ -313,9 +290,8 @@ impl<'a> Machine<'a> {
         name.filter(|&sym| self.env.is_outer(sym))
     }
 
-    /// The same test on a meaning already in hand.
-    /// A name a join left only meanings that never expand (a font or
-    /// `\relax`): expanding reads it as itself.
+    /// The same test on a meaning in hand. A name a join left with only non-expanding meanings (a font or `\relax`)
+    /// reads as itself when expanded.
     pub(crate) fn joined_unexpandable(&self, sym: Sym) -> bool {
         self.env
             .slot(sym)
@@ -331,14 +307,13 @@ impl<'a> Machine<'a> {
         matches!(meaning, Meaning::Undefined) || self.expandable_meaning(meaning)
     }
 
-    /// Whether `token`, the last one read, stands for `sym` and reads as `\relax`, for `\noexpand`
-    /// is why it comes here unexpanded (tex.web § 358).
+    /// Whether `token`, the last one read, stands for `sym` and reads as `\relax`. `\noexpand` is why it comes here unexpanded (tex.web § 358).
     pub(crate) fn reads_as_relax(&self, token: Token, sym: Sym) -> bool {
         self.read_noexpanded(token) && self.relax_when_noexpanded(&self.env.meaning(sym))
     }
 
-    /// Whether `sym` is undefined for sure. Every expanding read takes such a name, says
-    /// "Undefined control sequence" and reads on (tex.web §§ 366, 370).
+    /// Whether `sym` is undefined for sure. Every expanding read takes such a name, says "Undefined control sequence"
+    /// and reads on (tex.web §§ 366, 370).
     pub(crate) fn undefined_name(&self, sym: Sym) -> bool {
         !self.out.interner.own(sym)
             && self.env.slot(sym).is_none_or(|b| b.may.is_none() && matches!(b.meaning, Meaning::Undefined))
@@ -358,11 +333,9 @@ impl<'a> Machine<'a> {
         !matches!(meaning, Meaning::Unknown | Meaning::Undefined) && !self.expandable_meaning(meaning)
     }
 
-    /// tex.web § 477: `\edef`'s body is read fully expanded; unexpandable tokens are
-    /// kept, `\noexpand` passes the next token through unchanged (§ 369), and
-    /// e-TeX's `\protected` macros are copied, not expanded. tex.web § 478: appended
-    /// tokens are stored without inspection; a `#` among them is doubled so a later
-    /// parameter scan reads it back as one character.
+    /// tex.web § 477: `\edef`'s body is read fully expanded; unexpandable tokens stay, `\noexpand` passes the next token
+    /// unchanged (§ 369), and e-TeX's `\protected` macros are copied, not expanded. tex.web § 478: appended tokens are
+    /// stored without inspection, a `#` doubled so a later parameter scan reads it back as one character.
     pub(super) fn store_literally(&mut self, out: &mut Vec<Token>, tokens: Vec<Token>) {
         if self.def_body_depth != Some(self.edef_depth) {
             out.extend(tokens);
@@ -413,19 +386,16 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// Run an expanding scan as paths: one token per run of
-    /// [`Machine::drive`], what it made so far on the path ([`Accum`]), so
-    /// the arms of a choice inside it join where they meet again.
+    /// Runs an expanding scan as paths: one token per run of [`Machine::drive`], with the made text on the path
+    /// ([`Accum`]), so the arms of a choice join where they meet again.
     pub(super) fn scan_as_paths(&mut self, unit: Unit) -> Vec<Token> {
         let acc = self.scan_paths(unit, Accum::default());
         self.settle_paired(acc.to_vec(), &acc.paired)
     }
 
-    /// Text holding the expansions of names a join left paired (`Corr` in
-    /// [`crate::engine::env`]): each made on its own, they would pair
-    /// arms no run has. Where every arm gives the same text, with each
-    /// such name's inert text (it would expand no further) in its place,
-    /// that text. Else each name stays its own one-of token.
+    /// Text of the expansions of names a join left paired (`Corr` in [`crate::engine::env`]). Each alone would pair
+    /// arms no run has. If every arm gives the same text, with each name's inert text (it would expand no further)
+    /// in its place, that text. Else each name stays its own one-of token.
     pub(crate) fn settle_paired(&mut self, text: Vec<Token>, links: &[(usize, Sym, Tok)]) -> Vec<Token> {
         let inert = |m: &Self, t: &Token| match t.tok {
             Tok::Cs(s) => !matches!(m.env.meaning(s), Meaning::Unknown | Meaning::Undefined) && !m.expandable(s),
@@ -486,9 +456,8 @@ impl<'a> Machine<'a> {
         if self.scans.len() > depth { self.scans.pop().unwrap_or_default() } else { Accum::default() }
     }
 
-    /// One run of the scan on top of `scans` ([`Unit`]): one token, or
-    /// while the drive runs one path, tokens up to the first that makes a
-    /// choice, so a scan that never branches is one run.
+    /// One run of the scan on top of `scans` ([`Unit`]): one token, or, while the drive runs one path, tokens up to
+    /// the first that makes a choice, so a scan that never branches is one run.
     pub(in crate::analysis) fn scan_step(&mut self, unit: Unit) -> bool {
         if matches!(unit, Unit::Number) {
             let value = self.scan_number();
@@ -507,10 +476,9 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// ⟨number⟩ scanned as paths ([`Unit::Number`]): arms of choices inside
-    /// it join where it ends, so a test on a bounded value leaves one path
-    /// and the value's hull ([`Machine::abs`]) instead of a path per arm.
-    /// With `arm_joins` off it is a plain [`Machine::scan_number`].
+    /// ⟨number⟩ scanned as paths ([`Unit::Number`]): arms of choices inside join where it ends, so a test on a bounded
+    /// value leaves one path and the value's hull ([`Machine::abs`]), not a path per arm. With `arm_joins` off it is a
+    /// plain [`Machine::scan_number`].
     pub(crate) fn scan_number_joined(&mut self) -> Option<i64> {
         if !self.cfg.arm_joins {
             return self.scan_number();
@@ -585,12 +553,10 @@ impl<'a> Machine<'a> {
         done
     }
 
-    /// Counts an undecided choice, a replayed one (`scripted`) too, toward the
-    /// outermost number scan in flight inside the innermost text scan. Past
-    /// `limits.scan_forks` a new choice is refused and `true` returned.
-    /// Inside a text scan that scan ends in unknown text ([`Machine::end_text_scan`]):
-    /// what took the number is text of it too. Else the expansion around it is
-    /// cut ([`Machine::cut`]): what takes the number would run on text no arm made.
+    /// Counts an undecided choice, a replayed one (`scripted`) too, toward the outermost number scan in flight inside the
+    /// innermost text scan. Past `limits.scan_forks` a new choice is refused and `true` returned. Inside a text scan that
+    /// scan ends in unknown text ([`Machine::end_text_scan`]), and what took the number is text of it too. Else the
+    /// expansion around it is cut ([`Machine::cut`]): what takes the number would run on text no arm made.
     pub(crate) fn scan_spent(&mut self, scripted: bool) -> bool {
         let limit = self.limits.scan_forks;
         let text = self.scans.iter().rposition(|a| a.text);
@@ -619,9 +585,8 @@ impl<'a> Machine<'a> {
         true
     }
 
-    /// Whether an expanding scan that made `len` tokens is past `limits.expansion_tokens`,
-    /// which is then recorded. The scan's text is unknown: cut short, it would claim an end it
-    /// does not have, and what is left of it would run as code.
+    /// Whether an expanding scan that made `len` tokens is past `limits.expansion_tokens`, which is then recorded. Its text
+    /// is unknown: cut short, it would claim an end it does not have, and what is left would run as code.
     fn text_full(&mut self, len: usize) -> bool {
         if len < self.cfg.limits.expansion_tokens {
             return false;
@@ -631,8 +596,8 @@ impl<'a> Machine<'a> {
         true
     }
 
-    /// Ends the text scan on top of `scans`, full ([`Machine::text_full`]), in unknown text.
-    /// The braces of its own text stay, as the rest of that text closes them.
+    /// Ends the text scan on top of `scans`, full ([`Machine::text_full`]), in unknown text. Its own braces stay: the rest
+    /// of that text closes them.
     fn end_full_scan(&mut self) {
         let span = self.position_span();
         let unknown = self.unknown_text(Unk::Any, span);
@@ -644,11 +609,9 @@ impl<'a> Machine<'a> {
         self.end_text_scan(kept);
     }
 
-    /// Ends the text scan on top of `scans` whose step met a choice past the
-    /// choices it may make ([`Machine::scan_stop`]): what the step made goes,
-    /// and the rest of the scan is one unknown token ([`Machine::read_unknown`]).
-    /// Sound: an expanding scan assigns nothing, so the token stands for all
-    /// the arms could have made.
+    /// Ends the text scan on top of `scans` whose step met a choice past the choices it may make ([`Machine::scan_stop`]):
+    /// the step's output goes, and the rest is one unknown token ([`Machine::read_unknown`]). Sound: an expanding scan
+    /// assigns nothing, so the token stands for all the arms could have made.
     pub(super) fn end_text_scan(&mut self, before: usize) {
         self.scan_stop = None;
         // What the given-up text refuted or ended is not known.
@@ -678,19 +641,16 @@ impl<'a> Machine<'a> {
         acc.freeze();
     }
 
-    /// Text a cut gave up, standing for one unknown token. In a scan of
-    /// text the cut loop may read the scan's text to its end: the scan
-    /// holds the token, and its text is read unexpanded to its end, its
-    /// `\fi`s beyond its own conditionals closing what opened since it began.
+    /// Text a cut gave up, standing for one unknown token. In a scan of text the cut loop may read to its end: the scan
+    /// holds the token, its text is read unexpanded to its end, and its `\fi`s beyond its own conditionals close what
+    /// opened since it began.
     pub(crate) fn read_unknown(&mut self, span: Span) {
         self.read_unknown_from(span, false);
     }
 
-    /// [`Machine::read_unknown`]. `fresh`: the cut dropped no expansion in
-    /// flight, so the scan reads its own text next. The braces and characters
-    /// it copies before its first expandable token are kept as TeX copies
-    /// them, and the unknown token stands for the rest: a cut keeps the
-    /// bracket structure of the scan (`\expanded{{…}}` stays one group).
+    /// [`Machine::read_unknown`]. `fresh`: the cut dropped no expansion in flight, so the scan reads its own text next.
+    /// The braces and characters before its first expandable token are kept as TeX copies them; the unknown token
+    /// stands for the rest, so a cut keeps the bracket structure (`\expanded{{…}}` stays one group).
     pub(crate) fn read_unknown_from(&mut self, span: Span, fresh: bool) {
         let unknown = self.unknown_text(Unk::Any, span);
         let body = matches!(self.unit, Unit::Body { .. });
@@ -738,11 +698,9 @@ impl<'a> Machine<'a> {
         acc.freeze();
     }
 
-    /// Reads text unexpanded while `more`, to a `}` at `depth` 0 (counted
-    /// only in a `body`): whether it met one. `pops` counts the
-    /// conditionals its `\fi`s close beyond its own. `closers` gets the
-    /// `}`s that close braces opened before it began, and `None` for text
-    /// read after one.
+    /// Reads text unexpanded while `more`, to a `}` at `depth` 0 (counted only in a `body`): whether it met one.
+    /// `pops` counts the conditionals its `\fi`s close beyond its own. `closers` gets the `}`s closing braces opened
+    /// before it began; `None` for text read after one.
     pub(super) fn skip_unknown_text(
         &mut self,
         body: bool,
@@ -779,11 +737,9 @@ impl<'a> Machine<'a> {
         false
     }
 
-    /// A cut body scan whose `}` its own text lacks: the code below emits
-    /// it (`\if_false: { \fi: }`). Its lists are read on, unexpanded, to
-    /// the first call whose text closes a group it never opened: its
-    /// arguments are unknown, and its text after that `}` runs. Never
-    /// reads source; finding no such call, what it read goes back.
+    /// A cut body scan whose `}` its own text lacks: the code below emits it (`\if_false: { \fi: }`). Its lists are read
+    /// on, unexpanded, to the first call whose text closes a group it never opened: its arguments are unknown, and its
+    /// text after that `}` runs. Never reads source; with no such call, what it read goes back.
     pub(super) fn close_from_below(&mut self, span: Span) {
         let lists = |m: &Self| {
             matches!(m.input.iter().rev().find(|f| !read_out(f)), Some(Frame::Tokens { .. } | Frame::Returned(_)))
@@ -810,8 +766,7 @@ impl<'a> Machine<'a> {
                 }
                 continue;
             };
-            // Its arguments: through its last delimiter, then one per
-            // undelimited parameter after it.
+            // Its arguments: through the last delimiter, then one per undelimited parameter after it.
             let items = &m.parameter_text.items;
             let last = items.iter().rposition(|i| matches!(i, ParamItem::Lit(_)));
             if let Some(&ParamItem::Lit(stop)) = last.map(|l| &items[l]) {
@@ -845,8 +800,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Where `text` closes a group it never opened, `\iffalse` spans not
-    /// counted (`\if_false: { \fi: }`): the `}`'s index.
+    /// Where `text` closes a group it never opened, `\iffalse` spans not counted (`\if_false: { \fi: }`): the `}`'s index.
     pub(super) fn emitted_close(&self, text: &[Token]) -> Option<usize> {
         use crate::engine::builtins::Cond;
         let (mut ifs, memo) = (0i64, &mut Default::default());
@@ -868,9 +822,8 @@ impl<'a> Machine<'a> {
         None
     }
 
-    /// Whether the expansion that began with `gaps` raised, running at `depth`, ran
-    /// into one of its own. Only the innermost expansion gives up over a gap: taking
-    /// the mark clears it, so callers keep the unknown text instead of widening again.
+    /// Whether the expansion begun with `gaps`, running at `depth`, ran into one of its own. Only the innermost expansion
+    /// gives up over a gap: taking the mark clears it, so callers keep the unknown text instead of widening again.
     /// A probe run is left alone: it measures satex against the engine.
     pub(super) fn ran_into_gap(&mut self, gaps: u64, depth: usize) -> bool {
         if self.probe.is_some() || self.gaps_raised == gaps {
@@ -885,12 +838,10 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// One of several texts met in an expanding scan, where one of them holds a token
-    /// that expands: each text expanded on its own (tex.web § 477 expands what an
-    /// expansion leaves), and one of the results goes to `out`, on this path. `false`
-    /// where none expands: the token then stands for the texts as they are. A text
-    /// whose expansion reads past its end comes back as unknown text, as does one met again
-    /// in its own expansion (a joined `\a` one of whose texts leads to `\a`).
+    /// One of several texts met in an expanding scan, where one holds a token that expands: each text expands on its own
+    /// (tex.web § 477 expands what an expansion leaves), and one result goes to `out`, on this path. `false` where none
+    /// expands: the token stands for the texts as they are. A text whose expansion reads past its end is unknown text, as
+    /// is one met again in its own expansion (a joined `\a` one of whose texts leads to `\a`).
     fn expand_members(&mut self, t: Token, out: &mut Vec<Token>) -> bool {
         let expands = |m: &Self, t: &Token| t.cs().is_some_and(|sym| m.expandable_meaning(&m.env.meaning(sym)));
         if !self.one_of_members(t).is_some_and(|texts| texts.iter().any(|x| x.iter().any(|t| expands(self, t)))) {
@@ -940,9 +891,8 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// One token of an expanding scan (tex.web § 477): an expandable one is
-    /// expanded, anything else is appended to `out` as it stands.  `false`
-    /// when the run cannot go on.
+    /// One token of an expanding scan (tex.web § 477): an expandable one is expanded, anything else is appended to `out`.
+    /// `false` when the run cannot go on.
     pub(super) fn expand_into(&mut self, token: Token, out: &mut Vec<Token>) -> bool {
         let cs = match token.tok {
             Tok::Cs(sym) => Some(sym),
@@ -979,10 +929,9 @@ impl<'a> Machine<'a> {
                 }
             }
             Meaning::Macro(m) if m.protected && !self.pdf_string => out.push(token),
-            // A name of unknown meaning expands to unknown text. One a join left as
-            // one of several macros expands to one of their texts. A token
-            // for one of several texts is those texts already: it is stored
-            // as `\expandafter` would leave it, not widened to unknown text.
+            // A name of unknown meaning expands to unknown text. One a join left as one of several macros expands to one of their
+            // texts. A token for one of several texts is those texts already: stored as `\expandafter` would leave it, not
+            // widened to unknown text.
             Meaning::Unknown
                 if self.one_of_members(token).is_some()
                     || (self.typed_shape(token).is_some() && !self.typed_text_expands(token)) =>
@@ -1011,9 +960,7 @@ impl<'a> Machine<'a> {
             Meaning::Undefined if self.may_be_defined(sym) => out.push(self.unknown_text(Unk::Any, token.span)),
             // Kept, `\edef\x{\x}` would make `\x` its own text.
             Meaning::Undefined => self.undefined(sym, token.span, false),
-            // `\unexpanded{…}` contributes its group to the result with
-            // nothing expanded, which is what `\edef` stores (eTeX manual
-            // § 3.4).
+            // `\unexpanded{…}` contributes its group unexpanded, which is what `\edef` stores (eTeX manual § 3.4).
             Meaning::Primitive(Primitive::Reinject) => {
                 let body = self.read_general_text();
                 self.store_literally(out, body);
@@ -1048,9 +995,8 @@ impl<'a> Machine<'a> {
                 self.store_literally(out, tokens);
             }
             meaning if self.expandable_meaning(&meaning) => {
-                // An engine input's text printed into the body being defined is stored as it
-                // is: its characters do nothing. A recorded load gets them tagged, and the
-                // definition keeps them as holes ([`Machine::ambient_text`]).
+                // An engine input's text printed into the body being defined is stored as is: its characters do nothing. A recorded
+                // load tags them, and the definition keeps them as holes ([`Machine::ambient_text`]).
                 if self.own_edef_body()
                     && let Some(sym) = self.ambient_source(&meaning)
                 {
@@ -1072,11 +1018,10 @@ impl<'a> Machine<'a> {
         true
     }
 
-    /// `\edef\x{…\x…}` where `\x`'s text is a copied text ([`crate::engine::env::copied_text`]):
-    /// the call runs as any does and its text is appended at once, which is what
-    /// token-by-token reading would do anyway since none of its tokens act. Its
-    /// meaning reads as [`ReadKind::Copy`](crate::engine::env::ReadKind::Copy). `None` when
-    /// the text is not a copied text or does not fit the limits; then it is read as usual.
+    /// `\edef\x{…\x…}` where `\x`'s text is a copied text ([`crate::engine::env::copied_text`]): the call runs as any
+    /// does and its text is appended at once, as token-by-token reading would too, since none of its tokens act. Its
+    /// meaning reads as [`ReadKind::Copy`](crate::engine::env::ReadKind::Copy). `None` when not a copied text or outside
+    /// the limits; then it is read as usual.
     pub(super) fn copy_through(&mut self, sym: Sym, token: Token, out: &mut Vec<Token>) -> Option<bool> {
         if self.on_paths() {
             return None;
@@ -1114,13 +1059,10 @@ impl<'a> Machine<'a> {
         Some(going)
     }
 
-    /// The ⟨balanced text⟩ after a `{` that `\expanded`, `\message` and
-    /// their relatives read while expanding it (tex.web § 473, `scan_toks`
-    /// with `xpand`): a replacement text when `def`, whose `#`s from `\the`
-    /// and `\unexpanded` stay characters. The text ends at the `}` balancing
-    /// the braces expansion leaves (tex.web § 477), so `{\iffalse}\fi … }`
-    /// spans what follows, which expl3's `\tex_edef:D … { \if_false: } \fi:`
-    /// relies on.
+    /// The ⟨balanced text⟩ after a `{` that `\expanded`, `\message` and their relatives read while expanding (tex.web
+    /// § 473, `scan_toks` with `xpand`): a replacement text when `def`, whose `#`s from `\the` and `\unexpanded` stay
+    /// characters. The text ends at the `}` balancing the braces expansion leaves (tex.web § 477), so `{\iffalse}\fi … }`
+    /// spans what follows, which expl3's `\tex_edef:D … { \if_false: } \fi:` relies on.
     pub fn scan_expanded_body(&mut self, def: bool) -> Vec<Token> {
         let scanner = std::mem::replace(&mut self.scanner, if def { Scanner::Defining } else { Scanner::Absorbing });
         let id = self.scan_begin();
@@ -1134,12 +1076,9 @@ impl<'a> Machine<'a> {
 
     /// Whether `token` is the document's own text rather than a macro's.
     ///
-    /// [`Machine::last_file`] answers this for a token straight from the
-    /// mouth, but a lookahead token loses that once it falls out of the
-    /// window satex keeps, which an argument scan that reads and unreads a
-    /// token several times will hit. A token on the line the file's mouth
-    /// currently stands on is that file's text either way; a macro body's
-    /// span is behind the mouth, except when defined and called on one line.
+    /// [`Machine::last_file`] answers this for a token from the mouth, but a lookahead token loses that once it leaves the
+    /// window satex keeps, which an argument scan that reads and unreads tokens will hit. A token on the line the file's
+    /// mouth stands on is that file's text; a macro body's span is behind the mouth, except when defined and called on one line.
     pub(super) fn reading_document_text(&self, token: Token) -> bool {
         let Some(at) = self.input.iter().rev().find_map(|frame| match frame {
             Frame::File { mouth, .. } => Some(mouth.here()),
@@ -1153,21 +1092,15 @@ impl<'a> Machine<'a> {
         self.last_file == Some(token.span.file) || at.line == token.span.line
     }
 
-    /// A body that reached the document's own text although its `{` came from a
-    /// macro, which a balanced replacement text never does (tex.web § 476), so the
-    /// `}` satex lost is inserted here.
+    /// A body that reached the document's own text though its `{` came from a macro, which a balanced replacement text
+    /// never does (tex.web § 476): the `}` satex lost is inserted here. Cut only when a gap was raised while the scan ran
+    /// and the document's text is about to go in. Satex knows it lost the `}`, and reading on would absorb the rest of the
+    /// document into the body (as `\IfFileExists@` did after a lost argument, reported only as `file-ended`). A package's
+    /// own text absorbed into its own definition stays a gap.
     ///
-    /// Cut only when a gap was raised while the scan ran and the document's own
-    /// text is about to go in: satex knows it lost the `}` itself, and reading on
-    /// would otherwise absorb the rest of the document into the body (as seen with
-    /// `\IfFileExists@` swallowing hundreds of lines after a lost argument,
-    /// reported only as `file-ended`). A package's own text absorbed into a
-    /// package's own definition stays a gap.
-    ///
-    /// tex.web § 336 inserts the missing `}` where the file ends; satex inserts it
-    /// at the boundary instead, so text after it still reads as the document's own.
-    /// What the body would have held past this point is unknown, so it ends in
-    /// unknown text and the gap is recorded.
+    /// tex.web § 336 inserts the missing `}` where the file ends; satex inserts it at the boundary, so text after it still
+    /// reads as the document's own. What the body would have held past here is unknown: it ends in unknown text and the
+    /// gap is recorded.
     pub(super) fn body_lost_its_end(&mut self, at: Span, out: &mut Vec<Token>) {
         let name = self.out.short_name(at.file).to_string();
         self.diagnose(
@@ -1189,8 +1122,7 @@ impl<'a> Machine<'a> {
         let saved = if def { self.def_body_depth.replace(self.edef_depth + 1) } else { self.def_body_depth.take() };
         self.edef_depth += 1;
         let scanning = self.edef_depth;
-        // Where the `{` came from, so that a body which lost its `}` over a gap
-        // is not left to absorb the document (see `body_lost_its_end`).
+        // Where the `{` came from, so a body that lost its `}` over a gap is not left to absorb the document (see `body_lost_its_end`).
         let opened_in = self.last_file;
         let out = match self.cfg.arm_joins {
             true => self.scan_as_paths(Unit::Body { opened_in, gaps }),
@@ -1205,8 +1137,7 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// The body read token by token in one run, a choice inside it re-running
-    /// the whole command (`arm_joins` off).
+    /// The body read token by token in one run; a choice inside re-runs the whole command (`arm_joins` off).
     pub(super) fn scan_expanded_body_replaying(&mut self, opened_in: Option<FileId>, gaps: u64) -> Vec<Token> {
         let mut out = Vec::new();
         // `own`: the braces of the body's own text, as in [`Machine::scan_token`].
@@ -1250,10 +1181,9 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// tex.web §§ 1046-1047 `insert_dollar_sign`: math material outside
-    /// math, or `\\par`, `\\end` and vertical material inside it, puts the
-    /// `$` TeX lacks before `token`, which is read again. Entering math only
-    /// outside alignments, in library text too (`\\sec` in text is `\\mathop`).
+    /// tex.web §§ 1046-1047 `insert_dollar_sign`: math material outside math, or `\par`, `\end` and vertical material inside
+    /// it, puts the `$` TeX lacks before `token`, which is read again. Entering math only outside alignments, in library
+    /// text too (`\sec` in text is `\mathop`).
     pub(super) fn insert_dollar(&mut self, token: Token, meaning: Option<&Meaning>) -> bool {
         use crate::engine::mode::Modes;
         // Neither arm can insert in no known mode: skip the name lookup.

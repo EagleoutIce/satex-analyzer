@@ -1,7 +1,7 @@
-//! Call summaries. When a call site with unknown operands is met again, it
-//! applies the join of its first runs' effects instead of running again
-//! (after `limits.call_summary_after` runs; 0 turns this off). This forces
-//! parsers that walk unknown text one token at a time to converge.
+//! Call summaries. A call site with unknown operands, met again, applies the
+//! join of its first runs' effects instead of running again (after
+//! `limits.call_summary_after` runs; 0 turns this off). Parsers that walk
+//! unknown text one token at a time converge this way.
 //!
 //! A definition can also learn its effect from `limits.call_learn_after`
 //! runs on different arguments. A later run that keeps forking
@@ -33,16 +33,15 @@ pub(crate) struct CallRec {
     groups: usize,
     conds: usize,
     mode: crate::engine::mode::Modes,
-    /// The list being built. A run that adds to it typesets something, which a summary cannot replay.
-    /// Shared ([`crate::engine::mode::Looked::shared`]): it is some kilobytes, and every call begins a record.
+    /// The list being built: a run that adds to it typesets, which a summary cannot replay.
+    /// Shared, as it is kilobytes and every call begins a record ([`crate::engine::mode::Looked::shared`]).
     natural: Rc<Option<crate::engine::mode::Natural>>,
     material: u8,
-    /// [`Machine::file_writes`] at the start: a run that wrote a file did
-    /// what a summary of its name writes cannot replay.
+    /// [`Machine::file_writes`] at the start: a run that wrote a file cannot be replayed.
     side: u64,
     leaky: bool,
-    /// A loop summary cut code inside the run, below its own text: the run
-    /// over-approximates, so it may teach the definition, but no site summary.
+    /// A loop summary cut code inside the run, so the run over-approximates: it may
+    /// teach the definition, not a site summary.
     soft: bool,
     /// Whether its arguments hold unknown text.
     unknown: bool,
@@ -62,9 +61,9 @@ pub(crate) struct CallRec {
     memo: Option<Rc<MemoStart>>,
 }
 
-/// What a kept effect needs to stand as it stood: lists, `\\aftergroup`
-/// tokens, conditionals, categories, pending prefixes. A run leaves all as
-/// it met them, so a replay changes none.
+/// What a kept effect needs to stand as it stood: lists, `\\aftergroup` tokens,
+/// conditionals, categories, pending prefixes. A run leaves them as it met
+/// them, so a replay changes none.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Stand {
     mode: (crate::engine::mode::Modes, crate::engine::mode::Modes, u8),
@@ -87,11 +86,10 @@ struct Stand {
 }
 
 impl Stand {
-    /// Whether a run that began in `self` and left it as it was runs alike in `now`: what
-    /// such a run can read of it is the same. The conditionals open around it and its
-    /// group's `\aftergroup` tokens are not: reading the former is a side effect
-    /// (`\currentiflevel`), the latter only the group's end reads, which a run that
-    /// `closes` it is.
+    /// Whether a run begun in `self` runs alike in `now`: what it can read of the
+    /// state is the same. Open conditionals are exempt, as `\currentiflevel` reads
+    /// them as a side effect. The group's `\aftergroup` tokens are exempt too, but
+    /// a run that `closes` the group reads them.
     /// With `end`, such a run looked at the list's end alone.
     fn fits(&self, now: &Stand, closes: bool, end: bool) -> bool {
         // Wrapping: the base is `i64::MIN` while a `u` part is read (§ 791), and equal bases give equal counts.
@@ -130,9 +128,9 @@ struct Around {
     logs: [usize; 3],
 }
 
-/// A [`ListCommand`] a recorded run did. Between two of them the run left the list alone or it
-/// keeps none, so a replay does them one after another on the list it stands in, and what they
-/// add to the page, the breaker and the text's marks is that list's, not the run's.
+/// A [`ListCommand`] a recorded run did. Between two of them the run left the list
+/// alone or kept none, so a replay runs them in turn on the list it stands in: what
+/// they add to the page, the breaker and the text's marks is that list's.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ListOp {
     command: ListCommand,
@@ -170,8 +168,8 @@ pub(crate) struct Counts {
 pub(crate) struct MemoStart {
     mark: crate::engine::env::MemoMark,
     assignments: u64,
-    /// TeX's steps at the start ([`super::Analysis::tex_steps`]): a run counts what the
-    /// replays inside it stood for, so a replay of it stands for all a run takes.
+    /// TeX's steps at the start ([`super::Analysis::tex_steps`]). A run counts what
+    /// the replays inside it stood for, so a replay stands for all it takes.
     steps: u64,
     counts: Counts,
     stand: Stand,
@@ -200,7 +198,7 @@ pub(crate) struct MemoStart {
     context: (Vec<crate::analysis::graph::ControlDep>, usize, Option<NodeId>),
     /// The call its own was made in.
     outer: Option<NodeId>,
-    /// Where the document's call stands ([`Machine::call_site`]): a color use the run makes there is the replay's.
+    /// Where the document's call stands ([`Machine::call_site`]). A color use there is the replay's.
     place: Option<Span>,
     /// Where a register assigned for a macro is defined ([`Machine::file_call`]).
     made_at: Span,
@@ -327,9 +325,9 @@ pub(crate) struct WriteText {
     pub line: Option<Rc<str>>,
     /// The text one not `\immediate` leaves to the next shipout.
     pub later: Option<Rc<[Token]>>,
-    /// Where `\the\inputlineno` in its own text printed the line (a warning's `on input line 7`): its
-    /// first token and their number in `text`, and its first byte in `line`. Nothing else read those
-    /// digits, so a replay prints its own line there.
+    /// Where `\the\inputlineno` printed the line (a warning's `on input line 7`): its first token
+    /// and their number in `text`, and its first byte in `line`. Nothing else read those digits,
+    /// so a replay prints its own line there.
     pub lines: Rc<[(u32, u32, u32)]>,
     pub span: Span,
 }
@@ -384,8 +382,8 @@ pub(crate) struct Did {
 /// What a write adds to in [`Counts::said`]: occurrences, files written, lines written.
 const WROTE: [usize; 3] = [1, 3, 5];
 
-/// What a run did besides its assignments: what it said, and the `\aftergroup` tokens it gave the
-/// caller's group. Most runs did neither, and hold nothing for it.
+/// What a run did besides assignments: what it said, and the `\aftergroup` tokens it gave the
+/// caller's group. Most runs hold neither.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Told {
     said: Vec<SaidAgain>,
@@ -412,9 +410,8 @@ pub(crate) struct Memo {
     /// effect, so it stands for each ([`merged`]). One read at most: a second would admit
     /// pairs no run met.
     more: Vec<(u32, Option<Part>)>,
-    /// Its heat: replays since kept, on top of the heat of the variant that last gave way when
-    /// it came (frequency with dynamic aging): the hottest stay, a newcomer competes with the
-    /// ones that stayed instead of losing to them at once ([`Memos::hold`]).
+    /// Its heat: replays since kept, plus the heat of the variant it displaced (frequency with
+    /// dynamic aging). The hottest stay, and a newcomer competes with them ([`Memos::hold`]).
     #[serde(skip)]
     hits: std::cell::Cell<u32>,
     /// Each name read for its kind alone ([`crate::engine::env::Env::kind`]), and that kind.
@@ -452,11 +449,11 @@ pub(crate) struct Memo {
     /// The expl3 variables it passed in the user's files ([`crate::analysis::facts::Facts::vars`]):
     /// rows a run adds every time, so a replay adds them again.
     vars: Rc<[crate::analysis::facts::VarUse]>,
-    /// A run that closed its caller's group ends there: its `\\endgroup`, and the tokens its text
-    /// had left to read. One ended by a call that reads past its text has that call's token
-    /// left ([`Machine::end_calls_at_hop`]). A replay closes the group, if any, and reads them.
+    /// A run that closed its caller's group: its `\\endgroup`, and the tokens its text had left
+    /// to read. A call that reads past its text leaves that call's token ([`Machine::end_calls_at_hop`]).
+    /// A replay closes the group, if any, and reads them.
     rest: Option<Rest>,
-    /// The `\aftergroup` tokens it gave its caller's group: a replay gives them to its own.
+    /// The steps the run stands for ([`Machine::memo_steps`]), which a replay counts again.
     #[serde(default)]
     steps: u64,
     approximated: bool,
@@ -467,8 +464,9 @@ pub(crate) struct Memo {
     carried: bool,
     /// Whether its places still name files by the run before's numbers ([`Machine::translated`]).
     foreign: bool,
-    /// The colors it used, tested or aliased at the document's call ([`crate::analysis::facts::ColorUse`]), in order: a
-    /// replay uses them again at its own call ([`Machine::color_uses_moved`]).
+    /// The colors it used, tested or aliased at the document's call, in order
+    /// ([`crate::analysis::facts::ColorUse`]). A replay uses them again at its own call
+    /// ([`Machine::color_uses_moved`]).
     colors: Rc<[(String, crate::analysis::facts::CsnameRole)]>,
     /// What its run added to the graph.
     edges: CallEdges,
@@ -589,9 +587,9 @@ impl Memo {
         self.told.as_ref().map_or(&[], |t| &t.after)
     }
 
-    /// Where a call on `args` in `env` has the user's tokens the run wrote ([`Memo::carried_spans`]): an
-    /// argument or a read holds the same text as the run's, so a token stands where that text has it.
-    /// `None` where two of them have it at two places: none says which one a run here would write.
+    /// Where a call on `args` in `env` has the user's tokens the run wrote ([`Memo::carried_spans`]).
+    /// An argument or read with the run's text holds its tokens. `None` where two places hold one
+    /// text: no run here would say which one it wrote.
     fn places(&self, env: &crate::engine::env::Env, args: &[Vec<Token>]) -> Option<Places> {
         let mut places = Places::default();
         if self.carried_spans.is_empty()
@@ -624,7 +622,7 @@ impl Memo {
         if places.iter().all(|(a, b)| a == b) {
             places.clear();
         }
-        // A thing said at a place of its own was said there by the run's call, not by one elsewhere.
+        // Said at its own place, a thing was said by the run's call and not by another.
         let stays = |s: &SaidAgain| matches!(s, SaidAgain::Occurrence(.., Some(_)));
         (places.is_empty() || !self.said().iter().any(stays)).then_some(places)
     }
@@ -633,7 +631,7 @@ impl Memo {
     pub(crate) fn bytes(&self) -> usize {
         use std::mem::size_of_val;
         let tokens = |t: &[Token]| size_of_val(t) + 2 * size_of::<usize>();
-        // The list and the categories count as held by value, as before they were shared: the cap admits what it admitted.
+        // The list and categories count by value, as before they were shared, so the cap admits the same memos.
         type List = Option<crate::engine::mode::Natural>;
         type Cats = crate::engine::tex::CatcodeTable;
         size_of::<Memo>() + size_of::<Option<List>>() - size_of::<Option<Rc<List>>>() + size_of::<Cats>()
@@ -671,14 +669,13 @@ impl Memo {
 pub(crate) struct Memos {
     #[serde(with = "crate::fixed::shared::lists")]
     map: crate::fixed::LookupMap<u64, Vec<Rc<Memo>>>,
-    /// What they hold, about ([`Memo::bytes`]).
+    /// Bytes held ([`Memo::bytes`]).
     pub(crate) bytes: usize,
     /// Each key's last use, and the keys by it.
     used: crate::fixed::LookupMap<u64, u64>,
     order: std::collections::BTreeMap<u64, u64>,
     tick: u64,
-    /// Keys with more than one variant, as looked up since ([`Sieve`]): built on the first
-    /// lookup, kept in step with `map`.
+    /// Keys with several variants, as looked up since ([`Sieve`]). Kept in step with `map`.
     #[serde(skip)]
     sieves: crate::fixed::LookupMap<u64, Sieve>,
 }
@@ -799,7 +796,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
     let tokens = |a: &[Token], b: &[Token]| {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.tok == y.tok && x.span == y.span)
     };
-    // Sizes, the stand, writes and reads first: they tell most variants apart (on a thesis 9 in 10 differ in the stand).
+    // Cheap checks first: they tell most variants apart (on a thesis, 9 in 10 differ in the stand).
     let rest = |m: &Memo| {
         m.rest.as_ref().map(|(c, r)| (c.is_some(), c.iter().chain(&r[..]).map(|t| (t.tok, t.span)).collect::<Vec<_>>()))
     };
@@ -1166,19 +1163,17 @@ impl Sieve {
 }
 
 impl CallRec {
-    /// This record as two runs that differ only by an edit before it are compared: the
-    /// assignment count and the read log's length are absolute and move by the edit's
-    /// (the log's bound is the splice's to mind, [`crate::engine::env::Env::read_log_peak`]),
-    /// and under the lax page model the list being built is the page's, which may differ.
+    /// This record as it compares across an edit before it. Assignment counts and read-log
+    /// length move by the edit's size (the log's bound is the splice's, [`crate::engine::env::Env::read_log_peak`]),
+    /// and under the lax page model the list being built is the page's and may differ.
     pub(crate) fn alike_view(&self, lax: bool) -> CallRec {
         let natural = if lax { Rc::new(None) } else { self.natural.clone() };
-        // the memo's start holds absolute counts too: whether one is kept is what compares
+        // The memo's start holds absolute counts too: only whether one is kept compares.
         CallRec { assigned: 0, reads: None, forks_at: 0, natural, memo: None, ..self.clone() }
     }
 
-    /// [`CallRec::alike_view`] of a record whose text is read to its end, with the list being
-    /// built `now`: it ends at the next read, which looks only at whether the list is the one
-    /// it began with ([`Machine::end_calls`]), so that is all of it that compares.
+    /// [`CallRec::alike_view`] of a record read to its end, with the list being built `now`. The
+    /// next read looks only at whether the list is the one it began with ([`Machine::end_calls`]), so only that compares.
     pub(crate) fn ending_view(self, now: Option<crate::engine::mode::Natural>, depth: usize) -> CallRec {
         let other = [None, Some(Default::default())].into_iter().find(|n| *n != now).flatten();
         let natural = if depth <= self.base && *self.natural != now { Rc::new(other) } else { self.natural };
@@ -1286,7 +1281,7 @@ fn carries(b: &Binding, spans: &[Span]) -> bool {
     carries_where(b, &mut |s| spans.contains(&s))
 }
 
-/// Whether a token `b` holds, in its meaning, the meanings it may have, or its value, stands where `at` says.
+/// Whether a token `b` holds (in its meaning, its possible meanings or its value) stands where `at` says.
 fn carries_where(b: &Binding, at: &mut impl FnMut(Span) -> bool) -> bool {
     fn value(v: &crate::engine::value::Value, at: &mut impl FnMut(Span) -> bool) -> bool {
         use crate::engine::value::Value;
@@ -1300,14 +1295,13 @@ fn carries_where(b: &Binding, at: &mut impl FnMut(Span) -> bool) -> bool {
     text(&b.meaning) || b.may.iter().flat_map(|m| m.iter()).any(&mut text) || value(&b.value, at)
 }
 
-/// A definition by its text and where that text stands, not by its allocation: a run that
-/// read a package and one that replayed it hold equal definitions in different allocations
-/// (shared by `\let` in one, apart in the other), and must keep and replay alike.
-/// A place is its file's path, line and column, never the file's number: runs number files
-/// in the order they read them, and a build's rerun reads its `.aux` first, so only the path
-/// keys one code alike in every run ([`Machine::moved_memo`] takes the run before's effects).
-/// Each call asks, so the hash is kept per allocation; the entry holds the definition, so
-/// its address names no other while it stands. `files` is the run's table.
+/// A definition by its text and where that text stands, not by its allocation: a package read
+/// by a run and one replayed hold equal definitions in different allocations (shared by `\let`
+/// in one, apart in the other), and must keep and replay alike. A place is its file's path,
+/// line and column, never the file's number: runs number files in the order read, and a rerun
+/// reads its `.aux` first, so only the path keys one code alike in every run
+/// ([`Machine::moved_memo`]). The hash is kept per allocation; the entry holds the definition,
+/// so its address names no other while it stands. `files` is the run's table.
 pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>, files: &[super::FileInfo]) -> u64 {
     use std::hash::{BuildHasher, Hash, Hasher};
     thread_local! {
@@ -1371,7 +1365,7 @@ fn memo_key(code: &Rc<crate::engine::tex::MacroDef>, args: &[Vec<Token>], files:
 struct Run {
     writes: Vec<(Sym, Option<Binding>)>,
     reads: Vec<Sym>,
-    /// Precise values of names it read but did not write. A later call that sees other values may behave differently.
+    /// Values of names it read but did not write. A later call that sees other values may behave differently.
     read_values: Vec<(Sym, Option<Binding>)>,
     /// The names it wrote after reading them (a stack pop, a counter step), `None` where the
     /// read log overflowed. A stack's text joined over runs says nothing of what it held below.
@@ -1445,9 +1439,9 @@ pub(crate) struct CallRuns {
     /// The code whose address keys a learned entry. Held so the address is not reused.
     #[serde(with = "crate::fixed::shared::opt")]
     code: Option<Rc<crate::engine::tex::MacroDef>>,
-    /// A clean run on known arguments read only precise values: its arguments' key and what it
-    /// read, with their stamps. While none of those is written, a call on the same arguments
-    /// runs the same way and keeps no run either, so it opens no record.
+    /// A clean run on known arguments that read only precise values: its arguments' key and
+    /// what it read, with stamps. While none is written, a call on the same arguments runs the
+    /// same way and keeps no run, so it opens no record.
     #[allow(clippy::type_complexity)]
     precise: Option<(u64, Box<[(Sym, u64)]>)>,
 }
@@ -1506,7 +1500,7 @@ impl Machine<'_> {
     ) -> CallKey {
         use std::hash::{BuildHasher, Hash, Hasher};
         let mut h = crate::engine::tex::NameHash.build_hasher();
-        // The body's hash is kept with its list, as a level's shape is, at a position no level has.
+        // The body hash is cached per list, in a slot no level uses.
         let text = &code.replacement_text;
         let slot = ((text.as_ptr() as usize / 8) ^ usize::MAX.wrapping_mul(0x9e37)) % super::SHAPE_MEMO;
         let body = match &mut self.shape_memo.borrow_mut()[slot] {
@@ -1535,9 +1529,8 @@ impl Machine<'_> {
         (def, span, h.finish())
     }
 
-    /// `limits.call_summary_after` for a call the main loop expands. 0 for a
-    /// call a scan expands: the scan reads its text, so its run ends inside the
-    /// scanning command, which a summary would skip.
+    /// `limits.call_summary_after` for a call the main loop expands. 0 for a call a scan
+    /// expands: the run would end inside the scanning command, which a summary would skip.
     fn summary_after(&self) -> usize {
         if self.step_depth == 1 { usize::from(self.limits.call_summary_after) } else { 0 }
     }
@@ -1570,16 +1563,16 @@ impl Machine<'_> {
         head: bool,
     ) {
         let needed = self.summary_after();
-        // A loop's round past its second, called where the text of the round before is read out,
-        // runs on in the records of the first two: the first may be only noted ([`Self::memo_seen`]),
-        // so the second keeps the loop's rest. A record per round fills the stack.
+        // A loop round past the second, read out of the round before, runs on in the first two
+        // records: the first may be only noted ([`Self::memo_seen`]), so the second keeps the rest.
+        // A record per round would fill the stack.
         let n = self.call_recs.len();
         let round = n >= 2 && self.call_rec_ends() && {
             let (a, b) = (&self.call_recs[n - 2], &self.call_recs[n - 1]);
             a.base == b.base && Rc::ptr_eq(&a.code, code) && Rc::ptr_eq(&b.code, code)
         };
         let learn = !round && self.step_depth == 1 && self.teaches(code);
-        // A definition that has its lessons needs the record, to be cut, and no log.
+        // A definition with its lessons needs the record to be cut, and no log.
         let lessons = usize::from(self.limits.call_learn_after);
         let learning =
             learn && self.call_runs.get(&learned_key(code, &self.out.files)).is_none_or(|r| r.runs.len() < lessons);
@@ -1588,8 +1581,8 @@ impl Machine<'_> {
             self.memo_refused(code);
         }
         let memo = worth == Worth::Kept && !round && self.memo_seen(code, args);
-        // No entry where none can be recorded: a missing one reads as empty. A site that has
-        // its runs, or is leaky, is decided: a lookup, no write.
+        // No entry where none can be recorded: a missing one reads as empty. A decided site
+        // (its runs, or leaky) is a lookup, no write.
         let decided = |r: &CallRuns| {
             !unknown
                 && r.precise.as_ref().is_some_and(|(k, read)| {
@@ -1614,8 +1607,7 @@ impl Machine<'_> {
                 self.leak_call_recs();
                 self.env.log_reads(false);
             }
-            // A log that ran over holds for no open record: they keep
-            // nothing, and it starts again.
+            // A log that ran over is held by no open record: they keep nothing and it restarts.
             if memo && self.env.memo_full() {
                 self.drop_memos();
             }
@@ -1721,9 +1713,9 @@ impl Machine<'_> {
         self.apply_summary(key, key.1, arguments)
     }
 
-    /// Whether a run rewrote what it read where a summary cannot stand in: a macro or token
-    /// list (a stack: its join keeps no rest of today's), or a register still precise (the
-    /// real run is exact and cheap). An unknown register joined over runs widens to its range.
+    /// Whether a run rewrote what it read in a way a summary cannot stand in for: a macro or
+    /// token list (a stack: its join keeps no rest), or a precise register (the real run is
+    /// exact and cheap). An unknown register joined over runs widens to its range.
     fn rewrote(&self, run: &Run) -> bool {
         run.updated.as_ref().is_none_or(|names| {
             names.iter().any(|&sym| {
@@ -1744,9 +1736,8 @@ impl Machine<'_> {
         reads.iter().filter(|&&sym| !writes.iter().any(|w| w.0 == sym)).filter_map(held).collect()
     }
 
-    /// Whether a name the run read now holds a different precise value. The
-    /// call may then decide differently (like a note column reading the page),
-    /// so the run does not describe it.
+    /// Whether a name the run read now holds another precise value. The call may then decide
+    /// differently (like a note column reading the page), so the run does not describe it.
     fn reads_otherwise(&self, run: &Run) -> bool {
         let differs = |(sym, b): &(Sym, Option<Binding>)| {
             let now = self.env.slot_at(sym.0);
@@ -1972,9 +1963,8 @@ impl Machine<'_> {
                 continue;
             };
             self.out.call_memo[3] += reads.len() as u64;
-            // Only runs over unknown operands are recorded. What a run on
-            // known values wrote holds only for those values.
-            // The names are read already: looking again reads nothing new.
+            // Only runs over unknown operands are recorded: what a run on known values wrote
+            // holds only for those values. The names are read already, so looking again reads nothing new.
             if !rec.unknown && !reads.iter().any(|&sym| self.env.peek(sym.0).is_some_and(|b| self.imprecise(b))) {
                 let read = reads.iter().map(|&s| (s, self.env.stamp_of(s))).collect();
                 self.runs_of(rec.key).precise = Some((memo_key(&rec.code, &rec.args, &self.out.files), read));
@@ -1995,7 +1985,7 @@ impl Machine<'_> {
                 continue;
             }
             let read_values = self.read_values(&reads, &writes);
-            // an input it rewrote (read while it held what the call met, then written): a pop
+            // An input it rewrote after reading it (a pop), read while it held what the call met.
             let mut written: Vec<Sym> = writes.iter().map(|w| w.0).collect();
             written.sort_unstable();
             let updated = rec.reads.and_then(|from| self.env.read_before(from, rec.assigned, &written));
@@ -2046,8 +2036,7 @@ impl Machine<'_> {
         if whole && !forked && entry.runs.iter().any(|r| same_args(&r.args, &rec.args)) {
             return;
         }
-        // A partial run teaches nothing: decided before its writes are collected,
-        // which costs as much as the run wrote.
+        // A partial run teaches nothing. Decide before collecting writes, which costs as much as the run.
         let writes: Vec<_> = match whole {
             true => (self.env.recent_within(rec.assigned, self.env.depth() as u32).into_iter())
                 .map(|sym| (sym, self.env.slot_recorded(sym.0)))
@@ -2210,9 +2199,8 @@ impl Machine<'_> {
         } else if all(&|b| flag(&b.meaning)) {
             Some(Written::Flag)
         } else {
-            // Only where an approximation already made it vague, or for an
-            // output every run that wrote it wrote first: precise state texts
-            // that differ were chosen from data, as a third run may do.
+            // Vague only through an approximation, or an output every writer wrote first. Precise
+            // state texts that differ were chosen from data, as a third run may do.
             let vague = runs.iter().any(|r| of(r, sym).is_some_and(|b| !b.certain || self.imprecise(b)));
             let output = runs.iter().all(|r| of(r, sym).is_none() || r.outputs.contains(&sym));
             // A name some runs left alone is state another run's data reached: the join with what it holds now.
@@ -2247,9 +2235,6 @@ impl Machine<'_> {
         })
     }
 
-    /// Sets each name the runs wrote to its type: number text becomes an
-    /// unknown printed number, a register any value, a flag either meaning.
-    /// Names that every run left the same keep that value.
     /// The join of what runs left in a name, widened past the set limits.
     fn join_runs(
         &self,
@@ -2264,6 +2249,9 @@ impl Machine<'_> {
         acc
     }
 
+    /// Sets each name the runs wrote to its type: number text becomes an
+    /// unknown printed number, a register any value, a flag either meaning.
+    /// Names that every run left the same keep that value.
     fn apply_learned(&mut self, runs: &[Run], span: Span) {
         use crate::engine::builtins::{Cond, Primitive as P};
         let typed_syms = self.typed_syms();
@@ -2333,9 +2321,8 @@ impl Machine<'_> {
         b.may.is_some() || matches!(&b.meaning, Meaning::Macro(d) if !self.plainly_known(d))
     }
 
-    /// Whether `d`'s text holds nothing unknown. A record's end asks of every name it read, so a
-    /// text with no name of satex's own (such names alone stand for unknown text, whatever
-    /// they hold) is remembered by its definition, held so that its address names no other.
+    /// Whether `d`'s text holds nothing unknown: no name of satex's own, as such names alone
+    /// stand for unknown text. Remembered by definition, which is held so its address names no other.
     fn plainly_known(&self, d: &Rc<crate::engine::tex::MacroDef>) -> bool {
         const KNOWN: usize = 1 << 12;
         type Known = Vec<Option<Rc<crate::engine::tex::MacroDef>>>;
@@ -2421,10 +2408,8 @@ impl Machine<'_> {
         self.env.log_reads(false);
     }
 
-    /// Marks all running call recordings as unusable: they read text that is not
-    /// theirs, or changed state a summary cannot replay.
-    /// Paths join: a record keeps a lesson or a kept effect only as far as
-    /// it does on both, and one the other path lacks is unusable.
+    /// Paths join: a record keeps a lesson or kept effect only as far as both paths agree,
+    /// and one the other path lacks is unusable.
     pub(super) fn join_call_recs(x: &mut Rc<Vec<Rc<CallRec>>>, y: &Rc<Vec<Rc<CallRec>>>) {
         if Rc::ptr_eq(x, y) {
             return;
@@ -2472,6 +2457,8 @@ impl Machine<'_> {
         }
     }
 
+    /// Marks all running call recordings unusable: they read text that is not theirs, or
+    /// changed state a summary cannot replay.
     pub(crate) fn leak_call_recs(&mut self) {
         if self.call_recs.iter().any(|rec| !rec.leaky || rec.memo.is_some()) {
             for rec in Rc::make_mut(&mut self.call_recs) {
@@ -2556,10 +2543,9 @@ impl Machine<'_> {
         }
     }
 
-    /// `\\endgroup` closed the group open at `level`: a recorded run that
-    /// began inside it ends its caller's group and ends there. It keeps its
-    /// effect when the group held no `\\aftergroup` tokens or box, and what its
-    /// text has left to read is tokens. Only its global writes outlive the group.
+    /// `\\endgroup` closed the group at `level`: a recorded run begun inside it ends there.
+    /// It keeps its effect if the group held no `\\aftergroup` tokens or box and what its text
+    /// has left is tokens. Only its global writes outlive the group.
     pub(crate) fn note_group_closed(&mut self, level: usize, token: Token, plain: bool) {
         self.end_early(|r| r.groups == level, Some(token), None, plain);
     }
@@ -2586,11 +2572,10 @@ impl Machine<'_> {
         }
     }
 
-    /// The main loop is about to run `sym`, read at `span`, whose one work is to look at what
-    /// follows (`\futurelet`, `\ignorespaces`): a run whose text ends before what it looks at
-    /// ends in front of it ([`Memo::rest`]), so only the look itself runs again. Ending a run
-    /// early is always sound, so how far it looks only decides what is kept. Not on split paths:
-    /// what hangs on the look may part them, and there records of whole runs cut and join them.
+    /// The main loop is about to run `sym`, a look at what follows (`\futurelet`, `\ignorespaces`).
+    /// A run whose text ends before the look ends in front of it ([`Memo::rest`]), so only the look
+    /// runs again. Ending early is always sound; the look only decides what is kept. Not on split
+    /// paths, where records of whole runs cut and join.
     pub(crate) fn end_calls_at_look(&mut self, sym: Sym, span: Span) {
         use crate::engine::builtins::Primitive as P;
         if self.call_recs.is_empty() || !self.exact() {
@@ -2609,7 +2594,7 @@ impl Machine<'_> {
 
     /// The main loop is about to set `token`, a character or space: a run whose text has only such
     /// tokens left ends in front of it ([`Memo::rest`]). What it computed is kept, and a replay
-    /// sets the characters itself, in the font, list and mode it stands in. Asked per character:
+    /// sets the characters itself, in the font, list and mode it stands in. Asked per character,
     /// so only where a run long enough to keep is open, and over no more tokens than such a run takes.
     pub(crate) fn end_calls_at_text(&mut self, token: Token) {
         let least = u64::from(self.limits.call_memo_steps);
@@ -2848,14 +2833,12 @@ impl Machine<'_> {
     /// Every table a run's hooks fill is here: a replay runs no hook ([`crate::analysis::observe`]),
     /// so a fact the call made in the user's files would be lost where it replays.
     /// The color uses a run since `start` made in the user's files, each one a replay makes
-    /// again at its own call, or `None` where one is not. Lemma: [`crate::analysis::facts::ColorUse`] is a function of
-    /// the name, its role, the document's call place, the file call, the package, whether the
-    /// run is certain, and whether `\color@⟨name⟩` is defined. A use made at the call's place
-    /// under the call's file call and package, as certain as the call ([`Stand::certain`]), takes
-    /// all but the last from the call, which a replay at its own call has as its own. Whether the
-    /// color is defined a replay asks after its writes: equal to the run's answer at the use where
-    /// the run's end says the same (a run that defined it in between is refused), as the name's
-    /// meaning is a read the replay holds, or a write it makes.
+    /// again at its own call, or `None` where one is not. A use is a function of the name, its
+    /// role, the call place, the file call, the package, certainty and whether `\color@⟨name⟩`
+    /// is defined ([`crate::analysis::facts::ColorUse`]). A use at the call's place under the
+    /// call's file call and package, as certain as the call ([`Stand::certain`]), takes all but
+    /// the last from the call. Whether the color is defined is asked after the run's writes, and
+    /// must match the run's answer at the use (a run that defined it in between is refused).
     fn color_uses_moved(&mut self, start: &MemoStart) -> Option<Rc<[(String, crate::analysis::facts::CsnameRole)]>> {
         let from = start.facts[8];
         let rows: Vec<_> = self.out.facts.color_uses.iter_from(from).cloned().collect();
@@ -2925,7 +2908,7 @@ impl Machine<'_> {
     /// arguments, or `None` where one is not. Each keeps what decides its fact and vertex beyond
     /// the call's context: the vertex it was made within (`None`: the call's own), the
     /// conditionals within the call it hung on, its group level past the call's, its meaning
-    /// (`None`: the name's macro, its definition read now), the macro whose text held it.
+    /// (`None`: the name's macro, read now), the macro whose text held it.
     fn sites_again(&mut self, rec: &CallRec, start: &MemoStart) -> Option<Rc<[SiteAgain]>> {
         let (cds, level, call) = &start.context;
         let rows: Vec<crate::analysis::facts::Expansion> =
@@ -2976,14 +2959,12 @@ impl Machine<'_> {
         s.within.as_ref().is_none_or(found) && s.cds.iter().all(|(k, _)| found(k)) && s.package == self.package()
     }
 
-    /// Makes the sites a replayed run made at its arguments' tokens again at the replay's, `moved`
-    /// there: each vertex made within `call` or the vertex the run's was made within, under the
-    /// conditionals around the replay and those the run met within it; each fact with no uses yet
-    /// (the replay counts them, [`Use::Expansion`]). A site already there is only counted.
-    /// Lemma: a site's fact and vertex are functions of its name, place, the name's definitions,
-    /// the vertex it is made within, the conditionals it hangs on, the group level, the mode and
-    /// the package; all but place, definitions and the context around the call are the run's, and
-    /// those the replay's, as a run of the call here would make them.
+    /// Makes the sites a replayed run made at its arguments' tokens again, at `moved` places.
+    /// Each vertex is made within `call` or the run's own vertex, under the replay's conditionals
+    /// and those the run met within it. Each fact with no uses yet is counted ([`Use::Expansion`]);
+    /// a site already there is only counted. A site's fact and vertex are functions of its name,
+    /// place, definitions, enclosing vertex, conditionals, group level, mode and package. The
+    /// replay's own context fixes the parts that differ, and the run fixes the rest.
     fn remake_sites(&mut self, sites: &[SiteAgain], moved: &impl Fn(Span) -> Span, call: (Sym, NodeId)) {
         let level = self.env.group_level();
         for s in sites {
@@ -3138,8 +3119,8 @@ impl Machine<'_> {
             let env = &self.env;
             let sieve = self.memos.sieves.entry(key).or_insert_with(|| Sieve::of(kept));
             let fits = sieve.candidates(|sym, value| read_print(value, env.peek(sym)));
-            // Many variants read alike and differ in the list alone: it is compared before the reads.
-            // No look: where it says no the call runs, and that run looks itself.
+            // Variants that read alike and differ in the list alone: the list is compared first.
+            // No look: where it says no, the call runs and looks itself.
             let alike = |m: &Rc<Memo>| {
                 let closes = m.rest.as_ref().is_some_and(|r| r.0.is_some());
                 m.stand.fits(stand.get_or_init(|| self.stand()), closes, m.end)
@@ -3226,13 +3207,11 @@ impl Machine<'_> {
         })
     }
 
-    /// What a run since `start` said, as a replay says it again, or `None` where one cannot.
-    /// Lemma: all a write does is a function of [`WriteText`], the files and streams, the call in the
-    /// user's file it stands in and how far that file is read, and what [`Did`] holds of its
-    /// place. The text is the run's, its streams and files the replay's own, and the rest is as at
-    /// the call's start, which the replay's call has as its own; but the vertex it lies within,
-    /// which is kept by its site. The line its text printed is the replay's: no other read of it is
-    /// counted as the write's, so one the run used otherwise keeps the run from being kept.
+    /// What a run since `start` said, as a replay says it again, or `None` where one cannot. A write
+    /// is a function of its [`WriteText`], its files and streams, the call it stands in, how far
+    /// that file is read, and its place ([`Did`]). Its text and streams are the replay's own; the
+    /// rest is as at the call's start, except the vertex, which its site keeps. The line its text
+    /// printed is the replay's, so a read of it the run used otherwise keeps the run from being kept.
     fn said_again(&self, start: &MemoStart) -> Option<Vec<SaidAgain>> {
         let Some(told) = self.memo_said.get(start.said..).filter(|t| !t.is_empty()) else { return Some(Vec::new()) };
         let graph = &self.out.graph;
@@ -3329,7 +3308,7 @@ impl Machine<'_> {
         (self.file_call, self.project_site, self.typed_at)
     }
 
-    /// Does `command`, for the records around it as one step of its own ([`ListOp`]).
+    /// Runs `command` as one step of its own for the records around it ([`ListOp`]).
     pub(crate) fn list_op(&mut self, command: ListCommand) {
         let run = |m: &mut Self| match command {
             Some((p, by, span)) => m.obey(p, by, span),
@@ -3361,12 +3340,10 @@ impl Machine<'_> {
         self.natural.peek().is_none_or(|n| n.forced[0].is_none())
     }
 
-    /// How a run since `start` that now counts and stands so used the list: `want` is where a run
-    /// that left all as it was stands. `None` where it changed more than its [`ListOp`]s did.
-    /// Lemma: on a list alike where the run looked, the commands alone give what the run gave.
-    /// They are done after its writes, so none may read or write what the run wrote, nor may the run
-    /// read what they wrote; and a look at the list's end after one ended the paragraph is
-    /// a look at all of the list, which decides that end.
+    /// How a run since `start` used the list: `want` is where a run that left all as it was stands.
+    /// `None` where it changed more than its [`ListOp`]s did. The commands run after the run's
+    /// writes, so none may read or write what the run wrote, nor may the run read what they wrote.
+    /// A look at the list's end after one ended the paragraph is a look at all of the list.
     fn list_ops(&self, start: &MemoStart, mut counts: Counts, now: Stand, want: Stand) -> Option<OnList> {
         let looks = [self.natural.looks(), self.natural.ends()];
         let from = [start.looks.get(), start.ends];
@@ -3550,9 +3527,9 @@ impl Machine<'_> {
         }
         let own = |sym: u32| pre.binary_search_by_key(&sym, |p| p.0).ok();
         let held = |sym: u32| own(sym).map_or_else(|| self.env.peek(sym), |i| pre[i].1.as_ref());
-        // A value the run could not know stands for any of several: the run holds for each
-        // of them (it met no choice: `Counts`), so its writes do. But an unknown it named
-        // itself is that run's own value: a replay would call another call's value the same.
+        // An unknown value stands for several: the run holds for each (it met no choice, see
+        // `Counts`), so its writes do. An unknown it named itself is that run's own value, which a
+        // replay must not give another call.
         if self.mints != start.mints
             && reads.iter().any(|&(sym, value)| held(sym).is_some_and(|b| self.vague(Sym(sym), value, b)))
         {
@@ -3755,12 +3732,12 @@ impl Machine<'_> {
             let (at, name, mode) = match key {
                 Use::Expansion(at, name, mode) => (at, name, mode),
                 Use::Type(at, ty) => {
-                    // [`Self::note_uses`] notes it below: noted here too, its count doubled with every replay in a replay.
+                    // [`Self::note_uses`] counts it below too. Noting it here as well would double the count.
                     crate::analysis::observe::typed(self, at, ty);
                     continue;
                 }
-                // Lemma: the slot is the run's prefix at the token the run's was, moved with its
-                // argument; inserted as the run does, first prefix kept, within the user's files.
+                // The slot is the run's prefix at its token, moved with the argument. Inserted as the
+                // run does: first prefix kept, within the user's files.
                 Use::Slot(at, prefix) => {
                     if self.own_file(at.file) && self.out.facts.slots.len() < self.cfg.limits.facts {
                         let prefix = self.out.interner.name(prefix).to_string();
@@ -3838,7 +3815,7 @@ impl Machine<'_> {
         }
         self.approximated |= memo.approximated;
         self.mints += u64::from(memo.minted);
-        // Only a write moves it (a close above has done so itself): asked always, it was a read of the records around.
+        // Only a write moves it (a close above did so already). Asked always, it would read the records around.
         let end_line = self.intern_static("endlinechar");
         if memo.writes.iter().any(|w| w.0 == end_line) {
             self.sync_end_line();
@@ -3972,8 +3949,7 @@ impl Machine<'_> {
                 }
                 held
             },
-            // Comparing the list is a look at it: the caller's run now hangs on it too. Last
-            // of the cheap checks: reads that differ already say no without a look.
+            // Comparing the list looks at it, so the caller's run hangs on it too. Last of the cheap checks.
             &|| {
                 let stand = stand.get_or_init(|| self.stand());
                 match m.stand.natural.is_some() {
@@ -4016,9 +3992,8 @@ impl Machine<'_> {
         holds.iter().all(|h| h())
     }
 
-    /// Hands this run's kept effects and the calls it met once on to the build's rerun. A run
-    /// that took the run before's hands those on as they are: every rerun replays from one set,
-    /// so two reruns that meet the same state decide alike there, and one rejoins the other.
+    /// Hands this run's kept effects and once-met calls to the build's rerun. A run that took the
+    /// run before's hands those on as they are, so reruns that meet the same state decide alike.
     pub(crate) fn export_memos(&self) -> Rc<MemoCarry> {
         if let Some(carry) = &self.memo_carry {
             return carry.clone();
@@ -4110,8 +4085,8 @@ impl Machine<'_> {
         let id = match self.out.graph.find(v.span, v.name, v.tag) {
             Some(id) => id,
             None => {
-                // A row names vertices made before its own only, so the walk ends. Not by number:
-                // a seeded rerun makes the last run's vertices out of their numbers' order.
+                // A row names only earlier vertices, so the walk ends. Not by number: a seeded
+                // rerun makes the last run's vertices out of order.
                 let mut older =
                     |s: &mut Self, at: NodeId| (at != old).then(|| s.vertex_here(carry, at, moved)).flatten();
                 let within = match v.within {
@@ -4352,11 +4327,11 @@ mod tests {
     use super::*;
     use crate::engine::tex::{Catcode, CatcodeTable};
 
-    /// Kept effects taken under one category table share it, so [`Stand::fits`] compares them by
-    /// address: the table handed out last is handed out again while the live one equals it, and
-    /// a changed table gets a copy of its own that the older holders do not see change. Bug class
-    /// pinned: sharing a live table by pointer (a later `\catcode` change rewrote every kept
-    /// effect's table), or never sharing (256 bytes compared per variant per call).
+    /// Kept effects under one category table share it, so [`Stand::fits`] compares them by address.
+    /// The table handed out last is handed out again while the live one equals it. A changed table
+    /// gets a copy that the older holders do not see change. Bug class pinned: sharing a live table
+    /// by pointer (a later `\catcode` change rewrote every kept effect's table), or never sharing
+    /// (256 bytes compared per variant per call).
     #[test]
     fn equal_category_tables_are_shared_and_a_changed_one_is_a_copy() {
         let mut live = CatcodeTable::default();

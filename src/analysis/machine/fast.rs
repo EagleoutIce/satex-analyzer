@@ -1,11 +1,10 @@
-//! The fast tier: TeX's gullet run in a loop of its own over the token lists on top, while every
-//! token it meets is concrete and has a meaning it handles.
+//! The fast tier: the gullet run in a loop of its own over the token lists on top, for as long as
+//! each token is concrete and has a meaning it handles.
 //!
-//! Its guard is the meaning itself: each token's binding is looked up when it is met, so a name
-//! redefined since (`\let\relax=…`, a group end restoring an old meaning) is simply taken as what it
-//! is now, and a meaning the tier does not handle hands the token to the full machine. A handler
-//! peeks at what it needs and commits only when all of it is concrete, so every hand-over is at a
-//! token boundary and nothing is rolled back. Steps are counted read for read as the full machine
+//! Its guard is the meaning: each token's binding is looked up when met, so a name redefined since
+//! (`\let\relax=…`, a group end) is taken as it is now. A meaning the tier does not handle hands the
+//! token to the full machine. A handler commits only when all it needs is concrete, so hand-overs
+//! happen at a token boundary and nothing is rolled back. Steps are counted as the full machine
 //! counts them. `fast: false` turns it off.
 
 use super::calls::Worth;
@@ -27,7 +26,7 @@ enum Toks {
 struct List {
     toks: Toks,
     pos: usize,
-    /// What ends with the list: a call the tier opened, or one of the machine's input frames.
+    /// What ends the list: a call the tier opened, or a machine input frame.
     ends: End,
 }
 
@@ -60,8 +59,7 @@ impl List {
     }
 }
 
-/// The last bodies expanded with nothing read, with [`Machine::loop_progress`] then, and how often
-/// in a row one of them came round again: a cycle of calls (`\a` calls `\b` calls `\a`).
+/// The last bodies expanded with nothing read, and how often in a row one came round again: a cycle of calls (`\a` calls `\b` calls `\a`).
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LoopRing {
     ring: [(usize, u64); 4],
@@ -91,8 +89,7 @@ pub(crate) struct Lists {
     /// Where arguments that lie across lists are copied to be matched.
     #[serde(skip)]
     flat: Vec<Token>,
-    /// Set where a scan hands its next expandable token over: the tier may then run on
-    /// past it, as long as it only expands.
+    /// Set where a scan hands over its next expandable token: the tier may run past it while it only expands.
     pub(crate) many: bool,
     /// The run is asked for by [`Machine::fast_lone`].
     #[serde(skip)]
@@ -100,11 +97,9 @@ pub(crate) struct Lists {
     /// The tier was asked for the command at the head and refused it.
     #[serde(skip)]
     refused: bool,
-    /// Operands of `\ifnum` or `\ifodd` being read: TeX has pushed their conditional already
-    /// (tex.web § 498), so an `\else` or `\fi` met then is the full machine's to take.
+    /// Operands of `\ifnum` or `\ifodd` being read: TeX has pushed their conditional (tex.web § 498), so an `\else` or `\fi` met then is the full machine's.
     testing: u32,
-    /// An operation gave itself back, perhaps after it expanded what followed it: the run commits
-    /// what it has and reports no step, so the full machine expands the operation in this one.
+    /// An operation gave itself back, perhaps after expanding what followed: the run commits what it has and reports no step.
     gave_back: bool,
     /// How many operations are open, each in a scan of the one before.
     #[serde(skip)]
@@ -117,8 +112,7 @@ pub(crate) struct Lists {
     align: i64,
     /// The tokens the tier read so far.
     pub(crate) read: u64,
-    /// What the run expanded, in the order the full machine would have, recorded when it commits
-    /// ([`Machine::fast_record`]). An operation that is given back takes its own out.
+    /// What the run expanded, in the full machine's order, recorded at commit ([`Machine::fast_record`]). A given-back operation takes its own out.
     #[serde(skip)]
     events: Vec<Event>,
     /// Whether the run owes records: outside the kernel's build, whose records nobody reads.
@@ -285,8 +279,7 @@ impl Lists {
         self.events.push(Event::Ended(ends));
     }
 
-    /// Owes the record of an expansion at `t`: where it is not done after
-    /// all, [`Lists::undo`] takes it out again. Where it is, it comes before what it expands.
+    /// Owes the record of an expansion at `t`. [`Lists::undo`] takes it out if the expansion is not done after all.
     fn owe(&mut self, t: Token) -> usize {
         let at = self.events.len();
         if self.record {
@@ -295,9 +288,7 @@ impl Lists {
         at
     }
 
-    /// The lists a read that expands next (`get_x_token`, `\expandafter`) leaves used up, from the
-    /// top down to the token's own list: the full machine gives the token back and so pops them
-    /// before it expands it ([`Machine::unread`]). They end now; the lists go when read past.
+    /// The lists a read that expands next leaves used up, down to the token's own list: the full machine pops them before it expands the token ([`Machine::unread`]). They end now and go when read past.
     fn retire(&mut self, cur: Cur) {
         if !self.record {
             return;
@@ -315,8 +306,7 @@ impl Lists {
         }
     }
 
-    /// The operation whose records start at `at` was not done: they go, and the lists it retired
-    /// end again where they are read past.
+    /// The operation at `at` was not done: its records go, and the lists it retired end again where read past.
     fn undo(&mut self, at: usize) {
         self.events.truncate(at);
         while let Some(&(_, f, ends)) = self.retired.last().filter(|r| r.0 >= at) {
@@ -355,8 +345,7 @@ impl Lists {
     }
 }
 
-/// What an operation's scan read: the tokens it holds, and how many it read and gave back
-/// to read again. Given back whole, the full machine reads them all again.
+/// What an operation's scan read: its tokens, and how many were given back to read again.
 #[derive(Default)]
 struct Taken {
     toks: Vec<Token>,
@@ -426,8 +415,7 @@ fn brace(t: &Token) -> i64 {
     }
 }
 
-/// The token at `cur` and the place behind it, through the ends of lists. Given where it lies:
-/// a token taken out of an `Option` is written in parts, and reading it back whole stalls.
+/// The token at `cur` and the place behind it, through list ends. Written in parts: reading a token taken out of an `Option` whole stalls.
 #[inline(always)]
 fn get(stack: &[List], mut cur: Cur) -> Option<(&Token, Cur)> {
     loop {
@@ -442,8 +430,7 @@ fn get(stack: &[List], mut cur: Cur) -> Option<(&Token, Cur)> {
 }
 
 impl Machine<'_> {
-    /// The name a token stands for: a control sequence, or an active character whose name the
-    /// full machine has made (only it makes names, so the interner's order stays its own).
+    /// The name a token stands for: a control sequence, or an active character whose name the full machine made (only it makes names, keeping the interner's order).
     fn fast_sym(&self, t: Token) -> Option<crate::engine::tex::Sym> {
         match t.tok {
             Tok::Cs(s) => Some(s),
@@ -470,9 +457,7 @@ impl Machine<'_> {
         if !b.certain || b.may.is_some() || self.out.interner.own(s) {
             return Kind::No;
         }
-        // In a document: an engine input's text and an ambient name are read as their source,
-        // and what a name is tested for is a fact of the full machine's
-        // ([`crate::analysis::observe`]), as are a case's arms.
+        // In a document, engine input text and ambient names are read as source. What a name is tested for, and a case's arms, are facts of the full machine ([`crate::analysis::observe`]).
         if !self.unrecorded
             && (self.env.tagged(s)
                 || matches!(b.meaning, Meaning::Primitive(P::If(Cond::Csname | Cond::Defined | Cond::Case))))
@@ -518,9 +503,7 @@ impl Machine<'_> {
         if !self.cfg.fast {
             return false;
         }
-        // In a document the tier records what the full machine records ([`Machine::fast_record`]).
-        // Stubs and calls deep in the input are the full machine's own.
-        // An operation it gave back is the full machine's next ([`Machine::take_noted`]).
+        // In a document the tier records what the full machine records ([`Machine::fast_record`]). Stubs, deep calls and given-back operations are the full machine's ([`Machine::take_noted`]).
         if !self.building_kernel
             && (!self.cfg.stubs.is_empty()
                 || self.input.len() >= FULL_DEPTH
@@ -549,15 +532,13 @@ impl Machine<'_> {
             || (head && self.recorder_looks()))
     }
 
-    /// Whether a package's recorder may act between two commands here, or a load waits to resume: only
-    /// where its file is read on ([`Machine::maybe_checkpoint`]), so not in a list with tokens left.
+    /// Whether a package recorder may act between two commands here, or a load may resume: only where its file is read on ([`Machine::maybe_checkpoint`]).
     fn recorder_looks(&self) -> bool {
         (self.package_capture.is_some() || !self.suspended.is_empty())
             && !matches!(self.input.last(), Some(Frame::Tokens { toks, pos, .. }) if *pos < toks.len())
     }
 
-    /// The token a run would read next, through the lists read out on top, which go with that read
-    /// ([`Lists::pop_used_up`]), and whether a call record ends there first. `None`: another kind of frame's.
+    /// The token a run reads next, through the lists read out on top ([`Lists::pop_used_up`]), and whether a call record ends first. `None`: another kind of frame.
     fn fast_next(&self) -> Option<(Token, bool)> {
         let live = self.live_levels();
         let t = match self.input.get(live.checked_sub(1)?)? {
@@ -568,11 +549,7 @@ impl Machine<'_> {
         Some((t?, self.call_recs.last().is_some_and(|r| live <= r.base)))
     }
 
-    /// The lists a run reads: the token lists and tokens given back on top of the input, down to the
-    /// first frame that is neither, through which it reads as TeX would. The text of a pseudo file or
-    /// of the running output routine ends where it ends, for the full machine, a token given back
-    /// into a file is that file's again ([`Machine::note_given_back`]), and the markers of `\noexpand`
-    /// and of a cell's end go with the read that meets them ([`Machine::read`]).
+    /// The lists a run reads: token lists and given-back tokens on top of the input, down to the first other frame. A token given back into a file is that file's again ([`Machine::note_given_back`]). The `\noexpand` and cell-end markers go with the read that meets them ([`Machine::read`]).
     fn fast_open(&mut self) -> (Lists, usize) {
         let mut lists = std::mem::take(&mut self.fast);
         lists.stack.clear();
@@ -685,9 +662,7 @@ impl Machine<'_> {
         }
     }
 
-    /// Runs the call typed in a file that [`Machine::certain_head`] just found certain, where the
-    /// call memo and the lessons want no record of it ([`Machine::memo_skips`]): the records
-    /// [`Machine::fast_record`] makes, with the arguments read from the file. `false`: nothing was done.
+    /// Runs the call typed in a file that [`Machine::certain_head`] found certain, when no call memo or lesson wants its record ([`Machine::memo_skips`]). `false`: nothing was done.
     pub(super) fn typed_call(&mut self) -> bool {
         let Some(l) = self.looked.get() else { return false };
         let Some(Meaning::Macro(m)) = self.env.peek(l.sym.0).map(|b| &b.meaning) else { return false };
@@ -779,9 +754,7 @@ impl Machine<'_> {
         true
     }
 
-    /// [`Machine::fast_run`] for the only path at a command's head, where nothing is kept to run it
-    /// again: an operation it would give back changes nothing, and the full machine runs it whole.
-    /// What the tier refuses here it is not asked again for this command.
+    /// [`Machine::fast_run`] for the only path at a command's head: a given-back operation changes nothing, and the full machine runs it whole. What the tier refuses here is not asked again.
     pub(super) fn fast_lone(&mut self) -> bool {
         self.command_level = true;
         self.scratch.approximations_at_command = self.scratch.approximations;
@@ -893,8 +866,7 @@ impl Machine<'_> {
             self.fast = lists;
             return false;
         }
-        // A token given back uncounted was read once already ([`Machine::reread_given`]); one only
-        // given back again keeps that for the full machine's read of it.
+        // A token given back uncounted was read already ([`Machine::reread_given`]).
         if ops > 0
             && let Some(again) = self.uncounted.pop()
             && again.tok == t.tok
@@ -920,11 +892,7 @@ impl Machine<'_> {
         !self.unrecorded && matches!(kind, Kind::Csname)
     }
 
-    /// Whether the operation `kind`, whose text lies at `cur`, may read operands and give them back
-    /// ([`Machine::fast_give_back`]): they go back in a list of their own. At a command's head it is the
-    /// first of its run, or a lone run goes back in front of it, so the command begins where its token
-    /// stood, as the full machine has it: a loop is known by where its choices begin
-    /// ([`Machine::loop_head`]).
+    /// Whether operation `kind` at `cur` may read operands and give them back ([`Machine::fast_give_back`]), into a list of their own. At a command's head a lone run goes back in front of the command, so it begins where its token stood, as the full machine has it ([`Machine::loop_head`]).
     fn may_give_back(&self, lists: &Lists, kind: &Kind, cur: Cur) -> bool {
         match kind {
             Kind::Text(_) | Kind::Csname | Kind::The => true,
@@ -965,10 +933,7 @@ impl Machine<'_> {
         Some(self.fast_open())
     }
 
-    /// Reads on in the expanding scan on top of `scans` ([`Machine::scan_token`], tex.web § 477):
-    /// its text's plain tokens go to the scan, what expands is expanded, up to the first token the
-    /// tier leaves to the full machine. A name takes characters only ([`Machine::name_step`],
-    /// § 372). `true`: the `}` that ends a body or the `\endcsname` was read.
+    /// Reads on in the expanding scan on top of `scans` ([`Machine::scan_token`], tex.web § 477): plain tokens go to the scan, expansions are expanded, up to the first token the tier leaves. A name takes characters only ([`Machine::name_step`], § 372). `true`: the closing `}` or `\endcsname` was read.
     pub(super) fn fast_scan(&mut self, unit: super::Unit) -> bool {
         let body = matches!(unit, super::Unit::Body { .. });
         let Some((mut lists, real)) = self.fast_scan_open() else { return false };
@@ -1213,9 +1178,7 @@ impl Machine<'_> {
                 && self.assumes("assume_messages_output_only", |a| a.assume_messages_output_only))
     }
 
-    /// Makes the records a run owes, in the order the full machine makes them, through the same
-    /// recorder ([`super::recorder`]): the facts and the graph are the same whichever tier ran.
-    /// Input frames the run used up go here, in their turn, so calls end where they end.
+    /// Makes the records a run owes, in the full machine's order, through the same recorder ([`super::recorder`]), so facts and graph match whichever tier ran. Input frames used up go here in turn.
     fn fast_record(&mut self, events: &mut Vec<Event>) {
         let mut node = None;
         for event in events.drain(..) {
@@ -1566,9 +1529,7 @@ impl Machine<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// A call the full machine's recursion and loop checks ([`Machine::expand_macro`]) must see:
-    /// one of it open, here or in this run, or its site met again, here or in this run, while
-    /// source and assignments stand. Unwatched, only one open deeper than any is left unwatched.
+    /// A call the full machine's recursion and loop checks ([`Machine::expand_macro`]) must see: one open here or in this run, or its site met again while source and assignments stand. Otherwise only one open deeper than any is left unwatched.
     fn fast_recursion(&self, lists: &Lists, sym: crate::engine::tex::Sym, span: Span) -> bool {
         let open = self.expanding.get(sym.0 as usize).map_or(0, |&n| usize::from(n))
             + lists.stack.iter().filter(|l| matches!(l.ends, End::Call(s) if s == sym)).count();
@@ -1673,8 +1634,7 @@ impl Machine<'_> {
         if shared || len > self.cfg.limits.expansion_tokens.saturating_add(handed.saturating_mul(params)) {
             return false;
         }
-        // The same few bodies again and again with nothing read: TeX would go on for ever. The full
-        // machine takes it and cuts it.
+        // The same few bodies again with nothing read: TeX would go on forever. The full machine cuts it.
         let progress = self.loop_progress();
         if lists.ring.round(Rc::as_ptr(&m.replacement_text).cast::<u8>() as usize, progress, read)
             > self.limits.site_expansions
@@ -1733,9 +1693,7 @@ impl Machine<'_> {
         true
     }
 
-    /// The text skipped from `cur` to the `\fi` of this level (tex.web § 494), or to its `\else`
-    /// unless `fi_only`: whether it was an `\else`, the place behind it, the tokens passed, where it stood.
-    /// `log`: the skip is made, and each name passed is read as skipped text reads it ([`Env::skip_prim`]).
+    /// The text skipped from `cur` to this level's `\fi` (tex.web § 494), or to its `\else` unless `fi_only`: whether it was an `\else`, the place behind it, and the tokens passed. `log`: each name passed is read as skipped text reads it ([`Env::skip_prim`]).
     fn fast_skip(&self, stack: &[List], mut cur: Cur, mode: Skip, log: bool) -> Option<(Found, Cur, u64, Span, i64)> {
         let (mut depth, mut n, mut align) = (0u32, 0u64, 0i64);
         let mut ors = match mode {
@@ -2578,10 +2536,9 @@ mod tests {
     use super::super::Config;
     use super::Machine;
 
-    /// Intuition: the same macro called line after line is no loop, TeX reads on between the calls.
-    /// Bug pinned: the tier counted a body met again without an argument or an assignment as a
-    /// round of a loop also where the source had been read on, so past `limits.site_expansions`
-    /// calls it left every later one to the full machine.
+    /// Intuition: the same macro called line after line is no loop. Bug pinned: the tier counted a body
+    /// met again, with no argument or assignment, as a loop round after the source was read on, so past
+    /// `limits.site_expansions` it left every later call to the full machine.
     #[test]
     fn calls_the_source_reads_on_between_stay_the_tiers() {
         let mut cfg = Config::default();
@@ -2596,8 +2553,7 @@ mod tests {
         assert!(read > of / 10 * 8, "the tier read {read} of the {of} calls in the bodies");
     }
 
-    /// Intuition: a call typed in a file pays for its records only, once no memo and no lesson wants
-    /// it, also behind a call whose text was not empty. Pins that the recorder's short way takes them.
+    /// Intuition: a call typed in a file pays for its records only when no memo or lesson wants them. Pins that the recorder's short way takes them.
     #[test]
     fn calls_typed_in_a_file_are_the_tiers() {
         let mut cfg = Config::default();

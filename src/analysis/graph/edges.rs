@@ -1,5 +1,5 @@
-//! The graph's outgoing edges, indexed by source vertex. A run writes them all the time and
-//! reads them when it compares or stores a graph, and after the run.
+//! The graph's outgoing edges, indexed by source vertex. Written all the time by a run,
+//! read when a graph is compared or stored.
 
 use super::EdgeKind;
 use crate::engine::env::NodeId;
@@ -11,26 +11,23 @@ pub(crate) type Table = Chunked<Slot>;
 /// An edge, or a new vertex's empty slot (`from` is [`VERTEX`]).
 type Item = (NodeId, NodeId, EdgeKind);
 const VERTEX: NodeId = NodeId(u32::MAX);
-/// A vertex with this many targets gets an index of them: a call that runs a long loop
-/// reaches every vertex the loop makes, and finding an edge by scanning would be quadratic.
+/// A vertex with this many targets gets an index: a long loop reaches many vertices,
+/// and finding an edge by scanning would be quadratic.
 const WIDE: usize = 32;
 
-/// A table and the indexes of its targets. A copy starts without them: they are
-/// rebuilt per vertex when that vertex is written next.
+/// A table and the indexes of its targets. A copy starts without them and rebuilds them per vertex on the next write.
 #[derive(Default)]
 struct Out {
     table: Table,
     wide: LookupMap<NodeId, LookupMap<NodeId, u32>>,
-    /// The vertex whose edges are all in `stamps`: the call being read for, which most new edges
-    /// leave ([`Out::begin`]).
+    /// The vertex whose edges are all in `stamps`: the call being read, which most new edges leave ([`Out::begin`]).
     from: Option<NodeId>,
     /// By target: the last `from` with an edge to it, and that edge's place in its slot.
     stamps: Vec<(NodeId, u32)>,
 }
 
 impl Out {
-    /// The edges written next leave `from`: while it has few, its targets are stamped, and from
-    /// then on an edge is found by its target alone.
+    /// The edges written next leave `from`. While it has few, its targets are stamped, and an edge is then found by its target alone.
     fn begin(&mut self, from: NodeId) {
         if self.from == Some(from) {
             return;
@@ -51,8 +48,7 @@ impl Out {
         self.stamps[to.index()] = (from, at);
     }
 
-    /// Adds the edge, or its kind to the edge already there. Only a new edge or kind unshares
-    /// the vertex's chunk.
+    /// Adds the edge, or its kind to the edge already there. Only a new edge or kind unshares the vertex's chunk.
     fn apply(&mut self, (from, to, kind): Item) {
         if from == VERTEX {
             return self.table.push(Vec::new());
@@ -146,9 +142,8 @@ impl Edges {
     }
 
     /// After a run joined the last one's end (`self`): where its edges (`new`) differ from the
-    /// last run's at the same place (`at`), its own, plus what the last run added since. A
-    /// vertex's edges are only added or given kinds, so that is the edge or the kind bits its
-    /// end has and `at` had not.
+    /// last run's at the same place (`at`), its own, plus what the last run added since. Edges are
+    /// only added or given kinds, so these are the edge or kind bits its end has and `at` had not.
     pub(crate) fn splice(&mut self, new: &Edges, at: &Edges) {
         let (n, a) = (new.table(), at.table());
         let changed = n.differing(a, |x, y| x == y);
@@ -182,7 +177,7 @@ impl Edges {
     }
 }
 
-/// A copy starts without the index of wide vertices: rebuilt per vertex when written next.
+/// A copy starts without the index of wide vertices, rebuilt per vertex on the next write.
 impl Clone for Edges {
     fn clone(&self) -> Self {
         Edges { here: Out { table: self.here.table.clone(), ..Out::default() } }
@@ -195,7 +190,7 @@ impl PartialEq for Edges {
     }
 }
 
-/// Stored as the slots, then the index as an empty map: rebuilt on demand, so a graph's bytes
+/// Stored as the slots, with the index as an empty map (rebuilt on demand), so a graph's bytes
 /// do not depend on which vertices were written since a copy.
 #[derive(serde::Serialize)]
 struct Stored<'a>(#[serde(with = "crate::fixed::flat")] &'a Table, Wide);
@@ -221,11 +216,11 @@ impl<'de> serde::Deserialize<'de> for Edges {
 mod tests {
     use super::*;
 
-    /// Intuition: a rerun that joins the last run's end keeps its own edges up to there and
-    /// what the last run's rest added. Here the last run read `1` at the meeting point, this run
-    /// reads `2` instead (a build file read anew), and the rest then added `3` and a kind to `1`'s
-    /// edge. Bug pinned: a rerun whose edges differed from the last run's was refused ("graph")
-    /// and ran the whole preamble again; taking the end's edges whole would keep the last run's `1`.
+    /// Intuition: a rerun joining the last run's end keeps its own edges up to there, and the last
+    /// run's rest. Here the last run read `1` at the meeting point, this run reads `2` (a build file
+    /// read anew), and the rest added `3` and a kind to `1`'s edge. Bug pinned: a rerun whose edges
+    /// differed was refused ("graph") and ran the whole preamble again. Taking the end's edges whole
+    /// would keep the last run's `1`.
     #[test]
     fn a_splice_keeps_this_runs_edges_and_what_the_rest_added() {
         let (r, x) = (EdgeKind::READS, EdgeKind::EXPANDS);
@@ -241,11 +236,10 @@ mod tests {
         assert!(end == graph(&[(0, 2, r), (0, 1, x), (0, 3, x), (2, 3, r)]));
     }
 
-    /// Intuition: edges of the call being read for are found by a stamp on their target, others
-    /// by a look through the slot or its index. The three must add alike, however often the call
-    /// being read for changes, past the width an index begins at, and after a splice replaced
-    /// slots. Bug pinned: a stamp left by an earlier stretch that names an edge no longer there
-    /// loses the edge or gives its kind to another.
+    /// Intuition: edges of the call being read are found by a stamp on their target, others by a
+    /// look through the slot or its index. All three must add alike, however often the call changes,
+    /// past the index width, and after a splice replaced slots. Bug pinned: a stale stamp naming an
+    /// edge no longer there loses the edge or gives its kind to another.
     #[test]
     fn stamped_edges_are_the_ones_looked_up() {
         const VERTICES: u32 = 3 * WIDE as u32;

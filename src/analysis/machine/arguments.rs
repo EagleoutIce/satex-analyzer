@@ -91,12 +91,11 @@ impl<'a> Machine<'a> {
         None
     }
 
-    /// tex.web § 392/396: a macro not declared `\long` may not have `\par`
-    /// in an argument.  TeX puts the `\par` back, reports "Paragraph ended
-    /// before … was complete", and abandons the call, so nothing is
-    /// substituted and the tokens read so far are dropped.
-    /// After an `\outer` token (`long_state = outer_call`) the inserted `\par`
-    /// ends even a `\long` call, silently: the outer token was reported.
+    /// tex.web § 392/396: a non-`\long` macro may not take `\par` in an argument.
+    /// TeX reports "Paragraph ended before … was complete" and abandons the call,
+    /// so nothing is substituted and the tokens read are dropped. After an `\outer`
+    /// token (`long_state = outer_call`) the inserted `\par` ends even a `\long`
+    /// call, silently: the outer token was reported.
     pub(super) fn runaway_argument(&mut self, t: Token) -> bool {
         let outer = self.runaway == Runaway::Outer;
         if self.long_argument && !outer {
@@ -145,12 +144,10 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The contents of a `{…}` group, braces stripped, nesting preserved.
-    ///
-    /// tex.web § 392: the group ends at the matching `}`, however far away.
-    /// Argument scans expand nothing, so they read only what the input
-    /// stack already holds or a file: they cannot run away, and no token
-    /// budget cuts them short. Every read still costs a step.
+    /// The contents of a `{…}` group, braces stripped, nesting kept. It ends at the
+    /// matching `}`, however far away (tex.web § 392). Scans expand nothing, so they
+    /// read only the input stack or a file: no runaway, and no token budget cuts them.
+    /// Every read still costs a step.
     pub fn read_group_body(&mut self) -> Vec<Token> {
         let mut out = std::mem::take(&mut self.body);
         out.clear();
@@ -249,11 +246,10 @@ impl<'a> Machine<'a> {
         self.stack_base.saturating_sub(stack_here()) > self.cfg.limits.stack.as_u64() as usize / 4
     }
 
-    /// An undelimited argument (tex.web § 392). Its reads nest: typed text that may be empty
-    /// takes the argument after it, and that read may meet such text again. Each level is
-    /// counted with the steps around it against `limits.nesting`, the stack is the backstop.
-    /// Past them the argument is unknown text and nothing more is read: what TeX takes stays in
-    /// the input, read again as the next argument, as for text that may be empty.
+    /// An undelimited argument (tex.web § 392). Reads nest: typed text that may be empty
+    /// takes the argument after it. Each level counts against `limits.nesting`, and the
+    /// stack is the backstop. Past them the argument is unknown text and nothing more is
+    /// read: what TeX takes stays in the input, read again as the next argument.
     pub fn read_undelimited(&mut self) -> Vec<Token> {
         if self.step_depth + self.read_depth >= self.cfg.limits.nesting || self.stack_spent() {
             let span = self.position_span();
@@ -293,11 +289,10 @@ impl<'a> Machine<'a> {
                 self.read_undelimited()
             }
             Some(t) if self.runaway_argument(t) => Vec::new(),
-            // TeX reads the first digit (or `-`). A slice of several places
-            // is its first place and the rest; a number is a path per sign,
-            // zero and length, on which it is a first place and the rest,
-            // slices of it, so `\__int_div_truncate:NwNw #1#2` puts it back
-            // together whole ([`Machine::digit_arms`]).
+            // TeX reads the first digit (or `-`). A slice of several places is its
+            // first place and the rest. A number gets a path per sign, zero and length,
+            // each again a first place and rest, so `\__int_div_truncate:NwNw #1#2`
+            // puts it back together whole ([`Machine::digit_arms`]).
             Some(t) if let Some(num) = t.cs().and_then(|sym| self.typed_digits_of(sym)) => {
                 let sym = t.cs().expect("typed digits are a name");
                 if let Some((whole, k, i, j)) = self.typed_slice(sym) {
@@ -390,11 +385,9 @@ impl<'a> Machine<'a> {
                     self.unread(full);
                     return self.read_undelimited();
                 }
-                // No more paths may part. TeX's argument is the text's first
-                // token or, on its empty text, the next argument (tex.web
-                // § 392): one argument covers both. Nothing behind the text
-                // is taken, which may hold more: the next argument stays to
-                // be read, a second time where the text was empty.
+                // No more paths may part. The argument is the text's first token, or the
+                // next argument where the text is empty (tex.web § 392): one covers both.
+                // Nothing behind the text is taken; the next argument stays to be read.
                 let whole = class.meets(TextClass::new(TextClass::BRACE.0 | TextClass::CS.0));
                 let first = match whole {
                     true => self.unknown_text(Unk::Of(&[&[t]]), t.span),
@@ -683,9 +676,8 @@ impl<'a> Machine<'a> {
         parted.then_some(first).flatten()
     }
 
-    /// What a scan gives when it cannot stand behind what it read: text
-    /// that is not known (tex.web § 392).  Dropping it would say the
-    /// argument was empty, which the scan never earned.
+    /// What a scan gives when it cannot vouch for its read: unknown text (tex.web § 392).
+    /// Dropping it would say the argument was empty, which the scan never earned.
     pub(super) fn unknown_argument(&mut self, read: &[Token], span: Span) -> Vec<Token> {
         self.scan_abandoned = true;
         // A runaway scan drops the call and its arguments (tex.web § 396).
@@ -923,9 +915,8 @@ impl<'a> Machine<'a> {
         rest
     }
 
-    /// A scan for `delimiter` at level 0 over `text`: where the delimiter
-    /// starts, or `None` when a `}` at level 0 comes first or it is not
-    /// there.
+    /// Where `delimiter` starts in `text` at level 0, or `None` if a `}` at level 0
+    /// comes first or it is absent.
     pub(super) fn find_delimiter(text: &[Token], delimiter: &[Tok]) -> Option<usize> {
         let mut depth = 0usize;
         for (i, t) in text.iter().enumerate() {

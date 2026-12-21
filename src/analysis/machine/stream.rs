@@ -1,11 +1,10 @@
-//! A run's findings while it goes on (`stream:` in `satex.yaml`). Every so often the run hands on
-//! a prefix: a copy of itself concluded where it stands, as a budget that stopped it there would
-//! leave it. So a prefix is an analysis every reader already takes soundly: it is stopped
-//! ([`Analysis::stopped`]), what it did not read may hold anything, and a rule that says something
-//! is absent from the document says so only as a precision note. What a prefix says of a line it
-//! read ([`Analysis::read_line`]) may still change, as a later run of the build or the end of
-//! a path the run follows may take it back: a reader shows it as provisional and lets the run's
-//! end replace it.
+//! A run's findings while it goes on (`stream:` in `satex.yaml`). Every so often the run hands on a
+//! prefix: a copy of itself concluded where it stands, as a budget that stopped it there would leave
+//! it. A prefix is an analysis every reader already takes soundly: it is stopped
+//! ([`Analysis::stopped`]), what it did not read may hold anything, and a rule saying something is
+//! absent says so only as a precision note. What a prefix says of a line it read
+//! ([`Analysis::read_line`]) may change later, when a build run or the end of a path takes it back.
+//! A reader shows it as provisional until the run's end replaces it.
 
 use super::{Analysis, LimitHit, Machine};
 use std::cell::RefCell;
@@ -37,8 +36,8 @@ pub fn streaming<T>(then: Stream, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// A run that hands on its prefixes: the main file and its text, when the next is due, the
-/// line the last one stood at, and the step the clock was last read at before it was due.
+/// A run handing on prefixes: its main file and text, when the next is due, the last prefix's line,
+/// and the step the clock was last read at before it was due.
 pub(super) struct Streaming(crate::engine::tex::FileId, Rc<str>, Instant, (crate::engine::tex::FileId, u32), u64);
 
 impl Analysis {
@@ -70,8 +69,8 @@ impl Machine<'_> {
         }
     }
 
-    /// Whether a prefix is due: its time has come, and the run reads another line of a project
-    /// file than the last one stood at. A newer text or a waiting request gets none.
+    /// Whether a prefix is due: its time has come, and the run reads another line of a project file than
+    /// the last one stood at. A newer text or a waiting request gets none.
     pub(super) fn prefix_due(&mut self) -> bool {
         // Until it is due the clock is read as often as the budgets read it, not at every command.
         let steps = self.out.steps;

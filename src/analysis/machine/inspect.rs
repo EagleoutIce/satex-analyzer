@@ -1,6 +1,6 @@
-//! Dev mode (`trace_state`): each trace event carries the abstract state
-//! the step ran in, so a wrong result can be traced to the domain that
-//! lost precision. Built only when asked: a run without it pays one test.
+//! Dev mode (`trace_state`): each trace event carries the abstract state of its
+//! step, so a wrong result traces to the domain that lost precision. Built only
+//! when asked; a run without it pays one test.
 
 use super::{Frame, Machine};
 use crate::analysis::roles::Ty;
@@ -102,9 +102,9 @@ impl Machine<'_> {
         seen.into_iter().map(|(name, value)| json!({ "name": name, "value": value, "certain": true })).collect()
     }
 
-    /// The abstract state at this step: paths, stacks, mode, and the
-    /// bindings of `names` (the step's own and those ahead), capped at
-    /// `limits.trace_state` entries per list. `text` is the file text ahead, `call` the step's name and all ahead.
+    /// The abstract state at this step: paths, stacks, mode, and the bindings of
+    /// `names` (the step's own and those ahead), capped at `limits.trace_state`
+    /// entries per list. `text` is the file text ahead, `call` the step and all ahead.
     pub(super) fn snapshot(&mut self, names: &[Sym], text: &str, call: &str) -> Json {
         let cap = self.cfg.limits.trace_state;
         let at = |m: &Self, s: crate::engine::tex::Span| format!("{}:{}:{}", m.out.short_name(s.file), s.line, s.col);

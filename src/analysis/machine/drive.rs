@@ -3,12 +3,10 @@
 use super::*;
 
 impl<'a> Machine<'a> {
-    /// Runs `text` as a file of its own, with `@` a letter as while
-    /// `\document` reads the `.aux` file, and returns the names it defined
-    /// that are still defined. A line stopped by its budget leaves input,
-    /// conditionals and groups behind. They are dropped, or every later line
-    /// would run inside them. Frames go through `pop_frame`, which also
-    /// stops counting their calls as open.
+    /// Runs `text` as a file of its own, with `@` a letter as while `\document` reads the `.aux` file.
+    /// Returns the names it defined that are still defined. A line stopped by its budget leaves input,
+    /// conditionals and groups behind: they are dropped, or every later line would run inside them.
+    /// Frames go through `pop_frame`, which also stops counting their calls as open.
     pub fn run_line(&mut self, text: &str) -> Vec<String> {
         self.run_line_budget(text, self.cfg.limits.replay_steps)
     }
@@ -50,8 +48,8 @@ impl<'a> Machine<'a> {
         defined
     }
 
-    /// Run `sym` on `text` read from a file of its own, until the main loop
-    /// takes one of those characters itself or the input or budget ends.
+    /// Runs `sym` on `text` read from a file of its own, until the main loop takes one of those characters
+    /// itself, or the input or budget ends.
     pub fn run_probe(&mut self, sym: Sym, text: &str) -> crate::analysis::probe::Watch {
         self.run_call(sym, &[], text)
     }
@@ -256,8 +254,8 @@ impl<'a> Machine<'a> {
         }
         let latex = self.out.plugins.kernel == crate::plugins::Kernel::Latex;
         let end = if latex { "`\\end{document}`" } else { "`\\bye`" };
-        // A scan library code opened ran on past the end: the document's end
-        // was read as its text, not run. That is the analysis' end. Never silent.
+        // A scan of library code ran past the document's end, which was read as text, not run: that is the
+        // analysis' end. Never silent.
         if let Some(opener) = self.ran_off {
             let name = self.out.short_name(opener.file).to_string();
             self.diagnose(
@@ -271,8 +269,7 @@ impl<'a> Machine<'a> {
             );
             return;
         }
-        // Text the guard skipped may have held the closers the end needed:
-        // the analysis' end, not the document's.
+        // Skipped text may have held the closers the end needed: the analysis' end, not the document's.
         if let Some(skip) = self.out.facts.diagnostics.iter().find(|d| d.code == "stalled-line-skipped") {
             let (span, name) = (skip.span, self.out.short_name(skip.span.file).to_string());
             self.diagnose(
@@ -286,10 +283,9 @@ impl<'a> Machine<'a> {
             );
             return;
         }
-        // Said already (all paths dropped): no second finding. Any other row
-        // the run rests on (an approximated scan, unknown text run as a no-op,
-        // which may be the end itself) leaves the missing end a possible one:
-        // the linter's one rule says so ([`Diagnostic::rest`]).
+        // Said already (all paths dropped): no second finding. Any other row the run rests on (an approximated
+        // scan, unknown text run as a no-op, which may be the end itself) makes the missing end a possible one:
+        // the linter's rule says so ([`Diagnostic::rest`]).
         if self.out.facts.diagnostics.iter().any(|d| d.code == "analysis-ended-early") {
             return;
         }
@@ -405,10 +401,9 @@ impl<'a> Machine<'a> {
         self.budget.is_some()
     }
 
-    /// What a call site's repeat count is measured against: input read,
-    /// or any assignment.  Only reading on is progress (tex.web § 366),
-    /// but an assignment is what tells apart the many calls one site sees
-    /// between two tokens of a file, which are not one loop.
+    /// What a call site's repeat count is measured against: input read, or any assignment. Only reading on is
+    /// progress (tex.web § 366), but an assignment tells apart the many calls one site sees between two tokens
+    /// of a file, which are not one loop.
     pub(in crate::analysis) fn site_progress(&self) -> u64 {
         self.source_progress ^ self.env.assignments.rotate_left(32)
     }
@@ -718,17 +713,15 @@ impl<'a> Machine<'a> {
         self.step()
     }
 
-    /// One token from the input.  Returns `false` at end of input or budget.
+    /// One token from the input. Returns `false` at end of input or budget.
     pub fn step(&mut self) -> bool {
         // A scan that expands what makes it scan again (`\def\a{\number\a}`)
         // nests without end. TeX runs out of input stack there (tex.web § 321,
         // "TeX capacity exceeded"), and so does the run, at `limits.nesting`.
         if self.nested_out(self.step_depth) {
-            // This is satex's own nesting bound, not the document's. The
-            // expansion that nests too deeply is given up like a stalled loop,
-            // and the run continues. Returning `false` ends this nested step,
-            // so the caller one level up continues; staying at this depth
-            // would give up again on every step.
+            // satex's own nesting bound, not the document's: an expansion nesting too deep is given up like a
+            // stalled loop. Returning `false` ends this nested step so the caller one level up continues; staying
+            // here would give up again at every step.
             return false;
         }
         if self.fast_run() {
@@ -859,10 +852,8 @@ impl<'a> Machine<'a> {
                     && !self.after_cut());
             // A message that prints unknown text was built from approximated state.
             let certain = certain && !text.contains('\u{2}');
-            // Keep errors from the document's own text, possible or certain:
-            // they are the ones to report and fix. Also keep certain errors
-            // that library code raises while the document is read. Only
-            // library code is assumed to compile.
+            // Keep errors from the document's own text, possible or certain, and certain ones library code raises
+            // while the document is read. Only library code is assumed to compile.
             if certain && !self.reading_library() {
                 return;
             }
@@ -926,14 +917,11 @@ impl<'a> Machine<'a> {
         self.count_error(at);
     }
 
-    /// An engine error some concrete runs of this path raise and others do
-    /// not (an interval whose members err only in part), or one met after an
-    /// approximation elsewhere on the path: a possible error.
-    /// The path stays as it is, its value covers both outcomes. Only for the
-    /// document's own code where neither this command approximated nor text a
-    /// cut left is read: there it would only say satex's gap.
-    /// `span` is the erring command's token, so whose code it is: the file
-    /// being read is the document's while any library macro runs from it.
+    /// An engine error some concrete runs raise and others do not (an interval whose members err only in part),
+    /// or one met after an approximation elsewhere on the path: a possible error. The path stays, its value
+    /// covering both outcomes. Only for the document's own code where neither this command approximated nor a
+    /// cut left text: there it would only say satex's gap. `span` is the erring command's token, which says whose
+    /// code it is: the file read is the document's while a library macro runs from it.
     pub(crate) fn possible_tex_error(&mut self, text: &str, span: Span) {
         let here = self.scratch.approximations != self.scratch.approximations_at_command;
         if self.probe.is_some() || self.halted || self.scan_stop.is_some() || here || !self.own_file(span.file) {
@@ -998,12 +986,10 @@ impl<'a> Machine<'a> {
         self.diagnose(Severity::Warning, "extra-right-brace", t.span, format!("Argument{of} has an extra }}"));
     }
 
-    /// An argument scan meets an unmatched `}` in text a cut left after its
-    /// `\unknown` ([`Machine::after_cut`]). The summarized code may have taken
-    /// the matching `{` as an argument, so this is not an engine error. As in
-    /// TeX's recovery (§ 395), the call is dropped and `\par }` is read next,
-    /// but no error is raised. The `}` is put back. What the scan read is
-    /// returned as the argument, for [`Machine::loosen_lost_closers`].
+    /// An argument scan meets an unmatched `}` in text a cut left after its `\unknown` ([`Machine::after_cut`]).
+    /// The summarized code may have taken the matching `{` as an argument, so this is no engine error. As in
+    /// TeX's recovery (§ 395) the call is dropped and `\par }` read next, without an error. The `}` is put back.
+    /// What the scan read is returned for [`Machine::loosen_lost_closers`].
     pub(super) fn cut_right_brace(&mut self, at: Span, read: Vec<Token>) -> Vec<Token> {
         self.unread(Token::new(Tok::Cs(self.par), at));
         self.runaway = Runaway::Cut;
