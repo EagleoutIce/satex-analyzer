@@ -1,7 +1,7 @@
 //! `satex trace --interactive` on a terminal: the document with the step's token lit, what the step
 //! does, and its state. It reads only the trace's records, as `--state --format json` prints them.
 use super::screen::{self, Caps, Glyphs, Theme};
-use crate::plugins::debug::{self, Fields};
+use crate::queries::debug::{self, Fields};
 use crate::queries::query::Record;
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};

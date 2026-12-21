@@ -8607,7 +8607,7 @@
         },
         "frozen": {
           "default": [],
-          "description": "globs of files that are read and analyzed but get no findings and no fixes, relative to this file",
+          "description": "globs of files that are read and analyzed but get only the findings of errors that stop the build and no fixes, relative to this file",
           "items": {
             "type": "string"
           },

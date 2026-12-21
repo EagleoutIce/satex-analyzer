@@ -2336,7 +2336,7 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         Query::Recursion => recursion(analysis),
         Query::Calls => calls(analysis),
         Query::DependencyGraph => dependency_graph(analysis),
-        Query::Trace => crate::plugins::debug::steps(analysis, |_| true),
+        Query::Trace => crate::queries::debug::steps(analysis, |_| true),
         Query::Files => files(analysis),
         Query::Diagnostics => diagnostics(analysis),
         Query::Distribution => distribution(analysis),

@@ -1,3 +1,4 @@
+pub mod debug;
 pub mod languages;
 pub mod library;
 pub mod picture;

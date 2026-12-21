@@ -3,7 +3,6 @@
 pub mod augment;
 pub mod bib;
 pub mod build;
-pub mod debug;
 pub mod depp;
 pub mod discovery;
 pub mod docs;

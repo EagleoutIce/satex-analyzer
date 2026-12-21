@@ -402,7 +402,7 @@ fn run(check: bool) -> Result<(), String> {
                 _ => Ok(linkify_citations(&text)),
             });
         let generated = match rendered {
-            Ok(text) => format!("<!-- generated from {src} by satex-doc; do not edit -->\n\n{}", text.trim_start()),
+            Ok(text) => format!("<!-- generated from {src} by satex-doc; do not edit -->\n\n{}", text.trim_start()), // not prose
             Err(e) => {
                 failed.push(format!("{src}: {e}"));
                 continue;

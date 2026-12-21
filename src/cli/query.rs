@@ -5,8 +5,8 @@ use serde_json::{Value as Json, json};
 
 use super::{Context, Output, parse_filter};
 use crate::analysis::machine::Machine;
-use crate::plugins::debug;
 use crate::project::config::Config;
+use crate::queries::debug;
 use crate::queries::query::{self, Query, Record};
 
 /// The query `name` names, with the flags only some queries take checked against it: what

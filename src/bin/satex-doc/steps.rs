@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use satex::plugins::debug::Fields;
+use satex::queries::debug::Fields;
 use serde_json::Value;
 
 /// The most steps of a run and inside one command.

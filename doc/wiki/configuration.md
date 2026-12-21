@@ -497,7 +497,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `project.freeze_other_repositories` | `true` | files from another git repository (a submodule, a nested clone) count as frozen too |
-| `project.frozen` | `[]` | globs of files that are read and analyzed but get no findings and no fixes, relative to this file |
+| `project.frozen` | `[]` | globs of files that are read and analyzed but get only the findings of errors that stop the build and no fixes, relative to this file |
 | `project.ignore_other_configs` | `false` | true: read only this satex.yaml, not the ones above it nor the global one. What only your own config sets still comes from there |
 
 </details>
@@ -660,7 +660,7 @@ profiles:
     lint_off: [unused-label, microtype-available, build-engine-mismatch]
 ```
 
-`project.frozen` (default `[]`): Globs of files satex still reads and analyzes, so their macros, counters and labels count, but reports nothing in and offers no fixes for, such as `["_config/**", "*.cls"]`. Each glob is relative to the `satex.yaml` that sets it, and `*` crosses directories.
+`project.frozen` (default `[]`): Globs of files satex still reads and analyzes, so their macros, counters and labels count, but reports only the errors that stop the build in and offers no fixes for, such as `["_config/**", "*.cls"]`. Each glob is relative to the `satex.yaml` that sets it, and `*` crosses directories.
 
 `project.freeze_other_repositories` (default `true`): Whether the files of every git repository other than the main file's, such as a submodule or a nested clone, are frozen too. A file belongs to the repository of its nearest directory with a `.git` in it. Such code is someone else's, and the document only uses it.
 
