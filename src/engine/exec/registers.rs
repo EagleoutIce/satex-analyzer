@@ -469,7 +469,8 @@ impl Machine<'_> {
         let raw = self.read_general_text();
         let end = Token::new(Tok::Chr('}', Catcode::End), at);
         self.push_tokens(raw.iter().copied().chain([end]).collect());
-        Some((raw, self.scan_expanded_body(false)))
+        // TeX reads the text once (§ 1279)
+        Some((raw, self.reread_braced(|m| m.scan_expanded_body(false))))
     }
 
     pub fn read_general_text(&mut self) -> Vec<Token> {

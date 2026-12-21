@@ -47,11 +47,8 @@ impl Machine<'_> {
         let mode = std::mem::replace(&mut self.mode, Modes::NONE);
         let list = self.natural.set_aside(Some(empty));
         let end = Token::new(Tok::Chr('}', Catcode::End), span);
-        // The `{` TeX puts before the text counts too, so the alignment around sees no brace.
-        let braces = self.align_state;
-        self.align_state += 1;
         let mut out = self.expand_tokens(text.iter().copied().chain([end]).collect());
-        (self.mode, self.align_state) = (mode, braces);
+        self.mode = mode;
         self.natural.set_aside(list);
         // A run that stopped (a prefix handed on, a limit) reads no more, so no brace is missing.
         if self.halted || self.out.exhausted {

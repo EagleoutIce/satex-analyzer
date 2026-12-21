@@ -824,6 +824,8 @@ impl<'a> Machine<'a> {
             }
             match t.tok {
                 Tok::Chr(_, Catcode::Begin) => {
+                    // § 394: the replacement text reads it again, so this read counts no brace
+                    self.count_brace(&t, -1);
                     // An empty argument leaves no trace in what a probe
                     // reads: it is told that text up to a `{` goes here.
                     if out.is_empty() {
@@ -1184,8 +1186,12 @@ impl<'a> Machine<'a> {
         if text.brace_end
             && !matches!(text.items.last(), Some(ParamItem::Param(..)))
             && let Some(t) = self.next_token()
-            && !t.is_cat(Catcode::Begin)
         {
+            if t.is_cat(Catcode::Begin) {
+                // § 394: the replacement text reads it again, so this read counts no brace
+                self.count_brace(&t, -1);
+                return args;
+            }
             self.probe_wants(&[t], &[], crate::analysis::probe::Want::Group);
             // As any literal (tex.web § 398), where the token is a known one.
             match t.cs().is_some_and(|s| self.is_unknown_marker(s)) {

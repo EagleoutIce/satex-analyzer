@@ -387,22 +387,22 @@ impl<'a> Machine<'a> {
         self.input.push(Frame::Boundary);
         let base = self.input.len();
         self.push_tokens(toks);
-        let out = match self.cfg.arm_joins {
-            true => self.scan_as_paths(Unit::Expand),
+        let out = self.reread_braced(|m| match m.cfg.arm_joins {
+            true => m.scan_as_paths(Unit::Expand),
             false => {
                 let mut out = Vec::new();
-                while let Some(token) = self.read(false) {
-                    if !self.expand_into(token, &mut out) {
+                while let Some(token) = m.read(false) {
+                    if !m.expand_into(token, &mut out) {
                         break;
                     }
-                    if self.text_full(out.len()) {
-                        out = vec![self.unknown_text(Unk::Any, at)];
+                    if m.text_full(out.len()) {
+                        out = vec![m.unknown_text(Unk::Any, at)];
                         break;
                     }
                 }
                 out
             }
-        };
+        });
         while self.input.len() >= base {
             self.pop_frame();
         }

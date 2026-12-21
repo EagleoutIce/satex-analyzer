@@ -1093,6 +1093,16 @@ impl<'a> Machine<'a> {
         self.unread_all(&tail[..split]);
     }
 
+    /// Runs `f` on text already read, its braces counted where it stood: read again as inside
+    /// its braces, no `&` in it ends a cell, and `align_state` stays (tex.web §§ 342, 357).
+    pub(crate) fn reread_braced<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let braces = self.align_state;
+        self.align_state += 1;
+        let out = f(self);
+        self.align_state = braces;
+        out
+    }
+
     /// tex.web §§ 325, 347, 357: reading an explicit brace adds `by` to
     /// `align_state`, putting one back adds `-by`.
     pub(crate) fn count_brace(&mut self, token: &Token, by: i64) {

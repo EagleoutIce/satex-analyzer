@@ -2510,3 +2510,79 @@ fn a_bottom_rule_stays_inside_its_table() {
         "{row}"
     );
 }
+
+/// The errors pdflatex's log names: `! ` lines.
+fn engine_errors(binary: &Path, source: &str, name: &str) -> Vec<String> {
+    let directory = scratch();
+    let file = directory.join(format!("{name}.tex"));
+    std::fs::write(&file, source).expect("writing the document");
+    let output = Command::new(binary)
+        .current_dir(&directory)
+        .args(["-interaction=nonstopmode", "-no-shell-escape"])
+        .arg(&file)
+        .output()
+        .expect("running the engine");
+    String::from_utf8_lossy(&output.stdout).lines().filter(|l| l.starts_with("! ")).map(str::to_string).collect()
+}
+
+/// Small pgfplots, TikZ and expl3 documents pdflatex sets without an error: satex must raise none
+/// either. A false error there is an interpreter divergence (a pgfplots legend is a TikZ matrix:
+/// a brace miscounted in a cell gave "Missing } inserted" on every plot with a legend). Each
+/// construct also runs inside a group, an `\input`-free macro and a second picture, so a
+/// divergence that hangs on the context shows too.
+#[test]
+fn documents_pdflatex_sets_cleanly_raise_no_error() {
+    let Some(binary) = engine() else { return };
+    let pre = "\\documentclass{article}\n\\usepackage{pgfplots}\n\\pgfplotsset{compat=1.18}\n";
+    let bodies = [
+        (
+            "legend-entries",
+            "\\begin{tikzpicture}\\begin{axis}[legend entries={a}]\\addplot coordinates {(0,0)(1,1)};\\end{axis}\\end{tikzpicture}",
+        ),
+        (
+            "legend-add",
+            "\\begin{tikzpicture}\\begin{axis}\\addplot coordinates {(0,0)(1,1)};\\addlegendentry{a}\\end{axis}\\end{tikzpicture}",
+        ),
+        (
+            "legend-image",
+            "\\begin{tikzpicture}\\begin{axis}\\addlegendimage{red}\\addlegendentry{a}\\addplot coordinates {(0,0)};\\end{axis}\\end{tikzpicture}",
+        ),
+        (
+            "legend-two",
+            "\\begin{tikzpicture}\\begin{axis}[legend pos=north west]\\addplot coordinates {(0,0)(1,1)};\\addplot[only marks] coordinates {(0,1)};\\legend{a,b}\\end{axis}\\end{tikzpicture}",
+        ),
+        (
+            "matrix",
+            "\\begin{tikzpicture}\\matrix[draw]{\\node{a}; & \\draw plot coordinates {(0,0) (1,0)};\\\\};\\end{tikzpicture}",
+        ),
+        (
+            "expl3",
+            "\\ExplSyntaxOn\\seq_set_from_clist:Nn \\l_tmpa_seq {a,b}\\seq_map_inline:Nn \\l_tmpa_seq {[#1]}\\ExplSyntaxOff",
+        ),
+    ];
+    for (name, body) in bodies {
+        for (context, wrapped) in [
+            ("plain", body.to_string()),
+            ("group", format!("{{{body}}}")),
+            ("macro", format!("\\newcommand\\fig{{{body}}}\\fig")),
+            ("twice", format!("{body}\n\n{body}")),
+        ] {
+            let source = format!("{pre}\\begin{{document}}\n{wrapped}\n\\end{{document}}\n");
+            let label = format!("clean-{name}-{context}");
+            let tex = engine_errors(&binary, &source, &label);
+            if !tex.is_empty() {
+                continue;
+            }
+            let directory = scratch();
+            let file = directory.join(format!("{label}.tex"));
+            std::fs::write(&file, &source).expect("writing the document");
+            let analysis = Machine::analyze(&source, Some(&file), &crate::support::discover(&directory));
+            let errors: Vec<String> = satex::linter::lint(&analysis)
+                .into_iter()
+                .filter(|r| r["severity"] == "error")
+                .map(|r| format!("{}:{} {}", r["line"], r["col"], r["message"]))
+                .collect();
+            assert!(errors.is_empty(), "{label}: pdflatex raises none, satex {errors:?}");
+        }
+    }
+}

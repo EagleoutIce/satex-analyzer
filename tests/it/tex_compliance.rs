@@ -1064,3 +1064,41 @@ fn a_text_without_its_brace_is_an_error_and_not_empty() {
     let text = bodies(&analysis, "R").pop().expect("a text").0;
     assert!(text.contains("unknown") || text.contains('\u{2}'), "{text:?}");
 }
+
+/// tex.web §§ 342, 357, 394: `align_state` counts each brace TeX reads once, so an `&` ends
+/// the cell only at the cell's own level. Text a primitive reads and then expands again
+/// (`\message`, `\errmessage`, `\write`) and the `{` a `#{` delimiter matches (read again
+/// from the replacement text) count once. Pins "Missing { inserted" after an error in a TikZ
+/// matrix cell and "Missing } inserted" on every pgfplots legend (`\pgfplotsset` is
+/// `\def\pgfplotsset#{…}`). Each construct also stands in a group and a semi-simple group.
+#[test]
+fn a_cell_counts_each_brace_once() {
+    let constructs = [
+        r"\message{a&b}",
+        r"\errmessage{y}",
+        r"\immediate\write16{a&b}",
+        r"\def\p#{\q}\def\q#1{}\p{x}",
+        r"\def\p#1#{\q}\def\q#1{}\p a{x}",
+        r"\def\p x#{\q}\def\q#1{}\p x{x}",
+        r"\edef\x{\detokenize{a&b}}",
+    ];
+    for x in constructs {
+        for cell in [x.to_string(), format!("{{{x}}}"), format!(r"\begingroup {x}\endgroup")] {
+            let analysis = analyze(&format!(r"\catcode`\&=4 \halign{{#&#\cr {cell}& \gdef\R{{ok}}\cr}}"));
+            let faults: Vec<_> = analysis
+                .facts
+                .diagnostics
+                .iter()
+                .filter(|d| {
+                    ["missing-left-brace", "too-many-braces", "mismatched-group", "extra-alignment-tab"]
+                        .iter()
+                        .any(|c| d.code == *c)
+                })
+                .map(|d| &d.message)
+                .collect();
+            assert!(faults.is_empty(), "{cell}: {faults:?}");
+            let got: Vec<String> = bodies(&analysis, "R").into_iter().map(|(t, _)| t).collect();
+            assert_eq!(got, ["ok"], "{cell}");
+        }
+    }
+}
