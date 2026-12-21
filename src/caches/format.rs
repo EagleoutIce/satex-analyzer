@@ -343,17 +343,21 @@ impl Roots {
     pub(crate) fn new(texmf: &[PathBuf], bundle: Option<&Path>, project: Option<&Path>) -> Roots {
         let mut roots: Vec<(String, PathBuf)> = Vec::new();
         let search: Vec<PathBuf> = texmf.iter().cloned().chain(bundle.map(Path::to_path_buf)).collect();
-        for (i, root) in texmf.iter().enumerate().filter(|(_, r)| Some(r.as_path()) != bundle) {
+        for root in texmf.iter().filter(|r| Some(r.as_path()) != bundle) {
+            // A root without a tree's name, or a second one with it, is told by its own path, never
+            // by its place in the list: a project's extra search path shifted the places, and the
+            // kernel cache it built differed from the stock one.
+            let own = || format!("{:08x}", bytes_hash(root.as_os_str().as_encoded_bytes()) as u32);
             let leaf = root.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_uppercase();
             let mut tag = match leaf.as_str() {
                 "TEXMF-DIST" | "TEXMF-LOCAL" | "TEXMF-VAR" | "TEXMF-CONFIG" | "TEXMF-SYSVAR" | "TEXMF-SYSCONFIG" => {
                     leaf
                 }
                 "TEXMF" => "TEXMF-HOME".into(),
-                _ => format!("TEXMF{i}"),
+                _ => format!("TEXMF-{}", own()),
             };
             if roots.iter().any(|(t, _)| *t == tag) {
-                tag = format!("{tag}{i}");
+                tag = format!("{tag}-{}", own());
             }
             roots.push((tag, root.clone()));
         }
