@@ -7,6 +7,11 @@ use satex::queries::query::Record;
 /// The findings of `code` on `body` after `\documentclass{article}`, with
 /// `refs.bib` beside it.  Empty without a TeX installation.
 fn records(name: &str, body: &str, bib: &str, code: &str) -> Vec<Record> {
+    records_in("article", name, body, bib, code)
+}
+
+/// [`records`] under the class `class`.
+fn records_in(class: &str, name: &str, body: &str, bib: &str, code: &str) -> Vec<Record> {
     if !crate::support::installed() {
         return Vec::new();
     }
@@ -14,7 +19,7 @@ fn records(name: &str, body: &str, bib: &str, code: &str) -> Vec<Record> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("doc.tex");
-    let source = format!("\\documentclass{{article}}\n{body}");
+    let source = format!("\\documentclass{{{class}}}\n{body}");
     std::fs::write(&path, &source).unwrap();
     std::fs::write(dir.join("refs.bib"), bib).unwrap();
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
@@ -463,5 +468,34 @@ fn a_label_in_a_starred_display_is_said_for_what_it_is() {
         }
         let got: Vec<String> = found.iter().map(|r| r["message"].to_string()).collect();
         assert!(got.len() == 1 && got[0].contains(said), "{env}: {got:#?}");
+    }
+}
+
+/// Intuition: `Appendix~\ref{x}` is right only for a unit numbered after the body restyled its
+/// numbers (`\appendix`, the `appendices` environment), which the run records at each label.
+/// Checked for article and book, the kernel's `\appendix` and the appendix package, with and
+/// without cleveref: the unit before is a mismatch, the unit after is not. Bug pinned:
+/// `Appendix~\ref{sec:intro}` for section 1 was accepted, though it prints "Appendix 1".
+#[test]
+fn appendix_names_only_a_unit_after_the_appendix() {
+    let mut n = 0;
+    for (class, unit) in [("article", "section"), ("book", "chapter")] {
+        for (package, open, close) in
+            [("", "\\appendix", ""), ("\\usepackage{appendix}\n", "\\begin{appendices}", "\\end{appendices}")]
+        {
+            for cref in ["", "\\usepackage{cleveref}\n"] {
+                n += 1;
+                let body = format!(
+                    "{package}{cref}\\begin{{document}}\n\\{unit}{{Intro}}\\label{{u:pre}}\nText.\n{open}\n\\{unit}{{Data}}\\label{{u:post}}\n\
+                     In Appendix~\\ref{{u:pre}} and Appendix~\\ref{{u:post}}.\n{close}\n\\end{{document}}\n"
+                );
+                let found = records_in(class, &format!("appendix{n}"), &body, "", "reference-name-mismatch");
+                if !crate::support::installed() {
+                    return;
+                }
+                let said: Vec<String> = found.iter().map(|r| r["message"].to_string()).collect();
+                assert!(said.len() == 1 && said[0].contains("u:pre"), "{class} {package:?} {cref:?}: {said:#?}");
+            }
+        }
     }
 }

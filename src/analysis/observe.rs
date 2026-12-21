@@ -1045,13 +1045,16 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
             .count()
     };
     if head == "newlabel"
-        && args.get(1).is_some_and(|data| groups(data) < 4)
         && let Some(key) = args.first()
         && m.out.facts.label_counters.len() < m.cfg.limits.facts
     {
         let current = m.out.interner.lookup("@currentcounter").and_then(|s| m.env.slot(s)?.meaning.as_macro().cloned());
-        if let Some(counter) = current.map(|mac| m.text_of(&mac.replacement_text)).filter(|c| !c.is_empty()) {
-            m.out.facts.label_counters.push((key.clone(), counter));
+        let counter = current.map(|mac| m.text_of(&mac.replacement_text)).unwrap_or_default();
+        let restyled = !counter.is_empty() && printer_restyled(m, &format!("the{counter}"), 4);
+        // The counter only where the line names no anchor.
+        let counter = if args.get(1).is_some_and(|data| groups(data) < 4) { counter } else { String::new() };
+        if !counter.is_empty() || restyled {
+            m.out.facts.label_counters.push((key.clone(), counter, restyled));
         }
     }
     let parts = call_parts(m, span);
@@ -2078,6 +2081,24 @@ pub fn page_fill(m: &mut Machine) {
         text.fills.push((last_break(text), have < sure, shipped));
         have += 1;
     }
+}
+
+/// Whether the counter printer `name` (`\thesection`), or a printer its text calls
+/// (`\thesubsection` calls `\thesection`), means other than at `\begin{document}`: the body
+/// restyled the numbers, as `\appendix` does with `\@Alph`.
+fn printer_restyled(m: &Machine, name: &str, depth: u8) -> bool {
+    let Some(sym) = m.out.interner.lookup(name) else { return false };
+    let Some(preamble) = m.out.preamble.as_deref() else { return false };
+    let now = m.env.slot(sym).map(|b| &b.meaning);
+    if now != preamble.0.slot(sym).map(|b| &b.meaning) {
+        return true;
+    }
+    let Some(mac) = now.and_then(|m| m.as_macro()) else { return false };
+    depth > 0
+        && mac.replacement_text.iter().filter_map(|t| t.cs()).any(|cs| {
+            let called = m.out.interner.name(cs);
+            called != name && called.starts_with("the") && printer_restyled(m, called, depth - 1)
+        })
 }
 
 /// The last place a page may break by now (tex.web § 1005 breaks at the best legal breakpoint, not

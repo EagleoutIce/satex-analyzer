@@ -437,14 +437,31 @@ pub(crate) fn label_counters(analysis: &Analysis) -> HashMap<&str, String> {
         });
         // No anchor names it (an older kernel's `\label`): the counter the run had stepped.
         let found = found.filter(|c| !c.is_empty()).or_else(|| {
-            let at_label = analysis.facts.label_counters.iter().rev().find(|(k, _)| k == label);
-            at_label.map(|(_, c)| c.clone()).filter(|c| counter(c))
+            let at_label = analysis.facts.label_counters.iter().rev().find(|(k, c, _)| k == label && !c.is_empty());
+            at_label.map(|(_, c, _)| c.clone()).filter(|c| counter(c))
         });
         if let Some(c) = found.filter(|c| !c.is_empty()) {
             out.entry(label).or_insert(c);
         }
     }
     out
+}
+
+/// Whether `word` names what `label`, of counter `kind`, is: the counter's name, or
+/// `\\appendixname` for a section or chapter whose numbers the body restyled before the label
+/// (`\\appendix`, the `appendices` environment), as the run recorded at its `\\newlabel`.
+pub(crate) fn names_label(analysis: &Analysis, cleveref: bool, kind: &str, label: &str, word: &str) -> bool {
+    let appendix = || {
+        let name = crate::linter::shared::macro_text(analysis, "appendixname");
+        appendix_unit(analysis, kind, label) && name.is_some_and(|a| crate::linter::xref::names(&a, word))
+    };
+    names_counter(analysis, cleveref, kind, word) || appendix()
+}
+
+/// Whether `label` is a section or chapter numbered after the body restyled its numbers.
+fn appendix_unit(analysis: &Analysis, kind: &str, label: &str) -> bool {
+    matches!(kind, "section" | "chapter")
+        && analysis.facts.label_counters.iter().rev().find(|(k, ..)| k == label).is_some_and(|l| l.2)
 }
 
 /// Whether `word` names the kind of thing `counter` counts: the counter's
@@ -504,6 +521,8 @@ fn prefer_cleveref(report: &mut Report) {
         // Only a word that names what the label counts is a reference name.
         // A label of unknown kind may be named for any counter the document has.
         let named = match counters.get(label.as_str()) {
+            // cleveref names an appendix unit `\appendixname`, so `\Cref` would change the word.
+            Some(c) if appendix_unit(analysis, c, &label) => false,
             Some(c) => names_counter(analysis, cleveref, c, &word),
             None => all_counters.iter().any(|c| names_counter(analysis, cleveref, c, &word)),
         };
@@ -749,18 +768,15 @@ fn reference_name_mismatch(report: &mut Report) {
             continue;
         };
         let Some((start, word)) = name_before(&site.line, site.at) else { continue };
-        if names_counter(analysis, cleveref, kind, &word) {
+        if names_label(analysis, cleveref, kind, &site.label, &word) {
             continue;
         }
-        // An appendix is a section or chapter under `\appendixname`.
-        if matches!(kind.as_str(), "section" | "chapter")
-            && appendix.as_deref().is_some_and(|a| crate::linter::xref::names(a, &word))
-        {
-            continue;
-        }
-        let Some(said) = comparable.iter().copied().find(|c| names_counter(analysis, cleveref, c, &word)) else {
-            continue;
+        let appendix_word = appendix.as_deref().is_some_and(|a| crate::linter::xref::names(a, &word));
+        let said = match appendix_word && matches!(kind.as_str(), "section" | "chapter") {
+            true => Some("appendix"),
+            false => comparable.iter().copied().find(|c| names_counter(analysis, cleveref, c, &word)),
         };
+        let Some(said) = said else { continue };
         // A deeper unit may go by the general word: a subsection is a section.
         let general = matches!(said, "section" | "subsection") && rank(said) < rank(kind);
         if general {
@@ -770,7 +786,8 @@ fn reference_name_mismatch(report: &mut Report) {
     }
     for (site, start, word, said, kind) in found {
         let right = kind_name(analysis, cleveref, &kind, &word);
-        let message = format!("`{word}` names a {said}, but `{}` labels a {kind}", site.label);
+        let a = if said.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+        let message = format!("`{word}` names {a} {said}, but `{}` labels a {kind}", site.label);
         let edit = Edit {
             path: site.path,
             start: Pos::new(site.span.line, start as u32 + 1),

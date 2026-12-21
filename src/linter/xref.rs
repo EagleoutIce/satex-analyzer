@@ -13,7 +13,7 @@ use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{Catcode, Span, Tok};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos};
-use crate::linter::numbering::{label_counters, names_counter};
+use crate::linter::numbering::{label_counters, names_counter, names_label};
 use crate::linter::shared::{loaded, macro_text};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
@@ -413,7 +413,11 @@ fn hand_written_reference(report: &mut Report) {
             continue;
         }
         let same_text = by_text.get(number.as_str()).map_or(&[][..], Vec::as_slice);
-        let mut labels: Vec<&str> = same_text.iter().filter(|(_, c)| named.contains(c)).map(|(key, _)| *key).collect();
+        let mut labels: Vec<&str> = same_text
+            .iter()
+            .filter(|(key, c)| named.contains(c) && names_label(analysis, cleveref, c, key, &word))
+            .map(|(key, _)| *key)
+            .collect();
         labels.sort_unstable();
         let item = match (labels.as_slice(), matched.as_slice()) {
             ([], [item]) => Some(*item),

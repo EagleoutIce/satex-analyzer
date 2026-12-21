@@ -1184,7 +1184,7 @@ struct FactsAdded {
     drawn: bool,
     raised: Vec<crate::analysis::facts::RaisedError>,
     items: Vec<crate::analysis::facts::ListItem>,
-    label_counters: Vec<(String, String)>,
+    label_counters: Vec<(String, String, bool)>,
     /// Where code was not followed, counted from the segment's first occurrence.
     skips: Vec<usize>,
 }
