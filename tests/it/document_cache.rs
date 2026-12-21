@@ -1217,3 +1217,25 @@ fn a_tree_with_ls_r_is_what_it_lists() {
     tree.put("latex/pack/deep/er", "fromlatex");
     assert_eq!(tree.read(), "latex", "the tree lost its ls-R and was not walked");
 }
+
+/// Intuition: a bundle (the playground) holds only the files that were fetched, so a font it lacks
+/// may still be installed where TeX runs. Bug pinned: `tcrm1095` from blindtext was "not loadable"
+/// in the playground, a false error pdflatex never gives.
+#[test]
+fn a_font_a_bundle_lacks_is_not_missing() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("bundle-font"));
+    std::fs::create_dir_all(dir.join("texmf/tex")).unwrap();
+    std::fs::write(dir.join("doc.tex"), "\\font\\x=nosuchfont1095 \\x a\\end\n").unwrap();
+    let run = |bundle: bool| {
+        let mut cmd = crate::support::satex();
+        cmd.args(["--set", "kernel=none", "--set", "engine=pdftex", "--set", "texmf.kpsewhich=false"]);
+        cmd.args(["--set", "texmf.fallback=false"]);
+        if bundle {
+            cmd.args(["--set", "texmf.bundle=texmf"]);
+        }
+        let out = cmd.args(["lint", "-f", "doc.tex"]).env("SATEX_CACHE", dir.join("cache")).current_dir(&dir);
+        String::from_utf8_lossy(&out.output().expect("satex starts").stdout).into_owned()
+    };
+    assert!(run(false).contains("not loadable"), "the full tree has no such font: {}", run(false));
+    assert!(!run(true).contains("not loadable"), "{}", run(true));
+}

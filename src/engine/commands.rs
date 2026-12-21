@@ -1869,12 +1869,16 @@ impl Machine<'_> {
             Engine::XeTeX => FontSource::Missing,
             // luaotfload's `define_font` callback, which is Lua, may find it.
             Engine::LuaTeX => FontSource::Unknown,
-            // mktextfm may make it from METAFONT source.
+            // mktextfm may make it from METAFONT source. A bundle (the playground) holds only
+            // what was fetched, so a font not in it may still be installed where TeX runs.
             _ => {
                 let base = self.base().to_path_buf();
-                let roots = self.resolver_mut().distribution().roots.clone();
+                let distribution = self.resolver_mut().distribution();
+                let (roots, bundle) =
+                    (distribution.roots.clone(), distribution.bundle.is_some() || cfg!(target_arch = "wasm32"));
                 match crate::engine::tfm::locate(&base, &roots, name, "mf") {
                     Some(_) => FontSource::Unknown,
+                    None if bundle => FontSource::Unknown,
                     None => FontSource::Missing,
                 }
             }
