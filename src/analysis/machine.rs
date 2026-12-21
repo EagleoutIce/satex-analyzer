@@ -2661,9 +2661,8 @@ pub struct Machine<'a> {
     loop_cut: Option<Sym>,
     /// When the call sites' loop checks run ([`Machine::watch_loops`]).
     loop_watch: LoopWatch,
-    /// The body the fast path expanded last, the assignment count then, and how often in a
-    /// row it met both again without reading a token ([`Machine::expand_concrete`]).
-    fast_loop: (usize, u64, u32),
+    /// The bodies the fast path expanded last with nothing read ([`Machine::expand_concrete`]).
+    fast_loop: fast::LoopRing,
     /// The fast tier's own list stack, buffers and lists to reuse ([`fast`]).
     pub(crate) fast: fast::Lists,
     /// Dev mode: the waiting paths it was taken at, and why they stay apart.
@@ -2971,8 +2970,9 @@ pub struct Machine<'a> {
     /// Persistent, so a checkpoint or a fork shares it instead of copying it.
     expansion_sites: Sites,
     /// Per site, the names written in the round before its last expansion
-    /// and what they held then, under [`Site::assigned`] of that one.
-    site_writes: crate::fixed::LookupMap<(Span, Sym), (u64, Written)>,
+    /// and what they held then, under [`Site::assigned`] of that one, with
+    /// how many rounds in a row changed only numbers.
+    site_writes: crate::fixed::LookupMap<(Span, Sym), (u64, u32, Written)>,
     /// Hashes of input lists' pending heads, by list and position: a deep
     /// input below a call is hashed once, not at every call.
     #[serde(skip, default = "empty_shape_memo")]

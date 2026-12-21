@@ -129,6 +129,34 @@ fn a_long_assigning_loop_on_known_values_is_not_cut() {
     assert!(!endless.facts.diagnostics.is_empty(), "the endless loop was not reported");
 }
 
+/// Plain TeX's `\loop` nested without braces: the inner `\repeat` ends the
+/// outer loop's body, so the inner `\body` holds the outer test and TeX counts
+/// on forever past the unknown bound. Each round changes only two counters, so
+/// no state repeated, and the concrete tier kept the rounds from the loop
+/// checks: the run spun to the line budget (128M steps on four lines). Now the
+/// counters widen after `recursion_depth` rounds and the loop converges.
+#[test]
+fn a_loop_counting_past_its_unknown_bound_converges() {
+    let source = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+        \def\loop#1\repeat{\def\body{#1}\iterate}\def\iterate{\body\let\next\iterate\else\let\next\relax\fi\next}\let\repeat\fi
+        \count9=\pdfuniformdeviate 100 \relax
+        \count1=0 \loop\advance\count1 1
+        \count2=0 \loop\advance\count2 1
+        \ifnum\count2<\count9 \repeat
+        \ifnum\count1<\count9 \repeat";
+    let analysis = Machine::analyze(source, None, &cfg(20_000_000));
+    let limits: Vec<&str> = analysis
+        .facts
+        .diagnostics
+        .iter()
+        .map(|d| d.code)
+        .filter(|c| c.contains("budget") || c.contains("limit"))
+        .collect();
+    assert!(limits.is_empty(), "{limits:?}");
+    // `recursion_depth` rounds of a body of some dozens of steps, on a few paths
+    assert!(analysis.steps < 2_000_000, "{} steps", analysis.steps);
+}
+
 /// One gap at one place, however often the path reaches it, is counted to
 /// `limits.repeat_failures` and no further: the expansion is then given up
 /// and widened, because a path that fails at a site fails there again on

@@ -424,7 +424,7 @@ fn prune(dir: &Path, bound: u64) {
 /// they name that the map lacks would refuse the rejoin.
 fn unread(m: &mut Machine) {
     (m.memos, m.memo_codes, m.memo_seen, m.memo_carry) = Default::default();
-    for (_, written) in m.site_writes.values_mut() {
+    for (_, _, written) in m.site_writes.values_mut() {
         for b in written.iter_mut().flat_map(|(_, b)| b) {
             b.defs = Default::default();
         }

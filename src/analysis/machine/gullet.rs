@@ -66,14 +66,12 @@ impl Machine<'_> {
         if shared || len > self.cfg.limits.expansion_tokens.saturating_add(handed.saturating_mul(params)) {
             return false;
         }
-        // The same body with nothing read and nothing assigned, again and again: TeX would
-        // go on for ever. The full machine takes it and cuts it.
-        let round = (Rc::as_ptr(&m.replacement_text).cast::<u8>() as usize, self.env.assignments);
-        self.fast_loop = match self.fast_loop {
-            (body, at, rounds) if (body, at) == round && read == 0 => (body, at, rounds + 1),
-            _ => (round.0, round.1, 0),
-        };
-        if self.fast_loop.2 > self.limits.site_expansions {
+        // The same few bodies again and again with nothing read: TeX would go on for ever. The
+        // full machine takes it and cuts it.
+        let progress = self.loop_progress();
+        if self.fast_loop.round(Rc::as_ptr(&m.replacement_text).cast::<u8>() as usize, progress, read)
+            > self.limits.site_expansions
+        {
             return false;
         }
         let body: Rc<[Token]> = match params {

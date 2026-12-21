@@ -2938,14 +2938,20 @@ impl Env {
             if same_slot(&mine, &Some(joined.clone())) {
                 continue;
             }
-            self.grow(sym);
             joined.certain = false;
-            self.log(i);
-            self.wrote_in_place(i);
-            self.note_write(sym.0, ReadKind::Meaning.bit() | ReadKind::Value.bit());
-            self.slots[i] = Some(joined);
-            self.changed(i);
+            self.put_widened(sym, joined);
         }
+    }
+
+    /// `sym` holds `binding`, a widening of what it held, where it stands.
+    pub fn put_widened(&mut self, sym: Sym, binding: Binding) {
+        let i = sym.0 as usize;
+        self.grow(sym);
+        self.log(i);
+        self.wrote_in_place(i);
+        self.note_write(sym.0, ReadKind::Meaning.bit() | ReadKind::Value.bit());
+        self.slots[i] = Some(binding);
+        self.changed(i);
     }
 
     /// Slot `i` was changed where it stands, at its own level.
@@ -4206,6 +4212,18 @@ pub fn same_binding(a: Option<&Binding>, b: Option<&Binding>) -> bool {
         (Some(x), Some(y)) => same_meaning(x, y) && same_value(&x.value, &y.value) && x.certain == y.certain,
         _ => false,
     }
+}
+
+/// `now` widened against `old` ([`Num::widen`]) when the two differ only in the number they hold.
+pub fn widen_number(old: Option<&Binding>, now: Option<&Binding>) -> Option<Binding> {
+    let (x, y) = (old?, now?);
+    let ((p, m), (q, n)) = (x.value.num()?, y.value.num()?);
+    let num = m.widen(&m.join(&n));
+    (p == q && same_meaning(x, y)).then(|| Binding {
+        value: Value::Num { quantity: p, num },
+        certain: false,
+        ..y.clone()
+    })
 }
 
 fn same_meaning(x: &Binding, y: &Binding) -> bool {

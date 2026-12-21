@@ -405,6 +405,13 @@ impl<'a> Machine<'a> {
         self.source_progress ^ self.env.assignments.rotate_left(32)
     }
 
+    /// What a loop of the concrete tiers must stand still in: on TeX's own run the source and the
+    /// assignments, so a loop that counts runs as in TeX. Elsewhere the source alone, so a loop
+    /// that only counts goes to the full machine, which widens what it counts.
+    pub(super) fn loop_progress(&self) -> u64 {
+        if self.surely_run() { self.site_progress() } else { self.source_progress }
+    }
+
     /// `-vv` and `-vvv`: say where the run is, so a long one does not look
     /// like a hang.
     #[inline]

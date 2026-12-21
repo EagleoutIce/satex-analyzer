@@ -60,6 +60,28 @@ impl List {
     }
 }
 
+/// The last bodies expanded with nothing read, with [`Machine::loop_progress`] then, and how often
+/// in a row one of them came round again: a cycle of calls (`\a` calls `\b` calls `\a`).
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LoopRing {
+    ring: [(usize, u64); 4],
+    rounds: u32,
+}
+
+impl LoopRing {
+    /// Notes a call of `body` that read `read` tokens at `progress`: the rounds in a row so far.
+    pub(crate) fn round(&mut self, body: usize, progress: u64, read: usize) -> u32 {
+        if read == 0 && self.ring.contains(&(body, progress)) {
+            self.rounds += 1;
+        } else if read > 0 || self.ring.iter().all(|r| r.1 != progress) {
+            self.rounds = 0;
+        }
+        self.ring.rotate_right(1);
+        self.ring[0] = (body, progress);
+        self.rounds
+    }
+}
+
 /// The tier's state between runs: the list stack and buffers it reuses.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Lists {
@@ -89,10 +111,8 @@ pub(crate) struct Lists {
     nested: u32,
     /// How many lists at the bottom of `stack` are still the machine's own input frames.
     base: usize,
-    /// The last bodies expanded with nothing read, with the assignment count then, and how often
-    /// in a row one of them came round again: a cycle of calls (`\a` calls `\b` calls `\a`).
-    ring: [(usize, u64); 4],
-    rounds: u32,
+    /// The bodies expanded last with nothing read.
+    ring: LoopRing,
     /// `align_state`'s change from the braces the run read (tex.web §§ 347, 357): applied when it commits.
     align: i64,
     /// The tokens the tier read so far.
@@ -1653,17 +1673,12 @@ impl Machine<'_> {
         if shared || len > self.cfg.limits.expansion_tokens.saturating_add(handed.saturating_mul(params)) {
             return false;
         }
-        // The same few bodies again and again while source and assignments stand: TeX would go on
-        // for ever. The full machine takes it and cuts it.
-        let round = (Rc::as_ptr(&m.replacement_text).cast::<u8>() as usize, self.site_progress());
-        if read == 0 && lists.ring.contains(&round) {
-            lists.rounds += 1;
-        } else if read > 0 || lists.ring.iter().all(|r| r.1 != round.1) {
-            lists.rounds = 0;
-        }
-        lists.ring.rotate_right(1);
-        lists.ring[0] = round;
-        if lists.rounds > self.limits.site_expansions {
+        // The same few bodies again and again with nothing read: TeX would go on for ever. The full
+        // machine takes it and cuts it.
+        let progress = self.loop_progress();
+        if lists.ring.round(Rc::as_ptr(&m.replacement_text).cast::<u8>() as usize, progress, read)
+            > self.limits.site_expansions
+        {
             return false;
         }
         *steps += read as u64 + 1;

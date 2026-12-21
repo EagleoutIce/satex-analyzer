@@ -706,19 +706,37 @@ impl<'a> Machine<'a> {
         };
         // Each name is read: the cut hangs on all of them.
         names.iter().for_each(|&s| _ = self.env.slot(s));
-        let env = &self.env;
+        let surely = self.surely_run();
         // A site met for the first time holds no round yet: never the same.
-        let (at, then) = self.site_writes.entry(key).or_insert_with(|| (u64::MAX, Vec::new()));
+        let (at, rounds, then) = self.site_writes.entry(key).or_insert_with(|| (u64::MAX, 0, Vec::new()));
         // One pass: each name compared with the round before and noted for the next, in place.
         let mut same = *at != u64::MAX && *at == site.rest.assigned && then.len() == names.len();
-        *at = env.assignments;
         if then.len() != names.len() {
+            *at = self.env.assignments;
             then.clear();
-            then.extend(names.iter().map(|&s| (s, env.peek(s.0).cloned())));
+            then.extend(names.iter().map(|&s| (s, self.env.peek(s.0).cloned())));
             return false;
         }
+        // Rounds that change only numbers, in a row: past `recursion_depth` of them off TeX's
+        // own run the numbers widen (forced convergence), so a loop counting past every
+        // bound it tests meets its state again and ends as a cycle.
+        let numbers = then.iter().zip(&names).all(|((a, x), &b)| {
+            let now = self.env.peek(b.0);
+            *a == b
+                && (crate::engine::env::same_binding(x.as_ref(), now)
+                    || x.as_ref().and_then(|x| x.value.num()).is_some())
+        });
+        *rounds = if same && numbers { *rounds + 1 } else { 0 };
+        let widen = !surely && *rounds > u32::from(self.limits.recursion_depth);
         for ((a, x), &b) in then.iter_mut().zip(&names) {
-            let now = env.peek(b.0);
+            let mut now = self.env.peek(b.0);
+            if widen
+                && !crate::engine::env::same_binding(x.as_ref(), now)
+                && let Some(wide) = crate::engine::env::widen_number(x.as_ref(), now)
+            {
+                self.env.put_widened(b, wide);
+                now = self.env.peek(b.0);
+            }
             let kept = *a == b && crate::engine::env::same_binding(x.as_ref(), now);
             same &= kept;
             // an equal binding kept stands for this one: only `same_binding` reads it
@@ -727,6 +745,7 @@ impl<'a> Machine<'a> {
                 *x = now.cloned();
             }
         }
+        *at = self.env.assignments;
         same
     }
 
@@ -1019,8 +1038,9 @@ impl<'a> Machine<'a> {
             let below = last.rest.levels;
             let (shape, levels, under, vague) = self.call_shape_hash(&arguments, below);
             let nest = (self.conds.len(), self.env.depth());
-            let effective = self.env.effective;
             let rewritten = self.rewrites_last_round((span, sym), &last, shape, nest);
+            // after: a widening there is the round's own write
+            let effective = self.env.effective;
             let below_mark = input_mark(&self.input);
             let (other, assigned) = (effective - self.env.slot_changes, self.env.assignments);
             let (shrinking, unread, deeper, cycled, vagued, since) = match self.expansion_sites.get_mut(&(span, sym)) {
