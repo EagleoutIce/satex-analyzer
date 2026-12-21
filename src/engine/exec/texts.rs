@@ -3,8 +3,7 @@
 use super::*;
 
 impl Machine<'_> {
-    /// One step of expansion, as `\expandafter` asks. An unexpandable token
-    /// stays where it is (tex.web § 367).
+    /// One step of expansion, as `\expandafter` asks: an unexpandable token stays (tex.web § 367).
     pub(crate) fn expand_once(&mut self) {
         let Some(token) = self.next_token() else { return };
         let cs = match token.tok {
@@ -16,8 +15,7 @@ impl Machine<'_> {
                 // read again to be expanded: one step, as in TeX
                 self.step_read(token);
             }
-            // An unknown meaning may expand to anything, unless every meaning a
-            // join left it with does not expand.
+            // An unknown meaning may expand to anything, unless a join left only non-expanding meanings.
             Some(sym)
                 if matches!(self.env.meaning(sym), Meaning::Unknown)
                     && !self.is_unknown_marker(sym)
@@ -32,11 +30,9 @@ impl Machine<'_> {
                 let unknown = self.one_of_texts(sym, token.span);
                 self.unread(unknown);
             }
-            // One of several texts: what its first token expands to, on a
-            // path per text.
+            // One of several texts: its first token expands on a path per text.
             _ if !self.characters_in_a_paragraph(token) && self.split_one_of(token) => self.expand_once(),
-            // Typed text that may hold a name that expands: its first token
-            // may expand to anything, as in a full expansion.
+            // Typed text may hold an expanding name: its first token may expand to anything.
             Some(sym)
                 if self.is_unknown_marker(sym)
                     && self.typed_shape(token).is_some()
@@ -53,9 +49,8 @@ impl Machine<'_> {
         }
     }
 
-    /// What expanding an unknown name once gives. If a join left it one of
-    /// several parameterless macros, a token holding their texts as its
-    /// meanings. Otherwise unknown text.
+    /// One expansion of an unknown name: the texts of the parameterless macros a join left it as one of, in a token,
+    /// else unknown text.
     pub(crate) fn one_of_texts(&mut self, sym: Sym, span: Span) -> Token {
         match self.joined_texts(sym) {
             Some(texts) => {
@@ -68,8 +63,7 @@ impl Machine<'_> {
         }
     }
 
-    /// The texts of the parameterless macros a join left `sym`; `None`
-    /// where it may mean anything else.
+    /// The texts of the parameterless macros a join left `sym`; `None` where it may mean anything else.
     pub(crate) fn joined_texts(&self, sym: Sym) -> Option<Vec<Rc<[Token]>>> {
         let may = self.env.slot(sym)?.may.as_ref()?;
         may.iter()
@@ -78,8 +72,8 @@ impl Machine<'_> {
             .collect()
     }
 
-    /// Expand a gullet primitive and put its characters back. Swallowing them
-    /// lets a delimited argument scan run past its delimiter.
+    /// Expands a gullet primitive and puts its characters back: swallowing them would let a delimited argument run past
+    /// its delimiter.
     pub(super) fn produce_text(&mut self, kind: TextOf, by: Sym, span: Span) {
         let mut at = span;
         let text = match kind {
@@ -93,8 +87,7 @@ impl Machine<'_> {
                 Some(value) if kind == TextOf::Roman => roman(value),
                 Some(value) => value.to_string(),
                 None => {
-                    // A bounded value prints as digits typed with its bound,
-                    // a roman numeral as letters of category 12, perhaps none.
+                    // A bounded value prints as digits typed with its bound; a roman numeral as category-12 letters, perhaps none.
                     let spell = self.abs_spell.take();
                     let digits = match self.abs.take() {
                         // tex.web § 65 prints the digits read, leading zeros dropped.
@@ -108,8 +101,7 @@ impl Machine<'_> {
                             text
                         }
                         Some(num) if kind == TextOf::Number => self.digits_in(num, span),
-                        // A small interval is one of its numerals, so a name
-                        // spelled from it splits per value (tex.web § 69).
+                        // A small interval is one of its numerals, so a name spelled from it splits per value (tex.web § 69).
                         Some(num)
                             if num.lo >= value::WORD_MIN
                                 && num.hi <= value::WORD_MAX
@@ -122,8 +114,7 @@ impl Machine<'_> {
                         _ if kind == TextOf::Roman => {
                             vec![self.unknown_text(Unk::Class(TextClass::OTHER, false, None, &[]), span)]
                         }
-                        // Any 32-bit value: a sign and at most 10 digits
-                        // (tex.web § 65), as `\the` prints it.
+                        // Any 32-bit value: a sign and at most 10 digits (tex.web § 65).
                         _ => self.digits_in(Num::range(value::WORD_MIN, value::WORD_MAX), span),
                     };
                     return self.unread_all(&digits);
@@ -131,9 +122,7 @@ impl Machine<'_> {
             },
             TextOf::Detokenize => {
                 let body = self.read_general_text();
-                // Text with unknown parts: each known run is its characters,
-                // each unknown token stays what it is, so what is known of
-                // the text (a prefix such as `data:,`) is kept.
+                // Text with unknown parts: known runs are characters, unknown tokens stay, so a known prefix such as `data:,` is kept.
                 if self.has_unknown(&body) {
                     let tokens = self.detokenize_known_runs(&body);
                     return self.unread_all(&tokens);
@@ -144,8 +133,7 @@ impl Machine<'_> {
                 }
             }
             TextOf::String | TextOf::Meaning | TextOf::The => {
-                // tex.web § 471: `\string` and `\meaning` read with the scanner
-                // normal, so an `\outer` name is no error there.
+                // tex.web § 471: `\string` and `\meaning` read with the scanner normal, so an `\outer` name is no error.
                 let outer = std::mem::replace(&mut self.scanner, crate::analysis::machine::Scanner::Normal);
                 let token = self.next_token();
                 self.scanner = outer;
@@ -153,8 +141,7 @@ impl Machine<'_> {
                 if self.split_one_of(token) {
                     return self.produce_text(kind, by, span);
                 }
-                // One of several names where no path may part: one of their
-                // spellings, not unknown text (microtype's `\MT@font` read
+                // One of several names where no path may part: one of their spellings, not unknown text (microtype's `\MT@font`
                 // past a fork backstop).
                 if kind == TextOf::String
                     && let Some(texts) = self.spellings_of_one_of(token, by)
@@ -162,8 +149,7 @@ impl Machine<'_> {
                     let token = self.one_of(texts, token.span);
                     return self.unread(token);
                 }
-                // tex.web §§ 358, 227: an expandable token behind `\noexpand`'s
-                // marker is `relax`, printed `\relax`.
+                // tex.web §§ 358, 227: an expandable token behind `\noexpand`'s marker is `relax`, printed `\relax`.
                 if kind == TextOf::Meaning
                     && self.read_noexpanded(token)
                     && let Some(sym) = self.active_cs(token).or(token.cs())
@@ -173,8 +159,7 @@ impl Machine<'_> {
                     let tokens = self.text_tokens(&text, span);
                     return self.unread_all(&tokens);
                 }
-                // A name of one of several meanings prints each on its path,
-                // a built name each name it may be, `\relax` if none
+                // One of several meanings prints each on its path; a built name prints each name it may be, `\relax` if none
                 // (tex.web § 372).
                 if kind == TextOf::Meaning
                     && let Some(sym) = token.cs()
@@ -183,9 +168,7 @@ impl Machine<'_> {
                     self.unread(token);
                     return self.produce_text(kind, by, span);
                 }
-                // Unknown digits are category 12, which `\string` gives back as
-                // they are (tex.web § 465); letters of unknown text come back
-                // as category 12 too.
+                // Unknown digits and letters are category 12, which `\string` gives back as they are (tex.web § 465).
                 if kind == TextOf::String && self.typed_shape(token).is_some() {
                     let typed =
                         token.cs().is_some_and(|sym| self.name(sym).starts_with(crate::engine::scan::TYPED_DIGITS));
@@ -214,20 +197,16 @@ impl Machine<'_> {
                     (kind, token.tok),
                     (TextOf::String, Tok::Cs(_)) | (TextOf::Meaning, Tok::Cs(_) | Tok::Chr(_, Catcode::Active))
                 );
-                // `\string` and `\meaning` print characters of category 12
-                // and spaces (tex.web § 464) whatever they print: typed text,
-                // with what is known of a built name around it.
+                // `\string` and `\meaning` print category-12 characters and spaces (tex.web § 464): typed text, with the known part
+                // of a built name around it.
                 if unknown_meaning || (escaped && self.escape_state().is_none()) {
                     // Unknown text is more than the one token printed.
                     let text = token.cs().is_some_and(|sym| sym == self.unknown || self.is_unknown_digits(sym));
                     if kind == TextOf::The || text {
                         return self.unread_unknown(span);
                     }
-                    // A name printed under an unknown `\escapechar` is that
-                    // name after at most one character (none when the code
-                    // names none, tex.web § 63): what the name spells stays
-                    // known, so a scan of the text for a character it cannot
-                    // hold decides at once.
+                    // Under an unknown `\escapechar` a name prints as that name after at most one character (tex.web § 63). Its spelling
+                    // stays known, so a scan for a character it cannot hold decides at once.
                     let escape = |m: &mut Self| match m.escape_state() {
                         Some(escape) => m.text_tokens(&escape.map(String::from).unwrap_or_default(), token.span),
                         None => vec![m.unknown_text(Unk::Class(TextClass::PRINTED, false, Some(1), &[]), token.span)],
@@ -264,8 +243,7 @@ impl Machine<'_> {
                 }
                 match (kind, token.tok) {
                     (TextOf::String, Tok::Cs(sym)) => {
-                        // tex.web § 69: the escape is `\escapechar`, none if out of
-                        // range. `\csstring` never prints one.
+                        // tex.web § 69: the escape is `\escapechar`, none if out of range. `\csstring` never prints one.
                         let bare = self.name(self.env.identity(by)) == "csstring";
                         let escape = if bare { None } else { self.escape_char() };
                         let name = crate::engine::tex::printed_name(self.name(sym)).to_string();
@@ -279,8 +257,7 @@ impl Machine<'_> {
                         text + &name
                     }
                     (TextOf::String, Tok::Chr(c, _)) => c.to_string(),
-                    // A font name prints with a size clause satex may not know
-                    // (xetex.web `font_name_code`).
+                    // A font name prints a size clause satex may not know (xetex.web `font_name_code`).
                     (TextOf::Meaning, Tok::Cs(sym))
                         if let Meaning::Primitive(Primitive::FontIdent(font)) = self.env.meaning(sym)
                             && self.font_name_known(font).is_none() =>
@@ -289,8 +266,7 @@ impl Machine<'_> {
                         tokens.push(self.unknown_text(Unk::Class(TextClass::PRINTED, false, None, &[]), at));
                         return self.unread_all(&tokens);
                     }
-                    // A register named through a number satex could not pin
-                    // down prints that number (tex.web § 1224).
+                    // A register named by a number satex could not pin down prints that number (tex.web § 1224).
                     (TextOf::Meaning, Tok::Cs(sym))
                         if matches!(self.env.meaning(sym), Meaning::Register(k, crate::engine::tex::UNNUMBERED)
                             if !matches!(k, RegKind::Char | RegKind::MathChar | RegKind::UMathChar)) =>
@@ -311,8 +287,7 @@ impl Machine<'_> {
                         };
                         // Printing a meaning reads the definition (`\@onelevel@sanitize`).
                         self.reference(sym, token.span);
-                        // Unknown text in a body prints as typed text, never
-                        // as the name that stands for it (tex.web § 294).
+                        // Unknown text in a body prints as typed text, not as the name standing for it (tex.web § 294).
                         if let Meaning::Macro(m) = self.env.meaning(sym)
                             && self.has_unknown(&m.replacement_text)
                         {
@@ -356,8 +331,7 @@ impl Machine<'_> {
         self.unread_all(&tokens);
     }
 
-    /// What `\the` yields (tex.web § 465): a token register gives back its
-    /// tokens themselves, anything else the characters of its value.
+    /// What `\the` yields (tex.web § 465): a token register its tokens, anything else the characters of its value.
     pub fn the_tokens(&mut self, span: Span) -> Vec<Token> {
         self.amb = None;
         self.scratch.line_print = false;
@@ -371,14 +345,13 @@ impl Machine<'_> {
         self.text_tokens("0", token.span)
     }
 
-    /// [`Machine::the_tokens`] from its first token, already read. Put back for a second read, the
-    /// last token of a macro's text would end that call, and its use would belong to no call.
+    /// [`Machine::the_tokens`] from its first token, already read. Put back for a second read, a macro's last token would
+    /// end that call.
     fn the_tokens_from(&mut self, first: Token, span: Span) -> Vec<Token> {
         self.amb = None;
         self.scratch.line_print = false;
         let mut first = Some(first);
-        // `the_toks` reads its operand with `get_x_token`, so
-        // `\the\csname c@page\endcsname` reaches the register.
+        // `the_toks` reads its operand with `get_x_token`: `\the\csname c@page\endcsname` reaches the register.
         let sym = loop {
             let Some(token) = first.take().or_else(|| self.next_token()) else { return Vec::new() };
             let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else {
@@ -409,10 +382,8 @@ impl Machine<'_> {
                 self.env.peek(sym.0).and_then(|b| b.meaning.prim()),
                 Some(Primitive::LastItem(crate::engine::builtins::LastItem::InputLineNo))
             );
-        // A name of unknown meaning (a join's, `\chardef` to an unknown
-        // number) prints some text, never nothing: the digits of the number
-        // it holds while every meaning it may have is a number, any text
-        // otherwise.
+        // A name of unknown meaning prints some text, never nothing: the digits of its number while every meaning is a number,
+        // else any text.
         if matches!(self.env.meaning(sym), Meaning::Unknown) {
             let binding = self.env.slot(sym);
             let may = binding.and_then(|b| b.may.clone());
@@ -458,15 +429,13 @@ impl Machine<'_> {
             }
             Some(Value::OneOf(set)) if level == Some(RegKind::Toks) => self.toks_member(sym, set, span),
             Some(Value::Unknown) | None if level == Some(RegKind::Toks) => vec![self.unknown_text(Unk::Any, span)],
-            // A bounded number (`\the\numexpr`, a register in an interval)
-            // prints as digits typed with its bound.
+            // A bounded number (`\the\numexpr`, a register in an interval) prints digits typed with its bound.
             Some(Value::Unknown) | None if level == Some(RegKind::Count) => match self.abs.take() {
                 Some(num) if matches!(self.env.meaning(sym), Meaning::Register(RegKind::Count, _)) => {
                     self.register_digits(sym, num, span)
                 }
                 Some(num) => self.digits_in(num, span),
-                // No interval: any 32-bit value, as an unknown count
-                // register prints (tex.web § 465 prints both alike).
+                // No interval: any 32-bit value, as an unknown count register prints (tex.web § 465).
                 None => self.digits_in(Num::range(value::WORD_MIN, value::WORD_MAX), span),
             },
             Some(Value::Unknown) | None if level.is_some() => {
@@ -487,9 +456,8 @@ impl Machine<'_> {
         }
     }
 
-    /// The `plus` and `minus` parts `\the` prints after a glue's width, the
-    /// ones that may be nonzero: one of the texts TeX may print, so a glue
-    /// scan reads its keywords path by path (tex.web § 178).
+    /// The `plus` and `minus` parts `\the` prints after a glue's width, where nonzero: a glue scan reads its keywords
+    /// path by path (tex.web § 178).
     pub(super) fn glue_tail(&mut self, (stretch, shrink): (bool, bool), unit: &str, span: Span) -> Token {
         let part = |me: &mut Self, keyword: &str| {
             let mut text = me.text_tokens(&format!(" {keyword} "), span);
@@ -505,19 +473,14 @@ impl Machine<'_> {
         self.one_of(texts, span)
     }
 
-    /// A dimension in `num` (any when `None`) as `\the` prints it, up to
-    /// its unit: typed digits of its integer part, a point, at most five
-    /// digits (tex.web § 103). A negative value prints `-` first, also
-    /// where its integer part is 0, so a straddling interval's typed
-    /// integer part reaches below `-1` ([`Machine::digit_arms`]' `-` arm
-    /// spells `-0`).
-    /// tex.web § 1045: the next non-blank token after expansion is read as
-    /// a command.
+    /// A dimension in `num` (any when `None`) as `\the` prints it, up to its unit: typed integer digits, a point, at most
+    /// five digits (tex.web § 103). A negative value prints `-` first, also where the integer part is 0, so an interval
+    /// straddling zero reaches below `-1` ([`Machine::digit_arms`]' `-` arm spells `-0`).
+    /// tex.web § 1045: the next non-blank token after expansion is read as a command.
     pub(crate) fn ignore_spaces(&mut self) {
         while let Some(token) = self.next_x_token() {
             if !matches!(self.category_of(token), Some(Catcode::Space)) {
-                // tex.web § 1045 goes on with the token as read: a
-                // `\\noexpand`ed one stays `\\relax`.
+                // tex.web § 1045 reads on with the token as read: a `\\noexpand`ed one stays `\\relax`.
                 if self.read_noexpanded(token) {
                     self.unread_noexpanded(token)
                 } else {
@@ -562,9 +525,8 @@ impl Machine<'_> {
         self.unread(token);
     }
 
-    /// `\detokenize` of a text with unknown tokens in it: the known runs
-    /// as characters, the unknown tokens as they are. A run that cannot be
-    /// spelled (a name under an unknown `\escapechar`) is unknown text.
+    /// `\detokenize` of text with unknown tokens: known runs as characters, unknown tokens as they are. A run that cannot
+    /// be spelled (a name under an unknown `\escapechar`) is unknown text.
     pub(super) fn detokenize_known_runs(&mut self, body: &[Token]) -> Vec<Token> {
         let mut out = Vec::with_capacity(body.len());
         let mut run: Vec<Token> = Vec::new();
@@ -582,9 +544,8 @@ impl Machine<'_> {
         for &t in body {
             if self.has_unknown(&[t]) {
                 flush(self, &mut run, &mut out);
-                // One of several texts prints as one of their spellings, each
-                // spelled as far as it is known.
-                // A text that holds itself, or nested too deep, prints as text of its class.
+                // One of several texts prints as one of their spellings, each as far as known. A text that holds itself, or nests
+                // too deep, prints as text of its class.
                 if let crate::analysis::machine::explore::Nested::Open(inner) = self.one_of_nested(t) {
                     let texts = inner.texts.iter().map(|m| Rc::from(self.detokenize_known_runs(m))).collect();
                     out.push(self.one_of(texts, t.span));
@@ -601,8 +562,8 @@ impl Machine<'_> {
         out
     }
 
-    /// `text`, the spelling of `body`, as characters: each at the token of the user's own
-    /// files it spells, so a name built from the text stays theirs; else all at `at`.
+    /// `text`, the spelling of `body` as characters: each at the user's own file token it spells (so a built name stays
+    /// theirs), else at `at`.
     pub(super) fn spelled(&mut self, body: &[Token], text: &str, at: Span) -> Vec<Token> {
         if body.iter().any(|t| self.own_file(t.span.file)) {
             let parts: Option<Vec<String>> = body.iter().map(|t| self.text_known(std::slice::from_ref(t))).collect();
@@ -625,8 +586,8 @@ impl Machine<'_> {
     }
 
     /// `\escapechar` as a character. `Some(None)` names none, `None` is unknown.
-    /// What `\string` (`by`) prints for each name a one-of token stands for,
-    /// when each of its texts is one known name and `\escapechar` is known.
+    /// What `\string` (`by`) prints for each name a one-of token stands for, when each text is one known name and
+    /// `\escapechar` is known.
     fn spellings_of_one_of(&mut self, t: Token, by: Sym) -> Option<Vec<Rc<[Token]>>> {
         let texts = self.one_of_members(t)?;
         let escape = match self.name(self.env.identity(by)) == "csstring" {
@@ -676,8 +637,7 @@ impl Machine<'_> {
         if !prefix.is_empty() {
             prefix.push(' ');
         }
-        // tex.web § 294: parameter text ending in `#{` shows only the `{`. Each `#` shows as the
-        // character that stood for it.
+        // tex.web § 294: parameter text ending in `#{` shows only the `{`; each `#` shows its character.
         let mut parameters = String::new();
         for item in &m.parameter_text.items {
             match item {
@@ -812,9 +772,8 @@ impl Machine<'_> {
         }
     }
 
-    /// What `\csname` leaves once its name is read (tex.web § 372): the name's token, an
-    /// undefined name made `\relax`. `None`: it put back what it leaves itself.
-    /// `next`: the token after it, where the input does not stand there yet.
+    /// What `\csname` leaves once its name is read (tex.web § 372): the name's token, or `\relax` if undefined. `None`: it
+    /// put back what it leaves itself. `next`: the token after it, where the input does not yet stand there.
     pub(crate) fn finish_csname(
         &mut self,
         name: Result<String, crate::analysis::machine::Gapped>,
@@ -843,9 +802,8 @@ impl Machine<'_> {
                 }
             }
         };
-        // One unknown digit makes one of ten names, an unknown character
-        // of a number one of its characters. The token holds one of their
-        // meanings (an undefined one made `\relax`, tex.web § 372).
+        // An unknown digit makes one of ten names, an unknown character one of the number's characters; the token holds one
+        // of their meanings (tex.web § 372).
         if name.contains(|c| crate::engine::tex::unknown_number_chars(c).is_some()) {
             let token = self.one_of_names(&name, at);
             {
@@ -1024,10 +982,8 @@ impl Machine<'_> {
                 acc
             }
         };
-        // A name that is one of several: a path per name, on which the
-        // command goes on. Each replay runs the scan's own choices again,
-        // so a site that parted `meaning_set` paths since source was read
-        // keeps the name whole: the family the names share.
+        // One of several names: a path per name, with the command going on. Each replay runs the scan's choices again, so a
+        // site that parted `meaning_set` paths keeps the name whole: the family the names share.
         let names = acc.name.as_deref().map_or(0, |n| n.names.len());
         let spelled = acc.spelled();
         // A test over names spelled in full that all answer it alike needs no path each.
@@ -1088,10 +1044,8 @@ impl Machine<'_> {
         let Some(n) = acc else { return true };
         let site = n.site;
         let cs = match t.tok {
-            // A brace after an unknown part: the name is unknown whatever
-            // TeX read into it, and what follows the brace is left where
-            // it is rather than eaten into the name (containment). The
-            // `\endcsname` is taken as inserted here.
+            // A brace after an unknown part makes the name unknown; what follows it is left in place, not eaten into the name
+            // (containment). The `\endcsname` counts as inserted here.
             Tok::Chr(_, Catcode::Begin | Catcode::End) if n.names.iter().any(|(prefix, _)| prefix.is_some()) => {
                 n.closed = true;
                 self.unread(t);
@@ -1121,10 +1075,8 @@ impl Machine<'_> {
             self.scans.last_mut().and_then(|a| a.name.as_deref_mut()).expect("the name scan").stopped = Some(sym);
             return true;
         }
-        // One of several texts, or a name of several meanings: a path
-        // per one where the run may part. Read past `limits.loop_entries` times at
-        // this `\csname` here, the token is an unknown part of the name: a
-        // summary would join the arms into the token again.
+        // One of several texts or meanings: a path per one where the run may part. Past `limits.loop_entries` reads at this
+        // `\csname`, the token is an unknown part of the name, since a summary would join the arms again.
         let one = self.one_of_members(t).is_some_and(|texts| texts.len() == 1);
         // Number text of several spellings is a gap of its class: the
         // names it spells are told apart by that class, not a path each.
@@ -1148,11 +1100,8 @@ impl Machine<'_> {
         if matches!(self.env.meaning(sym), Meaning::Unknown) {
             self.split_meaning(sym, t.span);
         }
-        // tex.web § 372: the name is spelled from the number's digits. A
-        // number in a small interval is each of its values on a path of its
-        // own, so each path builds the one name TeX builds. A test spells
-        // them all, each with the value it took, and parts only where they
-        // answer it differently.
+        // tex.web § 372: the name is spelled from the number's digits. A small interval is a path per value, so each path
+        // builds the one name TeX builds. A test spells them all and parts only where they answer differently.
         if let Some(num) = self.typed_digits_of(sym)
             && num.hi.saturating_sub(num.lo) < i64::from(self.limits.meaning_set)
         {
@@ -1181,8 +1130,7 @@ impl Machine<'_> {
             self.unread(Token::new(Tok::Chr(c, Catcode::Other), t.span));
             return false;
         }
-        // Unknown text of characters only (typed, no control sequence) is
-        // part of the name, as unknown digits are.
+        // Unknown text of characters only is part of the name, as unknown digits are.
         if self.is_unknown_digits(sym)
             || matches!(self.env.meaning(sym), Meaning::Unknown)
             || self.typed_text_of(t).is_some()

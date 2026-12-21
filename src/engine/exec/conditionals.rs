@@ -60,8 +60,7 @@ impl Machine<'_> {
             self.split_ifx();
         }
         let mut operands = smallvec::smallvec![by];
-        // tex.web § 498: the conditional is on the stack while its test is
-        // read, below any the test starts.
+        // tex.web § 498: the conditional is on the stack while its test is read.
         let base = self.conds.len();
         self.testing.push(base);
         self.testing_kind.push(kind);
@@ -572,13 +571,12 @@ impl Machine<'_> {
         found.then_some(ors)
     }
 
-    /// Per value of `values` the text of the `\ifcase` arm it selects (-1 or
-    /// past the last `\or`: the `\else` arm, empty without one), `None` for
-    /// an arm holding more than letters, other characters and spaces: an arm
-    /// of text only can assign, define or test nothing, its whole effect is
-    /// its text. Read through `\fi` and returned with the tokens read, which
-    /// the caller puts back where it does not join. `None` when a name of
-    /// unknown meaning (which may be a conditional) or no `\fi` is met.
+    /// Per value of `values`, the text of the `\ifcase` arm it selects (-1 or past
+    /// the last `\or`: the `\else` arm, empty without one). `None` for an arm holding
+    /// more than letters, other characters and spaces: such text only assigns,
+    /// defines or tests nothing, so its whole effect is its text. Read through `\fi`
+    /// and returned with the tokens read, which the caller puts back where it does not
+    /// join. `None` for a name of unknown meaning (maybe a conditional) or no `\fi`.
     #[allow(clippy::type_complexity)]
     pub(super) fn character_arms(&mut self, values: &[i64]) -> Option<(Vec<Token>, Vec<(i64, Option<Rc<[Token]>>)>)> {
         let (mut read, mut arms) = (Vec::new(), vec![Some(Vec::new())]);
@@ -1335,7 +1333,7 @@ impl Machine<'_> {
         Some((t, Some(firsts)))
     }
 
-    /// `operands` collects the names the test compares.  tex.web § 495
+    /// `operands` collects the names the test compares. tex.web § 495
     /// pushes the conditional before its test is read, so
     /// `\currentiflevel` counts it while the test runs.
     pub fn eval_condition(&mut self, cond: Cond, operands: &mut smallvec::SmallVec<[Sym; 4]>) -> Option<bool> {

@@ -11,9 +11,7 @@ use crate::engine::builtins::Primitive;
 
 pub type FileId = u16;
 
-/// A position in a source file: which [`FileId`], which line, which column.
-/// Every [`Token`] carries one, and it is what every fact and diagnostic
-/// points back to.
+/// A position in a source file. Every [`Token`] carries one; facts and diagnostics point back to it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
 pub struct Span {
     pub file: FileId,
@@ -22,9 +20,8 @@ pub struct Span {
 }
 
 impl Span {
-    /// A column with this bit set is no column: the token is character `col & !TAG` of an
-    /// ambient input's text (the job's date or name), which a package cache fills in where
-    /// it is served ([`crate::analysis::machine::AMBIENT`]).
+    /// A column with this bit set names character `col & !TAG` of an ambient input's text (the
+    /// job's date or name), filled in when a package cache is served ([`crate::analysis::machine::AMBIENT`]).
     pub const TAG: u32 = 1 << 31;
 
     pub fn tag(self) -> Option<u32> {
@@ -32,10 +29,8 @@ impl Span {
     }
 }
 
-/// How a [`Span`] and a [`Sym`] are written by serde. Without a
-/// [`codec::Mode`] in force they are written as they are; a package cache
-/// writes them against its own name and file tables instead, so that it can
-/// be installed into a run that numbers names and files differently.
+/// Serde for a [`Span`] and a [`Sym`]. Without a [`codec::Mode`] they are written as they are; a package
+/// cache writes them against its own tables, so it installs into a run that numbers them differently.
 pub mod codec {
     use crate::fixed::HashMap;
     use std::cell::RefCell;
@@ -47,9 +42,8 @@ pub mod codec {
     use crate::util::digest::Digest;
 
     pub enum Mode {
-        /// Names and paths are written out in full: equal bytes mean equal
-        /// values in any run. A span in an `own` file is written as a mark
-        /// and kept in `seen`: text that moved digests the same.
+        /// Names and paths are written in full, so equal bytes mean equal values in any run. A span in an
+        /// `own` file is written as a mark and kept in `seen`, so moved text digests the same.
         Hash { names: super::Names, files: Vec<Rc<str>>, own: Vec<bool>, seen: Vec<Span> },
         /// Numbers are written as indices into tables built on the way.
         Encode { syms: HashMap<u32, u32>, sym_order: Vec<u32>, files: HashMap<FileId, u32>, file_order: Vec<FileId> },
@@ -97,8 +91,8 @@ pub mod codec {
     /// What a digest takes for a span in an `own` file.
     const MOVED: u64 = u64::MAX;
 
-    /// A value a cache holds very many of. A list of them is one byte string ([`pack`]), written
-    /// and read without a step of serde per field, the mode's tables looked up once a list.
+    /// A value a cache holds very many of. A list of them is one byte string ([`pack`]), read and
+    /// written without serde per field; the mode's tables are looked up once per list.
     pub trait Packed: Sized {
         fn pack(&self, to: &mut Packer);
         fn unpack(from: &mut Unpacker) -> Option<Self>;
@@ -375,10 +369,8 @@ pub mod codec {
         hash.0
     }
 
-    /// [`text_digest`] of a macro's text, where the mode asks for digests. Asked for again (the
-    /// next package reads it too), it is the same unless a token of it stands in the project.
-    /// Only a mode that tells the project's files names files as the run does: any other digests
-    /// the text itself.
+    /// [`text_digest`] of a macro's text, where the mode asks for digests. Stable across asks unless a
+    /// token stands in the project. A mode that does not name files as the run does digests the text itself.
     pub(super) fn body_digest(body: &super::Body) -> Option<u64> {
         MODE.with_borrow_mut(|m| {
             let Some(Mode::Hash { names, files, own, seen }) = m else { return None };
@@ -477,27 +469,23 @@ impl fmt::Display for Span {
     }
 }
 
-/// The interned name of a control sequence: an index into an [`Interner`].
-/// [`Tok::Cs`] and [`Meaning`] carry a `Sym` rather than the name's text.
+/// The interned name of a control sequence, an index into an [`Interner`]. [`Tok::Cs`] and [`Meaning`] carry a `Sym`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct Sym(pub u32);
 
-/// Active characters have their own region of the meaning table (tex.web
-/// § 344), so `~` and `\~` never share a meaning. satex keeps that region
-/// under a prefix that cannot be written in a source file.
+/// Active characters have their own meaning region (tex.web § 344), so `~` and `\~` never share a meaning.
+/// satex keeps that region under a prefix no source file can spell.
 pub const ACTIVE: char = '\u{1}';
 
-/// The code of a character satex does not know, such as a digit of an
-/// unknown `\the\count0`: U+10FFFF is a noncharacter no document spells.
+/// The code of a character satex does not know, such as a digit of an unknown `\the\count0`.
+/// U+10FFFF is a noncharacter no document spells.
 pub const UNKNOWN_CHAR: char = '\u{10FFFF}';
 
-/// The name of the token that stands for text satex cannot know
-/// ([`Machine::unknown`](crate::analysis::machine::Machine)): no file can spell it
-/// with the catcodes a run starts with.
+/// The name of the token standing for text satex cannot know ([`Machine::unknown`](crate::analysis::machine::Machine)).
+/// No file can spell it with the catcodes a run starts with.
 pub const UNKNOWN_CS: &str = "\u{2}unknown:";
 
-/// What the names of every kind of unknown text satex makes begin with:
-/// [`UNKNOWN_CS`], typed digits, unknown names and the rest.
+/// What the names of every kind of unknown text satex makes begin with: [`UNKNOWN_CS`], typed digits, unknown names.
 pub const UNKNOWN_PREFIX: &str = "\u{2}unknown";
 
 /// One digit, `0` to `9`, of an unknown number: what taking one token
@@ -509,25 +497,22 @@ pub const UNKNOWN_DIGIT: char = '\u{10FFFE}';
 /// (tex.web §§ 103, 104).
 pub const UNKNOWN_NONZERO: char = '\u{10FFFB}';
 
-/// Any one character: what `\lowercase` makes of a character whose code
-/// is not known, its category kept.
+/// Any one character: what `\lowercase` makes of a character whose code is unknown, its category kept.
 pub const UNKNOWN_ANY: char = '\u{10FFFA}';
 
-/// A line of only this character parts the texts a file the build wrote
-/// may hold: one per path that wrote it otherwise, up to `limits.meaning_set`.
+/// A line of only this character parts the texts a build file may hold: one per path that wrote it, up to `limits.meaning_set`.
 pub const TEXT_OR: char = '\u{10FFF9}';
 
-/// Parts the lines one written line may be (a join of build runs that wrote it
-/// differently): `a LINE_OR b`. An empty one is no line at all.
+/// Parts the lines one written line may be (a join of build runs that wrote it differently): `a LINE_OR b`.
+/// An empty one is no line at all.
 pub const LINE_OR: char = '\u{10FFF6}';
 
 /// What a file's mouth gives where a read runs into a line of choices
 /// ([`Mouth::choices`]): no token of the file, a sign to take the line apart.
 pub const LINE_CHOICE: &str = "\u{2}line choice";
 
-/// Opens and closes a number a run wrote that lies in an interval:
-/// `NUMBER lo..hi NUMBER` reads back as unknown digits of that interval,
-/// spelled as `\number` prints (a join of build runs that wrote 40 and 41).
+/// Opens and closes a number a run wrote that lies in an interval: `NUMBER lo..hi NUMBER` reads back as
+/// unknown digits of that interval (a join of build runs that wrote 40 and 41).
 pub const WRITTEN_NUMBER: char = '\u{10FFF5}';
 
 /// The text that writes a number in `lo..hi` ([`WRITTEN_NUMBER`]).
@@ -559,8 +544,8 @@ pub const UNKNOWN_OTHER: char = '\u{10FFFC}';
 pub const UNKNOWN_HEX_LETTER: char = '\u{10FFF8}';
 pub const UNKNOWN_HEX_OTHER: char = '\u{10FFF7}';
 
-/// Unknown text of a known class written to a file: one character per
-/// class and lower bound (`class * 2 + one`), read back as that text.
+/// Unknown text of a known class written to a file: one character per class and lower bound
+/// (`class * 2 + one`), read back as that text.
 const WRITTEN_UNKNOWN: u32 = 0x10_0000;
 
 /// The character that writes unknown text of `class` to a file.
@@ -568,8 +553,7 @@ pub fn written_unknown(class: TextClass, one: bool) -> char {
     char::from_u32(WRITTEN_UNKNOWN + u32::from(class.0 & !TextClass::HEX.0) * 2 + u32::from(one)).unwrap_or(UNKNOWN_ANY)
 }
 
-/// Whether `c` is a character only a join writes into a build file: unknown text, a number's
-/// interval, a choice of lines or of texts.
+/// Whether `c` is a character only a join writes into a build file: unknown text, an interval, a choice.
 pub fn written_join(c: char) -> bool {
     c as u32 >= WRITTEN_UNKNOWN
 }
@@ -580,10 +564,8 @@ pub fn written_class(c: char) -> Option<(TextClass, bool)> {
     Some((TextClass((i / 2) as u8), i % 2 == 1))
 }
 
-/// Whether written text of `class` reads back as that class: its digits,
-/// signs, spaces, braces and ASCII letters have the categories it names.
-/// Other characters are taken to (a named gap: `\string` may write an
-/// escape character).
+/// Whether written text of `class` reads back as that class: its digits, signs, spaces, braces and
+/// letters have the categories it names. Other characters are taken to (a named gap: `\string` may write an escape character).
 fn reads_as_written(cats: &CatcodeTable, class: TextClass) -> bool {
     let rows: [(TextClass, &str, Catcode); 6] = [
         (TextClass::DIGIT, "0123456789", Catcode::Other),
@@ -656,9 +638,8 @@ pub fn may_equal_unknown_char(a: u32, b: u32) -> bool {
     }
 }
 
-/// What unknown text may hold: a set of token classes, ordered by
-/// inclusion. Digits ⊑ a number (sign, point) ⊑ a dimension (unit letters)
-/// ⊑ balanced text without control sequences ⊑ any text.
+/// What unknown text may hold: a set of token classes ordered by inclusion.
+/// Digits ⊑ a number (sign, point) ⊑ a dimension (unit letters) ⊑ balanced text without control sequences ⊑ any text.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct TextClass(pub u8);
 
@@ -684,12 +665,10 @@ impl TextClass {
     /// What nothing known types to: characters neither active nor braces.
     pub const WIDE: Self = Self(Self::PRINTED.0 | Self::LETTER.0);
     pub const NUMBER: Self = Self(Self::DIGIT.0 | Self::SIGN.0);
-    /// What `\string`, `\meaning` and `\detokenize` print: characters of
-    /// category 12 and spaces (tex.web § 464).
+    /// What `\string`, `\meaning` and `\detokenize` print (tex.web § 464).
     pub const PRINTED: Self = Self(Self::NUMBER.0 | Self::OTHER.0 | Self::SPACE.0);
     pub const ANY: Self = Self(127);
-    /// The one-letter spellings of the classes, in bit order: how a typed
-    /// token names its class.
+    /// The one-letter spellings of the classes, in bit order.
     const LETTERS: [char; 8] = ['d', 's', 'l', 'o', '_', 'b', 'c', 'h'];
     /// How many classes there are, [`Self::HEX`] ones among them.
     pub const COUNT: usize = 256;
@@ -712,9 +691,7 @@ impl TextClass {
         Self::new(self.0 & !(other.0 & !Self::HEX.0))
     }
 
-    /// What `\detokenize` makes of text of this class: letters and
-    /// braces become category 12, a name its characters and perhaps a
-    /// space (tex.web § 262, § 464).
+    /// What `\detokenize` makes of text of this class: letters and braces become category 12 (tex.web § 262, § 464).
     pub fn printed(self) -> Self {
         let mut c = self.0 & Self::PRINTED.0;
         if self.meets(Self(Self::LETTER.0 | Self::BRACE.0)) {
@@ -780,8 +757,7 @@ impl TextClass {
         Some(Self::new(class.0))
     }
 
-    /// One character of this class, when every character it may hold has
-    /// the same category: what taking one token from such text yields.
+    /// One character of this class, when all its characters share a category: what one token from it yields.
     pub fn one_char(self) -> Option<Tok> {
         if self == Self::EMPTY || self.meets(Self(Self::SPACE.0 | Self::BRACE.0 | Self::CS.0)) {
             return None;
@@ -847,34 +823,26 @@ impl std::hash::Hasher for NameHasher {
     }
 }
 
-/// The table of control sequence names: every [`Sym`] is an index into it,
-/// and [`Token`] carries the [`Sym`] rather than the text.
+/// The table of control sequence names. Every [`Sym`] is an index into it; [`Token`] carries the [`Sym`].
 #[derive(Default, Clone)]
 pub struct Interner {
-    /// The names up to the last fold, shared by the copies a checkpoint makes: a copy
-    /// costs the names numbered since, not all of them.
+    /// The names up to the last fold, shared by the copies a checkpoint makes, so a copy costs only the new ones.
     base: Rc<NameTable>,
     /// The names numbered since, after the base's.
     rest: Rc<NameTable>,
-    /// While a package cache is being captured: every name asked for, in the
-    /// order it was first asked for, which is the order a run that does not
-    /// have them yet would number them in.
+    /// While a package cache is captured: every name asked for, in first-ask order, which is the numbering a run would use.
     touched: Option<(Vec<u64>, Vec<Sym>)>,
     /// A bit per name that begins with [`OWN_NAME`]: hot tests of satex's
     /// own names look here before they read the text.
     own: Rc<Vec<u64>>,
-    /// Names asked for by [`NameKey`] ([`Interner::keyed`]): typesetting reads a font's
-    /// fields and a character's codes per character, and formatting and hashing each
-    /// name was a hot cost. Names are never taken back, so an entry stays right in every
-    /// copy; not part of equality, which the names decide.
+    /// Names asked for by [`NameKey`] ([`Interner::keyed`]): typesetting asks per character, and formatting and
+    /// hashing each name was hot. Names are never taken back, so an entry stays right in every copy; not part of equality.
     keyed: Rc<std::collections::HashMap<NameKey, Sym, NameHash>>,
-    /// The hottest of them by a row and a column the caller places them in
-    /// ([`Interner::keyed`]): two indexes, no hash. Rows are shared apart, so a copy
-    /// that adds a name copies one row.
+    /// The hottest of them by a row and a column the caller places them in ([`Interner::keyed`]): no hash.
+    /// Rows are shared apart, so a copy that adds a name copies one row.
     cells: Rc<Vec<Rc<Vec<Sym>>>>,
-    /// The names of typed unknown text as the format holds them ([`Machine::typed_syms`]), for
-    /// a sandbox over a copy of it: thousands to make anew. No part of what is written: one
-    /// read back has none, and who needs them makes them.
+    /// The names of typed unknown text as the format holds them ([`Machine::typed_syms`]). Not written:
+    /// a read-back interner has none, and whoever needs them makes them.
     ///
     /// [`Machine::typed_syms`]: crate::analysis::machine::Machine::typed_syms
     pub(crate) typed: Option<Rc<[Sym]>>,
@@ -883,13 +851,10 @@ pub struct Interner {
 /// An empty cell of [`Interner::keyed`]'s grid.
 const NO_CELL: Sym = Sym(u32::MAX);
 
-/// What a hot name is built from: a kind, a static text and a number. The caller of
-/// [`Interner::keyed`] builds the same name from the same key, and different names
-/// from different ones.
+/// What a hot name is built from: a kind, a static text and a number. Equal keys name the same name.
 pub type NameKey = (KeyKind, StaticText, u64);
 
-/// A static text as a key, compared and hashed by where it lies: an equal text
-/// elsewhere is only a second entry for the same name.
+/// A static text as a key, compared and hashed by where it lies: an equal text elsewhere is a second entry.
 #[derive(Clone, Copy, Debug)]
 pub struct StaticText(pub &'static str);
 
@@ -938,7 +903,7 @@ pub enum KeyKind {
 /// What satex's own names (registers, unknown text) begin with.
 pub const OWN_NAME: char = '\u{2}';
 
-/// Texts by number, standing in one, one after the other: each costs no allocation of its own.
+/// Texts by number, stored one after the other: each costs no allocation of its own.
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Texts {
     text: String,
@@ -991,14 +956,12 @@ impl<N: AsRef<str>> FromIterator<N> for Texts {
     }
 }
 
-/// Names by number, found by their text: one layer of an [`Interner`]. They stand in one text,
-/// one after the other: a kernel has some two hundred thousand, and a string of its own for each
-/// would cost every run an allocation.
+/// Names by number, found by their text: one layer of an [`Interner`]. They share one text, since a kernel
+/// has some two hundred thousand names and a string each would cost every run an allocation.
 #[derive(Default, Clone)]
 pub(crate) struct NameTable {
     names: Texts,
-    /// By hash, the next place tried the farther the more are taken: half a name's hash above
-    /// its number plus one, 0 where free.
+    /// By hash. The next place tried grows with the taken ones: half a name's hash above its number plus one; 0 where free.
     index: Vec<u64>,
 }
 
@@ -1103,8 +1066,7 @@ impl PartialEq for NameTable {
     }
 }
 
-/// Serde for a [`NameTable`] with its index, which a kernel's names would cost every run to make
-/// anew (hash and place each). Half the size of the names again, so only a format keeps it.
+/// Serde for a [`NameTable`] with its index, which costs every run to rebuild. Only a format keeps it.
 pub(crate) mod indexed {
     use super::{NameTable, Texts};
     use serde::{Deserialize, Serialize};
@@ -1143,8 +1105,7 @@ impl<'de> Deserialize<'de> for NameTable {
     }
 }
 
-/// New names a copy holds apart before they go into the shared base: a fold copies a
-/// shared base once per this many names and a sixteenth of the base.
+/// New names a copy holds apart before they fold into the shared base: a fold copies the base once per this many names.
 const FOLD_AFTER: usize = 1024;
 
 /// Equal when they number the same names alike.
@@ -1199,9 +1160,8 @@ impl std::ops::Index<usize> for Names {
     }
 }
 
-/// Written as its names: the rest is rebuilt from them. In a shared table, as the names past
-/// those of the interner written before, where that one's are where this one's begin
-/// ([`crate::fixed::shared::names_kept`]).
+/// Written as its names; the rest is rebuilt from them. In a shared table only the names past those of the
+/// interner written before ([`crate::fixed::shared::names_kept`]).
 impl Serialize for Interner {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let names = self.names();
@@ -1229,8 +1189,7 @@ impl<'de> Deserialize<'de> for Interner {
 }
 
 impl Interner {
-    /// Rebuild an interner from a stored name list, so that symbols recorded
-    /// against it stay valid.
+    /// Rebuilds an interner from a stored name list, so recorded symbols stay valid.
     pub fn from_names<N: AsRef<str>>(names: Vec<N>) -> Interner {
         Interner::from_table(names.into_iter().collect())
     }
@@ -1270,8 +1229,7 @@ impl Interner {
         sym
     }
 
-    /// Whether `sym` names a numbered register ([`Interner::register`]), told by its text: a name
-    /// read from a cache was never asked for by its key.
+    /// Whether `sym` names a numbered register ([`Interner::register`]), told by its text.
     pub fn is_register(&self, sym: Sym) -> bool {
         let text = self.name(sym);
         let kind = text.trim_end_matches(|c: char| c.is_ascii_digit());
@@ -1291,8 +1249,7 @@ impl Interner {
 
     /// The name `key` stands for, which `name` writes where it was not asked for yet.
     #[inline]
-    /// `cell` places the key in the grid instead of the map; the caller gives each key one
-    /// cell and each cell one key.
+    /// `cell` places the key in the grid instead of the map; each key gets one cell and each cell one key.
     pub fn keyed(&mut self, key: NameKey, cell: Option<(usize, usize)>, name: impl FnOnce(&mut String)) -> Sym {
         if let Some(sym) = self.key_sym(&key, cell) {
             self.touch(sym);
@@ -1305,8 +1262,7 @@ impl Interner {
         sym
     }
 
-    /// [`Interner::lookup`] of `name`, the name `key` stands for, found by the key where it
-    /// was asked for before: no name is added and none counts as asked for.
+    /// [`Interner::lookup`] of the name `key` stands for, found by key when asked before. Adds no name.
     pub fn lookup_keyed(&mut self, key: NameKey, cell: Option<(usize, usize)>, name: &str) -> Option<Sym> {
         if let Some(sym) = self.key_sym(&key, cell) {
             return Some(sym);
@@ -1400,8 +1356,7 @@ impl Interner {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    /// How many of the first names both number alike. A run resumed from another's state
-    /// shares its tables.
+    /// How many of the first names both number alike. A resumed run shares its tables.
     pub fn alike(&self, other: &Interner) -> usize {
         self.names().alike(&other.names())
     }
@@ -1417,9 +1372,7 @@ impl Interner {
     }
 }
 
-/// The 16 category codes of The TeXbook § 232, the property a [`CatcodeTable`]
-/// assigns to every character before the [`Mouth`] can turn it into a
-/// [`Token`].
+/// The 16 category codes of The TeXbook § 232, assigned per character by a [`CatcodeTable`] before the [`Mouth`] tokenizes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Catcode {
@@ -1452,12 +1405,9 @@ impl Catcode {
     }
 }
 
-/// The catcode regime in force: every character maps to a [`Catcode`], which
-/// the [`Mouth`] consults while it tokenizes. Local like other assignments,
-/// so `\catcode` changes are undone by [`Env`](crate::engine::env::Env)'s save stack.
-/// The characters past 255 are shared between copies: a path through an
-/// undecided conditional copies the table and compares it at every join,
-/// and unicode-math gives thousands of them a category.
+/// The catcode regime in force: every character maps to a [`Catcode`], which the [`Mouth`] consults.
+/// `\catcode` changes are local, undone by [`Env`](crate::engine::env::Env)'s save stack. Characters past 255
+/// are shared between copies: an undecided conditional copies and joins the table, and unicode-math gives thousands a category.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CatcodeTable {
     #[serde(with = "crate::fixed::array")]
@@ -1466,21 +1416,15 @@ pub struct CatcodeTable {
     /// A character past 255 not in `wide`: 12 in INITEX, 11 once a format
     /// has classified the letters.
     wide_default: Catcode,
-    /// Characters whose category satex could not pin down, each with the
-    /// categories it may have, one bit each (all for the top of the
-    /// lattice). tex.web has no such state. [`CatcodeTable::get`] still
-    /// answers with the last one known, a guess no reader may trust
-    /// without asking [`CatcodeTable::is_unknown`] first.
+    /// Characters whose category satex could not pin down, each with its possible categories, one bit each (all for
+    /// the top). tex.web has no such state. [`CatcodeTable::get`] answers with the last known one: a guess, so check [`CatcodeTable::is_unknown`] first.
     unknown: Rc<std::collections::BTreeMap<char, u16>>,
-    /// The hull of the character codes a `\catcode` through a number satex
-    /// could not pin down may have named: those categories are unknown but
-    /// the ones assigned since, which `known` holds.
+    /// The hull of the codes a `\catcode` through an unknown number may have named; `known` holds the ones assigned since.
     reach: Option<(u32, u32)>,
-    /// The categories those writes may have stored, one bit each: a character
-    /// in reach is its last known category or one of these.
+    /// The categories those writes may have stored, one bit each: a character in reach is its known category or one of these.
     reach_cats: u16,
     known: Rc<std::collections::BTreeSet<char>>,
-    /// Characters given their category globally in a group: whether surely, or on some path only.
+    /// Characters given their category globally in a group: surely, or on some path only.
     global: Rc<std::collections::BTreeMap<char, bool>>,
 }
 
@@ -1512,7 +1456,7 @@ fn either_global(a: Option<bool>, b: Option<bool>) -> Option<bool> {
     if a == b { a } else { Some(false) }
 }
 
-/// Equal tables are equal fields: an `Rc` of one compares by address first.
+/// Equal tables are equal fields; an `Rc` compares by address first.
 impl Eq for CatcodeTable {}
 
 impl PartialEq for CatcodeTable {
@@ -1656,8 +1600,7 @@ impl CatcodeTable {
         if cats.count_ones() > 1 { cats } else { 0 }
     }
 
-    /// `\catcode` was given a number satex does not know: the character's
-    /// category is anything from here on.
+    /// `\catcode` got an unknown number: the character's category is anything from here on.
     pub fn set_unknown(&mut self, c: char) {
         self.set_may(c, u16::MAX);
     }
@@ -1673,8 +1616,7 @@ impl CatcodeTable {
         }
     }
 
-    /// `\catcode` assigned one of `cats` (one bit per category) through a
-    /// character number satex could not pin down (tex.web § 1232): each
+    /// `\catcode` assigned one of `cats` through an unknown character number (tex.web § 1232): each
     /// character in `lo..=hi` is its old category or one of `cats`.
     pub fn set_reach(&mut self, lo: u32, hi: u32, cats: u16) {
         let reach = self.reach.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi)));
@@ -1685,9 +1627,8 @@ impl CatcodeTable {
         self.known = Rc::new(known);
     }
 
-    /// The characters in `lo..=hi` of a structural category (neither letter
-    /// nor other) and known keep it past [`CatcodeTable::set_reach`]: the
-    /// named assumption `unknown-char-catcode`. Whether any was kept.
+    /// Known structural characters in `lo..=hi` keep their category past [`CatcodeTable::set_reach`] (the named
+    /// assumption `unknown-char-catcode`). Returns whether any was kept.
     pub fn keep_structural(&mut self, lo: u32, hi: u32) -> bool {
         let plain = |cat| matches!(cat, Catcode::Letter | Catcode::Other);
         let ascii = (lo..=hi.min(255)).filter_map(char::from_u32);
@@ -1725,7 +1666,7 @@ impl CatcodeTable {
         SavedCat { cat: self.get(c), may: self.may(c), global: self.global.get(&c).copied() }
     }
 
-    /// Whether `c` holds a category no group undoes (`None`: one it does).
+    /// Whether `c` holds a category no group undoes.
     pub fn set_global(&mut self, c: char, global: Option<bool>) {
         if self.global.get(&c).copied() != global {
             let map = Rc::make_mut(&mut self.global);
@@ -1736,8 +1677,7 @@ impl CatcodeTable {
         }
     }
 
-    /// A group that saved `old` of `c` ends (tex.web § 283): a category made global since stays,
-    /// one made so on some path only may be either.
+    /// A group that saved `old` of `c` ends (tex.web § 283). A global category stays; a path-only one may be either.
     pub fn end_group(&mut self, c: char, old: SavedCat) {
         match self.global.get(&c) {
             Some(true) => {}
@@ -1771,9 +1711,7 @@ impl CatcodeTable {
         self.cats(c) != other.cats(c)
     }
 
-    /// The characters the two tables do not agree about: over the category
-    /// lattice of tex.web § 232 the join knows one only where both sides
-    /// know it and name the same one.
+    /// The characters the two tables disagree about. The join knows a category only where both sides name the same one.
     pub fn disagreements(&self, other: &CatcodeTable) -> Vec<char> {
         let mut out = Vec::new();
         for code in 0..256u32 {
@@ -1782,8 +1720,7 @@ impl CatcodeTable {
                 out.push(c);
             }
         }
-        // The wide characters two tables may part about: those either one
-        // gave a category or marked, the rest being the shared default.
+        // Wide characters either table gave a category or marked; the rest are the shared default.
         let marked = [&self.known, &other.known];
         let mut wide: std::collections::BTreeSet<char> = marked
             .iter()
@@ -1802,10 +1739,8 @@ impl CatcodeTable {
         out
     }
 
-    /// Widen this table to cover `other` as well: the reach is the hull of
-    /// both (widened, a bound that moved goes to the end of the codes), and
-    /// a character in it is still known only where both sides know it and
-    /// name the same category.
+    /// Widens this table to cover `other`: the reach is the hull of both (a bound that moved goes to the end of
+    /// the codes), and a character is known only where both sides name the same category.
     fn join_reach(&mut self, other: &CatcodeTable, widen: bool) {
         let Some((lo, hi)) = other.reach else { return };
         let reach = match self.reach {
@@ -1823,7 +1758,7 @@ impl CatcodeTable {
         self.known = Rc::new(known);
     }
 
-    /// The join of the two tables over the category lattice, written here.
+    /// The join of the two tables over the category lattice.
     pub fn join(&mut self, other: &CatcodeTable) {
         self.join_widen(other, false);
     }
@@ -1855,8 +1790,7 @@ impl CatcodeTable {
     }
 }
 
-/// The value half of a [`Token`]: a control sequence, a character with its
-/// [`Catcode`], or `#n` inside a macro body's parameter text.
+/// The value half of a [`Token`]: a control sequence, a character with its [`Catcode`], or `#n` in a macro body.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum Tok {
     Cs(Sym),
@@ -1875,16 +1809,14 @@ impl Tok {
     }
 }
 
-/// One token as the [`Mouth`] produces it: a [`Tok`] paired with the [`Span`]
-/// it was read from. [`Meaning`] and [`MacroDef`] work in terms of these once
-/// the gullet and stomach take over.
+/// One token as the [`Mouth`] produces it: a [`Tok`] with the [`Span`] it was read from.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Token {
     pub tok: Tok,
     pub span: Span,
 }
 
-/// TeX tokens compare by value, not source (`\ifx` requirement).
+/// TeX tokens compare by value, not source (`\ifx` needs this).
 impl PartialEq for Token {
     fn eq(&self, other: &Self) -> bool {
         self.tok == other.tok
@@ -1893,8 +1825,7 @@ impl PartialEq for Token {
 
 impl Eq for Token {}
 
-/// The index of the `}` that closes a group, for `from` just after its
-/// opening `{`. Counts only `Begin`/`End` characters; `None` when unclosed.
+/// The index of the `}` closing the group whose `{` precedes `from`. Counts only `Begin`/`End`; `None` when unclosed.
 pub fn group_end(toks: &[Token], from: usize) -> Option<usize> {
     let mut depth = 1usize;
     for (i, t) in toks.iter().enumerate().skip(from) {
@@ -1917,8 +1848,8 @@ impl Token {
         Self { tok, span }
     }
 
-    /// The token as one word for the analysis's own hashes: an ambient character by which
-    /// one it is, so what the analysis decides does not depend on the date.
+    /// The token as one word for the analysis's own hashes. An ambient character hashes by its identity, so decisions
+    /// do not depend on the date.
     pub fn key_word(self) -> u64 {
         self.span.tag().map_or_else(|| self.tok.word(), |tag| 3 << 62 | u64::from(tag))
     }
@@ -1956,24 +1887,21 @@ pub fn detokenize(toks: &[Token], it: &Interner) -> String {
     )
 }
 
-/// The prefix of a frozen copy of a primitive: the `\\relax` an `\\else` waits
-/// behind (tex.web § 510), the token `\\pdfprimitive` puts back.
+/// The prefix of a frozen primitive copy: the `\\relax` an `\\else` waits behind (tex.web § 510).
 pub const FROZEN: &str = "\u{4}primitive.";
 
-/// The name a control sequence prints with: a frozen copy prints its
-/// primitive's text, as TeX's frozen ones do (tex.web § 222 `text`).
+/// The name a control sequence prints with: a frozen copy prints its primitive's text (tex.web § 222 `text`).
 pub fn printed_name(name: &str) -> &str {
     name.strip_prefix(FROZEN).unwrap_or(name)
 }
 
-/// A name satex made for its own bookkeeping rather than one a document
-/// wrote: a register, a code table entry or a marker for something unknown.
-/// They start with a character no control sequence name can.
+/// A name satex made for its own bookkeeping (a register, a code table entry, an unknown marker).
+/// It starts with a character no control sequence name can.
 fn is_internal(name: &str) -> bool {
     matches!(name.chars().next(), Some('\u{1}'..='\u{8}'))
 }
 
-/// The characters an engine shows as themselves (tex.web § 49), each probed with `\write`.
+/// The characters an engine shows as themselves (tex.web § 49), probed with `\write`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Shows {
     /// `' '` through `'~'`: pdfTeX without a format.
@@ -1998,9 +1926,8 @@ impl Shows {
     }
 }
 
-/// tex.web § 49: a character the engine cannot show prints as `^^X`, with
-/// `X` the character 64 above it below `@` and 64 below it above, and as
-/// `^^` with two lowercase hex digits from 128 up.
+/// tex.web § 49: a character the engine cannot show prints as `^^X` (`X` is 64 away from it), or as `^^` with two
+/// lowercase hex digits from 128 up.
 pub fn printable(c: char) -> String {
     let k = c as u32;
     if Shows::Ascii.shows(c) {
@@ -2014,9 +1941,8 @@ pub fn printable(c: char) -> String {
     }
 }
 
-/// A token list as LuaTeX hands it to Lua (`\directlua`, `\luaescapestring`):
-/// every character as itself, never as `^^X` (probed: `a^^Jb` arrives as
-/// the bytes 97, 10, 98).
+/// A token list as LuaTeX hands it to Lua (`\directlua`, `\luaescapestring`): every character as itself, never `^^X`
+/// (probed: `a^^Jb` arrives as the bytes 97, 10, 98).
 pub fn lua_string(toks: &[Token], it: &Interner) -> String {
     detokenize_by(toks, it, Some('\\'), &|c: char| c.is_alphabetic(), Selector::NewString)
 }
@@ -2024,17 +1950,14 @@ pub fn lua_string(toks: &[Token], it: &Interner) -> String {
 /// Where tex.web § 59 `print` sends text.
 #[derive(Clone, Copy)]
 pub enum Selector {
-    /// A string (`\detokenize`, `\meaning`, `\scantokens`): every
-    /// character as itself.
+    /// A string (`\detokenize`, `\meaning`, `\scantokens`): every character as itself.
     NewString,
-    /// A file or the terminal: `^^X` for what the engine cannot show, and a
-    /// line break at `\newlinechar`, tested before that conversion.
+    /// A file or the terminal: `^^X` for what the engine cannot show, and a line break at `\newlinechar` (tested first).
     File { newline: Option<char>, shows: Shows },
 }
 
-/// A token list as the engine prints it (tex.web § 292 `show_token_list`),
-/// with `\escapechar` `escape` (§ 63; `None` prints none). A one-character control sequence gets a space after it when that
-/// character's category is letter now (§ 262), so `\_ ` under expl3's catcodes.
+/// A token list as the engine prints it (tex.web § 292 `show_token_list`), with `\escapechar` `escape` (§ 63; `None`
+/// prints none). A one-character control sequence gets a space when its character is a letter now (§ 262), so `\_ `.
 pub fn detokenize_in(toks: &[Token], it: &Interner, escape: Option<char>, cats: &CatcodeTable, to: Selector) -> String {
     detokenize_by(toks, it, escape, &|c| cats.get(c) == Catcode::Letter, to)
 }
@@ -2075,9 +1998,8 @@ fn detokenize_by(
                 } else {
                     name.chars().for_each(|c| put(&mut out, c));
                 }
-                // tex.web § 262 (`print_cs`): a multi-letter name always ends
-                // with a space, and a one-character name does when that
-                // character's category is letter — `\a ` but `\!`.
+                // tex.web § 262 (`print_cs`): a multi-letter name ends with a space; a one-character name does when
+                // it is a letter (`\a ` but `\!`).
                 let mut chars = name.chars();
                 let single = chars.next().filter(|_| chars.next().is_none());
                 if single.is_none_or(letter) {
@@ -2099,7 +2021,7 @@ fn detokenize_by(
     out
 }
 
-/// Like `text_of`, but keep braces for structure (args, key-value lists).
+/// Like `text_of`, but keeps braces for structure (args, key-value lists).
 pub fn text_with_groups(toks: &[Token], it: &Interner) -> String {
     let mut out = String::new();
     for t in toks {
@@ -2127,9 +2049,8 @@ pub fn text_of(toks: &[Token], it: &Interner) -> String {
     text_with(toks, it, |name, out| out.push_str(name))
 }
 
-/// What `\ref` prints of a label's tokens, as [`text_of`] spells it: `\protect` prints
-/// nothing, and the hard space `~` leaves in a `\protected@edef` of an older kernel
-/// (`\protect\nobreakspace␣`, a robust command's inner name) prints as `~` again.
+/// What `\ref` prints of a label's tokens, as [`text_of`] spells it: `\protect` prints nothing, and the hard space
+/// an older kernel's `\protected@edef` leaves (`\protect\nobreakspace␣`) prints as `~`.
 pub fn label_text_of(toks: &[Token], it: &Interner) -> String {
     text_with(toks, it, |name, out| match name.trim_end() {
         "protect" => {}
@@ -2162,9 +2083,8 @@ pub fn param_ref(next: &Token, arity: u8) -> Option<u8> {
     }
 }
 
-/// Turn `#1` into placeholder and `##` into literal `#` (The TeXbook, ch. 20).
-/// `mark` says which control sequences stand for `#` here: none but the
-/// character in TeX, a token meaning `\alignmark` as well in LuaTeX.
+/// Turns `#1` into a placeholder and `##` into `#` (The TeXbook, ch. 20). `mark` adds the control sequences
+/// standing for `#` here: LuaTeX's `\alignmark` besides the character.
 pub fn parameterize(tokens: Vec<Token>, arity: u8, mark: impl Fn(Sym) -> bool) -> Vec<Token> {
     let param = |t: &Token| t.is_cat(Catcode::Param) || t.cs().is_some_and(&mark);
     if !tokens.iter().any(param) {
@@ -2216,9 +2136,8 @@ pub fn brace_group(s: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Where a line's comment starts: its first `%` not escaped by a `\`
-/// (The TeXbook, ch. 2). A document that gives `%` another category code
-/// is beyond what this says.
+/// Where a line's comment starts: its first `%` not escaped by a `\` (The TeXbook, ch. 2).
+/// Documents that give `%` another catcode are not covered.
 pub fn comment_start(line: &str) -> Option<usize> {
     let mut chars = line.char_indices();
     while let Some((at, c)) = chars.next() {
@@ -2233,9 +2152,8 @@ pub fn comment_start(line: &str) -> Option<usize> {
     None
 }
 
-/// The comments TeX reads as comments: `(line number from 1, byte of the `%`, line)` for every
-/// `%` outside `\verb` and the verbatim-like environments, whose text TeX prints.  The one
-/// reader of directives and magic comments.
+/// The comments TeX reads: `(line from 1, byte of the `%`, line)` for every `%` outside `\verb` and
+/// verbatim-like environments. The one reader of directives and magic comments.
 pub fn real_comments(text: &str) -> Vec<(usize, usize, &str)> {
     const VERBATIM: [&str; 7] = ["verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "comment", "alltt"];
     let mut out = Vec::new();
@@ -2289,13 +2207,11 @@ enum LineState {
     Middle,
 }
 
-/// The mouth of tex.web's three-stage model: turns source characters into
-/// [`Token`]s under a [`CatcodeTable`] the caller supplies, since catcodes are
-/// group-local and the mouth itself is not.
+/// The mouth (tex.web's first stage): source characters to [`Token`]s under a caller's [`CatcodeTable`],
+/// since catcodes are group-local and the mouth is not.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Mouth {
-    /// Shared, so that a path through an undecided conditional copies the
-    /// position and not the file.
+    /// Shared, so an undecided conditional's paths copy the position, not the file.
     #[serde(with = "crate::fixed::shared")]
     src: std::rc::Rc<[char]>,
     pos: usize,
@@ -2304,39 +2220,31 @@ pub struct Mouth {
     state: LineState,
     /// Line `\endinput` appeared on, if any (tex.web § 362).
     force_eof: Option<u32>,
-    /// The `\endlinechar` in force when the current line was read: TeX
-    /// appends it then, so a change later on the same line only affects the
-    /// lines after it (tex.web § 362).
+    /// The `\endlinechar` in force when the line was read: a change later on the line affects only later lines (tex.web § 362).
     line_end: EndLineChar,
-    /// The character the last unknown-text token stood for. Only catcode
-    /// 13 runs a meaning (tex.web §§ 232, 344), so the character is what
-    /// bounds what that token may do.
+    /// The character the last unknown-text token stood for. Only catcode 13 runs a meaning (tex.web §§ 232, 344),
+    /// so it bounds what that token may do.
     pub last_unknown: Option<char>,
     /// The character of several possible categories the last token met:
     /// the reader may split the path on it and read again.
     pub undecided: Option<char>,
-    /// The class of the typed unknown text a run wrote that the last token
-    /// stands for ([`written_unknown`]).
+    /// The class of the typed unknown text the last token stands for ([`written_unknown`]).
     pub written: Option<(TextClass, bool)>,
-    /// The unknown digit a run wrote that the last token stands for, its
-    /// digits of other categories now: one of them, each as it reads now.
+    /// The unknown digit the last token stands for: one of its digits, each as it reads now.
     pub digit: Option<char>,
-    /// The interval of the written number the last token stands for
-    /// ([`WRITTEN_NUMBER`]). [`Self::written`] is its class where its
-    /// characters read as written, else `None`.
+    /// The interval of the written number the last token stands for ([`WRITTEN_NUMBER`]).
+    /// [`Self::written`] is its class where the characters read as written, else `None`.
     pub number: Option<(i64, i64)>,
-    /// Set by the machine before a read of a file: a line of several choices
-    /// ([`LINE_OR`]) reached within that read gives [`LINE_CHOICE`] and clears
-    /// it, so the reader takes the line apart before any of it is read.
+    /// Set before a file read: a choice line ([`LINE_OR`]) reached in it gives [`LINE_CHOICE`] and clears the flag,
+    /// so the line is taken apart before any of it is read.
     pub choices: bool,
     /// A `^^` after a control word, reduced when the name ended (tex.web
     /// § 356 rewrites the buffer), as [`Mouth::sup_escape_at`] gives it, its position first.
     reduced: Option<(usize, usize, char, bool)>,
     pub file: FileId,
-    /// The `%\satex@…` directives of comments read since the reader last
-    /// took them ([`Directive`]).
+    /// The `%\satex@…` directives read since the reader last took them ([`Directive`]).
     pub directives: Vec<Directive>,
-    /// How each line read to its end since the reader last took them was read.
+    /// Whether each line read since the reader last took them was read to its end.
     pub lines: Vec<LineRead>,
     /// The line being read: where its comment began, the spaces it skipped.
     reading: LineRead,
@@ -2355,13 +2263,9 @@ pub struct Looked {
     pub sym: Sym,
 }
 
-/// How one read of a line went, as `satex lsp`'s incremental plugins ask:
-/// the column its comment began at and the columns (below 129) whose space
-/// it skipped in state N or S without a token (tex.web §§ 347, 354).
-/// All but the text, which [`Mouth::source`] gives: the place as what is left to read.
-/// Field by field, so that [`Clone::clone_from`] writes into the lists a copy already holds:
-/// a command's start state copies the mouth it reads ([`crate::analysis::machine`]'s `Refresh`)
-/// without an allocation.
+/// How one line read went, for `satex lsp`'s incremental plugins: the column its comment began at and the
+/// columns (below 129) whose space was skipped without a token (tex.web §§ 347, 354). The text is [`Mouth::source`].
+/// Fields are cloned in place, so a command's start state copies the mouth without an allocation.
 macro_rules! mouth_clone {
     ($($field:ident)*) => {
         impl Clone for Mouth {
@@ -2420,8 +2324,7 @@ pub struct LineRead {
 /// The text of the [`Directive`] a character of category 15 leaves: no comment can spell it.
 pub const INVALID_CHAR: &str = "\u{1}invalid";
 
-/// A comment `%\satex@<kind><text>`: TeX skips it, satex runs it where it
-/// stands. `text` is the rest of the comment after `\satex@`.
+/// A comment `%\satex@<kind><text>`: TeX skips it, satex runs it in place. `text` follows `\satex@`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Directive {
     pub span: Span,
@@ -2429,8 +2332,7 @@ pub struct Directive {
     pub text: std::rc::Rc<str>,
 }
 
-/// Set once a [`Directive`] was read or loaded in this process. Until then no reader holds
-/// one, and the main loop need not look for one per step.
+/// Set once a [`Directive`] was read or loaded. Until then the main loop need not look for one per step.
 static DIRECTIVES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether some reader may hold a [`Directive`]: false only while none was ever made.
@@ -2454,8 +2356,7 @@ fn directive_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::rc::Rc<
 /// The prefix that makes a comment a [`Directive`].
 pub const DIRECTIVE: &str = "\\satex@";
 
-/// A position a [`Mouth`] can be resumed at: the start of a line, or the
-/// end of the file.
+/// A position a [`Mouth`] can resume at: a line's start, or the end of the file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct LineMark {
     pub pos: usize,
@@ -2465,31 +2366,26 @@ pub struct LineMark {
     pub ended: bool,
 }
 
-/// The character appended to each input line, `\endlinechar` (tex.web § 240).
-/// [`Mouth::next_with`] appends it before tokenizing, which is how a blank
-/// line becomes `\par`.
+/// The character appended to each input line, `\endlinechar` (tex.web § 240). It makes a blank line `\par`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct EndLineChar(pub i32);
 
 impl EndLineChar {
-    /// No value satex could follow: what a line ends with, or whether
-    /// anything is appended, is not known. tex.web has no such state. It
-    /// is the top of the lattice for this parameter.
+    /// No value satex could follow, so whether and what is appended is unknown. tex.web has no such state;
+    /// this is the lattice top.
     pub const UNKNOWN: Self = Self(i32::MIN);
 
     pub fn is_unknown(self) -> bool {
         self.0 == Self::UNKNOWN.0
     }
 
-    /// The character appended, if the value names one (tex.web § 362:
-    /// outside 0..=255 nothing is appended). Ask
-    /// [`EndLineChar::is_unknown`] first, where `None` means not known.
+    /// The character appended, if any (tex.web § 362: outside 0..=255 nothing is). Ask
+    /// [`EndLineChar::is_unknown`] first; `None` also means unknown.
     pub fn char(self) -> Option<char> {
         u8::try_from(self.0).ok().map(char::from)
     }
 
-    /// The join of two values: a line ends the same way on both sides or
-    /// it is not known how it ends.
+    /// The join: a line ends the same way on both sides, else unknown.
     pub fn join(self, other: Self) -> Self {
         if self == other { self } else { Self::UNKNOWN }
     }
@@ -2506,7 +2402,7 @@ impl Mouth {
         Self::shared(src.chars().collect::<Vec<_>>().into(), 0, file)
     }
 
-    /// A mouth reading `src` from `pos` on as if it began there: line 1, state N.
+    /// A mouth reading `src` from `pos` as if it began there: line 1, state N.
     pub fn shared(src: std::rc::Rc<[char]>, pos: usize, file: FileId) -> Self {
         Self {
             src,
@@ -2537,8 +2433,7 @@ impl Mouth {
         (self.pos, end)
     }
 
-    /// At the start of a line a join of build runs left one of several
-    /// ([`LINE_OR`]): those lines, an empty one for no line.
+    /// At a line's start, a join of build runs left one of several choices ([`LINE_OR`]); an empty one is no line.
     pub fn line_choices(&self) -> Option<Vec<String>> {
         if self.state != LineState::New || self.col != 1 {
             return None;
@@ -2548,8 +2443,8 @@ impl Mouth {
         line.contains(&LINE_OR).then(|| line.split(|&c| c == LINE_OR).map(|s| s.iter().collect()).collect())
     }
 
-    /// Whether [`Mouth::next_with`] takes one character next, inside a line, and gives it as a
-    /// letter, other character or space: no escape, no stand-in for text not known, no line's start.
+    /// Whether [`Mouth::next_with`] takes a plain letter, other character or space next: no escape,
+    /// no unknown stand-in, no line start.
     pub fn types_next(&self, cats: &CatcodeTable) -> bool {
         self.col != 1
             && self.force_eof.is_none()
@@ -2565,9 +2460,8 @@ impl Mouth {
             })
     }
 
-    /// The control sequence [`Mouth::next`] would give, where it is a name met before that lies plain
-    /// in this line: no unknown or private character and no `^^` in it or right behind it, and no
-    /// line end that may carry it on. `cats` knows every category.
+    /// The control sequence [`Mouth::next`] would give, if it is a name met before lying plain in this line:
+    /// no unknown or private character, no `^^`, and no line end that may carry it on.
     pub fn looked(&self, cats: &CatcodeTable, it: &Interner) -> Option<Looked> {
         if self.force_eof.is_some() || self.reduced.is_some() || self.line_choices().is_some() {
             return None;
@@ -2609,8 +2503,8 @@ impl Mouth {
         Some(Looked { file: self.file, from: self.pos, end, state, sym })
     }
 
-    /// Whether `n` undelimited arguments (tex.web § 391) lie plain behind the name `l` found, whole in
-    /// its line, each name in them one that `plain` takes or one never met. Reads no token.
+    /// Whether `n` undelimited arguments (tex.web § 391) lie plain behind the name `l` found, whole in its line.
+    /// Reads no token.
     pub fn holds_arguments(
         &self,
         l: Looked,
@@ -2676,9 +2570,8 @@ impl Mouth {
     /// The stand-ins for unknown text are private use characters.
     const PRIVATE: char = '\u{E000}';
 
-    /// Reads on inside a line over the letters and other characters [`Mouth::next`] would give one
-    /// by one, up to the first in `stop`, with the single spaces between them, into `out`. Says how
-    /// many characters besides spaces it read.
+    /// Reads letters and other characters up to the first in `stop` into `out`, with single spaces between them.
+    /// Returns how many characters besides spaces it read.
     pub fn typed_run(&mut self, cats: &CatcodeTable, stop: &str, out: &mut String) -> u32 {
         let known = cats.all_known();
         let typed = |c: &char| {
@@ -2703,8 +2596,7 @@ impl Mouth {
         read
     }
 
-    /// Reads the line at the mouth's place as `text`. The text is copied for
-    /// this mouth alone; the line count stays, so later lines keep their numbers.
+    /// Reads the line at the mouth's place as `text`, copied for this mouth alone. The line count stays.
     pub fn put_line(&mut self, text: &str) {
         let (from, to) = self.line_span();
         let mut chars: Vec<char> = Vec::with_capacity(self.src.len() + text.len());
@@ -2715,14 +2607,13 @@ impl Mouth {
         self.starts = Default::default();
     }
 
-    /// Where the mouth stands, when that is the start of a line or the end
-    /// of the file: a mouth [`Mouth::resumed`] there reads on the same.
+    /// Where the mouth stands, if at a line start or the file end: a [`Mouth::resumed`] there reads on the same.
     /// The source text from `line`:`col` up to where the mouth stands.
     pub fn text_since(&self, line: u32, col: u32) -> String {
         self.chars_since(line, col).iter().collect()
     }
 
-    /// Whether the text read since `line`:`col` holds `text`, with no copy of it.
+    /// Whether the text read since `line`:`col` holds `text`, without a copy.
     pub fn read_since_holds(&self, line: u32, col: u32, text: &str) -> bool {
         let read = self.chars_since(line, col);
         match text.chars().count() {
@@ -2767,10 +2658,8 @@ impl Mouth {
         })
     }
 
-    /// [`Mouth::line_mark`], or the start of the next line when the rest of
-    /// this one makes no token under `cats` (ignored characters, trailing
-    /// spaces, a comment, an end of line that adds nothing): standing there
-    /// reads the same tokens. expl3 code ends every line so.
+    /// [`Mouth::line_mark`], or the next line's start when the rest of this line makes no token under `cats`
+    /// (ignored characters, trailing spaces, a comment): standing there reads the same tokens. expl3 code ends every line so.
     pub fn quiet_line_mark(&self, cats: &CatcodeTable) -> Option<LineMark> {
         if let Some(mark) = self.line_mark() {
             return Some(mark);
@@ -2802,9 +2691,7 @@ impl Mouth {
                 _ => return None,
             }
         }
-        // What the end of the line adds (tex.web § 347): nothing, a space
-        // skipped outside state M, or an end of line dropped in state S
-        // (after a control word: `skip_blanks+car_ret` finishes the line).
+        // What the line end adds (tex.web § 347): nothing, a space outside state M, or nothing in state S.
         let quiet = comment
             || self.line_end.char().is_none_or(|e| match cats.get(e) {
                 Catcode::Ignored | Catcode::Comment | Catcode::Invalid => true,
@@ -2815,8 +2702,7 @@ impl Mouth {
         if !quiet {
             return None;
         }
-        // Where [`Mouth::end_line`] from `at` stands, without a copy of the mouth: asked before
-        // every command ([`crate::analysis::machine::checkpoint`]), a copy was most of its allocations.
+        // Where [`Mouth::end_line`] from `at` stands, without copying the mouth: asked before every command.
         let pos = match (self.src.get(at)?, self.src.get(at + 1)) {
             ('\r', Some('\n')) => at + 2,
             ('\n', _) => at + 1,
@@ -2825,8 +2711,7 @@ impl Mouth {
         Some(LineMark { pos, line: self.line + 1, col: 1, force_eof: self.force_eof, ended: pos >= self.src.len() })
     }
 
-    /// A mouth over the file `src`: its last line ends even without a
-    /// final newline, and gets the `\endlinechar` (tex.web § 31 `input_ln`).
+    /// A mouth over the file `src`: the last line ends even without a newline, and gets `\endlinechar` (tex.web § 31).
     pub fn file(src: &str, file: FileId) -> Self {
         match src.ends_with(['\n', '\r']) || src.is_empty() {
             true if !src.is_empty() => Mouth::new(src, file),
@@ -2842,15 +2727,13 @@ impl Mouth {
         mouth
     }
 
-    /// The line read so far ends its read; one left before its end counts
-    /// as read without a comment, which no incremental plugin trusts.
+    /// A line left before its end counts as read without a comment, which no incremental plugin trusts.
     fn end_read(&mut self, whole: bool) {
         let read = std::mem::take(&mut self.reading);
         self.lines.push(LineRead { line: self.line, comment: read.comment.filter(|_| whole), ..read });
     }
 
-    /// The line being read counts as read up to here, without a comment:
-    /// what a resume at a [`Mouth::quiet_line_mark`] keeps of it.
+    /// The line counts as read up to here, without a comment: what a resume at a [`Mouth::quiet_line_mark`] keeps.
     pub fn note_partial_line(&mut self) {
         if self.col > 1 {
             self.lines.push(LineRead { line: self.line, comment: None, ..self.reading });
@@ -2877,9 +2760,8 @@ impl Mouth {
         }
     }
 
-    /// Where a lookahead that gave back `toks` (in reading order) left this
-    /// mouth as if it stood at the start of their line: read from there
-    /// under `cats`, it reads them and stands as it stands now.
+    /// Where a lookahead that gave back `toks` left this mouth, as if at their line's start: read from there under
+    /// `cats`, it reads them and stands as it stands now.
     pub fn unpeeked(
         &self,
         toks: &[Token],
@@ -2912,17 +2794,14 @@ impl Mouth {
         .then_some(mark)
     }
 
-    /// This mouth standing at `mark` to read its line again: what it read
-    /// of the line so far is read anew.
+    /// This mouth standing at `mark` to read its line again; the line read so far is read anew.
     pub fn rewind(&mut self, mark: LineMark) {
         self.reading = LineRead::default();
         (self.pos, self.line, self.col, self.force_eof) = (mark.pos, mark.line, mark.col, mark.force_eof);
     }
 
-    /// This mouth reading what `fresh` reads, which begins with what this
-    /// one has read so far; else the line where it differs first. A line
-    /// begun counts whole: TeX holds it in its buffer (tex.web § 31), and a
-    /// token read from it looked past its end (`\use` stops at a non-letter).
+    /// This mouth reading what `fresh` reads, which begins with what it has read; else the line where they differ.
+    /// A begun line counts whole: TeX buffers it (tex.web § 31), and a token may look past its end (`\use`).
     pub fn retext(&self, fresh: &Mouth) -> Result<Self, u32> {
         let begun = self.pos > 0 && self.src.get(self.pos - 1).is_some_and(|&c| c != '\n');
         let held = match begun {
@@ -2950,22 +2829,18 @@ impl Mouth {
         self.src.len().saturating_sub(self.pos)
     }
 
-    /// Whether `\endinput` has ended the file at the end of its line.
+    /// Whether `\endinput` ended the file at the end of its line.
     pub fn ending(&self) -> bool {
         self.force_eof.is_some()
     }
 
-    /// Whether the flag `\endinput` set is still waiting for a new line.
-    /// tex.web's `force_eof` is one global, so a file opened before the flag
-    /// fires takes it over (tex.web § 362).
+    /// Whether the `\endinput` flag still waits for a new line. tex.web's `force_eof` is one global (§ 362).
     pub fn pending_eof(&self) -> bool {
         self.force_eof.is_some_and(|line| line >= self.line)
     }
 
-    /// Hand the pending flag to this mouth. A file `start_input` opened
-    /// reads its first line without asking, so it ends after that line. A
-    /// pseudo file asks before its first line, so it yields nothing
-    /// (tex.web § 362, etex.ch § 362).
+    /// Hands the pending flag to this mouth. A file from `start_input` ends after its first line; a pseudo file
+    /// yields nothing (tex.web § 362, etex.ch § 362).
     pub fn inherit_eof(&mut self, asks_first_line: bool) {
         self.force_eof = Some(match asks_first_line {
             true => self.line.saturating_sub(1),
@@ -3015,9 +2890,7 @@ impl Mouth {
         Span::new(self.file, self.line, self.col)
     }
 
-    /// Where TeX's `l.` line stands: a line's end once read leaves TeX on
-    /// that line until it needs the next (tex.web § 362), so just past a
-    /// newline it is the newline's place, not the next line's start.
+    /// Where TeX's `l.` line stands: past a newline it is the newline's line, not the next (tex.web § 362).
     pub fn tex_here(&self) -> Span {
         let ended = self.col == 1 && self.line > 1 && self.pos > 0 && self.src.get(self.pos - 1) == Some(&'\n');
         if !ended {
@@ -3061,10 +2934,8 @@ impl Mouth {
         self.src.get(self.pos + k).copied()
     }
 
-    /// `^^A` / `^^41` notation (tex.web § 352), and the `^^^^0041` and `^^^^^^01f600` of the
-    /// Unicode engines: the character, its width and whether it took the appended
-    /// `\endlinechar`, the last character of the buffer (`^^` ending a line is `^^M`). What it
-    /// gives may begin such a notation itself.
+    /// `^^A` / `^^41` notation (tex.web § 352) and the Unicode engines' `^^^^0041`: the character, its width,
+    /// and whether it took the appended `\endlinechar`. Its output may begin such a notation itself.
     fn sup_escape_at(&self, at: usize, cats: &CatcodeTable) -> Option<(char, usize, bool)> {
         if let Some((p, width, c, appended)) = self.reduced
             && p == at
@@ -3120,8 +2991,7 @@ impl Mouth {
         }
     }
 
-    /// Whether only spaces, which `input_ln` drops (tex.web § 31), stand
-    /// between `at` and the newline.
+    /// Whether only spaces, which `input_ln` drops (tex.web § 31), stand between `at` and the newline.
     fn line_ends_at(&self, at: usize) -> bool {
         self.src[at.min(self.src.len())..].iter().find(|c| **c != ' ').is_some_and(|c| matches!(c, '\n' | '\r'))
     }
@@ -3177,14 +3047,11 @@ impl Mouth {
                 self.take_reduced(width, appended);
                 decoded
             }
-            // An escape character at the end of a line names the appended
-            // `\endlinechar`, or, when none is appended, nothing: the result
-            // is `\csname\endcsname` (tex.web § 354).
+            // An escape at a line's end names the appended `\endlinechar`, or nothing: `\csname\endcsname` (tex.web § 354).
             None if self.line_ends_at(self.pos) => {
                 self.skip_trailing_spaces();
                 self.end_line();
-                // The name is the character the line ends with, which is
-                // not known here (tex.web § 240).
+                // The name is the line's last character, not known here (tex.web § 240).
                 if self.line_end.is_unknown() {
                     self.state = LineState::Middle;
                     return Some(it.intern(UNKNOWN_CS));
@@ -3198,8 +3065,7 @@ impl Mouth {
             }
             None => self.bump()?,
         };
-        // Whether the name is this one character or goes on is the category
-        // of `first`, which is not known: the name is not either.
+        // Whether the name goes on depends on `first`'s unknown category.
         if cats.is_unknown(first) || first == UNKNOWN_ANY {
             self.state = LineState::Middle;
             self.undecided = Some(first);
@@ -3212,17 +3078,14 @@ impl Mouth {
         }
         let mut name = String::from(first);
         while let Some(c) = self.peek_at(0) {
-            // The end of the line first: its trailing spaces and newline are no text, whatever
-            // their category.
+            // A line's trailing spaces and newline are no text, whatever their category.
             if matches!(c, ' ' | '\n' | '\r') && self.line_ends_at(self.pos) {
-                // Whether the appended character carries the name on is not known, so the
-                // name is not either.
+                // Whether the appended character carries the name on is not known.
                 if self.line_end.is_unknown() {
                     self.state = LineState::Middle;
                     return Some(it.intern(UNKNOWN_CS));
                 }
-                // The appended `\endlinechar` is the buffer's last character: a letter ends
-                // the name (tex.web § 356).
+                // The appended `\endlinechar` is the buffer's last character: a letter ends the name (tex.web § 356).
                 if let Some(appended) = self.line_end.char().filter(|a| cats.get(*a) == Catcode::Letter) {
                     self.skip_trailing_spaces();
                     self.end_line();
@@ -3262,7 +3125,7 @@ impl Mouth {
         self.next_with(cats, it, EndLineChar::default())
     }
 
-    /// `end_line` is appended to each line; if not `Eol`, produces that category instead.
+    /// `end_line` is appended to each line; if not `Eol`, it gives that category instead.
     pub fn next_with(&mut self, cats: &CatcodeTable, it: &mut Interner, end_line: EndLineChar) -> Option<Token> {
         let begun = self.line;
         loop {
@@ -3289,27 +3152,21 @@ impl Mouth {
                 }
                 None => (self.bump()?, true),
             };
-            // A line of the file ends where the file says, whatever the
-            // catcode of character 10 or 13; what TeX sees there is the
-            // appended `\endlinechar` (tex.web § 362). `^^J` written out is
-            // an ordinary character, of category 12 in LaTeX.
+            // A line ends where the file says, whatever the catcode of 10 or 13: TeX sees the appended
+            // `\endlinechar` (tex.web § 362). A written `^^J` is an ordinary character.
             let cat = match written && (c == '\n' || c == '\r') {
                 true => Catcode::Eol,
                 false => cats.get(c),
             };
-            // A category satex could not follow: what this character does to
-            // the input is not known, so it stands for text that is not.
+            // An unknown category: this character's effect on the input is unknown, so it stands for unknown text.
             if cat != Catcode::Eol && cats.is_unknown(c) {
                 self.state = LineState::Middle;
                 self.last_unknown = Some(c);
                 self.undecided = Some(c);
                 return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
             }
-            // Text a run wrote to a file it did not know: the same unknown
-            // text read back where the categories it was written in hold
-            // now (tex.web § 343), else any text.
-            // A number a run wrote in an interval: unknown digits of that interval
-            // where digits (and a sign) read as written, else any text.
+            // Unknown text a run wrote reads back as that text where its categories still hold (tex.web § 343),
+            // else as any text. A written number reads as unknown digits of its interval likewise.
             if written && c == WRITTEN_NUMBER {
                 self.state = LineState::Middle;
                 let read = read_written_number(&self.src[self.pos..]);
@@ -3323,14 +3180,13 @@ impl Mouth {
                 self.number = read.map(|r| r.0);
                 return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
             }
-            // A choice of lines no reader resolved (in a line read whole): any text.
+            // An unresolved line choice (read whole) is any text.
             if c == UNKNOWN_ANY || written && (c == LINE_OR || written_class(c).is_some()) {
                 self.state = LineState::Middle;
                 self.written = written_class(c).filter(|&(class, _)| reads_as_written(cats, class));
                 return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
             }
-            // One unknown digit the run wrote: a digit where every digit it
-            // stands for is of category 12 now.
+            // An unknown digit the run wrote is a digit where all its candidates are category 12 now.
             if written && is_unknown_digit(c) {
                 self.state = LineState::Middle;
                 if !reads_as_written(cats, TextClass::DIGIT) {
@@ -3344,7 +3200,7 @@ impl Mouth {
             }
             match cat {
                 Catcode::Ignored => continue,
-                // tex.web § 346: skipped, after an error the machine raises where it runs the directives
+                // tex.web § 346: skipped after an error the machine raises where it runs directives
                 Catcode::Invalid => {
                     self.directives.push(Directive::new(span, INVALID_CHAR.into()));
                     continue;
@@ -3363,7 +3219,7 @@ impl Mouth {
                     self.state = LineState::New;
                     continue;
                 }
-                // tex.web § 348: the rest of the line goes, and the state alone says what is left.
+                // tex.web § 348: the rest of the line goes; the state alone says what is left.
                 Catcode::Eol if !(written && matches!(c, '\n' | '\r')) => {
                     while self.peek_at(0).is_some_and(|n| !matches!(n, '\n' | '\r')) {
                         self.bump();
@@ -3379,8 +3235,7 @@ impl Mouth {
                     if c == '\r' && self.peek_at(0) == Some('\n') {
                         self.bump();
                     }
-                    // What the line ends with is not known, so what it puts
-                    // in the input is text that is not (tex.web § 240).
+                    // The line's end is unknown, so what it adds is unknown text (tex.web § 240).
                     if self.line_end.is_unknown() {
                         self.state = LineState::New;
                         return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
@@ -3396,14 +3251,12 @@ impl Mouth {
                         let state = std::mem::replace(&mut self.state, LineState::New);
                         match cats.get(appended) {
                             Catcode::Ignored | Catcode::Comment | Catcode::Invalid => continue,
-                            // tex.web § 348: a character of category 10 is a
-                            // space token, character code 32, and only in
-                            // state M; in states N and S it is skipped.
+                            // tex.web § 348: a category 10 character is a space token only in state M.
                             Catcode::Space if state == LineState::Middle => {
                                 return Some(Token::new(Tok::Chr(' ', Catcode::Space), span));
                             }
                             Catcode::Space => continue,
-                            // tex.web § 354: nothing follows it, so the name is empty.
+                            // tex.web § 354: nothing follows, so the name is empty.
                             Catcode::Escape => return Some(Token::new(Tok::Cs(it.intern("")), span)),
                             cat => return Some(Token::new(Tok::Chr(appended, cat), span)),
                         }
@@ -3453,13 +3306,11 @@ impl Mouth {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ParamItem {
     Lit(Tok),
-    /// `#n` with the token that stood for `#`: tex.web § 476 keeps its
-    /// character (`match_token+cur_chr`), and § 508 compares it.
+    /// `#n` with the token that stood for `#`: tex.web § 476 keeps its character, and § 508 compares it.
     Param(u8, Tok),
 }
 
-/// The `#1,#2.` part of a `\def`'s parameter text, matched against the call
-/// to bind arguments before [`MacroDef::replacement_text`] is substituted.
+/// The `#1,#2.` part of a `\def`'s parameter text, matched against a call to bind arguments.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct ParameterText {
     pub items: Vec<ParamItem>,
@@ -3469,15 +3320,13 @@ pub struct ParameterText {
 }
 
 impl ParameterText {
-    /// `mark` says which control sequences stand for `#` here, as in
-    /// [`parameterize`].
+    /// `mark` names the control sequences standing for `#`, as in [`parameterize`].
     pub fn from_tokens(toks: &[Token], mark: impl Fn(Sym) -> bool) -> ParameterText {
         Self::parse(toks, mark).0
     }
 
-    /// [`Self::from_tokens`], with the first `#` whose number is not the next
-    /// one (tex.web § 476: "Parameters must be numbered consecutively", or
-    /// past nine "You already have nine parameters").
+    /// [`Self::from_tokens`], with the first `#` whose number is not the next one (tex.web § 476: "Parameters must
+    /// be numbered consecutively", or past nine "You already have nine parameters").
     pub fn parse(toks: &[Token], mark: impl Fn(Sym) -> bool) -> (ParameterText, Option<Span>) {
         let mut misnumbered = None;
         let mut items = Vec::new();
@@ -3495,9 +3344,7 @@ impl ParameterText {
                         i += 1;
                         continue;
                     }
-                    // tex.web § 479: the parameters are numbered as they
-                    // come, whatever digit stands there. The digit is read
-                    // only when it is the one expected.
+                    // tex.web § 479: parameters are numbered as they come; a digit is read only when expected.
                     Some(Tok::Chr(d, Catcode::Other))
                         if d.is_ascii_digit() && d as u8 - b'0' == arity + 1 && arity < 9 =>
                     {
@@ -3506,11 +3353,8 @@ impl ParameterText {
                         i += 2;
                         continue;
                     }
-                    // "Parameters must be numbered consecutively": a token
-                    // that is not the next number goes back and is read on,
-                    // while the parameter takes the number it should have
-                    // had. Past nine, "You already have nine parameters"
-                    // drops the `#` and the token read with it.
+                    // A token that is not the next number goes back and is read on; the parameter takes the
+                    // expected number. Past nine, the `#` and the token read with it are dropped.
                     Some(_) => {
                         misnumbered = misnumbered.or(Some(t.span));
                         if arity < 9 {
@@ -3552,8 +3396,7 @@ impl ParameterText {
     }
 }
 
-/// One argument type from an xparse argument specification (`m`, `o`, `s`,
-/// …), the vocabulary `\NewDocumentCommand` reads its arguments with.
+/// One xparse argument type (`m`, `o`, `s`, …), as `\NewDocumentCommand` reads its arguments.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ArgType {
     Mandatory,
@@ -3571,8 +3414,7 @@ pub enum ArgType {
     Until(String),
     /// Text a `\def`'s parameter text requires before its first argument.
     Literal(String),
-    /// A keyword TeX's scanners accept here, with the quantity it takes:
-    /// `\hbox to ⟨dimen⟩`, `\hskip … plus ⟨dimen⟩`, the `=` of `\count0=`.
+    /// A keyword TeX's scanners accept, with the quantity it takes: `\hbox to ⟨dimen⟩`, the `=` of `\count0=`.
     Keyword {
         word: String,
         value: Option<String>,
@@ -3581,9 +3423,7 @@ pub enum ArgType {
     Quantity(String),
 }
 
-/// An xparse argument signature: the list of [`ArgType`]s a
-/// `\NewDocumentCommand`-family macro reads its arguments with.
-/// [`MacroDef::arg_spec`] carries one when the macro came from that layer.
+/// An xparse signature: the [`ArgType`]s a `\NewDocumentCommand`-family macro reads. See [`MacroDef::arg_spec`].
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct ArgSpec {
     pub items: Vec<ArgType>,
@@ -3591,9 +3431,7 @@ pub struct ArgSpec {
 }
 
 impl ArgSpec {
-    /// A `\def` whose parameter text has delimiters reads exactly that
-    /// (tex.web §§ 391-399): each `#n` is undelimited or runs to the text
-    /// after it. `None` for a parameter text of bare `#n`s.
+    /// A `\def` with delimiters reads exactly that (tex.web §§ 391-399). `None` for bare `#n`s.
     pub fn from_parameter_text(text: &ParameterText, interner: &Interner) -> Option<ArgSpec> {
         if !text.brace_end && !text.items.iter().any(|i| matches!(i, ParamItem::Lit(_))) {
             return None;
@@ -3636,7 +3474,7 @@ impl ArgSpec {
     }
 }
 
-/// expl3 name signature gives arity per letter; `p`, `w`, `D` are unpredictable (interface3).
+/// The expl3 name signature gives the arity per letter; `p`, `w`, `D` are unpredictable (interface3).
 pub fn expl3_arity(name: &str) -> Option<u8> {
     const ARGUMENT_TYPES: &str = "NncVvoxefTF";
     const UNPREDICTABLE: &str = "pwD";
@@ -3652,9 +3490,8 @@ pub fn expl3_arity(name: &str) -> Option<u8> {
 }
 
 named_enum! {
-    /// Which TeX register kind a `\countdef`-style name addresses: count, dimen,
-    /// skip, muskip, toks, box, or a read/write stream. [`Meaning::Register`]
-    /// pairs it with the register number.
+    /// The register kind a `\countdef`-style name addresses: count, dimen, skip, muskip, toks, box or a stream.
+    /// [`Meaning::Register`] pairs it with the number.
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
     pub enum RegKind {
         Count => "count",
@@ -3667,14 +3504,11 @@ named_enum! {
         Box => "box",
         Read => "read",
         Write => "write",
-        /// `\chardef` and `\mathchardef`: a constant, not a register, whose
-        /// number is its value (tex.web § 1224). The two are different
-        /// meanings, so `\ifx` tells them apart.
+        /// `\chardef` and `\mathchardef`: constants, not registers, whose number is the value (tex.web § 1224).
+        /// `\ifx` tells them apart.
         Char => "char",
         MathChar => "mathchar",
-        /// `\Umathchardef` and `\Umathcharnumdef`: a `\Umathchar` constant,
-        /// which `\ifx` and `\meaning` tell from a `\mathchar` one (XeTeX
-        /// reference; LuaTeX manual, "Math").
+        /// `\Umathchardef` and `\Umathcharnumdef`: `\Umathchar` constants, told from `\mathchar` ones by `\ifx`.
         UMathChar => "Umathchar",
     }
 }
@@ -3686,21 +3520,16 @@ impl RegKind {
     }
 }
 
-/// The number of a register allocated by a modeled `\newcount` and its
-/// relatives, which satex does not number: its value lives on its own name
-/// rather than on the numbered register.
+/// The number of a register from `\newcount` and kin. satex does not number these: the value lives on the name.
 pub const UNNUMBERED: u16 = u16::MAX;
 
-/// A macro's replacement text. One from a format is decoded where it is first read: a document
-/// reads few of the kernel's.
+/// A macro's replacement text. A format's text is decoded on first read, since a document reads few of them.
 #[derive(Clone)]
 pub struct Body {
     made: std::cell::OnceCell<Rc<[Token]>>,
-    /// The format's texts, each packed for itself ([`codec::pack`]), where this one begins, and
-    /// the name it defined there.
+    /// The format's packed texts ([`codec::pack`]), where this one begins, and the name it defined.
     stored: Option<(Rc<Stored>, u32, Sym)>,
-    /// [`codec::text_digest`] of it where no token stands in a file of the project: the same for
-    /// every reader then. 0 where no one asked yet.
+    /// [`codec::text_digest`] where no token stands in a project file, so it is the same for every reader. 0 if unasked.
     digest: std::cell::Cell<u64>,
 }
 
@@ -3735,7 +3564,7 @@ impl Body {
         self.digest.set(digest);
     }
 
-    /// The digests stored beside the format's texts hold in this run, which names its files alike.
+    /// Whether the stored digests hold in this run, which names files alike.
     pub(crate) fn trust_digests(&self) {
         if let Some((of, ..)) = &self.stored {
             of.named.set(true);
@@ -3825,9 +3654,8 @@ impl<'de> Deserialize<'de> for Body {
     }
 }
 
-/// The compiled meaning of a macro: [`ParameterText`] to match, replacement
-/// [`Token`]s to substitute into, and the `\long`/`\outer`/`\protected`
-/// prefixes tex.web tracks per definition. [`Meaning::Macro`] wraps one.
+/// A compiled macro: the [`ParameterText`] to match, the replacement [`Token`]s, and the `\long`/`\outer`/`\protected`
+/// prefixes tex.web tracks per definition. [`Meaning::Macro`] wraps it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MacroDef {
     pub parameter_text: ParameterText,
@@ -3849,16 +3677,14 @@ impl MacroDef {
         self.arg_spec.as_ref().map_or(self.parameter_text.arity, ArgSpec::arity)
     }
 
-    /// How many undelimited parameters the macro takes, when that is all its
-    /// parameter text is: `\def\x#1#2` and `\newcommand\x[2]` read the
-    /// same arguments.
+    /// How many undelimited parameters the macro takes, if that is all its parameter text is:
+    /// `\def\x#1#2` and `\newcommand\x[2]` read the same arguments.
     fn undelimited(&self) -> Option<u8> {
         match &self.arg_spec {
             Some(spec) => spec.items.iter().all(|item| *item == ArgType::Mandatory).then(|| spec.arity()),
             None => {
                 let text = &self.parameter_text;
-                // `\newcommand` writes its parameters with `#`; another
-                // parameter character makes another macro (tex.web § 508).
+                // Another parameter character makes another macro (tex.web § 508).
                 let hash = |item: &ParamItem| matches!(item, ParamItem::Param(_, Tok::Chr('#', _)));
                 (!text.brace_end && text.items.iter().all(hash)).then_some(text.arity)
             }
@@ -3866,9 +3692,8 @@ impl MacroDef {
     }
 }
 
-/// tex.web § 507: `\ifx` compares two macros by their prefixes, parameter
-/// text and replacement text. How satex came to record the parameters is
-/// not part of the meaning.
+/// tex.web § 507: `\ifx` compares macros by prefixes, parameter text and replacement text. How the parameters
+/// were recorded is not part of the meaning.
 impl PartialEq for MacroDef {
     fn eq(&self, other: &Self) -> bool {
         let same_parameters = match (self.undelimited(), other.undelimited()) {
@@ -3883,9 +3708,8 @@ impl PartialEq for MacroDef {
     }
 }
 
-/// What a control sequence currently means: undefined, a [`Primitive`], a
-/// [`MacroDef`], a `\let`-to-character, a register, or merely known to exist.
-/// [`Env`](crate::engine::env::Env) maps every [`Sym`] to one; `\let` copies it.
+/// What a control sequence means: undefined, a [`Primitive`], a [`MacroDef`], a character, a register, or
+/// known-to-exist. [`Env`](crate::engine::env::Env) maps every [`Sym`] to one; `\let` copies it.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Meaning {
     Undefined,
@@ -3895,7 +3719,7 @@ pub enum Meaning {
     Char(char, Catcode),
     /// `\countdef\foo=12` and friends — a named register.
     Register(RegKind, u16),
-    /// The abstract top element: we know the name is defined, not what it is.
+    /// The top element: the name is defined, but not as what.
     Unknown,
 }
 
@@ -3934,9 +3758,7 @@ impl Meaning {
     }
 }
 
-/// A control sequence's name as written (`\foo`, `foo`) without its escape:
-/// at most one backslash goes, so `\\` names the control symbol `\\`, never
-/// the null control sequence.
+/// A control sequence name as written (`\foo`, `foo`): at most one backslash goes, so `\\` is the control symbol `\\`.
 pub fn bare_name(name: &str) -> &str {
     name.strip_prefix('\\').filter(|rest| !rest.is_empty()).unwrap_or(name)
 }
@@ -3945,10 +3767,8 @@ pub fn bare_name(name: &str) -> &str {
 mod register_names {
     use super::*;
 
-    /// Intuition: a format keeps its names' index, so a run finds them without hashing each
-    /// anew. Pins that it is the index those names would get, so every name is found and a new
-    /// one gets the next number, and that one which is not is refused: a search in a full or a
-    /// foreign index would not end or find the wrong name.
+    /// Intuition: a format keeps its names' index, so a run finds them without rehashing.
+    /// Pins that every name is found, a new one gets the next number, and a full or foreign index is refused.
     #[test]
     fn a_table_read_with_its_index_finds_every_name() {
         #[derive(serde::Serialize, serde::Deserialize)]
@@ -3968,9 +3788,8 @@ mod register_names {
         }
     }
 
-    /// Intuition: `explain` lists the names a call creates. A byte that is no UTF-8 is read as
-    /// U+FFFD, which prints as a broken box; a name shows it as TeX writes a character, `^^^^fffd`.
-    /// Bug pinned: `explain '\\pause'` listed a bare replacement character.
+    /// Intuition: `explain` lists the names a call creates. A non-UTF-8 byte shows as `^^^^fffd`, not a bare
+    /// replacement character (bug: `explain '\\pause'` listed one).
     #[test]
     fn a_name_with_the_replacement_character_shows_it_escaped() {
         let mut interner = Interner::default();
@@ -3980,11 +3799,8 @@ mod register_names {
         assert_eq!(interner.cs(active), "^^^^fffd");
     }
 
-    /// A register's name is formatted and interned once, then found by its key: the kind tells
-    /// `\count5` from `\dimen5`, negative and huge numbers are keys like any, and a copy made
-    /// before a register was named does not know it (keys are the copy's own). Whether a name is a
-    /// register's is told by its text: bug pinned: one read from a cache was none, so the check of a
-    /// package's key stopped every development build that loaded tikz.
+    /// A register's name is interned once and found by its key; the kind tells `\count5` from `\dimen5`.
+    /// Whether a name is a register is told by its text: a cached name once read as none, breaking builds that loaded tikz.
     #[test]
     fn a_register_is_named_once_and_found_by_kind_and_number() {
         let mut a = Interner::default();
@@ -4025,9 +3841,8 @@ mod quiet_marks {
         mouth.quiet_line_mark(&cats).map(|m| (m.line, m.col))
     }
 
-    /// After a control word TeX skips blanks, and the end of the line with them (tex.web § 347):
-    /// a line that ends in one reads on at the next line's start. Without this a document whose
-    /// lines are commands (`\Blinddocument` thirty times) had no place for a checkpoint in its body.
+    /// After a control word TeX skips blanks, and the line end with them (tex.web § 347), so a line ends at the next
+    /// line's start. Without this, a body of command lines had no checkpoint place.
     #[test]
     fn a_line_ending_in_a_control_word_marks_the_next_line() {
         let after = |src: &str, tokens: usize| {
@@ -4039,7 +3854,7 @@ mod quiet_marks {
         };
         assert_eq!(after("\\x\n\\y\n", 1), Some((2, 1)));
         assert_eq!(after("\\x  \n\\y\n", 1), Some((2, 1)));
-        // After a group's end the line's end is a space, after a control symbol too.
+        // After a group's end or a control symbol, the line's end is a space.
         assert_eq!(after("\\x{}\n\\y\n", 3), None);
         assert_eq!(after("\\x\\,\n\\y\n", 2), None);
     }
@@ -4080,10 +3895,8 @@ mod quiet_marks {
 mod from_names {
     use super::*;
 
-    /// A stored name list numbers its names as interning them one by one
-    /// does, a repeat keeping its first symbol, and new names go on after
-    /// them: the kernel cache's interner is built in one table, not folded
-    /// name by name.
+    /// A stored name list numbers names as interning them one by one does, a repeat keeping its first symbol.
+    /// New names follow: the kernel cache's interner is built in one table, not folded name by name.
     #[test]
     fn a_stored_name_list_numbers_like_interning_it() {
         let names: Vec<String> = (0..3000).map(|i| format!("n{}", i % 2500)).collect();
@@ -4102,9 +3915,8 @@ mod from_names {
 mod interner_tests {
     use super::*;
 
-    /// Intuition: two runs number their names alike up to the first one they number apart.
-    /// Pins [`Interner::alike`], which carrying the scope rows over an edit asks instead of
-    /// comparing every name's text: a copy shares its strings, a fresh table compares by text.
+    /// Intuition: two runs number names alike up to the first they number apart. Pins [`Interner::alike`], which
+    /// scope rows use instead of comparing every name's text.
     #[test]
     fn interners_number_names_alike_up_to_the_first_they_number_apart() {
         let mut a = Interner::from_names::<String>(vec!["x".into(), "y".into()]);
@@ -4124,11 +3936,8 @@ mod interner_tests {
 mod keyed_tests {
     use super::*;
 
-    /// Intuition: a key names the symbol interning its name gives, in every copy of the
-    /// table, also in copies that numbered other names since and in a table rebuilt from
-    /// its names (where the keys are gone). Pins [`Interner::keyed`]: the per-character
-    /// font and code reads now skip formatting their names, and a stale symbol after a
-    /// checkpoint swapped the table would read another key's value.
+    /// Intuition: a key names the symbol its name interns to, in every copy and in a rebuilt table (keys gone).
+    /// Pins [`Interner::keyed`]: a stale symbol after a checkpoint swap would read another key's value.
     #[test]
     fn a_key_names_what_interning_its_name_gives_in_every_copy() {
         let key = |n| (KeyKind::FontField, StaticText("size"), n);
@@ -4143,10 +3952,10 @@ mod keyed_tests {
         assert_eq!(b.keyed(key(1), None, name(1)), first);
         let mut rebuilt = Interner::from_names(a.names().iter().map(|n| n.to_string()).collect());
         assert_eq!(rebuilt.keyed(key(2), None, name(2)), a.keyed(key(2), None, name(2)));
-        // An equal text elsewhere is another key for the same name.
+        // An equal text elsewhere is a second entry for the same name.
         let other: &'static str = Box::leak(String::from("size").into_boxed_str());
         assert_eq!(a.keyed((KeyKind::FontField, StaticText(other), 1), None, name(1)), first);
-        // A cell holds its name in copies that went on apart, each adding its own cells.
+        // Each copy adds its own cells; a cell holds its name.
         let in_cell = a.keyed(key(3), Some((2, 3)), name(3));
         let mut d = a.clone();
         assert_eq!(d.keyed(key(4), Some((2, 4)), name(4)), d.lookup("font4.size").unwrap());
@@ -4168,10 +3977,8 @@ mod keyed_tests {
 mod text_since_tests {
     use super::{Catcode, CatcodeTable, Interner, LineState, Mouth, Tok};
 
-    /// Intuition: reading a run of words at once is only a faster way to read its characters. Pins that
-    /// [`Mouth::typed_run`], asked at every place it may be, gives the characters and the place that
-    /// [`Mouth::next`] gives one by one: at `^^41`, comments, double and trailing spaces, tabs, marks to stop at,
-    /// characters of any size and one whose category is not known.
+    /// Intuition: reading a run of words at once is a faster way to read its characters. Pins that
+    /// [`Mouth::typed_run`] gives what [`Mouth::next`] gives one by one, also at `^^41`, comments and spaces.
     #[test]
     fn a_typed_run_reads_what_the_mouth_reads() {
         let text = "ab  cd e \n x=y, z^^41b% no\n\n  \\foo bär \u{4e2d}{g}\th?i\r\nlast  one";
@@ -4237,9 +4044,8 @@ mod text_since_tests {
 mod quick_test_tests {
     use super::*;
 
-    /// Intuition: every saved start and every kept call compares whole tables, so the compare takes
-    /// all entries at once, with no early end. Pins a table that differs in one entry only, at
-    /// either end or between, taken for its equal: a path would go on with another's catcodes.
+    /// Intuition: saved starts and kept calls compare whole tables, all entries at once. Pins that a table differing
+    /// in one entry, at either end or between, is not taken for equal: a path would run with another's catcodes.
     #[test]
     fn tables_that_differ_in_one_entry_are_not_equal() {
         let table = CatcodeTable::default();
@@ -4254,8 +4060,8 @@ mod quick_test_tests {
         }
     }
 
-    /// Intuition: each character read is asked whether it stands for an unknown one, so most are
-    /// told apart by their code's size. Pins a stand-in below that bound, read as a plain character.
+    /// Intuition: a character is asked whether it stands for an unknown one by its code's size. Pins that a
+    /// stand-in below that bound reads as a plain character.
     #[test]
     fn every_stand_in_is_an_unknown_char() {
         for c in (0..=char::MAX as u32).filter_map(char::from_u32) {
@@ -4289,10 +4095,8 @@ mod token_texts {
         a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.tok == b.tok && a.span == b.span)
     }
 
-    /// Intuition: a text is stored as one byte string, each place as a step from the last one.
-    /// Pins that every token comes back with its own place, also where the column runs backwards,
-    /// carries a tag or the file changes, and that no shorter or longer string passes for a text:
-    /// a place read wrong would show in a finding only where a cache was served.
+    /// Intuition: a text is one byte string, each place a step from the last. Pins that every token comes back with
+    /// its own place, also where the column runs backwards or the file changes.
     #[test]
     fn a_text_is_read_back_as_written_and_never_from_a_part() {
         let text = text();
@@ -4310,9 +4114,8 @@ mod token_texts {
         assert!(postcard::from_bytes::<Text>(&long).is_err());
     }
 
-    /// Intuition: a cache numbers names and files in tables of its own, in the order the text
-    /// meets them, so a run that numbers them otherwise reads the same text. A place that moved
-    /// is read where it stands now.
+    /// Intuition: a cache numbers names and files in its own tables, so a run numbering them otherwise reads the same text.
+    /// A place that moved is read where it stands now.
     #[test]
     fn a_text_is_renumbered_by_the_tables_of_the_run_that_reads_it() {
         let text = text();
@@ -4335,9 +4138,8 @@ mod token_texts {
         assert_eq!((back[0].span, back[1].span.col), (now, 3));
     }
 
-    /// Intuition: the digest of a text a cache was recorded under is compared with the one here:
-    /// it must not depend on how this run numbers names and files, must change with every name,
-    /// character and place, and must not change where a project's own text only moved.
+    /// Intuition: a recorded digest is compared with this run's: it must not depend on numbering, must change with
+    /// every name, character and place, and must not change where a project's own text only moved.
     #[test]
     fn a_digest_depends_on_names_and_places_and_not_on_numbers() {
         let digest = |names: &[&str], files: &[&str], own: bool, text: &[(Tok, Span)]| {
@@ -4367,9 +4169,8 @@ mod token_texts {
         assert_eq!(moved(9).1, [at(0, 9, 1)]);
     }
 
-    /// Intuition: a macro's digest is kept once asked for, under the names the run gives its
-    /// files. Pins that a digest under other names reads the text again: two equal texts, one
-    /// digested before and one not, would differ (a build cut in two and the same build in one).
+    /// Intuition: a macro's digest is kept under the names the run gives its files. Pins that other names digest the
+    /// text again, so a build cut in two digests like the same build in one.
     #[test]
     fn a_kept_digest_answers_only_where_files_are_named_as_by_the_run() {
         let span = Span { file: 0, line: 1, col: 1 };

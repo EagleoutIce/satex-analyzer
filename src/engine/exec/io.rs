@@ -12,15 +12,15 @@ impl Machine<'_> {
         self.load(&name, kind, span, Vec::new(), None);
     }
 
-    /// `\write⟨number⟩{…}` (tex.web § 1350): text is expanded when written, at
-    /// once after `\immediate` (tex.web § 1375), else at shipout (§ 1370),
-    /// a whatsit till then. Stream 18 is the shell, run only with shell escape.
+    /// `\write⟨number⟩{…}` (tex.web § 1350): expanded at once after `\immediate`
+    /// (§ 1375), else at shipout (§ 1370), a whatsit till then. Stream 18 is the shell,
+    /// run only with shell escape.
     pub(super) fn write_stream(&mut self, span: Span) {
         let immediate = std::mem::take(&mut self.prefixes.immediate);
         let stream = self.scan_number();
         let text = self.read_general_text();
         if !immediate {
-            // What the call records: its text as a shipout now would expand it.
+            // The text as a shipout now would expand it.
             let shown = crate::analysis::observe::shipped_later(self, &text);
             return self.written(WriteText {
                 stream,
@@ -38,9 +38,9 @@ impl Machine<'_> {
         self.write_text(stream, text, Some(prints), span);
     }
 
-    /// The text of a `\write` expanded as it is written (tex.web § 1370): in no mode, on no
-    /// list, and up to the `}` after it. One that expansion took or made before it is the
-    /// "Unbalanced write command", which writes what stands before it (§ 1371).
+    /// Expands a `\write` text as it is written (tex.web § 1370): in no mode, on no list,
+    /// up to the `}`. A `}` taken or made early is "Unbalanced write command" and writes
+    /// the text before it (§ 1371).
     pub(crate) fn expand_write(&mut self, text: &[Token], span: Span) -> Option<Vec<Token>> {
         use crate::engine::mode::{Last, Modes, Natural, TAIL};
         let empty = Natural { tail: [Last::Empty; TAIL], ..Natural::default() };
@@ -50,7 +50,7 @@ impl Machine<'_> {
         let mut out = self.expand_tokens(text.iter().copied().chain([end]).collect());
         self.mode = mode;
         self.natural.set_aside(list);
-        // A run that stopped (a prefix handed on, a limit) reads no more, so no brace is missing.
+        // A stopped run reads no more, so no brace is missing.
         if self.halted || self.out.exhausted {
             return Some(out);
         }
@@ -63,7 +63,7 @@ impl Machine<'_> {
             found => {
                 let text = "Unbalanced write command";
                 self.diagnose(Severity::Warning, "unbalanced-write", span, text.into());
-                // The `}` was taken, so the scan ran into `\endwrite`: a fatal error.
+                // The `}` was taken: the scan ran into `\endwrite`, a fatal error.
                 self.halted |= found.is_none() && self.surely_run();
                 out.truncate(found?);
             }
@@ -71,10 +71,9 @@ impl Machine<'_> {
         Some(out)
     }
 
-    /// An expanded `\write` text written now, recorded when `immediate`, with where the
-    /// input line is printed in it. One
-    /// of several texts: now, a path per text, so the file holds it exactly;
-    /// at shipout, a write per text, the files joined.
+    /// Writes an expanded `\write` text. Now (`immediate`), it records where the input line
+    /// is printed in it. Several texts: now a path per text, so each is held exactly; at
+    /// shipout a write per text, the files joined.
     pub(crate) fn write_text(
         &mut self,
         number: Option<i64>,
@@ -115,7 +114,7 @@ impl Machine<'_> {
         let file = self.as_written(&text);
         let line = crate::engine::tex::detokenize_in(&file, &self.out.interner, escape, &self.catcodes, to);
         let Some(prints) = immediate else { return self.write_line(number, &line) };
-        // Where the line stands in what is printed: TeX prints from left to right.
+        // Where the line stands in the print: TeX prints left to right.
         let place = |&(at, len): &(u32, u32)| {
             let (from, end) = (at as usize, (at + len) as usize);
             let before =
@@ -180,8 +179,8 @@ impl Machine<'_> {
     pub(super) fn as_written(&mut self, text: &[Token]) -> Vec<Token> {
         let syms = self.typed_syms();
         let typed = crate::engine::env::typed!(self, syms);
-        // A whole number of typed digits (no slice of one): its interval, so a
-        // rerun reads the number it may be, not any digits.
+        // A whole typed number (no slice of one) keeps its interval, so a rerun
+        // reads the number it may be.
         let number = |t: &Token| {
             let sym = t.cs()?;
             let name = self.name(sym).strip_prefix(crate::engine::scan::TYPED_DIGITS)?;
@@ -211,8 +210,8 @@ impl Machine<'_> {
     pub(super) fn write_facts(&mut self, number: Option<i64>, text: &[Token], immediate: bool, span: Span) {
         crate::analysis::observe::write(self, text, number.unwrap_or(-1));
         let (tokens, text) = (text, self.text_of(text));
-        // An unpinned stream may be the shell or a file the run opened, so both
-        // are recorded. The log case writes nothing read back.
+        // An unpinned stream may be the shell or an open file: both are recorded.
+        // The log case writes nothing read back.
         let Some(stream) = number else {
             self.diagnose(
                 Severity::Imprecision,
@@ -227,8 +226,7 @@ impl Machine<'_> {
             self.occurrence_in(OccKind::ShellEscape, text, label, span, &context);
             return;
         };
-        // tex.web § 1370: a stream not open writes to terminal and log. That is a
-        // message.
+        // tex.web § 1370: a closed stream writes to the terminal and log, a message.
         let open = (0..128).contains(&stream) && self.write_open(stream) != Some(false);
         if immediate && stream != 18 && !open {
             let text = self.terminal_text(tokens);
@@ -263,8 +261,8 @@ impl Machine<'_> {
             Some(_) => Some(base.join(name.trim())),
             None => self.resolver_mut().resolve(&name, LoadKind::Input, &base),
         };
-        // The file takes its number in the run's table where its text is first read, not here:
-        // a build file missing at the first run's `\openin` numbers alike in every run.
+        // The file takes its table number where its text is first read, not here, so a
+        // build file missing at the first run's `\openin` numbers alike in every run.
         if let Some(path) = &path {
             self.note_opened(&path.display().to_string());
             if let Some(stream) = stream {
@@ -310,10 +308,9 @@ impl Machine<'_> {
         self.load_stream(stream, by, span);
         let open = self.stream_open(stream);
         if open != Some(true) {
-            // tex.web § 484: a stream not open reads the terminal, giving whatever
-            // the user types. An unpinned number may name an open stream, so it
-            // never ends the job.
-            // a missing file's prompt: go on without it, as Return does
+            // tex.web § 484: a closed stream reads the terminal. An unpinned number may
+            // name an open stream, so it never ends the job.
+            // A missing file's prompt: go on without it, as Return does.
             if open == Some(false) && std::mem::take(&mut self.missing_prompt) {
                 let meaning = self.make_macro(ParameterText::default(), Vec::new());
                 self.define(name, meaning, by, DefMode::Declare, span);
@@ -322,9 +319,8 @@ impl Machine<'_> {
             if open == Some(false) && self.terminal_read_is_fatal(span) {
                 return;
             }
-            // A probe asks what a command reads: what follows a prompt is
-            // the user's answer, so the run ends at it (a missing file's
-            // `\typein` would otherwise ask again until the budget is spent).
+            // A probe ends at a prompt: the answer is unknown, and a missing file's
+            // `\typein` would otherwise ask again until the budget is spent.
             if open == Some(false) && self.probe.is_some() {
                 self.probe_waits();
                 return;
@@ -347,7 +343,7 @@ impl Machine<'_> {
         loop {
             let line = self.take_stream_line(stream).unwrap_or_default();
             for t in self.tokenize_line_at(&line, span) {
-                // tex.web § 336: an `\outer` macro ends the definition being read: a space stands
+                // tex.web § 336: an `\outer` macro ends the definition: a space stands
                 // for it, and a `}` is inserted.
                 if let Some(outer) = self.outer_name(t) {
                     let text = format!(
@@ -389,8 +385,7 @@ impl Machine<'_> {
         if level > 1 {
             return false;
         }
-        // On an arm a join left (a stream place, a flag) the stream may be
-        // closed only where the flag does not fit: not TeX's for certain.
+        // On a join's unknown arm the stream may be closed: not certain TeX behavior.
         let severity = if self.took_unknown_arm() { Severity::Imprecision } else { Severity::Warning };
         self.diagnose(
             severity,
@@ -425,8 +420,8 @@ impl Machine<'_> {
             _ => {
                 // tex.web § 526: scanned with `get_x_token`, so `\@@input\jobname.aux`
                 // names the job. What the gullet cannot remove ends the name and stays.
-                // web2c's `more_name`: `"` opens or closes a quoted part and is not part
-                // of the name. A space inside quotes is (`\@@input\@filef@und`).
+                // web2c's `more_name`: `"` toggles a quoted part and is not in the name;
+                // a space inside quotes is (`\@@input\@filef@und`).
                 let mut name = String::new();
                 let (mut quoted, mut any_quote) = (false, false);
                 while let Some(t) = self.next_token() {
@@ -440,11 +435,9 @@ impl Machine<'_> {
                         }
                         continue;
                     }
-                    // tex.web § 526: a character of any category up to 12,
-                    // explicit or implicit, is part of the name (`_`, `^`,
-                    // braces too: `pgfplotsoldpgfsupp_loader.code.tex`).
-                    // `more_name` ends it at code 32, whatever the category
-                    // (§ 516), and the space is consumed.
+                    // tex.web § 526: a character of category up to 12 is part of the name,
+                    // `_` and braces too (`pgfplotsoldpgfsupp_loader.code.tex`). `more_name`
+                    // ends it at code 32 (§ 516), whatever the category, and the space is consumed.
                     let ch = match t.tok {
                         Tok::Chr(c, cat) => Some((c, cat)),
                         Tok::Cs(sym) => match self.env.meaning(sym) {
@@ -500,8 +493,7 @@ impl Machine<'_> {
         let Some((raw, expanded)) = self.read_expanded_text() else { return };
         // tex.web § 1280: shown as `show_token_list` shows it, `\Join ` with its space.
         let text = self.terminal_text(&expanded);
-        // The message belongs to the command the file called, wherever the
-        // raising code was defined.
+        // The message belongs to the command the file called, wherever the raising code is.
         let at = self.raised_at(span);
         crate::analysis::observe::warned(self, &text, at);
         if let (Some(watch), Some(Primitive::Message { error: true })) = (&mut self.probe, self.env.meaning(by).prim())

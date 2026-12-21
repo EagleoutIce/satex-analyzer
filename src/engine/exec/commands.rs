@@ -5,7 +5,7 @@ use super::*;
 impl Machine<'_> {
     pub fn execute(&mut self, p: Primitive, by: Sym, span: Span) {
         use crate::engine::builtins::{ModeCmd, Typeset};
-        // Commands without operands whose work is all on the list: a kept effect does them again.
+        // Their work is all on the list, so a kept effect would redo it.
         match p {
             Primitive::Mode(ModeCmd::Par) | Primitive::Typeset(Typeset::Plain) => self.list_op(Some((p, by, span))),
             _ => self.obey(p, by, span),
@@ -16,10 +16,9 @@ impl Machine<'_> {
         self.drop_prefixes(Some((p, by)), span);
         self.forget_main_tail(p);
         self.align_peek(p, by);
-        // What may put a node on the current list.
         if matches!(
             p,
-            // `\unskip`, `\unkern`, `\unpenalty` only take an item away.
+            // `\unskip`, `\unkern`, `\unpenalty` only remove an item.
             Primitive::Typeset(
                 crate::engine::builtins::Typeset::Number
                     | crate::engine::builtins::Typeset::Dimen
@@ -38,24 +37,19 @@ impl Machine<'_> {
         {
             use crate::engine::builtins::PdfOp;
             self.material |= match p {
-                // `\pdfobj` makes an object, `\pdfrefobj` its node (pdfTeX manual); settings add none.
+                // Objects and settings add no node (pdfTeX manual).
                 Primitive::Pdf(PdfOp::Object | PdfOp::Resources | PdfOp::Variable) => 0,
-                // Glue, kerns and penalties are no box (§ 1000): appending
-                // the item says what it is ([`Machine::append_item`]). A
-                // `\write` or `\special` is a whatsit, which the page
-                // builder does not count either.
+                // Glue, kerns and penalties are no box (§ 1000). Whatsits are not counted either.
                 Primitive::Typeset(_)
                 | Primitive::Write
                 | Primitive::Pdf(PdfOp::Literal | PdfOp::Special)
-                // What a box brings along it says itself.
                 | Primitive::Mode(
                     crate::engine::builtins::ModeCmd::Vertical(crate::engine::builtins::Material::Unpackage { .. })
                     | crate::engine::builtins::ModeCmd::Horizontal(crate::engine::builtins::Material::Unpackage {
                         ..
                     }),
                 ) => crate::engine::mode::MATERIAL,
-                // tex.web §§ 1075, 1100: `\shipout` puts nothing on the list,
-                // and an insertion is no box the page builder counts (§ 1000).
+                // tex.web §§ 1075, 1100: `\shipout` adds nothing, and an insertion is no box (§ 1000).
                 Primitive::Mode(crate::engine::builtins::ModeCmd::ShipOut) => 0,
                 Primitive::Mode(crate::engine::builtins::ModeCmd::Insert { .. }) => crate::engine::mode::MATERIAL,
                 _ => crate::engine::mode::MATERIAL | crate::engine::mode::BOXED,
@@ -77,10 +71,8 @@ impl Machine<'_> {
                 n.space_factor = sf;
             }
         }
-        // tex.web § 679: `\prevdepth` decides interline glue before the next
-        // box, so an empty list may now take some. tex.web § 1086 reads
-        // `\boxmaxdepth` before the group ends, past where `group_closed`
-        // can see it.
+        // tex.web § 679: `\prevdepth` decides interline glue, so an empty list may take some.
+        // tex.web § 1086: `\boxmaxdepth` is read before the group ends.
         if p == Primitive::DimenParameter {
             let which = self.env.identity(by);
             let (prevdepth, boxmaxdepth) = (self.intern("prevdepth"), self.intern("boxmaxdepth"));
@@ -98,8 +90,7 @@ impl Machine<'_> {
                 self.set_engine("page.set", Value::Int(1), true);
             }
         }
-        // tex.web § 1269: the `\afterassignment` token is put back only
-        // once the assignment it followed is done.
+        // tex.web § 1269: the `\afterassignment` token returns after the assignment.
         if crate::engine::builtins::assignment(p)
             && !matches!(p, Primitive::Command(crate::engine::builtins::Syntax::CombineToks(_)))
             && let Some(token) = self.after_assignment.take()
@@ -118,7 +109,7 @@ impl Machine<'_> {
             recent
         });
         run(self);
-        // tex.web § 1211: the prefixes belong to this command alone, whether it read them or not.
+        // tex.web § 1211: prefixes apply to this command alone, read or not.
         if !matches!(p, Primitive::Relax | Primitive::Prefix(_)) && !crate::engine::builtins::expandable(p) {
             self.prefixes = Default::default();
         }
@@ -185,7 +176,7 @@ impl Machine<'_> {
                 || crate::engine::builtins::assignment(p)
         }) {
             self.prefixes.immediate = false;
-            // tex.web § 1213: these say how a macro is made, and nothing else is one.
+            // tex.web § 1213: these make a macro, and nothing else is one.
             if shape
                 && !matches!(
                     p,
@@ -225,10 +216,9 @@ impl Machine<'_> {
             P::DontExpand => {}
             P::SkipCrossing { nested, to_fi } => self.skip_crossing(nested, to_fi, by, span),
             P::NoExpand => {
-                // tex.web § 367: the following token goes back behind a
-                // `dont_expand` marker, making its next read act as `\relax`
-                // (§ 358). Read with the scanner normal, so a file may end
-                // before it (the `\everyeof{\noexpand}` idiom).
+                // tex.web § 367: the next token goes back behind a `dont_expand`
+                // marker, which reads as `\relax` (§ 358). The scanner is normal
+                // here, so a file may end before it (the `\everyeof{\noexpand}` idiom).
                 let outer = std::mem::replace(&mut self.scanner, crate::analysis::machine::Scanner::Normal);
                 let next = self.next_token();
                 self.scanner = outer;
@@ -241,16 +231,13 @@ impl Machine<'_> {
                 }
             }
             P::Text(kind) => self.produce_text(kind, by, span),
-            // e-TeX's `\unexpanded`/`\scantokens` and pdfTeX's `\expanded` read a
-            // ⟨general text⟩. `scan_left_brace` expands until the `{` (tex.web § 403, § 473).
+            // A ⟨general text⟩: `scan_left_brace` expands until the `{` (tex.web § 403, § 473).
             P::Reinject => {
                 let body = self.read_general_text();
                 self.push_tokens(Rc::from(body));
             }
-            // e-TeX manual, `\scantokens`: text is written to a pseudo file
-            // (split at `\newlinechar`) and read back like a file, each line
-            // ending in `\endlinechar`, `\everyeof` inserted at its end
-            // (expl3's `\tl_set_rescan:Nnn` relies on that end marker).
+            // e-TeX `\scantokens`: a pseudo file split at `\newlinechar`, each line
+            // ending in `\endlinechar`. `\everyeof` ends it (expl3's `\tl_set_rescan:Nnn` relies on that).
             P::ScanTokens { text: pseudo_text } => {
                 // Unknown text in it is read back as from a file the run wrote.
                 let body = self.read_general_text();
@@ -268,8 +255,8 @@ impl Machine<'_> {
                 let newline_sym = self.intern("newlinechar");
                 let newline =
                     self.env.value(newline_sym).as_int().and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
-                // `\scantextokens` has no pseudo file, so its end is no end of file.
-                // A definition or argument can go past it.
+                // `\scantextokens` has no pseudo file: its end is no end of file, so a
+                // definition or argument may go past it.
                 if pseudo_text {
                     let lines: Vec<&str> = match newline {
                         Some(c) => text.split(c).collect(),
@@ -289,8 +276,7 @@ impl Machine<'_> {
                     self.push_tokens(Rc::from(tokens));
                     return;
                 }
-                // Lines end at `\newlinechar`. The last one ends too, but
-                // `pseudo_start` makes no line of nothing (etex.ch).
+                // The last line ends too, but `pseudo_start` makes no empty line (etex.ch).
                 let mut lines: String = match newline {
                     Some(c) if c != '\n' => text.replace(c, "\n"),
                     _ => text,
@@ -307,9 +293,8 @@ impl Machine<'_> {
                 let mouth = Box::new(crate::engine::tex::Mouth::new(&lines, span.file));
                 self.push_pseudo(mouth, span, eof);
             }
-            // pdfTeX's `\expanded` scans while expanding, like `\edef`, so
-            // `\expanded{{#1\iffalse}}\fi …}` reaches past the `}` its test
-            // skips (expl3's key paths).
+            // pdfTeX's `\expanded` scans while expanding, so `\expanded{{#1\iffalse}}\fi …}`
+            // passes the `}` a test skips (expl3's key paths).
             P::Expanded => {
                 if self.scan_left_brace() {
                     let result = self.scan_expanded_body(false);
@@ -322,8 +307,7 @@ impl Machine<'_> {
                 self.push_tokens(Rc::from(kept));
             }
             P::Csname => self.build_csname(span),
-            // LuaTeX manual, `\begincsname`: name built like `\csname`, but
-            // an undefined one stays undefined, nothing left in the input.
+            // LuaTeX `\begincsname`: like `\csname`, but an undefined name stays undefined and leaves nothing in the input.
             P::BeginCsname => {
                 let Some(name) = self.scan_csname_text(span) else {
                     return self.unread_unknown(span);
@@ -359,9 +343,8 @@ impl Machine<'_> {
                         let Some(P::If(cond)) = meaning.prim() else { unreachable!("matched above") };
                         self.conditional(cond, sym, span, true);
                     }
-                    // etex.ch: before anything else, `\ifcase` too, `\unless` is an
-                    // error and does nothing: the token is read again. Before an unknown name it may still open
-                    // one, so every arm is run.
+                    // etex.ch: `\unless` before `\ifcase` or a non-conditional is an error, and the
+                    // token is read again. Before an unknown name it may open a conditional, so every arm runs.
                     Some((sym, Meaning::Unknown)) => {
                         let base = self.conds.len();
                         self.undecided(sym, span, base, None, None);
@@ -380,11 +363,9 @@ impl Machine<'_> {
             P::Fi => self.conditional_fi(span),
             P::BeginGroup => self.open_group(GroupKind::SemiSimple, span),
             P::EndGroup => self.close_group(GroupKind::SemiSimple, Token::new(Tok::Cs(by), span)),
-            // tex.web § 326: `\aftergroup` saves the token and the group
-            // gives it back when it ends.
+            // tex.web § 326: `\aftergroup`'s token is given back when the group ends.
             P::Defer(Deferred::Group) => self.defer_after_group(),
-            // tex.web § 1269: `\afterassignment` holds one token until the
-            // next assignment is done.
+            // tex.web § 1269: holds one token until the next assignment.
             P::Defer(Deferred::Assignment) => {
                 let Some(token) = self.next_token() else { return };
                 self.after_assignment = Some(token);
@@ -414,8 +395,7 @@ impl Machine<'_> {
                 self.close_in(stream);
             }
             P::Read => self.read_line_into(by, span),
-            // tex.web § 1079: `\box⟨n⟩` is `make_box`, appended to the current list.
-            // Only `\setbox` assigns a box register.
+            // tex.web § 1079: `\box⟨n⟩` is `make_box`, appended to the list. Only `\setbox` assigns.
             P::Register(RegKind::Box) => {
                 let n = self.scan_named(Names::Register, span);
                 let dims = self.box_dims(n);
@@ -441,14 +421,12 @@ impl Machine<'_> {
                 if let Some(stored) = stored {
                     self.note_assignment(by, stored, global, span);
                 }
-                // `\endlinechar` is what the mouth appends to every line
-                // (tex.web § 240). expl3 sets it to an ignorable space,
-                // which ends a parameter text there.
+                // The mouth appends `\endlinechar` to every line (tex.web § 240). expl3 sets an
+                // ignorable space, which ends a parameter text.
                 if self.name(by) == "endlinechar" {
                     match value.and_then(|value| i32::try_from(value).ok()) {
                         Some(value) => self.set_end_line(value),
-                        // A value satex cannot follow leaves the mouth at the
-                        // top of the lattice, never at the old character.
+                        // Unknown value: the mouth goes to the lattice top, not the old character.
                         None => self.set_end_line(crate::engine::tex::EndLineChar::UNKNOWN.0),
                     }
                 }
@@ -480,11 +458,9 @@ impl Machine<'_> {
             // Each path ends its own file (tex.web § 362).
             P::Endinput => self.end_input(span),
 
-            // The engine's `\end` (tex.web § 1054). latex.ltx keeps it as `\@@end`
-            // and defines its own `\end{…}`.
-            // § 1094: in horizontal mode it heads for vertical mode first.
-            // § 1054: `its_all_over` is `privileged`, so a list of its own
-            // reports the illegal case and goes on.
+            // tex.web § 1054: latex.ltx keeps the engine's `\end` as `\@@end`.
+            // § 1094: horizontal mode goes to vertical mode first.
+            // § 1054: `its_all_over` is privileged, so an own list reports the illegal case and goes on.
             P::End => {
                 let token = Token::new(Tok::Cs(by), span);
                 let horizontal = self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL);
@@ -512,20 +488,18 @@ impl Machine<'_> {
                 self.peek_ends_calls();
                 self.ignore_spaces();
             }
-            // The value a penalty, kern or glue item scans (tex.web § 1057,
-            // § 1060, § 1103); `\mkern` and `\mskip` in math units.
+            // Scans a penalty, kern or glue item (tex.web § 1057, § 1060, § 1103); `\mkern` and `\mskip` in math units.
             P::Typeset(crate::engine::builtins::Typeset::Number) => {
                 let penalty = self.scan_number();
                 if self.mode == crate::engine::mode::Modes::HORIZONTAL && penalty.is_some_and(|p| p <= -10000) {
                     crate::analysis::observe::align(self, crate::analysis::facts::Align::Break);
                 }
-                // The item before it, where the list's tail is followed.
+                // The item before, where the tail is followed.
                 let before =
                     self.natural.map_or([crate::engine::mode::Last::UNKNOWN; crate::engine::mode::TAIL], |n| n.tail);
                 self.append_item(crate::engine::mode::Item::Penalty(penalty));
-                // tex.web §§ 1005, 1012: a forced break on the main vertical
-                // list ejects the page, which is then empty.
-                // § 1103: a penalty on the main vertical list builds the page.
+                // tex.web §§ 1005, 1012: a forced break on the main vertical list
+                // ejects the page, which is then empty. § 1103: otherwise it builds the page.
                 if self.mode == crate::engine::mode::Modes::VERTICAL {
                     self.take_contributions();
                     match penalty.filter(|p| *p <= -10000) {
@@ -541,8 +515,7 @@ impl Machine<'_> {
                         Some(k) => {
                             let width = self.mu_width(k, self.math_style());
                             self.append_item(crate::engine::mode::Item::Kern(width));
-                            // tex.web § 424: `\lastkern` reads a math kern
-                            // in mu, before § 717 converts it.
+                            // tex.web § 424: `\lastkern` reads a math kern in mu, before § 717 converts it.
                             self.set_tail(crate::engine::mode::Last::Kern(k));
                         }
                         None => self.append_item(crate::engine::mode::Item::Unknown),
@@ -559,8 +532,7 @@ impl Machine<'_> {
                 match glue.filter(|_| self.math_followed()) {
                     Some(g) => {
                         let width = self.mu_width(g.width, self.math_style());
-                        // Glue that neither stretches nor shrinks keeps its
-                        // formula one rigid box to the line breaker.
+                        // Glue that neither stretches nor shrinks is one rigid box to the line breaker.
                         let rigid = g.stretch.amount == 0 && g.shrink.amount == 0;
                         let spec = width.filter(|_| rigid).map(|width| value::Glue { width, ..Default::default() });
                         self.append_item(crate::engine::mode::Item::glue(width, spec));
@@ -574,8 +546,6 @@ impl Machine<'_> {
             }
             P::Pdf(op) => crate::analysis::observe::pdf(self, op, by, span),
             P::Relax | P::Typeset(_) => {}
-            // An engine primitive satex doesn't interpret. Does nothing, but
-            // records the gap so unmodeled effects are on record.
             // LuaTeX's `\aligntab` is an `&` (§ 785).
             P::AlignTab => {
                 if !self.template_cell_end(Token::new(Tok::Cs(by), span), false) {
@@ -607,8 +577,8 @@ impl Machine<'_> {
             && matches!(self.env.meaning(sym), Meaning::Primitive(Primitive::AlignMark))
     }
 
-    /// tex.web § 479: a `#` in a definition's body must be followed by `#` or by the number of
-    /// one of its parameters; else TeX says so and keeps the `#` as a character.
+    /// tex.web § 479: a `#` in a body must be followed by `#` or a parameter number.
+    /// Otherwise TeX says so and keeps the `#` as a character.
     pub(super) fn check_parameters(&mut self, name: Sym, body: &[Token], arity: u8) {
         let param = |m: &Self, t: &Token| t.is_cat(Catcode::Param) || t.cs().is_some_and(|s| m.means_align_mark(s));
         let mut i = 0;
@@ -647,14 +617,11 @@ impl Machine<'_> {
         }))
     }
 
-    /// Where a definition is placed: at the name's own place when a macro
-    /// does the defining for a name it was handed (expl3's `\cs_new:Npn`
-    /// reaches `\tex_gdef:D` in `expl3-code.tex`, `\DeclareRobustCommand`
-    /// the `\edef#1` of `\declare@robustcommand@auxiii` in the same file),
-    /// else at the defining command, whose name follows it on its line.
-    /// Moved within its file, the fact stays keyed on the command
-    /// ([`Machine::def_command`]): xcolor's `\aftergroupdef` is one site
-    /// for every name its callers hand it.
+    /// Where a definition is placed: at the name's own place when a macro does the
+    /// defining for a name it was handed (expl3's `\cs_new:Npn`, `\DeclareRobustCommand`),
+    /// else at the defining command, whose name follows it on its line. Moved within its file, the fact
+    /// stays keyed on that command
+    /// ([`Machine::def_command`]): xcolor's `\aftergroupdef` is one site for all its names.
     pub(crate) fn definition_site(&mut self, span: Span) -> Span {
         self.skip_spaces();
         let at = |s: Span| (s.file, s.line);
@@ -670,15 +637,13 @@ impl Machine<'_> {
 
     pub(super) fn primitive_def(&mut self, by: Sym, span: Span, global: bool, expand: bool) {
         let span = self.definition_site(span);
-        // A prefix belongs to the command that follows it, so it is spent even
-        // when that command finds nothing to define (tex.web § 1211).
+        // A prefix belongs to the command after it, so it is spent even when nothing is defined (tex.web § 1211).
         let Some(name) = self.read_r_token() else {
             self.prefixes = Default::default();
             return;
         };
-        // The parameter text ends at the `{` opening the replacement text.
-        // No `{` means the catcodes are not what the file assumed. Reading on
-        // would consume the rest of it.
+        // The parameter text ends at the `{`. Without one, the catcodes are not what the
+        // file assumed, and reading on would eat the rest of it.
         let mut pattern = Vec::new();
         // tex.web § 473: `scanner_status` is `defining` from here on.
         let outer = std::mem::replace(&mut self.scanner, crate::analysis::machine::Scanner::Defining);
@@ -726,10 +691,8 @@ impl Machine<'_> {
             };
             self.diagnose(Severity::Warning, "misnumbered-parameter", at, text.into());
         }
-        // tex.web § 477: an `\edef` body is scanned while expanded, ending at
-        // the `}` balancing what expansion leaves. A conditional satex can't
-        // decide takes its true arm, as in any expanded text.
-        // The name's own text met in its `\edef` body is copied through.
+        // tex.web § 477: an `\edef` body is expanded up to its balancing `}`. A conditional
+        // satex cannot decide takes its true arm. The name's own text in the body is copied through.
         let target = std::mem::replace(&mut self.copy_target, expand.then_some((name, self.edef_depth + 1)));
         let (mark, hole_mark) = (self.copies.len(), self.holes.len());
         let id = self.scan_begin();
@@ -776,16 +739,14 @@ impl Machine<'_> {
             self.prefixes = Default::default();
             return;
         };
-        // Where the held token came from: a macro's body, while the one looked at is the file's.
+        // Where the held token came from: a macro body, or the file.
         let mut held_from = None;
         let (source, held) = if future {
-            // tex.web § 1221: `\futurelet` reads with plain `get_token`, no
-            // `scan_optional_equals`. An `=` after the name is the first lookahead.
+            // tex.web § 1221: `\futurelet` reads with plain `get_token`. An `=` after the name is the first lookahead.
             let a = self.next_token();
             held_from = self.last_file;
             let b = self.next_token();
-            // A rest of unknown text, perhaps none: a path where it is empty
-            // and one where it is not, both re-reading `\futurelet`.
+            // Unknown rest, maybe empty: both paths re-read `\futurelet`.
             if let (Some(held), Some(more)) = (a, b)
                 && let Some((class, false)) = self.typed_text_of(more)
                 && self.split_rest(more, class)
@@ -793,10 +754,8 @@ impl Machine<'_> {
                 self.unread_all(&[Token::new(Tok::Cs(by), span), Token::new(Tok::Cs(name), span), held]);
                 return;
             }
-            // Bounded typed digits that may begin with `-` part here: a path
-            // for `-` and their magnitude, one for digits alone. Those stay
-            // whole: their meaning is a digit, and the read after it splits
-            // them by length. No more paths: it stands for a digit or `-`.
+            // Bounded digits that may start with `-` split: a path for `-` and its magnitude,
+            // one for digits alone. The read after splits them by length.
             if let (Some(held), Some(more)) = (a, b)
                 && let Some(num) = more.cs().and_then(|sym| self.typed_digits_of(sym))
                 && num.lo < 0
@@ -812,9 +771,8 @@ impl Machine<'_> {
             });
             (b, a)
         } else {
-            // tex.web § 1221: optional spaces, optional `=`, then at most one
-            // space. `\let\@sptoken= ` makes a space the meaning. Only an
-            // `=` of category 12 (`other_token+"="`): an active `=` is the source.
+            // tex.web § 1221: optional spaces, an optional `=` of category 12, then at most one
+            // space. `\let\@sptoken= ` makes a space the meaning. An active `=` is the source.
             self.skip_spaces();
             let mut token = self.next_token();
             if token.is_some_and(|t| t.tok == Tok::Chr('=', Catcode::Other)) {
@@ -835,7 +793,7 @@ impl Machine<'_> {
             self.unread_all(&again);
             return;
         }
-        // Past the split, one of its texts' first tokens: one of their meanings.
+        // Past the split: a meaning of one of the texts' first tokens.
         let firsts = self.one_of_members(source).map(|texts| self.first_meanings(&texts));
         // A text of ambient characters is copied whole: the copy holds them as holes too.
         let meaning = match source.cs().filter(|&s| self.env.tagged(s)) {
@@ -853,8 +811,7 @@ impl Machine<'_> {
         if global && self.global_defs() >= 0 {
             self.prefixes.global = true;
         }
-        // A `\chardef` constant's number is its value, copied with the
-        // meaning (tex.web § 1221 copies the whole `eqtb` entry).
+        // A `\chardef` constant's value is copied with the meaning (tex.web § 1221).
         let constant = match (source.tok, &meaning) {
             (Tok::Cs(src), Meaning::Register(RegKind::Char | RegKind::MathChar | RegKind::UMathChar, _)) => {
                 Some(self.env.value(src))
@@ -862,8 +819,7 @@ impl Machine<'_> {
             _ => None,
         };
         let global = self.prefixes.global;
-        // tex.web § 1221 copies the primitive's `chr` code too. satex
-        // remembers which primitive it is, since it models some alike.
+        // tex.web § 1221 copies the `chr` code too: satex keeps the primitive, as it models some alike.
         let original = match source.tok {
             Tok::Cs(src) => Some(src),
             Tok::Chr(c, Catcode::Active) => Some(self.active_sym(c)),
@@ -876,8 +832,7 @@ impl Machine<'_> {
         if let Some(watch) = &mut self.probe {
             watch.peek(name, source);
         }
-        // `\let` copies the whole meaning. A name a join left one of several
-        // meanings stays one of them.
+        // A name a join left with several meanings keeps them.
         let may = match source.tok {
             Tok::Cs(_) if let Some(firsts) = firsts => firsts,
             _ => self.let_may(source),
@@ -935,7 +890,7 @@ impl Machine<'_> {
             let first = *text.first()?;
             let meanings = match self.one_of_nested(first) {
                 crate::analysis::machine::explore::Nested::Open(nested) => self.first_meanings(&nested.texts)?.to_vec(),
-                // A text that begins with its own token: the firsts of its other texts.
+                // Text starting with its own token: the other texts' firsts.
                 crate::analysis::machine::explore::Nested::Again => continue,
                 crate::analysis::machine::explore::Nested::Deep => return None,
                 crate::analysis::machine::explore::Nested::No => match self.let_may(first) {

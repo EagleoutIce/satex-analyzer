@@ -1,6 +1,5 @@
-//! TeX's hyphenation (tex.web §§ 919-965): `\patterns` and `\hyphenation`
-//! store their text per `\language`, and a paragraph's end marks where a
-//! discretionary hyphen may go in each word.
+//! TeX's hyphenation (tex.web §§ 919-965): `\patterns` and `\hyphenation` store
+//! text per `\language`. A paragraph's end marks where each word may hyphenate.
 
 use crate::analysis::machine::Machine;
 use crate::engine::builtins::CodeTable;
@@ -15,13 +14,11 @@ pub(crate) type Exceptions = HashMap<Vec<u32>, Vec<u8>>;
 /// The current language's patterns and exceptions.
 pub(crate) type HyphTables = (Rc<Patterns>, Exceptions);
 
-/// Patterns by their letters, each with one value per gap (§ 923), and every
-/// pattern's prefixes with none ([`parse_patterns`]).
+/// Patterns by letters, one value per gap (§ 923), plus their prefixes with none.
 pub(crate) struct Patterns {
     map: HashMap<Vec<u32>, Vec<u8>>,
-    /// The gap values of words met before ([`apply`] of them): a function of the patterns
-    /// alone, and a paragraph's words are hyphenated twice (its marks, its line breaks)
-    /// and recur. At most `words` of them (`limits.hyph_words`).
+    /// Gap values of words seen before, since a paragraph's words recur. At most
+    /// `words` (`limits.hyph_words`).
     memo: std::cell::RefCell<HashMap<Vec<u32>, Rc<[u8]>>>,
     words: usize,
 }
@@ -47,9 +44,8 @@ impl Patterns {
 }
 
 impl Machine<'_> {
-    /// `\patterns` or `\hyphenation` (§§ 934, 960): the text, letters
-    /// already lowercased by `\lccode`, is appended to the current
-    /// language's. Text that is not plain characters makes it unknown.
+    /// `\patterns` or `\hyphenation` (§§ 934, 960) appends its lowercased text to the
+    /// current language's. Text that is not plain characters makes it unknown.
     pub(crate) fn store_hyphenation(&mut self, patterns: bool, text: &[Token]) {
         let Some(lang) = self.hyph_language() else {
             self.set_engine("hyph.lost", Value::Unknown, true);
@@ -94,10 +90,8 @@ impl Machine<'_> {
         }
     }
 
-    /// A paragraph ends (§ 891): mark the hyphenation points of the words it
-    /// set since the last end in [`crate::analysis::facts::Text::hyphens`], unless it
-    /// is one line. Anything
-    /// unknown marks every gap: the view then over-approximates.
+    /// A paragraph ends (§ 891): marks the hyphenation points of its words in
+    /// [`crate::analysis::facts::Text::hyphens`], unless it is one line. Unknown text marks every gap.
     pub(crate) fn mark_hyphens(&mut self, one_line: bool) {
         let from = std::mem::replace(&mut self.out.facts.text.hyphenated, self.out.facts.text.at.len() as u32) as usize;
         if one_line {
@@ -134,7 +128,7 @@ impl Machine<'_> {
                 i += 1;
                 continue;
             }
-            // The arms of an undecided conditional stand one after the other: each makes a word of its own with the
+            // Arms of an undecided conditional each make a word of their own with the
             // letters around. Letters under two conditionals make too many words: every gap.
             let of = |j: usize| {
                 let i = (from + start + j) as u32;
@@ -219,8 +213,8 @@ pub(crate) fn hyf((p, e): &HyphTables, w: &[u32]) -> Vec<u8> {
     e.get(w).cloned().unwrap_or_else(|| p.gaps(w))
 }
 
-/// Where a word of lowercased letters (`None` unknown) may take a discretionary hyphen: `j` is the gap
-/// after letter `j` (§ 923), from `left` to `n - right` (§ 902). Unknown tables or letters: every gap.
+/// Where a word of lowercased letters (`None` unknown) may hyphenate: gap `j` lies after
+/// letter `j` (§ 923), from `left` to `n - right` (§ 902). Unknown tables or letters: every gap.
 pub(crate) fn points(
     tables: Option<&HyphTables>,
     word: &[Option<u32>],
@@ -236,8 +230,8 @@ pub(crate) fn points(
     (left..).zip(gaps.to_vec()).filter(|(_, h)| h % 2 == 1).map(|(j, _)| j)
 }
 
-/// `\patterns` text as stored: letters (`.` the word's edge, 0) and the gap values between.
-/// `words`: how many words' gaps [`Patterns`] keeps.
+/// Parses `\patterns` text: letters (`.` is the word's edge) and the gap values between.
+/// `words` bounds the memo of [`Patterns`].
 pub(crate) fn parse_patterns(text: &str, words: usize) -> Patterns {
     let mut patterns = HashMap::new();
     for word in text.split(' ') {
@@ -255,8 +249,7 @@ pub(crate) fn parse_patterns(text: &str, words: usize) -> Patterns {
             patterns.insert(letters, values);
         }
     }
-    // Each pattern's prefixes too, with no values: [`apply`] stops a scan where no pattern goes on,
-    // as TeX's trie walk does (§ 923).
+    // Prefixes with no values, so [`apply`] can stop a scan where no pattern goes on (§ 923).
     let prefixes: Vec<Vec<u32>> = patterns.keys().flat_map(|p| (1..p.len()).map(|n| p[..n].to_vec())).collect();
     for p in prefixes {
         patterns.entry(p).or_default();
@@ -264,7 +257,7 @@ pub(crate) fn parse_patterns(text: &str, words: usize) -> Patterns {
     Patterns { map: patterns, memo: Default::default(), words }
 }
 
-/// `\hyphenation` text as stored: each word's letters, 1 at a gap marked `-`.
+/// Parses `\hyphenation` text: letters, with gap value 1 at each `-`.
 pub(crate) fn parse_exceptions(text: &str) -> Exceptions {
     let mut out = HashMap::new();
     for word in text.split(' ') {
@@ -308,9 +301,8 @@ fn apply(patterns: &Patterns, word: &[u32]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// Intuition: a scan from a word position stops once no pattern goes on, and still finds
-    /// every pattern that matches: the prefixes stored with no values guide it as TeX's trie
-    /// does. Pins [`apply`] against trying every substring, which it did per word before.
+    /// Intuition: a scan stops once no pattern goes on, yet still finds every match, as TeX's
+    /// trie walk does. Pins [`apply`] against trying every substring.
     #[test]
     fn stopping_where_no_pattern_goes_on_finds_every_match() {
         let patterns = parse_patterns(".ab1c a1b b2c3d 4cd 1d. ab2cde x1y", 0);
@@ -335,9 +327,8 @@ mod tests {
         assert!(apply(&patterns, &[97, 98, 99, 100]).iter().any(|&v| v > 0));
     }
 
-    /// Intuition: the words' memo is a cache of a function of the patterns: a word asked for
-    /// again, before and after the memo is full, gets what the patterns give it. Pins
-    /// [`Patterns::gaps`], which a paragraph's marks and its line breaks both ask.
+    /// Intuition: the memo caches a function of the patterns, so a word asked again, before and
+    /// after the memo fills, gets the same gaps. Pins [`Patterns::gaps`].
     #[test]
     fn a_word_asked_for_again_gets_what_the_patterns_give() {
         let kept = parse_patterns(".ab1c a1b b2c3d 4cd 1d.", 2);

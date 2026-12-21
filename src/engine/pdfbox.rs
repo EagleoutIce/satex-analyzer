@@ -1,34 +1,31 @@
-//! The page size `\pdfximage` gives an image of a PDF file (the pdfTeX
-//! manual, "Graphics"): the page's crop box, else its media box, in big
-//! points, the crop box clipped to the media box, width and height swapped
-//! by a `/Rotate` of 90 or 270, as pdfTeX (through its PDF library) reads
-//! them. The page is found in the page tree (`/Kids` in order, `/MediaBox`,
-//! `/CropBox` and `/Rotate` inherited, PDF 1.7 § 7.7.3), objects in
-//! compressed object streams included (RFC 1950/1951). Anything this
-//! reader cannot be sure of (a user unit, an object defined twice over
-//! differently, a tree whose `/Count` disagrees with its pages, a box or
-//! rotation it cannot read) gives no size.
+//! The page size `\pdfximage` gives a PDF file's page (pdfTeX manual,
+//! "Graphics"): the crop box, else the media box, in big points, the crop box
+//! clipped to the media box, width and height swapped for a `/Rotate` of 90
+//! or 270, as pdfTeX reads them through its PDF library. The page is found in
+//! the page tree (`/Kids` in order, `/MediaBox`, `/CropBox` and `/Rotate`
+//! inherited, PDF 1.7 § 7.7.3), objects in compressed object streams included
+//! (RFC 1950/1951). Anything this reader cannot be sure of (a user unit, an
+//! object defined twice differently, a `/Count` that disagrees with the pages,
+//! an unreadable box or rotation) gives no size.
 
 use std::collections::HashMap;
 
 /// A length in big points as pdfTeX makes it scaled points: through a
-/// single-precision `float`, then times 65781.76 rounded, which
-/// `pdflatex` shows (439.363bp is 28902072sp, not 28902071sp).
+/// single-precision `float`, then times 65781.76, rounded. `pdflatex` shows
+/// this (439.363bp is 28902072sp, not 28902071sp).
 fn bp_to_sp(bp: f64) -> i64 {
     (f64::from(bp as f32) * 65781.76 + 0.5).floor() as i64
 }
 
-/// The width and height in scaled points of the box `which` ("media", or
-/// "crop", which falls back to the media box) of page `page` (from 1) of
-/// `pdf`.
+/// The width and height in scaled points of box `which` ("media", or "crop",
+/// which falls back to the media box) of page `page` (from 1) of `pdf`.
 pub fn page_box(pdf: &[u8], which: &str, page: i64) -> Option<(i64, i64)> {
     if find(pdf, b"/UserUnit").is_some() || page < 1 {
         return None;
     }
     match Objects::read(pdf).and_then(|objects| objects.page(page)) {
         Some(Some(attrs)) => attrs.size(which),
-        // The tree was read and the page is not in it, or a box or rotation
-        // there could not be.
+        // The tree was read but has no such page, or a box or rotation on it is unreadable.
         Some(None) => None,
         None if page == 1 => only_box(pdf, which),
         None => None,
@@ -240,9 +237,8 @@ impl<'a> Objects<'a> {
     }
 }
 
-/// The page box when every page of the file has one and the same, read
-/// without the page tree: the one page, or pages that all have one
-/// media box and no crop box apart from it.
+/// The page box when every page has the same one, read without the page tree:
+/// the one page, or pages sharing one media box and no other crop box.
 fn only_box(pdf: &[u8], which: &str) -> Option<(i64, i64)> {
     let mut texts = vec![pdf.to_vec()];
     let mut at = 0;
@@ -385,8 +381,7 @@ fn skip_value(s: &[u8]) -> Option<usize> {
         }
         i += 1;
         if depth == 0 {
-            // A dictionary or array ends here; anything else at the first
-            // delimiter after it.
+            // A dictionary or array ends here; anything else ends at the first delimiter after it.
             if matches!(s[0], b'<' | b'[' | b'(') {
                 return Some(i);
             }
@@ -397,9 +392,8 @@ fn skip_value(s: &[u8]) -> Option<usize> {
     None
 }
 
-/// The value of `key` in the dictionary `dict` itself (not in one inside
-/// it), as its raw text: a number, a name, an array, a dictionary, or an
-/// indirect reference `N G R`.
+/// The value of `key` in `dict` itself (not in a dictionary inside it), as raw
+/// text: a number, a name, an array, a dictionary, or an indirect reference `N G R`.
 fn value<'a>(dict: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     let s = skip_space(dict);
     let mut i = s.strip_prefix(b"<<").map(|_| 2)?;
@@ -409,7 +403,6 @@ fn value<'a>(dict: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
         if rest.starts_with(b">>") || rest.is_empty() {
             return None;
         }
-        // A key: a name.
         rest.starts_with(b"/").then_some(())?;
         let klen = 1 + rest[1..].iter().position(|c| is_delimiter(*c)).unwrap_or(rest.len() - 1);
         let this = &rest[..klen];
@@ -543,8 +536,7 @@ impl Bits<'_> {
         Some(v)
     }
 
-    /// One symbol of a canonical Huffman code given as counts per length
-    /// and symbols in order.
+    /// One symbol of a canonical Huffman code, given as counts per length and symbols in order.
     fn decode(&mut self, h: &(Vec<u16>, Vec<u16>)) -> Option<u16> {
         let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
         for len in 1..h.0.len() {
@@ -651,8 +643,7 @@ fn inflate(data: &[u8]) -> Option<Vec<u8>> {
                             let d = usize::from(b.decode(&dist)?);
                             let back = usize::from(*DBASE.get(d)?) + b.get(u32::from(DEXT[d]))? as usize;
                             let from = out.len().checked_sub(back)?;
-                            // The bound holds within a block too: one block
-                            // of copies alone could fill memory.
+                            // Bounded within a block too: one block of copies could fill memory.
                             if out.len() + len > MAX_INFLATED {
                                 return None;
                             }
@@ -674,15 +665,15 @@ fn inflate(data: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// The size in scaled points `\pdfximage` gives a PNG or JPEG file: its
-/// pixels at the file's resolution (PNG `pHYs` in pixels per meter, JFIF
-/// in dots per inch or per centimetre, each rounded as C's `(int)(x+0.5)`),
-/// else at `default_dpi` (`\pdfimageresolution`), one pixel at r dpi being
-/// 7227·65536/(100·r) sp rounded (pdfTeX's `ext_xn_over_d`). Resolutions
-/// below 5 dpi count as none (pdfTeX test 37). Checked against pdfTeX
-/// 1.40.28 on 296 TeX Live images. `None` where pdfTeX might read it
-/// otherwise: one axis tiny and the other not, a resolution past 65535,
-/// EXIF data without JFIF density, any header this reader does not know.
+/// The size in scaled points `\pdfximage` gives a PNG or JPEG: its pixels at
+/// the file's resolution (PNG `pHYs` in pixels per meter, JFIF in dpi or dots
+/// per centimetre, each rounded as C's `(int)(x+0.5)`), else at `default_dpi`
+/// (`\pdfimageresolution`). One pixel at r dpi is 7227·65536/(100·r) sp,
+/// rounded as pdfTeX's `ext_xn_over_d` does. Resolutions below 5 dpi count as
+/// none (pdfTeX test 37). Checked against pdfTeX 1.40.28 on 296 TeX Live
+/// images. `None` where pdfTeX might read it otherwise: one axis tiny and the
+/// other not, a resolution past 65535, EXIF data without JFIF density, or an
+/// unknown header.
 pub fn raster_size(data: &[u8], default_dpi: i64) -> Option<(i64, i64)> {
     let (w, h, xr, yr) = png_info(data).or_else(|| jpeg_info(data))?;
     let tiny = |r: i64| (1..5).contains(&r);
@@ -702,16 +693,15 @@ pub fn raster_size(data: &[u8], default_dpi: i64) -> Option<(i64, i64)> {
     Some((scale(w, xr), scale(h, yr)))
 }
 
-/// The width and height in scaled points of the page `epstopdf` (TeX
-/// Live's `epstopdf.pl`, without `--hires` or `--exact`) makes of the EPS
-/// file `eps`: the header's `%%BoundingBox: llx lly urx ury` moved to the
-/// origin, so a media box `[0 0 urx-llx ury-lly]` in big points, read as
-/// [`page_box`] reads it. Only what the script's header scan surely finds:
-/// a file that starts with `%!`, `\n` line ends, a box of four integers
-/// before the header ends (a line not starting with `%`, or
-/// `%%EndComments`). A DOS EPS binary file (Adobe TN 5002: `C5D0D3C6`, then
-/// the PostScript section's offset and length, little-endian) is that
-/// section. An `(atend)` box or anything else gives no size.
+/// The width and height in scaled points of the page `epstopdf` (TeX Live's
+/// `epstopdf.pl`, without `--hires` or `--exact`) makes of EPS file `eps`: the
+/// header's `%%BoundingBox: llx lly urx ury` moved to the origin, a media box
+/// `[0 0 urx-llx ury-lly]` in big points, read as [`page_box`] reads it. Only
+/// what the script's header scan surely finds counts: a file starting `%!`
+/// with `\n` line ends, and a box of four integers before the header ends (a
+/// line not starting with `%`, or `%%EndComments`). A DOS EPS binary file
+/// (Adobe TN 5002: `C5D0D3C6`, then the PostScript section's offset and length,
+/// little-endian) is that section. An `(atend)` box or anything else gives no size.
 pub fn eps_page_size(eps: &[u8]) -> Option<(i64, i64)> {
     if eps.len() > 30 && eps.starts_with(b"\xC5\xD0\xD3\xC6") {
         let word = |at: usize| u32::from_le_bytes([eps[at], eps[at + 1], eps[at + 2], eps[at + 3]]) as usize;
@@ -775,8 +765,8 @@ pub struct RecodedPng {
     pub alpha: bool,
 }
 
-/// The PNG `b` when the engine has to unpack it and compress it again: color type 4 or 6
-/// (PNG specification, IHDR), or interlaced.
+/// The PNG `b` when the engine must unpack and recompress it: colour type 4 or
+/// 6 (PNG specification, IHDR), or interlaced.
 pub fn recoded_png(b: &[u8]) -> Option<RecodedPng> {
     let (width, height, ..) = png_info(b)?;
     let (alpha, interlaced) = (b.get(25)? & 4 != 0, *b.get(28)? != 0);
@@ -829,8 +819,7 @@ mod tests {
         assert_eq!(super::inflate_zlib(&data).as_deref(), Some(&b"abc"[..]));
     }
 
-    /// Pages that all have one media box give it; a crop box on some
-    /// page only leaves the size unknown.
+    /// Pages that all share one media box give it; a crop box on one page leaves the size unknown.
     #[test]
     fn pages_of_one_box_give_it() {
         let page = "<< /Type /Page /Parent 1 0 R /MediaBox [0 0 486 720] >>";
@@ -841,8 +830,8 @@ mod tests {
         assert_eq!(super::page_box(cropped.as_bytes(), "crop", 1), None);
     }
 
-    /// Objects in an object stream, written without spaces between
-    /// tokens (`/Count 2/Kids[...]`), and a page past the tree's last.
+    /// Objects in an object stream written without spaces between tokens
+    /// (`/Count 2/Kids[...]`), and a page past the tree's last.
     #[test]
     fn a_page_tree_in_an_object_stream_gives_each_page() {
         let objs = [
@@ -871,9 +860,8 @@ mod tests {
         assert_eq!(sp(100.3), 6597911);
     }
 
-    /// epstopdf 2.36 makes `%%BoundingBox: 10 -20 295 61` a media box
-    /// `[0 0 285 81]` (its `%%HiResBoundingBox` unread); a box the header
-    /// does not hold surely gives no size.
+    /// epstopdf 2.36 makes `%%BoundingBox: 10 -20 295 61` the media box
+    /// `[0 0 285 81]` (its `%%HiResBoundingBox` unread). A box the header does not hold gives no size.
     #[test]
     fn an_eps_box_moves_to_the_origin() {
         let eps = |bb: &str| {
@@ -898,8 +886,7 @@ mod tests {
         }
     }
 
-    /// A PNG header: `w`×`h` pixels, with a `pHYs` chunk of `ppm` pixels
-    /// per meter when given.
+    /// A PNG header: `w`×`h` pixels, with a `pHYs` chunk of `ppm` pixels per meter if given.
     fn png(w: u32, h: u32, ppm: Option<u32>) -> Vec<u8> {
         let mut b = b"\x89PNG\r\n\x1a\n".to_vec();
         let chunk = |b: &mut Vec<u8>, t: &[u8], data: &[u8]| {
@@ -922,8 +909,7 @@ mod tests {
         b
     }
 
-    /// pdfTeX 1.40.28's sizes: 72 dpi without a resolution, 17500 pixels
-    /// per meter rounding up to 445 dpi.
+    /// pdfTeX 1.40.28's sizes: 72 dpi without a resolution, and 17500 pixels per meter rounding up to 445 dpi.
     #[test]
     fn png_sizes_are_pdftex_s() {
         let pt = |sp: i64| sp as f64 / 65536.0;

@@ -3,10 +3,9 @@
 use super::*;
 
 impl Machine<'_> {
-    /// `count` characters (at least one), each one of `chars` (unknown
-    /// digits): each as wide as the widest and as narrow as the narrowest,
-    /// with any kern a character of the font may put before or after it.
-    /// A ligature one may form leaves them unmetered.
+    /// `count` characters (at least one) of `chars` (unknown digits), each as wide as the
+    /// widest and as narrow as the narrowest, with any kern the font may put around it.
+    /// A possible ligature leaves them unmetered.
     pub(super) fn unknown_number_char(
         &mut self,
         c: u32,
@@ -42,13 +41,11 @@ impl Machine<'_> {
         *self.natural = Some(n);
     }
 
-    /// `n`'s pending character settled as if any character, or none, came
-    /// next: its box and every kern it may get, so a path still setting a
-    /// word joins one whose word ended without losing the sizes. `n` as it
-    /// is where the next character may form a ligature with it, or the
-    /// font is not known. A join reads the fork's bindings, where a font
-    /// keeps the name and size it was loaded with (tex.web § 1257); one
-    /// loaded since is not there.
+    /// `n`'s pending character settled as if any character, or none, came next: its box and
+    /// every kern it may get. A path still setting a word joins one whose word ended, without
+    /// losing sizes. `n` as it is where the next character may ligature with it, or the font
+    /// is unknown. A join reads the fork's bindings (a font keeps its name and size, tex.web
+    /// § 1257); one loaded since is absent.
     pub(crate) fn settled_for_join(&mut self, mut n: Natural) -> Natural {
         let Some((font, c)) = n.pending else { return n };
         let Some((metrics, size)) = self.font_metrics(font).zip(self.font_size(font)) else { return n };
@@ -65,9 +62,8 @@ impl Machine<'_> {
         n
     }
 
-    /// A character whose font satex has no metrics for, or which the font
-    /// lacks: its box widens the list, but it is still a character node
-    /// for `\lastskip` and it still sets the space factor (tex.web § 1034).
+    /// A character with no metrics, or missing from its font: its box widens the list, but
+    /// it is still a character node for `\lastskip` and sets the space factor (tex.web § 1034).
     pub(super) fn unmetered_char(&mut self, c: u32) {
         self.end_word();
         let Some(mut n) = *self.natural else { return };
@@ -86,8 +82,7 @@ impl Machine<'_> {
         adjust_space_factor(code, sf)
     }
 
-    /// A dimension parameter as an interval; unset it is zero (tex.web
-    /// § 240: every parameter starts at zero).
+    /// A dimension parameter as an interval; unset, it is zero (tex.web § 240).
     pub(crate) fn dimen_parameter(&mut self, name: &str) -> Dim {
         let sym = self.intern(name);
         match self.env.value(sym) {
@@ -98,9 +93,8 @@ impl Machine<'_> {
         }
     }
 
-    /// tex.web § 1113 `append_italic_correction`: a kern of the last
-    /// character's italic correction, and nothing where the tail is not a
-    /// character or ligature.
+    /// tex.web § 1113 `append_italic_correction`: a kern of the last character's italic
+    /// correction, nothing where the tail is no character or ligature.
     pub(super) fn italic_correction(&mut self) {
         crate::analysis::observe::close_overhang(self);
         self.material = MATERIAL | BOXED;
@@ -111,17 +105,15 @@ impl Machine<'_> {
                 let bx = self.font_size(font).zip(self.font_metrics(font)).and_then(|(z, m)| m.char_box(c, z));
                 self.append_item(Item::Kern(bx.map(|b| b.italic)));
             }
-            // A character whose italic correction is not known, or a tail
-            // that may be one: the kern it adds is not known either.
+            // An unknown italic correction, or a tail that may be a character: the kern is unknown.
             Last::Char(None) | Last::Unknown(_) => self.append_item(Item::Kern(None)),
             // The tail is no character, so `\/` appends nothing.
             _ => {}
         }
     }
 
-    /// The word ends: its last character is settled and meets the font's
-    /// right boundary character (tex.web § 1038 `wrapup`), unless a
-    /// `\noboundary` came.
+    /// The word ends: its last character is settled and meets the font's right boundary
+    /// character (tex.web § 1038 `wrapup`), unless a `\noboundary` came.
     pub(crate) fn end_word(&mut self) {
         // No look: whether a word waits is what a kept effect always needs (its stand's `word`).
         if self.natural.peek().as_ref().is_none_or(|n| n.pending.is_none()) {
@@ -244,15 +236,12 @@ impl Machine<'_> {
         }
     }
 
-    /// `\unskip`, `\unkern` or `\unpenalty` (tex.web § 1105): each takes
-    /// away a last item of its own kind. Which kind is not told apart here.
-    /// Before primitive `p`: where it may put items on the main vertical
-    /// list other than through [`Machine::append_item`], or take them away
-    /// (`\unskip` there may find the page builder took the item, tex.web
-    /// § 1105), its last item is no longer known.
-    /// Commands that put nothing on the current list, so its tail stays: `\setbox` (an
-    /// assignment, tex.web § 1241), font and code assignments, messages (§ 1293), the
-    /// document-level PDF objects (pdfTeX manual) and an `\immediate` file operation (§ 1375).
+    /// `\unskip`, `\unkern` or `\unpenalty` (tex.web § 1105) take away a last item of their
+    /// own kind, which is not told apart here. Before primitive `p`, the last item of the main
+    /// vertical list is unknown if `p` may put items there other than through
+    /// [`Machine::append_item`], or take them away (the page builder may have taken it, § 1105).
+    /// Commands that put nothing on the current list leave its tail: `\setbox` (§ 1241), font
+    /// and code assignments, messages (§ 1293), pdfTeX's PDF objects and `\immediate` file operations (§ 1375).
     pub(crate) fn appends_nothing(&self, p: crate::engine::builtins::Primitive) -> bool {
         use crate::engine::builtins::{Primitive as P, Syntax as S};
         match p {
@@ -321,7 +310,7 @@ impl Machine<'_> {
                 // `\uppercase` gives tokens back
                 | P::CaseShift(_)
                 // `\penalty`, `\kern` and `\vskip` append their own item, which sets the tail,
-                // and may read the one before it (`\vskip-\lastskip`, § 1017)
+                // and may read the one before (`\vskip-\lastskip`, § 1017).
                 | P::Typeset(crate::engine::builtins::Typeset::Number | crate::engine::builtins::Typeset::Dimen)
                 | P::Mode(ModeCmd::Vertical(crate::engine::builtins::Material::Glue | crate::engine::builtins::Material::Fil(_)))
             );
@@ -337,9 +326,7 @@ impl Machine<'_> {
         }
         self.end_word();
         let Some(mut n) = *self.natural else { return };
-        // tex.web § 1105 in inline math: an item of that kind last in the
-        // math list goes, which loses the list's size here; any other tail
-        // stays.
+        // tex.web § 1105 in inline math: a last item of that kind goes, losing the list's size here.
         if self.mode.within(Modes::ANY_MATH) {
             let goes = matches!(
                 (removed, n.tail[0]),
@@ -359,12 +346,10 @@ impl Machine<'_> {
         }
         self.kp_pop(&mut n.para.items, removed, n.tail[0]);
         let taken = match (removed, n.tail[0]) {
-            // What the tail is is not known, so neither is what went. The
-            // size widens rather than staying as it was.
+            // The tail is unknown, so what went is too: the size widens.
             (_, Last::Unknown(_)) => {
                 match horizontal {
-                    // tex.web § 1105: only glue, a kern or a penalty goes,
-                    // so a horizontal list keeps its height and depth.
+                    // tex.web § 1105: only glue, a kern or a penalty goes, so a horizontal list keeps its height and depth.
                     Some(true) => {
                         n.along = Dim::ANY;
                         n.para.breakpoints = u32::MAX;
@@ -398,15 +383,13 @@ impl Machine<'_> {
         match horizontal {
             // Discarded after a forced break, so never counted.
             Some(true) if n.para.fresh => {}
-            // tex.web § 668: the depth the item before it left is not kept,
-            // so a vertical list only widens.
+            // tex.web § 668: the depth the item before it left is not kept, so a vertical list only widens.
             Some(true) => n.along = n.along.reduced_by(taken),
             // A penalty has no size on a vertical list (tex.web § 668).
             Some(false) if removed == Removed::Penalty => {}
             // The glue or kern appended last: the list as it was before.
             Some(false) if let Some(before) = n.undone() => (n.along, n.depth, n.first) = before,
-            // § 668: over glue or a kern (penalties between have no size) the depth
-            // was zero, so the item added its width alone.
+            // § 668: over glue or a kern (penalties between have no size) the depth was zero, so only the width is added.
             Some(false)
                 if (n.tail[1..].iter().find(|l| !matches!(l, Last::Penalty(_))))
                     .is_some_and(|l| matches!(l, Last::Glue(..) | Last::Kern(_))) =>
@@ -432,11 +415,10 @@ impl Machine<'_> {
     /// `\lastskip`, `\lastkern` or `\lastpenalty` of a list whose last item
     /// is known: zero unless it is of that kind (tex.web § 424).
     pub(crate) fn last_value(&mut self, removed: Removed) -> Option<Value> {
-        // Asked on the main list too: what it ends in hangs on this list once a paragraph ended.
+        // Asked on the main list too: once a paragraph ended, what it ends in hangs here.
         let list = *self.natural.end();
-        // The main vertical list: its last item, whether the page builder
-        // took it or not. A penalty may have been the page break, which
-        // makes it 10000 (tex.web § 1013), so `\lastpenalty` stays unknown.
+        // The main vertical list: its last item, whether or not the page builder took it.
+        // A penalty may have been the page break, 10000 (tex.web § 1013): `\lastpenalty` stays unknown.
         if self.mode == Modes::VERTICAL {
             return match (removed, self.main_tail) {
                 (Removed::Penalty, Last::Penalty(_) | Last::Unknown(_)) => None,
@@ -444,9 +426,7 @@ impl Machine<'_> {
             };
         }
         let n = list?;
-        // tex.web §§ 1034-1036: the word being set is on the list already
-        // and goes on after the expansion that asks, kerning with its next
-        // character.
+        // tex.web §§ 1034-1036: the word being set is on the list and goes on after the expansion that asks, kerning with its next character.
         let tail = if n.pending.is_some() { Last::Char(None) } else { n.tail[0] };
         tail.reads().value(removed)
     }

@@ -48,9 +48,7 @@ impl Machine<'_> {
                     absolute(cond == Cond::AbsDim, [(xs, None, a, from), (ys, None, b, from_b)]);
                 self.decide_numbers(xs, None, relation, ys, None, (a, b), (from, from_b))
             }
-            // A number read from a register a join left one of a few
-            // values is compared member by member: the test is decided
-            // when every member decides it alike.
+            // A register a join left one of a few values: compared member by member, decided when all agree.
             Cond::Num | Cond::Odd | Cond::AbsNum => {
                 self.abs_from = None;
                 self.abs_odd = None;
@@ -64,9 +62,7 @@ impl Machine<'_> {
                 let odd = self.abs_odd.take();
                 let xs = a.map(Num::exact).or_else(|| self.abs.take());
                 let from = self.abs_from.take();
-                // A register (or sub-expression) a join left one of a few
-                // exact values keeps them, the set lift for the decision
-                // below.
+                // A register (or sub-expression) a join left one of a few exact values keeps them (the set lift).
                 let xs_exact = a.map(|n| smallvec::smallvec![n]).or_else(|| self.abs_exact.take());
                 if cond == Cond::Odd {
                     let exact = xs_exact.as_ref().and_then(|xs| {
@@ -442,8 +438,8 @@ impl Machine<'_> {
 
     /// tex.web § 503: the relation is read with `get_x_token`, so
     /// `\ifnum\ifcase1 \or1 \fi>0` reaches the `>` past the `\fi`. A missing
-    /// one is `=`, and an error of `by` where the operand before it is `known`: unfollowed text
-    /// there may have held it. Unfollowed text here may be any of the three, leaving it undecided.
+    /// one is `=`, or an error where the operand before it is `known`: unfollowed text there may
+    /// have held it. Here it may be any of the three, so the test stays undecided.
     pub(super) fn scan_relation(&mut self, by: Sym, known: bool) -> Option<char> {
         let Some(token) = self.next_non_blank_x_token() else { return Some('=') };
         if let Tok::Chr(c @ ('<' | '=' | '>'), Catcode::Other) = token.tok {
@@ -638,9 +634,8 @@ impl Machine<'_> {
         }
     }
 
-    /// A read of an abstract number leaves its interval, and, while a join
-    /// left it one of a few exact values, those (the set lift), to the test
-    /// that reads it, as a register does.
+    /// A read of an abstract number leaves its interval, and the exact values a join left it
+    /// (the set lift), to the test that reads it.
     pub(super) fn read_abstract(&mut self, value: Value) -> Option<Value> {
         if !matches!(value, Value::Num { .. } | Value::OneOf(_)) {
             return Some(value);
@@ -714,9 +709,8 @@ impl Machine<'_> {
             self.note_clock(named, span);
         }
         match self.env.meaning(sym).prim() {
-            // An expression of unknown value leaves its interval, and, while
-            // a join left it one of a few exact values, those (the set
-            // lift), to the test that reads it, as a register does.
+            // An expression of unknown value leaves its interval, and the exact values a join left it
+            // (the set lift), to the test.
             Some(Primitive::Expr(kind)) => {
                 let value = self.scan_expr(kind, span);
                 let from = self.abs_from.take();

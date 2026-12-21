@@ -16,8 +16,8 @@ fn extensions(kind: LoadKind) -> &'static [&'static str] {
     }
 }
 
-/// Whether `path` names a file TeX reads as source, by the extensions the
-/// loader looks for: not an image, a `.bib` or a Lua module the run read.
+/// Whether `path` names a file TeX reads as source, by the loader's
+/// extensions: not an image, a `.bib` or a Lua module.
 pub fn tex_source(path: &Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str());
     ext.is_none_or(|e| [LoadKind::Input, LoadKind::Package].iter().any(|k| extensions(*k).contains(&e)))
@@ -41,8 +41,8 @@ pub struct Resolver {
     /// Every name asked for in order, the answers kept in `cache` among them.
     #[serde(skip)]
     asked: Vec<(String, LoadKind)>,
-    /// Files the build generates from a `.dtx` before TeX runs, by name:
-    /// the `.dtx` and the docstrip guards that extract each.
+    /// Files the build generates from a `.dtx` before TeX runs: the `.dtx` and
+    /// the docstrip guards that extract each.
     unpacked: std::collections::BTreeMap<String, (PathBuf, Vec<String>)>,
     /// Files an earlier build wrote count as absent (`load.build_files` off).
     hidden: Option<crate::project::config::Load>,
@@ -91,8 +91,8 @@ impl Resolver {
         self.hidden.as_ref().is_some_and(|load| load.is_build_file(file))
     }
 
-    /// Whether `directory`/`file` is a build file an earlier engine run left: one beside
-    /// its document, or in the output directory where the document's own would be.
+    /// Whether `directory/file` is a build file an earlier engine run left: one
+    /// beside its document, or in the output directory where the document's would be.
     fn left(&self, directory: &Path, file: &str, base: &Path) -> bool {
         let at = directory.join(file);
         let beside = self.output.as_deref() == Some(directory) && self.hidden(&base.join(file));
@@ -127,8 +127,8 @@ impl Resolver {
         Self { trees: OnceCell::new(), cache: HashMap::default(), asked: Vec::new(), ..self.clone() }
     }
 
-    /// Whether every name looked up so far resolves in `now` as it did. Then it searches
-    /// `now`'s index from here on: files that landed since are found.
+    /// Whether every name looked up so far resolves in `now` as it did. If so,
+    /// it searches `now`'s index from here on, so files that landed since are found.
     pub(crate) fn renew(&mut self, now: &mut Resolver, base: &Path) -> bool {
         let same = self.cache.iter().all(|((name, kind), hit)| now.resolve(name, *kind, base) == *hit);
         if same {
@@ -140,8 +140,8 @@ impl Resolver {
     pub fn resolve(&mut self, name: &str, kind: LoadKind, base: &Path) -> Option<PathBuf> {
         self.asked.push((name.to_string(), kind));
         if let Some(hit) = self.cache.get(&(name.to_string(), kind)) {
-            // A lookup answered from here looks at the files all the same: a run that went on
-            // from a state without this answer (a build's rerun) depends on them as the first did.
+            // A lookup answered from here still looks at the files: a run going on
+            // from a state without this answer (a build's rerun) depends on them as before.
             self.probe_again(name, kind, base, hit.as_deref());
             return hit.clone();
         }
@@ -155,29 +155,29 @@ impl Resolver {
         self.cache.iter()
     }
 
-    /// How many names were asked for so far: where [`Resolver::asked_since`] counts from.
+    /// How many names were asked for: where [`Resolver::asked_since`] counts from.
     pub fn asked(&self) -> usize {
         self.asked.len()
     }
 
-    /// What was asked for since `from` and what it resolved to, each name once: what a stretch
-    /// depends on, also where an earlier one asked the same and the answer was kept.
+    /// What was asked for since `from`, and what it resolved to, each name once:
+    /// what a stretch depends on, including names an earlier lookup already answered.
     pub fn asked_since(&self, from: usize) -> impl Iterator<Item = (&(String, LoadKind), &Option<PathBuf>)> {
         let mut seen = std::collections::HashSet::new();
         let asked = self.asked.get(from..).unwrap_or(&self.asked);
         asked.iter().filter(move |key| seen.insert(*key)).filter_map(|key| Some((key, self.cache.get(key)?)))
     }
 
-    /// The file a name that was not found would be under another case. Asked only then: it lists
-    /// every directory searched.
+    /// The file a missing name would be under another case. Asked only then, as
+    /// it lists every directory searched.
     pub fn case_mismatch(&self, name: &str, kind: LoadKind, base: &Path) -> Option<String> {
         let candidates = candidates(name, kind);
         let searched = self.places(&candidates, base).filter(|(directory, file)| !self.left(directory, file, base));
         searched.filter_map(|(directory, file)| case_folded_name(directory, file)).last()
     }
 
-    /// The places [`Resolver::search_uncached`] tries for a name, in order: each candidate
-    /// file name in the output directory, beside the document, then in the search paths.
+    /// The places [`Resolver::search_uncached`] tries for a name, in order: each
+    /// candidate in the output directory, beside the document, then in the search paths.
     fn places<'p>(
         &'p self,
         candidates: &'p [String],
@@ -190,7 +190,7 @@ impl Resolver {
         })
     }
 
-    /// Logs the looks of a search whose answer `hit` is kept: every place up to the hit.
+    /// Logs the looks of a search whose kept answer is `hit`: every place up to the hit.
     fn probe_again(&self, name: &str, kind: LoadKind, base: &Path, hit: Option<&Path>) {
         let candidates = candidates(name, kind);
         for (directory, file) in self.places(&candidates, base) {
@@ -205,12 +205,11 @@ impl Resolver {
         }
     }
 
-    /// Look a name up afresh, bypassing what earlier lookups found.
+    /// Looks a name up afresh, bypassing the earlier lookups.
     pub(crate) fn search_uncached(&self, name: &str, kind: LoadKind, base: &Path) -> Option<PathBuf> {
         let candidates = candidates(name, kind);
         for (directory, file) in self.places(&candidates, base) {
-            // A file of the build is the run's own (the overlay), never
-            // one an earlier engine run left on disk.
+            // A build's own file (the overlay) is the run's, never one an earlier engine run left.
             let at = directory.join(file);
             if self.left(directory, file, base) {
                 // Looked for all the same: a later run that has it reads again from here.
@@ -224,8 +223,7 @@ impl Resolver {
         if let Some((dtx, _)) = candidates.iter().find_map(|file| self.unpacked.get(file)) {
             return Some(dtx.clone());
         }
-        // The distribution index is keyed by bare file names: a name that
-        // spells folders is the file under those folders.
+        // The distribution index is keyed by bare file names: a name spelling folders is the file under them.
         candidates.iter().find_map(|file| match spells_a_path(file) {
             true => self.trees().get_under(file),
             false => self.trees().get(file),
@@ -233,15 +231,13 @@ impl Resolver {
     }
 }
 
-/// Whether a name spells a path, like `../template/x.cls`, rather than the
-/// file name a distribution indexes.
+/// Whether a name spells a path (`../template/x.cls`), not a bare file name the distribution indexes.
 fn spells_a_path(name: &str) -> bool {
     Path::new(name).parent().is_some_and(|parent| !parent.as_os_str().is_empty())
 }
 
-/// How a host's filesystem matches a name: NTFS and default APFS open a
-/// file whatever case it is asked for, ext4 does not.  Named rather than
-/// `cfg!`-tested inline, so one test run covers both.
+/// How a host's filesystem matches a name: NTFS and default APFS open a file
+/// whatever its case, ext4 does not. Named rather than `cfg!`-tested inline, so one test run covers both.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Fs {
     folding: bool,
@@ -259,8 +255,8 @@ impl Fs {
         crate::project::overlay::holds(path) || path.is_file() || (self.folding && folded_file(path))
     }
 
-    /// Whether it tells `name` in `dir`, which it opens, from the name in the other case: then
-    /// it is spelled as asked for, and the directory need not be listed.
+    /// Whether it tells `name` in `dir` from the other case: then the name is
+    /// spelled as asked, and the directory need not be listed.
     fn case_counts(self, dir: &Path, name: &std::ffi::OsStr) -> bool {
         let turn = |c: char| if c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() };
         let turned = name.to_str().filter(|n| n.is_ascii()).map(|n| n.chars().map(turn).collect::<String>());
@@ -268,8 +264,7 @@ impl Fs {
     }
 }
 
-/// Whether `path` names a file once case is ignored, which is what the
-/// filesystem call itself does on a folding host.
+/// Whether `path` names a file once case is ignored, as a folding host's filesystem call does.
 fn folded_file(path: &Path) -> bool {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return false };
     let Some(name) = name.to_str() else { return false };
@@ -279,16 +274,14 @@ fn folded_file(path: &Path) -> bool {
         .any(|e| e.file_name().to_str().is_some_and(|f| f.eq_ignore_ascii_case(name)) && e.path().is_file())
 }
 
-/// When an exact match fails, check if a case-insensitive match exists by
-/// reading the directory and comparing case-insensitively. Returns the name
-/// as found on disk if one exists, or None. This only checks the immediate
-/// parent directory, not nested directories.
+/// Finds an entry whose name matches `rel` ignoring case, in the immediate
+/// parent directory only. Returns its name as on disk, or `None`.
 fn case_folded_name(dir: &Path, rel: &str) -> Option<String> {
     let path = Path::new(rel);
     let name_str = path.file_name()?.to_str()?;
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let Ok(entries) = std::fs::read_dir(dir.join(parent)) else { return None };
-    // The name before the file test: a stat per entry was a hot cost.
+    // Compare names before the file test: a stat per entry was a hot cost.
     entries.flatten().find_map(|e| {
         let file_name = e.file_name();
         let file_str = file_name.to_str()?;
@@ -307,9 +300,8 @@ enum Step {
     Root(std::ffi::OsString),
 }
 
-/// `rel` lexically normalized: `.` drops out and `..` pops the name before
-/// it.  A `..` with nothing to pop stays, because the directory it leads to
-/// is the caller's to reach, not an entry to check.
+/// `rel` lexically normalized: `.` drops out and `..` pops the name before it.
+/// A `..` with nothing to pop stays, as the directory it leads to is the caller's.
 fn steps(rel: &Path) -> Vec<Step> {
     use std::path::Component;
     let mut steps = Vec::new();
@@ -330,13 +322,12 @@ fn steps(rel: &Path) -> Vec<Step> {
     steps
 }
 
-/// `dir/rel`, when every component of it that names a directory entry is
-/// spelled on disk exactly as written.  kpathsea matches its `ls-R` index
-/// case-sensitively, and so does [`Trees::get`], so a name that only opens
-/// because NTFS or APFS folds case would resolve here and nowhere else,
-/// including on the Linux machine that builds the document for real.
-/// `.` and `..` name no entry, so they carry no spelling to check, and `..`
-/// leading out of `dir` is what TeX itself does with `../template/x.cls`.
+/// `dir/rel`, when every component naming a directory entry is spelled on disk
+/// exactly as written. kpathsea matches its `ls-R` index case-sensitively, as
+/// does [`Trees::get`], so a name that opens only because NTFS or APFS folds
+/// case would resolve here and nowhere else, including on the Linux build
+/// machine. `.` and `..` name no entry; `..` leading out of `dir` is what TeX
+/// does with `../template/x.cls`.
 fn exact_file(dir: &Path, rel: &str, fs: Fs) -> Option<PathBuf> {
     let path = dir.join(rel);
     if !fs.is_file(&path) {
@@ -351,8 +342,7 @@ fn exact_file(dir: &Path, rel: &str, fs: Fs) -> Option<PathBuf> {
     for step in steps(Path::new(rel)) {
         match step {
             Step::Up => at.push(".."),
-            // An absolute name starts from its own root, not from `dir`.
-            // Windows spells that root in two steps, a prefix and a `\`.
+            // An absolute name starts from its own root, not `dir`. Windows spells that root as a prefix and a `\`.
             Step::Root(root) => {
                 if !std::mem::replace(&mut rooted, true) {
                     at = PathBuf::new();
@@ -447,8 +437,7 @@ mod tests {
 
     #[test]
     fn the_folding_filesystem_this_is_tested_against_really_does_fold() {
-        // Without this the case-sensitive assertions above would pass on
-        // Linux for the wrong reason: the open never succeeding at all.
+        // Else the case-sensitive assertions above would pass on Linux for the wrong reason: nothing opens.
         let dir = scratch("folding");
         assert!(FOLDING.is_file(&dir.join("mypkg.sty")));
         assert!(!HOST.is_file(&dir.join("mypkg.sty")) || cfg!(any(windows, target_os = "macos")));
@@ -494,8 +483,7 @@ mod tests {
     fn a_path_leading_out_of_the_document_directory_is_still_spelled_exactly() {
         let dir = tree("parent-case");
         let doc = dir.join("doc");
-        // Without this the assertions below would pass on Linux for the
-        // wrong reason: the open never succeeding at all.
+        // Else the assertions below pass for the wrong reason: nothing opens.
         assert!(FOLDING.is_file(&doc.join("../template/mycls.cls")));
         for fs in [HOST, FOLDING] {
             assert_eq!(exact_file(&doc, "../template/mycls.cls", fs), None, "{fs:?}");
@@ -526,9 +514,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a directory is listed only for a name that was not found, or that the
-    /// filesystem opens in the other case too. Pins that the mismatch of a missing package is
-    /// still named, the last place searched first, and that one that is there has none to look for.
+    /// A directory is listed only for a name that was not found, or that the
+    /// filesystem opens in the other case too. Pins that a missing package's
+    /// mismatch is still named (the last place searched first), and that a present one has none to look for.
     #[test]
     fn the_other_case_of_a_missing_name_is_found_on_asking() {
         if cfg!(any(target_os = "windows", target_os = "macos")) {
@@ -565,14 +553,11 @@ mod tests {
         assert_eq!(case_folded_name(&dir, "MyPkg.sty"), None, "exact match should not be detected as mismatch");
         assert_eq!(case_folded_name(&dir, "Deep.tex"), None, "exact match should not be detected as mismatch");
 
-        // Check that case-insensitive matches are detected only on case-insensitive systems.
-        // On Linux (case-sensitive), a mismatch should be found.
-        // On Windows/macOS (case-insensitive), the exact case might match differently.
+        // A mismatch is found on case-sensitive systems (Linux) only.
         let mypkg_lower = case_folded_name(&dir, "mypkg.sty");
         let deep_lower = case_folded_name(&dir, "deep.tex");
 
         if !cfg!(any(target_os = "windows", target_os = "macos")) {
-            // On case-sensitive systems, mismatches should be detected.
             assert_eq!(mypkg_lower, Some("MyPkg.sty".to_string()), "case mismatch should be detected");
             assert_eq!(deep_lower, Some("Deep.tex".to_string()), "case mismatch should be detected");
         }

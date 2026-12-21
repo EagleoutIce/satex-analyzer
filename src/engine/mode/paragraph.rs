@@ -14,8 +14,7 @@ impl Machine<'_> {
         self.mode.test(class)
     }
 
-    /// For a mode test, the modes in which it is true and those in which
-    /// it is false.
+    /// The modes where the test is true, and where it is false.
     pub(crate) fn mode_parts(&self, cond: Cond) -> Option<(Modes, Modes)> {
         let class = match cond {
             Cond::VMode => Modes::ANY_VERTICAL,
@@ -38,7 +37,7 @@ impl Machine<'_> {
 
     /// tex.web § 323 `begin_token_list` of `\everypar` and relatives.
     pub(super) fn insert_every(&mut self, name: &str, span: Span) {
-        // Paths joined with different lists hold them all: a path for each.
+        // Joined paths with different lists hold all of them.
         let sym = self.intern(name);
         if let Some(lists) = self.env.value(sym).token_lists().filter(|l| l.len() > 1) {
             self.split(sym, span, lists.len(), |m, arm| {
@@ -62,8 +61,7 @@ impl Machine<'_> {
         }
     }
 
-    /// Run one path with the modes `part` and one with the rest, each
-    /// reading `token` again: what `token` does depends on which it is.
+    /// One path per mode group, each rereading `token`, which depends on the mode.
     pub(super) fn split_mode(&mut self, token: Token, part: Modes) -> bool {
         let rest = self.mode.without(part);
         if part.is_empty() || rest.is_empty() {
@@ -71,8 +69,7 @@ impl Machine<'_> {
         }
         let by = token.cs().or_else(|| self.active_cs(token)).unwrap_or_else(|| self.intern("ifvmode"));
         let parts = [part, rest];
-        // Each path begins with `token` given back, which may join a frame
-        // of tokens already given back: the paths must read it before they
+        // Each path begins with `token` given back. Paths must read it before they
         // can meet, or they meet at once in the modes they split.
         self.split(by, token.span, 2, move |m, arm| {
             let Some(&modes) = parts.get(arm) else { return false };
@@ -85,9 +82,8 @@ impl Machine<'_> {
         })
     }
 
-    /// Horizontal material in a vertical mode (tex.web § 1090: `back_input;
-    /// new_graf`): the paragraph starts and `token` is read again.  `true`
-    /// when that happened; `false` when `token` is to be obeyed as it is.
+    /// Horizontal material in a vertical mode starts a paragraph (tex.web § 1090:
+    /// `back_input; new_graf`). `true` when it did, `false` to obey `token` as is.
     pub(crate) fn horizontal_material(&mut self, token: Token) -> bool {
         self.material = MATERIAL | BOXED;
         // A paragraph the main vertical list gets the lines of.
@@ -157,8 +153,7 @@ impl Machine<'_> {
             (Last::Glue(..), Some(g)) => self.kp_push(&mut vlist, crate::engine::linebreak::Kp::glue(g)),
             _ => vlist = None,
         }
-        // tex.web § 1091: the indent box is `\parindent` wide.  The list's
-        // width, height and depth are those of the one line it may make.
+        // tex.web § 1091: the indent box is `\parindent` wide, and the list has the size of its one line.
         let indent = if indented { self.dimen_parameter("parindent") } else { Dim::exact(0) };
         *self.natural = Some(Natural {
             undo: [None; TAIL],
@@ -228,12 +223,9 @@ impl Machine<'_> {
         }
     }
 
-    /// The one line a paragraph `before` set on the empty vertical list
-    /// `after` makes it: its size, and the left margin kern pdfTeX's
-    /// `post_line_break` puts first in it, from the character or ligature
-    /// it starts with (none known where it starts otherwise). A list with no
-    /// legal break is one line whatever it holds (tex.web § 863): its height
-    /// and depth are then the intervals the list has, and no kern is known.
+    /// The one line `before` sets on the empty list `after`: its size, and the left margin kern
+    /// pdfTeX's `post_line_break` puts first, from the character or ligature it starts with (none known otherwise).
+    /// Without a legal break it is one line (tex.web § 863), with the list's height and depth intervals and no kern known.
     pub(super) fn lone_line(&mut self, before: &Natural, n: &Natural, after: &mut Natural) {
         if before.prior || before.first.is_some() || n.para.below != Last::Empty {
             return;
@@ -244,13 +236,12 @@ impl Machine<'_> {
         if reach != width || w < 0 || n.para.lost || n.para.lines != (1, 1) || n.para.along != h {
             return;
         }
-        // Sizes that add up show the line is all there is; else nothing may have moved out of it (§ 889).
+        // Sizes that add up mean the line is all there is, else nothing moved out of it (§ 889).
         let sized = h.known().is_some() && d.known().is_some();
         if !sized && (before.para.moved || n.forced[0].is_some()) {
             return;
         }
-        // pdfTeX's `char_pw` takes a ligature's own character (`lig_char`),
-        // which is the one a ligature box here holds.
+        // pdfTeX's `char_pw` takes a ligature's `lig_char`, which a ligature box holds here.
         let kern = match head {
             Some(crate::engine::linebreak::Kp::Box { chr: Some((font, c)), .. }) if sized => {
                 self.left_margin_kern(font, c)
@@ -271,9 +262,7 @@ impl Machine<'_> {
         after.line = Some((w, h, d, kern, sum));
     }
 
-    /// pdfTeX's `char_pw` at the left: `\lpcode` thousandths of the
-    /// font's quad, rounded, taken away at the start of a line where
-    /// `\pdfprotrudechars` is positive.
+    /// pdfTeX's left `char_pw`: `\lpcode` thousandths of the font's quad, rounded, taken away at a line start when `\pdfprotrudechars` is positive.
     pub(super) fn left_margin_kern(&mut self, font: u32, c: u32) -> Option<Scaled> {
         if self.int_parameter("pdfprotrudechars")? <= 0 {
             return Some(0);
@@ -348,10 +337,8 @@ impl Machine<'_> {
         self.line_shape()[0]
     }
 
-    /// The width every line of a paragraph is packed to, and how far its
-    /// box reaches right of the vertical list's reference point: its
-    /// indent added (tex.web § 889 `shift_amount`). A `\parshape` whose
-    /// lines are all alike (§ 848), as `\list` sets, gives both.
+    /// The width every line is packed to, and its shift right of the reference point:
+    /// its indent (tex.web § 889 `shift_amount`). An alike `\parshape` (§ 848), as `\list` sets, gives both.
     pub(crate) fn line_shape(&mut self) -> [Dim; 2] {
         let parshape = self.intern("\u{4}parshape");
         match self.env.value(parshape) {
@@ -366,8 +353,7 @@ impl Machine<'_> {
         [hsize, hsize]
     }
 
-    /// The indent and length of every line of `\parshape`, where all are
-    /// known and alike.
+    /// The indent and length of every `\parshape` line, where all are known and alike.
     pub(super) fn uniform_par_shape(&mut self) -> Option<(Scaled, Scaled)> {
         let lines = self.engine_slot_int("parshape", "parshape")?;
         if !(1..=i64::from(self.limits.parshape_lines)).contains(&lines) {
@@ -428,20 +414,14 @@ impl Machine<'_> {
         }
     }
 
-    /// The line the paragraph has set since its last forced break ends:
-    /// at a penalty of -10000 or less (tex.web § 851), or at `\par`
-    /// (`last`), where `line_break` drops a final glue and appends
-    /// `\penalty10000\parfillskip` (§ 816).  Its lines go into `n.para`.
+    /// The line the paragraph has set since its last forced break ends at a penalty of -10000 or less
+    /// (tex.web § 851), or at `\par` (`last`), where `line_break` drops a final glue and appends
+    /// `\penalty10000\parfillskip` (§ 816). Its lines go into `n.para`.
     ///
-    /// tex.web §§ 851-859: where the line fits the line width at its
-    /// natural width plus `\leftskip` and `\rightskip`, and infinite
-    /// stretch makes its badness 0, it is one line of demerits
-    /// `\linepenalty`², which no break in it beats: every line costs at
-    /// least that much when penalties, `\adjdemerits` and the hyphen
-    /// demerits are not negative, the line before is `decent_fit` (§ 817)
-    /// and `\looseness` is 0.  Without a legal breakpoint it is one line
-    /// however wide.  Otherwise it is one line up to one per breakpoint,
-    /// each `hpack`ed (§ 889) between zero and the line's height and depth.
+    /// tex.web §§ 851-859: a line that fits with infinite stretch has badness 0 and costs `\linepenalty`²,
+    /// which no break beats when penalties, `\adjdemerits` and hyphen demerits are not negative, the line
+    /// before is `decent_fit` (§ 817) and `\looseness` is 0. Without a legal breakpoint it is one line however wide,
+    /// else one line per breakpoint, each `hpack`ed (§ 889) between zero and the line's height and depth.
     pub(super) fn set_line(&mut self, n: &mut Natural, last: bool) {
         use std::hash::{Hash, Hasher};
         let width = self.line_width();
@@ -512,11 +492,8 @@ impl Machine<'_> {
             // § 816 turns it into `\penalty10000`.
             n.drop_break();
         }
-        // Finite stretch: the line's badness is at most `b` (§ 108, from
-        // the most it falls short and the least it stretches, its glue
-        // stretching no less than nothing when not `awkward`). One line
-        // costs (l+b)² (§ 859), and no `\adjdemerits` for b ≤ 99 (§ 817);
-        // more lines cost at least 2l², so one line wins below that.
+        // Finite stretch: badness at most `b` (§ 108, the glue stretches no less than nothing unless `awkward`).
+        // One line costs (l+b)² (§ 859), no `\adjdemerits` for b ≤ 99 (§ 817). More lines cost at least 2l², so one line wins below that.
         let line_box = along.extended_by(left).extended_by(right);
         let least = [self.glue_parameter("leftskip"), self.glue_parameter("rightskip"), end]
             .into_iter()
@@ -623,12 +600,10 @@ impl Machine<'_> {
         } else {
             n.para.fit = crate::engine::linebreak::UNFIT;
             let zero = Dim::exact(0);
-            // The bound is rounded up to a power of two: a word typed into the line then
-            // leaves it, and the page's length with it, as it was, so the run after the
-            // edit meets the last one past the paragraph, not past the page.
+            // Rounded up to a power of two: an edit inside the line then
+            // leaves the page length as it was, so the run after meets the last one past the paragraph, not past the page.
             let most = n.para.breakpoints.saturating_add(1).checked_next_power_of_two().unwrap_or(u32::MAX);
-            // One line holds all of it, so it is as high as the list. More lines stand a line
-            // distance apart, of which only the first may be lower: a box of text is never flat.
+            // One line is as high as the list. More lines stand a line apart, only the first may be lower: a box of text is never flat.
             let mut one = *n;
             one.stack_lines((1, 1), h, d, skips);
             n.stack_lines((2, most.max(2)), zero.join(h), zero.join(d), skips);

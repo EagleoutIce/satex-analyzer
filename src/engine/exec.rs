@@ -16,15 +16,13 @@ use crate::engine::tex::TextClass;
 use crate::engine::tex::{Catcode, MacroDef, Meaning, ParameterText, RegKind, Span, Sym, Tok, Token};
 use crate::project::config::Engine;
 
-/// A `\csname` scan: the name or the text around its unknown part, where
-/// it was written, the files it came from, and the names it is one of.
+/// A `\csname` scan: the name or the text around its unknown part, its place, its files, and the names it may be.
 type CsnameScan =
     (Result<String, crate::analysis::machine::Gapped>, Span, Vec<crate::engine::tex::FileId>, Option<Vec<String>>);
 use crate::engine::value::{self, Glue, Num, Quantity, Value};
 
-/// What a test teaches each arm: modes where it holds/fails, the
-/// register interval it read on either side, and for a switch a join left
-/// undecided whether the test is negated (each arm learns which it is).
+/// What a test teaches each arm: the modes where it holds or fails, the register intervals it read,
+/// and for a switch a join left undecided whether it is negated (each arm learns which).
 type Learn = (
     Option<(crate::engine::mode::Modes, crate::engine::mode::Modes)>,
     Vec<(Sym, Option<Value>, Option<Value>)>,
@@ -32,9 +30,7 @@ type Learn = (
 );
 
 /// The operands of `\if` or `\ifcat` a token may stand for, one list of
-/// (character, category) pairs per text, and the rest of a one-of text to
-/// put back.
-/// Inline: a test reads one pair per operand, and allocates none for it.
+/// (character, category) pairs per text, and the rest of a one-of text to put back. Inlined: no allocation per operand.
 type Operands = (smallvec::SmallVec<[Pairs; 1]>, Option<Token>);
 /// (character, category) pairs of one text.
 type Pairs = smallvec::SmallVec<[(u32, u8); 2]>;
@@ -46,8 +42,7 @@ pub(crate) type Narrowing = (
     char,
     (i64, i64),
 );
-/// A constant spelled as known digits (their value, none for 0) and then
-/// typed digits ([`Machine::abs_spell`]).
+/// A constant spelled as known digits (their value, none for 0) and then typed digits ([`Machine::abs_spell`]).
 pub(crate) type Spell = (i64, Sym);
 /// A number read as a register's value plus a constant ([`Machine::abs_from`]).
 pub(crate) type From = (Sym, crate::engine::value::Quantity, i64);
@@ -55,8 +50,7 @@ pub(crate) type From = (Sym, crate::engine::value::Quantity, i64);
 /// tex.web § 1232: `"8000` is the largest math code.
 const MATH_CODE_MAX: i64 = 0x8000;
 
-/// What a scanned number names. TeX reads each with one procedure: a number past its last is an
-/// error, and 0 is used (tex.web §§ 433-437).
+/// What a scanned number names. TeX reads each with one procedure: a number past its last is an error, and 0 is used (tex.web §§ 433-437).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Names {
     Register,
@@ -73,7 +67,7 @@ pub(crate) enum Names {
 }
 
 impl Names {
-    /// The last number `engine` takes, and its error's word. `None`: it takes any.
+    /// The last number `engine` takes, and its error's word. `None`: any.
     pub(crate) fn last(self, engine: Engine) -> Option<(i64, &'static str)> {
         let lua = engine == Engine::LuaTeX;
         Some(match self {
@@ -104,12 +98,10 @@ pub(crate) const MAX_IN_OPEN: usize = 15;
 /// What `\if` and `\ifcat` compare for a token whose meaning is unknown.
 const UNKNOWN_OPERAND: (u32, u8) = (u32::MAX, u8::MAX);
 
-/// Keeps the per-character code tables out of the namespace control
-/// sequences live in, the way the register names are kept out of it.
+/// Keeps the per-character code tables out of the control sequence namespace, as the register names are.
 pub(crate) const CODE: char = '\u{3}';
 
-/// tex.web § 298 (`print_cmd_chr`): a character meaning is named by one fixed
-/// phrase per command code, never by the category's number.
+/// tex.web § 298 (`print_cmd_chr`): a character meaning is named by one fixed phrase per command code, never by the category's number.
 fn char_meaning_text(c: char, cat: Catcode) -> String {
     let phrase = match cat {
         Catcode::Begin => "begin-group character",
@@ -127,8 +119,8 @@ fn char_meaning_text(c: char, cat: Catcode) -> String {
 }
 
 /// tex.web §§ 1238-1240: `\advance` is 32-bit addition, which wraps.
-/// `\multiply` uses `mult_integers` (count) or `nx_plus_y` (dimension, up to
-/// `\maxdimen`), `\divide` uses `x_over_n`. `None` is "Arithmetic overflow".
+/// `\multiply` uses `mult_integers` (count) or `nx_plus_y` (dimension, up to `\maxdimen`), `\divide` uses `x_over_n`.
+/// `None` is "Arithmetic overflow".
 pub(crate) fn int_arith(a: i64, b: i64, op: Arith, dimen: bool) -> Option<i64> {
     match op {
         Arith::Advance => Some(value::wrap(a + b)),
@@ -178,11 +170,8 @@ fn scale_glue(g: Glue, n: i64, op: Arith) -> Option<Glue> {
     })
 }
 
-/// All a count or dimension register may hold. A count holds any 32-bit
-/// word, since `\advance` wraps (tex.web § 1238). An unfollowed dimension is
-/// within `\maxdimen`: assignments pass `attach_sign` (tex.web § 460), and
-/// `\advance` past it leaves its own interval.
-/// The interval spanning every part.
+/// What a count or dimension register may hold. A count holds any 32-bit word, since `\advance` wraps
+/// (tex.web § 1238). A dimension is within `\maxdimen` (`attach_sign`, tex.web § 460) unless `\advance` leaves its interval.
 fn hull(parts: &[Num]) -> Option<Num> {
     parts.iter().copied().reduce(|a, b| a.join(&b))
 }
@@ -214,10 +203,8 @@ impl Machine<'_> {
         self.scan_number().map(|n| self.named(what, n, span))
     }
 
-    /// A stream's ⟨4-bit number⟩ (tex.web § 435: outside 0..=15 it is "Bad
-    /// number" and 0). One read in an interval parts the path per stream it
-    /// may name, the register it came from narrowed to match, so a later
-    /// read of that register names the same stream. `None`: any stream.
+    /// A stream's ⟨4-bit number⟩ (tex.web § 435: outside 0..=15 it is "Bad number" and 0). An interval read
+    /// splits the path per stream it may name, narrowing the register so a later read names the same stream. `None`: any.
     pub(in crate::engine) fn scan_stream(&mut self, by: Sym, what: Names, span: Span) -> Option<i64> {
         self.abs_from = None;
         if let Some(n) = self.scan_named(what, span) {
@@ -317,11 +304,8 @@ impl Machine<'_> {
         if let (Some(xs), Some(ys)) = (&current_x, &operand_x)
             && xs.len() * ys.len() <= 64
         {
-            // Kept on error, the way `\multiply`/`\divide` keep the register
-            // (`\advance`'s `int_arith` always wraps, never errs): every
-            // member that erred for some operand joins in the whole of
-            // `current` (its abstract value before the operation), the way
-            // the interval fallback below joins in the whole interval.
+            // Kept on error, as `\multiply` and `\divide` keep it (`\advance` always wraps). A member that erred
+            // for some operand joins in the whole of `current`, as the interval fallback below joins the whole interval.
             let mut out: smallvec::SmallVec<[i64; 4]> = smallvec::SmallVec::new();
             let mut any_err = false;
             for &x in xs {
@@ -358,8 +342,7 @@ impl Machine<'_> {
         let operand = operand.unwrap_or_else(|| {
             if dimen && advance { Num::full(true) } else { Num::range(value::WORD_MIN, value::WORD_MAX) }
         });
-        // `\multiply` errs past its `max_answer`. `\advance` and `\divide` wrap
-        // (x_over_n of -2^31 by -1).
+        // `\multiply` errs past its `max_answer`. `\advance` and `\divide` wrap (x_over_n of -2^31 by -1).
         let range = match op {
             Arith::Multiply if dimen => (-value::MAX_DIMEN, value::MAX_DIMEN),
             Arith::Multiply => (-value::MAX_INT, value::MAX_INT),
@@ -372,8 +355,7 @@ impl Machine<'_> {
             |v| int_arith(v[0], v[1], op, dimen),
             |v| ideal_arith(v[0], v[1], op),
         );
-        // `mult_and_add` and `x_over_n` of -2^31 on 32 bits (`negate` wraps) may
-        // give -2^31 … 0 where unbounded integers do not.
+        // On 32 bits, `mult_and_add` and `x_over_n` of -2^31 (`negate` wraps) may give -2^31 … 0.
         let exact = current.lo == current.hi && operand.lo == operand.hi;
         let num = if op != Arith::Advance && !exact && (current.lo == value::WORD_MIN || operand.lo == value::WORD_MIN)
         {
@@ -395,8 +377,7 @@ impl Machine<'_> {
         Value::from_num(quantity, num)
     }
 
-    /// The members a register's set holds as intervals: its exact values,
-    /// or the intervals a join left ([`Value::member_nums`]).
+    /// The members of a register's set as intervals: its exact values, or the intervals a join left ([`Value::member_nums`]).
     /// Only when their hull is `whole`, the operand the test read.
     fn members_of(&self, sym: Sym, exact: Option<&[i64]>, whole: Num) -> Option<smallvec::SmallVec<[Num; 2]>> {
         let members: smallvec::SmallVec<[Num; 2]> = match exact {
@@ -407,8 +388,7 @@ impl Machine<'_> {
     }
 
     /// `\ifnum`/`\ifdim` on abstract numbers, decided when the intervals decide.
-    /// An undecided test of a register against a known value is remembered so
-    /// each arm learns its implication ([`Machine::narrowing`]).
+    /// An undecided test of a register against a known value is remembered for each arm ([`Machine::narrowing`]).
     #[allow(clippy::type_complexity)]
     #[allow(clippy::too_many_arguments)]
     fn decide_numbers(
@@ -423,22 +403,19 @@ impl Machine<'_> {
     ) -> Option<bool> {
         self.narrowing = None;
         let relation = relation?;
-        // Both sides read the same register or typed number, each plus a constant.
-        // That source holds one value on this path, so the constants decide.
+        // Both sides read the same register or typed number, plus a constant: one value on this path, so the constants decide.
         if let (Some((x, kx, cx)), Some((y, ky, cy))) = (from_a, from_b)
             && (x, kx) == (y, ky)
         {
             return Num::exact(cx).compare(relation, &Num::exact(cy));
         }
-        // Two typed numbers, each plus a constant: each fixed on the path, so
-        // what a test taught of their difference decides it again.
+        // Two typed numbers, each plus a constant: what a test taught of their difference decides it again.
         if let (Some(x), Some(y), Some(fa), Some(fb)) = (xs, ys, from_a, from_b)
             && let Some(answer) = self.relate_typed(x, fa, relation, y, fb)
         {
             return Some(answer);
         }
-        // A register a join left a set of values or intervals is decided
-        // member by member: every pair of members gives the same answer.
+        // A register a join left as a set is decided member by member: every pair of members must agree.
         let members = |exact: &Option<crate::engine::value::Exacts>, from: Option<From>, whole: Option<Num>| {
             let from = from.filter(|f| f.2 == 0);
             whole.and_then(|w| {
@@ -458,15 +435,13 @@ impl Machine<'_> {
         if decided.is_some() {
             return decided;
         }
-        // A register on either side against a known number. On the right, the
-        // relation reads the other way round.
+        // A register against a known number. On the right, the relation reads the other way round.
         let flipped = match relation {
             '<' => '>',
             '>' => '<',
             r => r,
         };
-        // Against an interval, each arm takes the end that keeps every
-        // member: `x<y` gives `x<y.hi`, its failure `x>=y.lo`.
+        // Against an interval each arm keeps the end that holds for every member: `x<y` gives `x<y.hi`, its failure `x>=y.lo`.
         let bounds = |relation: char, exact: Option<i64>, other: Option<Num>| match (exact, other, relation) {
             (Some(n), ..) => Some((n, n)),
             (None, Some(o), '<') => Some((o.hi, o.lo)),
@@ -494,16 +469,15 @@ impl Machine<'_> {
 }
 
 impl Machine<'_> {
-    /// `x+cx R y+cy` for typed numbers `x` and `y` is `x-y R cy-cx`: decided by
-    /// what the path holds of `x-y`, a slot of its own, else the test teaches
-    /// that slot ([`Machine::relating`]). Registers change, so only typed numbers.
+    /// `x+cx R y+cy` for typed numbers is `x-y R cy-cx`, decided by the path's slot for `x-y` or taught to it ([`Machine::relating`]).
+    /// Registers change, so only typed numbers qualify.
     fn relate_typed(&mut self, a: Num, (x, qx, cx): From, relation: char, b: Num, (y, qy, cy): From) -> Option<bool> {
         let typed =
             |m: &Self, s: Sym| m.is_unknown_marker(s) && m.name(s).starts_with(crate::engine::scan::TYPED_DIGITS);
         if qx != qy || x == y || !typed(self, x) || !typed(self, y) {
             return None;
         }
-        // One slot per pair: the operands in the order of their names.
+        // One slot per pair, operands in name order.
         let flip = |r: char| match r {
             '<' => '>',
             '>' => '<',
@@ -534,8 +508,7 @@ impl Machine<'_> {
 /// An operand of a comparison: its interval, exact members, value and register.
 type Operand = (Option<Num>, Option<crate::engine::value::Exacts>, Option<i64>, Option<From>);
 
-/// pdfTeX's `\ifpdfabsnum`/`\ifpdfabsdim`: both operands as absolute
-/// values; the register is dropped, so no arm narrows it.
+/// pdfTeX's `\ifpdfabsnum`/`\ifpdfabsdim`: both operands as absolute values. The register is dropped, so no arm narrows it.
 fn absolute(abs: bool, [x, y]: [Operand; 2]) -> (Operand, Operand) {
     if !abs {
         return (x, y);
@@ -563,8 +536,7 @@ fn alike(mut answers: impl Iterator<Item = bool>) -> Option<bool> {
     answers.all(|x| x == first).then_some(first)
 }
 
-/// An engine's startup primitives: the one name of each, `None` when several
-/// share the modeled meaning, and the primitive each name means.
+/// An engine's startup primitives: one name each, `None` when several share the modeled meaning.
 #[derive(Default)]
 struct Primitives {
     names: crate::fixed::HashMap<Primitive, Option<String>>,
@@ -586,8 +558,7 @@ fn with_primitives<R>(engine: crate::project::config::Engine, f: impl FnOnce(&Pr
                 let Meaning::Primitive(q) = meaning else { continue };
                 let name = interner.name(sym).to_string();
                 all.by_name.insert(name.clone(), q);
-                // tex.web § 226: primitives are control words of letters and a few
-                // control symbols. Other entries model macros, such as expl3's `\use:e`.
+                // tex.web § 226: primitives are control words and a few control symbols. Other entries model macros, such as expl3's `\use:e`.
                 if name.chars().all(|c| c.is_ascii_alphabetic()) || name.chars().count() == 1 {
                     all.names
                         .entry(q)
@@ -612,15 +583,13 @@ fn primitive_name(engine: crate::project::config::Engine, p: Primitive) -> Optio
     with_primitives(engine, |all| all.names.get(&p).cloned().flatten())
 }
 
-/// Whether `name` is an engine primitive meaning `p` at startup.
-/// `\aftergroup` is. The `\relax` `\csname` gives an unknown name is not.
+/// Whether `name` is an engine primitive meaning `p` at startup. `\aftergroup` is. A `\csname` giving `\relax` for an unknown name is not.
 fn is_primitive_named(engine: crate::project::config::Engine, name: &str, p: Primitive) -> bool {
     with_primitives(engine, |all| all.by_name.get(name) == Some(&p))
 }
 
-/// How many tokens of a call's input `params` match (tex.web §§ 392-399),
-/// `get` giving them one by one. `None` where the input runs out, is
-/// opaque or does not match.
+/// How many tokens of a call's input `params` match (tex.web §§ 392-399), `get` giving them one by one.
+/// `None` where the input runs out, is opaque or does not match.
 fn reach(params: &ParameterText, get: &mut impl FnMut(usize) -> Option<Token>) -> Option<usize> {
     use crate::engine::tex::ParamItem;
     let (items, mut i, mut k) = (&params.items, 0, 0);
@@ -675,8 +644,7 @@ fn reach(params: &ParameterText, get: &mut impl FnMut(usize) -> Option<Token>) -
     Some(i)
 }
 
-/// The names a name with unknown number characters may be: each such
-/// character one it may equal ([`crate::engine::tex::unknown_number_chars`]).
+/// The names a name with unknown number characters may be: each such character one it may equal ([`crate::engine::tex::unknown_number_chars`]).
 /// A `\csname` over it looks them up, a definition through it reaches them.
 pub(crate) fn number_spellings(name: &str) -> Vec<String> {
     let mut candidates = vec![String::new()];

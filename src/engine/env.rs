@@ -1,5 +1,4 @@
-//! The save stack: dense slot table plus undo journal (The TeXbook § 275).
-//! Drives conditional analysis: run branch, capture, rollback, join.
+//! Save stack: slot table and undo journal (The TeXbook § 275), driving conditional rollback and join.
 
 use crate::fixed::{HashMap, LookupMap, LookupSet};
 use std::rc::Rc;
@@ -14,8 +13,7 @@ pub use changed::Walked;
 /// No trail entry.
 const NONE: u32 = u32::MAX;
 
-/// A vertex of the dependency graph: its index there. A type of its own, so a run's state can
-/// be renumbered whole (every id is found by its type, none hides as a plain number).
+/// A vertex of the dependency graph. Its own type, so a run's state can be renumbered whole.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, serde::Deserialize)]
 #[serde(transparent)]
 pub struct NodeId(pub u32);
@@ -39,14 +37,13 @@ impl serde::Serialize for NodeId {
             },
             _ => Some(self.0),
         });
-        // One lost number loses the whole value: the rest of it is not written.
+        // One lost number fails the whole value.
         s.serialize_u32(id.ok_or_else(|| serde::ser::Error::custom("a vertex numbered apart"))?)
     }
 }
 
-/// `write` run with every [`NodeId`] it serializes renumbered by `map`. A vertex `map` gives
-/// `u32::MAX` has no number there: it is written as [`NodeId::FOREIGN`] marked, equal to no vertex
-/// there. `None` where it wrote one `map` does not hold: the result is not that value renumbered.
+/// `write` with every [`NodeId`] renumbered by `map`. A vertex `map` gives `u32::MAX` is written
+/// as [`NodeId::FOREIGN`]. `None` if `write` met a vertex `map` does not hold.
 pub(crate) fn renumbered<T>(map: Vec<u32>, write: impl FnOnce() -> T) -> Option<T> {
     RENUMBER.set(Some((map, false)));
     let out = write();
@@ -81,9 +78,7 @@ impl std::fmt::Display for NodeId {
     }
 }
 
-/// A name's definition sites, in its binding and as a macro call or a reference reads
-/// them: nearly always one or two, so a copy (of the list, or of the binding with every
-/// assignment logged and every path switched to) stays off the heap.
+/// A name's definition sites. Usually one or two, so copies stay off the heap.
 pub type Defs = smallvec::SmallVec<[NodeId; 2]>;
 
 /// What a control sequence is bound to: its [`Meaning`], [`Value`], and the
@@ -102,7 +97,7 @@ pub struct Binding {
     pub may: Option<std::rc::Rc<[Meaning]>>,
 }
 
-// By hand: SmallVec's own clone collects item by item, `from_slice` copies (bindings are cloned on every write).
+// By hand: `from_slice` copies in one go. Bindings are cloned on every write.
 impl Clone for Binding {
     fn clone(&self) -> Self {
         Self {
@@ -125,7 +120,7 @@ impl Binding {
     }
 }
 
-/// Save-stack entry (catcodes too: `\catcode` is local like other assignments).
+/// Save-stack entry. Catcodes are local like other assignments.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum Entry {
     Meaning {
@@ -144,9 +139,8 @@ enum Entry {
     },
 }
 
-/// Kind of group (tex.web § 269): `{`/`}`, `\begingroup`/`\endgroup`, or `$...$`.
-/// A closer closes only its opener's kind ([`GroupKind::closes`], enforced by
-/// [`Env::pop_group`]).
+/// Kind of group (tex.web § 269): `{`/`}`, `\begingroup`/`\endgroup`, or `$...$`. A closer closes
+/// only its opener's kind ([`GroupKind::closes`], enforced by [`Env::pop_group`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum GroupKind {
     Simple,
@@ -170,12 +164,11 @@ impl GroupKind {
     }
 }
 
-/// The save stack, what each write saved in the order it was made.
+/// Saved entries, in write order.
 type Journal = Vec<Entry>;
 
-/// A logged write: the name, the group depth of a local write (0 for a
-/// global one: a local one is undone once fewer groups are open), and
-/// [`Env::assignments`] when it was made (0 when unknown).
+/// A logged write: the name, its group depth (0 if global: a local one is undone once fewer groups
+/// are open), and [`Env::assignments`] when made (0 when unknown).
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 struct Write {
     sym: u32,
@@ -183,47 +176,38 @@ struct Write {
     at: u64,
 }
 
-/// Open group: journal start, opener kind, saved `\aftergroup` tokens.
+/// Open group: journal start, kind, saved `\aftergroup` tokens.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Mark {
     journal: usize,
     kind: GroupKind,
     after: Vec<Token>,
-    /// Where the group was opened, so an unbalanced file can name it.
+    /// Where it was opened, for unbalanced-group errors.
     opened: Span,
-    /// What the group saved of the semantic nest (tex.web § 216). Shared: a nest is
-    /// some kilobytes, and the stack is copied whenever a path snapshot holds it.
+    /// The semantic nest saved at entry (tex.web § 216). Shared: a nest is kilobytes.
     nest: Option<Rc<Nest>>,
-    /// Which group this is: ids grow with every opening.
+    /// Grows with every opening.
     id: u64,
-    /// Whether it stands for any number of such groups, including none (a widened stack).
+    /// Stands for any number of such groups, including none (a widened stack).
     many: bool,
 }
 
-/// The meaning table and the save stack: [`Binding`]s are pushed and undone
-/// per group, which is what `\begingroup` and `}` do.
+/// Meaning table and save stack: bindings are pushed and undone per group.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Env {
     pub slots: crate::fixed::Chunked<Option<Binding>>,
-    /// The group level each slot's binding was made at, 0 for level one
-    /// (tex.web § 221 `eq_level`). A local assignment saves the old binding
-    /// only once per level (§ 277). A `\global` one is made at level one, so
-    /// it survives the saving group's end (§ 283).
+    /// Group level of each slot's binding, 0 for level one (tex.web § 221 `eq_level`). A local
+    /// assignment saves the old binding once per level (§ 277). A `\global` one is made at level one, so it survives (§ 283).
     level: crate::fixed::Chunked<u32>,
     journal: Journal,
-    /// Shared with the paths that saw it. A fork copies nothing of it: while
-    /// forks are open, [`Env::undo`] logs how to put it back.
+    /// Shared with the paths that saw it. While forks are open, [`Env::undo`] logs how to restore it.
     marks: Rc<Vec<Mark>>,
-    /// While forks are open: how to undo each change to the group stack and
-    /// the save stack since the outermost one, and per fork where its part begins.
+    /// While forks are open: how to undo each change to the group and save stacks, and where each fork's part begins.
     undo: Undo,
     /// The last group id given out.
     group_ids: u64,
-    /// While a path through an undecided conditional runs, records every slot
-    /// it changes with the slot's previous binding, so the next path can start
-    /// from the same bindings. One entry per slot and fork: the first change
-    /// under a fork saves what rewinding restores, and links to the slot's
-    /// previous entry, which rewinding puts back.
+    /// Per changed slot and fork, the first change's old binding, linked to the slot's previous
+    /// entry, so the next path of an undecided conditional starts from the same bindings.
     /// Chunked: a checkpoint taken while a fork is open shares it.
     #[serde(with = "crate::fixed::flat")]
     trail: crate::fixed::Chunked<(u32, Option<Binding>, u32, u32, u64)>,
@@ -231,21 +215,17 @@ pub struct Env {
     trailed: crate::fixed::Chunked<u32>,
     /// Per open fork, the fewest groups the running path stood in since.
     lows: Vec<usize>,
-    /// Per open fork, innermost last: where its trail begins, and the current
-    /// bindings of the slots changed since. Most forks see one path only, so
-    /// the map is built from the trail when a path first asks for it.
+    /// Per open fork, innermost last: where its trail begins.
     floors: Vec<usize>,
+    /// Per open fork, the current bindings of the slots changed since. Most forks see one path only,
+    /// so it is built from the trail when a path first asks.
     changed: Vec<Option<Changed>>,
     forks: usize,
-    /// Forks that several paths continued from. A package load's record of
-    /// what it wrote does not follow them.
+    /// Forks several paths continued from. A package load's record does not follow them.
     paths: usize,
-    /// Writes since [`Env::clear_recent`], for widening a loop that does
-    /// not end to every state it could have left. Read from a mark on
-    /// ([`Env::assignments`] then); [`Env::fold_recent`] bounds it.
+    /// Writes since [`Env::clear_recent`], to widen a loop that does not end. Bounded by [`Env::fold_recent`].
     recent: Vec<Write>,
-    /// [`Env::assignments`] when the log was last cleared, set or folded:
-    /// it answers exactly for marks from then on.
+    /// [`Env::assignments`] when the log was last cleared, set or folded. Exact for marks after it.
     recent_from: u64,
     /// Entries the last fold kept, 0 since a clear.
     #[serde(skip)]
@@ -254,61 +234,48 @@ pub struct Env {
     /// cache) starts one, its clones share it.
     #[serde(skip)]
     epoch: Epoch,
-    /// Per slot, [`Env::assignments`] at the write its binding came from.
-    /// A group end puts back the old one, so a name whose write a group
-    /// end undid is not widened.
+    /// Per slot, [`Env::assignments`] at the write its binding came from. A group end puts back
+    /// the old one, so a name whose write a group end undid is not widened.
     stamp: crate::fixed::Stamps,
-    /// What the join the running path came from kept of its arms
-    /// ([`Corr`]), less the names written since.
+    /// What the join the running path came from kept of its arms ([`Corr`]), less names written since.
     corr: Option<Rc<Corr>>,
-    /// `\let\tex_escapechar:D\escapechar`: the engine primitive a name was
-    /// made equal to, for primitives satex models alike (tex.web keeps the
-    /// primitive's `chr` code in the copy). A parameter's value lives with
-    /// that primitive. `\meaning` and `\ifx` tell such copies apart.
+    /// The primitive a name was `\let` to, for primitives satex models alike (tex.web keeps the `chr`
+    /// code in the copy). A parameter's value lives with that primitive. `\meaning` and `\ifx` tell copies apart.
     pub aliases: HashMap<Sym, Sym>,
-    /// Assignments made so far: a loop that assigns is changing state, which
-    /// a loop that only re-expands itself is not.
+    /// Assignments so far. A loop that assigns changes state; one that only re-expands does not.
     pub assignments: u64,
-    /// Count of writes that changed a name or register, or other state a later
-    /// read may see (catcodes, `\\read`). Equal counts mean unchanged state.
+    /// Writes that changed a name or register, or other state a later read may see (catcodes, `\\read`). Equal counts mean no change.
     pub effective: u64,
-    /// The part of `effective` made by slot writes (each logged in `recent`).
-    /// The rest is state that no slot holds.
+    /// The part of `effective` made by slot writes (each logged in `recent`). The rest is state no slot holds.
     pub slot_changes: u64,
     /// How large a set of meanings or values a join keeps.
     pub sets: SetLimits,
-    /// While a package cache is being captured: every slot read, as a bit
-    /// set, which is what the package's effect may depend on.
+    /// While a package cache is captured: every slot read, as a bit set.
     tracking: std::cell::Cell<bool>,
     reads: std::cell::RefCell<Reads>,
-    /// Which logs run: the bits of a [`Row::seen`] that count. One word tells a read all of it.
+    /// Which logs run: the bits of [`Row::seen`] that count.
     #[serde(default, serialize_with = "names_half")]
     logs: std::cell::Cell<u64>,
-    /// How many reads the logs took since they were cleared, a half each: their length but for
-    /// what [`Env::reads_since`] folded. The bound counts these, so folding never moves it.
+    /// Reads the logs took since cleared, a half each. Folding never moves the bound.
     #[serde(default, serialize_with = "names_half")]
     counts: std::cell::Cell<u64>,
-    /// While calls are recorded: every name read, in order, with the stamp
-    /// of the binding it read.
+    /// While calls are recorded: every name read, in order, with the stamp of its binding.
     #[serde(with = "crate::fixed::flat::cell")]
     read_log: std::cell::RefCell<crate::fixed::Chunked<(u32, u64)>>,
-    /// Whether the log passed [`READ_LOG`] and stopped, so it is incomplete.
+    /// Set once the log passed [`READ_LOG`]; it is incomplete from then on.
     log_full: std::cell::Cell<bool>,
-    /// How often it was cleared ([`ReadMark`]).
+    /// How often cleared ([`ReadMark`]).
     #[serde(default)]
     cleared: std::cell::Cell<u64>,
-    /// What the logs of both kinds hold already.
+    /// What the logs of both kinds already hold.
     #[serde(skip)]
     rows: Rows,
-    /// When the log was cleared, how long it was then, and how long when last asked
-    /// ([`Env::read_log_peak`]).
+    /// Clear time, length then, and length when last asked ([`Env::read_log_peak`]).
     #[serde(skip)]
     read_spans: std::cell::RefCell<Vec<(u64, usize, usize)>>,
     #[serde(skip)]
     read_asked: std::cell::Cell<usize>,
-    /// While a call's effect may be kept ([`MemoLog`]).
-    /// Path switches (rewinds, resumes): a run another path's steps
-    /// interleaved keeps no effect.
+    /// Path switches (rewinds, resumes). A run another path's steps interleaved keeps no effect.
     #[serde(skip)]
     pub switches: u64,
     #[serde(skip)]
@@ -319,30 +286,28 @@ pub struct Env {
     /// While a run keeps checkpoints: when each slot was last read or written.
     #[serde(skip)]
     pub touched: LastUse,
-    /// Like `touched`, for names read only for whether they are `\outer` or a conditional
-    /// (a scan or skipped text meets them): two bindings that agree on that read alike.
+    /// Like `touched`, for names read only as `\outer` or as a conditional (a scan or skipped text
+    /// meets them): two bindings that agree on that read alike.
     #[serde(skip)]
     pub kind_touched: LastUse,
     #[serde(skip)]
     distinct: Distinct,
 }
 
-/// What the logs know of a name, so that a read or a write of it asks one row and no table.
+/// What the logs know of a name. A read or write of it asks one row, not the table.
 #[derive(Default, Clone)]
 struct Row {
-    /// The reads of it every open record's logs hold already: such a read is counted, not logged
-    /// again. A half for the [`MemoLog`] ([`MEMO`]) and one for the read log ([`NAMES`]), each the
-    /// number of the record begun last and the parts read since. A write clears both, as what
-    /// the name reads then is another thing.
+    /// Reads every open record's logs already hold: counted, not logged again. A half for the
+    /// [`MemoLog`] ([`MEMO`]), one for the read log ([`NAMES`]), each the number of the record begun
+    /// last and the parts read since. A write clears both.
     seen: std::cell::Cell<u64>,
     /// [`Rows::clock`] when its slot last changed, by an assignment or any other way.
     wrote: u64,
     /// Its last entry in [`MemoLog::pre`], plus one, counted over the whole run.
     pre: u32,
-    /// That entry if the value it holds is an assignment's made since, else 0: a read is marked
-    /// with it, and a record begun before that assignment sees what it wrote itself, so the read
-    /// guards nothing there ([`Env::memo_since`]). Any other write (a group's restore, a
-    /// refinement) clears it.
+    /// That entry if its value is an assignment made since, else 0: a read is marked with it, and a
+    /// record begun before that assignment sees what it wrote itself, so the read guards nothing there
+    /// ([`Env::memo_since`]). Other writes (a group's restore, a refinement) clear it.
     mark: u32,
 }
 
@@ -351,7 +316,7 @@ struct Rows {
     /// The generation of each half, with all of [`SEEN`] set.
     now: std::cell::Cell<u64>,
     rows: std::cell::RefCell<Vec<Row>>,
-    /// Counts the changes of slots.
+    /// Counts slot changes.
     clock: u64,
     /// Tells this table's clock from every other's.
     id: u64,
@@ -365,8 +330,8 @@ impl Default for Rows {
     }
 }
 
-/// A time in one [`Env`]'s history of slot changes ([`Env::moment`]): of which, and its clock.
-/// The default is a time of none, and so is one read back from a file.
+/// A time in an [`Env`]'s slot-change history ([`Env::moment`]). The default is no time, and so is
+/// one read back from a file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Moment(#[serde(skip)] u64, u64);
 
@@ -444,7 +409,7 @@ impl Rows {
 }
 
 /// Takes each name of a log once, sorted: a bit per name met and, per name, the row that holds
-/// it. Sorting the log instead cost a record's end `n log n` for `n` reads. A copy starts empty:
+/// it. Sorting the log would cost `n log n` at a record's end. A copy starts empty:
 /// it is scratch, all bits clear between two uses.
 #[derive(Default)]
 struct Distinct(std::cell::RefCell<Met>);
@@ -452,7 +417,7 @@ struct Distinct(std::cell::RefCell<Met>);
 #[derive(Default)]
 struct Met {
     bits: Vec<u64>,
-    /// A bit per word of `bits` with one set.
+    /// A bit per non-empty word of `bits`.
     words: Vec<u64>,
     /// Per name met, its last row in the list being made.
     at: Vec<u32>,
@@ -465,8 +430,7 @@ impl Clone for Distinct {
 }
 
 impl Distinct {
-    /// `rows` by `name`, each joined into one met before of its name where `join` takes them
-    /// together (`true`).
+    /// `rows` by `name`, each row joined into an earlier one of its name where `join` returns true.
     fn of<'r, T: Copy + 'r>(
         &self,
         rows: impl Iterator<Item = &'r T>,
@@ -522,10 +486,8 @@ impl Distinct {
         sorted
     }
 
-    /// The names of `reads` (`sym | PARTS`, a [`Row::mark`] above), each once
-    /// per mark, sorted by name, with each bit set where any of its reads under that mark had
-    /// it. A name read under its own write and also before keeps both: they part differently
-    /// for records begun before and after that write.
+    /// The names of `reads` (`sym | PARTS`), each once per mark, sorted, with the bits of all its
+    /// reads under that mark. A name read before and after its own write keeps both: records part differently.
     fn reads<'r>(&self, reads: impl Iterator<Item = &'r u64>) -> Vec<u64> {
         let join = |had: &mut u64, r: u64| {
             let same = *had >> 32 == r >> 32;
@@ -535,7 +497,7 @@ impl Distinct {
         self.of(reads, |r| r as u32 & !PARTS, join)
     }
 
-    /// The names of `reads` (name, stamp), each once with its least stamp, sorted by name.
+    /// The names of `reads`, each once with its least stamp, sorted.
     fn least<'r>(&self, reads: impl Iterator<Item = &'r (u32, u64)>) -> Vec<(u32, u64)> {
         self.of(
             reads,
@@ -553,12 +515,10 @@ impl Distinct {
     }
 }
 
-/// When each entry of a table (a slot, a recorded list's node) was last used, as the run's
-/// step count at its current top-level command: what the run from any point on depended on
-/// is every entry with a later time. After an edit the last run's rest is reused only where
-/// it used nothing the new run holds differently. A copy of the table's owner (a checkpoint,
-/// a probe) keeps the time and starts without the times. The time runs ahead of the step count
-/// by `shift` where a run went on from a state of another ([`LastUse::track`]): it only grows.
+/// When each entry (a slot, a list node) was last used, as the step count at its top-level command:
+/// the run from any point on depended on every entry with a later time. After an edit the last run's
+/// rest is reused only where it used nothing the new run holds differently. A copy keeps the clock and
+/// not the times. The clock runs ahead of steps by `shift`, which only grows ([`LastUse::track`]).
 #[derive(Default)]
 pub struct LastUse {
     on: std::cell::Cell<bool>,
@@ -591,19 +551,18 @@ impl LastUse {
         }
     }
 
-    /// Notes uses while `on`, and says whether it did: what a run reads only to store a cache of
-    /// itself is no use its rest depends on. Put back what it said after.
+    /// Sets whether uses are noted and returns the old setting. Reads made only to store a cache are not uses.
     pub fn noting(&self, on: bool) -> bool {
         self.on.replace(on)
     }
 
-    /// The time [`LastUse::note`] notes from now on, at step `steps`.
+    /// Sets the time [`LastUse::note`] notes, from step `steps`.
     #[inline]
     pub fn tick(&self, steps: u64) {
         self.now.set(steps.wrapping_add(self.shift.get()));
     }
 
-    /// Whether it notes uses.
+    /// Whether uses are noted.
     pub fn on(&self) -> bool {
         self.on.get()
     }
@@ -613,8 +572,7 @@ impl LastUse {
         self.now.get()
     }
 
-    /// Notes every use from now on, on top of `last` (an earlier run's [`LastUse::times`],
-    /// which this one resumes at time `now`, step `steps`: what that run used later, this one has not).
+    /// Resumes noting uses on top of `last` (an earlier run's [`LastUse::times`]) at time `now`.
     pub fn track(&self, mut last: Vec<u64>, now: u64, steps: u64) {
         last.iter_mut().for_each(|t| *t = (*t).min(now));
         self.on.set(true);
@@ -622,7 +580,7 @@ impl LastUse {
         *self.last.borrow_mut() = last;
     }
 
-    /// Makes the time `now` at step `steps`, and the next ones as many steps later.
+    /// Sets the clock to `now` at step `steps`.
     pub fn set_clock(&self, now: u64, steps: u64) {
         self.now.set(now);
         self.shift.set(now.wrapping_sub(steps));
@@ -639,8 +597,7 @@ impl LastUse {
         (last.iter().enumerate()).filter(|&(_, &t)| t >= from).map(|(i, &t)| (i as u32, t)).collect()
     }
 
-    /// `mine` (a run's times up to step `now`, where it met the last run at that run's step
-    /// `was`) with what the last run's `rest` (entry, time) used from there on, as many steps later.
+    /// `mine` joined with the last run's `rest` (entry, time) from step `was` on, shifted to `now`.
     pub fn joined(mut mine: Vec<u64>, rest: impl IntoIterator<Item = (usize, u64)>, was: u64, now: u64) -> Vec<u64> {
         for (i, rest) in rest.into_iter().filter(|&(_, t)| t >= was) {
             if i >= mine.len() {
@@ -652,19 +609,16 @@ impl LastUse {
     }
 }
 
-/// What running calls whose effect may be kept did to the slots: every
-/// name read (raw slot reads too), what a slot held before its first write
-/// since `floor`, the names written `\global`, and how often a slot changed
-/// in a way no assignment replays (`odd`).
+/// What calls whose effect may be kept did to the slots: reads, pre-write values, globals, and
+/// changes no assignment replays (`odd`).
 #[derive(Clone, Default)]
 struct MemoLog {
-    /// Each read, its mark ([`Row::mark`]) in the high half.
+    /// Each read, with its mark ([`Row::mark`]) in the high half.
     reads: Vec<u64>,
-    /// Parts of `reads` an ended record took each name of once, by start:
-    /// their end and those names, so a record around it reads no part twice.
+    /// Parts of `reads` an ended record took, by start, so no part is read twice.
     parts: std::collections::BTreeMap<usize, (usize, Rc<[u64]>)>,
     pre: Vec<(u32, Option<Binding>)>,
-    /// How many entries `pre` had when it was cleared: entries are counted over the run.
+    /// Entries `pre` had when cleared. Entries are counted over the run.
     base: u32,
     floor: u32,
     globals: Vec<u32>,
@@ -680,16 +634,15 @@ impl MemoLog {
     }
 }
 
-/// What [`Env::opened_since`] gives: each group's kind and place, outermost first, and of each
-/// name they saved what it held before, with that binding's level and stamp, in the order saved.
+/// What [`Env::opened_since`] gives: each group's kind and place, outermost first, and per name
+/// the saved bindings with their level and stamp, in save order.
 #[derive(Debug, Default)]
 pub struct Opened {
     pub groups: Vec<(GroupKind, Span)>,
     pub saved: LookupMap<u32, Vec<(Option<Binding>, u32, u64)>>,
 }
 
-/// Where a record's part of the read log begins: the log, as counted by its clearings, and how long
-/// it was. A later one is greater.
+/// Where a record's part of the read log begins. A later mark is greater.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
 pub struct ReadMark {
     log: u64,
@@ -708,17 +661,16 @@ pub struct MemoMark {
 }
 
 impl MemoMark {
-    /// The mark as [`Env::memo_at`] gives one.
+    /// The mark as [`Env::memo_at`] gives it.
     pub fn at(&self) -> [usize; 3] {
         [self.reads, self.globals, self.locals]
     }
 }
 
-/// A binding's kind: whether it is an `\outer` macro, its primitive, and whether it is
-/// undefined (0), unknown (1) or anything else (2).
+/// A binding's kind: `\outer` macro, primitive, and 0 undefined, 1 unknown, 2 other.
 pub type Kind = (bool, Option<crate::engine::builtins::Primitive>, u8);
 
-/// [`Env::kind`] of a slot. `None` where the binding is not one meaning for sure.
+/// [`Env::kind`] of a slot. `None` if the binding is not one meaning for sure.
 pub fn kind_of(b: Option<&Binding>) -> Option<Kind> {
     match b {
         None => Some((false, None, 0)),
@@ -735,40 +687,35 @@ pub fn kind_of(b: Option<&Binding>) -> Option<Kind> {
     }
 }
 
-/// A memo-log entry's bits beside the name: the low half's of [`Row::seen`], above the name.
+/// Bits of a memo-log entry above the name, as in [`Row::seen`].
 const PARTS: u32 = 15 << PART;
 const PART: u32 = 28;
 const LOGGED: u32 = 8 << PART;
 
-/// How many reads the log holds. A call that reads more cannot be summarized.
+/// Reads the log holds. A call that reads more cannot be summarized.
 pub const READ_LOG: usize = 1 << 22;
 
 /// Which part of a binding a read looked at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum ReadKind {
-    /// The meaning, with the flags and definition sites that go with it.
+    /// The meaning, with its flags and definition sites.
     Meaning,
     /// The value a register or parameter holds.
     Value,
-    /// What assigning a value keeps: the binding without its value (an empty
-    /// slot counts as a new register slot).
+    /// What assigning keeps: the binding without its value (an empty slot is a new register).
     Kept,
     /// Only whether the name has a meaning.
     Defined,
-    /// Only whether the meaning opens, divides or closes a conditional:
-    /// what skipping a conditional's text looks at (tex.web § 494).
+    /// Only whether the meaning opens, divides or closes a conditional (tex.web § 494).
     Skip,
-    /// Only whether the name has definition sites. The dependency graph links
-    /// to them by this. A package cache links the actual sites again on replay.
+    /// Only whether the name has definition sites, by which the dependency graph links to them. A
+    /// package cache relinks the actual sites on replay.
     Defs,
-    /// Only whether the meaning is a text copied through: a parameterless
-    /// macro whose all-character replacement text an `\edef` of the same
-    /// name copies without looking at it. A replay remakes that definition
-    /// from the text it finds.
+    /// Only whether the meaning is a parameterless all-character macro that an `\edef` of the same
+    /// name copies unread. A replay remakes that definition from the text it finds.
     Copy,
-    /// Only what `\ifx` compares a macro with anything else by: that it is
-    /// a macro, or else the whole meaning (tex.web § 507).
+    /// Only what `\ifx` compares by: that it is a macro, or else the whole meaning (tex.web § 507).
     Shape,
 }
 
@@ -778,9 +725,9 @@ impl ReadKind {
     }
 }
 
-/// An integer a load computed from values it found (its *leaves*: slots it has not written),
-/// by TeX's own arithmetic. A package cache stores the expression where the value only flows
-/// into what the load leaves, and fills it in from the state it is served into.
+/// An integer a load computed from slots it has not written (its *leaves*), by TeX's arithmetic.
+/// Where the value only flows into what the load leaves, a package cache stores the expression and
+/// fills in the leaves from the state it is served into.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Expr {
     Leaf(Sym),
@@ -802,7 +749,7 @@ impl Expr {
         }
     }
 
-    /// The expression with each leaf renamed by `name`; `None` where a leaf has no name.
+    /// The expression with each leaf renamed by `name`. `None` if a leaf has no name.
     pub fn renamed(&self, name: &dyn Fn(Sym) -> Option<Sym>) -> Option<Rc<Expr>> {
         Some(Rc::new(match self {
             Expr::Leaf(sym) => Expr::Leaf(name(*sym)?),
@@ -812,8 +759,8 @@ impl Expr {
         }))
     }
 
-    /// Its value where `leaf` gives each leaf's. `None` where a leaf is no known integer or
-    /// TeX reports "Arithmetic overflow" (tex.web §§ 1238-1240).
+    /// Its value with each leaf from `leaf`. `None` if a leaf is unknown or TeX reports overflow
+    /// (tex.web §§ 1238-1240).
     pub fn eval(&self, leaf: &dyn Fn(Sym) -> Option<i64>) -> Option<i64> {
         match self {
             Expr::Leaf(sym) => leaf(*sym),
@@ -824,8 +771,7 @@ impl Expr {
     }
 }
 
-/// Where a hole's tokens come from: the decimal print of an integer, the one character whose
-/// code it is, or the whole text of an engine input ([`crate::engine::tex::Span::TAG`]).
+/// Source of a hole's tokens: decimal digits of an integer, one character by code, or an input's text.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Src {
     Dec(Rc<Expr>),
@@ -850,8 +796,7 @@ pub struct Hole {
     pub src: Src,
 }
 
-/// What a slot the load wrote holds, as a function of the load's leaves: its value, or
-/// parts of its replacement text. The slot itself holds the concrete content.
+/// What a slot a load wrote holds, as a function of its leaves. The slot holds the concrete content.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Amb {
     Int(Rc<Expr>),
@@ -876,19 +821,17 @@ impl Amb {
         out.extend(leaves.into_iter().map(|sym| (sym, ReadKind::Value)));
     }
 
-    /// A text whose holes are all ambient characters: its tokens carry their tags, so
-    /// expanding it moves them along and a read of each is noted where it is read.
+    /// A text whose holes are all ambient characters: expanding it moves the tags along.
     pub fn tagged(&self) -> bool {
         matches!(self, Amb::Text(holes) if holes.iter().all(|h| !matches!(h.src, Src::Dec(_))))
     }
 }
 
-/// A test a load decided on its leaves: the relation between two expressions and how it came out.
+/// A test a load decided on its leaves, and its outcome.
 pub type Guard = (Rc<Expr>, char, Rc<Expr>, bool);
 
-/// A number scan that read exactly one integer quantity: what it is as an [`Expr`], the
-/// value read, and the exact reads the scan logged for it (to take back when the consumer
-/// keeps the expression instead, [`Env::retract`]).
+/// A number scan of one integer quantity: its [`Expr`], value, and the exact reads it logged,
+/// which [`Env::retract`] takes back when the consumer keeps the expression.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Scanned {
     pub expr: Rc<Expr>,
@@ -897,10 +840,8 @@ pub struct Scanned {
     serial: u64,
 }
 
-/// Reads recorded while a package cache is captured. Per slot: which parts
-/// were read while they still held their value from before the load, and
-/// which parts the load has overwritten since (a later read of those does
-/// not depend on the state before the load). A group end restores both.
+/// Reads while a package cache is captured. Per slot: the parts read while still holding their
+/// pre-load value, and the parts overwritten since. A group end restores both.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Reads {
     read: LookupMap<u32, u8>,
@@ -908,34 +849,26 @@ struct Reads {
     /// Slots assigned since the last [`Env::take_dirty`], in order.
     dirty: Vec<u32>,
     dirty_seen: LookupSet<u32>,
-    /// Journal position, slot, and what was written of it when the journal
-    /// saved it.
+    /// Journal position, slot, and the parts written when saved.
     saved: Vec<(usize, u32, u8)>,
-    /// Slots into which the load copied text from before the load. A read of
-    /// them depends on that text, however the load wrote them since.
+    /// Slots the load copied pre-load text into. Reads depend on that text.
     carrying: LookupSet<u32>,
-    /// The slot whose meaning is being copied through. A read of its meaning
-    /// counts as that copy.
+    /// The slot whose meaning is copied through. Reading it counts as that copy.
     copying: Option<u32>,
-    /// Slots assigned since the segment began, and of those, the ones whose
-    /// text holds what the slot held then, where and how long.
+    /// Slots assigned since the segment began, and those whose text holds what they held then.
     touched: LookupSet<u32>,
     splices: LookupMap<u32, (usize, usize)>,
-    /// Read parts added by a `\csname` that become irrelevant if the whole
-    /// meaning is overwritten before any other read (`\cs_gset:cpn`).
+    /// Read parts from a `\csname` that a whole overwrite makes moot (`\cs_gset:cpn`).
     moot: LookupMap<u32, u8>,
-    /// Slots the load wrote whose content is a function of its leaves ([`Amb`]), and every
-    /// slot such a function names. A plain read of the slot, or a write of a leaf, turns
-    /// the function into exact reads of its leaves ([`Reads::settle`]).
+    /// Slots whose content is a function of its leaves ([`Amb`]), and the slots it names. A plain
+    /// read or a leaf write settles it into exact reads ([`Reads::settle`]).
     ambient: LookupMap<u32, Amb>,
     sources: LookupSet<u32>,
     guards: Vec<Guard>,
-    /// Expressions whose exact reads were taken back: each read found a known integer,
-    /// which the segment still depends on.
+    /// Expressions whose exact reads were taken back. Each found a known integer the segment depends on.
     kept: Vec<Rc<Expr>>,
-    /// The slots the last expression scan read exactly ([`Env::scanned`]), the scan's
-    /// number, and whether anything read one of them since: then the reads are no longer
-    /// the scan's alone to take back.
+    /// Slots the last expression scan read exactly ([`Env::scanned`]). Once one is read again,
+    /// the reads are no longer the scan's alone to take back.
     #[serde(skip)]
     pending: Vec<u32>,
     #[serde(skip)]
@@ -950,8 +883,7 @@ struct Reads {
 }
 
 impl Reads {
-    /// The content `amb` describes was looked at, or may change apart from it: from here on
-    /// the segment depends on the exact leaves.
+    /// `amb`'s content was read or may change: the segment now depends on the exact leaves.
     fn settle(&mut self, amb: &Amb) {
         let mut sources = Vec::new();
         amb.sources(&mut sources);
@@ -962,8 +894,7 @@ impl Reads {
     }
 }
 
-/// The save stack at the point where paths split. Groups can open and close
-/// on one path only, so the stack is copied rather than trailed.
+/// The save stack where paths split. Groups open and close per path, so the stack is copied, not trailed.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Fork {
     trail: usize,
@@ -985,7 +916,7 @@ impl Fork {
     }
 }
 
-/// [`Env::undo`]: one log per stack, so that a pop cancels the push just before it.
+/// [`Env::undo`] logs: one per stack, so a pop cancels the push before it.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Undo {
     marks: Vec<MarkUndo>,
@@ -1013,8 +944,8 @@ enum JournalUndo {
     All(Journal),
 }
 
-/// Logs past this since the enclosing fork fold into one entry when an inner fork ends:
-/// a loop under an open fork opens and ends one per round.
+/// Logs past this since the enclosing fork fold into one entry when an inner fork ends: a loop under
+/// an open fork opens and ends one per round.
 const UNDO_FOLD: usize = 64;
 
 /// What one path did to the bindings, relative to its [`Fork`].
@@ -1024,21 +955,18 @@ pub struct PathEnv {
     journal: Journal,
     marks: Rc<Vec<Mark>>,
     corr: Option<Rc<Corr>>,
-    /// The fewest groups the path was in since the fork. The groups up to
-    /// there, and what they saved before the fork, belong to the fork.
+    /// The fewest groups the path was in since the fork. Those and their saves belong to the fork.
     low: usize,
 }
 
 impl PathEnv {
-    /// The names this path and `other` (from the same fork) bind differently:
-    /// what one changed that the other does not hold.
+    /// Names this path and `other` (same fork) bind differently.
     pub fn differing(&self, other: &PathEnv, walked: &Walked) -> Vec<Sym> {
         self.differing_over(other, |_| None, walked)
     }
 
-    /// Like [`PathEnv::differing`], but a name only one path changed is
-    /// compared with its binding at the fork (`base`, when known). If it was
-    /// changed back to the same binding, it does not differ.
+    /// Like [`PathEnv::differing`], comparing a name only one path changed with its binding at the fork (`base`).
+    /// One changed back to the same binding does not differ.
     pub fn differing_over(
         &self,
         other: &PathEnv,
@@ -1046,7 +974,7 @@ impl PathEnv {
         walked: &Walked,
     ) -> Vec<Sym> {
         let differs = |k: u32, b: &Option<Binding>| base(k).is_none_or(|old| !same_slot(&old, b));
-        // A subtree both maps share binds its names alike on both paths.
+        // Shared subtrees bind their names alike.
         (self.slots.pairs(&other.slots, |s| Changed::settled(s, u32::MAX), walked).into_iter())
             .filter(|&(k, mine, theirs)| match (mine, theirs) {
                 (Some((m, _)), Some((t, _))) => !same_slot(m, t),
@@ -1057,8 +985,7 @@ impl PathEnv {
             .collect()
     }
 
-    /// Whether this path and `other` bind `sym` alike: neither changed it, or
-    /// both changed it to the same binding.
+    /// Whether both paths bind `sym` alike: neither changed it, or both to the same binding.
     pub fn binds_alike(&self, other: &PathEnv, sym: Sym) -> bool {
         match (self.slots.get(&sym.0), other.slots.get(&sym.0)) {
             (Some((x, _)), Some((y, _))) => same_slot(x, y),
@@ -1086,9 +1013,8 @@ impl PathEnv {
     }
 }
 
-/// `partition_point` by galloping back from the end: a mark asked about is
-/// mostly recent, so this costs the log of the distance and touches only the
-/// log's tail, not a cold binary search over a log of millions.
+/// `partition_point` galloping back from the end. Marks asked about are mostly recent, so this
+/// touches only the log's tail: its cost is the log of the distance, not of the log.
 fn partition_from_end<T>(list: &[T], before: impl Fn(&T) -> bool) -> usize {
     let (mut hi, mut step) = (list.len(), 1);
     while hi > 0 && !before(&list[hi - 1]) {
@@ -1101,8 +1027,7 @@ fn partition_from_end<T>(list: &[T], before: impl Fn(&T) -> bool) -> usize {
     hi
 }
 
-/// `names` sorted, each once. A loop writes the same few names over and
-/// over: a bitset drops the repeats before the sort.
+/// `names` sorted, each once. A bitset drops the repeats before the sort, as loops repeat names.
 fn distinct_sorted(names: Vec<u32>) -> Vec<u32> {
     let mut out = if names.len() <= 64 {
         names
@@ -1124,7 +1049,7 @@ fn distinct_sorted(names: Vec<u32>) -> Vec<u32> {
     out
 }
 
-/// A history of writes ([`Env::write_of`]): each default one is new.
+/// A history of writes ([`Env::write_of`]). Each default one is new.
 #[derive(Debug, Clone)]
 struct Epoch(u64);
 
@@ -1152,9 +1077,8 @@ impl Env {
         }
     }
 
-    /// `n` slots, `numbers` the values of names one after the other and `bindings` the rest, as
-    /// [`Env::set`] globally one by one leaves them, without the log of writes and with one stamp
-    /// for all: no mark is older than a kernel.
+    /// `n` slots from `numbers` (values of names in order) and `bindings`, as [`Env::set`] would
+    /// leave them globally, but unlogged and with one stamp: no mark is older than a kernel.
     pub fn holding<V: Iterator<Item = Value>>(
         n: usize,
         numbers: impl Iterator<Item = (u32, usize, V)>,
@@ -1189,8 +1113,7 @@ impl Env {
         }
     }
 
-    /// The primitive `sym` is a copy of, or `sym` itself. A copy that has
-    /// since been given a non-primitive meaning counts as itself again.
+    /// The primitive `sym` is a copy of, or `sym`. A copy given a new meaning counts as itself.
     pub fn identity(&self, sym: Sym) -> Sym {
         match self.aliases.get(&sym) {
             Some(&original) if matches!(self.get(sym).map(|b| &b.meaning), Some(Meaning::Primitive(_))) => original,
@@ -1208,15 +1131,14 @@ impl Env {
         self.corr.as_ref().map_or((Vec::new(), 0), |c| (c.syms.iter().map(|&s| Sym(s)).collect(), c.arms.len()))
     }
 
-    /// The whole binding: its meaning and its value.
     #[inline]
-    /// The binding an assignment keeps all but the value of: a read of its
-    /// meaning, not of what it holds.
+    /// The binding without its value: a read of its meaning only.
     pub fn kept(&self, sym: Sym) -> Option<&Binding> {
         self.log_meaning_read(sym);
         self.peek(sym.0)
     }
 
+    /// The whole binding: its meaning and its value.
     pub fn get(&self, sym: Sym) -> Option<&Binding> {
         self.log_read(sym);
         if self.tracking.get() {
@@ -1226,15 +1148,13 @@ impl Env {
         self.slot_again(sym)
     }
 
-    /// The binding, without recording a read.
     #[inline]
-    /// The bindings of the first `n` names, sharing their chunks, read as
-    /// [`Env::get`] reads each.
+    /// The first `n` bindings, sharing their chunks, read as [`Env::get`] reads each.
     pub fn bindings(&self, n: usize) -> crate::fixed::Chunked<Option<Binding>> {
         if self.tracking.get() && !self.reads.borrow().paused {
             (0..n as u32).for_each(|i| _ = self.get(Sym(i)));
         } else {
-            // Every name at once: no log lists them, the records around tell nothing apart.
+            // Every name at once: the records around cannot tell them apart.
             self.memo_odd();
             if self.logging() {
                 self.log_over();
@@ -1266,8 +1186,7 @@ impl Env {
         bound.filter_map(|(i, b)| Some((Sym(i as u32), &b.as_ref()?.meaning.as_macro()?.replacement_text[..])))
     }
 
-    /// Every name that currently has a binding. Used to sweep a family of
-    /// names, such as all registers when a register number is unknown.
+    /// Every bound name. Sweeps a family of names, such as all registers when a number is unknown.
     pub fn bound(&self) -> Vec<Sym> {
         self.memo_odd();
         self.slots.iter().enumerate().filter(|(_, s)| s.is_some()).map(|(i, _)| Sym(i as u32)).collect()
@@ -1278,8 +1197,7 @@ impl Env {
         self.slot(sym).and_then(|b| b.value.as_int())
     }
 
-    /// Record that `kind` of `sym` was read, unless the load being captured
-    /// has overwritten that part already.
+    /// Records a read of `kind` of `sym`, unless the load already overwrote that part.
     #[cold]
     pub fn note_read(&self, sym: Sym, kind: ReadKind) {
         if !self.tracking.get() {
@@ -1342,9 +1260,8 @@ impl Env {
         self.reads.borrow().read.get(&sym.0).copied().unwrap_or(0)
     }
 
-    /// The parts of `sym` read since `before` ([`Env::read_parts`]) are
-    /// dropped if the whole meaning is overwritten for good (globally, or
-    /// outside every group) before anything reads `sym` again.
+    /// Drops the parts of `sym` read since `before` ([`Env::read_parts`]) if its meaning is
+    /// overwritten for good (globally or outside every group) before any read.
     pub fn moot_reads(&self, sym: Sym, before: u8) {
         if !self.tracking.get() || self.paths > 0 {
             return;
@@ -1364,15 +1281,13 @@ impl Env {
         if reads.dirty_seen.insert(sym) {
             reads.dirty.push(sym);
         }
-        // A path through an undecided conditional is rewound before the next,
-        // so its writes are no reason to stop recording reads.
+        // Paths of an undecided conditional rewind, so their writes are no reason to stop recording reads.
         if self.paths == 0 {
             *reads.written.entry(sym).or_insert(0) |= bits;
         }
     }
 
-    /// The reads recorded since the last call. Starts a new record of them.
-    /// What has been written stays known.
+    /// Reads since the last call. Starts a new record. Writes stay known.
     pub fn take_read_marks(&self) -> Vec<(Sym, u8)> {
         let mut reads = self.reads.borrow_mut();
         reads.moot.clear();
@@ -1383,8 +1298,7 @@ impl Env {
         out
     }
 
-    /// The slots assigned since the last call, in order, with the parts of
-    /// each written since recording began.
+    /// Slots assigned since the last call, in order, with their written parts.
     pub fn take_dirty(&self) -> Vec<(Sym, u8)> {
         let mut reads = self.reads.borrow_mut();
         reads.dirty_seen.clear();
@@ -1392,28 +1306,24 @@ impl Env {
         dirty.into_iter().map(|sym| (Sym(sym), reads.written.get(&sym).copied().unwrap_or(0))).collect()
     }
 
-    /// Whether the load being recorded has assigned the meaning of `sym`,
-    /// as far as a replay can tell: not on a path through an undecided
+    /// Whether the recorded load assigned `sym`'s meaning. Always true on a path of an undecided
     /// conditional, whose writes are not recorded.
     pub fn meaning_written(&self, sym: Sym) -> bool {
         self.paths > 0
             || self.reads.borrow().written.get(&sym.0).is_some_and(|bits| bits & ReadKind::Meaning.bit() != 0)
     }
 
-    /// Record that the parts `bits` of `sym` were written, as a replayed
-    /// load did.
+    /// Records that parts `bits` of `sym` were written, as a replayed load did.
     pub fn mark_written(&self, sym: Sym, bits: u8) {
         *self.reads.borrow_mut().written.entry(sym.0).or_insert(0) |= bits;
     }
 
-    /// While `sym`'s meaning is copied through, a read of it is a
-    /// [`ReadKind::Copy`].
+    /// While `sym`'s meaning is copied through, its reads are [`ReadKind::Copy`].
     pub fn set_copying(&self, sym: Option<Sym>) {
         self.reads.borrow_mut().copying = sym.map(|s| s.0);
     }
 
-    /// Whether reading `sym`'s meaning depends on the state before the load:
-    /// it was not written since, or it holds text copied from that state.
+    /// Whether reading `sym`'s meaning depends on the pre-load state: unwritten, or holding copied pre-load text.
     pub fn meaning_fresh(&self, sym: Sym) -> bool {
         let reads = self.reads.borrow();
         !self.meaning_written(sym) || reads.carrying.contains(&sym.0)
@@ -1436,9 +1346,8 @@ impl Env {
         out
     }
 
-    /// Where the text `sym` held at the segment's start sits in its current
-    /// text, if it does: `sym` was not assigned since (at 0, the whole `len`),
-    /// or only by copying it.
+    /// Where `sym`'s segment-start text sits in its current text, if it still does: unassigned (at 0,
+    /// the whole `len`), or only copied.
     pub fn splice_of(&self, sym: Sym, len: usize) -> Option<(usize, usize)> {
         let reads = self.reads.borrow();
         match reads.splices.get(&sym.0) {
@@ -1459,8 +1368,8 @@ impl Env {
         }
     }
 
-    /// Whether a load is recorded on one path: only there a value is kept as a function of
-    /// the load's leaves, as only there its writes are recorded ([`Env::note_write`]).
+    /// Whether a load is recorded on one path. Only there values are kept as functions of leaves,
+    /// and its writes are recorded ([`Env::note_write`]).
     pub fn symbolic(&self) -> bool {
         self.tracking.get() && self.paths == 0
     }
@@ -1470,10 +1379,8 @@ impl Env {
         self.reads.borrow().ambient.get(&sym.0).cloned()
     }
 
-    /// The load left `sym` holding `amb`, if `holds` (said after the write, which retires
-    /// what the slot held). Else, or where a rewind may undo the write, or where the load
-    /// has written a slot `amb` names since it read it, the content is not kept as a
-    /// function: everything `amb` names is read exactly.
+    /// The load left `sym` holding `amb` if `holds`, said after the write. Otherwise, or if a rewind
+    /// may undo it or `amb` names a slot already written, `amb`'s slots are read exactly.
     pub fn set_amb(&self, sym: Sym, amb: Amb, holds: bool) {
         if !self.tracking.get() {
             return;
@@ -1492,8 +1399,8 @@ impl Env {
         reads.ambient.insert(sym.0, amb);
     }
 
-    /// A served segment left `sym` holding `amb`: the load recorded from here on holds it so
-    /// too, unless a later served segment wrote a slot it names (which that one keyed on).
+    /// A served segment left `sym` holding `amb`. Unless a later served segment wrote a slot it names,
+    /// this one holds it too.
     pub fn restore_amb(&self, sym: Sym, amb: Amb) {
         let mut reads = self.reads.borrow_mut();
         let mut sources = Vec::new();
@@ -1521,8 +1428,7 @@ impl Env {
         self.tracking.get() && self.reads.borrow().ambient.get(&sym.0).is_some_and(Amb::tagged)
     }
 
-    /// The meaning, read to expand it or copy it whole (`\let`): a text of tagged ambient
-    /// characters stays a function of them, its tokens carry the tags along.
+    /// The meaning, read to expand or `\let`-copy it. Tagged ambient text stays a function of its characters.
     pub fn meaning_to_move(&self, sym: Sym) -> Meaning {
         let tagged = self.tagged(sym);
         let quiet = tagged && !std::mem::replace(&mut self.reads.borrow_mut().quiet, true);
@@ -1533,10 +1439,9 @@ impl Env {
         meaning
     }
 
-    /// Before a read of the integer `sym` holds: what it is as an expression. The load's own
-    /// function of its leaves, or the slot as a leaf while the load has not written its
-    /// value. `None` where no load is recorded or a rewind may undo the read. The read
-    /// itself is logged as any read, then [`Env::scanned`] completes this.
+    /// Before reading the integer `sym`: its expression, the load's function of its leaves, or the slot
+    /// itself while unwritten. `None` if no load is recorded or a rewind may undo the read. [`Env::scanned`] completes
+    /// it.
     pub fn scanning(&self, sym: Sym) -> Option<Scanned> {
         if !self.symbolic() {
             return None;
@@ -1551,14 +1456,14 @@ impl Env {
         };
         let mut leaves = Vec::new();
         expr.leaves(&mut leaves);
-        // The exact reads the read is about to add: those are its own to take back.
+        // The exact reads this adds are its own to take back.
         let undo = leaves.iter().filter(|s| reads.read.get(&s.0).copied().unwrap_or(0) & bit == 0);
         let undo = undo.map(|s| (s.0, bit)).collect();
         Some(Scanned { expr, value: 0, undo, serial: 0 })
     }
 
-    /// After the read [`Env::scanning`] prepared gave `value`: the plain read settled the
-    /// slot's function, which stands again for the consumer to keep or not.
+    /// After the read [`Env::scanning`] prepared gave `value`. The slot's function stands again for the consumer to
+    /// keep or not.
     pub fn scanned(&self, mut scanned: Scanned, sym: Sym, value: i64) -> Scanned {
         let mut reads = self.reads.borrow_mut();
         if !matches!(*scanned.expr, Expr::Leaf(_)) {
@@ -1572,9 +1477,8 @@ impl Env {
         scanned
     }
 
-    /// The consumer of `scanned` keeps its expression: the exact reads its scan logged are
-    /// taken back. Only when no other scan came and nothing read those slots since, else
-    /// they stay and `false` says the expression is not worth keeping.
+    /// The consumer keeps `scanned`'s expression, and its exact reads are taken back. Only if no other
+    /// scan came and nothing read those slots since; else `false`.
     pub fn retract(&self, scanned: &Scanned) -> bool {
         let mut reads = self.reads.borrow_mut();
         if !self.symbolic() || reads.serial != scanned.serial || reads.shared {
@@ -1598,8 +1502,7 @@ impl Env {
         self.reads.borrow().written.get(&sym.0).copied().unwrap_or(0) & kind.bit() != 0
     }
 
-    /// An expression a served segment kept in place of exact reads: the load recorded
-    /// around it keeps it too ([`Env::take_guards`]).
+    /// An expression a served segment kept in place of exact reads ([`Env::take_guards`]).
     pub fn keep(&self, expr: Rc<Expr>) {
         if self.tracking.get() {
             self.reads.borrow_mut().kept.push(expr);
@@ -1611,8 +1514,7 @@ impl Env {
         self.reads.borrow_mut().guards.push(guard);
     }
 
-    /// The tests decided since the last call, and the expressions kept in place of exact
-    /// reads since then.
+    /// Tests decided and expressions kept since the last call.
     pub fn take_guards(&self) -> (Vec<Guard>, Vec<Rc<Expr>>) {
         let mut reads = self.reads.borrow_mut();
         (std::mem::take(&mut reads.guards), std::mem::take(&mut reads.kept))
@@ -1638,8 +1540,7 @@ impl Env {
         self.log_parts(sym.0, WHOLE | NAMED);
     }
 
-    /// Logs a read of `want` ([`SEEN`], [`NAMED`]) of `sym` in the logs that run. The main path:
-    /// each read counts for the logs' bounds, one they hold already does no more.
+    /// Logs a read of `want` ([`SEEN`], [`NAMED`]) of `sym` in the running logs, and counts it toward their bounds.
     #[inline]
     fn log_parts(&self, sym: u32, want: u64) {
         let on = self.logs.get();
@@ -1681,7 +1582,7 @@ impl Env {
         }
     }
 
-    /// The log ran over: what was read since it began is not told any more.
+    /// The log ran over: later reads are not listed.
     fn log_over(&self) {
         self.read_span(self.recount(NAMES).min(READ_LOG));
         self.read_log.borrow_mut().clear();
@@ -1707,8 +1608,8 @@ impl Env {
         self.logs.set(self.logs.get() & !part | if on { part } else { 0 });
     }
 
-    /// Log every name read from now on (`on`), or stop and forget the log. While a fork is open a
-    /// path set aside may hold records that began in it: it runs on for them.
+    /// Logs every name read (`on`), or stops and forgets the log. While a fork is open, a path set
+    /// aside keeps running for records begun in it.
     pub fn log_reads(&self, on: bool) {
         if !self.floors.is_empty() && !self.log_full.get() {
             return self.switch(NAMES, on || self.logging());
@@ -1729,14 +1630,14 @@ impl Env {
         self.memo_log(sym, value);
     }
 
-    /// [`Env::memo_read`] that is no use of the slot.
+    /// [`Env::memo_read`] without using the slot.
     #[inline]
     fn memo_log(&self, sym: u32, value: bool) {
         self.log_parts(sym, if value { WHOLE } else { MEANING });
     }
 
-    /// What a reader of `sym` sees that looks only for `\outer` (tex.web § 336), for the
-    /// conditionals in skipped text (§ 494) or for whether it is defined.
+    /// What a reader sees that looks only for `\outer` (tex.web § 336), a conditional in skipped text
+    /// (§ 494), or definedness.
     pub fn kind(&self, sym: u32) -> Option<Kind> {
         kind_of(self.peek(sym))
     }
@@ -1747,8 +1648,7 @@ impl Env {
         self.memo_log_kind(sym.0)
     }
 
-    /// Logs a read of `sym`'s kind alone, for the call memo: a macro redefined as another
-    /// macro reads the same. The slot, looked up once.
+    /// Logs a read of `sym`'s kind alone: a macro redefined as another macro reads the same.
     #[inline]
     pub fn memo_log_kind(&self, sym: u32) -> Option<&Binding> {
         let b = self.peek(sym);
@@ -1780,16 +1680,15 @@ impl Env {
         Moment(self.rows.id, self.rows.rows.borrow().get(sym as usize).map_or(0, |r| r.wrote))
     }
 
-    /// Whether the slot of a name may hold another binding than at `then`: no for one no
-    /// write, group's end, refinement or path switch changed since.
+    /// Whether a name's slot may hold another binding than at `then`. No for one no write, group end,
+    /// refinement or path switch changed.
     pub fn changed_since(&self, then: Moment) -> impl Fn(u32) -> bool {
         let rows = self.rows.rows.borrow();
         let known = then.0 == self.rows.id;
         move |sym| !known || rows.get(sym as usize).is_some_and(|r| r.wrote > then.1)
     }
 
-    /// A kept call effect is applied: the logs take the reads its run made, each log what that
-    /// run gave it, so records around it see the same.
+    /// A kept call effect is applied: the logs take the reads its run made, so records around it see the same.
     pub fn replay_reads(&self, memo: impl Iterator<Item = (u32, bool)> + Clone, kinds: &[u32], logged: &[Sym]) {
         for &sym in kinds {
             self.kind_touched.note(sym as usize);
@@ -1826,8 +1725,7 @@ impl Env {
         self.memo.borrow().odd
     }
 
-    /// A record whose effect may be kept begins: the log runs, and what
-    /// slots hold before their next write is logged again.
+    /// A record whose effect may be kept begins: the log runs, and pre-write values are logged again.
     pub fn memo_open(&mut self) -> MemoMark {
         self.switch(MEMO, true);
         let memo = self.memo.get_mut();
@@ -1843,8 +1741,7 @@ impl Env {
         }
     }
 
-    /// Where the logs stand as a list operation begins or ends. The next read is logged even
-    /// where the last one was the same: each side has all its own.
+    /// Where the logs stand at a list operation's start or end. The next read is logged even if the last was the same.
     pub fn memo_at(&self) -> [usize; 3] {
         self.rows.begin(MEMO);
         let memo = self.memo.borrow();
@@ -1889,9 +1786,8 @@ impl Env {
         }
     }
 
-    /// Since `from`: the names read, each once (`None` when the log ran
-    /// over), those read for their kind alone, those the read log takes, what each of them written since held
-    /// before, by name, and the names written globally and locally.
+    /// Since `from`: names read, each once (`None` if the log ran over), names read for their kind alone,
+    /// names for the read log, the pre-write bindings, and names written globally and locally.
     #[allow(clippy::type_complexity)]
     pub fn memo_since(
         &self,
@@ -1904,8 +1800,7 @@ impl Env {
         // Each name once: read whole if any read took more than its meaning.
         let end = memo.reads.len();
         memo.reads.get(from.reads..)?;
-        // The log's own reads and the parts ended records took, a part that
-        // overlaps the last one skipped: the log has its reads.
+        // Parts of ended records the log already has are skipped.
         let mut pieces: Vec<&[u64]> = Vec::new();
         let mut at = from.reads;
         for (&start, (stop, names)) in memo.parts.range(from.reads..) {
@@ -1936,7 +1831,7 @@ impl Env {
         // The parts inside this one are in it.
         drop(memo.parts.split_off(&from.reads));
         memo.parts.insert(from.reads, (end, log.into()));
-        // What a read name held before: its first entry. Of the others no one asks.
+        // Each name's first entry: the others are never asked for.
         let pre = memo.pre.get((from.pre - memo.base) as usize..).unwrap_or_default();
         let held: Vec<(u32, u32)> = pre.iter().zip(0..).map(|(p, i)| (p.0, i)).collect();
         let held = self.distinct.of(held.iter(), |p| p.0, |_, _| true);
@@ -1981,8 +1876,8 @@ impl Env {
         depth.checked_sub(1).and_then(|i| self.marks.get(i)).map_or(0, |m| m.after.len())
     }
 
-    /// The groups open past `depth` and what they saved, where opening each again and assigning in
-    /// it makes it again: `\begingroup`s with no `\aftergroup` token and no category changed.
+    /// The groups open past `depth` and what they saved, if re-opening and reassigning them reproduces
+    /// them: plain `\begingroup`s with no `\aftergroup` tokens and no catcode changes.
     pub fn opened_since(&self, depth: usize) -> Option<Opened> {
         let Some(marks) = self.marks.get(depth..).filter(|m| !m.is_empty()) else {
             return (self.marks.len() == depth).then(Opened::default);
@@ -2022,15 +1917,13 @@ impl Env {
         }
     }
 
-    /// Whether a run whose read log is `longer` (negative: shorter) at step `at` than this run's was is told the
-    /// same by it from there on. It is until one of them runs over ([`READ_LOG`]), and
-    /// after both have. The longer one runs over that much sooner: alike if this run's log
-    /// never came that near the bound, or was last asked that long before it ran over.
+    /// Whether a run with a `longer` read log (negative: shorter) at step `at` tells the same: alike
+    /// until one runs over ([`READ_LOG`]), and after both have. The longer log runs over sooner, so
+    /// alike if this log stayed under the bound, or was last asked that long before it ran over.
     pub fn read_log_alike(&self, at: u64, longer: isize) -> bool {
         let spans = self.read_spans.borrow();
         let (len, asked) = spans.iter().find(|s| s.0 >= at).map_or((self.counted(NAMES), 0), |s| (s.1, s.2));
-        // A shorter run's log is under the bound wherever this one's is; only that is alike
-        // (one this run overran may be full where the shorter one is not).
+        // A shorter run's log is under the bound wherever this one's is.
         let Ok(longer) = usize::try_from(longer) else { return len < READ_LOG };
         len + longer < READ_LOG || (len >= READ_LOG && asked + longer < READ_LOG)
     }
@@ -2040,8 +1933,8 @@ impl Env {
         self.counted(NAMES)
     }
 
-    /// The run is over and no mark is left: its log is no part of the result, nor how often it was
-    /// cleared. It may still run where the last record ended while a fork was open.
+    /// The run is over: its log is no part of the result. It may still run for a record that ended while a fork was
+    /// open.
     pub fn run_over(&mut self) {
         self.read_log.get_mut().clear();
         self.recount(NAMES);
@@ -2062,12 +1955,11 @@ impl Env {
         (!self.log_full.get() && from.log == self.cleared.get() && at <= self.read_log.borrow().len()).then_some(at)
     }
 
-    /// The names read since the log was at `from`, each once, sorted; `None` when the log
-    /// does not reach back that far. With `fold`, no record began past `from`: the part
-    /// becomes one entry per name with its earliest stamp, which tells every record begun
-    /// before it what the part did ([`Env::read_before`] asks for a stamp at or below one).
-    /// A record ending inside a long-open one then leaves it its names, not its reads. Not while a
-    /// fork is open: a path set aside may hold one begun past it.
+    /// Names read since the log was at `from`, each once and sorted, or `None` if it does not reach back.
+    /// With `fold`, and no record begun past `from`, the part folds to one entry per name with its
+    /// earliest stamp, which tells every record begun before it what the part did ([`Env::read_before`]):
+    /// a record ending inside a long-open one leaves it its names, not its reads. Not while a fork is
+    /// open: a path set aside may hold a record begun past `from`.
     pub fn reads_since(&self, from: ReadMark, fold: bool) -> Option<Vec<Sym>> {
         let from = self.read_from(from)?;
         let fold = fold && self.floors.is_empty();
@@ -2081,9 +1973,8 @@ impl Env {
         Some(part.into_iter().map(|r| Sym(r.0)).collect())
     }
 
-    /// Of `syms` (sorted), those read since the log was `from` long while
-    /// they held a binding from assignment `at` or before: the run read them
-    /// as it met them. `None` when the log does not reach back that far.
+    /// Of `syms` (sorted), those read since `from` while holding a binding from assignment `at` or before.
+    /// `None` if the log does not reach back.
     pub fn read_before(&self, from: ReadMark, at: u64, syms: &[Sym]) -> Option<Vec<Sym>> {
         if syms.is_empty() {
             return Some(Vec::new());
@@ -2100,8 +1991,8 @@ impl Env {
         Some(met)
     }
 
-    /// Reads while `on` are not noted, writes still are: a served segment inside a
-    /// recording, whose reads the recording takes on by name. The previous setting.
+    /// Stops noting reads while `on`, but not writes. A served segment's reads are taken on by name.
+    /// Returns the old setting.
     pub fn pause_reads(&self, on: bool) -> bool {
         std::mem::replace(&mut self.reads.borrow_mut().paused, on)
     }
@@ -2118,8 +2009,7 @@ impl Env {
         }
     }
 
-    /// The binding whose meaning TeX code reads, logged as [`Env::meaning`] logs it: every
-    /// reader of meanings (the fast tier too) goes through here.
+    /// The binding whose meaning TeX code reads. Every reader of meanings goes through here.
     #[inline]
     pub fn read_meaning(&self, sym: Sym) -> Option<&Binding> {
         self.log_meaning_read(sym);
@@ -2129,8 +2019,7 @@ impl Env {
         self.peek(sym.0)
     }
 
-    /// The meaning, read by the analysis watching the run, not by TeX code:
-    /// kept call effects depend on it, records of the code around it do not.
+    /// The meaning as the analysis watches it, not as TeX code reads it. Kept call effects depend on it.
     pub fn observed_meaning(&self, sym: Sym) -> Meaning {
         self.memo_read(sym.0, false);
         if self.tracking.get() {
@@ -2139,8 +2028,7 @@ impl Env {
         self.peek(sym.0).map_or(Meaning::Undefined, |b| b.meaning.clone())
     }
 
-    /// The meaning, for a reader that only distinguishes macros from other
-    /// meanings. A macro's text does not count as read.
+    /// The meaning, for a reader that only tells macros from other meanings. A macro's text is not read.
     pub fn shape(&self, sym: Sym) -> Meaning {
         self.log_meaning_read(sym);
         if self.tracking.get() {
@@ -2149,16 +2037,14 @@ impl Env {
         self.peek(sym.0).map_or(Meaning::Undefined, |b| b.meaning.clone())
     }
 
-    /// Whether `sym` means an `\outer` macro. tex.web § 336 checks this for
-    /// every token read — engine bookkeeping, not a read of the meaning, so
-    /// nothing is recorded or cloned.
+    /// Whether `sym` means an `\outer` macro (tex.web § 336, checked for every token read).
+    /// Not a read of the meaning.
     pub fn is_outer(&self, sym: Sym) -> bool {
         self.kind_touched.note(sym.0 as usize);
         self.memo_log_kind(sym.0).is_some_and(|b| matches!(&b.meaning, Meaning::Macro(m) if m.outer))
     }
 
-    /// The primitive, as text being skipped sees it: only whether it is a
-    /// conditional, `\else`, `\or` or `\fi` counts as read.
+    /// The primitive, as skipped text sees it: only whether it is a conditional, `\else`, `\or` or `\fi` is read.
     pub fn skip_prim(&self, sym: Sym) -> Option<crate::engine::builtins::Primitive> {
         if self.tracking.get() {
             self.note_read(sym, ReadKind::Skip);
@@ -2182,15 +2068,13 @@ impl Env {
         kind(self.peek(sym.0)) == kind(other.peek(sym.0))
     }
 
-    /// The name's definition sites, to link a dependency-graph edge to.
-    /// Whatever they are, a package cache links the edge again on replay,
-    /// so this reads nothing. Nor does a kept call effect compare them, nor a rerun's rejoin.
+    /// The definition sites to link a graph edge to. Reads nothing: a package cache relinks on replay,
+    /// and kept effects and reruns do not compare them.
     pub fn link_defs(&self, sym: Sym) -> Defs {
         self.peek(sym.0).map(|b| Defs::from_slice(&b.defs)).unwrap_or_default()
     }
 
-    /// The name's definition sites, when what is done depends on whether
-    /// there are any.
+    /// The definition sites. Reading them matters only when something depends on whether there are any.
     pub fn defs(&self, sym: Sym) -> Defs {
         if self.tracking.get() {
             self.note_read(sym, ReadKind::Defs);
@@ -2202,12 +2086,12 @@ impl Env {
         if self.tracking.get() {
             self.note_read(sym, ReadKind::Defined);
         }
-        // Its kind says whether it is defined: a call that asks parts no kept effect by the rest.
+        // Its kind says whether it is defined.
         !matches!(self.slot_kind(sym).map(|b| &b.meaning), None | Some(Meaning::Undefined))
     }
 
-    /// Whether `sym` has a meaning on every path. If a join left it undefined
-    /// on one path, or its meaning is beyond every set, it is only maybe defined.
+    /// Whether `sym` is defined on every path. A join that left it undefined on one path, or whose
+    /// meaning is beyond every set, makes it only maybe defined.
     pub fn surely_defined(&self, sym: Sym) -> bool {
         self.is_defined(sym)
             && self.slot(sym).is_none_or(|b| match b.may.as_deref() {
@@ -2216,8 +2100,7 @@ impl Env {
             })
     }
 
-    /// Number of slots that hold a meaning, which is what a format cache
-    /// stores, so a rebuild and a cache hit report the same number.
+    /// Slots holding a meaning. A format cache stores this, so a rebuild and a cache hit report the same number.
     pub fn meaning_count(&self) -> usize {
         self.slots
             .iter()
@@ -2239,20 +2122,18 @@ impl Env {
         [self.trail.len(), self.journal.len(), self.recent.len(), self.floors.len()]
     }
 
-    /// Group depth.  0 is the outer, "global" level.
+    /// Group depth. 0 is the outer, global level.
     pub fn depth(&self) -> usize {
         self.marks.len()
     }
 
-    /// The lowest group level TeX could report, and whether it may be higher
-    /// by any number because a group stands for many.
+    /// The lowest group level TeX could report. A widened group may be higher.
     pub fn group_level(&self) -> usize {
         self.marks.iter().filter(|m| !m.many).count()
     }
 
-    /// Whether `other` stands in the same groups, which saved alike since both had made `since`
-    /// (assignments, saves): before, the runs were the same. With `slots`, also whether it
-    /// binds every name alike.
+    /// Whether `other` has the same groups and saves since `since`. With `slots`, also whether it binds every name
+    /// alike.
     pub fn alike(&self, other: &Env, since: (u64, usize), slots: bool) -> bool {
         self.marks.len() == other.marks.len()
             && self.journal_len() == other.journal_len()
@@ -2260,8 +2141,7 @@ impl Env {
             && self.saves(since.1) == other.saves(since.1)
     }
 
-    /// Binds `slots` as `from` does, as if assigned now: the names a run's rest never
-    /// touched keep what the run before it left them ([`Env::differing`]).
+    /// Binds `slots` as `from` does, as if assigned now. Other names keep what the earlier run left.
     pub fn carry(&mut self, from: &Env, slots: &[u32]) {
         for &sym in slots {
             let i = sym as usize;
@@ -2288,8 +2168,8 @@ impl Env {
         self.differing_by(other, false)
     }
 
-    /// [`Env::differing`], with `defs`: a name bound alike by other definitions differs too
-    /// (where two runs numbered their vertices apart, a full run's reads name this run's).
+    /// [`Env::differing`], also counting a name bound alike by other definitions as differing (where two
+    /// runs numbered their vertices apart, a full run's reads name this run's).
     pub fn differing_by(&self, other: &Env, defs: bool) -> Vec<u32> {
         let defs_of = |b: &Option<Binding>| b.as_ref().map(|b| b.defs.clone());
         let same = |a: Option<&Option<Binding>>, b: Option<&Option<Binding>>| match (a, b) {
@@ -2299,8 +2179,8 @@ impl Env {
         self.slots.differing(&other.slots, same).into_iter().map(|i| i as u32).collect()
     }
 
-    /// [`Env::saves`] and the bindings written since `since`, less the names `but` (sorted):
-    /// what a later reader of this state may meet that the runs did not share.
+    /// [`Env::saves`] and the bindings written since `since`, less the names `but` (sorted): what a later
+    /// reader of this state may meet that the runs did not share.
     pub fn trace(&self, since: (u64, usize), but: &[u32]) -> String {
         let kept = |i: &usize| but.binary_search(&(*i as u32)).is_err();
         let written: Vec<_> = self.stamp.after(since.0).filter(kept).map(|i| &self.slots[i]).collect();
@@ -2317,10 +2197,8 @@ impl Env {
         self.marks.last().is_some_and(|m| m.many)
     }
 
-    /// A closer meets an innermost group that stands for any number of groups.
-    /// With `more`, one of them closes and the entry stays, and what they saved
-    /// becomes unknown, since the closing one may have saved it. Otherwise
-    /// there are none: the entry goes, and its saves move to the group below.
+    /// A closer meets an innermost widened group. With `more`, one of them closes, the entry stays,
+    /// and its saves become unknown. Otherwise the entry goes and its saves move to the group below.
     pub fn unfold(&mut self, more: bool, catcodes: &mut CatcodeTable, typed: &Typed) {
         let Some(mark) = self.marks.last().cloned() else { return };
         self.memo_odd();
@@ -2347,10 +2225,8 @@ impl Env {
         self.push_mark(one);
     }
 
-    /// Groups `top..=to` (1-based depths) became one at `top` without ending
-    /// (a widened stack): a write logged in them is undone only when that
-    /// one ends, and one above moves down with its group. Applied to every
-    /// path's writes, which only keeps more of them.
+    /// Groups `top..=to` (1-based depths) became one at `top` without ending: a write in them is undone
+    /// only when that one ends. Applied to every path's writes, which only keeps more of them.
     pub fn merge_recent(&mut self, top: usize, to: usize) {
         let (top, to) = (top as u32, to as u32);
         if to > top {
@@ -2365,8 +2241,7 @@ impl Env {
         }
     }
 
-    /// The slots in `saved`, written deeper than the groups now open, count as
-    /// written in the innermost group, so a group opened later saves them.
+    /// Slots in `saved` written deeper than the open groups count as written in the innermost one.
     fn clamp_levels(&mut self, saved: &[Entry]) {
         let level = self.marks.len() as u32;
         for entry in saved {
@@ -2381,8 +2256,7 @@ impl Env {
         }
     }
 
-    /// Collapses the groups from `from` up into one that stands for any number
-    /// of them, if all are plain and alike. Returns whether it did.
+    /// Collapses the groups from `from` up into one widened group, if all are plain and alike.
     pub fn many_since(&mut self, from: usize) -> bool {
         let Some(first) = self.marks.get(from).cloned() else { return true };
         let open = self.marks.len();
@@ -2433,8 +2307,7 @@ impl Env {
         self.group_ids
     }
 
-    /// Local or global assignment.  A global one survives every enclosing
-    /// group, exactly as TeX's does.
+    /// Local or global assignment. A global one survives every enclosing group, as in TeX.
     pub fn set(&mut self, sym: Sym, binding: Binding, global: bool) {
         self.grow(sym);
         self.set_tracked(sym, binding, global, ReadKind::Meaning.bit() | ReadKind::Value.bit());
@@ -2444,7 +2317,7 @@ impl Env {
         let i = sym.0 as usize;
         self.log(i);
         if self.memo_recording() {
-            // An entry of a log cleared since marks nothing: every open record began past it.
+            // An entry of a cleared log marks nothing: every open record began past it.
             let row = &mut self.rows.rows.get_mut()[i];
             row.mark = row.pre;
         }
@@ -2499,7 +2372,7 @@ impl Env {
         }
     }
 
-    /// The binding whose value TeX code reads, logged as [`Env::value`] logs it.
+    /// The binding whose value TeX code reads.
     #[inline]
     pub fn read_value(&self, sym: Sym) -> Option<&Binding> {
         self.log_read(sym);
@@ -2509,8 +2382,7 @@ impl Env {
         self.slot_again(sym)
     }
 
-    /// The abstract number a register holds (whether it is a dimension,
-    /// and its interval): exact when known, `None` when not a number.
+    /// The abstract number a register holds: exact when known, `None` if not a number.
     pub fn num(&self, sym: Sym) -> Option<(crate::engine::value::Quantity, crate::engine::value::Num)> {
         self.log_read(sym);
         if self.tracking.get() {
@@ -2519,9 +2391,8 @@ impl Env {
         self.slot_again(sym)?.value.num()
     }
 
-    /// Records what a test taught a path about a register: its value is
-    /// `value`. Not an assignment, so the save stack is not involved. `keep`
-    /// says which arms of [`Env::arms`] may hold it.
+    /// Records what a test taught a path about a register. Not an assignment, so the save stack is
+    /// not involved. `keep` says which arms of [`Env::arms`] may hold it.
     pub fn refine_value(&mut self, sym: Sym, value: Value, keep: &[bool]) {
         self.memo_odd();
         self.effective += 1;
@@ -2534,8 +2405,8 @@ impl Env {
         self.changed(i);
     }
 
-    /// Assigns a value and keeps the rest of the binding. It reads only the
-    /// kept parts, not the old value (an empty slot gets a new register slot's parts).
+    /// Assigns a value and keeps the rest of the binding. Reads only the kept parts, not the old value
+    /// (an empty slot gets a new register slot's parts).
     pub fn set_value(&mut self, sym: Sym, value: Value, global: bool) {
         self.effective += 1;
         self.slot_changes += 1;
@@ -2552,9 +2423,8 @@ impl Env {
         self.set_tracked(sym, binding, global, ReadKind::Value.bit());
     }
 
-    /// Changes a value in place without saving it: TeX's `box(n):=null`
-    /// (tex.web § 1079). A group that saved the register undoes it at its end;
-    /// otherwise it stays.
+    /// Changes a value in place, unsaved: TeX's `box(n):=null` (tex.web § 1079). A group that saved
+    /// the register undoes it at its end.
     pub fn set_value_in_place(&mut self, sym: Sym, value: Value) {
         self.effective += 1;
         self.slot_changes += 1;
@@ -2594,12 +2464,9 @@ impl Env {
         }
     }
 
-    /// Closes the innermost group if it was opened after group `id`, as
-    /// `\endgroup` would (tex.web §§ 281-283). Not a math group, and with
-    /// `keep_many` not one that stands for many (it may stay open). A value it
-    /// restores that was itself written after assignment `since` becomes
-    /// unknown, since the dropped text would have written it again.
-    /// Returns whether it closed.
+    /// Closes the innermost group if opened after group `id`, as `\endgroup` does (tex.web §§ 281-283).
+    /// Only `{}` and `\begingroup` groups close. With `keep_many`, a widened group stays open. A restored
+    /// value written after assignment `since` becomes unknown, as the dropped text would write it again. Returns whether it closed.
     pub fn close_since(
         &mut self,
         id: u64,
@@ -2677,8 +2544,7 @@ impl Env {
         }
     }
 
-    /// Discard a group without undoing it: its assignments join the enclosing
-    /// group (for file-end inside open groups).
+    /// Drops a group without undoing it: its assignments join the enclosing group (file end inside open groups).
     pub fn discard_group(&mut self) -> bool {
         self.effective += 1;
         let popped = self.pop_mark().is_some();
@@ -2693,8 +2559,8 @@ impl Env {
         }
     }
 
-    /// `character` is about to get a category (tex.web §§ 1214, 277, 279): a local one saves the
-    /// old for the group's end, a global one stays (`Some(false)`: global on some path only).
+    /// `character` gets a category (tex.web §§ 1214, 277, 279). A local one saves the old for the group's end.
+    /// `Some(false)` means global on some path only.
     pub fn save_catcode(&mut self, character: char, catcodes: &mut CatcodeTable, global: Option<bool>) {
         self.effective += 1;
         if self.marks.is_empty() {
@@ -2732,9 +2598,8 @@ impl Env {
         while self.journal.len() > to {
             let entry = self.pop_entry().expect("journal length checked");
             if self.tracking.get() {
-                // The group end restores what the parts held before, including
-                // whether it came from before the load. Entry by entry, since a
-                // binding made global in between stays.
+                // The group end restores the parts held before, including whether they came from
+                // before the load. A binding made global in between stays.
                 let at = self.journal.len();
                 let mut reads = self.reads.borrow_mut();
                 while let Some(&(saved, sym, written)) = reads.saved.last().filter(|(saved, ..)| *saved >= at) {
@@ -2788,8 +2653,7 @@ impl Env {
         }
     }
 
-    /// The names assigned since [`Env::clear_recent`], and a way to put them
-    /// back, for a package cache that replays a load.
+    /// Names assigned since [`Env::clear_recent`], for a package cache that replays a load.
     pub fn recent(&self) -> Vec<Sym> {
         self.recent.iter().map(|w| Sym(w.sym)).collect()
     }
@@ -2805,8 +2669,7 @@ impl Env {
         self.recent_kept = 0;
     }
 
-    /// Logs the write of `sym` made now. A log past `limits.write_log`
-    /// that doubled since its last fold is folded first.
+    /// Logs a write of `sym`. A log past `limits.write_log` that doubled since its last fold is folded first.
     fn log_write(&mut self, sym: u32, depth: u32) {
         if self.recent.len() >= self.sets.write_log.max(2 * self.recent_kept) {
             self.fold_recent();
@@ -2814,14 +2677,9 @@ impl Env {
         self.recent.push(Write { sym, depth, at: self.assignments });
     }
 
-    /// Bounds the log by the names it holds, not by the writes of code
-    /// that reads no source for long: of each name its first write stays, and each
-    /// later one made less deep than all before it. The first write of a
-    /// name at most some depth deep is always one of these, so the log
-    /// still says what was written since it began. A mark made before the
-    /// fold reads as one made before a clear: its own first writes may be
-    /// gone (dropping a later write is not sound for a mark between the
-    /// two, whose name a rewind may since have put back).
+    /// Bounds the log by names: of each name its first write stays, and a later one only if less deep
+    /// than all before it. The log still says what was written since it began. A mark from before the
+    /// fold reads as one from before a clear, since a rewind may put back a name whose later write was dropped.
     fn fold_recent(&mut self) {
         let mut least: std::collections::HashMap<u32, u32, crate::engine::tex::NameHash> = Default::default();
         self.recent.retain(|w| match least.entry(w.sym) {
@@ -2842,14 +2700,12 @@ impl Env {
         self.recent_kept = self.recent.len();
     }
 
-    /// Whether the log holds every write made after assignment `mark`: it
-    /// was not cleared, set or folded since.
+    /// Whether the log holds every write after assignment `mark`: not cleared, set or folded since.
     pub fn logged_since(&self, mark: u64) -> bool {
         self.recent_from <= mark
     }
 
-    /// The log's part after assignment `mark`, all of it for a mark the
-    /// log no longer answers for ([`Env::logged_since`]): never too little.
+    /// The log after assignment `mark`, all of it if the log no longer answers for `mark` ([`Env::logged_since`]).
     fn recent_after(&self, mark: u64) -> &[Write] {
         match self.logged_since(mark) {
             true => &self.recent[partition_from_end(&self.recent, |w| w.at <= mark)..],
@@ -2857,16 +2713,13 @@ impl Env {
         }
     }
 
-    /// The names written after assignment `at`, sorted and deduplicated,
-    /// including writes undone since. `None` when the log was cleared since.
+    /// Names written after assignment `at`, sorted, including writes undone since. `None` if the log was cleared.
     pub fn written_since(&self, at: u64) -> Option<Vec<Sym>> {
         let names: Vec<u32> = self.logged_since(at).then(|| self.recent_after(at).iter().map(|w| w.sym).collect())?;
         Some(distinct_sorted(names).into_iter().map(Sym).collect())
     }
 
-    /// The names assigned after assignment `mark`, each once (all in the
-    /// log for a mark it no longer answers for). Writes undone by a group
-    /// end or a rewind are left out.
+    /// Names assigned after assignment `mark`, each once. Writes undone by a group end or a rewind are left out.
     pub fn recent_since(&self, mark: u64) -> Vec<Sym> {
         self.recent_within(mark, u32::MAX)
     }
@@ -2876,43 +2729,38 @@ impl Env {
         self.recent_names(&self.recent, u32::MAX)
     }
 
-    /// Like [`Env::recent_since`], but only writes that outlive the groups
-    /// above `depth`: global ones and local ones made at most `depth` groups
-    /// deep. A local write deeper was undone when its group ended (tex.web
-    /// § 283), whatever stamp a resume gave the name since.
+    /// Like [`Env::recent_since`], but only writes that outlive the groups above `depth` (tex.web § 283):
+    /// global ones and locals at most `depth` deep.
     pub fn recent_within(&self, mark: u64, depth: u32) -> Vec<Sym> {
         self.recent_names(self.recent_after(mark), depth)
     }
 
     fn recent_names(&self, log: &[Write], depth: u32) -> Vec<Sym> {
-        // Loops write the same few names over and over: keep each name's
-        // first write in one pass.
+        // Loops repeat names: keep each name's first write in one pass.
         let first = self.distinct.of(log.iter().filter(|w| w.depth <= depth), |w| w.sym, |_, _| true);
         let kept = first.into_iter().filter(|w| self.stamp.get(w.sym as usize).is_none_or(|&s| s >= w.at));
         kept.map(|w| Sym(w.sym)).collect()
     }
 
-    /// The assignment that last wrote `sym` on this path (0: none).
     /// [`Env::stamp_of`] with its history: equal only for the same write of one history.
     pub fn write_of(&self, sym: Sym) -> (u64, u64) {
         (self.epoch.0, self.stamp_of(sym))
     }
 
+    /// The assignment that last wrote `sym` on this path (0: none).
     pub fn stamp_of(&self, sym: Sym) -> u64 {
         self.stamp.get(sym.0 as usize).copied().unwrap_or(0)
     }
 
-    /// The names written after assignment `mark` since [`Env::clear_recent`],
-    /// each once.
+    /// Names written after assignment `mark`, each once.
     pub fn written_after(&self, mark: u64) -> Vec<Sym> {
         // Use the stamps, not `recent`: a widening clears `recent`, and a later
         // cut may reach back further.
         self.stamp.after(mark).map(|i| Sym(i as u32)).collect()
     }
 
-    /// Makes `syms` hold anything of their kind. With `toward`, each is joined
-    /// with what `toward` holds and widened instead (an accumulator stays
-    /// typed). A name `toward` never wrote becomes fully unknown.
+    /// Makes `syms` hold anything of their kind. With `toward`, each is joined with what `toward` holds
+    /// (an accumulator stays typed). A name `toward` never wrote becomes unknown.
     pub fn widen(&mut self, syms: &[Sym], toward: Option<(&PathEnv, &Fork)>, typed: &Typed) {
         for &sym in syms {
             let i = sym.0 as usize;
@@ -2943,7 +2791,7 @@ impl Env {
         }
     }
 
-    /// `sym` holds `binding`, a widening of what it held, where it stands.
+    /// `sym` holds `binding`, a widening of its old value, in place.
     pub fn put_widened(&mut self, sym: Sym, binding: Binding) {
         let i = sym.0 as usize;
         self.grow(sym);
@@ -2964,9 +2812,6 @@ impl Env {
         self.stamp.set(i, self.assignments);
     }
 
-    /// Makes `sym` hold anything, at the group level of its last write. A
-    /// group end still restores what it saved, and a local write never becomes
-    /// global (`binding.global` only says that some write was global).
     /// A name a dropped text may define: undefined here, of unknown meaning after.
     pub fn may_define(&mut self, sym: Sym) {
         if self.peek(sym.0).is_some_and(|b| b.meaning != Meaning::Undefined || b.may.is_some()) {
@@ -2981,16 +2826,16 @@ impl Env {
         self.changed(i);
     }
 
+    /// Makes `sym` hold anything at its last write's group level. A group end still restores what it saved,
+    /// and a local write never becomes global (`binding.global` only says that some write was global).
     fn widen_in_place(&mut self, sym: Sym, typed: &Typed) {
         let i = sym.0 as usize;
         let Some(Some(binding)) = self.slots.get(i).cloned() else { return };
-        // A hull reads every token of every meaning: paid like a walk, so a
-        // loop of groups widening long texts each pass meets the line budget.
+        // A hull reads every token: charged like a walk, so a loop of widenings meets the line budget.
         let texts = binding.may.as_deref().unwrap_or(std::slice::from_ref(&binding.meaning));
         self.walked.add(1 + texts.iter().filter_map(|m| m.as_macro()).map(|d| d.replacement_text.len()).sum::<usize>());
         let binding = widened(binding, typed, self.sets);
-        // Skip a slot that is already fully wide: widening it again changes
-        // nothing a later read could see.
+        // Already fully wide: widening again changes nothing a read could see.
         if same_slot(&self.slots[i], &Some(binding.clone())) {
             return;
         }
@@ -3021,8 +2866,8 @@ impl Env {
             reads.touched.insert(i as u32);
             reads.splices.remove(&(i as u32));
             if !reads.ambient.is_empty() {
-                // The old content may come back (a rewind, a group's end): its leaves are
-                // read exactly. A leaf about to change: so is every function of it.
+                // Old content may come back (rewind, group end): its leaves are read exactly.
+                // A changing leaf settles every function of it.
                 let back = self.paths > 0 || self.level.get(i).is_none_or(|l| *l != self.marks.len() as u32);
                 if let Some(amb) = reads.ambient.remove(&(i as u32))
                     && back
@@ -3174,8 +3019,7 @@ impl Env {
         journal
     }
 
-    /// An inner fork ended: a long part of the logs since the enclosing one
-    /// becomes one entry, what the stacks were when that fork was made.
+    /// An inner fork ended: a long part of the logs since the enclosing fork folds into one entry.
     fn fold_undo(&mut self, (marks, journal): (usize, usize)) {
         if self.undo.marks.len() > marks + UNDO_FOLD {
             let all = self.marks_at(self.marks.clone(), marks);
@@ -3217,8 +3061,7 @@ impl Env {
     pub fn unfork(&mut self, fork: Fork) {
         self.forks -= 1;
         self.paths -= usize::from(fork.parted);
-        // Write now what the paths left different from the fork: a later read
-        // depends on the load for it, and the load's segment must carry it.
+        // Note now what the paths left different from the fork: a later read depends on the load for it.
         if fork.parted && self.paths == 0 && self.tracking.get() {
             for k in fork.trail..self.trail.len() {
                 let sym = self.trail[k].0;
@@ -3252,10 +3095,9 @@ impl Env {
         }
     }
 
-    /// The trail past `from`, of a fork just ended, as the enclosing fork
-    /// needs it: only a slot's first change since that fork. A later one
-    /// saved a binding rewinding passes over, and a loop under nested
-    /// undecided conditionals kept every body it ever built that way.
+    /// The trail past `from` after a fork ends, as the enclosing fork needs it: each slot's first change
+    /// since then. Later changes save bindings no rewind needs, and a loop under nested conditionals would keep them
+    /// all.
     fn fold_trail(&mut self, from: usize) {
         let Some(&floor) = self.floors.last() else { return };
         let mut kept = from;
@@ -3321,8 +3163,7 @@ impl Env {
             self.trailed[sym as usize] = prev;
             popped.push(sym);
         }
-        // Nothing changed since the fork. An outer fork sees a slot as it is
-        // now, or unchanged if the change came after this fork.
+        // An outer fork sees each slot as it is now, or unchanged if it changed after this fork.
         self.floors.truncate(fork.level + 1);
         self.changed.truncate(fork.level + 1);
         self.lows.truncate(fork.level + 1);
@@ -3354,10 +3195,8 @@ impl Env {
         self.corr = fork.corr.clone();
     }
 
-    /// Continue `path` from `fork`. Where the running path's map is at hand,
-    /// only the names the two paths hold differently move ([`Changed::pairs`]
-    /// skips what they share): paths that take turns over one text pay what
-    /// sets them apart, not everything written since the fork.
+    /// Continues `path` from `fork`. Only names the two paths hold differently move ([`Changed::pairs`]),
+    /// so paths taking turns pay for what sets them apart.
     pub fn resume(&mut self, fork: &Fork, path: PathEnv) {
         RESUMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let innermost = self.floors.len() == fork.level + 1 && self.changed.len() == fork.level + 1;
@@ -3375,8 +3214,7 @@ impl Env {
         // Without the fork's own map, a write reaches the outer forks' maps only.
         self.changed.pop();
         self.corr = None;
-        // The path's map, built on the running one's: what both hold alike stays one
-        // entry, so the next turn between the two skips it.
+        // The path's map, built on the running one's: what both hold alike stays one entry.
         let mut own = live.clone();
         let pairs = live.pairs(&path.slots, |_| true, &self.walked);
         for (sym, mine, theirs) in pairs {
@@ -3456,8 +3294,7 @@ impl Env {
         self.rewind(fork);
         RESUME_SLOTS.fetch_add(path.slots.size() as u64, std::sync::atomic::Ordering::Relaxed);
 
-        // Share the path's map as the fork's own map. Rebuilding it per resume
-        // would give every head and parked path its own copy.
+        // Share the path's map as the fork's own, so each head and parked path does not get a copy.
         let own = self.changed.len() == fork.level + 1;
         if own {
             self.changed.pop();
@@ -3482,10 +3319,9 @@ impl Env {
         self.resume_stack(fork, path);
     }
 
-    /// Rebases `paths` (each from `fork`) onto the running path's current
-    /// state, so `fork` can close. For a name the running path changed but a
-    /// path did not, that path gets what `fork` saw. The bindings stay as the
-    /// running path has them. False when the running path changed nothing since `fork`.
+    /// Rebases `paths` (each from `fork`) onto the running path's state, so `fork` can close. A name the
+    /// running path changed but a path did not gets what `fork` saw. False if the running path changed nothing since
+    /// `fork`.
     pub fn rebase(&mut self, fork: &Fork, paths: &mut [&mut PathEnv]) -> bool {
         self.switches += 1;
         self.effective += 1;
@@ -3494,9 +3330,8 @@ impl Env {
             return false;
         }
         self.rewind(fork);
-        // Build once what `fork` saw of each name the running path changed, and
-        // share it. Each path lays its own changes over it, so the cost is the
-        // number of names plus each path's changes, not their product.
+        // Build what `fork` saw of each changed name once and share it. Each path lays its changes over it:
+        // cost is names plus changes, not their product.
         let mut seen = Changed::new();
         for sym in live.slots.keys(&self.walked) {
             self.grow(Sym(*sym));
@@ -3530,17 +3365,16 @@ impl Env {
         self.slots.get(sym as usize).cloned().flatten()
     }
 
-    /// [`Env::slot_at`] for a record of what a call did: a copy the run's rest does not depend
-    /// on, so no use ([`Env::touched`]). Whoever takes the record must drop it where the name
-    /// may differ ([`crate::analysis::machine::Machine::records_onto`]).
+    /// [`Env::slot_at`] for a call's record: a copy the run's rest does not depend on, so not a use
+    /// ([`Env::touched`]). The taker drops it where the name may differ
+    /// ([`crate::analysis::machine::Machine::records_onto`]).
     pub fn slot_recorded(&self, sym: u32) -> Option<Binding> {
         self.memo_log(sym, true);
         self.slots.get(sym as usize).cloned().flatten()
     }
 
-    /// Continues as if `sym` held `slot`, e.g. a loop head's state joined with
-    /// what the loop reached there, which is more than this path knows. Not an
-    /// assignment, so the save stack is not involved.
+    /// Continues as if `sym` held `slot`, e.g. a loop head's state joined with what the loop reached. Not an
+    /// assignment.
     pub fn assume(&mut self, sym: u32, slot: Option<Binding>) {
         self.memo_odd();
         self.effective += 1;
@@ -3551,9 +3385,8 @@ impl Env {
         self.changed(i);
     }
 
-    /// Records that a name with several possible meanings holds `meaning` on
-    /// this path. Not an assignment, so the save stack is not involved.
-    /// `keep` as for [`Env::refine_value`].
+    /// Records that a name with several possible meanings holds `meaning` on this path. Not an assignment.
+    /// `keep` as in [`Env::refine_value`].
     pub fn refine(&mut self, sym: Sym, meaning: Meaning, keep: &[bool]) {
         self.memo_odd();
         self.effective += 1;
@@ -3575,8 +3408,7 @@ impl Env {
         }
     }
 
-    /// [`Env::refine_to`], but `members` stays a set even with one member: the
-    /// texts a one-of token still stands for.
+    /// [`Env::refine_to`], but `members` stays a set even with one member: the texts a one-of token stands for.
     pub fn refine_may(&mut self, sym: Sym, members: &[Meaning], keep: &[bool]) {
         self.memo_odd();
         self.effective += 1;
@@ -3612,14 +3444,11 @@ impl Env {
         self.paths = paths;
     }
 
-    /// Least upper bound of two paths from `fork` in the same groups. A name
-    /// with different meanings on the two paths gets the set of both.
-    /// `after[i]` holds the joined `\aftergroup` tokens of group `i` where they
-    /// differ (tex.web § 326). With `widen`, a slot that grows becomes anything
-    /// of its kind, as [`Reach`] allows. With `paired`, the arms stay paired
-    /// ([`Corr`]) in the names the widening left as their join. Also returns the
-    /// names where the bound holds more than `a`, and whether its waiting tokens
-    /// grew. The bindings are left as `fork` saw them.
+    /// Least upper bound of two paths from `fork` in the same groups. A name with different meanings
+    /// gets the set of both. `after[i]` holds the joined `\aftergroup` tokens of group `i` where they
+    /// differ (tex.web § 326). `widen` grows a slot to anything of its kind ([`Reach`]). With `paired`, the
+    /// arms stay paired ([`Corr`]) where widening left the join. Also returns the names where the bound holds
+    /// more than `a`, and whether its waiting tokens grew. Leaves the bindings as `fork` saw them.
     pub fn join_paths(
         &mut self,
         fork: &Fork,
@@ -3630,8 +3459,7 @@ impl Env {
         after: &[Option<Vec<Token>>],
     ) -> (PathEnv, Vec<Sym>, bool) {
         self.rewind(fork);
-        // A subtree both paths share whose names each join to themselves at
-        // their level leaves `a`'s map as it is: no name there is touched.
+        // Shared subtrees whose names join to themselves leave `a`'s map as it is.
         let depth = a.marks.len() as u32;
         let mut touched: Vec<u32> = a
             .slots
@@ -3655,8 +3483,7 @@ impl Env {
                 true => (self.settle(a, old, typed), self.settle(b, new, typed)),
                 false => (old, new),
             };
-            // A group end restores what either path saved (tex.web § 283: only
-            // what both made global is kept). A level beyond the joined groups
+            // A group end restores what either path saved (tex.web § 283: only what both made global is kept). A level beyond the joined groups
             // is one only `b` was in.
             let level = x.max(y).min(a.marks.len() as u32);
             let joined = join(old.clone(), new, self.sets, Some(typed));
@@ -3702,9 +3529,8 @@ impl Env {
         (PathEnv { slots, journal, marks: Rc::new(marks), low, corr }, grown, waiting)
     }
 
-    /// `binding` as path `p` holds it. A one-of token that `p` narrowed to one
-    /// text ([`Env::refine_may`]) becomes that text, so arms that took different
-    /// texts join as texts, not as the token both still hold.
+    /// `binding` as path `p` holds it. A one-of token `p` narrowed to one text ([`Env::refine_may`])
+    /// becomes that text, so arms that took different texts join as texts.
     fn settle(&self, p: &PathEnv, binding: Option<Binding>, typed: &Typed) -> Option<Binding> {
         let text = |t: &Token| -> Option<Rc<[Token]>> {
             let sym = t.cs()?;
@@ -3743,9 +3569,8 @@ impl Env {
         Some(b)
     }
 
-    /// The arms of a join of `a` and `b` that differ in `apart`, each
-    /// path's own arms if it came from a join: `None` past `sets.meanings`
-    /// arms, or when fewer than two names differ.
+    /// The arms of a join of `a` and `b` over the names `apart`, each path's own arms if it came from a join.
+    /// `None` past `sets.meanings` arms, or if fewer than two names differ.
     fn correlated(&self, mut apart: Vec<u32>, a: &PathEnv, b: &PathEnv, lost: &[u32]) -> Option<Rc<Corr>> {
         for c in [&a.corr, &b.corr].into_iter().flatten() {
             for &sym in &c.syms {
@@ -3788,9 +3613,8 @@ impl Env {
         (corr.arms.len() >= 2 && corr.arms.len() <= self.sets.arms).then(|| Rc::new(corr))
     }
 
-    /// Whether every state of `here` is one of `head`'s arms, where
-    /// `head` came from a join that kept them ([`Corr`]): both paths
-    /// from `fork`. Leaves the bindings as `fork` saw them.
+    /// Whether every state of `here` is one of `head`'s arms ([`Corr`]), both paths from `fork`.
+    /// Leaves the bindings as `fork` saw them.
     pub fn covers(&mut self, fork: &Fork, head: &PathEnv, here: &PathEnv) -> bool {
         let Some(corr) = &head.corr else { return true };
         self.rewind(fork);
@@ -3812,8 +3636,7 @@ impl Env {
         rows.iter().all(|row| corr.arms.iter().any(|arm| arm.iter().zip(row).all(|(h, x)| within(h, x))))
     }
 
-    /// Slot `i` is written: the arms no longer tell its binding. Dropped
-    /// once here, not per fork and path that read the [`Corr`].
+    /// Slot `i` is written, so the arms no longer tell its binding. Dropped here once, not per fork and path.
     #[inline]
     fn unpair(&mut self, i: usize) {
         let Some(corr) = &self.corr else { return };
@@ -3822,16 +3645,14 @@ impl Env {
         self.corr = (keep.len() >= 2).then(|| Rc::new(corr.project(&keep)));
     }
 
-    /// The bindings `sym` has in the arms of the join the running path
-    /// came from ([`Corr`]): empty when they are not kept.
+    /// The bindings `sym` has in the running path's join arms ([`Corr`]), empty if not kept.
     pub fn arms(&self, sym: Sym) -> Vec<Option<Binding>> {
         let Some(corr) = self.corr.clone() else { return Vec::new() };
         let Some(n) = corr.syms.iter().position(|&s| s == sym.0) else { return Vec::new() };
         corr.arms.iter().map(|arm| arm[n].clone()).collect()
     }
 
-    /// Slot `i` is refined to what the arms flagged in `keep` allow: the
-    /// other names of the running path's [`Corr`] are refined alike.
+    /// Refines slot `i` to what the arms flagged in `keep` allow. The other names of the [`Corr`] are refined alike.
     fn correlate(&mut self, i: usize, keep: &[bool]) {
         let Some(corr) = self.corr.clone() else { return };
         let Some(n) = corr.syms.iter().position(|&s| s as usize == i) else { return };
@@ -3856,14 +3677,11 @@ impl Env {
         self.corr = (rest.len() >= 2 && corr.arms.len() >= 2).then(|| Rc::new(corr));
     }
 
-    /// The save stacks of two paths from `fork` joined (tex.web §§ 268-283).
-    /// Each group keeps what either path saved, so its end restores either.
-    /// A value the other path overrode globally (kept by a group end, § 283)
-    /// is joined with the saved one. `marks` are `a`'s, updated to where
-    /// their groups now start.
+    /// The save stacks of two paths from `fork` joined (tex.web §§ 268-283). Each group keeps what either
+    /// path saved. A value the other path overrode globally (§ 283) is joined with the saved one.
+    /// `marks` are `a`'s, updated to where their groups now start.
     fn join_journals(&self, fork: &Fork, a: &PathEnv, b: &PathEnv, low: usize, marks: &mut [Mark]) -> Journal {
-        // Only the groups neither path left since the fork share what the
-        // fork saved; a group closed since took its entries with it.
+        // Only groups neither path left since the fork share what the fork saved.
         let (fork_marks, fork_journal) =
             (self.marks_at(self.marks.clone(), fork.undo.0), self.journal_at(self.journal.clone(), fork.undo.1));
         let base = fork_marks.get(low).map_or(fork_journal.len(), |m| m.journal);
@@ -3881,8 +3699,7 @@ impl Env {
                 marks[g - 1].journal = journal.len();
             }
             let mut merged: Vec<Entry> = Vec::with_capacity(mine.len() + theirs.len());
-            // A slot one path saved twice in a group ends it with what the
-            // first save holds: only that one joins.
+            // A slot saved twice in a group ends it with its first save.
             let first = |entries: Vec<Entry>| {
                 let mut seen = std::collections::HashSet::new();
                 entries.into_iter().filter(|e| seen.insert(e.slot())).collect::<Vec<_>>()
@@ -3898,9 +3715,8 @@ impl Env {
                     Entry::Meaning { sym, old, level, alias, stamp } => {
                         let old = match global(other, sym) {
                             Some(kept) => join(old, Some(kept), self.sets, None),
-                            // A name the other path did not save in this
-                            // group: its end leaves what that path holds, set
-                            // outside the group or at the fork.
+                            // Not saved by the other path in this group: the end leaves what that path
+                            // holds outside the group or at the fork.
                             None if is_name(&old) && !both.contains(&(false, sym)) => {
                                 let held = match other.slots.get(&sym) {
                                     Some((slot, level)) if (*level as usize) < g => Some(slot.clone()),
@@ -3958,9 +3774,8 @@ impl Entry {
     }
 }
 
-/// What a path saved since the save stack stood `base` entries high, by the
-/// group it was saved in: first what lies below every group, then each open
-/// group, outermost first.
+/// What a path saved above `base`, by group: first what lies below every group, then each open group,
+/// outermost first.
 fn segments(journal: &Journal, marks: &[Mark], base: usize) -> Vec<Vec<Entry>> {
     let mut segments = vec![Vec::new(); marks.len() + 1];
     for (k, entry) in journal.iter().skip(base).cloned().enumerate() {
@@ -3977,11 +3792,8 @@ impl PathEnv {
         groups(&self.marks)
     }
 
-    /// The groups `from..to` as one that stands for any number of them
-    /// (none open there: one inserted, of `kind` with `after` waiting): a
-    /// widened stack. Their saves are its saves, the groups above keep
-    /// theirs. Only groups opened since the fork, so the fork's own levels
-    /// stay as they are.
+    /// The groups `from..to` as one widened group (none open there: one inserted, of `kind` with `after`
+    /// waiting). Their saves become its saves. Only groups opened since the fork, so the fork's levels stay.
     pub fn many_from(&mut self, from: usize, to: usize, kind: GroupKind, after: &[Token], id: u64, walked: &Walked) {
         let journal = self.journal.len();
         let marks = Rc::make_mut(&mut self.marks);
@@ -3997,9 +3809,8 @@ impl PathEnv {
                 marks.insert(from, mark);
             }
         }
-        // A slot written in the merged groups now counts as written in the
-        // widened one (a group opened later saves it again); one written above
-        // moves with its group.
+        // A slot written in the merged groups counts as written in the widened one. One written above moves with its
+        // group.
         let (top, to) = ((from + 1) as u32, to as u32);
         let level = |l: u32| match l {
             l if l < top => l,
@@ -4046,8 +3857,7 @@ fn groups(marks: &[Mark]) -> Vec<(GroupKind, bool, Vec<Tok>)> {
     marks.iter().map(|m| (m.kind, m.many, m.after.iter().map(|t| t.tok).collect())).collect()
 }
 
-/// How many meanings a name may be left with by joins before it is widened
-/// to an unknown one, unless `limits.meaning_set` says otherwise.
+/// Meanings a name may keep through joins before it widens to unknown (`sets.meanings`).
 pub const MAY_MEANINGS: usize = 5;
 
 /// The bindings one name holds in a join's arms, by class ([`same_slot`]): per arm
@@ -4072,11 +3882,8 @@ impl Classes {
     }
 }
 
-/// How many meanings and how many values a join keeps as a set
-/// (`limits.meaning_set`, `limits.value_set`, `limits.interval_set`).
-/// What a join of paths kept of its arms: per arm, the bindings of the
-/// names they differ in. A path that learns one name's binding learns
-/// the others' from the arms that allow it (`\pgfmath`'s operation stack
+/// What a join of paths kept of its arms: per arm, the bindings of the names they differ in. A path that
+/// learns one name's binding learns the others' from the arms that allow it (`\pgfmath`'s operation stack
 /// and its top stay paired).
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Corr {
@@ -4150,6 +3957,8 @@ impl Corr {
     }
 }
 
+/// Bounds on what a join keeps: sets of meanings, values and intervals, paired names and arms, text names, and the
+/// write log.
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SetLimits {
     pub meanings: usize,
@@ -4253,28 +4062,20 @@ fn same_value(a: &Value, b: &Value) -> bool {
 /// (the tokens between digit runs: operators, letters) the hull keeps.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reach {
-    /// A join a pass runs from: a loop head's, or a summary's that is not
-    /// cut. The members are every text a path reaching it holds, so a hull
-    /// that keeps what all of them have is their upper bound, and a later
-    /// pass that writes another text meets the loop again and widens
-    /// further ([`Reach::Havoc`] there).
+    /// A join a pass runs from: a loop head's, or an uncut summary's. The members are every text a path
+    /// reaching it holds, so a hull keeping what all share is their upper bound. A later pass writing
+    /// another text widens further ([`Reach::Havoc`]).
     Joined,
-    /// Writes no pass checks: a summary toward the loop's entry or one cut
-    /// short, a call summarized by its effect, a group end not followed.
-    /// An unseen write may be any text of its kind, so only the class
-    /// survives, or the one text all members are.
+    /// Writes no pass checks: a summary toward the loop's entry or one cut short, a call summarized by
+    /// its effect, or an unfollowed group end. An unseen write may be any text of its kind: only the class survives, or the one text all members are.
     Havoc,
 }
 
-/// Widening at a loop head. A slot the loop still changes after as many
-/// passes as widening waits for may hold anything of its kind from then on:
-/// an unknown meaning (a switch stays an undecided switch) and an unknown
-/// value. No later pass can grow past that. At a loop head ([`Reach`]),
-/// texts with the same operators between digit runs keep them, one hull
-/// per run ([`shaped`]); others keep their texts with every run of digits
-/// as one `digits` token ([`numbers`]), as long as that leaves at most
-/// `sets.meanings` texts: a loop that appends digits to a number stays a
-/// number.
+/// Widening at a loop head. A slot the loop still changes after the widening delay may hold anything
+/// of its kind: an unknown meaning (a switch stays an undecided switch) and an unknown value. At a loop
+/// head ([`Reach`]), texts with the same operators between digit runs keep them, one hull per run
+/// ([`shaped`]). Others keep their texts with each digit run as one `digits` token ([`numbers`]), while
+/// that leaves at most `sets.meanings` texts. A loop appending digits to a number stays a number. No later pass grows past that.
 pub fn widen_slot(
     old: &Option<Binding>,
     new: Option<Binding>,
@@ -4292,18 +4093,14 @@ pub fn widen_slot(
     // A box's record widens field by field.
     let facts = x.value.widen_fields(&y.value);
     let mut joined = join(old.clone(), new, sets, Some(typed))?;
-    // Only `undefined` joined the meanings the head had: nothing grows past
-    // this join, so it is its own widening, and its code keeps its texts.
+    // Only `undefined` joined the head's meanings: this join is its own widening, and its code keeps its texts.
     if meaning_grows && defined_grows(x, &joined) {
         use crate::engine::builtins::{Cond, Primitive};
         let switch = matches!(joined.meaning.prim(), Some(Primitive::If(_)));
-        // The texts are kept only while they are no more than the head
-        // had: a set that grows every pass is not a widening, and its
-        // hull is.
+        // Texts are kept only while no more than the head had: a set growing every pass is hulled.
         let joins = reach == Reach::Joined;
         let had = numbers(x, sets, typed, joins).map_or(usize::MAX, |t| t.len());
-        // Lists of names (`\@elt\bx@A…`, LaTeX's float queues) move names
-        // between them: their sets stay exact up to the bound, then hull.
+        // Name lists (LaTeX float queues) move names between them: exact up to the bound, then hulled.
         let names = name_lists(&joined, typed);
         let texts = || numbers(&joined, sets, typed, joins).filter(|t| names || t.len() <= had);
         // The run structure first: `numbers` would make the `1` of `+1` digits.
@@ -4314,8 +4111,7 @@ pub fn widen_slot(
             _ => match texts() {
                 Some(mut texts) if texts.len() == 1 => (texts.pop().expect("one text"), None),
                 Some(texts) => (Meaning::Unknown, Some(texts.into())),
-                // Macros that take arguments are code, whose texts no pass makes
-                // up: the set stays what the join kept, each read with its arguments.
+                // Macros taking arguments are code that no pass can make up texts for: the join's set stays.
                 None if takes_arguments(&joined) => (joined.meaning.clone(), joined.may.clone()),
                 None => hull_meaning(&joined, typed, reach, sets),
             },
@@ -4328,9 +4124,8 @@ pub fn widen_slot(
             // An empty hull (a family no write reached yet) grows by joining.
             (Some((a, p)), Some((b, q))) if a == b && p.lo > p.hi => Value::Num { quantity: a, num: p.join(&q) },
             (Some((a, p)), Some((b, q))) if a == b => Value::Num { quantity: a, num: p.widen(&p.join(&q)) },
-            // Token lists keep their common ends around typed text, whose
-            // class only grows: a pgfmath stack keeps its braces.
-            // A few token lists stay a set, each one read on its own path.
+            // Token lists keep their common ends around typed text: a pgfmath stack keeps its braces.
+            // A few stay a set.
             _ => match toks {
                 Some(toks) => Value::Toks(toks),
                 None if joined.value.token_lists().is_some_and(|l| l.len() > 1) => joined.value,
@@ -4386,13 +4181,9 @@ fn hull_meaning(b: &Binding, typed: &Typed, reach: Reach, sets: SetLimits) -> Hu
     hull_by(b, &hull).unwrap_or((Meaning::Unknown, None))
 }
 
-/// Pointers: parameterless macros of like prefixes whose texts are each
-/// one token, a known name (microtype's `\MT@font` holds a font's name) or
-/// a token for one of several such texts. Widened, each is still one of
-/// those texts, as [`macro_hull`] keeps a length all texts share: the set
-/// of their meanings while it fits `meanings`, one meaning for one text.
-/// The set is bounded, as a one-of token's texts are. `None` for other
-/// bindings.
+/// Pointers: parameterless macros of like prefixes whose texts are each one token, a known name
+/// (microtype's `\MT@font` holds a font's name) or one of several such texts. Widened, each stays one of
+/// those texts: the set of their meanings while it fits `meanings`, one meaning for one text. `None` otherwise.
 fn one_names(b: &Binding, typed: &Typed, meanings: usize) -> Option<Hulled> {
     let members = b.may.as_deref().unwrap_or(std::slice::from_ref(&b.meaning));
     let (mut kept, mut first): (Vec<Meaning>, Option<&crate::engine::tex::MacroDef>) = (Vec::new(), None);
@@ -4453,11 +4244,9 @@ fn hull_by(b: &Binding, hull: &TextHull<'_>) -> Option<Hulled> {
     })
 }
 
-/// A macro without parameters whose text is any text of the classes its
-/// texts have, when every defined meaning `b` may have is such a macro
-/// with the same prefixes: widened, it stays one, which `\ifx` can still
-/// tell from other kinds. Its length is bounded only where all texts have
-/// one length: a widened write that repeats changes it.
+/// A macro without parameters whose text is any text of the classes its texts have, if every defined
+/// meaning is such a macro with the same prefixes. Widened, it stays one, which `\ifx` can still tell
+/// from other kinds. Its length is bounded only where all texts share one: a widened write that repeats changes it.
 fn macro_hull(b: &Binding, hull: &TextHull<'_>) -> Option<Meaning> {
     let members = b.may.as_deref().unwrap_or(std::slice::from_ref(&b.meaning));
     let members: Vec<&Meaning> = members.iter().filter(|m| **m != Meaning::Undefined).collect();
@@ -4495,11 +4284,9 @@ fn text_hull(texts: &[&[Token]], typed: &Typed, reach: Reach) -> Vec<Token> {
     })
 }
 
-/// Several texts with the same operators between typed runs at the same
-/// places, joined: the operators stay, one hull per run, so `+1` never
-/// folds into the digits before it, and a `-` that begins a run is its
-/// sign. Sound only where `texts` are all a reaching path may hold
-/// ([`Reach::Joined`]). `None` for texts of other shapes.
+/// Texts with the same operators between typed runs: the operators stay, one hull per run, so `+1` never
+/// folds into the digits before it. A `-` beginning a run is its sign. Sound only where `texts` are all
+/// a reaching path may hold ([`Reach::Joined`]). `None` for other shapes.
 fn shaped(texts: &[&[Token]], typed: &Typed) -> Option<Vec<Token>> {
     let texts: Vec<Vec<Token>> = texts.iter().map(|t| unslice(t, typed.interner)).collect();
     let lits = |t: &[Token]| {
@@ -4547,11 +4334,9 @@ fn shaped(texts: &[&[Token]], typed: &Typed) -> Option<Vec<Token>> {
     Some(out)
 }
 
-/// Typed text for any text of the classes `texts` have, at least one
-/// token when each has one. Texts all of one bounded length keep it: no
-/// write grew them. Several texts that are one printed number stay it.
-/// Between operators (`run`), texts alike stay as they are, and printed
-/// integers stay printed integers ([`printed_hull`]).
+/// Typed text for any text of the classes `texts` have, at least one token when each has one. Texts of
+/// one bounded length keep it, and several that are one printed number stay it. Between operators (`run`), alike texts stay as they are, and printed
+/// integers stay printed ([`printed_hull`]).
 fn run_hull(texts: &[&[Token]], typed: &Typed, run: bool) -> Vec<Token> {
     if let [[t], rest @ ..] = texts
         && !rest.is_empty()
@@ -4581,10 +4366,8 @@ fn run_hull(texts: &[&[Token]], typed: &Typed, run: bool) -> Vec<Token> {
     vec![Token::new(Tok::Cs(typed.make(class, one, len)), span.unwrap_or_default())]
 }
 
-/// Integer digits as `\the` prints them, after a `-` where it may be
-/// negative (tex.web §§ 65, 103): whether it may be negative, holds at
-/// least one digit, and the most digits it has. `None` for other text,
-/// or digits of no bound.
+/// Integer digits as `\the` prints them, after a `-` where negative (tex.web §§ 65, 103): whether it
+/// may be negative, holds at least one digit, and its most digits. `None` for other text, or digits of no bound.
 fn printed(text: &[Token], typed: &Typed) -> Option<(bool, bool, u32)> {
     use crate::engine::tex::{UNKNOWN_CHAR, UNKNOWN_DIGIT, UNKNOWN_NONZERO};
     let name = |t: &Token| t.cs().map(|s| typed.interner.name(s));
@@ -4629,10 +4412,9 @@ fn printed(text: &[Token], typed: &Typed) -> Option<(bool, bool, u32)> {
     }
 }
 
-/// The printed integer any of `texts` is ([`printed`]): unknown digits as
-/// `\the` prints them, the sign one unknown character before them where
-/// one may be negative ([`crate::analysis::machine::LEAD_MARK`]). `None`
-/// when one is no such text or the digits pass [`MAX_LEN`].
+/// The printed integer any of `texts` is ([`printed`]). The sign is one unknown character before the
+/// digits where one may be negative ([`crate::analysis::machine::LEAD_MARK`]). `None` if one is no such
+/// text or the digits pass [`MAX_LEN`].
 fn printed_hull(texts: &[&[Token]], typed: &Typed) -> Option<Vec<Token>> {
     let (mut neg, mut one, mut len) = (false, true, 0);
     for text in texts {
@@ -4648,17 +4430,15 @@ fn printed_hull(texts: &[&[Token]], typed: &Typed) -> Option<Vec<Token>> {
     })
 }
 
-/// `text` with each run of slices that spells all places of a typed
-/// number, in order, as that number: a path that read it apart and one
-/// that did not then hold one text.
+/// `text` with each run of slices spelling a typed number as that number, so a path that read it
+/// apart and one that did not hold one text.
 fn unslice(text: &[Token], interner: &Interner) -> Vec<Token> {
     let slice = |t: &Token| crate::engine::scan::slice_of(interner.name(t.cs()?));
     use crate::engine::scan::{complete, continues};
     let mut out = Vec::with_capacity(text.len());
     let mut i = 0;
     while i < text.len() {
-        // As a scan reads them back ([`continues`]): each slice goes on
-        // where the last stopped, so `n` moves on every step.
+        // As a scan reads them back ([`continues`]): each slice goes on where the last stopped.
         if let Some((mut k, 0, mut j, w)) = slice(&text[i]) {
             let mut n = i + 1;
             while !complete(k, j)
@@ -4682,10 +4462,9 @@ fn unslice(text: &[Token], interner: &Interner) -> Vec<Token> {
     out
 }
 
-/// The meanings `b` may have, each a macro without parameters, with every
-/// digit run in their texts made one `digits` token: `None` when one is not
-/// such a macro or there are more than `sets.meanings` texts. Without
-/// `joins` ([`Reach::Havoc`]) only where all are one text.
+/// The meanings `b` may have, each a parameterless macro with every digit run made one `digits` token.
+/// `None` if one is not such a macro, or there are more than `sets.meanings` texts. Without `joins`
+/// ([`Reach::Havoc`]) only where all are one text.
 fn numbers(b: &Binding, sets: SetLimits, typed: &Typed, joins: bool) -> Option<Vec<Meaning>> {
     let members = match (&b.may, &b.meaning) {
         (Some(set), _) => set.to_vec(),
@@ -4716,12 +4495,10 @@ fn numbers(b: &Binding, sets: SetLimits, typed: &Typed, joins: bool) -> Option<V
     (joins && texts.len() <= sets.meanings).then_some(texts)
 }
 
-/// The names of typed unknown text, for widening without the machine:
-/// what a token stands for, and the token for a class.
-/// What parts a typed name from its bound: the most tokens it may hold.
+/// Separates a typed name from its length bound: the most tokens it may hold.
 pub const LEN_MARK: char = '\u{5}';
-/// Before the class a one-of token's name spells
-/// ([`Typed::one_of_class`]): no gap, so the name reads as no partly unknown one.
+/// Before the class a one-of token's name spells ([`Typed::one_of_class`]). No gap, so the name
+/// does not read as partly unknown.
 pub const CLASS_MARK: char = '\u{8}';
 /// The longest bound a typed name carries: a sign and 19 digits.
 pub const MAX_LEN: u32 = 20;
@@ -4748,9 +4525,8 @@ pub fn bounded_index(class: TextClass, one: bool, len: u32, serial: usize) -> Op
     })
 }
 
-/// Where the printed integers ([`crate::analysis::machine::LEAD_MARK`])
-/// stand in the typed names, after the bounded ones: per lower bound and
-/// bound, one name each, as no test narrows them.
+/// Where the printed integers ([`crate::analysis::machine::LEAD_MARK`]) stand in the typed names, after
+/// the bounded ones: one name per lower bound and bound.
 const LEAD_BASE: usize = crate::analysis::machine::BOUNDED_BASE
     + BOUNDED.len() * 2 * MAX_LEN as usize * (crate::analysis::machine::REST_SERIALS + 1);
 /// How many typed names the machine makes.
@@ -4776,8 +4552,7 @@ pub fn text_len(interner: &Interner, t: &Token) -> Option<u32> {
         return len.parse().ok();
     }
     let typed = name.strip_prefix(crate::engine::scan::TYPED_DIGITS)?;
-    // A slice `[i, j)` with its end known; one to the end (`j` 0) is
-    // bounded by its interval, as other typed digits are.
+    // A slice `[i, j)` with its end known; one to the end (`j` 0) is bounded by its interval, as other typed digits are.
     if let Some((_, i, j, _)) = crate::engine::scan::slice_of(name)
         && j > i
     {
@@ -4789,8 +4564,7 @@ pub fn text_len(interner: &Interner, t: &Token) -> Option<u32> {
     Some(digits(lo).max(digits(hi)) + u32::from(lo < 0))
 }
 
-/// [`Typed`] of machine `$m` over `$syms` (its `typed_syms`); a macro so
-/// the borrow of `$m` splits by field.
+/// [`Typed`] of machine `$m` over `$syms`. A macro, so the borrow of `$m` splits by field.
 macro_rules! typed {
     ($m:expr, $syms:expr) => {
         crate::engine::env::Typed {
@@ -4804,14 +4578,16 @@ macro_rules! typed {
 }
 pub(crate) use typed;
 
+/// The names of typed unknown text, for widening without the machine: what a token stands for, and
+/// the token for a class.
 pub struct Typed<'a> {
     pub interner: &'a Interner,
     /// The name per class and lower bound, `class * 2 + one`.
     pub syms: &'a [Sym],
     pub digits: Sym,
     pub more: Sym,
-    /// Typed names made here, not yet interned: the machine interns them
-    /// in order after the env call ([`crate::analysis::machine::Machine::mint`]).
+    /// Typed names made here, not yet interned. The machine interns them in order after the env call
+    /// ([`crate::analysis::machine::Machine::mint`]).
     pub minted: &'a std::cell::RefCell<Vec<String>>,
 }
 
@@ -4828,8 +4604,7 @@ pub fn named_text(class: TextClass, one: bool, names: impl Iterator<Item = impl 
 }
 
 impl Typed<'_> {
-    /// Typed text that may hold `names` and nothing else, at least one
-    /// token where `one`: a name the interner has, else one minted.
+    /// Typed text holding only `names`, at least one token where `one`. Interned if known, else minted.
     pub fn named(&self, one: bool, names: &std::collections::BTreeSet<String>) -> Sym {
         let name = named_text(TextClass::EMPTY, one, names.iter());
         if let Some(sym) = self.interner.lookup(&name) {
@@ -4872,8 +4647,7 @@ impl Typed<'_> {
                 if name.starts_with(crate::engine::scan::TYPED_DIGITS) {
                     return Some((TextClass::DIGIT, true));
                 }
-                // Text that may hold named control sequences is left as it
-                // is: a run cannot be named here.
+                // Text holding named control sequences is left as is: a run cannot be named here.
                 match Self::parse_name(name) {
                     Some((class, one, cs)) if cs.is_empty() => Some((class, one)),
                     _ => None,
@@ -4908,9 +4682,8 @@ impl Typed<'_> {
         (!names.is_empty()).then_some(names)
     }
 
-    /// The token `text` is when it is one known control sequence or one
-    /// token for one of several lists of names ([`Typed::one_of_names`]):
-    /// no other marker for text, no name minted here.
+    /// The token `text` is, if it is one known control sequence or a one-of token for lists of names
+    /// ([`Typed::one_of_names`]). No name is minted here.
     pub fn one_name(&self, text: &[Token]) -> Option<Sym> {
         let [t] = text else { return None };
         let sym = t.cs().filter(|s| (s.0 as usize) < self.interner.len())?;
@@ -4918,9 +4691,8 @@ impl Typed<'_> {
         (plain || self.one_of_names(t).is_some()).then_some(sym)
     }
 
-    /// The names texts of names only may hold, and whether every text holds
-    /// one: plain names, typed text of names ([`named_text`]) and one-of
-    /// tokens of such lists. `None` for other texts or past `limit` names.
+    /// The names texts of names only may hold, and whether every text holds one: plain names, typed
+    /// names ([`named_text`]) and one-of tokens of such lists. `None` for other texts or past `limit`.
     pub fn names_of(&self, texts: &[&[Token]], limit: usize) -> Option<(std::collections::BTreeSet<String>, bool)> {
         let (mut names, mut one) = (std::collections::BTreeSet::new(), true);
         for text in texts {
@@ -4967,9 +4739,8 @@ impl Typed<'_> {
         self.classify(t).or_else(|| self.one_of_class(t))
     }
 
-    /// The token for typed text, none for text of no class that may be
-    /// empty: that is only the empty text. A token for it would be one
-    /// `\@elt` delimiter never matches (a float list it heads never pops).
+    /// The token for typed text, `None` for the empty text: a token for it would be a `\@elt` delimiter
+    /// no list matches (a float list it heads never pops).
     pub fn text(&self, class: TextClass, one: bool, len: Option<u32>, span: Span) -> Option<Token> {
         (class != TextClass::EMPTY || one).then(|| Token::new(Tok::Cs(self.make(class, one, len)), span))
     }
@@ -5017,15 +4788,11 @@ pub fn unknown_runs(text: &[Token], typed: &Typed) -> std::rc::Rc<[Token]> {
     out.into()
 }
 
-/// [`unknown_runs`] of two texts that agree outside their runs. A run the
-/// texts spell differently keeps the tokens both spell alike at its start and
-/// end, and only the part between becomes one typed token: the five zeros a
-/// delimited argument counts after a differing digit keep their length, which
-/// one typed token of "at least one" would lose (a path of no such length
-/// then reads past the delimiter). Runs spelled alike collapse as before.
-/// `None` when the texts differ elsewhere. The differing parts join to one
-/// token of both classes, at least one character only where both are, of
-/// their length if they agree.
+/// [`unknown_runs`] of two texts that agree outside their runs. A run they spell differently keeps the
+/// tokens both spell alike at its start and end, and only the middle becomes one typed token. Else the
+/// five zeros a delimited argument counts after a differing digit lose their length, and a path reads
+/// past the delimiter. `None` when the texts differ elsewhere. The differing parts join to one token of
+/// both classes, at least one character only where both are, of their length if they agree.
 pub fn unknown_runs_apart(a: &[Token], b: &[Token], typed: &Typed) -> Option<Vec<Token>> {
     let split = |text: &[Token]| {
         let mut segs: Vec<(bool, usize, usize)> = Vec::new();
@@ -5077,9 +4844,7 @@ pub fn unknown_runs_apart(a: &[Token], b: &[Token], typed: &Typed) -> Option<Vec
     Some(out)
 }
 
-/// [`join`] for the loop heads in [`crate::analysis::machine`].
-/// `binding` with any value, and where it held a macro the [`macro_hull`]
-/// of its meanings, else any meaning.
+/// `binding` at a loop head ([`crate::analysis::machine`]): any value, and a macro's meanings as their [`macro_hull`].
 fn widened(mut binding: Binding, typed: &Typed, sets: SetLimits) -> Binding {
     binding.value = Value::Unknown;
     if !is_code(&binding) && (matches!(binding.meaning, Meaning::Macro(_)) || binding.may.is_some()) {
@@ -5093,15 +4858,12 @@ pub fn join_slot(a: Option<Binding>, b: Option<Binding>, sets: SetLimits) -> Opt
     join(a, b, sets, None)
 }
 
-/// Least upper bound of two possible bindings: a name the paths gave
-/// different meanings has one of them, up to `sets.meanings` of them.
+/// Least upper bound of two possible bindings: a name the paths gave different meanings keeps up to `sets.meanings` of
+/// them.
 fn join(a: Option<Binding>, b: Option<Binding>, sets: SetLimits, typed: Option<&Typed>) -> Option<Binding> {
     match (a, b) {
         (None, None) => None,
-        // A control sequence the other path never defined is undefined
-        // there (a fresh register slot means `Unknown`). It keeps the
-        // meaning it has where it is defined, which is where it is used,
-        // and a test of whether it is defined sees both (`may`).
+        // Undefined on the other path. It keeps its meaning where defined, and a test of definedness sees both (`may`).
         (Some(x), None) | (None, Some(x))
             if x.may.is_some() || !matches!(x.meaning, Meaning::Unknown | Meaning::Undefined) =>
         {
@@ -5113,12 +4875,10 @@ fn join(a: Option<Binding>, b: Option<Binding>, sets: SetLimits, typed: Option<&
             let may = (may.len() <= sets.meanings + 1).then(|| may.into());
             Some(Binding { meaning, may, certain: false, value: Value::Unknown, ..x })
         }
-        // A register or code never assigned on the other path holds its
-        // default there, which is not known here.
+        // Never assigned on the other path: its default there is not known here.
         (Some(x), None) | (None, Some(x)) => Some(Binding { certain: false, value: Value::Unknown, ..x }),
         (Some(x), Some(y)) => {
-            // The meanings either path may have given the name.
-            // `None` when one of them is not known.
+            // The meanings either path may have given the name, or `None` if one is unknown.
             let members = |b: &Binding| match (&b.may, &b.meaning) {
                 (Some(set), _) => Some(set.to_vec()),
                 (None, Meaning::Unknown) => None,
@@ -5146,25 +4906,21 @@ fn join(a: Option<Binding>, b: Option<Binding>, sets: SetLimits, typed: Option<&
             {
                 value = Value::Toks(text);
             }
-            // A switch set on one path and not on another is still a
-            // conditional, only an undecided one. So is a join of switches.
+            // A switch on one path and not the other is still a conditional, an undecided one.
             use crate::engine::builtins::{Cond, Primitive};
             let switch = |m: &Meaning| matches!(m.prim(), Some(Primitive::If(Cond::True | Cond::False | Cond::Opaque)));
             let (meaning, may) = match (same, switch(&x.meaning) && switch(&y.meaning), set) {
                 (true, ..) => (x.meaning, x.may),
                 (false, true, _) => (Meaning::Primitive(Primitive::If(Cond::Opaque)), None),
-                // One meaning, or undefined: read with that meaning, as the
-                // one-sided join above leaves it.
+                // One meaning or undefined: read with that meaning, as the one-sided join leaves it.
                 (false, false, Some(set)) if maybe_undefined(&set).is_some() => {
                     (maybe_undefined(&set).expect("checked").clone(), Some(set.into()))
                 }
-                // Texts that differ only in numbers (a path's coordinates) are one text with
-                // those numbers typed: a set would split every path that expands it.
+                // Texts differing only in numbers are one text with those numbers typed: a set would split every path.
                 (false, false, Some(set)) if let Some(m) = typed.and_then(|t| numbers_join(&set, t)) => (m, None),
                 (false, false, Some(set)) if set.len() <= sets.meanings => (Meaning::Unknown, Some(set.into())),
-                // Past the limit, macros whose texts differ in balanced
-                // text without control sequences are one macro with that
-                // part typed unknown text: what they may hold stays known.
+                // Past the limit, macros differing in balanced text without control sequences are one macro with that
+                // part typed.
                 (false, false, Some(set)) => match typed.and_then(|typed| typed_join(&set, typed, false)) {
                     Some(meaning) => (meaning, None),
                     // Lists of names: one list of the names they hold.
@@ -5182,8 +4938,8 @@ fn join(a: Option<Binding>, b: Option<Binding>, sets: SetLimits, typed: Option<&
     }
 }
 
-/// The definitions of either side, sorted, each once. Sides kept so are merged: a name
-/// redefined in many arms holds thousands, and a sort per join made a run quadratic.
+/// The definitions of either side, sorted, each once. Sorted sides merge linearly: a name redefined in many arms holds
+/// thousands, and a sort per join made a run quadratic.
 fn union_defs(a: Defs, b: &Defs) -> Defs {
     let sorted = |d: &[NodeId]| d.is_sorted_by(|x, y| x < y);
     if !sorted(&a) || !sorted(b) {
@@ -5224,10 +4980,8 @@ fn maybe_undefined(set: &[Meaning]) -> Option<&Meaning> {
     }
 }
 
-/// How many tokens all `texts` share at their beginning and at their end,
-/// the end not reaching into the beginning. Widened, typed text next to the
-/// middle joins it: the next pass then meets one typed token, not one more
-/// beside it.
+/// Tokens all `texts` share at their beginning and end, the end not reaching into the beginning. Widened,
+/// typed text next to the middle joins it, so the next pass meets one typed token.
 fn common_ends(texts: &[&[Token]], typed: &Typed, widen: bool) -> (usize, usize) {
     let first = texts[0];
     let mut head =
@@ -5270,11 +5024,8 @@ pub fn ends_hull(texts: &[&[Token]], typed: &Typed) -> Option<Vec<Token>> {
     Some(text)
 }
 
-/// One macro for the parameterless macros `set`: their common beginning
-/// and end, and typed unknown text for what lies between, when that is
-/// balanced and holds no control sequence. `None` otherwise.
-/// Widened, the middle has no length bound: one that grows each pass
-/// never meets.
+/// One macro for the parameterless macros `set`: common beginning and end, and typed text between them when
+/// that is balanced and holds no control sequence. `None` otherwise. Widened, the middle has no length bound.
 fn typed_join(set: &[Meaning], typed: &Typed, widen: bool) -> Option<Meaning> {
     let mut texts: Vec<&[Token]> = Vec::with_capacity(set.len());
     let mut def = None;
@@ -5372,8 +5123,7 @@ fn numbers_join(set: &[Meaning], typed: &Typed) -> Option<Meaning> {
     let mut text = Vec::with_capacity(first.len());
     for (i, &(a, b)) in parts[0].1.iter().enumerate() {
         let runs: Vec<&[Token]> = texts.iter().zip(&parts).map(|(t, p)| &t[p.1[i].0..p.1[i].1]).collect();
-        // A number that differs is data only where it begins the text, an argument (`{1.5pt}`)
-        // or a value (`\pgf@x=1.5pt`), not where it is part of a command (`\count1`).
+        // A differing number is data only where it begins an argument or a value, not in a command (`\count1`).
         let opens = |t: &[Token], p: &(Vec<Tok>, Vec<(usize, usize)>)| {
             p.1[i].0.checked_sub(1).is_none_or(|k| matches!(t[k].tok, Tok::Chr(_, Catcode::Begin) | Tok::Chr('=', _)))
         };
@@ -5394,8 +5144,7 @@ fn numbers_join(set: &[Meaning], typed: &Typed) -> Option<Meaning> {
     })))
 }
 
-/// Texts of one length alike but for stretches apart (a path's coordinates): each stretch
-/// joined alone, typed text of no more than `allow`, and the tokens between them kept.
+/// Texts of one length alike but for stretches apart: each stretch joins alone, as typed text of at most `allow`.
 fn stretches_join(texts: &[&[Token]], typed: &Typed, widen: bool, allow: TextClass) -> Option<Vec<Token>> {
     let first = *texts.first()?;
     if texts.len() < 2 || texts.iter().any(|t| t.len() != first.len()) {
@@ -5418,8 +5167,8 @@ fn stretches_join(texts: &[&[Token]], typed: &Typed, widen: bool, allow: TextCla
     Some(text)
 }
 
-/// [`typed_join`] of stretches that differ, each from one text: typed text of what they
-/// may hold, or `None` for a control sequence, an unbalanced brace or a class past `allow`.
+/// [`typed_join`] of stretches that differ: typed text of what they may hold, or `None` for a control
+/// sequence, an unbalanced brace or a class past `allow`.
 fn stretch_join(parts: &[&[Token]], typed: &Typed, widen: bool, allow: TextClass) -> Option<Vec<Token>> {
     let (mut class, mut one, mut len) = (TextClass::EMPTY, true, Some(0));
     for part in parts {
@@ -5450,9 +5199,8 @@ fn stretch_join(parts: &[&[Token]], typed: &Typed, widen: bool, allow: TextClass
 pub static RESUMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static RESUME_SLOTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Token lists past `limits.value_set`: their common beginning and end
-/// around typed unknown text, as [`typed_join`] widens macros. A pgfmath
-/// stack keeps its braces and its numbers stay digits (tex.web § 1227).
+/// Token lists past `sets.values`: common beginning and end around typed text, as [`typed_join`]
+/// widens macros. A pgfmath stack keeps its braces and its numbers stay digits (tex.web § 1227).
 fn typed_toks_join(values: &[&Value], typed: &Typed, widen: bool) -> Option<std::rc::Rc<[Token]>> {
     let mut set = Vec::new();
     for v in values {
@@ -5474,10 +5222,8 @@ fn typed_toks_join(values: &[&Value], typed: &Typed, widen: bool) -> Option<std:
     }
 }
 
-/// The text a meaning copies through: a macro without parameters, not
-/// `\protected` or `\outer`, whose replacement text is non-empty characters
-/// expansion does nothing to (none active, no `#`). An `\edef` expanding it
-/// appends that text without looking at any of it.
+/// The text a meaning copies through: a parameterless, non-`\protected`, non-`\outer` macro whose
+/// non-empty text is characters expansion leaves alone (none active, no `#`). An `\edef` appends it unread.
 pub fn copied_text(meaning: &Meaning) -> Option<&std::rc::Rc<[Token]>> {
     let Meaning::Macro(m) = meaning else { return None };
     let text = &m.replacement_text;
@@ -5495,10 +5241,8 @@ pub fn copied_text(meaning: &Meaning) -> Option<&std::rc::Rc<[Token]>> {
 
 #[cfg(test)]
 mod tests {
-    /// Intuition: forgetting names of a join's arms and merging the arms then
-    /// alike must not depend on how alike-ness is found. Rows compared by class
-    /// numbers give the same names and merged arms as comparing every binding
-    /// pair, as `correlated` did before (a join of many arms was quadratic in it).
+    /// Intuition: comparing arms by class numbers forgets the same names and merges the same arms as
+    /// comparing every binding pair, which was quadratic.
     #[test]
     fn arms_reduce_by_classes_as_by_bindings() {
         use super::{Binding, Corr, SetLimits, join, same_slot};
@@ -5560,10 +5304,8 @@ mod tests {
         assert!(reduced > 20, "most tables forget names: {reduced}");
     }
 
-    /// Intuition: forked paths take turns on one read log. A record of a path set aside began in
-    /// it, and the other path's records end meanwhile, folding or clearing what they leave. Pins that
-    /// the first record is told its reads when its path goes on, and that a log cleared
-    /// with no path open tells an older mark "not known", never "read nothing".
+    /// Intuition: forked paths take turns on one read log. A path set aside keeps its record's reads,
+    /// and a cleared log tells an older mark "not known", never "read nothing".
     #[test]
     fn a_path_set_aside_keeps_its_part_of_the_read_log() {
         let mut env = Env::with_capacity(8);
@@ -5590,10 +5332,8 @@ mod tests {
         assert_eq!(env.read_before(mark, 9, &[Sym(1)]), None, "that log is gone");
     }
 
-    /// Intuition: a record that ends folds its part of the read log to one entry per name with
-    /// its least stamp, so a long-open record around it rescans names, not reads. Every record
-    /// begun before the part must be told the same names (`reads_since`) and the same names
-    /// read at or below any stamp (`read_before`), and the bound counts reads, not entries.
+    /// Intuition: a folded read log tells outer records the same names and stamps as the unfolded one,
+    /// and its bound counts reads, not entries.
     #[test]
     fn a_folded_read_log_tells_outer_records_the_same() {
         use super::{Env, ReadMark, Sym};
@@ -5655,10 +5395,8 @@ mod tests {
 
     use super::*;
 
-    /// tex.web §§ 336, 494: skipped text and the `\\outer` check see of a name only its
-    /// kind. So a record that met a name there holds when the name is another macro, and
-    /// does not when it became a conditional or undefined. A read of the meaning beside it
-    /// wins. Pins kept call effects lost to every scratch macro a skipped branch names.
+    /// tex.web §§ 336, 494: skipped text and the `\outer` check read a name's kind only. A record that
+    /// met a name there holds while the name stays a macro, so scratch macros in skipped branches keep their effects.
     #[test]
     fn a_skipped_name_is_read_for_its_kind_alone() {
         let mut env = Env::with_capacity(8);
@@ -5692,9 +5430,8 @@ mod tests {
         assert_ne!(env.kind(3), env.kind(2), "undefined is not a macro's kind");
     }
 
-    /// A scan reads a name for its kind twice (the `\\outer` test, then the conditional test):
-    /// the log takes it once, yet a record opened between the two sights still gets it, and
-    /// the bound counts both. Pins the repeated-read test of [`Env::log_parts`].
+    /// A scan reads a name's kind twice. The log takes it once, but a record opened between the two
+    /// sights still gets it, and the bound counts both.
     #[test]
     fn a_name_read_twice_in_a_row_is_logged_once_for_every_record() {
         let mut env = Env::with_capacity(8);
@@ -5709,10 +5446,8 @@ mod tests {
         assert_eq!(env.memo_since(outer).expect("not full").1, [1]);
     }
 
-    /// Reads that part in time (`A B A`) are logged once past the latest record's start, but a
-    /// record opened between them has the second `A` of its own: the fold only drops what every
-    /// open record holds already. Bug class pinned: a fold by name alone lost the reads of a
-    /// record that began after the first sight.
+    /// In `A B A` the second `A` is folded only where every open record already holds it. A fold by
+    /// name alone lost the reads of a record begun after the first sight.
     #[test]
     fn a_name_read_again_later_is_folded_only_where_every_open_record_has_it() {
         let mut env = Env::with_capacity(8);
@@ -5735,9 +5470,8 @@ mod tests {
         assert!(kinds.contains(&1) && kinds.contains(&other), "{kinds:?}");
     }
 
-    /// An assignment of the run changes what a read sees: the same name read before and after
-    /// it are two reads (the second sees the run's own write, which guards nothing). Pins that
-    /// the fold compares the whole read, its mark too, not the name.
+    /// A read before and after the run's own write are two reads: the second sees the write, which guards
+    /// nothing. The fold compares the whole read, its mark too.
     #[test]
     fn a_name_read_after_the_runs_own_write_is_a_read_of_its_own() {
         let mut env = Env::with_capacity(8);
@@ -5751,9 +5485,7 @@ mod tests {
         assert_eq!(reads, [(4, true)], "the first read stands, once");
     }
 
-    /// Intuition: the row of a name holds entries of logs long cleared: a read under such a mark is
-    /// a read of what the next record met, so it guards there. Pins that a cleared log needs no
-    /// sweep over the rows, and that a read is hidden only from records begun before the write.
+    /// Intuition: a write hides a read only from records begun before it. Cleared logs need no sweep over the rows.
     #[test]
     fn a_write_of_an_ended_record_hides_no_later_read() {
         let mut env = Env::with_capacity(8);
@@ -5791,9 +5523,8 @@ mod tests {
         assert_eq!(last.since(1), [(3, 20), (1000, 20)]);
     }
 
-    /// A record's reads are each name once, by name, a read of the whole value winning over
-    /// a read of the meaning, whether the read was its own or an ended inner record's. Pins
-    /// the merge of an inner record's sorted part into the outer one's raw reads.
+    /// A record's reads are each name once, a whole-value read winning over a meaning read, whether its
+    /// own or an ended inner record's.
     #[test]
     fn a_record_reads_each_name_once_with_inner_parts_merged() {
         let mut env = Env::with_capacity(8);
@@ -5814,10 +5545,8 @@ mod tests {
         assert_eq!(reads(env.memo_since(outer)), [(1, false), (2, true), (3, true), (5, true), (7, false)]);
     }
 
-    /// The shape of a family is the ends all its texts share: l3fp's
-    /// constants all are `\s__fp \__fp_chk:w` ... `;`, so a widened fp keeps
-    /// the delimiters its parsers read. Pins a widened fp read as any text,
-    /// whose `;` scan ran away to the end of the file.
+    /// A family's shape keeps the ends its texts share: l3fp's constants all end in `;`, so a widened fp
+    /// keeps the delimiters its parsers read. Without them a `;` scan ran to the end of the file.
     #[test]
     fn the_ends_a_family_shares_stay_around_typed_text() {
         let mut interner = Interner::default();
@@ -5893,11 +5622,8 @@ mod tests {
         assert!(!b.certain);
     }
 
-    /// A loop head where a name was defined on one pass and not yet on
-    /// another: only `undefined` joins its meaning, which the join itself
-    /// bounds. The widening keeps the text (here code, a call with an
-    /// argument and `+40`), so the parser still runs it. Pins the hull that
-    /// made pgfmath's stripped expression and its dispatch macros any text.
+    /// A loop head that defined a name on one pass only: `undefined` joins its meaning, and the widening
+    /// keeps the text (here code with `+40`), so the parser still runs it.
     #[test]
     fn maybe_undefined_at_a_head_keeps_its_text() {
         let interner = Interner::default();
@@ -5924,10 +5650,8 @@ mod tests {
         }
     }
 
-    /// A summary widens a pointer whose texts are each one known name (a
-    /// font's, as microtype's `\MT@font`) or a token for one of such names:
-    /// it stays exactly one of them, a set of meanings or the one meaning,
-    /// never "these names, any number", which `\string` can only print as
+    /// A summary widens a pointer to one known name (a font's, as microtype's `\MT@font`) or a token for
+    /// one of such names. It stays one of them, never "these names, any number", which `\string` could only print as
     /// unknown text.
     #[test]
     fn widened_pointer_stays_one_name() {
@@ -5962,10 +5686,9 @@ mod tests {
         assert_eq!(mixed.may.as_deref(), Some(&[def(a), def(either)][..]));
     }
 
-    /// What [`one_names`] takes for a pointer and what it refuses: only parameterless macros of
-    /// one kind whose text is one plain name, where "undefined" stays in the set and the set
-    /// stays within `meanings`. Anything else is no pointer and widens by the hull, so a
-    /// macro with a body or another prefix (`\long`) is never turned into "one of these names".
+    /// [`one_names`] takes only pointers: parameterless macros of one kind whose text is one plain name,
+    /// with "undefined" kept in a set within `meanings`. Others, such as a body or another prefix (`\long`), widen by
+    /// the hull.
     #[test]
     fn one_names_takes_only_pointers_of_one_kind() {
         let mut interner = Interner::default();
@@ -6050,8 +5773,7 @@ mod tests {
         };
         assert_eq!(widen("12+1", "345+1", Reach::Joined), [vec![Tok::Cs(lead), plus, Tok::Chr('1', Catcode::Other)]]);
         assert_eq!(widen("12+1", "345+1", Reach::Havoc).iter().map(Vec::len).collect::<Vec<_>>(), [1]);
-        // Other shapes: more texts than the head had, a set that grows,
-        // so one token at a head too ([`numbers`]), and at a summary.
+        // Other shapes (more texts than the head had, or a growing set) are one token too.
         for reach in [Reach::Joined, Reach::Havoc] {
             assert_eq!(widen("12+1", "345-1", reach).iter().map(Vec::len).collect::<Vec<_>>(), [1]);
         }
@@ -6098,10 +5820,9 @@ mod tests {
         }
     }
 
-    /// Printed decimals and an operator, joined at a loop head, over a table
-    /// of signs, widths and decimals: each pair's hull holds both (sound),
-    /// keeps `.` and `+1`, and holds no integer with a leading zero or a
-    /// lone `-` (no octal or missing-number path pgfmath would take).
+    /// Printed decimals and an operator, joined at a loop head, over signs, widths and decimals: each
+    /// pair's hull holds both, keeps `.` and `+1`, and holds no leading zero or lone `-` (no octal or missing-number
+    /// path).
     #[test]
     fn printed_numbers_hull_to_printed_numbers() {
         let interner = Interner::default();
@@ -6180,11 +5901,8 @@ mod tests {
         }
     }
 
-    /// The two widening sites on one pair of passes, `12+1` and `345+1`:
-    /// a loop head's join keeps the `+1` (the next pass runs from it), a
-    /// summary toward what the passes began with keeps no structure (a
-    /// pass not run may write another shape). The mutant that treats the
-    /// summary as a join keeps `+`.
+    /// Widening `12+1` and `345+1`: a loop head's join keeps the `+1`, while a summary keeps no structure,
+    /// since a pass not run may write another shape. A summary treated as a join would keep `+`.
     #[test]
     fn a_summary_keeps_no_operator_a_head_join_does() {
         let interner = Interner::default();
@@ -6269,11 +5987,8 @@ mod tests {
         assert!(env.trail.is_empty() && env.changed.is_empty());
     }
 
-    /// A loop under an open fork whose every round opens and ends a fork
-    /// of its own (an undecided conditional) keeps one trail entry per
-    /// slot, not one per round: the rounds' saved bindings held every
-    /// body the loop built (13 GB on a tikz picture). Rewinding the outer
-    /// fork still restores what it saw.
+    /// A loop under an open fork keeps one trail entry per slot, not one per round. Saved bindings of every
+    /// round held each body the loop built (13 GB on a tikz picture). Rewinding still restores what the fork saw.
     #[test]
     fn ended_inner_forks_leave_one_entry_per_slot() {
         let rounds = 100;
@@ -6295,11 +6010,8 @@ mod tests {
         assert!(env.trail.is_empty());
     }
 
-    /// Intuition: each record keeps every name it read once, a whole read
-    /// over a meaning read. An ended record's part of the log is kept
-    /// reduced, and the record around it merges that part instead of
-    /// sorting it again. Pins that the merge gives what a sort of the whole
-    /// part gives, and that the inner record still sees only its own reads.
+    /// Intuition: an outer record merges an ended inner record's part of the log instead of sorting it again.
+    /// The merge must equal a sort, and the inner record sees only its own reads.
     #[test]
     fn a_record_around_an_ended_one_reads_what_both_read() {
         let mut env = Env::with_capacity(8);
@@ -6318,10 +6030,8 @@ mod tests {
         assert_eq!(reads(outer), [(1, true), (2, true), (3, false)]);
     }
 
-    /// Intuition: a name a record assigned before it read it is read as the record left it, so
-    /// the read guards nothing there; a record begun after that assignment met the value and
-    /// keeps the read. Pins that a scratch macro defined anew by a call does not part its
-    /// kept effects, and that a call inside still guards on it.
+    /// Intuition: a read after the record's own assignment guards nothing there, but a record begun after
+    /// the assignment keeps it. A scratch macro redefined by a call must not part kept effects.
     #[test]
     fn a_read_of_an_own_assignment_guards_only_records_begun_after_it() {
         let mut env = Env::with_capacity(8);
@@ -6335,11 +6045,8 @@ mod tests {
         assert_eq!(reads(outer), [(4, true)], "the outer record made it");
     }
 
-    /// The write log is bounded by the names and group depths it holds, not
-    /// by how often code assigns, and folding it loses nothing: read from
-    /// its start it says what the whole log says, read from a mark made
-    /// before a fold never less, from a later one the same. Pins the abort
-    /// of a `\foreach` that assigned for minutes (one entry per write: 2 GiB).
+    /// The write log is bounded by names and group depths, not by writes, and folding it loses nothing a
+    /// mark needs. Pins the abort of a `\foreach` that assigned for minutes (one entry per write: 2 GiB).
     #[test]
     fn a_folded_write_log_says_what_the_whole_one_says() {
         const NAMES: u32 = 6;
@@ -6393,11 +6100,10 @@ mod tests {
         assert!(shallower > 0, "the case a fold must keep: a name written again less deep than its first write");
     }
 
-    /// Intuition: a fork copies neither stack; while forks are open every change to the
-    /// group stack and the save stack logs how to undo it, and a rewind replays that log
-    /// backwards. Pins, on a random walk of group opens and ends, local and global writes,
-    /// `\aftergroup` saves, widened groups and nested forks, that every rewind gives back
-    /// exactly the stacks and bindings its fork saw, and that a join reads the fork's stacks.
+    /// Intuition: forks copy neither stack. While forks are open each change logs how to undo it, and a
+    /// rewind replays the log backwards. A random walk over groups, writes, `\aftergroup`, widening and
+    /// nested forks checks that each rewind gives back exactly what its fork saw, and that a join reads the
+    /// fork's stacks.
     #[test]
     fn a_rewind_puts_back_the_stacks_its_fork_saw() {
         const STEPS: u64 = 20_000;
@@ -6432,11 +6138,9 @@ mod tests {
         assert!(rewinds > STEPS / 20, "{rewinds} rewinds");
     }
 
-    /// Intuition: a kept effect compares again only the names said to have changed since its reads
-    /// last held, so a slot changed in silence would replay an effect that no longer stands.
-    /// Pins, over a random walk of every way a slot changes (local and global writes, group ends,
-    /// refinements, in-place values, constants, rewinds, paths resumed), that a name said
-    /// unchanged holds what it held, and that a copy takes no time of its original's as its own.
+    /// Intuition: a kept effect rechecks only names said to have changed. A slot changed in silence would
+    /// replay a stale effect. A random walk over every way a slot changes checks that a name said unchanged holds what
+    /// it held, and that a copy takes no time of its original's as its own.
     #[test]
     fn a_name_said_unchanged_holds_what_it_held() {
         const STEPS: u64 = 20_000;
@@ -6490,11 +6194,8 @@ mod tests {
         assert!((0..NAMES).all(|s| copy.changed_since(env.moment())(s)), "the copy has its own history");
     }
 
-    /// Intuition: a group's saved nest is shared by every copy of the group stack, and a
-    /// copy is taken at each fork. A nest is only ever replaced whole, so no copy sees
-    /// another's. Pins that: a fork taken, the innermost group's nest set anew and a group
-    /// opened and closed on the running path, then back at the fork the nest is the old
-    /// one, and the copy a clone took reads what the clone had.
+    /// Intuition: a saved nest is shared by copies of the group stack and only ever replaced whole, so no
+    /// copy sees another's. Rewinding to a fork restores the old nest, and a clone keeps its own.
     #[test]
     fn a_saved_nest_is_the_fork_s_after_the_path_set_another() {
         use crate::engine::mode::Nest;
@@ -6536,11 +6237,8 @@ mod tests {
         assert_eq!(copy.nest(), Some(before));
     }
 
-    /// Intuition: paths that take turns differ in a few names, so a resume moves
-    /// only those. Pins that it leaves every binding and the maps of this fork and
-    /// of the one around it as the plain way does (back to the fork, then all of
-    /// the path), over random writes and turns, and that a name counts as written
-    /// since a mark at least where the plain way says so.
+    /// Intuition: paths taking turns differ in a few names, so a resume moves only those. It must leave
+    /// bindings and maps as the plain way does (rewind, then the whole path), and count writes at least as much.
     #[test]
     fn a_resume_moves_what_differs_and_ends_as_the_plain_one() {
         let mut seed = 11u64;
@@ -6607,9 +6305,8 @@ mod tests {
         }
     }
 
-    /// A path rebased onto where the running path stands resumes from a
-    /// fresh fork there as it stood: a slot only the running path changed
-    /// goes back to what the old fork saw.
+    /// A path rebased onto the running path resumes from a fresh fork as it stood: a slot only the running
+    /// path changed goes back to what the old fork saw.
     #[test]
     fn a_rebased_path_resumes_as_it_was() {
         let mut env = Env::with_capacity(8);

@@ -1,9 +1,7 @@
-//! The engine primitives beyond the interpreter's core: glue and token-list
-//! parameters, engine-computed quantities (`last_item`), font tables, and
-//! commands whose effect is typesetting, output or diagnostics.
-//! Each reads exactly the operands the engine reads (tex.web parts 30 and
-//! 49, etex_man § 3, the pdfTeX manual) and answers with the engine's value
-//! wherever that does not depend on typesetting.
+//! Engine primitives beyond the interpreter's core: glue and token-list parameters,
+//! `last_item` quantities, font tables, and typesetting, output and diagnostic commands.
+//! Each reads exactly the operands the engine reads (tex.web parts 30 and 49, etex_man
+//! § 3, the pdfTeX manual) and answers with the engine's value where typesetting does not decide it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,25 +18,23 @@ use crate::engine::value::{Scaled, UNIT, Value};
 /// Keeps font tables and other engine state out of the control-sequence namespace.
 pub(crate) const ENGINE: char = '\u{4}';
 
-/// `ENGINE` and `font`: the slot `\the\font` reads. A constant so reading it per character costs no formatting.
+/// `ENGINE` and `font`: the slot `\the\font` reads. A constant, so reading it per character formats nothing.
 const FONT_SLOT: &str = "\u{4}font";
 
-/// The macros a character's [`crate::analysis::facts::FontState`] reads: the five LaTeX keeps the
-/// current font in (fntguide § 2), the colors, and babel's current language.
+/// The macros a character's [`crate::analysis::facts::FontState`] reads: LaTeX's five font
+/// selection macros (fntguide § 2), the colors and babel's current language.
 pub(crate) const NFSS: [&str; 8] =
     ["cf@encoding", "f@family", "f@series", "f@shape", "f@size", "current@color", "current@page@color", "languagename"];
 /// etex_man § 3: `\eTeXversion` and `\eTeXrevision`.
 const ETEX_VERSION: i64 = 2;
 const ETEX_REVISION: &str = ".6";
-/// The pdfTeX manual: `\pdftexversion` is 140 for 1.40, and
-/// `\pdftexrevision` the last part of the version of the TeX Live binary.
-/// Read from the installed `pdftex` where there is one, these where not.
+/// `\pdftexversion` is 140 for 1.40, `\pdftexrevision` the last part of the TeX Live version.
+/// Installed `pdftex` where there is one, else these values.
 const PDFTEX_VERSION: i64 = 140;
 const PDFTEX_REVISION: &str = "29";
 /// `\XeTeXversion` and `\XeTeXrevision` of XeTeX 0.999998.
 const XETEX_VERSION: i64 = 0;
-/// XeTeX's packing of a math code: family in bits 24 and up, class in
-/// 21-23, the slot below (probed, XeTeX 0.999998).
+/// XeTeX's math code packing: family from bit 24, class in bits 21-23, slot below (probed, XeTeX 0.999998).
 const UMATH_FAMILY_SHIFT: i64 = 24;
 const UMATH_CLASS_SHIFT: i64 = 21;
 /// A delimiter code: family from bit 21, flagged by bit 30.
@@ -59,8 +55,7 @@ const SCALE_UNITY: i64 = 1000;
 /// tex.web § 1259: an improper `at` size is replaced by 10pt.
 const DEFAULT_AT: Scaled = 10 * UNIT;
 
-/// `\pdftexversion` and `\pdftexrevision` of the installed engine: version
-/// 1.40.28 is 140 and "28" (the pdfTeX manual).
+/// Of the installed engine: version 1.40.28 is 140 and "28" (pdfTeX manual).
 fn pdftex_release() -> (i64, String) {
     let parsed = crate::caches::distribution::engine_release("pdftex").and_then(|v| {
         let mut parts = v.split('.');
@@ -72,8 +67,7 @@ fn pdftex_release() -> (i64, String) {
     parsed.unwrap_or((PDFTEX_VERSION, PDFTEX_REVISION.to_string()))
 }
 
-/// `\XeTeXversion` and `\XeTeXrevision` of the installed engine: version
-/// 0.999997 is 0 and ".999997" (the XeTeX reference).
+/// Of the installed engine: version 0.999997 is 0 and ".999997" (XeTeX reference).
 fn xetex_release() -> (i64, String) {
     let parsed = crate::caches::distribution::engine_release("xetex").and_then(|v| {
         let (major, revision) = v.split_once('.')?;
@@ -83,15 +77,14 @@ fn xetex_release() -> (i64, String) {
     parsed.unwrap_or((XETEX_VERSION, XETEX_REVISION.to_string()))
 }
 
-/// Whether the installed XeTeX's `\creationdate` prints string-pool bytes after the date:
-/// XeTeX 0.999991 (TeX Live 2019) writes `D:…Z` and then whatever followed it in the pool,
-/// 0.999994 (TeX Live 2022) the date alone. Releases between are taken as the older.
+/// Whether the installed XeTeX's `\creationdate` appends pool bytes after the date:
+/// 0.999991 (TeX Live 2019) does, 0.999994 (TeX Live 2022) does not. Releases between count as 0.999991.
 pub(crate) fn xetex_date_overreads() -> bool {
     xetex_release().1.strip_prefix('.').and_then(|r| r.parse::<u32>().ok()).is_some_and(|r| r < 999_994)
 }
 
 thread_local! {
-    /// pdfTeX's `\ifincsname`: how many `\csname`/`\ifcsname` scans are open. Nest only while running, so a counter is exact.
+    /// pdfTeX's `\ifincsname` depth: open `\csname`/`\ifcsname` scans, exact as they nest.
     static IN_CSNAME: Cell<usize> = const { Cell::new(0) };
     /// Conditionals reading their test, already on the condition stack (tex.web § 495).
     static TESTING: Cell<usize> = const { Cell::new(0) };
@@ -313,9 +306,8 @@ impl Machine<'_> {
         self.env.value(sym).as_int()
     }
 
-    /// `\pdfrefximage⟨n⟩`: a box of the image's size, depth zero, where
-    /// the size is known. It places image `n` again: graphicx loads a file
-    /// once and refers to it on every include (pdftex.def `\Gin@setfile`).
+    /// `\pdfrefximage⟨n⟩`: a box of image `n`'s size, depth zero, placing it again.
+    /// graphicx loads a file once and refers to it on each include (pdftex.def `\Gin@setfile`).
     fn ref_ximage(&mut self, n: Option<i64>, span: Span) {
         self.use_resource(n, [None; 3], span)
     }
@@ -410,8 +402,7 @@ impl Machine<'_> {
         match (stream, name) {
             (Some(stream), Some(name)) => {
                 self.set_engine(&format!("write_open.{stream}"), Value::Int(1), true);
-                // The file exists from here on, which `\input` of it
-                // (the `.aux` file at `\end{document}`) finds.
+                // The file exists from here on: `\input` of it (the `.aux` at `\end{document}`) finds it.
                 self.set_engine(&format!("written.{}", name.trim()), Value::Int(1), true);
                 self.stream_files.insert(stream, name.trim().to_string());
                 self.open_output(name, true);
@@ -484,10 +475,8 @@ impl Machine<'_> {
         }
     }
 
-    /// Whether the scope of the assignment that follows is unknown
-    /// (tex.web § 1214: positive `\globaldefs` makes it global, negative
-    /// local). Then made global and its write widened, since the name may
-    /// still hold what it held before.
+    /// Whether the scope of the next assignment is unknown (tex.web § 1214: positive `\globaldefs`
+    /// makes it global). Then it is made global and widened, as the name may keep its old value.
     pub fn apply_global_defs(&mut self) -> bool {
         match self.global_defs_known() {
             Some(0) => false,
@@ -677,10 +666,8 @@ impl Machine<'_> {
             Primitive::GlueParameter { .. } | Primitive::TokensParameter => {
                 Some(self.env.value(self.env.identity(sym)))
             }
-            // pdfTeX's last object, annotation, link, form and image
-            // numbers index its object table: at least 0 and, like every
-            // index the engine keeps, under `\maxdimen`, so an expl3 store
-            // of one (`\intarray_gset:Nnn`) does not overflow.
+            // pdfTeX's last object, annotation, link, form and image numbers: at least 0,
+            // under `\maxdimen`, so an expl3 store of one (`\intarray_gset:Nnn`) does not overflow.
             Primitive::LastItem(_)
                 if self.name(self.env.identity(sym)) == "pdflastximage"
                     && let Some(n) = self.engine_slot_int("ximages", "ximages") =>
@@ -948,9 +935,7 @@ impl Machine<'_> {
             // a mark may sit off the page too, so any number
             L::LastXPos | L::LastYPos => None,
             L::XetexVersion => int(xetex_release().0),
-            // Unlike the other engines' version primitives, LuaTeX's varies
-            // meaningfully across installs, so it is read from the real
-            // `luatex --version` for this run rather than a constant.
+            // LuaTeX's version varies across installs, so it is read from `luatex --version`.
             L::LuatexVersion => int(crate::plugins::lua::engine_version(&self.cfg)),
             L::PdfPageCount => {
                 self.read_file_name();
@@ -1210,8 +1195,7 @@ impl Machine<'_> {
 
     fn assign_special(&mut self, special: Special, by: Sym, span: Span) {
         match special {
-            // tex.web § 1247: `\wd⟨n⟩=⟨dimen⟩` changes a box satex does not
-            // build.
+            // tex.web § 1247: `\wd⟨n⟩=⟨dimen⟩` changes a box satex does not build.
             Special::BoxDimen => {
                 let n = self.scan_named(Names::Register, span);
                 self.scan_optional_equals();
@@ -1515,8 +1499,7 @@ impl Machine<'_> {
         metrics
     }
 
-    /// The character map of a native font, loaded by file name (`[file]:features`) or by a name
-    /// fontconfig finds.
+    /// The character map of a native font, looked up by its name.
     pub(crate) fn native_charmap(&mut self, font: u32) -> Option<Rc<crate::engine::otf::CharMap>> {
         if font == 0 || self.font_native(font) != Some(true) {
             return None;
@@ -1525,8 +1508,8 @@ impl Machine<'_> {
         self.native_file(&name)
     }
 
-    /// The character map of the font file a `[file]:features` name gives, or the face fontconfig
-    /// finds for a name (`DejaVu Serif/B:features`), as XeTeX opens it.
+    /// The character map of a `[file]:features` name, or of the face fontconfig finds for a name
+    /// (`DejaVu Serif/B:features`), as XeTeX opens it.
     pub(crate) fn native_file(&mut self, name: &str) -> Option<Rc<crate::engine::otf::CharMap>> {
         let Some(file) = name.strip_prefix('[') else {
             let spec = name.trim_matches('"').split(':').next()?;
@@ -1758,12 +1741,10 @@ impl Machine<'_> {
         font == 0 || self.env.get(sym).is_some()
     }
 
-    /// The number of the font `key` names, and whether it is loaded already. A font is
-    /// numbered by what it is, `key`'s hash, not by when it loads: runs that load the same
-    /// fonts in another order, and a package cache served into either, bind the same names
-    /// to the same values. A number taken by another font gives way to the next (linear
-    /// probing); the numbers passed are read, so whatever depends on them reads them too.
-    /// `None` when every number is taken.
+    /// The number of the font `key` names, and whether it is loaded already. A font is numbered
+    /// by `key`'s hash, not by load order, so runs loading the same fonts in another order agree.
+    /// A taken number gives way to the next (linear probing); the numbers passed are read, so
+    /// whatever depends on them reads them too. `None` when every number is taken.
     fn font_place(&mut self, key: &str, same: impl Fn(&mut Self, u32) -> bool) -> Option<(u32, bool)> {
         let span = u64::from(u16::MAX);
         let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));

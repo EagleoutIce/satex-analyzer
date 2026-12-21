@@ -35,19 +35,17 @@ pub struct CharMap {
     data: Vec<u8>,
 }
 
-/// A layout table's script: its default language system's features and
-/// its tagged ones (OpenType "ScriptList"; required features left out, as
-/// HarfBuzz's `hb_ot_layout_language_get_feature_tags` does).
+/// A script's default language features and its tagged languages. Required
+/// features are left out, as HarfBuzz does.
 pub struct Script {
     pub tag: u32,
     pub default: Option<Vec<u32>>,
     pub languages: Vec<(u32, Vec<u32>)>,
 }
 
-/// XeTeX's `XeTeX_ext.c` answers, reproduced against `xetex -ini`: the
-/// scripts are `GSUB`'s; a script's languages are `GSUB`'s then `GPOS`'s at
-/// the same script index; its features are those `GSUB` then `GPOS` give
-/// the language, found by tag in each table, language 0 being the default.
+/// XeTeX's `XeTeX_ext.c` answers, checked against `xetex -ini`. Scripts come from
+/// `GSUB`. Languages and features merge `GSUB` then `GPOS` at the same script
+/// index, by tag. Language 0 is the default.
 impl CharMap {
     /// `\XeTeXOTcountscripts`, `\XeTeXOTscripttag`.
     pub fn scripts(&self) -> impl Iterator<Item = u32> + '_ {
@@ -133,8 +131,7 @@ impl CharMap {
             5 => points(self.x_height?),
             6 => size,
             8 => points(self.cap_height?),
-            // xetex.web `load_native_font`: a math font's ninth parameter
-            // is their count, then `get_ot_math_constant` from the tenth.
+            // xetex.web: a math font's ninth parameter is the count, the tenth on the MATH constants.
             9 if self.math.is_some() => self.param_count() as i64,
             10.. => {
                 let (n, math) = (k - 10, self.math.as_ref()?);
@@ -178,8 +175,7 @@ pub fn load(path: &Path) -> Option<Rc<CharMap>> {
 pub fn parse(data: Vec<u8>) -> Option<CharMap> {
     use ttf_parser::{Face, Tag};
     let face = Face::parse(&data, 0).ok()?;
-    // Unicode subtables, full repertoire first (the order XeTeX's
-    // FreeType/HarfBuzz charmap selection prefers).
+    // Unicode subtables, full repertoire first, as XeTeX's charmap selection prefers.
     let subtables = face.tables().cmap?.subtables;
     let rank = |s: &ttf_parser::cmap::Subtable| {
         use ttf_parser::cmap::Format;

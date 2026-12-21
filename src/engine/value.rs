@@ -10,12 +10,9 @@ pub type Scaled = i64;
 
 pub const UNIT: Scaled = 65536;
 pub const MAX_DIMEN: Scaled = (1 << 30) - 1;
-/// tex.web § 445: `scan_int` refuses to go past this and says "Number too
-/// big", using the limit itself in place of what was written.
+/// tex.web § 445: `scan_int` reports "Number too big" and uses this limit instead.
 pub const MAX_INT: i64 = (1 << 31) - 1;
-/// The range of TeX's `integer` (32 bits in web2c). Additions without an
-/// overflow check (`\advance`, tex.web § 1238) wrap within it, so a count
-/// or dimension register may hold any of these.
+/// TeX's 32-bit `integer` range. `\advance` (tex.web § 1238) does not check overflow and wraps within it.
 pub const WORD_MIN: i64 = i32::MIN as i64;
 pub const WORD_MAX: i64 = i32::MAX as i64;
 
@@ -24,11 +21,9 @@ pub fn wrap(n: i64) -> i64 {
     i64::from(n as i32)
 }
 
-/// tex.web § 105 `mult_and_add`: `n*x+y` when it stays within
-/// `±max_answer`, else `None` (TeX's `arith_error`), computed on 32-bit
-/// integers as web2c does (`negate` of -2^31 stays -2^31).
-/// `mult_integers` is `max_answer` 2^31-1 with `y = 0`, `nx_plus_y`
-/// 2^30-1.
+/// tex.web § 105 `mult_and_add`: `n*x+y` if it stays within `±max_answer`, else `None`.
+/// Computed on 32-bit integers as web2c does (`negate` of -2^31 stays -2^31).
+/// `mult_integers` is `nx_plus_y` with `y = 0` (bound 2^31-1; `nx_plus_y` bound 2^30-1).
 pub fn mult_and_add(n: i64, x: i64, y: i64, max_answer: i64) -> Option<i64> {
     let (mut n, mut x, y, m) = (n as i32, x as i32, y as i32, max_answer as i32);
     if n < 0 {
@@ -53,14 +48,11 @@ pub fn x_over_n(x: i64, n: i64) -> Option<i64> {
         x = x.wrapping_neg();
         n = n.wrapping_neg();
     }
-    // `-((-x) div n)` for a negative `x`: compiled C (pdfTeX's) folds it
-    // to `x div n`, so -2^31 ÷ 2 is -2^30 although `-x` wraps.
+    // web2c's C folds `-((-x) div n)` to `x div n`: -2^31 / 2 is -2^30 though `-x` wraps.
     Some(i64::from(x.wrapping_div(n)))
 }
 
-/// tex.web § 1229 `trap_zero_glue`: a glue assigned to a register or
-/// parameter whose three amounts are zero becomes `zero_glue`, of order
-/// normal (`\gluestretchorder` then says 0).
+/// tex.web § 1229 `trap_zero_glue`: a zero glue stored in a register becomes `zero_glue`, of normal order.
 pub fn trap_zero_glue(value: Value) -> Value {
     let zero = |g: &Glue| g.width == 0 && g.stretch.amount == 0 && g.shrink.amount == 0;
     match value {
@@ -72,8 +64,7 @@ pub fn trap_zero_glue(value: Value) -> Value {
 const MAX_DECIMAL_DIGITS: usize = 17;
 const MAX_FIL_ORDER: u8 = 3;
 
-/// tex.web § 458, with the `nd` and `nc` of pdfTeX and LuaTeX: each ⟨unit⟩ as the fraction
-/// `n/d` of a point. The one table every reader of units takes.
+/// tex.web § 458, with pdfTeX's and LuaTeX's `nd`/`nc`: each ⟨unit⟩ as `n/d` of a point. The one unit table.
 pub(crate) const UNITS: [(&str, i64, i64); 12] = [
     ("pt", 1, 1),
     ("pc", 12, 1),
@@ -86,8 +77,7 @@ pub(crate) const UNITS: [(&str, i64, i64); 12] = [
     ("nd", 685, 642),
     ("nc", 1370, 107),
     ("sp", 1, 65536),
-    // Math units are stored in the same scaled units as points. Only the
-    // printed name differs (tex.web § 455).
+    // Math units are stored as points; only the printed name differs (tex.web § 455).
     ("mu", 1, 1),
 ];
 
@@ -108,10 +98,8 @@ pub struct Glue {
     pub shrink: Stretch,
 }
 
-/// What kind of TeX quantity an abstract number stands for. A count and a
-/// dimension are one [`Num`] (`Value::Num`); glue and muglue have
-/// components (tex.web § 150), so their abstract form is one [`Num`] per
-/// component ([`Value::GlueNum`]). The tag names the family both share.
+/// The quantity kind an abstract number stands for. A count and a dimension share one [`Num`];
+/// glue has one per component (tex.web § 150, [`Value::GlueNum`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Quantity {
     Int,
@@ -120,9 +108,8 @@ pub enum Quantity {
     MuGlue,
 }
 
-/// The value a `\count`/`\dimen`/`\skip`/`\toks`-family register can hold, or
-/// `Unknown` when the interpreter cannot pin it down.
-/// [`crate::engine::env::Env::value`] reads one per [`crate::engine::tex::Sym`].
+/// What a `\count`, `\dimen`, `\skip` or `\toks` register holds, or `Unknown` when not pinned down.
+/// Read per [`crate::engine::tex::Sym`] by [`crate::engine::env::Env::value`].
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub enum Value {
     Int(i64),
@@ -134,55 +121,40 @@ pub enum Value {
     Unknown,
     /// A color, as xcolor stores one in `\\color@⟨name⟩` (xcolor § 2.5).
     Color(Colors),
-    /// A count or dimension whose value is not known but lies in an
-    /// interval: what a join past `limits.value_set`, arithmetic on such a
-    /// value, or a typesetting result leaves. Read as a number it is
-    /// unknown ([`crate::engine::env::Env::value`] reads it so). A test that looks
-    /// at it decides by the interval.
+    /// A count or dimension known only to lie in an interval: what a join past `limits.value_set`,
+    /// arithmetic or a typesetting result leaves. A test decides by the interval.
     Num {
         quantity: Quantity,
         num: Num,
     },
-    /// A glue or muglue whose components are not known exactly: one
-    /// interval per component. [`Value::Num`]'s counterpart for glue.
+    /// Glue with inexact components: one interval per component. The glue form of [`Value::Num`].
     GlueNum {
         quantity: Quantity,
         hull: Box<GlueHull>,
     },
-    /// A small set of possible values of one kind, in a fixed order: up to
-    /// `limits.value_set` exact values, or up to `limits.interval_set` when
-    /// intervals are among them. This is the one set lift for every kind
-    /// above ([`Value::join`]). Read as a plain value it is unknown, like a
-    /// [`Value::Num`].
+    /// A few possible values of one kind, in a fixed order: up to `limits.value_set` exact values,
+    /// or up to `limits.interval_set` if intervals are among them. The one set lift for every kind
+    /// ([`Value::join`]). Read as a plain value it is unknown.
     OneOf(Rc<[Value]>),
     /// A recorded vertical list, as `\vsplit` and the page builder read it
     /// (tex.web §§ 968-979, 1012-1014): its items, its marks' texts by index.
     List(Rc<[crate::engine::linebreak::Kp]>, Rc<[Rc<[Token]>]>),
-    /// The facts a box register records beside its state and size, one value
-    /// per field (tex.web § 1077 makes them anew together): one slot, so one
-    /// write per box. Fields join and widen one by one ([`Value::join`],
-    /// [`Value::widen_fields`]).
+    /// The facts a box register records beside its state and size. The fields are set together
+    /// (tex.web § 1077), so one write per box; they join and widen one by one.
     Facts(Rc<[Value]>),
-    /// Characters alone, which no TeX code reads: a language's patterns (tex.web § 934). A
-    /// kernel holds some million, so they are no tokens.
+    /// A language's hyphenation patterns (tex.web § 934). No TeX code reads them, and a kernel
+    /// holds millions, so they are no tokens.
     Chars(Rc<str>),
 }
 
-/// How many values a join lists before it widens to an interval, unless
-/// `limits.value_set` says otherwise.
+/// Values a join lists before it widens to an interval (`limits.value_set`).
 pub const MAY_VALUES: usize = 5;
-/// How many members a set with intervals among them keeps before it widens
-/// to their hull, unless `limits.interval_set` says otherwise.
+/// Members a set with intervals keeps before it widens to their hull (`limits.interval_set`).
 pub const MAY_INTERVALS: usize = 4;
 
-/// An abstract number (a count or a dimension in scaled points, or one
-/// component of a glue): the interval `[lo, hi]` it lies in. TeX's numbers
-/// are bounded (`MAX_INT`, `MAX_DIMEN`), so the full interval of its kind is
-/// the top of the lattice, which widening reaches. The exact values a
-/// binding may be, while there are few, are not `Num`'s to keep: that is
-/// [`Value::OneOf`], the one set lift every kind shares. `nz` excludes 0
-/// from an interval around it (a reduced product with the sign): a
-/// number `\the` prints without a leading `0`, or a test told apart from 0.
+/// An abstract number (scaled points, or one glue component) in the interval `[lo, hi]`.
+/// The full interval of its kind is the lattice top, which widening reaches. Exact values are
+/// [`Value::OneOf`]'s. `nz` excludes 0 from an interval around it, for `\the`'s output and for tests against 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Num {
     pub lo: i64,
@@ -218,10 +190,8 @@ impl Num {
         Num::without_zero(self.lo.max(other.lo), self.hi.min(other.hi), self.nz || other.nz)
     }
 
-    /// Every value of the kind a scan gives: a dimension is checked
-    /// against `\maxdimen` (tex.web § 461), a count reaches `-2^31` by
-    /// `\advance` (§ 1238 checks no overflow). Stored dimensions are
-    /// [`crate::engine::mode::Dim::ANY`].
+    /// Every value a scan of this kind gives: a dimension within `\maxdimen` (tex.web § 461), a count
+    /// down to `-2^31` via `\advance` (§ 1238). Stored dimensions are [`crate::engine::mode::Dim::ANY`].
     pub fn full(dimen: bool) -> Num {
         match dimen {
             true => Num::range(-MAX_DIMEN, MAX_DIMEN),
@@ -235,9 +205,8 @@ impl Num {
         Num::without_zero(self.lo.min(other.lo), self.hi.max(other.hi), nz).expect("a join is never empty")
     }
 
-    /// Widening: a bound that grew goes to the end of TeX's 32-bit range,
-    /// not `\maxdimen`, which `\advance` may pass (tex.web § 1238), so a
-    /// loop that keeps advancing a dimension stays covered.
+    /// Widening: a bound that grew goes to the end of TeX's 32-bit range, not `\maxdimen`, which
+    /// `\advance` may pass (tex.web § 1238), so a loop that keeps advancing stays covered.
     pub fn widen(&self, next: &Num) -> Num {
         let lo = if next.lo < self.lo { WORD_MIN } else { self.lo };
         let hi = if next.hi > self.hi { WORD_MAX } else { self.hi };
@@ -259,14 +228,10 @@ impl Num {
         }
     }
 
-    /// TeX arithmetic lifted to an interval: `exact` at a point when both
-    /// ends agree, otherwise `ideal` (the unbounded-integer operation,
-    /// `None` only at a zero divisor) taken at the box's corners cut at
-    /// zero: each operation here is monotone per argument on a part of
-    /// constant sign, so the corners bound it. An ideal result outside
-    /// `range` is either an error (in-range results lie in the clipped
-    /// hull) or, with `wrap`, a 32-bit wrap-around. `None` when every
-    /// combination errors.
+    /// Interval arithmetic: `exact` at a point when both ends agree, else `ideal` (`None` only at a
+    /// zero divisor) at the corners, cut at zero. Each operation is monotone per argument on a
+    /// constant-sign part, so the corners bound it. An ideal result outside `range` is an error, or
+    /// with `wrap` a 32-bit wrap-around. `None` when every combination errors.
     pub fn lift(
         args: &[&Num],
         range: (i64, i64),
@@ -295,12 +260,10 @@ impl Num {
             })
             .collect();
         let (mut lo, mut hi, mut err, mut any, mut wrapped) = (i64::MAX, i64::MIN, false, false, false);
-        // The ideal results' hull, which bounds every value of the box: past
-        // one bound, every concrete run errs (`None`, like an exact error).
+        // The ideal results' hull bounds every value: past one bound, every concrete run errs.
         let (mut ilo, mut ihi, mut undefined) = (i64::MAX, i64::MIN, false);
         for c in combos(&pts) {
-            // If a corner overflows, every value between the other corners
-            // and the bound is still reachable.
+            // Past a corner's overflow, the values up to the bound stay reachable.
             let Some(v) = ideal(&c) else {
                 (err, any, lo, hi, undefined) = (true, true, range.0, range.1, true);
                 continue;
@@ -327,12 +290,9 @@ impl Num {
         (any.then(|| Num::range(lo, hi)), err)
     }
 
-    /// The set lift for arithmetic (`Set_k`, TeX's one set lift, applied to
-    /// exact numbers rather than to whole [`Value`]s): every combination
-    /// `exact` gives from bounded sets of exact numbers, deduplicated,
-    /// while there are at most `members` of them and the combinations are
-    /// few enough to try (≤ 64 combined points). `None` once that fails: the
-    /// caller falls back to [`Num::lift`] on the sets' own hulls.
+    /// The set lift for arithmetic (TeX's one set lift, on exact numbers): every `exact` combination
+    /// of bounded sets, deduplicated, while there are at most `members` of them and at most 64 combined
+    /// points. `None` otherwise: the caller falls back to [`Num::lift`] on the hulls.
     pub fn lift_points(
         sets: &[&[i64]],
         members: usize,
@@ -342,9 +302,9 @@ impl Num {
         if count > 64 {
             return None;
         }
-        // Mostly one or two points: held inline, as the result keeps them.
+        // Mostly one or two points: held inline.
         let (mut out, mut err) = (Exacts::new(), false);
-        // An operator takes one to three operands: the combination stays off the heap.
+        // Up to three operands: no heap.
         let mut c: smallvec::SmallVec<[i64; 4]> = smallvec::smallvec![0; sets.len()];
         // The combinations in order, the last set's member changing fastest.
         for k in 0..count {
@@ -364,8 +324,7 @@ impl Num {
         (!out.is_empty() && out.len() <= members).then_some((out, err))
     }
 
-    /// `self relation other` when the interval alone decides it. `None`
-    /// otherwise: some pair of concrete values may disagree.
+    /// `self relation other` when the interval alone decides it, else `None`.
     pub fn compare(&self, relation: char, other: &Num) -> Option<bool> {
         match relation {
             '<' if self.hi < other.lo => Some(true),
@@ -389,8 +348,8 @@ impl Num {
         (self.lo == self.hi).then_some(self.lo % 2 != 0)
     }
 
-    /// Narrows `self` to the values where `self relation bound` is `holds`.
-    /// This is what a test teaches the arm it takes. `None` when no value fits.
+    /// Narrows `self` to where `self relation bound` is `holds`: what a test teaches its arm.
+    /// `None` when no value fits.
     pub fn narrow(&self, relation: char, bound: i64, holds: bool) -> Option<Num> {
         let (lo, hi) = match (relation, holds) {
             ('<', true) => (self.lo, self.hi.min(bound.saturating_sub(1))),
@@ -411,9 +370,8 @@ impl Num {
     }
 }
 
-/// A glue's abstract form (tex.web § 150): one interval per component.
-/// [`Value::GlueNum`]'s payload, [`Num`] lifted componentwise the way
-/// [`Colors`] lifts one per color component.
+/// A glue's abstract form (tex.web § 150): one interval per component, lifted componentwise as
+/// [`Colors`] does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GlueHull {
     pub width: Num,
@@ -578,9 +536,8 @@ impl Model {
         }
     }
 
-    /// The range component `i` lies in, in scaled points, with xcolor's own
-    /// `\rangeRGB`, `\rangeHSB`, `\rangeHsb` and `\rangeGray` defaults where
-    /// the model is scaled by one. `None` for a model without components.
+    /// Range of component `i` in scaled points: xcolor's `\rangeRGB`, `\rangeHSB`, `\rangeHsb` and
+    /// `\rangeGray` defaults, where the model is scaled by one. `None` without components.
     pub fn bounds(self, i: usize) -> Option<(Scaled, Scaled)> {
         let top = match self {
             Model::Rgb | Model::Cmy | Model::Cmyk | Model::Hsb | Model::Gray => UNIT,
@@ -602,9 +559,8 @@ impl Model {
     }
 }
 
-/// A color as xcolor holds one: a model and one abstract number per
-/// component, in scaled points, the units xcolor's own arithmetic works in
-/// (`\strip@pt` of a `\dimen`).
+/// A color as xcolor holds it: a model and one abstract number per component, in scaled points
+/// (as `\strip@pt` of a `\dimen`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Color {
     pub model: Model,
@@ -640,10 +596,8 @@ fn spell_component(c: &Num) -> String {
     }
 }
 
-/// What a color-valued binding may hold: one model, each component bounded
-/// by a [`Num`]. An exact color is one whose components are all points
-/// ([`Color::exact`]); a few exact colors this may be are, like every
-/// other kind, [`Value::OneOf`] of them, not a set of `Colors`'s own.
+/// What a color-valued binding may hold: one model, each component bounded by a [`Num`]. Exact colors
+/// are [`Color::exact`]; a set of them is [`Value::OneOf`], not a set of `Colors`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Colors {
     /// Component-wise bounds over every member.
@@ -659,11 +613,8 @@ impl Colors {
         self.hull.model
     }
 
-    /// Least upper bound. Two models have no common bound: xcolor's
-    /// `\XC@calc@` conversion rounds to scaled points, so a converted spec
-    /// is not what the other model would have stored, and claiming one
-    /// would invent a value. `None` is that, and the caller goes to
-    /// [`Value::Unknown`].
+    /// Least upper bound. Two models have no common bound: xcolor's conversion rounds to scaled points,
+    /// so a converted spec is not what the other model would store. `None` goes to [`Value::Unknown`].
     pub fn join(&self, other: &Colors) -> Option<Colors> {
         if self.hull.model != other.hull.model {
             return None;
@@ -684,8 +635,8 @@ impl Colors {
 }
 
 impl Color {
-    /// The color as red, green and blue when it is exact (xcolor § 6.3's conversions). A model
-    /// of whole numbers counts to its default range, the hue models in degrees are left out.
+    /// The color as red, green and blue when exact (xcolor § 6.3). Whole-number models count to their
+    /// default range; hue models in degrees are left out.
     pub fn rgb(&self) -> Option<crate::util::color::Rgb> {
         let top = match self.model {
             Model::IntRgb
@@ -794,16 +745,14 @@ impl Value {
         }
     }
 
-    /// The token lists this may be: itself, or each member of a
-    /// [`Value::OneOf`] of lists. `None` for anything else.
+    /// The token lists this may be: itself, or each member of a [`Value::OneOf`] of lists. `None` otherwise.
     pub(crate) fn token_lists(&self) -> Option<Vec<Rc<[Token]>>> {
         self.exacts()?.into_iter().map(|v| if let Value::Toks(t) = v { Some(t) } else { None }).collect()
     }
 
-    /// The exact values of one kind this may be, when there are few:
-    /// itself, when it is one already; [`Value::OneOf`]'s members. `None`
-    /// once it is only an interval or hull (already past `limits.value_set`
-    /// or a typesetting result), or [`Value::Unknown`].
+    /// The exact values of one kind when there are few: itself, or [`Value::OneOf`]'s members. `None`
+    /// once it is only an interval or hull (past `limits.value_set`, or a typesetting result), or
+    /// [`Value::Unknown`].
     pub(crate) fn exacts(&self) -> Option<Vec<Value>> {
         match self {
             Value::Unknown | Value::Num { .. } | Value::GlueNum { .. } => None,
@@ -824,26 +773,23 @@ impl Value {
         }
     }
 
-    /// A [`Value::OneOf`] of numbers as its members' intervals, exact ones
-    /// as intervals of one: a test decides it member by member and narrows
-    /// each. `None` for anything else.
+    /// A [`Value::OneOf`] of numbers as member intervals (exact ones as intervals of one): a test
+    /// decides member by member and narrows each. `None` otherwise.
     pub(crate) fn member_nums(&self) -> Option<Vec<Num>> {
         let Value::OneOf(set) = self else { return None };
         let nums: Vec<(Quantity, Num)> = set.iter().map(Value::num).collect::<Option<_>>()?;
         nums.iter().all(|(q, _)| *q == nums[0].0).then(|| nums.into_iter().map(|(_, n)| n).collect())
     }
 
-    /// The interval or hull an exact value widens to; every other kind is
-    /// already one. [`Value::OneOf`]'s widening once it grows past
-    /// `limits.value_set`.
+    /// The interval or hull an exact value widens to; other kinds are already one. [`Value::OneOf`]
+    /// widens this way past `limits.value_set`.
     fn hull(&self) -> Value {
         match self {
             Value::Int(n) => Value::Num { quantity: Quantity::Int, num: Num::exact(*n) },
             Value::Dimen(d) => Value::Num { quantity: Quantity::Dimen, num: Num::exact(*d) },
             Value::Glue(g) => Value::GlueNum { quantity: Quantity::Glue, hull: Box::new(GlueHull::exact(g)) },
             Value::MuGlue(g) => Value::GlueNum { quantity: Quantity::MuGlue, hull: Box::new(GlueHull::exact(g)) },
-            // A text has no interval domain: nothing narrower than
-            // unknown once it is not one of a few exact ones.
+            // A text has no interval domain: unknown once it is not one of a few exact ones.
             Value::Toks(_) | Value::Chars(_) => Value::Unknown,
             // A set of numbers joins with an interval as its own interval.
             Value::OneOf(_) => match self.num() {
@@ -854,10 +800,8 @@ impl Value {
         }
     }
 
-    /// Least upper bound of two already-widened values (a [`Value::Num`],
-    /// [`Value::GlueNum`], non-exact [`Value::Color`] or
-    /// [`Value::Unknown`]) of the same kind. [`Value::Unknown`] when the
-    /// kinds differ.
+    /// Least upper bound of two widened values of one kind ([`Value::Num`], [`Value::GlueNum`],
+    /// non-exact [`Value::Color`], [`Value::Unknown`]). [`Value::Unknown`] when the kinds differ.
     fn join_hulls(a: &Value, b: &Value) -> Value {
         match (a, b) {
             (Value::Num { quantity: x, num: p }, Value::Num { quantity: y, num: q }) if x == y => {
@@ -881,9 +825,8 @@ impl Value {
         }
     }
 
-    /// The set lift every kind shares: the union of two sets. A number a
-    /// member's interval holds is left out, and intervals that overlap or
-    /// touch become one.
+    /// The set lift every kind shares: the union of two sets. A number held by a member's interval is
+    /// dropped; overlapping or touching intervals merge.
     fn union(mut a: Vec<Value>, b: Vec<Value>) -> Vec<Value> {
         for mut v in b {
             while let Some((q, n)) = v.num() {
@@ -906,11 +849,9 @@ impl Value {
         a
     }
 
-    /// Least upper bound: equal values stay; otherwise the union of both
-    /// sides' members ([`Value::OneOf`], TeX's one set lift) while it has
-    /// at most `sets.values` exact members, or `sets.intervals` with an
-    /// interval or hull among them, else the join of every member's hull.
-    /// Kinds that do not match join to [`Value::Unknown`].
+    /// Least upper bound: equal values stay; else the union of members ([`Value::OneOf`]) while it has
+    /// at most `sets.values` exact members, or `sets.intervals` with an interval among them; else the
+    /// join of every member's hull. Kinds that differ join to [`Value::Unknown`].
     pub fn join(self, other: &Value, sets: crate::engine::env::SetLimits) -> Value {
         if &self == other {
             return self;
@@ -930,9 +871,8 @@ impl Value {
         set.into_iter().map(|v| v.hull()).reduce(|a, b| Value::join_hulls(&a, &b)).unwrap_or(Value::Unknown)
     }
 
-    /// [`Value::Facts`] widened field by field, `self` the older: a number whose
-    /// bounds move goes to the end of its range, any other change to unknown,
-    /// as a slot of its own widens. `None` for any other kind.
+    /// [`Value::Facts`] widened field by field, `self` the older: a number whose bounds move goes to
+    /// the end of its range, other changes to unknown. `None` for other kinds.
     pub fn widen_fields(&self, next: &Value) -> Option<Value> {
         let (Value::Facts(a), Value::Facts(b)) = (self, next) else { return None };
         let field = |x: &Value, y: &Value| match (x.num(), y.num()) {
@@ -944,11 +884,9 @@ impl Value {
         Some(Value::Facts(a.iter().zip(b.iter()).map(|(x, y)| field(x, y)).collect()))
     }
 
-    /// The abstract number this is, with what kind of quantity it is: a
-    /// known count or dimension exactly, a [`Value::Num`] as it stands, or
-    /// the join of a [`Value::OneOf`] of numbers. `None` for anything
-    /// else, including glue and muglue ([`Value::GlueNum`]'s width is not
-    /// this: a test reads it through [`Value::as_dimen`]).
+    /// The abstract number with its quantity kind: a known count or dimension exactly, a [`Value::Num`]
+    /// as it stands, or the join of a [`Value::OneOf`] of numbers. `None` otherwise, glue included
+    /// (a test reads a glue width via [`Value::as_dimen`]).
     pub fn num(&self) -> Option<(Quantity, Num)> {
         match self {
             Value::Int(n) => Some((Quantity::Int, Num::exact(*n))),
@@ -963,8 +901,7 @@ impl Value {
         }
     }
 
-    /// Whether it is odd, decided by every exact member when there are
-    /// few, else by the interval (only when that is a single value).
+    /// Whether it is odd: decided by every exact member when there are few, else by a single-value interval.
     pub fn odd(&self) -> Option<bool> {
         match self.exact_ints() {
             Some(ints) => {
@@ -1004,9 +941,8 @@ impl Value {
     }
 }
 
-/// tex.web § 103: a dimension prints with as many decimals as it needs and
-/// never fewer than one, rounded so that reading it back gives the same
-/// number of scaled points.
+/// tex.web § 103: a dimension prints with as many decimals as it needs, at least one, rounded so that
+/// reading it back gives the same scaled points.
 pub fn render_dimen(sp: Scaled) -> String {
     let mut out = String::new();
     let mut value = sp;
@@ -1094,17 +1030,16 @@ fn signs(s: &str) -> (i64, &str) {
     }
 }
 
-/// `⟨optional signs⟩⟨decimal constant⟩⟨unit⟩`, returning scaled points.
-/// Font-relative units (`em`, `ex`) and `\fill` are not decidable statically.
+/// `⟨optional signs⟩⟨decimal constant⟩⟨unit⟩` as scaled points. Font-relative units (`em`, `ex`) and
+/// `\fill` are not decidable statically.
 pub fn parse_dimen(s: &str) -> Option<Scaled> {
     let (sign, rest) = signs(s.trim());
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect();
     let unit = rest[digits.len()..].trim().to_ascii_lowercase();
     let (num, den) = decimal(&digits)?;
     let &(_, ratio_n, ratio_d) = UNITS.iter().find(|(u, _, _)| unit.starts_with(u))?;
-    // TeX rounds the decimal to scaled points, ties away from zero
-    // (tex.web § 102), and then truncates the unit conversion toward zero:
-    // `0.1pt` is 6554sp and `1in` is 4736286sp.
+    // TeX rounds the decimal to scaled points, ties away from zero (tex.web § 102), then truncates the
+    // unit conversion toward zero: `0.1pt` is 6554sp, `1in` is 4736286sp.
     let scaled = (num as i128 * UNIT as i128 * 2 + den as i128) / (den as i128 * 2);
     let sp = scaled * ratio_n as i128 / ratio_d as i128;
     Some(clamp(sign as i128 * sp))
@@ -1123,10 +1058,8 @@ fn decimal(s: &str) -> Option<(i64, i64)> {
     Some((int.checked_mul(den)?.checked_add(f)?, den))
 }
 
-/// tex.web § 453: `⟨factor⟩⟨internal unit⟩`, as in `.5\textwidth`, is the
-/// unit scaled by the factor. Its integer part multiplies, and its fraction,
-/// rounded to 2^-16 the way `scan_decimal` builds it, contributes
-/// `xn_over_d(unit, f, 2^16)`.
+/// tex.web § 453: `⟨factor⟩⟨internal unit⟩` (`.5\textwidth`) scales the unit. The integer part
+/// multiplies; the fraction, rounded to 2^-16 as `scan_decimal` does, gives `xn_over_d(unit, f, 2^16)`.
 pub fn scale_by(unit: Scaled, factor: &str) -> Option<Scaled> {
     let (sign, rest) = signs(factor.trim());
     let (num, den) = decimal(rest)?;
@@ -1313,8 +1246,7 @@ mod tests {
         assert_eq!(eval_expr("1pt*2", true), Some(2 * UNIT));
     }
 
-    /// Abstract numbers around TeX's edges, each with the concrete values
-    /// it stands for.
+    /// Abstract numbers at TeX's edges, each with the concrete values it stands for.
     fn nums() -> Vec<(Num, Vec<i64>)> {
         let mut out = Vec::new();
         for c in [0i64, 1, -1, 5, -5, MAX_DIMEN, -MAX_DIMEN, MAX_INT, WORD_MIN, WORD_MIN + 1] {
@@ -1440,9 +1372,8 @@ mod tests {
         }
     }
 
-    /// Every value of 2..3 times 2^30 is past `\multiply`'s bound, so the
-    /// lift says the error is certain (`None`); 0..2 holds 0 and 2^30, so
-    /// it only may err. Pins the clipped hull that hid certain errors.
+    /// Every value of 2..3 times 2^30 is past `\multiply`'s bound, so the error is certain (`None`); 0..2
+    /// holds 0 and 2^30, so it only may err. Pins the clipped hull that hid certain errors.
     #[test]
     fn lift_says_an_error_every_value_makes() {
         let mult = |v: &[i64]| mult_and_add(v[0], v[1], 0, MAX_INT);

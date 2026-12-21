@@ -40,9 +40,8 @@ impl Machine<'_> {
         self.abs_exact = None;
         let global = self.take_global();
         let Some(chars) = chars else {
-            // Any character in the intervals may be the one assigned, each
-            // interval apart. With no interval, any at all, and no entry is
-            // known.
+            // Any character in the intervals may be the one assigned. With no
+            // interval, any character, and no entry is known.
             let (mut widened, mut reach) = (Vec::new(), Vec::new());
             for part in parts.iter().flatten() {
                 match Self::interval_chars(Some(*part)) {
@@ -90,8 +89,7 @@ impl Machine<'_> {
     /// Every character a scanned interval covers, to widen each. `None` when
     /// too wide to name them.
     pub(super) fn interval_chars(abs: Option<crate::engine::value::Num>) -> Option<Vec<char>> {
-        /// Past this, widening per entry costs more than it keeps, and the whole
-        /// table goes at once.
+        /// Wider than this, weakening the whole table costs less than widening each entry.
         const MOST: i64 = 4096;
         let num = abs?;
         let (lo, hi) = (num.lo.max(0), num.hi.min(i64::from(char::MAX as u32)));
@@ -193,8 +191,7 @@ impl Machine<'_> {
                 _ => value.exact_ints().filter(|v| v.len() <= most).unwrap_or_default(),
             };
             let token = |code: i64| Token::new(Tok::Chr(shift(c, code), cat), t.span);
-            // A code a join left one of a few: a path for each where the
-            // category shapes what reads it, else one of the characters.
+            // A code a join left one of a few: a path each where the category shapes the read.
             let mut taken = None;
             shifted.push(match codes[..] {
                 [code] => token(code),
@@ -237,8 +234,7 @@ impl Machine<'_> {
         // An unknown `\globaldefs` was made global to be widened ([`Machine::scoped`]).
         let sure = self.global_defs_known().is_some();
         let global = self.take_global().then_some(sure);
-        // A cut dropped the text the operands stood in: the assignment is the
-        // skipped region's, whose category changes are assumed put back.
+        // A cut dropped the operands: the skipped region's category changes are assumed put back.
         if (self.scan_end(id) || self.cutting()) && (chars.is_none() || catcode.is_none()) {
             return self.diagnose(
                 Severity::Assumption,
@@ -258,8 +254,7 @@ impl Machine<'_> {
             _ => u16::MAX,
         };
         let (Some(ch), Some(catcode)) = (chars.as_ref().filter(|c| c.len() == 1).map(|c| c[0]), catcode) else {
-            // Each character it may name keeps its category or takes one of
-            // `cats`, each interval of them apart.
+            // Each character named keeps its category or takes one of `cats`.
             let parts: Vec<Option<Num>> = match (&chars, parts) {
                 (None, Some(parts)) => parts.into_iter().map(Some).collect(),
                 _ => vec![abs],

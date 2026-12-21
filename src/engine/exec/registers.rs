@@ -23,9 +23,8 @@ impl Machine<'_> {
         self.family_reaches(sym, index)
     }
 
-    /// An unpinned write reached the family `any` stands for: its slot holds
-    /// the hull of the indices it may have named, unknown for any index.
-    /// Joins and loop widening act on that hull like on any number.
+    /// An unpinned write reached family `any`: its slot holds the hull of the indices it may have named.
+    /// Joins and loop widening act on it like on any number.
     pub(crate) fn reach_family(&mut self, any: Sym, index: Option<&Num>, value: &Value, global: bool) {
         let written = self.written_sym(any);
         let joined = match self.env.slot(written) {
@@ -33,8 +32,7 @@ impl Machine<'_> {
             None => value.clone(),
         };
         self.env.set_value(written, joined, global);
-        // Bound once on every path to the empty hull, so a path that never
-        // reached the family joins as reaching nothing.
+        // Bound on every path to the empty hull, so a path that never reached the family joins as nothing.
         if self.env.slot(any).is_none() {
             let empty = Value::Num { quantity: Quantity::Int, num: Num { lo: i64::MAX, hi: i64::MIN, nz: false } };
             self.env.constant(
@@ -106,9 +104,8 @@ impl Machine<'_> {
         value
     }
 
-    /// What a register numbered by an interval (`\newcount` while the counter is one) holds:
-    /// it is one of the registers in that interval, so the join of what they hold. Unseen ones
-    /// hold zero unless an unpinned write may have reached them (tex.web § 232).
+    /// A register numbered by an interval (`\newcount` while the counter is one) holds the join of the
+    /// registers in it. Unseen ones hold zero unless an unpinned write may have reached them (tex.web § 232).
     pub(super) fn interval_register_value(&mut self, kind: RegKind, num: Num) -> Value {
         let sets = self.env.sets;
         let any = self.any_register_sym(kind);
@@ -157,9 +154,8 @@ impl Machine<'_> {
         Some(out)
     }
 
-    /// A write through an unpinned register number, which may lie in any of
-    /// `index`'s intervals (any register at all for `None`): each is
-    /// weakened in turn.
+    /// A write through an unpinned number, which may lie in any of `index`'s intervals (any register for
+    /// `None`): each is weakened in turn.
     pub(crate) fn weaken_registers(&mut self, kind: RegKind, index: Option<&[Num]>, value: Value, global: bool) {
         match index {
             Some(parts) => {
@@ -169,9 +165,8 @@ impl Machine<'_> {
         }
     }
 
-    /// A write through a register number in `index`. Every register it may
-    /// name is joined with the value, and unseen ones are no longer known to
-    /// be zero (tex.web §§ 232, 1224).
+    /// A write through register number `index`: each register it may name joins the value. Unseen ones are
+    /// no longer known to be zero (tex.web §§ 232, 1224).
     pub(super) fn weaken_register_range(&mut self, kind: RegKind, index: Option<&Num>, value: Value, global: bool) {
         let members = self.env.sets;
         let weaken = |m: &mut Self, sym: Sym, base: Value| {
@@ -192,8 +187,7 @@ impl Machine<'_> {
         }
         let all = self.any_register_sym(kind);
         self.reach_family(all, index, &value, global);
-        // Seen registers in reach keep their slots, so a later known-number
-        // write is precise again.
+        // Seen registers keep their slots, so a later known-number write is precise again.
         let prefix = {
             let zero = self.register_sym(kind, 0);
             let name = self.name(zero).to_string();
@@ -243,9 +237,8 @@ impl Machine<'_> {
         value
     }
 
-    /// What a count or dimension scan left when it read no known number: the
-    /// interval of the register it read, or, while a join left it one of a
-    /// few exact values, those (the set lift), or unknown.
+    /// What a count or dimension scan left when it read no known number: the register's interval, the exact
+    /// values a join left (the set lift), or unknown.
     pub(crate) fn scanned_abs(&mut self, dimen: bool) -> Value {
         self.abs_from = None;
         let quantity = if dimen { Quantity::Dimen } else { Quantity::Int };
@@ -260,10 +253,8 @@ impl Machine<'_> {
         }
     }
 
-    /// The index a number scan read without pinning it, as the intervals it
-    /// may lie in: its exact members while a join left few, the parts an
-    /// expression left ([`Machine::abs_parts`]), else its one interval.
-    /// `None` when it may be any number. What the scan left is cleared.
+    /// The index a number scan read without pinning it: its exact members while a join left few, the parts
+    /// of an expression ([`Machine::abs_parts`]), else its interval. `None`: any number. Leftovers are cleared.
     pub(crate) fn take_index(&mut self) -> Option<Vec<Num>> {
         let (abs, exact, parts) = (self.abs.take(), self.abs_exact.take(), self.abs_parts.take());
         self.abs_from = None;
@@ -277,8 +268,7 @@ impl Machine<'_> {
 
     pub(super) fn allocate(&mut self, by: Sym, span: Span, kind: RegKind) {
         let Some(name) = self.read_cs() else { return };
-        // A package cache replays an allocation by allocating again. The
-        // counters it advances are its effect, not something the package read.
+        // A package cache replays an allocation by allocating again. Its counter advances are its effect, not a read.
         let index = self.untracked(|m| m.allocation_number(kind));
         self.define(name, Meaning::Register(kind, index), by, DefMode::New, span);
         let storage = self.storage(name);
@@ -290,16 +280,15 @@ impl Machine<'_> {
         }
     }
 
-    /// Where the number of an unnumbered register `name` is kept, as the interval its
-    /// `\countdef` scanned: a name of its own, so the register's contents stay in `name`.
+    /// Where the number of an unnumbered register `name` is kept: the interval its `\countdef` scanned.
+    /// Its own name, so the contents stay in `name`.
     pub(crate) fn register_number_sym(&mut self, name: Sym) -> Sym {
         let text = format!("\u{2}register number:{}", self.name(name));
         self.intern(&text)
     }
 
-    /// The number `\newcount` and relatives hand out: one past the last, kept
-    /// per kind in `\count10` to `\count17` (The TeXbook, appendix B,
-    /// `\alloc@`). An unknown counter leaves the register unnumbered.
+    /// The number `\newcount` and relatives hand out: one past the last, kept per kind in `\count10` to
+    /// `\count17` (The TeXbook, appendix B, `\alloc@`). An unknown counter leaves the register unnumbered.
     pub(crate) fn allocation_number(&mut self, kind: RegKind) -> u16 {
         /// plain.tex: `\count10=22`, and 9 for other kinds, so the scratch
         /// registers below are never handed out.
@@ -335,23 +324,19 @@ impl Machine<'_> {
     }
 
     pub(super) fn register_def(&mut self, by: Sym, span: Span, kind: RegKind) {
-        // `\newcount\x` reaches `\countdef` inside the kernel's `\alloc@`. The
-        // definition is placed where the file wrote the name.
+        // `\newcount\x` reaches `\countdef` inside the kernel's `\alloc@`, placed where the file wrote the name.
         let span = self.definition_site(span);
         let Some(name) = self.read_r_token() else { return };
-        // tex.web § 1224: the name means \relax while the number is scanned.
-        // Only a macro or an undefined name reads differently; an unknown
-        // meaning already covers \relax.
+        // tex.web § 1224: the name means \relax while the number is scanned. Only a macro or an undefined name
+        // reads differently, and an unknown meaning already covers \relax.
         self.redefines_hint = Some((name, self.redefines(name)));
         if matches!(self.env.meaning(name), Meaning::Macro(_) | Meaning::Undefined) {
             let relax = crate::engine::env::Binding::builtin(Meaning::Primitive(Primitive::Relax));
             self.env.set(name, relax, self.prefixes.global);
         }
         self.read_equals();
-        // An unknown number names a register all the same: one satex
-        // cannot reach by number, with its own storage, as an allocation
-        // whose counter is unknown hands out ([`Machine::allocation_number`]).
-        // A `\chardef` of an unknown number is a name of unknown meaning.
+        // An unknown number names a register satex cannot reach by number: it gets its own storage, as an
+        // allocation with an unknown counter hands out ([`Machine::allocation_number`]). A `\chardef` of it has unknown meaning.
         let what = match kind {
             RegKind::Char => Names::Char,
             RegKind::MathChar => Names::MathChar,
@@ -369,7 +354,7 @@ impl Machine<'_> {
                 let num = range.and_then(|n| n.meet(&most)).unwrap_or(most);
                 self.env.set_value_in_place(name, Value::Num { quantity: crate::engine::value::Quantity::Int, num });
             }
-            // The register holds what the registers it may be hold; `define` saved the binding.
+            // The register holds what the registers it may name hold; `define` saved the binding.
             if !matches!(kind, RegKind::Char | RegKind::MathChar | RegKind::UMathChar)
                 && let Some(num) = range
             {
@@ -407,17 +392,16 @@ impl Machine<'_> {
         self.keep_expr(kept.map(|a| (a.expr, a.value)), target);
     }
 
-    /// The count just scanned as an expression over the recorded load's leaves, its exact
-    /// reads taken back: the caller keeps it with the value ([`Machine::keep_expr`]).
+    /// The count just scanned, as an expression over the recorded load's leaves, its exact reads taken back.
+    /// The caller keeps it with the value ([`Machine::keep_expr`]).
     pub(super) fn scanned_kept(&mut self, kind: RegKind, value: &Value) -> Option<crate::engine::env::Scanned> {
         let scanned = self.amb.take()?;
         (kind == RegKind::Count && value.as_int() == Some(scanned.value) && self.env.retract(&scanned))
             .then_some(scanned)
     }
 
-    /// `target` was just assigned `value`, which is `expr` over the recorded load's leaves:
-    /// its slot keeps the expression. Where the write did not leave that value there, the
-    /// leaves are read exactly after all.
+    /// `target` was just assigned `value`, an expression over the recorded load's leaves: its slot keeps it.
+    /// Where the write did not leave that value there, the leaves are read exactly after all.
     pub(super) fn keep_expr(&mut self, kept: Option<(Rc<crate::engine::env::Expr>, i64)>, target: Sym) {
         let Some((expr, value)) = kept else { return };
         let amb = crate::engine::env::Amb::Int(expr);
@@ -457,9 +441,8 @@ impl Machine<'_> {
         }
     }
 
-    /// The text of `\message` and its relatives (tex.web § 1279: `scan_toks` with `xpand`), as
-    /// written and expanded. Expansion may take the text's `}` or make one that ends it early
-    /// (§ 477): the rest stays to be read.
+    /// The text of `\message` and relatives (tex.web § 1279: `scan_toks` with `xpand`), as written and expanded.
+    /// Expansion may take the text's `}` or make one that ends it early (§ 477): the rest stays to be read.
     pub(super) fn read_expanded_text(&mut self) -> Option<(Vec<Token>, Vec<Token>)> {
         if !self.scan_left_brace() {
             return None;
@@ -508,8 +491,7 @@ impl Machine<'_> {
                     }
                     // `\toks1=\toks0` copies the other register, by number or `\toksdef` name.
                     Meaning::Primitive(Primitive::Register(RegKind::Toks)) => {
-                        // An unpinned number names any token register. It holds unknown, not
-                        // nothing.
+                        // An unpinned number names any token register: it holds unknown, not nothing.
                         let Some(index) = self.scan_named(Names::Register, token.span) else {
                             return vec![self.unknown_text(Unk::Any, token.span)];
                         };
@@ -554,10 +536,9 @@ impl Machine<'_> {
         vec![self.unknown_text(Unk::Any, token.span)]
     }
 
-    /// The lists a join left a token register, as one token standing for them all
-    /// ([`Machine::one_of`]), still exact. Where `sym` names the register it owns the token: the
-    /// read that tells the lists apart keeps the register at the ones it took, so later reads
-    /// agree ([`Machine::narrow_owner`]).
+    /// The lists a join left a token register, as one token standing for them all ([`Machine::one_of`]), still
+    /// exact. Where `sym` names the register it owns the token: a read that tells the lists apart keeps the
+    /// register at the ones it took, so later reads agree ([`Machine::narrow_owner`]).
     pub(super) fn toks_member(&mut self, sym: Sym, set: Rc<[Value]>, span: Span) -> Vec<Token> {
         let Some(lists) = Value::OneOf(set.clone()).token_lists() else {
             return vec![self.unknown_text(Unk::Any, span)];
@@ -590,8 +571,7 @@ impl Machine<'_> {
         }
     }
 
-    /// LuaTeX's `\toksapp` and its relatives (ltx `combine_the_toks`): the text, or the
-    /// register, that follows joins the end or the front of a token register.
+    /// LuaTeX's `\toksapp` and relatives: the text or register that follows joins the end or front of a token register.
     pub(crate) fn combine_toks(&mut self, how: crate::engine::builtins::Combine, span: Span) {
         let Some(token) = self.next_x_token() else { return };
         let target = match token.cs().map(|sym| (sym, self.env.meaning(sym))) {
@@ -669,8 +649,7 @@ impl Machine<'_> {
 
     pub(super) fn arithmetic(&mut self, op: Arith, span: Span) {
         let Some((via, target, kind, spread)) = self.read_register() else { return };
-        // `\advance\count\x` with unknown `\x` may reach any register it names.
-        // None keeps a value satex can name.
+        // `\advance\count\x` with unknown `\x` may reach any register. None keeps a value satex can name.
         let Some((via, target)) = via.zip(target) else {
             self.scan_keyword("by");
             match kind {
@@ -712,8 +691,7 @@ impl Machine<'_> {
             RegKind::Skip | RegKind::MuSkip => {
                 let mu = kind == RegKind::MuSkip;
                 let result = match op {
-                    // Glue known within a hull advances within one (the sum of two exact
-                    // glues is exact).
+                    // Glue known within a hull advances within one (the sum of two exact glues is exact).
                     Arith::Advance => {
                         let by = self.scan_glue_hull(mu);
                         let hull = match &current {
@@ -783,11 +761,9 @@ impl Machine<'_> {
         self.keep_expr(kept, target);
     }
 
-    /// The abstract number a register named `target` holds before
-    /// `\advance`/`\multiply`/`\divide` overwrites it: the interval, and,
-    /// while a join left it few exact values, those (the set lift, for
-    /// [`Machine::abs_arith`] to apply the operation member by member).
-    /// Never assigned holds zero; unknown is any number of its kind.
+    /// The abstract number a register named `target` holds before `\advance`, `\multiply` or `\divide` overwrites it:
+    /// the interval, and while a join left few exact values, those (the set lift, for [`Machine::abs_arith`] to
+    /// apply member by member). Never assigned holds zero; unknown is any number of its kind.
     pub(super) fn current_abs(
         &mut self,
         target: Sym,
@@ -806,9 +782,8 @@ impl Machine<'_> {
         (num, exact)
     }
 
-    /// A scanned `\advance`/`\multiply`/`\divide` operand: a literal number
-    /// exactly, or the interval (and, while it is a register a join left
-    /// few exact values, those) [`Machine::scanned_abs`] read.
+    /// A scanned `\advance`/`\multiply`/`\divide` operand: a literal number exactly, or the interval (and, for a
+    /// register a join left few exact values, those) [`Machine::scanned_abs`] read.
     pub(super) fn scanned_abs_num(&mut self, n: Option<i64>) -> (Option<Num>, Option<crate::engine::value::Exacts>) {
         match n {
             Some(n) => (Some(Num::exact(n)), Some(smallvec::smallvec![n])),
@@ -816,8 +791,7 @@ impl Machine<'_> {
         }
     }
 
-    /// The register an arithmetic command names: the source's name, the
-    /// storage it stands for, and its kind.
+    /// The register an arithmetic command names: the source's name, the storage it stands for, and its kind.
     #[allow(clippy::type_complexity)]
     pub(super) fn read_register(&mut self) -> Option<(Option<Sym>, Option<Sym>, RegKind, Option<Vec<Num>>)> {
         // tex.web § 1237 reads the register with `get_x_token`, so
@@ -865,9 +839,8 @@ impl Machine<'_> {
         Some((Some(sym), Some(sym), kind, None))
     }
 
-    /// A parameter or code the engine range-checks (tex.web §§ 1232, 1244;
-    /// LuaTeX manual, "Math"): what to store, or `None` when refused and the old
-    /// value stays. `named` is the source's primitive, `target` its storage.
+    /// A parameter or code the engine range-checks (tex.web §§ 1232, 1244; LuaTeX manual, "Math"): what to store,
+    /// or `None` when refused and the old value stays. `named` is the source's primitive, `target` its storage.
     pub(crate) fn limited(
         &mut self,
         named: Sym,
@@ -926,10 +899,9 @@ impl Machine<'_> {
         0
     }
 
-    /// The codes tex.web § 1232 takes, and whether a negative is one. Anything
-    /// else is "Invalid code" and stores 0. Only `\delcode` takes `-1`. A
-    /// Unicode engine takes a case code up to 0x10FFFF (XeTeX reference
-    /// guide, "Character codes"; LuaTeX manual § 2.2, "Unicode text").
+    /// The codes tex.web § 1232 takes, and whether a negative is one. Anything else is "Invalid code" and stores 0.
+    /// Only `\delcode` takes `-1`. A Unicode engine takes a case code up to 0x10FFFF (XeTeX reference guide,
+    /// "Character codes"; LuaTeX manual § 2.2, "Unicode text").
     pub(super) fn code_limit(&self, table: CodeTable) -> (i64, bool) {
         let unicode = self.out.plugins.engine.has_unicode_math();
         match table {

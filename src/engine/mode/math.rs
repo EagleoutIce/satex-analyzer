@@ -9,8 +9,8 @@ const INF_PENALTY: i64 = 10000;
 impl Machine<'_> {
     /// tex.web §§ 1194-1196: inline math ends. A list of plain characters
     /// adds its size and two `\mathsurround` kerns; anything else widens.
-    /// The box a formula's list packs into at its natural size (tex.web §§ 1194, 1199): its
-    /// last character's italic correction added; any size where the list is not followed.
+    /// Box of a formula's list at its natural size (tex.web §§ 1194, 1199), with the
+    /// last character's italic correction. Unknown where the list is not followed.
     pub(super) fn formula_box(&mut self, math: Option<Natural>) -> [Dim; 3] {
         let Some(mut m) = math.filter(|m| m.script.is_none() && m.accent.is_none()) else { return [Dim::ANY; 3] };
         self.end_atoms(&mut m);
@@ -190,10 +190,9 @@ impl Machine<'_> {
                     n.space_factor = Some(1000);
                 }
             }
-            // Its size is not known, but tex.web § 1196 ends the formula
-            // with a math node and sets the space factor to 1000 whatever
-            // it holds: `\lastskip`, `\lastkern` and `\lastpenalty` are
-            // zero after it, and `\unskip` takes nothing away (§§ 424, 1105).
+            // Size unknown: tex.web § 1196 ends the formula with a math node at space factor 1000,
+            // so `\lastskip`, `\lastkern` and `\lastpenalty` are zero and `\unskip` takes nothing
+            // (§§ 424, 1105).
             None => {
                 self.append_item(Item::Unknown);
                 if let Some(n) = self.natural.as_mut() {
@@ -226,9 +225,8 @@ impl Machine<'_> {
         Some(std::iter::once(on).chain(cut).chain([last]).collect())
     }
 
-    /// The italic correction of the character an atom follows, as text
-    /// does not take it (tex.web § 755): none after no character, unknown
-    /// after an unknown one.
+    /// Italic correction of the character an atom follows (tex.web § 755). Math takes it, text
+    /// does not. None after no character, unknown after an unknown one.
     pub(super) fn prev_italic(&mut self, prev: Option<Option<(i64, u32, u32)>>) -> Dim {
         match prev {
             Some(Some((_, font, c))) => self.math_italic(font, c, false),
@@ -771,13 +769,13 @@ impl Machine<'_> {
         }
     }
 
-    /// The box over a cramped nucleus `x` (width, height, depth) in `style`: its size.
-    /// tex.web § 738 `make_math_accent`: the accent's largest successor no wider, set on the
-    /// nucleus less the smaller of its height and the accent font's x-height. A character
-    /// nucleus keeps its scripts below the accent (the swap), which this does not depend on; the
-    /// character takes its italic correction before the next atom, as no text (§ 752).
-    /// § 737 `make_radical` ([`RADICAL`]): the delimiter that covers the nucleus, its clearance
-    /// and the rule, raised to hang from a rule as thick as the sign is high.
+    /// Accent over a cramped nucleus `x` (width, height, depth) in `style`: its size.
+    /// tex.web § 738 `make_math_accent`: the largest successor no wider, set on the nucleus less
+    /// the smaller of its height and the accent font's x-height. A character nucleus keeps its
+    /// scripts below the accent (the swap), which this does not depend on. The character takes
+    /// its italic correction before the next atom (§ 752).
+    /// § 737 `make_radical` ([`RADICAL`]): the covering delimiter, its clearance and the rule,
+    /// raised to hang from a rule as thick as the sign is high.
     pub(super) fn over_box(&mut self, style: u8, display: bool, code: u32, x: [Scaled; 3]) -> Option<[Scaled; 3]> {
         const CHAIN: usize = 256;
         let [w, h, d] = x;

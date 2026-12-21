@@ -1,6 +1,5 @@
-//! TeX font metric files (tex.web part 30): what `\font` loads, so that
-//! `\fontdimen`, `\fontcharwd` and `\iffontchar` answer with the numbers the
-//! engine would read.
+//! TeX font metric files (tex.web part 30): what `\font` loads, so `\fontdimen`,
+//! `\fontcharwd` and `\iffontchar` answer with the engine's numbers.
 
 use crate::fixed::{HashMap, HashSet};
 use std::cell::RefCell;
@@ -167,7 +166,7 @@ impl Metrics {
     }
 
     /// tex.web §§ 544, 546: `c`'s extensible recipe (`ext_tag`): top, middle, bottom and
-    /// repeated character, 0 for a piece it has not.
+    /// repeated character, 0 for a missing piece.
     pub fn extensible(&self, c: u32) -> Option<[u8; 4]> {
         let info = self.info(c)?;
         (info[2] & 3 == EXT_TAG).then(|| self.exten.get(usize::from(info[3])).copied()).flatten()
@@ -188,17 +187,15 @@ impl Metrics {
         self.run_program(k, right, z)
     }
 
-    /// The right boundary character (tex.web § 545: the `next_char` of a
-    /// first instruction whose `skip_byte` is 255): the character a word's
-    /// last one ligatures or kerns with where the word ends.
+    /// The right boundary character (tex.web § 545: the `next_char` of a first instruction
+    /// whose `skip_byte` is 255): what a word's last character ligatures or kerns with.
     pub fn boundary_char(&self) -> Option<u32> {
         let first = self.lig_kern.first()?;
         (first[0] == 255).then(|| u32::from(first[1]))
     }
 
-    /// The instruction of the left boundary's program for `right`, the
-    /// first character of a word (tex.web §§ 545, 1034: `bchar_label`, from
-    /// a last instruction whose `skip_byte` is 255).
+    /// The left boundary's instruction for `right`, the word's first character
+    /// (tex.web §§ 545, 1034: `bchar_label`, from a last instruction whose `skip_byte` is 255).
     pub fn left_boundary(&self, right: u32, z: Scaled) -> Option<LigKern> {
         let last = self.lig_kern.last()?;
         if last[0] != 255 {
@@ -239,8 +236,7 @@ impl Metrics {
     }
 }
 
-/// tex.web §§ 571-572 (`store_scaled`): a fix_word times the size, computed
-/// in the engine's own steps so that the rounding agrees.
+/// tex.web §§ 571-572 (`store_scaled`): a fix_word times the size, in the engine's own steps so the rounding agrees.
 pub fn store_scaled(fix: i64, z: Scaled) -> Scaled {
     let bytes = (fix as i32).to_be_bytes().map(i64::from);
     let (mut z, mut alpha) = (z, 16);
@@ -267,16 +263,14 @@ thread_local! {
     static NAMED: RefCell<HashMap<Vec<PathBuf>, Rc<Named>>> = RefCell::new(HashMap::default());
 }
 
-/// The font directories of a TeX tree kpathsea searches for `\font`:
-/// TFM files, METAFONT sources mktextfm builds them from, and the
-/// OpenType and TrueType fonts XeTeX and LuaTeX load.
+/// The font directories kpathsea searches for `\font`: TFM files, METAFONT sources
+/// mktextfm builds them from, and the OpenType and TrueType fonts XeTeX and LuaTeX load.
 pub(crate) const FONT_DIRECTORIES: [&str; 5] =
     ["fonts/tfm", "fonts/source", "fonts/opentype", "fonts/truetype", "fonts/misc/xetex/fontmapping"];
 
-/// `name.ext` beside the document or under the font directories of the
-/// installation's trees, found the way kpathsea finds it: through each
-/// tree's `ls-R`, or by walking the tree when it has none.  An empty
-/// `ext` looks the name up as it is.
+/// `name.ext` beside the document or under the installation's font directories, found
+/// as kpathsea finds it: through each tree's `ls-R`, or by walking the tree when it has none.
+/// An empty `ext` looks the name up as it is.
 pub fn locate(base: &Path, roots: &[PathBuf], name: &str, ext: &str) -> Option<PathBuf> {
     let file =
         if ext.is_empty() || name.ends_with(&format!(".{ext}")) { name.to_string() } else { format!("{name}.{ext}") };
@@ -354,9 +348,8 @@ pub fn installed_font(name: &str) -> Option<bool> {
     with_installed(|i| i.contains_key(&name.to_lowercase()))
 }
 
-/// The file of the face XeTeX opens for a font name fontconfig knows (`DejaVu Serif/BI`): the
-/// face of the name whose style is bold and italic as the `/B`, `/I` asked, upright and of normal
-/// weight before any other (`Book` before `Condensed`).
+/// The face XeTeX opens for a fontconfig name (`DejaVu Serif/BI`): the style the `/B`, `/I`
+/// asks for, else upright of normal weight (`Book` before `Condensed`).
 pub fn installed_font_file(name: &str, bold: bool, italic: bool) -> Option<PathBuf> {
     with_installed(|i| {
         let faces = i.get(&name.to_lowercase())?;
@@ -434,9 +427,8 @@ fn named(roots: &[PathBuf]) -> Rc<Named> {
     })
 }
 
-/// Whether luaotfload's name lookup finds `name`: a family, full or
-/// PostScript name of an OpenType or TrueType font in the trees, or of a
-/// font fontconfig knows. A family found serves every style asked of it
+/// Whether luaotfload's name lookup finds `name`: a family, full or PostScript name of a
+/// font in the trees or known to fontconfig. A family serves every style asked of it
 /// (luaotfload falls back to the closest face).
 pub fn named_font(roots: &[PathBuf], name: &str) -> bool {
     let wanted = sanitized(name);
@@ -454,10 +446,9 @@ pub fn may_share(roots: &[PathBuf], a: &str, b: &str) -> bool {
     }
 }
 
-/// The face luaotfload picks for `style` (`""`, `B`, `I`, `BI`) of a family
-/// in the trees, as the style's bit: only where the family has a face named
-/// with that style and a regular one, so the pick is that style's own face
-/// and not the regular one. `None` where that cannot be told.
+/// The style bit of the face luaotfload picks for `style` (`""`, `B`, `I`, `BI`) of a family.
+/// Only a family with both that style's face and a regular one answers, else the pick is
+/// the regular face. `None` where that cannot be told.
 pub fn named_face(roots: &[PathBuf], family: &str, style: &str) -> Option<u8> {
     let bit = match style {
         "" => 1,

@@ -10,10 +10,9 @@ use super::Binding;
 
 pub type Entry = (Option<Binding>, u32);
 
-/// Entries the maps of one [`super::Env`] walked since [`Walked::take`]: the work of joins,
-/// comparisons and resumes, which reads no token (`Machine::charge` pays them). A copy
-/// starts at 0, so each machine pays its own.
-/// The second field counts what walks through texts opened since then ([`Walked::spend`]).
+/// Entries walked since [`Walked::take`]: joins, comparisons and resumes, which read no token
+/// (`Machine::charge` pays them). A copy starts at 0, so each machine pays its own.
+/// The second field counts texts opened by walks ([`Walked::spend`]).
 #[derive(Default)]
 pub struct Walked(Cell<u64>, Cell<u64>);
 
@@ -23,8 +22,7 @@ impl Walked {
     }
 
     /// Charges `n` texts a walk opens (macro bodies, one-of members): whether this step's walks stay
-    /// within `cap`. One budget for every walk inside a step, where no budget check runs: a walk
-    /// past it stops and over-approximates, and what it did is paid like a join's entries.
+    /// within `cap`. A walk past it stops and over-approximates.
     pub fn spend(&self, n: usize, cap: u64) -> bool {
         let spent = self.1.get() + n as u64;
         self.1.set(spent);
@@ -67,8 +65,8 @@ struct Node {
     /// Which of the 32 child positions are taken.
     bits: u32,
     kids: Vec<Kid>,
-    /// The highest group level below, with [`MOVES`]; [`DIRTY`] when unknown.
-    /// Kept while the node is shared, which is when nothing can change it.
+    /// Highest group level below, with [`MOVES`]. [`DIRTY`] when unknown. Kept while shared,
+    /// as nothing can change it then.
     summary: Cell<u32>,
 }
 
@@ -76,10 +74,9 @@ fn at(key: u32, depth: u32) -> u32 {
     key.checked_shr(BITS * depth).unwrap_or(0) & 31
 }
 
-/// Whether the join of `slot` with itself is `slot` again in every part a
-/// join looks at (`super::join`): one meaning (or a set of one), its
-/// definitions sorted and each once, and a value equal to itself. Then a
-/// join of two paths that share the entry keeps it as it is.
+/// Whether joining `slot` with itself gives `slot` again (`super::join`): one meaning (or a set
+/// of one), definitions sorted and each once, and an equal value. Then joins of paths sharing
+/// it keep it.
 fn self_joins(slot: &Option<Binding>) -> bool {
     let Some(b) = slot else { return true };
     b.may.as_ref().is_none_or(|m| m.len() == 1)
@@ -308,11 +305,9 @@ impl Changed {
         map
     }
 
-    /// Every name either map holds, with both entries, except names in a
-    /// subtree both maps share whose summary `skip` accepts: there the two
-    /// entries are one. `skip` gets the subtree's highest group level, with
-    /// bit 31 set when an entry there does not join with itself as itself.
-    /// Paid to `walked`.
+    /// Every name either map holds, with both entries. Names in a subtree both share, whose
+    /// summary `skip` accepts, are left out: there the entries are one. `skip` gets the highest
+    /// group level, with bit 31 set when an entry there does not join with itself. Paid to `walked`.
     pub fn pairs<'a>(&'a self, other: &'a Changed, skip: impl Fn(u32) -> bool, walked: &Walked) -> Vec<Pair<'a>> {
         let mut out = Vec::new();
         if Rc::ptr_eq(&self.root, &other.root) && skip(self.root.summary()) {
@@ -328,8 +323,7 @@ impl Changed {
         out
     }
 
-    /// Whether every entry of a subtree with `summary` joins with itself as
-    /// itself, at a group level of at most `depth`.
+    /// Whether every entry of a subtree with `summary` joins with itself, at a level of at most `depth`.
     pub fn settled(summary: u32, depth: u32) -> bool {
         summary & MOVES == 0 && summary <= depth
     }
@@ -372,10 +366,9 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    /// Inserts and removes on copies that share nodes agree with a plain map,
-    /// and `pairs` names every key either side holds, minus shared subtrees
-    /// when asked to skip them, never a key whose entries differ. Keys spread
-    /// over all 32 bits make splits go to the deepest level.
+    /// Copies that share nodes agree with a plain map, and `pairs` names every key either side
+    /// holds. With skipping on, no key whose entries differ is dropped. Keys over all 32 bits
+    /// split at the deepest level.
     #[test]
     fn shared_copies_agree_with_a_plain_map() {
         let mut seed = 7u64;

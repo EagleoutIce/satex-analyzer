@@ -1,10 +1,7 @@
 //! Box sizes of text in a native font, the provider next to [`crate::engine::tfm`].
-//! XeTeX (HarfBuzz) and LuaTeX (luaotfload) shape a word before they measure it: a
-//! lookup may kern a pair, make a ligature or swap a glyph. A glyph is measured exactly
-//! (its `hmtx` advance, its bounding box) where only lookups this module follows can
-//! reach it: pair kerning and the ligature lookups of the features that are certainly on.
-//! A glyph some other lookup may read is *loose*: its box is the font's hull, an
-//! interval every glyph it may turn into fits. So a size is never one shaping cannot give.
+//! XeTeX (HarfBuzz) and LuaTeX (luaotfload) shape a word first: a lookup may kern a pair, make a ligature or swap a glyph.
+//! A glyph is measured exactly only where the followed lookups (pair kerning, ligatures of the certainly-on features) reach it.
+//! Any other glyph is *loose*: its box is the font's hull, an interval every glyph it may turn into fits. So a size is never one shaping cannot give.
 
 use crate::engine::mode::Dim;
 use crate::engine::otf::CharMap;
@@ -16,22 +13,20 @@ use ttf_parser::gsub::SubstitutionSubtable as Sub;
 use ttf_parser::opentype_layout::LayoutTable;
 use ttf_parser::{GlyphId, Tag};
 
-/// A pending token that is a glyph a ligature made, not a character: its id in
-/// the low 16 bits, above them one more than the followed lookup that made it.
+/// A pending glyph a ligature made: its id in the low 16 bits, one more than the followed lookup above them.
 pub const GLYPH: u32 = 1 << 29;
 /// A pending token shaping may change: it measures the font's hull.
 pub const LOOSE: u32 = 1 << 30;
 
-/// HarfBuzz's default features (`hb-ot-shape.cc`), on in XeTeX unless the name turns
-/// them off. luaotfload turns on `liga` and `kern` for certain; the rest may be on.
+/// HarfBuzz's default features (`hb-ot-shape.cc`), on in XeTeX unless the name turns them off.
+/// luaotfload turns on `liga` and `kern` for certain; the rest may be on.
 const DEFAULTS: &[&[u8; 4]] = &[
     b"ccmp", b"locl", b"rlig", b"liga", b"clig", b"calt", b"kern", b"mark", b"mkmk", b"curs", b"dist", b"rclt",
     b"abvm", b"blwm", b"rvrn", b"ltra", b"ltrm",
 ];
 const LUA_CERTAIN: &[&[u8; 4]] = &[b"liga", b"kern"];
 
-/// What one step of a word gives: `left` and `c` make one glyph, or `left`
-/// is set (its box the hull where `left_loose`), a kern, and `c` pends.
+/// One step of a word: `left` and `c` make one glyph, or `left` is set (its box the hull if `left_loose`), a kern, and `c` pends.
 pub enum Step {
     Lig(u32),
     Next { left_loose: bool, kern: i64, next: u32 },
@@ -91,23 +86,19 @@ fn tag(s: &str) -> Option<Tag> {
     })
 }
 
-/// The font's sizes in units at `size`: `units·size/upem`, as the interval of the
-/// two scaled points around it (XeTeX rounds a float, luaotfload each glyph).
+/// The font's sizes in units at `size`: `units·size/upem`, as the interval of the two scaled points around it.
 /// How an engine turns font units into scaled points.
 #[derive(Clone, Copy)]
 enum Rule {
     /// The two scaled points around the exact value.
     Interval,
-    /// LuaTeX: the exact value rounded to the nearest scaled point (`lua_roundnumber`), a
-    /// tie either way, as luaotfload's double-precision product may fall on either side.
+    /// LuaTeX: the exact value rounded to the nearest scaled point (`lua_roundnumber`), a tie either way.
     Nearest,
-    /// XeTeX: single-precision points (`XeTeXFontInst::unitsToPoints`), then `D2Fix`:
-    /// a half added, truncated toward zero.
+    /// XeTeX: single-precision points (`XeTeXFontInst::unitsToPoints`), then `D2Fix`: a half added, truncated toward zero.
     Single,
 }
 
-/// `units` at `size` in a font of `upem` units per em, as `rule` rounds it. XeTeX's
-/// single-precision steps are taken in both orders the product may be formed in.
+/// `units` at `size` in a font of `upem` units per em, as `rule` rounds it. XeTeX's single-precision steps are taken in both orders.
 fn rounded(units: i64, size: i64, upem: i64, rule: Rule) -> Dim {
     match rule {
         Rule::Interval => scaled((units, units), size, upem),
@@ -131,15 +122,13 @@ fn scaled(units: (i64, i64), size: i64, upem: i64) -> Dim {
     Dim::range(lo, hi)
 }
 
-/// Text the default shaper sets glyph by glyph: Latin, digits, punctuation
-/// (no marks, ignorables or scripts with their own shapers).
+/// Text the default shaper sets glyph by glyph: Latin, digits, punctuation (no marks, ignorables or special scripts).
 fn plain(c: u32) -> bool {
     matches!(c, 0x21..=0x7e | 0xa1..=0xac | 0xae..=0x2af | 0x2010..=0x2027 | 0x2030..=0x205e)
 }
 
 impl Shaping {
-    /// `features` is the part of the font name after `:`; `None` for a key whose effect on
-    /// sizes is not followed (`extend`, `embolden`, a mapping not found, a variation).
+    /// `features` is the font name's part after `:`; `None` for a key whose size effect is not followed (`extend`, `embolden`, a variation).
     pub fn new(
         map: Rc<CharMap>,
         features: &str,
@@ -148,7 +137,7 @@ impl Shaping {
         mapping: impl Fn(&str) -> Option<Vec<u32>>,
     ) -> Option<Shaping> {
         let face = map.face()?;
-        // A variable font's instance and AAT shaping (`morx`, `kerx`) are not followed.
+        // Variable font instances and AAT shaping (`morx`, `kerx`) are not followed.
         let raw = face.raw_face();
         if [b"fvar", b"morx", b"kerx", b"trak"].iter().any(|t| raw.table(Tag::from_bytes(t)).is_some()) {
             return None;
@@ -166,7 +155,7 @@ impl Shaping {
                 ("script", Some(s)) => script = Some(tag(s)?),
                 ("language", Some(l)) => language = Some(tag(l)?),
                 ("mode", Some("node" | "base" | "harf")) | ("color", _) | ("shaper", Some("ot")) => {}
-                // luaotfload's TeX ligatures and replacements, as `tex-text` maps them.
+                // luaotfload's TeX ligatures and replacements (`tex-text`).
                 ("+tlig" | "tlig" | "+trep" | "trep", None | Some("yes" | "true")) if lua => {
                     mapped.extend(mapping("tex-text")?)
                 }
@@ -176,7 +165,7 @@ impl Shaping {
                         (Some(b'-'), None) => (&k[1..], On::Certain),
                         (_, None | Some("yes" | "true")) => (k, On::Certain),
                         (_, Some("no" | "false")) => (k, On::Certain),
-                        // An alternate's index, a value: which glyph it picks is not followed.
+                        // An alternate's index picks a glyph that is not followed.
                         (_, Some(_)) => (k.trim_start_matches('+'), On::Maybe),
                     };
                     let t = tag(name)?;
@@ -255,8 +244,7 @@ impl Shaping {
         Some(s)
     }
 
-    /// Whether a followed ligature lookup makes a glyph a later one takes in after
-    /// its first: the glyph before it was set by then.
+    /// Whether a followed ligature takes in a glyph after its first, which was set by then.
     fn chained(&self) -> bool {
         let Some(gsub) = self.map.face().and_then(|f| f.tables().gsub) else { return false };
         let n = self.map.num_glyphs as usize;
@@ -364,7 +352,7 @@ impl Shaping {
     /// One more character `c` after the pending token `left` of the same word.
     pub fn step(&self, left: u32, c: u32) -> Step {
         let (ll, lc) = (self.loose(left), self.loose(c));
-        // A loose glyph may become one that ligates or kerns with its neighbour, or takes it in.
+        // A loose glyph may ligate, kern with its neighbour, or take it in.
         let absorbed =
             |c: u32| self.glyph(c).is_none_or(|g| self.absorbed().get(usize::from(g)).is_none_or(|&b| b != 0));
         if ll || lc {
@@ -372,7 +360,7 @@ impl Shaping {
             return Step::Next { left_loose: true, kern: 0, next };
         }
         let (Some(gl), Some(gc)) = (self.glyph(left), self.glyph(c)) else { unreachable!("loose checks the map") };
-        // A ligature lookup goes on after the glyph it made (OpenType `GSUB` type 4): only later ones read it.
+        // A ligature lookup goes on after its glyph (OpenType `GSUB` type 4): only later ones read it.
         {
             let from = if left & GLYPH == 0 { 0 } else { (left >> 16 & 0x1fff) as usize };
             let lig = *self.ligatures.borrow_mut().entry((gl, from, gc)).or_insert_with(|| self.ligature(gl, from, gc));
@@ -388,8 +376,7 @@ impl Shaping {
         }
     }
 
-    /// The followed lookups' ligature of `a` and `b`, which GSUB applies in order, each
-    /// left to right: `None` where none takes them, `Some(None)` where one may take more
+    /// The followed ligature of `a` and `b`, applied in GSUB order: `None` if none takes them, `Some(None)` if one may take
     /// glyphs not yet known, or an earlier one may take `b` with what follows.
     fn ligature(&self, a: u16, from: usize, b: u16) -> Option<Option<u32>> {
         let face = self.map.face()?;
@@ -403,7 +390,7 @@ impl Shaping {
                     .into_iter::<Sub>()
                     .filter_map(|s| if let Sub::Ligature(l) = s { Some(l) } else { None })
             };
-            // Each subtable covering `a` is tried in turn; in it, the first entry that matches applies.
+            // Each subtable covering `a` is tried in turn, and the first matching entry applies.
             for l in subs().filter(|_| k >= from) {
                 let Some(i) = l.coverage.get(GlyphId(a)) else { continue };
                 for lig in l.ligature_sets.get(i)? {
@@ -422,7 +409,7 @@ impl Shaping {
         None
     }
 
-    /// The kern between `a` and `b` in font units, `None` where not exact.
+    /// The kern between `a` and `b` in font units, `None` if not exact.
     fn kern_units(&self, a: u16, b: u16) -> Option<i64> {
         let face = self.map.face()?;
         let (ga, gb) = (GlyphId(a), GlyphId(b));
@@ -436,7 +423,7 @@ impl Shaping {
                     let Some(v) = pair_value(&p, ga, gb) else { continue };
                     match (found, v?) {
                         (None, v) => found = Some(v),
-                        // A zero a class matrix gives may hide a later subtable's value.
+                        // A zero from a class matrix may hide a later subtable's value.
                         (Some(0), v) if v != 0 => return None,
                         _ => {}
                     }
@@ -482,7 +469,7 @@ impl Shaping {
             }
         };
         let (Some(g), false) = (self.glyph(t), self.loose(t)) else {
-            // HarfBuzz may stack a mark (by Unicode class) over what comes before.
+            // HarfBuzz may stack a mark over what comes before.
             let marked = t & GLYPH == 0 && !plain(t & !LOOSE);
             let up = |b: (i64, i64)| any(if marked { (b.0, i64::MAX) } else { b });
             return GlyphBox { advance: None, width: any(hull[0]), height: up(hull[1]), depth: up(hull[2]) };
@@ -493,21 +480,20 @@ impl Shaping {
         if !self.glyph_heights {
             return GlyphBox { advance: Some(adv), width, height: any(hull[1]), depth: any(hull[2]) };
         }
-        // The depth is the bottom's negative, rounded as the bottom (`D2Fix` of a negative point value).
+        // The depth is the bottom's negative, rounded as the bottom (`D2Fix`).
         let bottom = self.extent(lo.into(), size);
         let (height, depth) = (self.extent(hi.into(), size), Dim::range(-bottom.hi, -bottom.lo));
         GlyphBox { advance: Some(adv), width, height, depth }
     }
 
-    /// luaotfload's `\fontdimen k` at `size` (`fontloader-font-otl.lua`): an interval over
-    /// the choices it makes from metadata satex does not read (`syncspace`, `monospaced`,
-    /// where the x-height comes from). `None` where not followed.
+    /// luaotfload's `\fontdimen k` at `size` (`fontloader-font-otl.lua`): an interval over choices made from metadata
+    /// satex does not read (`syncspace`, `monospaced`, the x-height). `None` if not followed.
     pub fn lua_param(&self, k: usize, size: i64) -> Option<Dim> {
         let em = i64::from(self.map.units_per_em.max(1));
         let space = self.map.glyphs.get(&32).and_then(|&g| self.map.advances.get(g as usize)).map(|&a| i64::from(a));
         let x =
             self.map.glyphs.get(&u32::from('x')).and_then(|&g| self.bounds().get(g as usize)).map(|b| i64::from(b.1));
-        // Twice the units, so that halves and thirds stay exact.
+        // Twice the units keep halves and thirds exact.
         let candidates: Vec<(i64, i64)> = match k {
             1 if self.map.italic_angle == 0.0 => return Some(Dim::exact(0)),
             // `-tan(italicangle)` per point (`fontloader-font-con.lua`), a scaled point either way.
@@ -530,8 +516,7 @@ impl Shaping {
         candidates.into_iter().map(|(u, d)| rounded(u, size, d * em, Rule::Nearest)).reduce(Dim::join)
     }
 
-    /// Whether the engine rounds each glyph and kern (LuaTeX's nodes) rather than
-    /// a word's width once (XeTeX's native word node).
+    /// Whether the engine rounds each glyph and kern (LuaTeX) rather than a word's width once (XeTeX).
     pub fn per_glyph(&self) -> bool {
         self.lua
     }
@@ -548,8 +533,7 @@ impl Shaping {
         rounded(units, size, upem, if self.lua { Rule::Nearest } else { Rule::Single })
     }
 
-    /// XeTeX's width of a word whose exact advances and kerns sum to `units`, at `size`,
-    /// widened where loose glyphs (`loose`) were added on their own.
+    /// XeTeX's width of a word whose exact advances and kerns sum to `units`, widened by loose glyphs (`loose`).
     pub fn word(&self, units: i64, size: i64, loose: bool) -> Dim {
         let upem = i64::from(self.map.units_per_em.max(1));
         let w = rounded(units, size, upem, Rule::Single);
@@ -566,9 +550,8 @@ impl Shaping {
         })
     }
 
-    /// Width, height and depth in font units every glyph a loose token may turn into fits:
-    /// advances, then each `GPOS` lookup's largest adjustments, times the most glyphs a
-    /// multiple substitution makes; `i64::MAX` where a mark may stack on it.
+    /// Width, height and depth in font units that every glyph a loose token may become fits: advances, `GPOS`
+    /// adjustments, times the most glyphs a multiple substitution makes. `i64::MAX` where a mark may stack on it.
     fn hull(&self) -> Option<[(i64, i64); 3]> {
         *self.hull.get_or_init(|| self.compute_hull())
     }
@@ -626,7 +609,7 @@ impl Shaping {
                             }
                         }
                         Pos::MarkToBase(_) | Pos::MarkToLigature(_) | Pos::MarkToMark(_) => marks = true,
-                        // Cursive attachment and contextual lookups move glyphs by more than this follows.
+                        // Cursive attachment and contextual lookups move glyphs beyond what is followed.
                         _ => return None,
                     }
                 }
@@ -654,7 +637,7 @@ impl Shaping {
         let mut top = (tops.clone().min().unwrap_or(0).min(0), tops.max().unwrap_or(0));
         let mut bottom = (bottoms.clone().min().unwrap_or(0).min(0), bottoms.max().unwrap_or(0));
         if !self.glyph_heights {
-            // XeTeX's heights are then the font's ascent and descent, from one of these.
+            // XeTeX's heights are then the font's ascent and descent.
             let os2 = face.tables().os2;
             let asc = [Some(face.ascender()), os2.map(|o| o.typographic_ascender()), os2.map(|o| o.windows_ascender())];
             let desc =
@@ -693,8 +676,7 @@ fn pos_kind(s: Pos) -> u8 {
     }
 }
 
-/// A pair subtable's kern for `a`, `b`: `None` where it does not cover them,
-/// `Some(None)` where it moves them in a way other than the first's advance.
+/// A pair subtable's kern for `a`, `b`: `None` if it does not cover them, `Some(None)` if it moves them other than by the advance.
 fn pair_value(p: &PairAdjustment, a: GlyphId, b: GlyphId) -> Option<Option<i64>> {
     let (v1, v2) = match p {
         PairAdjustment::Format1 { coverage, sets } => sets.get(coverage.get(a)?)?.get(b)?,
@@ -712,14 +694,13 @@ fn pair_value(p: &PairAdjustment, a: GlyphId, b: GlyphId) -> Option<Option<i64>>
 fn pair_second(p: &PairAdjustment, b: GlyphId) -> bool {
     match p {
         PairAdjustment::Format2 { classes, .. } => classes.1.get(b) != 0,
-        // A pair set lists its second glyphs only by search: any glyph may be one.
+        // A pair set lists its second glyphs only by search, so any glyph may be one.
         PairAdjustment::Format1 { .. } => true,
     }
 }
 
-/// The lookups `on` reaches in table `table` under every script and language system
-/// a word may be shaped with (`script`, else `latn` and the default script), with
-/// whether each is certainly applied.
+/// The lookups `on` reaches in table `table` under every script and language system a word may use (`script`, else `latn`
+/// and the default script), with whether each is certainly applied.
 fn lookups(table: &LayoutTable, on: &HashMap<Tag, On>, script: Option<Tag>, language: Option<Tag>) -> Vec<(u16, On)> {
     let scripts = match script {
         Some(s) => vec![s],
@@ -770,7 +751,7 @@ pub fn mapping_inputs(source: &str) -> Option<Vec<u32>> {
             if let Some(hex) = word.strip_prefix("U+") {
                 out.push(u32::from_str_radix(hex, 16).ok()?);
             } else if word != "<" {
-                // Classes, contexts or byte passes: what they reach is not followed.
+                // Classes, contexts and byte passes reach what is not followed.
                 return None;
             }
         }

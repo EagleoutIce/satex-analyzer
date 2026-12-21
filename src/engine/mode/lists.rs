@@ -3,8 +3,7 @@
 use super::*;
 
 impl Machine<'_> {
-    /// An item goes onto the current list: its natural size grows by it
-    /// (tex.web §§ 651-656 `hpack`, 669-670 `vpack`).
+    /// Adds an item to the current list (tex.web §§ 651-656 `hpack`, 669-670 `vpack`).
     pub(crate) fn append_item(&mut self, item: Item) {
         // § 796: a cell's marks and insertions move out after its row.
         if matches!(item, Item::Mark(_) | Item::Node(4 | 6) | Item::Unknown)
@@ -19,7 +18,7 @@ impl Machine<'_> {
             _ => {}
         }
         let fresh = self.page_empty();
-        // right after a paragraph on the page's list: marks and writes may come between, no space
+        // Glue or a kern after a paragraph on the page's list: marks and writes may come between.
         if self.mode.meets(Modes::ANY_VERTICAL) && matches!(item, Item::Glue(..) | Item::Kern(_)) {
             self.par_kept = false;
         }
@@ -58,8 +57,7 @@ impl Machine<'_> {
                 (_, Item::Penalty(_) | Item::Zero | Item::Mark(_) | Item::Node(_)) => self.main_depth,
             };
         }
-        // tex.web § 1001: the first box on the page gets `\topskip` glue,
-        // a legal break when a whatsit precedes it (§ 973).
+        // tex.web § 1001: the page's first box gets `\topskip` glue. A whatsit before it is a legal break (§ 973).
         if self.mode == Modes::VERTICAL && self.page_empty() {
             match item {
                 Item::Node(_) => self.set_engine("page.mark", Value::Int(1), true),
@@ -74,9 +72,8 @@ impl Machine<'_> {
                 _ => {}
             }
         }
-        // tex.web §§ 987, 1000: the page builder freezes the page dimensions
-        // when a box or rule reaches the main vertical list, not for glue,
-        // kerns, penalties, marks or whatsits, and never for a box's contents.
+        // tex.web §§ 987, 1000: a box or rule on the main vertical list freezes the page dimensions.
+        // Glue, kerns, penalties, marks, whatsits and a box's contents do not.
         match item {
             Item::Rule { .. } if self.mode == Modes::VERTICAL => self.set_engine("page.rule", Value::Int(1), true),
             Item::Box(_) | Item::Rule { .. } | Item::Unknown => self.touch_page(),
@@ -88,7 +85,7 @@ impl Machine<'_> {
             && !self.mode.within(Modes::ANY_VERTICAL);
         // A whatsit in inline math has no size (tex.web § 730).
         if matches!(item, Item::Zero | Item::Mark(_) | Item::Node(_)) && self.mode.within(Modes::ANY_MATH) {
-            // It is the math list's tail all the same (tex.web § 1105 sees it).
+            // Still the math list's tail (tex.web § 1105 sees it).
             match item {
                 Item::Node(t) => n.pushed(Last::Node(t)),
                 _ => n.perhaps(Last::Other),
@@ -100,8 +97,7 @@ impl Machine<'_> {
         if self.mode.within(Modes::ANY_HORIZONTAL) {
             n.word_ends(matches!(item, Item::Box(_) | Item::Rule { .. }));
         }
-        // A penalty in inline math is no atom and has no size (tex.web § 730);
-        // below 10000 it is a breakpoint of the formula.
+        // A penalty in inline math is no atom (tex.web § 730). Below 10000 it breaks the formula.
         if let (Item::Penalty(p), true, None) = (&item, self.mode.within(Modes::ANY_MATH), &n.script) {
             // No penalty of its own after the atom before (tex.web § 767).
             if let Some(seg) = &mut n.math_seg {
@@ -120,9 +116,8 @@ impl Machine<'_> {
             *self.natural = Some(n);
             return;
         }
-        // A box in inline math is an ordinary atom (tex.web §§ 1076, 736):
-        // the character before it takes its italic correction (§ 755), and
-        // two ordinary atoms have no space between them (§ 764).
+        // A box in inline math is an ordinary atom (tex.web §§ 1076, 736). The character before it
+        // takes its italic correction (§ 755), and two ordinary atoms have no space (§ 764).
         if let (Item::Box([w, h, d]), true) = (&item, self.mode.within(Modes::ANY_MATH)) {
             n.math_box = (h.lo == h.hi && d.lo == d.hi).then_some(Nucleus::plain(h.lo, d.lo));
             self.next_atom(&mut n);
@@ -131,9 +126,8 @@ impl Machine<'_> {
             *self.natural = Some(n);
             return;
         }
-        // Glue or a kern in inline math is no atom: the spacing between
-        // atoms passes over it (tex.web § 761), and the character before it
-        // takes its italic correction (§§ 752, 755).
+        // Glue or a kern in inline math is no atom: atom spacing passes over it (tex.web § 761).
+        // The character before it takes its italic correction (§§ 752, 755).
         if let (Item::Glue(..) | Item::Kern(_), true) = (&item, self.mode.within(Modes::ANY_MATH))
             && n.script.is_none()
         {
@@ -149,8 +143,7 @@ impl Machine<'_> {
             };
             let italic = self.prev_italic(n.math_prev);
             n.along = n.along.extended_by(italic);
-            // Glue in a formula is no breakpoint (tex.web § 866); glue in math units
-            // or that may stretch or shrink is not followed here.
+            // Glue in a formula is no breakpoint (tex.web § 866). Math-unit or stretchy glue is not followed.
             let mut items = self.math_penalty(&mut n, None);
             match (&item, w.known()) {
                 (Item::Glue(_, spec), Some(w))
@@ -167,8 +160,7 @@ impl Machine<'_> {
             self.math_cut(&mut n, &items);
             n.along = n.along.extended_by(w);
             n.math_prev = None;
-            // The glue's specification is not kept: `\mskip` is in math
-            // units, which `\lastskip` reports as such (tex.web § 424).
+            // The glue's specification is dropped: `\mskip` is in math units, which `\lastskip` reports (tex.web § 424).
             n.pushed(match (&item, w.known()) {
                 (Item::Glue(..), _) => Last::Glue(w, None, false),
                 (Item::Kern(_), Some(w)) => Last::Kern(w),
@@ -177,9 +169,8 @@ impl Machine<'_> {
             *self.natural = Some(n);
             return;
         }
-        // A rule in inline math is no atom: its size counts, a running height or depth
-        // nothing, and the atoms on either side space as if it were not there
-        // (tex.web §§ 730, 1056).
+        // A rule in inline math is no atom: its width counts, a running height or depth nothing,
+        // and the atoms beside it space past it (tex.web §§ 730, 1056).
         if let (Item::Rule { width, height, depth }, true) = (&item, self.mode.within(Modes::ANY_MATH))
             && n.script.is_none()
         {
@@ -198,18 +189,14 @@ impl Machine<'_> {
             *self.natural = Some(n);
             return;
         }
-        // The main vertical list is the page's: tracked as a vertical list,
-        // and glue, kerns and penalties are discarded while the page is
-        // empty (tex.web § 1000).
+        // Glue, kerns and penalties are discarded while the page is empty (tex.web § 1000).
         let horizontal = match self.list_kind() {
             Some(h) => h,
             None if self.mode == Modes::VERTICAL => {
                 if self.page_empty() && matches!(item, Item::Glue(..) | Item::Kern(_) | Item::Penalty(_)) {
                     return self.save_discard(self.kp_of(&item, false).flatten());
                 }
-                // The page's first box: the interline glue before it is
-                // discarded too, no depth precedes it, and it takes
-                // `\topskip` glue (§ 1001).
+                // The page's first box also drops its interline glue and has no depth before it (§ 1001).
                 if fresh && matches!(item, Item::Box(_) | Item::Rule { .. }) {
                     (n.depth, n.prev_depth, n.first) = (Dim::exact(0), None, None);
                     n.para.top = Some(self.topskip());
@@ -238,10 +225,8 @@ impl Machine<'_> {
                 None => {}
             }
         }
-        // tex.web § 463: a running length is `null_flag`, which neither
-        // maximum in § 651 nor § 668 ever takes.
-        // tex.web § 1096: glue, a kern, a penalty or a whatsit makes the
-        // paragraph not null.
+        // A running length is `null_flag`, which no maximum in § 651 or § 668 takes (§ 463).
+        // Glue, a kern, a penalty or a whatsit makes the paragraph not null (§ 1096).
         if horizontal && matches!(item, Item::Glue(..) | Item::Kern(_) | Item::Penalty(_) | Item::Node(_)) {
             n.prior = false;
         }
@@ -251,8 +236,7 @@ impl Machine<'_> {
             Some(None) => Some(Dim::ANY),
         };
         match item {
-            // Nothing, or a whatsit: the tail is the new item or the one
-            // that was there, so a last glue, kern or penalty is in doubt.
+            // Nothing or a whatsit: the tail is the new item or the old one, so a last glue, kern or penalty is in doubt.
             Item::Zero | Item::Mark(_) => {
                 // A mark or insertion would end the discarding (tex.web § 879).
                 n.para.awkward |= n.para.fresh;
@@ -269,8 +253,7 @@ impl Machine<'_> {
                     n.para.breakpoints = n.para.breakpoints.saturating_add(1);
                     n.para.awkward |= p.is_none_or(|p| p < 0);
                 }
-                // tex.web § 851: a penalty of -10000 or less forces a line
-                // break.
+                // tex.web § 851: a penalty of -10000 or less forces a break.
                 if let Some(p) = p.filter(|p| *p <= -10000 && self.mode == Modes::INTERNAL_VERTICAL) {
                     n.force(
                         i32::try_from(p).unwrap_or(i32::MIN),
@@ -296,18 +279,16 @@ impl Machine<'_> {
                 }
             }
             Item::Glue(w, spec) => {
-                // tex.web § 868: glue is a legal breakpoint only after a
-                // node that is not discardable, or after a kern.
-                // Any glue lets the next word be hyphenated (§ 866).
+                // tex.web § 868: glue breaks only after a non-discardable node or a kern.
+                // Any glue lets the next word hyphenate (§ 866).
                 let after = !matches!(n.tail[0], Last::Glue(..) | Last::Penalty(_) | Last::Empty);
                 if horizontal && !n.para.fresh {
                     if after {
                         n.para.breakpoints = n.para.breakpoints.saturating_add(1);
                     }
                     n.para.glued = true;
-                    // tex.web § 859: negative infinite stretch may make a
-                    // break pay; negative finite stretch, a line worse
-                    // than `set_line` bounds it.
+                    // tex.web § 859: negative infinite stretch may make a break pay. Negative finite
+                    // stretch makes a line worse, bounded by `set_line`.
                     n.para.awkward |= spec.is_none_or(|g| g.stretch.lo < 0);
                 }
                 let before = (n.along, n.depth, n.first);
@@ -354,13 +335,10 @@ impl Machine<'_> {
         *self.natural = Some(n);
     }
 
-    /// The node that ends a formula, `w` wide (tex.web § 1196): a
-    /// breakpoint where glue follows (§ 866), its width gone at a break
-    /// (§ 881) and discarded after one (§ 879), as an explicit kern's. A
-    /// formula that breaks at its own penalties (§ 761) or stretches
-    /// (`breaks` of them at most) is not followed: its breakpoints are
-    /// counted, and a penalty that may make a break pay makes the list
-    /// awkward.
+    /// The node ending a formula, `w` wide (tex.web § 1196). It is a breakpoint where glue
+    /// follows (§ 866), and its width goes at a break (§ 881) and is discarded after one (§ 879).
+    /// A formula that breaks at its own penalties (§ 761) or stretches is not followed: its
+    /// `breaks` are counted, and a penalty that may make a break pay makes the list awkward.
     pub(super) fn math_off(&mut self, w: Dim, breaks: u32, pieces: bool) {
         let Some(mut n) = *self.natural else { return };
         n.advance(true, w);
@@ -384,9 +362,8 @@ impl Machine<'_> {
         }
     }
 
-    /// One more place a formula may break or stretch at, given the stretch
-    /// and shrink of the glue there (`None`: not known): glue that is
-    /// negative or unknown can be anywhere.
+    /// One more place a formula may break or stretch, given the glue's stretch and shrink
+    /// (`None`: unknown). Negative or unknown glue can be anywhere.
     pub(super) fn more_breaks(count: u32, spec: Option<(Scaled, Scaled)>) -> u32 {
         match spec {
             Some((0, 0)) => count,
@@ -395,8 +372,7 @@ impl Machine<'_> {
         }
     }
 
-    /// Material of a stated size that need not be one box (a stub's): it ends no word
-    /// (tex.web § 899), so the line's breakpoints stay as counted.
+    /// Sized material that need not be one box (a stub): it ends no word (tex.web § 899).
     pub(crate) fn append_sized(&mut self, dims: [Dim; 3]) {
         let word = self.natural.map(|n| n.para.word());
         self.append_item(Item::Box(dims));
@@ -405,8 +381,7 @@ impl Machine<'_> {
         }
     }
 
-    /// Material whose breakpoints and penalties are not followed went onto
-    /// the line.
+    /// Material whose breaks and penalties are not followed.
     pub(super) fn unfollowed_breaks(&mut self) {
         if let Some(n) = &mut *self.natural {
             n.para.breakpoints = u32::MAX;
@@ -415,13 +390,11 @@ impl Machine<'_> {
         }
     }
 
-    /// tex.web § 1110 `unpackage`: the box's list goes onto the current
-    /// one.  `hpack` (§ 649) takes the largest height and depth, which the
-    /// box has whatever it was packed to; `vpack` (§ 668) the largest
-    /// width.  The sum along the list is followed only for an hbox of
-    /// boxes and rules packed naturally, recorded as its `first`, with
-    /// `solid` of them: § 1110 moves `tail` to the list's last, so the
-    /// tail is then known. Any other hbox adds its recorded sum along.
+    /// tex.web § 1110 `unpackage`: the box's list goes onto the current one. `hpack` (§ 649)
+    /// takes the largest height and depth, `vpack` (§ 668) the largest width. The sum along is
+    /// followed only for a naturally packed hbox of boxes and rules, recorded as its `first`
+    /// with `solid` of them: § 1110 moves `tail` to the last, so the tail is then known.
+    /// Any other hbox adds its recorded sum along.
     pub(super) fn unpackage(
         &mut self,
         state: BoxState,
@@ -461,9 +434,8 @@ impl Machine<'_> {
                 }
                 return;
             }
-            // Any other hbox: its items keep their natural widths (§ 1110
-            // moves the list, glue unset), so they add the sum along it
-            // that was recorded when it was packed.
+            // Any other hbox: § 1110 moves the list with glue unset, so its items keep their natural
+            // widths and add the sum recorded at packing.
             (BoxState::HBox, Some(true)) => {
                 self.end_word();
                 if let Some(n) = &mut *self.natural {
@@ -472,7 +444,7 @@ impl Machine<'_> {
                 let mut items = self.natural.and_then(|n| n.para.items);
                 self.append_item(Item::Box([first.unwrap_or(Dim::ANY), h, d]));
                 self.unfollowed_breaks();
-                // The recorded items themselves: the line breaker breaks them as TeX does.
+                // Recorded items: the line breaker breaks them as TeX does.
                 match list {
                     Some((list, _)) => list.iter().for_each(|&k| self.kp_push(&mut items, k)),
                     None => items = None,
@@ -481,10 +453,8 @@ impl Machine<'_> {
                     n.para.items = items;
                 }
             }
-            // A naturally packed list adds up to the box's height and
-            // depth, and begins with its recorded first box. § 1110 puts no
-            // interline glue above it and leaves `\prevdepth` as it was;
-            // the record takes the list's recorded items.
+            // A naturally packed vbox adds its height and depth and begins with its recorded first box.
+            // § 1110 puts no interline glue above it and keeps `\prevdepth`. Its record takes the items.
             (BoxState::VBox, Some(false)) => {
                 let size = if first.is_some() { [w, h, d] } else { [w, Dim::ANY, Dim::ANY] };
                 let Some(before) = *self.natural else { return self.append_item(Item::Box(size)) };
@@ -518,11 +488,10 @@ impl Machine<'_> {
         }
     }
 
-    /// Interword glue (tex.web §§ 1041-1044): `\spaceskip` or the font's
-    /// space/stretch/shrink, scaled by the space factor unless it is 1000,
-    /// and at 2000 or more `\xspaceskip` or that plus the font's extra space.
-    /// A control space takes the first (§ 1045). Where the space factor is
-    /// not known, the width is known only if both choices agree.
+    /// Interword glue (tex.web §§ 1041-1044): `\spaceskip`, or the font's space, stretch and shrink
+    /// scaled by the space factor unless it is 1000. At 2000 or more, `\xspaceskip` or that plus
+    /// the font's extra space. A control space takes the first (§ 1045). With an unknown space
+    /// factor the width is known only if both choices agree.
     pub(crate) fn space_glue(&mut self, control: bool) -> (Option<Scaled>, Option<crate::engine::value::Glue>) {
         use crate::engine::value::{Glue, Stretch};
         let factor = self.natural.and_then(|n| n.space_factor);
@@ -562,13 +531,11 @@ impl Machine<'_> {
         }
     }
 
-    /// What a primitive that may put an item on the current list does to its
-    /// natural size before it is obeyed. Primitives that scan their size
-    /// first (kerns, penalties, glue, rules, boxes) add it once they have.
+    /// Adjusts the natural size before a primitive that may put an item on the list is obeyed.
+    /// Primitives that scan their size first (kerns, penalties, glue, rules, boxes) add it after.
     pub(crate) fn natural_before(&mut self, p: Primitive, by: Sym, at: Span) {
         use crate::engine::builtins::{PdfOp, Syntax, Typeset};
-        // tex.web § 1113 `append_italic_correction`: `\/` is a kern, not
-        // nothing, so it may not be passed over as a zero-size command.
+        // tex.web § 1113: `\/` is a kern, not nothing, so it is no zero-size command.
         if p == Primitive::Command(Syntax::Nothing) {
             let name = self.name(self.env.identity(by));
             let (cr, crcr, span, omit) = (name == "cr", name == "crcr", name == "span", name == "omit");
@@ -589,14 +556,13 @@ impl Machine<'_> {
                 self.align_cell(true);
                 self.template_next_cell(true, at);
             }
-            // tex.web §§ 1126, 1129: an `\omit` a cell's start did not take
-            // (§ 788) is misplaced, where satex ran the cell's template.
+            // tex.web §§ 1126, 1129: an `\omit` the cell start did not take (§ 788) is misplaced.
+            // satex ran the template instead.
             if omit && (!self.env.in_alignment() || self.templated() && !self.may_peek()) {
                 return self.misplaced(Token::new(Tok::Cs(by), at));
             }
         }
-        // `\pdfrefximage` adds its box once its number is read, and so do
-        // `\mathchar` and `\delimiter` their atom in inline math.
+        // These add once their number is read: `\mathchar` and `\delimiter` as an atom in inline math.
         if p == Primitive::Command(Syntax::Number)
             && (matches!(self.name(self.env.identity(by)), "pdfrefximage" | "mathaccent" | "radical")
                 || self.math_char_command(by).is_some())
@@ -626,9 +592,8 @@ impl Machine<'_> {
             // These can't be `\immediate`, so they always add a whatsit.
             Primitive::Pdf(PdfOp::Literal | PdfOp::Special)
             | Primitive::Command(Syntax::PdfColorStack | Syntax::PdfStartLink | Syntax::Whatsit) => Item::Node(9),
-            // tex.web §§ 732, 1171: `\nonscript` is glue of no size in math,
-            // which cancels the next glue in script styles; elsewhere it is
-            // "Missing $" (§ 1046).
+            // tex.web §§ 732, 1171: `\nonscript` is sizeless glue in math, cancelling the next glue in
+            // script styles. Elsewhere it is "Missing $" (§ 1046).
             Primitive::Command(Syntax::NonScript)
                 if self.math_followed() && crate::engine::umath::size_style(self.math_style()) == 2 =>
             {
@@ -640,12 +605,10 @@ impl Machine<'_> {
             _ if self.appends_nothing(p) => return,
             // otherwise a file operation is a whatsit (tex.web §§ 1350-1352)
             Primitive::Write | Primitive::Command(Syntax::OpenOut | Syntax::CloseOut) => Item::Node(9),
-            // LuaTeX's `\pdfextension` (literal, colorstack, obj, …) adds a whatsit or nothing
-            // (LuaTeX manual § 3.2.2): no size either way.
+            // LuaTeX's `\pdfextension` adds a whatsit or nothing (LuaTeX manual § 3.2.2): no size.
             Primitive::Pdf(PdfOp::Object | PdfOp::Resources | PdfOp::Extension) => Item::Zero,
-            // What a command appends has no size, except for math material
-            // and images and forms placed as boxes (tex.web § 1058, the
-            // pdfTeX, XeTeX and LuaTeX manuals).
+            // Commands append no size, except math material and images or forms placed as boxes
+            // (tex.web § 1058; pdfTeX, XeTeX and LuaTeX manuals).
             Primitive::Command(Syntax::Fraction { .. }) if self.mode.within(Modes::ANY_MATH) => {
                 return self.math_fraction(by);
             }
@@ -678,9 +641,8 @@ impl Machine<'_> {
         self.append_item(item);
     }
 
-    /// A character typeset in the current font (tex.web §§ 1034-1040): it
-    /// kerns or forms a `=:` ligature with the character before it in the
-    /// same word, or with the font's left boundary at the word's start.
+    /// A character in the current font (tex.web §§ 1034-1040): it kerns or forms a `=:` ligature
+    /// with the previous character of its word, or with the font's left boundary at the word's start.
     /// Other ligatures, missing characters and native fonts are not followed.
     pub(crate) fn append_char(&mut self, c: u32) {
         self.append_chars(c, (1, 1))
@@ -691,8 +653,7 @@ impl Machine<'_> {
     pub(crate) fn append_chars(&mut self, c: u32, count: (u32, u32)) {
         self.spaces_followed();
         self.material = MATERIAL | BOXED;
-        // The lines a paragraph breaks into are boxes, so a character set
-        // outside a box will reach the page.
+        // Lines a paragraph breaks into are boxes: a character outside a box reaches the page.
         self.touch_page();
         if self.natural.is_none() {
             return;
@@ -725,7 +686,7 @@ impl Machine<'_> {
                 let step = metrics.lig_kern(left, c, size);
                 step.filter(|s| !apart || matches!(s, crate::engine::tfm::LigKern::Kern(_)))
             }
-            // A word starts: it meets the font's left boundary first.
+            // A word starts at the font's left boundary.
             _ => {
                 self.end_word();
                 let Some(n) = self.natural.as_mut() else { return };
@@ -745,7 +706,7 @@ impl Machine<'_> {
         let settles = !matches!(step, Some(crate::engine::tfm::LigKern::Lig { .. }));
         let mut items = None;
         if settles {
-            // Nothing was written since this character read its font: the one before settles with it.
+            // Nothing written since this character read its font: the one before settles with it.
             self.settle_char_with(Some((font, &metrics, size, Some(&hyph))));
             items = self.natural.as_ref().map(|n| n.para.items);
             if let (Some(k), Some(items)) = (kern, items.as_mut()) {
@@ -765,8 +726,7 @@ impl Machine<'_> {
                 n.pushed(Last::Char(None));
                 n.ligature = Some(crate::engine::linebreak::lig_letter(crate::engine::linebreak::LIG_NONE, c));
             }
-            // The ligature takes the place of the character before it, so
-            // the tail is still the one node.
+            // The ligature replaces the character before it, so the tail is still one node.
             Some(crate::engine::tfm::LigKern::Lig { op: 0, char }) if metrics.has_char(char) => {
                 use crate::engine::linebreak::{LIG_NONE, LIG_OPEN, lig_letter};
                 let left = n.pending.map_or(0, |(_, l)| l);
@@ -778,8 +738,7 @@ impl Machine<'_> {
                 n.tail[0] = Last::Char(None);
                 n.ligature = Some(lig_letter(had, c));
             }
-            // The other ligature operations keep or repeat characters. The
-            // size of what they leave is not followed.
+            // Other ligature operations keep or repeat characters. Their size is not followed.
             Some(crate::engine::tfm::LigKern::Lig { .. }) => {
                 n.pending = None;
                 n.para.items = None;
@@ -806,9 +765,8 @@ impl Machine<'_> {
         }
     }
 
-    /// A character in a native font: it pends with the word, and each next one
-    /// kerns or ligates with it as [`crate::engine::native::Shaping::step`] says.
-    /// The word is one node to XeTeX, so line breaks in it are not followed.
+    /// A native-font character: it pends with the word, and each next one kerns or ligates with it
+    /// as [`crate::engine::native::Shaping::step`] says. XeTeX's word is one node, so its breaks are not followed.
     pub(super) fn native_char(&mut self, font: u32, shaping: &crate::engine::native::Shaping, c: u32) {
         use crate::engine::native::{LOOSE, Step};
         // tex.web § 1039: a character equal to `\hyphenchar` is followed by a discretionary.
@@ -857,8 +815,8 @@ impl Machine<'_> {
         *self.natural = Some(n);
     }
 
-    /// The pending glyph of a native word goes onto the list; where the word ends
-    /// (`flush`), XeTeX's width of it too. `false` where the pending font is no native one.
+    /// Puts the pending glyph of a native word on the list. `flush` ends the word and adds XeTeX's
+    /// width too. `false` if the pending font is not native.
     pub(super) fn native_settle(&mut self, flush: bool) -> bool {
         // A look without copying the list: most pending characters are in no native font.
         self.natural.touch();
@@ -895,11 +853,9 @@ impl Machine<'_> {
         true
     }
 
-    /// tex.web §§ 1122-1125 `make_accent`: accent character `a` of the
-    /// current font, over the character that follows the assignments after
-    /// it (in the font they leave): as wide as that character, as high as
-    /// the accent raised by the difference to its font's x-height. With no
-    /// character after it, the accent is a character of its own.
+    /// tex.web §§ 1122-1125 `make_accent`: accent `a` of the current font, over the character that
+    /// follows the assignments after it. The accent is as wide as that character, raised by the
+    /// x-height difference of its font. Without such a character it is a character of its own.
     pub(crate) fn make_accent(&mut self, a: Option<i64>) {
         self.end_word();
         let a = a.and_then(|a| u32::try_from(a).ok());
@@ -910,8 +866,7 @@ impl Machine<'_> {
             *self.natural = None;
         }
         let Some((f, a, ab)) = accent else {
-            // Whether there is an accent to set, or a character it takes,
-            // is not known: the rest is read as ordinary material.
+            // Accent or base unknown: the rest is read as ordinary material.
             if f.zip(a).is_none_or(|(f, a)| self.font_metrics(f).is_none_or(|m| m.has_char(a))) {
                 *self.natural = None;
             }
@@ -945,8 +900,8 @@ impl Machine<'_> {
         let (tail, [w, h, d]) = match base.flatten() {
             None => (Last::Char(Some((f, a))), [ab.width, ab.height, ab.depth]),
             Some((g, c, b)) => {
-                // § 1125: an accent not at the character's height is boxed
-                // and shifted, which packs it. The two kerns cancel.
+                // § 1125: an accent off the character's height is boxed and shifted, which packs it.
+                // The two kerns cancel.
                 let Some(x) = x else {
                     *self.natural = None;
                     return;
@@ -969,9 +924,8 @@ impl Machine<'_> {
         self.font_metrics(f)?.char_box(c, self.font_size(f)?)
     }
 
-    /// tex.web § 1123: the assignments after an accent, then the character
-    /// it goes over: `Some(None)` where none follows, `None` where that is
-    /// not known.
+    /// tex.web § 1123: the assignments after an accent, then the character it goes over.
+    /// `Some(None)`: none follows. `None`: not known.
     pub(super) fn accent_base(&mut self) -> Option<Option<(u32, Span)>> {
         use crate::engine::builtins::{Material, Primitive as P};
         loop {

@@ -13,14 +13,12 @@ impl Machine<'_> {
                 }
                 _ => self.append_item(Item::Unknown),
             },
-            // tex.web § 1110: `\unhbox` and `\unvbox` empty the register,
-            // the `copy` forms do not.
+            // tex.web § 1110: `\unhbox` and `\unvbox` empty the register; `copy` does not.
             Material::Unpackage { take } => {
                 let n = self.scan_box_number();
                 let mut dims = self.box_dims(n);
                 let first = self.box_dim_slot(n, "first");
-                // A vbox gives back its list at its natural size (§ 1110), whatever it was
-                // packed to: unknown where the list's size was not followed.
+                // A vbox gives back its list at its natural size (§ 1110), unknown where its size is not followed.
                 let natural = ["nh", "nd"].map(|which| self.box_dim_slot(n, which));
                 if natural[0].is_some() || first.is_some() && n.is_some_and(|k| self.box_state(k) == BoxState::VBox) {
                     dims = [dims[0], natural[0].unwrap_or(Dim::ANY), natural[1].unwrap_or(Dim::ANY)];
@@ -65,8 +63,7 @@ impl Machine<'_> {
                 } else if let (BoxState::VBox, true, Some(line)) = (state, empty, line)
                     && dims[0] == Dim::exact(line.map_or(0, |(w, ..)| w.max(0)))
                 {
-                    // tex.web § 1110: the line goes onto the empty list as it
-                    // is, with no interline glue; nothing, for an empty box.
+                    // tex.web § 1110: the line goes onto the empty list as it is, with no interline glue; nothing for an empty box.
                     if let (Some((w, h, d, ..)), Some(n)) = (line, &mut *self.natural) {
                         n.along = h;
                         n.depth = d;
@@ -79,8 +76,7 @@ impl Machine<'_> {
                         self.material = MATERIAL | BOXED;
                     }
                 } else if state == BoxState::VBox && line == Some(None) && self.list_kind() != Some(true) {
-                    // § 970: a split-off part ahead of the first box holds
-                    // whatsits and marks, no box.
+                    // § 970: a split-off part ahead of the first box holds whatsits and marks, no box.
                     self.append_item(Item::Zero);
                 } else if state != BoxState::Void {
                     // A list with no forced break brings none, whatever else it holds.
@@ -126,9 +122,8 @@ impl Machine<'_> {
                     }
                 }
             }
-            // tex.web § 463 `scan_rule_spec`: a `\vrule` is 0.4pt wide unless
-            // said otherwise, its height and depth running. An `\hrule` is
-            // 0.4pt high and nothing deep, its width running.
+            // tex.web § 463 `scan_rule_spec`: a `\vrule` is 0.4pt wide unless said otherwise,
+            // its height and depth running. An `\hrule` is 0.4pt high, nothing deep, its width running.
             Material::Rule { shown } => {
                 let [width, height, depth] = self.scan_rule_spec();
                 // A formula's list takes a `\vrule` as a line does (§ 1056).
@@ -158,8 +153,7 @@ impl Machine<'_> {
             }
             Material::Glue => {
                 let glue = self.scan_glue_hull(false);
-                // Positive glue in a line (`\quad` after a section number)
-                // is space on the page, as an interword space is.
+                // Positive glue in a line (`\quad` after a section number) is page space, as an interword space is.
                 if self.mode.meets(Modes::ANY_HORIZONTAL) && glue.width.lo > 0 {
                     self.note_text(' ', span);
                 }
@@ -661,8 +655,7 @@ impl Machine<'_> {
     pub(super) fn cell_ender(&self, token: Token) -> bool {
         match token.tok {
             Tok::Chr(_, Catcode::Tab) => true,
-            // Engine bookkeeping, as § 336's `\outer` check: not a read of
-            // the meaning.
+            // Engine bookkeeping, as § 336's `\outer` check: not a read of the meaning.
             Tok::Cs(sym) => match self.env.slot(sym).map(|b| &b.meaning) {
                 Some(Meaning::Char(_, Catcode::Tab) | Meaning::Primitive(Primitive::AlignTab)) => true,
                 Some(Meaning::Primitive(Primitive::Command(crate::engine::builtins::Syntax::Nothing))) => {
@@ -744,9 +737,9 @@ impl Machine<'_> {
     /// `\omit` drops the template, else its `u` part goes first (§ 791).
     pub(super) fn template_cell_start(&mut self, j: i64, t: Token, fresh: bool) {
         let omit = self.align_primitive(t) == Some("omit");
-        // § 324: `align_state` is zero where the `u` part ends, whatever
-        // braces it opened (LaTeX's `{\hfil…#` cells): the cell's text starts
-        // at the count past reading the `u` part, where `t` (it may be a `{`) is not read yet (§ 788).
+        // § 324: `align_state` is zero where the `u` part ends, whatever braces it
+        // opened (LaTeX's `{\hfil…#` cells). The cell's text starts at the count past
+        // the `u` part; `t` (it may be a `{`) is not read yet (§ 788).
         if !omit {
             self.unread(t);
         }
@@ -759,10 +752,9 @@ impl Machine<'_> {
                     base += Self::brace_balance(&u);
                     let below = self.input_depth();
                     self.push_tokens(u);
-                    // § 324: where the `u` list ends, `align_state` counts from there, whatever its
-                    // expansion read past it or put back (siunitx's cells peek and skip `{`): the
-                    // frame's depth, so that its end sets the base ([`Machine::u_part_ended`]); an
-                    // empty `u` pushes no frame and the static count stands
+                    // § 324: `align_state` counts from where the `u` list ends, whatever its expansion
+                    // read past it or put back (siunitx's cells peek and skip `{`). Its frame's depth
+                    // sets the base ([`Machine::u_part_ended`]); an empty `u` pushes none.
                     let depth = if self.input_depth() > below { self.input_depth() as i64 } else { 0 };
                     self.tpl_set("udepth", Value::Int(depth));
                 }
@@ -774,8 +766,7 @@ impl Machine<'_> {
         }
         self.tpl_set("omit", Value::Int(i64::from(omit)));
         // § 791: while the `u` list is read `align_state` is 1000000, so no `&` or `\cr`
-        // its expansion reads ends the cell (siunitx 3.2 defines `\cr` there); the base
-        // is set where the list ends ([`Self::u_part_ended`]).
+        // its expansion reads ends the cell (siunitx 3.2 defines `\cr` there).
         let reading_u = !omit && self.tpl_int("udepth") != 0;
         self.cell_base = (!omit).then_some(if reading_u { i64::MIN } else { base });
         self.tpl_set("cdepth", Value::Int(self.env.depth() as i64));
@@ -1032,9 +1023,8 @@ impl Machine<'_> {
                     Some(Last::Glue(..) | Last::Kern(_) | Last::Penalty(_) | Last::Char(_) | Last::Empty) => {
                         BoxState::Void
                     }
-                    // The list's only item is an hbox: the indent box
-                    // (tex.web § 1091) or one appended to an empty list. It
-                    // was the list's size, and the list is empty again.
+                    // The only item is an hbox (the indent box, § 1091, or one appended to an empty list):
+                    // it was the list's size, and the list is empty again.
                     Some(Last::Box) if self.list_kind() == Some(false) => {
                         let mut n = self.natural.expect("tail read");
                         let Some(line @ (w, h, d, _, sum)) = n.line else {
@@ -1171,10 +1161,8 @@ impl Machine<'_> {
                     BoxState::Void => BoxState::Void,
                     _ => BoxState::Unknown,
                 };
-                // tex.web §§ 970-977: a vbox of one line or nothing has no
-                // legal breakpoint but its end, so `vert_break` splits all
-                // of it off, packed to the height asked for, and the
-                // register is void.
+                // tex.web §§ 970-977: a vbox of one line or nothing has no breakpoint but its end,
+                // so `vert_break` splits all of it off, packed to the requested height; the register is void.
                 let max = self.dimen_parameter("splitmaxdepth").known();
                 // § 970: a page whose first box follows a whatsit breaks at
                 // its `\topskip` glue when that box does not fit: only what

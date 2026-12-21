@@ -49,32 +49,27 @@ pub enum Cond {
     VMode,
     HMode,
     InnerMode,
-    /// `\ifmmode`: math mode is entered by a math shift, so the groups
-    /// that are open say whether it is in force.
+    /// Math mode is entered by a math shift, so the open groups decide it.
     MathMode,
-    /// `\ifvoid`, `\ifhbox`, `\ifvbox`: they read a register number
-    /// (tex.web § 505), and the box contents are typesetting.
+    /// `\ifvoid`, `\ifhbox`, `\ifvbox`: a register number (tex.web § 505);
+    /// the box contents are typesetting.
     Box,
-    /// pdfTeX's `\ifpdfabsnum` and `\ifpdfabsdim` (LuaTeX's `\ifabsnum`,
-    /// `\ifabsdim`): `\ifnum`/`\ifdim` on absolute values.
+    /// pdfTeX's `\ifpdfabsnum`, `\ifpdfabsdim` (LuaTeX's `\ifabsnum`, `\ifabsdim`):
+    /// `\ifnum`/`\ifdim` on absolute values.
     AbsNum,
     AbsDim,
-    /// e-TeX's `\iffontchar⟨font⟩⟨number⟩`: whether the font has the
-    /// character (etex_man § 3.10).
+    /// e-TeX's `\iffontchar⟨font⟩⟨number⟩` (etex_man § 3.10).
     FontChar,
-    /// pdfTeX's `\ifincsname`: whether a `\csname` or `\ifcsname` is
-    /// scanning its name.
+    /// pdfTeX's `\ifincsname`: whether a `\csname` is scanning its name.
     InCsname,
     /// LuaTeX's `\ifcondition`: nothing where it is read, a conditional where one is skipped.
     Condition,
-    /// `\ifpdfprimitive⟨cs⟩` (`\ifprimitive`): whether the control sequence
-    /// still has the meaning of the primitive of that name.
+    /// `\ifpdfprimitive⟨cs⟩`: whether the control sequence still means the primitive.
     Primitive,
 }
 
 /// What an engine computes rather than stores: TeX's `last_item` commands
-/// (tex.web § 416) and their e-TeX and pdfTeX relatives (etex_man § 3; the
-/// pdfTeX manual), with the operands each reads.
+/// (tex.web § 416) and their e-TeX and pdfTeX relatives (etex_man § 3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum LastItem {
     Penalty,
@@ -113,10 +108,8 @@ pub enum LastItem {
     ShellEscape,
     LastXPos,
     LastYPos,
-    /// `\XeTeXversion`.
     XetexVersion,
-    /// `\luatexversion`: read-only, its value the real `luatex --version`
-    /// probed for the run rather than a constant table.
+    /// Read-only: the real `luatex --version` probed for the run, not a constant.
     LuatexVersion,
     /// XeTeX's font and glyph queries.
     Xetex(XeQuery),
@@ -126,9 +119,9 @@ pub enum LastItem {
     Resource,
 }
 
-/// XeTeX's queries of a font's OpenType and AAT tables (XeTeX reference,
-/// "Font-related primitives").  A TFM font answers at once and reads
-/// nothing past the font (xetex.web, `not_native_font_error`).
+/// XeTeX's OpenType and AAT table queries (XeTeX reference, "Font-related
+/// primitives"). A TFM font answers at once and reads nothing (xetex.web,
+/// `not_native_font_error`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum XeQuery {
     FontType,
@@ -230,9 +223,8 @@ impl XeQuery {
     }
 }
 
-/// Engine state assigned outside the table of equivalents (tex.web
-/// §§ 1242-1248, etex_man § 3): the page and paragraph registers, box
-/// dimensions, and e-TeX's penalty arrays.
+/// Engine state assigned outside the table of equivalents (tex.web §§ 1242-1248,
+/// etex_man § 3): page and paragraph registers, box dimensions, e-TeX's penalty arrays.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum Special {
     /// `\wd`, `\ht`, `\dp`: a box register's dimension.
@@ -282,10 +274,8 @@ pub enum FontParam {
     },
 }
 
-/// What a command the stomach obeys reads before it is done, when its
-/// effect is typesetting, output or diagnostics (tex.web part 49; the pdfTeX
-/// manual).
-/// LuaTeX manual, "Math": see [`Syntax::UMath`].
+/// What a stomach command reads before it is done, when its effect is typesetting,
+/// output or diagnostics (tex.web part 49; the pdfTeX manual). LuaTeX's math: [`Syntax::UMath`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum UMath {
     /// `\Usuperscript`, `\Usubscript`: `^` and `_`.
@@ -757,11 +747,9 @@ impl CodeTable {
     }
 }
 
-/// The primitives whose text goes to the PDF writer: pdfTeX's `\pdfliteral`
-/// and `\pdfobj` (pdfTeX manual, "PDF objects", "Literals"), LuaTeX's
-/// `\pdfextension` (LuaTeX manual § 3.2.2) and `\special`, which
-/// dvipdfmx and XeTeX read as `pdf:` commands (dvipdfmx manual, "PDF
-/// specials").
+/// The primitives whose text goes to the PDF writer: pdfTeX's `\pdfliteral` and
+/// `\pdfobj` (pdfTeX manual, "PDF objects"), LuaTeX's `\pdfextension` (LuaTeX manual
+/// § 3.2.2), and `\special`, which dvipdfmx and XeTeX read as `pdf:` commands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum PdfOp {
     Literal,
@@ -775,10 +763,9 @@ pub enum PdfOp {
     Resources,
 }
 
-/// What a typesetting primitive scans before the material it sets.  It
-/// matters when a token list is read as text rather than set: hyperref drops
-/// the primitive from a PDF string and takes the value it scans with it
-/// (hyperref.sty, `\HyPsd@CheckCatcodes`).
+/// What a typesetting primitive scans before the material it sets. It matters when
+/// a token list is read as text: hyperref drops the primitive and the value it scans
+/// from a PDF string (hyperref.sty, `\HyPsd@CheckCatcodes`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum Typeset {
     /// Boxes, rules and the glue orders: nothing precedes the material.
@@ -794,9 +781,8 @@ pub enum Typeset {
     Delimiter,
 }
 
-/// What a token held back waits for.  tex.web § 265 makes `\aftergroup` and
-/// `\afterassignment` two commands, so a copy such as `\tex_aftergroup:D`
-/// carries which one it is and not the name it was reached through.
+/// What a token held back waits for. tex.web § 265 makes `\aftergroup` and
+/// `\afterassignment` two commands, so a copy such as `\tex_aftergroup:D` carries which one it is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum Deferred {
     /// `\aftergroup`: the end of the current group (tex.web § 326).
@@ -822,9 +808,8 @@ pub enum Primitive {
     /// What a token behind `\noexpand`'s `dont_expand` marker means to
     /// `\ifx` (tex.web § 358): `relax` with `no_expand_flag`.
     DontExpand,
-    /// satex's own marker where skipping for a conditional begun in another
-    /// file reached this file's text: the path that skips on as TeX does,
-    /// `nested` levels deep, and the one that ended the skip there.
+    /// satex's own marker where a skip begun in another file reached this file:
+    /// the path that skips on as TeX does, `nested` levels deep, and the one that ended it.
     SkipCrossing {
         nested: u8,
         to_fi: bool,
@@ -843,10 +828,9 @@ pub enum Primitive {
     /// `\unexpanded`: the group stands, and `\edef` stores it unexpanded
     /// (eTeX manual § 3.4).
     Reinject,
-    /// `\scantokens`: the group is written out as characters and read again
-    /// under the category codes now in force (eTeX manual § 3.9).
-    /// LuaTeX's `\scantextokens` (`text`) appends no `\endlinechar` to the
-    /// last line and no `\everyeof` (LuaTeX manual, "\scantextokens").
+    /// `\scantokens`: the group is written out as characters and read again under the
+    /// category codes now in force (eTeX manual § 3.9). LuaTeX's `\scantextokens` adds
+    /// no `\endlinechar` to the last line and no `\everyeof` (LuaTeX manual).
     ScanTokens {
         text: bool,
     },
@@ -900,14 +884,11 @@ pub enum Primitive {
     /// `\numexpr`, `\dimexpr`, `\glueexpr`, `\muexpr` (eTeX manual § 3.5).
     Expr(RegKind),
     Relax,
-    /// A primitive that only sets page material: a box, rule, glue, kern,
-    /// penalty (The TeXbook, chs. 11-14). satex does not build pages, so it
-    /// runs none of these; the distinction marks commands that contribute no
-    /// text.
+    /// A primitive that only sets page material (a box, rule, glue, kern, penalty;
+    /// The TeXbook, chs. 11-14). satex does not build pages, so these contribute no text.
     Typeset(Typeset),
-    /// LuaTeX's Lua interface and the catcode tables that come with it
-    /// (LuaTeX manual, "Lua related primitives", "Catcode tables");
-    /// [`crate::plugins::lua`] runs them.
+    /// LuaTeX's Lua interface and catcode tables (LuaTeX manual, "Lua related
+    /// primitives"); [`crate::plugins::lua`] runs them.
     Lua(LuaOp),
     /// A docstrip batch-file command, in the `.ins` file that drives the
     /// extraction of a `.dtx`.
@@ -917,9 +898,8 @@ pub enum Primitive {
     Accent,
     /// A primitive whose text goes to the PDF writer.
     Pdf(PdfOp),
-    /// LuaTeX's `\alignmark`/`\aligntab`, standing for `#`/`&` where a
-    /// definition or alignment is scanned (LuaTeX manual, "Macros"):
-    /// meanings of their own, so `\ifx` tells them apart.
+    /// LuaTeX's `\alignmark`/`\aligntab` stand for `#`/`&` where a definition or
+    /// alignment is scanned (LuaTeX manual, "Macros"); `\ifx` tells them apart.
     AlignMark,
     AlignTab,
     /// TeX's glue, muglue and token-list parameters (tex.web §§ 224, 230).
@@ -1094,13 +1074,13 @@ pub const XETEX: &str = "The XeTeX reference";
 pub const LUATEX: &str = "The LuaTeX reference manual";
 pub const DOCSTRIP: &str = "The docstrip manual";
 
-/// The manual of a command satex models with a primitive of its own, where that is not the LaTeX sources.
+/// The manual of a command satex models with a primitive of its own, where the LaTeX sources do not say.
 pub fn reference(p: Primitive) -> Option<&'static str> {
     matches!(p, Primitive::Docstrip(_)).then_some(DOCSTRIP)
 }
 
-/// The manual of the primitive `name` under `engine`: Knuth's TeX or eTeX where it is theirs, else that engine's own,
-/// which describes what it took over from another.
+/// The manual of the primitive `name` under `engine`: Knuth's TeX or eTeX where it is theirs,
+/// else that engine's own, which says what it took over from another.
 pub fn manual(name: &str, engine: Engine) -> &'static str {
     match engine {
         _ if ETEX_PRIMITIVES.contains(&name) => ETEX,
@@ -1111,8 +1091,7 @@ pub fn manual(name: &str, engine: Engine) -> &'static str {
     }
 }
 
-/// The primitive `name` stands for: itself, or the one a `\let` copy has the meaning of. `None` for a command that is
-/// no engine's.
+/// The primitive `name` stands for: itself, or the one a `\let` copy means. `None` for a command no engine has.
 pub fn primitive_of(name: &str, p: Primitive, engine: Engine) -> Option<&'static str> {
     let names = primitive_names(engine);
     match names.get_key_value(name) {
@@ -1121,10 +1100,9 @@ pub fn primitive_of(name: &str, p: Primitive, engine: Engine) -> Option<&'static
     }
 }
 
-/// What a command consumes, as `min` and `max` arguments; `None` for a max
-/// means it depends on what follows, as `\halign` and `\csname` do.  A
-/// command that dispatches on a star or the next character takes one more
-/// than its body shows (usrguide "Commands with *-forms").
+/// What a command consumes, as `min` and `max` arguments; `None` max means it depends
+/// on what follows (`\halign`, `\csname`). A command that dispatches on a star or the
+/// next character takes one more than its body shows (usrguide "Commands with *-forms").
 pub fn takes(p: Primitive) -> (u8, Option<u8>) {
     use Primitive as P;
     match p {
@@ -1143,9 +1121,8 @@ pub fn takes(p: Primitive) -> (u8, Option<u8>) {
 }
 
 /// Whether the gullet expands this primitive (tex.web § 366): conditionals,
-/// `\csname`, the convert commands, `\expandafter`, `\noexpand`, eTeX
-/// re-injections. Everything else is stomach material an `\edef` body keeps
-/// unrun.
+/// `\csname`, the convert commands, `\expandafter`, `\noexpand`, eTeX re-injections.
+/// Anything else is stomach material an `\edef` body keeps unrun.
 pub fn gullet(p: Primitive) -> bool {
     use Primitive as P;
     matches!(
@@ -1169,9 +1146,8 @@ pub fn gullet(p: Primitive) -> bool {
     )
 }
 
-/// Whether `p` is a primitive of the engine rather than a command satex
-/// models: the kernel is free to redefine the former, as latex.ltx does
-/// `\end`, and satex must not put it back.
+/// Whether `p` is an engine primitive rather than a command satex models. The kernel may
+/// redefine the former, as latex.ltx does `\end`, and satex must not put it back.
 pub fn engine_primitive(p: Primitive) -> bool {
     reference(p).is_none()
 }
@@ -1238,11 +1214,10 @@ pub fn expandable(p: Primitive) -> bool {
     )
 }
 
-/// What `\pdfstringdef` makes of a primitive the gullet left standing:
-/// `None` when it contributes text, otherwise the value it scans (dropped
-/// with it). hyperref strips every unexpandable token from the string it
-/// builds, scanning past `\penalty`/`\kern`/`\hskip`'s operand (hyperref.sty,
-/// `\HyPsd@CheckCatcodes`). A box's contents are tokens of their own and stay.
+/// What `\pdfstringdef` makes of a primitive the gullet left standing: `None`
+/// when it contributes text, else the value it scans (dropped with it).
+/// hyperref strips unexpandable tokens, scanning past `\penalty`/`\kern`/`\hskip`'s
+/// operand (hyperref.sty, `\HyPsd@CheckCatcodes`). A box's contents stay.
 pub fn pdf_string_skip(p: Primitive) -> Option<Typeset> {
     match p {
         Primitive::Typeset(scan) => Some(scan),
@@ -1253,10 +1228,9 @@ pub fn pdf_string_skip(p: Primitive) -> Option<Typeset> {
     }
 }
 
-/// Whether a primitive is one of TeX's assignments — a case of
-/// `prefixed_command` (tex.web § 1211) rather than of `main_control`. These
-/// are what `\afterassignment` waits for. `\afterassignment` itself is not
-/// one, so a second one overwrites the first token instead of releasing it.
+/// Whether a primitive is an assignment (a case of `prefixed_command`, tex.web
+/// § 1211), which `\afterassignment` waits for. `\afterassignment` itself is
+/// not one, so a second one overwrites the first token instead of releasing it.
 pub fn assignment(p: Primitive) -> bool {
     use Primitive as P;
     matches!(
@@ -1283,9 +1257,8 @@ pub fn assignment(p: Primitive) -> bool {
     )
 }
 
-/// The ε-TeX primitives (etex_man § 3), and `\tracingstacklevels`, which
-/// TeX Live gave every engine but Knuth's TeX: what `tex` lacks of the
-/// names registered below for every engine (doc/primitive-facts.md).
+/// The ε-TeX primitives (etex_man § 3) and `\tracingstacklevels`, which TeX Live
+/// gave every engine but Knuth's TeX (doc/primitive-facts.md).
 pub const ETEX_PRIMITIVES: &[&str] = &[
     "TeXXeTstate",
     "beginL",
@@ -1356,14 +1329,12 @@ pub const ETEX_PRIMITIVES: &[&str] = &[
     "widowpenalties",
 ];
 
-/// ε-TeX's TeX--XeT and `\tracingstacklevels`, registered below for every
-/// eTeX engine, which LuaTeX does not have: its directions are
-/// `\textdirection` and the rest (LuaTeX manual, "Directions"), and
-/// LuaTeX 1.17 has no `\tracingstacklevels` (doc/primitive-facts.md).
+/// ε-TeX's TeX--XeT and `\tracingstacklevels`, which LuaTeX lacks: its
+/// directions are `\textdirection` and the rest (LuaTeX manual, "Directions"),
+/// and LuaTeX 1.17 has no `\tracingstacklevels` (doc/primitive-facts.md).
 const NOT_IN_LUATEX: &[&str] = &["TeXXeTstate", "beginL", "beginR", "endL", "endR", "tracingstacklevels"];
 
-/// The catalog without the primitives the installed engine lacks: an older
-/// engine misses the newer ones (`\partokenname` came with TeX Live 2022).
+/// The catalog without what the installed engine lacks (`\partokenname` came with TeX Live 2022).
 pub fn initial_meanings(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
     let mut table = catalog(it, engine);
     let absent = absent_primitives(engine, |_, ask| ask());
@@ -1373,9 +1344,9 @@ pub fn initial_meanings(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meani
     table
 }
 
-/// The catalog names the installed `engine` does not define, asked once per
-/// engine with `\ifcsname` in an INITEX run.  Empty without the binary. `kept` answers the
-/// text of that run, from a cache or by making it: it takes longer than loading a kernel.
+/// The catalog names the installed `engine` lacks, asked once per engine with
+/// `\ifcsname` in an INITEX run. Empty without the binary. `kept` answers that
+/// run's text from a cache or by making it, which takes longer than a kernel load.
 pub(crate) fn absent_primitives(
     engine: Engine,
     kept: impl FnOnce(&str, &dyn Fn() -> Vec<String>) -> Vec<String>,
@@ -1607,30 +1578,23 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         put(it, n, P::Typeset(Typeset::Plain));
     }
 
-    // What follows was probed against the TeX Live 2026 binaries: a name is
-    // registered for an engine only where `\meaning` there reports the
-    // primitive itself.  doc/primitive-facts/*.tsv holds the TeX Live 2023
-    // engines; the few names newer than those are marked where they are
-    // registered.
+    // Probed against TeX Live 2026: a name is registered for an engine only where
+    // `\meaning` reports the primitive itself. doc/primitive-facts/*.tsv holds the
+    // TeX Live 2023 engines; newer names are marked where registered.
     if engine.has_pdftex_extensions() {
-        // pdftex manual, "Primitives" — the unprefixed extensions XeTeX and
-        // LuaTeX inherited with the rest of pdfTeX's front end.
+        // pdfTeX manual, "Primitives": unprefixed extensions XeTeX and LuaTeX inherited.
         put(it, "partokenname", P::Command(Syntax::Token));
         for n in ["synctex", "showstream"] {
             put(it, n, P::IntegerParameter);
         }
-        // pdftex manual, "\expanded": the argument is expanded and the
-        // result replaces it.  Leaving it unmodeled turns the braces into a
-        // group, and the kernel's `\use:e` idiom then leaks one open group
-        // per use.
+        // pdftex manual, "\expanded": the argument is expanded and replaces it.
+        // Unmodeled, the braces become a group, and the kernel's `\use:e` idiom leaks one per use.
         put(it, "expanded", P::Expanded);
     }
     if engine.has_pdftex() {
-        // `\pdfoutput` decides `\ifpdf` and every driver test built on it;
-        // its value comes from the output plugin (pdfTeX manual).
+        // `\pdfoutput` decides `\ifpdf` and every driver test; its value comes from the output plugin.
         put(it, "pdfoutput", P::IntegerParameter);
-        // pdfTeX's own integer and dimension parameters, and the kerning
-        // codes only it has (pdftex manual, "Primitives").
+        // pdfTeX's own integer and dimension parameters, and its kerning codes.
         for n in "pdfmajorversion pdfimageresolution pdfpkresolution pdfimagehicolor
             pdfimageapplygamma pdfgamma pdfimagegamma pdfinfoomitdate pdfomitcharset
             pdfsuppressptexinfo pdfptexuseunderscore pdfappendkern pdfprependkern pdfpagebox
@@ -1645,14 +1609,11 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         // `\pdfoptionpdfminorversion` is `\pdfminorversion` under an older
         // name: one parameter ([`primitive_aliases`]).
         put(it, "pdfoptionpdfminorversion", P::IntegerParameter);
-        // pdfTeX manual: `\pdfnobuiltintounicode` takes a font, not a
-        // number, so it belongs with `\pdfnoligatures` and the other
-        // per-font switches, not with the integer parameters above.
+        // Takes a font, not a number, so it sits with `\pdfnoligatures`, not the integer parameters.
         put(it, "pdfnobuiltintounicode", P::Command(Syntax::Font));
-        // pdfTeX manual: read-only "last" integers, not parameters; an
-        // assignment is an engine error, as with satex's own `LastItem`s.
-        // The value (0 until the run makes annotations/objects/forms/links)
-        // needs the PDF writer satex doesn't run, so it widens instead.
+        // pdfTeX manual: read-only "last" integers; an assignment is an engine error.
+        // The value (0 until the run makes annotations, objects, forms or links) needs
+        // the PDF writer satex does not run, so it widens.
         for n in "pdfretval pdflastannot pdflastobj pdflastxform pdflastximage
             pdflastximagepages pdflastximagecolordepth pdflastlink"
             .split_whitespace()
@@ -1669,9 +1630,8 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
     }
     matches!(engine, Engine::PdfTeX | Engine::XeTeX);
     if engine.has_unicode_math() {
-        // Unicode-math, randomness and `\primitive` extensions XeTeX and
-        // LuaTeX share (XeTeX reference; LuaTeX manual, "Math"): 21-bit math
-        // codes, class/family/slot given apart or packed in one number.
+        // Unicode math and `\primitive` extensions XeTeX and LuaTeX share: 21-bit math
+        // codes, class/family/slot apart or packed in one number.
         put(it, "Umathcode", P::Special(Special::UCode { math: true, num: false }));
         put(it, "Umathcodenum", P::Special(Special::UCode { math: true, num: true }));
         put(it, "Udelcode", P::Special(Special::UCode { math: false, num: false }));
@@ -1696,8 +1656,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         put(it, "suppressfontnotfounderror", P::IntegerParameter);
     }
     if engine.has_xetex() {
-        // XeTeX reference, "XeTeX primitives": the unprefixed forms of
-        // pdfTeX's string and file utilities, font and OpenType
+        // XeTeX reference: unprefixed forms of pdfTeX string and file utilities, OpenType
         // introspection, Unicode line breaking and picture inclusion.
         put(it, "Ucharcat", P::Convert(Convert::Uchar { catcode: true }));
         put(it, "strcmp", P::Convert(Convert::StrCmp));
@@ -1787,15 +1746,11 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         // LuaTeX replaced `\pdfoutput` with `\outputmode` (LuaTeX manual,
         // "Changes from pdfTeX").
         put(it, "outputmode", P::IntegerParameter);
-        // `\luatexversion` is the version times one hundred, which is what
-        // `ltluatex` and `iftex` test (LuaTeX manual, "Version information").
-        // It is read-only, like `\pdftexversion`, but its value varies across
-        // installs, so it is not a constant: `last_item` answers it from the
-        // real `luatex --version` probed for this run.
+        // `\luatexversion` is the version times one hundred, which `ltluatex` and
+        // `iftex` test (LuaTeX manual, "Version information"). Read-only, and varies
+        // by install, so `last_item` answers it from the probed `luatex --version`.
         put(it, "luatexversion", P::LastItem(LastItem::LuatexVersion));
-        // `\directlua{…}` and `\latelua{…}` take a general text holding Lua,
-        // not TeX (LuaTeX manual, "Lua related primitives"), and catcode
-        // tables are how Lua and TeX code agree on a regime ("Catcode tables").
+        // `\directlua{…}` and `\latelua{…}` take Lua text, not TeX (LuaTeX manual, "Lua related primitives").
         for (n, op) in [
             ("directlua", LuaOp::Direct),
             ("latelua", LuaOp::Late),
@@ -1916,9 +1871,8 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         // pdfTeX's `\ifpdfabsnum` and `\ifpdfabsdim` renamed.
         put(it, "ifabsnum", P::If(Cond::AbsNum));
         put(it, "ifabsdim", P::If(Cond::AbsDim));
-        // LuaTeX manual, "TeX and LuaTeX primitives": its own integer,
-        // dimension and glue parameters.  The range-checked and read-only
-        // ones among them are in [`limit`], which decides what a write does.
+        // LuaTeX's own integer, dimension and glue parameters. Range-checked or
+        // read-only ones are in [`limit`].
         for n in "automatichyphenpenalty explicithyphenpenalty exceptionpenalty
             hyphenpenaltymode automatichyphenmode compoundhyphenmode breakafterdirmode
             discretionaryligaturemode draftmode firstvalidlanguage fixupboxesmode
@@ -1981,9 +1935,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         put(it, "lastnamedcs", P::LastNamedCs);
     }
 
-    // The engine primitives in full: each one's own kind, which says what it
-    // reads and what it does (tex.web parts 49 and 30; etex_man § 3; the
-    // pdfTeX manual).
+    // The engine primitives: each one's kind, which says what it reads and does (tex.web parts 49 and 30; etex_man § 3).
     for n in "abovedisplayshortskip abovedisplayskip baselineskip belowdisplayshortskip
         belowdisplayskip leftskip lineskip parfillskip parskip rightskip spaceskip
         splittopskip tabskip topskip xspaceskip"
@@ -2354,12 +2306,10 @@ const MATH_CLASS_UNIT: i64 = MATH_SLOT_MASK + 1;
 /// The place its family sits at, just above the three class bits.
 const MATH_FAMILY_UNIT: i64 = MATH_CLASS_UNIT * 8;
 
-/// What an engine stores for an assigned math code. XeTeX keeps whatever was
-/// written. LuaTeX splits it into family, class and character and stores it
-/// recomposed (LuaTeX manual, "Math"), with family/class from a division that
-/// truncates towards zero, so a negative code comes back changed:
-/// `-2147483647` is stored as `-2145386495`. Non-negative codes are unchanged
-/// under either engine.
+/// What an engine stores for an assigned math code. XeTeX keeps it as written. LuaTeX
+/// splits it into family, class and character and recomposes it (LuaTeX manual, "Math"),
+/// dividing towards zero, so a negative code comes back changed: `-2147483647` becomes
+/// `-2145386495`. Non-negative codes are unchanged under either engine.
 fn recompose_math_code(code: i64, engine: Engine) -> i64 {
     if engine != Engine::LuaTeX {
         return code;
@@ -2368,9 +2318,8 @@ fn recompose_math_code(code: i64, engine: Engine) -> i64 {
     family * MATH_FAMILY_UNIT + class * MATH_CLASS_UNIT + (code & MATH_SLOT_MASK)
 }
 
-/// XeTeX and LuaTeX keep one math code per character, packed as a family, a
-/// class and a character (XeTeX reference; LuaTeX manual, "Math").  TeX82's
-/// fifteen-bit code goes into the same table, so it is packed on the way in.
+/// XeTeX and LuaTeX keep one math code per character, packed as family, class and
+/// character (XeTeX reference; LuaTeX manual, "Math"). TeX82's fifteen-bit code is packed on the way in.
 pub fn pack_math_code(code: i64, engine: Engine) -> i64 {
     if !engine.has_unicode_math() {
         return code;
@@ -2388,11 +2337,9 @@ pub fn math_code_is_active(code: i64, engine: Engine) -> bool {
     code == pack_math_code(MATH_CLASSIC_ACTIVE, engine)
 }
 
-/// The class, family and character `\meaning` shows for a packed math code;
-/// the two engines split it apart differently. XeTeX takes the three as
-/// bits. LuaTeX divides truncating towards zero, so a negative code loses
-/// the borrow and shows a class one above its bits: `-14680063` is
-/// `"2"FF"000001`, not `"1"FF"000001` (measured on TeX Live 2026).
+/// The class, family and character `\meaning` shows for a packed math code. XeTeX
+/// takes the three as bits. LuaTeX divides towards zero, so a negative code shows a
+/// class one above its bits: `-14680063` is `"2"FF"000001`, not `"1"FF"000001` (measured on TeX Live 2026).
 pub fn split_math_code(code: i64, engine: Engine) -> (i64, i64, i64) {
     let slot = code & MATH_SLOT_MASK;
     if engine != Engine::LuaTeX {
@@ -2402,9 +2349,8 @@ pub fn split_math_code(code: i64, engine: Engine) -> (i64, i64, i64) {
     (rest & 7, rest >> 3 & 0xff, slot)
 }
 
-/// What `\the\mathcode` gives for a packed code.  XeTeX reads it back as
-/// TeX82's, and gives 0 where it does not fit ("Extended mathchar used as
-/// mathchar"); LuaTeX hands the packed code over as it stands.
+/// What `\the\mathcode` gives for a packed code. XeTeX reads it as TeX82's and gives 0
+/// where it does not fit ("Extended mathchar used as mathchar"); LuaTeX hands the packed code over as it stands.
 pub fn read_math_code(code: i64, engine: Engine) -> i64 {
     if engine != Engine::XeTeX {
         return code;
@@ -2416,22 +2362,18 @@ pub fn read_math_code(code: i64, engine: Engine) -> i64 {
     if family > 0xf || slot > 0xff { 0 } else { class << 12 | family << 8 | slot }
 }
 
-/// What an engine does with a value a parameter will not take, and what a
-/// read gives before anything is assigned.  Every entry of [`limit`] was
-/// measured with `\showthe` on a real engine, not read off a manual.
+/// What an engine does with a refused value, and what a read gives before anything
+/// is assigned. Every [`limit`] entry was measured with `\showthe` on a real engine.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Limit {
-    /// The parameter takes `lo..=hi` and starts at `start`.  Anything else
-    /// is an error, after which `bad` is stored, or the old value stays
-    /// where there is none (tex.web §§ 1243, 1244).
+    /// The parameter takes `lo..=hi` and starts at `start`. Anything else is an error,
+    /// after which `bad` is stored, or the old value stays without one (tex.web §§ 1243, 1244).
     Range { start: i64, lo: i64, hi: i64, bad: Option<i64> },
     /// The parameter is read-only: a write is accepted and ignored, and a
     /// read always gives this value (LuaTeX manual, "Math").
     Fixed(i64),
-    /// A packed math code, whose engine decides both what it refuses and
-    /// what it stores.  An invalid one is an error and a recovery value is
-    /// stored: XeTeX's active marker where the low bits ask for it, zero
-    /// otherwise.
+    /// A packed math code: the engine decides what it refuses and stores. An invalid
+    /// one is an error; the recovery is XeTeX's active marker if the low bits ask for it, else zero.
     MathCode { engine: Engine },
 }
 
@@ -2451,8 +2393,7 @@ pub enum Taken {
 }
 
 impl Limit {
-    /// What a read gives before anything is assigned, where a parameter has
-    /// one of its own.  A code table has none: its default is per character.
+    /// What a read gives before any assignment, if the parameter has its own. A code table's default is per character.
     pub fn start(self) -> Option<i64> {
         match self {
             Limit::Range { start, .. } => Some(start),
@@ -2470,10 +2411,8 @@ impl Limit {
                 None => Taken::Old,
             },
             Limit::Fixed(_) => Taken::Old,
-            // Both engines check the low 21 bits alone, so a negative value
-            // whose character fits is taken.  XeTeX takes `0x1FFFFF` as the
-            // active marker and falls back to it for any other value that
-            // asks for it.  LuaTeX has no marker and falls back to zero.
+            // Both engines check only the low 21 bits, so a negative value whose
+            // character fits is taken. XeTeX falls back to its marker `0x1FFFFF`; LuaTeX to zero.
             Limit::MathCode { engine } => {
                 let active = engine == Engine::XeTeX;
                 let slot = value & MATH_SLOT_MASK;
@@ -2489,8 +2428,7 @@ impl Limit {
         }
     }
 
-    /// Every value the parameter can end up holding, which an assignment
-    /// satex could not pin down joins the old value with.
+    /// Every value the parameter can hold. An assignment satex cannot pin down joins the old value.
     pub fn reach(self) -> (i64, i64) {
         match self {
             Limit::Range { lo, hi, .. } => (lo, hi),
@@ -2522,16 +2460,14 @@ impl Limit {
     }
 }
 
-/// Whether the installed LuaTeX takes LuaTeX's math mode parameters as
-/// ordinary integer parameters: LuaTeX 1.22 and before do (probed). Where
-/// the release is not known, or newer, they read as fixed.
+/// Whether the installed LuaTeX takes its math mode parameters as ordinary integers
+/// (LuaTeX 1.22 and before, probed). Unknown or newer releases read them as fixed.
 fn lua_math_modes_assignable() -> bool {
     crate::plugins::lua::installed_version().is_some_and(|v| v <= 122)
 }
 
-/// The parameters an engine range-checks, refuses to change, or starts away
-/// from zero, and what it does with a value it will not take.  The ranges
-/// and the recovery values differ by engine, so the engine decides.
+/// The parameters an engine range-checks, refuses to change, or starts away from zero.
+/// Ranges and recovery values differ by engine, so the engine decides.
 pub fn limit(name: &str, engine: Engine) -> Option<Limit> {
     Some(match name {
         // tex.web § 1244: `\prevgraf` may not be negative.
@@ -2558,10 +2494,8 @@ pub fn limit(name: &str, engine: Engine) -> Option<Limit> {
         // tex.web § 1243 (`alter_aux`): "Bad space factor", after which the
         // engine goes on with 1000, which is also a fresh list's.
         "spacefactor" => Limit::Range { start: 1000, lo: 1, hi: 32767, bad: Some(1000) },
-        // XeTeX reference and LuaTeX manual, "Math": the packed form of a
-        // math code, which only XeTeX gives an active marker.  A
-        // `\Umathcharnumdef` takes the same packed code and recovers the
-        // same way.
+        // Packed math codes (XeTeX reference, LuaTeX manual "Math"); only XeTeX has an
+        // active marker. `\Umathcharnumdef` recovers the same way.
         "Umathcodenum" | "Umathcharnumdef" | "XeTeXmathcodenum" | "XeTeXmathcharnumdef"
             if engine.has_unicode_math() =>
         {
@@ -2571,12 +2505,10 @@ pub fn limit(name: &str, engine: Engine) -> Option<Limit> {
     })
 }
 
-/// Where an engine's INITEX starts an integer or dimension parameter that
-/// is not zero, beyond the TeX82 ones `Machine` sets (tex.web § 240) and the
-/// starts in [`limit`]; dimensions in sp.  Measured with `\showthe`
-/// (doc/primitive-facts/*.tsv, `initial_ini`).  LuaTeX's
-/// `\mathdefaultsmode` reads 0 in LuaTeX 1.17 and is a fixed 1 in the
-/// newer engines [`limit`] was measured on, so it stays there.
+/// Where an engine's INITEX starts a non-zero integer or dimension parameter (dimensions
+/// in sp), beyond the TeX82 ones `Machine` sets (tex.web § 240) and [`limit`]'s starts.
+/// Measured with `\showthe` (doc/primitive-facts/*.tsv, `initial_ini`). LuaTeX 1.17
+/// reads `\mathdefaultsmode` as 0, where newer engines fix it at 1, so it stays in [`limit`].
 pub fn initial(name: &str, engine: Engine) -> Option<i64> {
     const INCH: i64 = 4_736_287;
     Some(match name {
@@ -2619,20 +2551,16 @@ pub fn initial(name: &str, engine: Engine) -> Option<i64> {
 /// box takes no interline glue.
 pub const IGNORE_DEPTH: i64 = -1000 * 65536;
 
-/// A quantity the engine keeps outside the parameter table: the current
-/// list's own, or the page builder's.  Reading or writing one where its
-/// owner is not there is an error, so the answer is not what was assigned.
+/// A quantity kept outside the parameter table: the current list's, or the page
+/// builder's. Reading or writing one without its owner is an error, so no assigned value answers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Owned {
-    /// The current list's, readable and writable only while the mode is one
-    /// of `modes` (tex.web §§ 418, 1243). Elsewhere a read is "Improper" and
-    /// gives zero, and a write is `report_illegal_case`, which scans
-    /// nothing, so `=⟨value⟩` is left in the input. A list starts at
-    /// `fresh` (tex.web § 1083).
+    /// The current list's, usable only in one of `modes` (tex.web §§ 418, 1243). Elsewhere
+    /// a read gives zero ("Improper") and a write is `report_illegal_case`, scanning nothing
+    /// so `=⟨value⟩` stays in the input. A list starts at `fresh` (tex.web § 1083).
     List { modes: crate::engine::mode::Modes, fresh: i64 },
-    /// The page builder's (tex.web §§ 982, 986).  The write is an ordinary
-    /// assignment, but while the page is empty the read gives this instead
-    /// of what was assigned.
+    /// The page builder's (tex.web §§ 982, 986). A write is an ordinary assignment, but
+    /// while the page is empty the read gives this instead.
     PageSoFar { empty: i64 },
 }
 
@@ -2673,11 +2601,9 @@ pub fn is_expl3_name(name: &str) -> bool {
     name.contains(':') || name.starts_with("q_") || name.starts_with("s__")
 }
 
-/// Second spellings of a primitive, as (alias, primitive): `\meaning`
-/// shows the primitive's own name, as it does for a `\let` copy
-/// ([`crate::engine::env::Env::aliases`]).  XeTeX reference: `\XeTeXmathcode` is
-/// `\Umathcode`; pdfTeX manual: `\pdfoptionpdfminorversion` is
-/// `\pdfminorversion` (doc/primitive-facts.md).
+/// Second spellings of a primitive, as (alias, primitive). `\meaning` shows the
+/// primitive's own name, as for a `\let` copy ([`crate::engine::env::Env::aliases`]).
+/// E.g. XeTeX's `\XeTeXmathcode` is `\Umathcode` (doc/primitive-facts.md).
 pub fn primitive_aliases(engine: Engine) -> &'static [(&'static str, &'static str)] {
     const XETEX: &[(&str, &str)] = &[
         ("XeTeXmathcode", "Umathcode"),
@@ -2713,10 +2639,8 @@ pub fn known_bugs() -> &'static [(&'static str, &'static str)] {
     &[]
 }
 
-/// How faithfully satex models a primitive: generates
-/// `doc/wiki/primitive-coverage.md`. A primitive that scans its operands and
-/// drops their effect, with neither a widening marker nor a diagnostic, is a
-/// bug to fix, not a fourth verdict — [`verdict`] never returns one.
+/// How faithfully satex models a primitive (generates `doc/wiki/primitive-coverage.md`).
+/// A primitive that drops its operands' effect silently is a bug, not a verdict: [`verdict`] never returns one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Verdict {
     /// satex reproduces the engine's own behavior.
@@ -2748,12 +2672,8 @@ macro_rules! at {
     };
 }
 
-/// The verdict for a [`Primitive`] and why, from what `src/exec.rs`,
-/// `src/mode.rs` and `src/commands.rs` actually do with it. Grouped by
-/// sub-enum so a new case cannot be forgotten (exhaustive matches).
-/// tex.web § 1046: `Some(true)` for a primitive only math mode takes
-/// (`non_math`), `Some(false)` for one math mode refuses, by the name the
-/// engine gave it.
+/// tex.web § 1046: `Some(true)` for a primitive only
+/// math takes (`non_math`), `Some(false)` for one math refuses, by the engine's name.
 pub fn math_material(name: &str) -> Option<bool> {
     match name.strip_prefix("cramped").unwrap_or(name) {
         "mathchar" | "delimiter" | "radical" | "mathaccent" | "mathord" | "mathop" | "mathbin" | "mathrel"
@@ -2771,8 +2691,7 @@ pub fn math_material(name: &str) -> Option<bool> {
     }
 }
 
-/// Whether some primitive of `p`'s kind has [`math_material`]: one of another kind has none
-/// under any name, so the main loop asks no name for it.
+/// Whether some primitive of `p`'s kind has [`math_material`]. If none does, the main loop asks no name for it.
 pub fn math_kind(p: Primitive) -> bool {
     static KINDS: std::sync::OnceLock<Vec<std::mem::Discriminant<Primitive>>> = std::sync::OnceLock::new();
     let kinds = KINDS.get_or_init(|| {

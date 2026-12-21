@@ -1,6 +1,5 @@
-//! TeX's line breaker (tex.web §§ 813-890, Knuth-Plass) for a paragraph
-//! whose items, metrics and parameters are all known. Anything else keeps
-//! the line-count interval of [`crate::engine::mode`].
+//! TeX's line breaker (tex.web §§ 813-890, Knuth-Plass) for a paragraph with all items,
+//! metrics and parameters known. Anything else keeps the line-count interval of [`crate::engine::mode`].
 
 use crate::analysis::facts::LineEnd;
 use crate::analysis::machine::Machine;
@@ -14,15 +13,14 @@ use std::rc::Rc;
 /// One item of a paragraph's horizontal list, as `line_break` reads it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Kp {
-    /// A box, rule or character (`chr`: font and code; `lig`: a
-    /// ligature's letters, see [`lig_letter`]).
+    /// A box, rule or character (`chr`: font and code; `lig`: letters, see [`lig_letter`]).
     Box {
         w: Scaled,
         h: Scaled,
         d: Scaled,
         chr: Option<(u32, u32)>,
         lig: u32,
-        /// A line the line breaker set (§ 889): its list's natural width, which `\unhbox` adds.
+        /// A line set by the breaker (§ 889): its natural width, which `\unhbox` adds.
         line: Option<Scaled>,
     },
     /// Width, stretch and shrink, each with its order.
@@ -40,12 +38,10 @@ pub enum Kp {
     },
     Penalty(i64),
     Whatsit,
-    /// A discretionary with this pre-break box (none after a
-    /// `\hyphenchar`, § 1039), this many items after it as its replacement
-    /// (§ 145 `replace_count`) and this post-break box.
+    /// A discretionary: pre-break box (none after a `\hyphenchar`, § 1039), replaced item count
+    /// (§ 145 `replace_count`), post-break box.
     Disc(Option<Dims>, u8, Option<Dims>),
-    /// A mark of a class, its text by index in [`Arena::texts`] or a
-    /// [`VList`]'s texts (§ 141).
+    /// A mark of a class, its text by index into [`Arena::texts`] or a [`VList`] (§ 141).
     Mark(i64, u32),
 }
 
@@ -59,40 +55,36 @@ impl Kp {
             _ => 0,
         }
     }
-    /// § 148 `precedes_break` and characters: glue after it is a breakpoint.
+    /// § 148 `precedes_break`: glue after it is a breakpoint.
     fn non_discardable(self) -> bool {
         matches!(self, Kp::Box { .. } | Kp::Whatsit | Kp::Disc(..) | Kp::Mark(..))
     }
 }
 
-/// The recorded lists, hash-consed: a list is the id of its last node.
-/// Copies share the lists recorded before them (a checkpoint holds one).
+/// The recorded lists, hash-consed: a list is the id of its last node. Copies share older lists.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Arena {
     nodes: crate::fixed::Chunked<(Kp, u32, u32)>,
-    /// Per node: the characters the run had set when it was last pushed, so where a line breaks
-    /// in the text. A note, not part of the node: lists stay shared.
+    /// Per node: the characters set when it was last pushed, i.e. where a line breaks in the text.
+    /// Not part of the node, so lists stay shared.
     chars: crate::fixed::Chunked<u32>,
     index: crate::fixed::SharedMap<(Kp, u32), u32>,
-    /// Per list (the empty one first): the list a push onto it gave last. A run pushes
-    /// what it pushed before (a second pass, a repeated text), so the next push mostly
-    /// finds its node here, checked against the node, without the walk through `index`.
+    /// Per list: the node a push onto it gave last. A repeated push (a second pass, a repeated
+    /// text) finds its node here, checked, without the walk through `index`.
     next: crate::fixed::Chunked<u32>,
     pub(crate) texts: crate::fixed::Chunked<std::rc::Rc<[crate::engine::tex::Token]>>,
 }
 
 impl Arena {
-    /// `self` with every list `other` holds, each under `other`'s name: a run that goes on
-    /// from a state of the run that made `other` names every list that run made as it did,
-    /// and its own new ones past them. Lists are only ever asked for by name, so more of
-    /// them change nothing, short of the bound on their number (`most`, `limits.list_items`):
-    /// `None` where `other` holds over half of it, or is not `self` grown.
+    /// `self` with every list `other` holds, under `other`'s names, plus its own new ones past them.
+    /// Lists are asked for by name, so extra ones change nothing up to `most` (`limits.list_items`).
+    /// `None` where `other` holds over half of that bound, or is not `self` grown.
     pub(crate) fn grown(&self, other: &Arena, most: usize) -> Option<Arena> {
         let same = other.nodes.starts_with(&self.nodes) && other.texts.starts_with(&self.texts);
         (same && other.nodes.len() <= most / 2).then(|| other.clone())
     }
 
-    /// Whether `self` holds every list of `other` under the same name.
+    /// Whether `self` holds every list of `other` under the same names.
     pub(crate) fn holds(&self, other: &Arena) -> bool {
         self.nodes.starts_with(&other.nodes) && self.texts.starts_with(&other.texts)
     }
@@ -146,14 +138,14 @@ impl Machine<'_> {
         let Some(prev) = *items else { return };
         let chars = self.out.facts.text.at.len() as u32;
         let a = &mut self.kp;
-        // A list whose nodes a restored path no longer holds is not recorded any more.
+        // A list whose nodes a restored path no longer holds is dropped.
         let Some(len) = (prev == 0).then_some(0).or_else(|| a.nodes.get(prev as usize - 1).map(|n| n.2)) else {
             *items = None;
             return;
         };
         let full = a.nodes.len() >= self.cfg.limits.list_items;
         if full || len as usize >= self.cfg.limits.paragraph_items {
-            // This list (or every later one) is not recorded: said, with the setting to raise.
+            // This list (or every later one) is not recorded. Reported, with the setting to raise.
             let key = if full { "list_items" } else { "paragraph_items" };
             self.limit_reached(key, self.position_span());
             *items = None;
@@ -181,15 +173,14 @@ impl Machine<'_> {
                 id
             }
         };
-        // Only a new count unshares the chunk.
+        // Only a changed count unshares the chunk.
         if a.chars[id as usize - 1] != chars {
             a.chars[id as usize - 1] = chars;
         }
         *items = Some(id);
     }
 
-    /// tex.web §§ 656-657: the stretch and the shrink of the recorded list
-    /// `items`, per order.
+    /// tex.web §§ 656-657: the stretch and shrink of the recorded list `items`, per order.
     pub(crate) fn kp_glue(items: &[Kp]) -> [[Scaled; 4]; 2] {
         let mut total = [[0; 4]; 2];
         for k in items {
@@ -201,8 +192,7 @@ impl Machine<'_> {
         total
     }
 
-    /// `\unskip` and relatives take the recorded tail away where it is
-    /// the item `last` the list's tail says.
+    /// `\unskip` and relatives remove the recorded tail, if it is the item `last` names.
     pub(crate) fn kp_pop(
         &mut self,
         items: &mut Option<u32>,
@@ -250,9 +240,8 @@ impl Machine<'_> {
         out
     }
 
-    /// The lines the segment of `n` ending here breaks into, and the last
-    /// line's fitness class, where all is known.
-    /// `last`: at `\par` (§ 816), else at a forced break.
+    /// The lines the segment of `n` ending here breaks into, with the last line's fitness class,
+    /// where all is known. `last`: at `\par` (§ 816), else at a forced break.
     pub(crate) fn break_lines(&mut self, n: &Natural, last: bool) -> Option<(Vec<Broken>, u8)> {
         let p = n.para;
         if p.lost || p.rough && p.lines.1 > 0 {
@@ -272,7 +261,7 @@ impl Machine<'_> {
             breaks.push((at, params));
         }
         let mut items = self.kp_list(p.items?);
-        // § 826: said once a paragraph, and the break goes on with the shrinkage finite.
+        // § 826: reported once per paragraph; the break goes on with the shrink made finite.
         let infinite = items.iter_mut().filter_map(|k| finite_shrink(k).then_some(())).count();
         if (infinite > 0 || skips[0] || skips[1] || last && skips[2])
             && let Some((_, at)) = self.file_call
@@ -282,7 +271,7 @@ impl Machine<'_> {
         }
         let first = p.lines == (0, 0);
         let start = if first { 0 } else { skip_discardable(&items, 0) };
-        // The summary must agree with the recorded list.
+        // The summary must match the recorded list.
         let (w, h, d) = items[start..].iter().fold((0, 0, 0), |(w, h, d), k| {
             let (kh, kd) = if let Kp::Box { h, d, .. } = k { (*h, *d) } else { (0, 0) };
             (w + k.width(), h.max(kh), d.max(kd))
@@ -305,8 +294,8 @@ impl Machine<'_> {
         Some((b.lines, b.fit))
     }
 
-    /// The lines a paragraph on no enclosing horizontal list broke into go into
-    /// [`crate::analysis::facts::Text::lines`], `None` as one not known.
+    /// The lines of a paragraph outside any horizontal list go into [`crate::analysis::facts::Text::lines`].
+    /// `None`: not known.
     pub(crate) fn note_line_ends(&mut self, ends: Option<Vec<(u32, LineEnd)>>) {
         if self.in_inner_list() {
             return;
@@ -321,9 +310,8 @@ impl Machine<'_> {
     }
 }
 
-/// What `line_break` reads of the engine beyond the list: codes, fonts and the
-/// hyphenation tables in force. The machine answers from its state, a plugin
-/// from a finished run's.
+/// What `line_break` reads beyond the list: codes, fonts and hyphenation tables. The machine
+/// answers from its state, a plugin from a finished run's.
 pub(crate) trait Tables {
     /// `\lccode`, `None` unknown.
     fn lower(&mut self, c: u32) -> Option<i64>;
@@ -355,8 +343,8 @@ impl Tables for Machine<'_> {
     }
 }
 
-/// The parameters `line_break` reads (tex.web §§ 236-247), all known, with
-/// `\looseness` 0 and `\lastlinefit` 0 or less: the breaker follows no other.
+/// The parameters `line_break` reads (tex.web §§ 236-247), all known, with `\looseness` 0 and
+/// `\lastlinefit` 0 or less. Other values are not followed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Params {
     /// The width of every line (`\hsize`, or a uniform `\parshape`).
@@ -405,10 +393,9 @@ impl Params {
     }
 }
 
-/// What [`line_break`] made: the lines, the last one's fitness class, the
-/// list it broke (hyphenated in the second pass), and where it put each
-/// discretionary hyphen: its index, the index of the word's first letter in
-/// the list it was given and the letters of the word before it.
+/// What [`line_break`] made: the lines, the last line's fitness class, the list it broke (hyphenated
+/// in the second pass), and each discretionary hyphen: its index, its word's first letter's index and
+/// the word's letters before it.
 pub(crate) struct Breaking {
     pub lines: Vec<Broken>,
     pub fit: u8,
@@ -416,8 +403,8 @@ pub(crate) struct Breaking {
     pub points: Vec<(usize, usize, usize)>,
 }
 
-/// tex.web §§ 813-890 `line_break` of `items` from `start` (past a forced
-/// break, the line before of fitness `fit0`), at `\par` when `last`.
+/// tex.web §§ 813-890 `line_break` of `items` from `start` (past a forced break, with the line
+/// before at fitness `fit0`), at `\par` when `last`.
 pub(crate) fn line_break(
     mut items: Vec<Kp>,
     start: usize,
@@ -445,8 +432,7 @@ pub(crate) fn line_break(
     }
     let pass = Pass { width: p.width, bg, dem: p.dem, start, fit0, end_hyphenated: last };
     let done = |items, points, (lines, fit)| Breaking { lines, fit, items, points };
-    // § 863: a first pass without hyphenation, a second with, a third
-    // with `\emergencystretch`.
+    // § 863: a pass without hyphenation, one with it, one with `\emergencystretch`.
     if p.pretolerance >= 0
         && let Some(r) = pass.run(&items, p.pretolerance, false)
     {
@@ -467,15 +453,14 @@ type Placed = (usize, usize, usize);
 /// A discretionary's pre-break width, replaced items and post-break width.
 type Passed = (Dims, u8, Option<Dims>);
 
-/// §§ 894-918: the second pass's list, with a discretionary hyphen at
-/// each hyphenation point of each word after glue. `None` where a word
-/// is not followed exactly (ligatures not followed or with the hyphen,
+/// §§ 894-918: the second pass's list, with a discretionary hyphen at each hyphenation point of
+/// each word after glue. `None` where a word is not followed exactly (ligatures with the hyphen,
 /// boundary characters, unknown codes or patterns).
 fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option<(Vec<Kp>, Vec<Placed>)> {
     let (left, right) = t.mins();
     let tables = t.patterns();
     let mut out: Vec<Kp> = items[..start].to_vec();
-    // Discretionaries after an item, each with its word's first letter and the letters before it.
+    // Discretionaries after an item, with the word's first letter and the letters before it.
     let mut points: HashMap<usize, (Dims, (usize, usize))> = HashMap::new();
     // Discretionaries before an item: pre-break, replaced items, post-break.
     let mut passed: HashMap<usize, (Passed, (usize, usize))> = HashMap::new();
@@ -571,16 +556,14 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
             let Some(&Kp::Box { w, h, d, chr: Some((_, prev)), .. }) = items.get(k) else {
                 return None;
             };
-            // § 916: a left boundary program puts its own material
-            // at the start of the post-break text.
+            // § 916: a left boundary program puts material at the start of the post-break text.
             let first = letters_at(items.get(next)).and_then(|(_, l)| l)?[0];
             if m.left_boundary(first, z).is_some() {
                 return None;
             }
             let disc = if k == next {
-                // §§ 913-916, inside ligature `k`: its letters up to the
-                // point and the hyphen before the break, the rest after
-                // it, with its kern to the letter that follows.
+                // §§ 913-916, inside ligature `k`: its letters up to the point and the hyphen before
+                // the break, the rest after it, with its kern to the next letter.
                 let l = letters_at(items.get(k)).and_then(|(_, l)| l)?;
                 let cut = j - at.iter().position(|&x| x == k)?;
                 let mut pre_letters = l[..cut].to_vec();
@@ -605,11 +588,9 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                 let pre = ((pre.0.0 + hyphen_end, pre.0.1, pre.0.2), pre.1);
                 (pre.0, 1 + kern, Some(post))
             } else {
-                // § 909: a kern with the hyphen, or one with the next
-                // letter, passes the hyphen at this letter: the
-                // discretionary goes before it and replaces it and its
-                // kern (§§ 914-918), its pre-break text is the letter, the
-                // kern with the hyphen and the hyphen (§ 915).
+                // § 909: a kern with the hyphen, or with the next letter, passes the hyphen at this
+                // letter. The discretionary goes before it and replaces it and its kern (§§ 914-918).
+                // Its pre-break text is the letter, the kern with the hyphen, and the hyphen (§ 915).
                 let with_hyphen = match m.lig_kern(prev, hyf_char, z) {
                     None => None,
                     Some(LigKern::Kern(x)) => Some(x),
@@ -647,8 +628,8 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
     Some((out, placed))
 }
 
-/// §§ 906-911 `reconstitute`: `letters` set with their ligatures and kerns
-/// (only `=:` ligatures followed), and the last character.
+/// §§ 906-911 `reconstitute`: `letters` set with their ligatures and kerns (only `=:` followed),
+/// and the last character.
 fn reconstitute(m: &crate::engine::tfm::Metrics, z: Scaled, letters: &[u32]) -> Option<(Dims, u32)> {
     let (items, last) = set_letters(m, z, 0, letters)?;
     let dims = items.iter().fold((0, 0, 0), |(w, h, d), k| match *k {
@@ -658,9 +639,8 @@ fn reconstitute(m: &crate::engine::tfm::Metrics, z: Scaled, letters: &[u32]) -> 
     Some((dims, last))
 }
 
-/// `letters` of `font` as the main loop sets them (§§ 1034-1040): a box per
-/// character or `=:` ligature, its letters in `lig`, font kerns between; the
-/// last character. `None` for another ligature or a missing character.
+/// `letters` as the main loop sets them (§§ 1034-1040): a box per character or `=:` ligature, its
+/// letters in `lig`, font kerns between; the last character. `None` for another ligature or a missing character.
 pub(crate) fn set_letters(
     m: &crate::engine::tfm::Metrics,
     z: Scaled,
@@ -703,7 +683,7 @@ fn add(sums: &mut [i64; 6], k: Kp) {
     }
 }
 
-/// § 869: past a discretionary with a pre-break text, its replacement too.
+/// § 869: past a discretionary with a pre-break text, and its replacement too.
 fn after_break(items: &[Kp], e: usize) -> usize {
     match items.get(e) {
         Some(Kp::Disc(Some(_), r, _)) => e + 1 + usize::from(*r),
@@ -711,7 +691,7 @@ fn after_break(items: &[Kp], e: usize) -> usize {
     }
 }
 
-/// § 879: past a break, glue, penalties and explicit kerns go.
+/// § 879: after a break, glue, penalties and explicit kerns are discarded.
 fn skip_discardable(items: &[Kp], mut s: usize) -> usize {
     while matches!(items.get(s), Some(Kp::Glue { .. } | Kp::Penalty(_) | Kp::Kern { explicit: true, .. })) {
         s += 1;
@@ -719,8 +699,7 @@ fn skip_discardable(items: &[Kp], mut s: usize) -> usize {
     s
 }
 
-/// § 668 `vpack`: width, natural height and depth of a vertical list,
-/// its depth at most `max`.
+/// § 668 `vpack`: width, natural height and depth of a vertical list, with depth at most `max`.
 pub(crate) fn vpack(items: &[Kp], max: Scaled) -> [Scaled; 3] {
     let [mut w, mut x, mut d] = [0; 3];
     for k in items {
@@ -733,7 +712,7 @@ pub(crate) fn vpack(items: &[Kp], max: Scaled) -> [Scaled; 3] {
     if d > max { [w, x + d - max, max] } else { [w, x, d] }
 }
 
-/// §§ 826, 976: makes infinite shrinkage finite; whether `k` had any, which is an error.
+/// §§ 826, 976: makes infinite shrink finite. Returns whether `k` had any, which is an error.
 fn finite_shrink(k: &mut Kp) -> bool {
     match k {
         Kp::Glue { sho, sh, .. } if *sho > 0 && *sh != 0 => std::mem::take(sho) > 0,
@@ -741,8 +720,8 @@ fn finite_shrink(k: &mut Kp) -> bool {
     }
 }
 
-/// §§ 970-974 `vert_break`: the index of the best break of a vertical list for height `h` and
-/// depth `dmax` (its length: the end), and how many glues it met shrank infinitely.
+/// §§ 970-974 `vert_break`: the best break of a vertical list for height `h` and depth `dmax`
+/// (the list's length if none), and how many glues it met shrank infinitely.
 fn vert_break(items: &mut [Kp], h: Scaled, dmax: Scaled) -> (usize, usize) {
     let mut infinite = 0;
     let (mut cur, mut prev_dp, mut st, mut sh, mut best, mut least) = (0, 0, [0; 4], 0, 0, AWFUL);
@@ -803,7 +782,7 @@ pub(crate) fn vlist(value: Value) -> Option<VList> {
     }
 }
 
-/// `a` then `b` as one list, the marks of `b` pointing past the texts of `a`.
+/// `a` then `b` as one list, with the marks of `b` pointing past the texts of `a`.
 pub(crate) fn vlist_cat((items, texts): VList, b: Option<VList>) -> VList {
     let Some((more, more_texts)) = b else { return (items, texts) };
     let moved = more.iter().map(|k| match *k {
@@ -817,9 +796,9 @@ pub(crate) fn list_value(list: Option<VList>) -> Value {
     list.map_or(Value::Unknown, |(items, texts)| Value::List(items, texts))
 }
 
-/// §§ 977-979 `vsplit` to `h`: the part split off, and the rest as
-/// `prune_page_top` (§ 968) leaves it below `\splittopskip` `top`, with
-/// the items it discards (etex.ch `\splitdiscards`), and how many of its glues were in error.
+/// §§ 977-979 `vsplit` to `h`: the part split off, the rest as `prune_page_top` (§ 968) leaves
+/// it below `\splittopskip` `top`, the items it discards (etex.ch `\splitdiscards`), and the
+/// number of glues in error.
 pub(crate) fn vsplit_list(items: &[Kp], h: Scaled, dmax: Scaled, mut top: Glue) -> ([Vec<Kp>; 3], usize) {
     let mut items = items.to_vec();
     let (at, infinite) = vert_break(&mut items, h, dmax);
@@ -858,16 +837,15 @@ pub(crate) fn badness(t: i64, s: i64) -> i64 {
     if r > 1290 { INF_BAD } else { (r * r * r + 0o400000) / 0o1000000 }
 }
 
-/// One line `line_break` made: its height, depth, by how much its natural
-/// width less its shrink passes the line width (§ 664), the item it ends at
-/// (the list's length at the end) and its glue set (§§ 658, 664): the ratio,
-/// negative when it shrinks, and the order it stretches.
+/// One line `line_break` made: its height, depth, its natural width less shrink against the line
+/// width (§ 664), the item it ends at (the list's length at the end), and its glue set (§§ 658, 664):
+/// the ratio (negative when it shrinks) and the stretch order.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Broken {
     pub(crate) height: Scaled,
-    /// Its list's natural width, which `\unhbox` adds (§ 889 packs it to the line width).
+    /// Its list's natural width, which `\unhbox` adds (§ 889).
     pub(crate) natural: Scaled,
-    /// It ends at a discretionary (§ 890 adds `\brokenpenalty` after it).
+    /// It ends at a discretionary (§ 890 adds `\brokenpenalty`).
     pub(crate) disc: bool,
     pub(crate) depth: Scaled,
     pub(crate) excess: Scaled,
@@ -879,8 +857,7 @@ pub(crate) struct Broken {
 struct Pass {
     width: Scaled,
     bg: [i64; 6],
-    /// `\linepenalty`, `\adjdemerits`, double and final hyphen demerits,
-    /// `\hyphenpenalty`, `\exhyphenpenalty`.
+    /// `\linepenalty`, `\adjdemerits`, double and final hyphen demerits, `\hyphenpenalty`, `\exhyphenpenalty`.
     dem: [i64; 6],
     start: usize,
     fit0: u8,
@@ -898,8 +875,7 @@ struct Active {
 }
 
 impl Pass {
-    /// §§ 829-860, 863-875 with `\looseness`=0 and one line width
-    /// (`easy_line`=0, so all active nodes are one class).
+    /// §§ 829-860, 863-875 with `\looseness`=0 and one line width. All active nodes are one class.
     fn run(&self, items: &[Kp], threshold: i64, last_pass: bool) -> Option<(Vec<Broken>, u8)> {
         let n = items.len();
         let mut pre = vec![[0i64; 6]; n + 1];
@@ -907,7 +883,7 @@ impl Pass {
             pre[i + 1] = pre[i];
             add(&mut pre[i + 1], *k);
         }
-        // Break positions: (item, prev passive, pre-break box).
+        // Break positions: (item, previous passive, pre-break box).
         let mut passive: Vec<(usize, Option<usize>, Option<Dims>)> = Vec::new();
         let mut active =
             vec![Active { start: self.start, post: None, fit: self.fit0, hyphenated: false, total: 0, passive: None }];
@@ -1035,9 +1011,8 @@ impl Pass {
             if e == n {
                 // § 874: the fewest demerits, first on ties, among nodes made at the end.
                 let ends = || active.iter().filter(|r| r.passive.is_some_and(|q| passive[q].0 == n));
-                // A forced break mid-paragraph keeps a node per fitness class
-                // (§ 836): with `\adjdemerits` the lines after it choose
-                // among them, which this segment cannot know.
+                // A forced break mid-paragraph keeps a node per fitness class (§ 836). With
+                // `\adjdemerits` the lines after it choose among them, which this segment cannot know.
                 if !self.end_hyphenated && adj != 0 && ends().any(|r| ends().any(|o| o.fit != r.fit)) {
                     return None;
                 }
@@ -1068,7 +1043,7 @@ impl Pass {
                                 (h, d) = (h.max(*kh), d.max(*kd));
                             }
                         }
-                        // § 889 `hpack`: its natural width past its finite shrink (§ 664).
+                        // § 889 `hpack`: natural width past its finite shrink (§ 664).
                         let mut s = pre[to];
                         for ((x, y), b) in s.iter_mut().zip(pre[from.min(to)]).zip(self.bg) {
                             *x += b - y;
@@ -1103,8 +1078,7 @@ impl Pass {
 }
 
 impl Machine<'_> {
-    /// `item` goes onto the current paragraph's recorded list; `None`
-    /// stops following it.
+    /// `item` goes onto the current paragraph's recorded list. `None` stops following it.
     pub(crate) fn record_item(&mut self, item: Option<Kp>) {
         let Some(mut n) = *self.natural else { return };
         match item {
@@ -1127,7 +1101,7 @@ impl Machine<'_> {
         (items.collect(), texts.into())
     }
 
-    /// The list engine slot `key` keeps: empty before any.
+    /// The list in engine slot `key`. Empty before any.
     pub(crate) fn list_slot(&mut self, key: &str) -> Option<VList> {
         let sym = self.engine_sym(key);
         match self.env.get(sym) {
@@ -1141,12 +1115,11 @@ impl Machine<'_> {
     }
 }
 
-/// Where each line of `b` ends in the text: `items` is the list given to the breaker, `chars`
-/// the characters set when each item was pushed, `base` those before the segment, `now` at its
-/// end. Glue, boxes of no character, explicit kerns, penalties, whatsits and marks are pushed as
-/// they come, so they fix the count; a character box's count is its letters after the last such
-/// item (the main loop pushes it only when the next character comes, § 1034). `None` where the
-/// counts do not rise along the lines (a list copied from a box, `\unhbox`).
+/// Where each line of `b` ends in the text. `items` is the list given to the breaker, `chars` the
+/// characters set when each item was pushed, `base` those before the segment, `now` at its end.
+/// Glue, character-less boxes, explicit kerns, penalties, whatsits and marks fix the count; a
+/// character box's count is its letters after the last such item (§ 1034). `None` where the counts
+/// do not rise along the lines (a list copied from a box, `\unhbox`).
 pub(crate) fn line_ends(items: &[Kp], chars: &[u32], b: &Breaking, base: u32, now: u32) -> Option<Vec<(u32, LineEnd)>> {
     use LineEnd as L;
     let fixed = |k: &Kp| {
@@ -1160,13 +1133,13 @@ pub(crate) fn line_ends(items: &[Kp], chars: &[u32], b: &Breaking, base: u32, no
                 | Kp::Mark(..)
         )
     };
-    // the count after each item of a list whose fixed items, in order, have counts `anchors`
+    // The count after each item of a list. Its fixed items, in order, have counts `anchors`.
     let after = |list: &[Kp], anchors: &mut dyn Iterator<Item = u32>| -> Option<Vec<u32>> {
         let mut pos = base;
         let mut out = vec![base];
         for k in list {
             match *k {
-                // `\parfillskip` and its penalty (§ 816) come after the given list
+                // `\parfillskip` and its penalty (§ 816) come after the given list.
                 _ if fixed(k) => pos = anchors.next().unwrap_or(now),
                 Kp::Box { chr: Some((_, c)), lig, .. } => pos += letters(c, lig)?.len() as u32,
                 _ => {}
@@ -1184,7 +1157,7 @@ pub(crate) fn line_ends(items: &[Kp], chars: &[u32], b: &Breaking, base: u32, no
             None => (now, L::Line),
             Some(Kp::Disc(..)) => match b.points.iter().find(|p| p.0 == line.at) {
                 Some(&(_, s, j)) => (given[s] + j as u32, L::Hyphen),
-                // after an explicit hyphen, a character of the text
+                // After an explicit hyphen: a character of the text.
                 None => (broken[line.at], L::Line),
             },
             Some(_) => (broken[line.at + 1], L::Line),

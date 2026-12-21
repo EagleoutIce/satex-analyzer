@@ -1,8 +1,7 @@
 //! TeX's basic scanning routines (tex.web part 26): ⟨number⟩, ⟨dimen⟩,
-//! ⟨glue⟩ and keywords, read with `get_x_token` like `scan_int`,
-//! `scan_dimen`, `scan_glue` and `scan_keyword`. A value satex cannot know
-//! is `None`, but its tokens are still consumed, keeping the input in step
-//! with the engine's.
+//! ⟨glue⟩ and keywords, read with `get_x_token` like `scan_int`, `scan_dimen`, `scan_glue`
+//! and `scan_keyword`. A value satex cannot know is `None`, but its tokens
+//! are still consumed, keeping the input in step with the engine's.
 
 use crate::analysis::machine::Machine;
 use crate::engine::builtins::Primitive;
@@ -173,16 +172,14 @@ pub fn round_xn_over_d(x: i64, n: i64, d: i64) -> i64 {
     if x >= 0 { u } else { -u }
 }
 
-/// tex.web § 455 `found`: `nx_plus_y(n, v, xn_over_d(v, f, 2^16))` for
-/// `n.f` times the unit `v`; an overflow is "Dimension too large" at
-/// `attach_sign`, which gives `\maxdimen` before the sign is attached —
-/// so `20000` times a negative unit is `+\maxdimen`.
+/// tex.web § 455 `found`: `n.f` times the unit `v`, via `nx_plus_y`. An
+/// overflow gives `\maxdimen` before `attach_sign`, so `20000` times a
+/// negative unit is `+\maxdimen`.
 fn scale_unit(n: i64, v: i64, f: i64) -> Scaled {
     mult_and_add(n, v, xn_over_d(v, f, UNIT).0, MAX_DIMEN).unwrap_or(DIMEN_LIMIT)
 }
 
-/// The glue a value holds. A number or dimension widens to glue without
-/// stretch or shrink, as `scan_glue` coerces.
+/// The glue a value holds. A number or dimension widens to glue without stretch or shrink.
 pub(crate) fn glue_of(value: &Value) -> Option<Glue> {
     match value {
         Value::Glue(g) | Value::MuGlue(g) => Some(*g),
@@ -192,16 +189,14 @@ pub(crate) fn glue_of(value: &Value) -> Option<Glue> {
 }
 
 impl Machine<'_> {
-    /// `get_x_token` (tex.web § 380): the next token that expansion leaves.
-    /// `\noexpand` hands over the token after it unexpanded.
+    /// `get_x_token` (tex.web § 380): the next token expansion leaves.
     #[inline]
     pub fn next_x_token(&mut self) -> Option<Token> {
         self.next_x(false)
     }
 
-    /// `get_x_or_protected` (tex.web § 380): as [`Machine::next_x_token`],
-    /// but a `\protected` macro is left unexpanded, as where an alignment
-    /// looks for what begins a cell or row (§§ 785, 791).
+    /// As [`Machine::next_x_token`], but a `\protected` macro stays unexpanded
+    /// where an alignment looks for a cell or row start (§§ 785, 791).
     #[inline]
     pub fn next_x_or_protected(&mut self) -> Option<Token> {
         self.next_x(true)
@@ -218,9 +213,8 @@ impl Machine<'_> {
             let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else {
                 return Some(token);
             };
-            // [`Env::meaning_to_move`] differs from a plain read only for tagged text. The
-            // hottest meaning read: inlined, its value is no copy through memory.
-            // Looked at in place, not cloned: only its kind is asked.
+            // Tagged text reads its meaning via `meaning_to_move`. The hottest
+            // read: looked at in place, not cloned, as only its kind is asked.
             let look = |m: &Self, meaning: &Meaning| {
                 let noexpand = meaning.prim() == Some(Primitive::NoExpand);
                 (
@@ -247,8 +241,7 @@ impl Machine<'_> {
         }
     }
 
-    /// The token after `\noexpand`, read with the scanner normal (tex.web
-    /// § 367), so a file may end before it.
+    /// The token after `\noexpand`, read with the scanner normal (tex.web § 367).
     pub fn noexpanded_next(&mut self) -> Option<Token> {
         let outer = std::mem::replace(&mut self.scanner, crate::analysis::machine::Scanner::Normal);
         let next = self.next_token();
@@ -262,8 +255,7 @@ impl Machine<'_> {
         next
     }
 
-    /// `cur_cmd = spacer`: a space token, or a control sequence or active
-    /// character `\let` to one (tex.web § 344).
+    /// `cur_cmd = spacer` (tex.web § 344): a space, or a control sequence or active character `\let` to one.
     pub(crate) fn is_spacer(&self, token: Token) -> bool {
         let sym = match token.tok {
             Tok::Chr(_, Catcode::Space) => return true,
@@ -274,8 +266,7 @@ impl Machine<'_> {
         sym.is_some_and(|sym| matches!(self.env.meaning(sym), Meaning::Char(_, Catcode::Space)))
     }
 
-    /// `cur_cmd = relax`: a token meaning `\relax`, or an expandable one
-    /// behind `\noexpand`'s marker (tex.web § 358).
+    /// `cur_cmd = relax` (tex.web § 358): `\relax`, or an expandable token behind `\noexpand`'s marker.
     fn is_relax(&mut self, token: Token) -> bool {
         let Some(sym) = self.active_cs(token).or(token.cs()) else { return false };
         let meaning = self.env.meaning(sym);
@@ -301,8 +292,7 @@ impl Machine<'_> {
         }
     }
 
-    /// A value scan met what it cannot decide. Outside one the flag would
-    /// outlive the scan that set it ([`Machine::scanning_value`]).
+    /// A value scan met what it cannot decide. Outside a scan the flag would outlive it ([`Machine::scanning_value`]).
     fn undecided_scan(&mut self) {
         self.scan_undecided |= self.scanning > 0;
     }
@@ -318,12 +308,10 @@ impl Machine<'_> {
                 Tok::Chr('-', Catcode::Other) => negative = !negative,
                 Tok::Chr('+', Catcode::Other) => {}
                 _ if plain => return Some((negative, token)),
-                // A name-a-join may resolve to one of several sign macros
-                // (pgfmath's `\pgfmath@sign`, empty or `-`). Not knowing
-                // which makes the negation unknown, so the number is read on.
+                // A name may join several sign macros (pgfmath's `\pgfmath@sign`).
+                // The negation is then unknown, so the number is read on.
                 Tok::Cs(sym) if self.signs_within(sym, 4) => self.undecided_scan(),
-                // A digit or `-` (`\the` of an unknown dimension): the sign
-                // is unknown, and so is the number its digits start.
+                // A digit or `-` from `\the` of an unknown dimension: the sign is unknown.
                 Tok::Chr(crate::engine::tex::UNKNOWN_CHAR, Catcode::Other) => {
                     self.undecided_scan();
                     return Some((
@@ -331,9 +319,8 @@ impl Machine<'_> {
                         Token::new(Tok::Chr(crate::engine::tex::UNKNOWN_DIGIT, Catcode::Other), token.span),
                     ));
                 }
-                // A name of several meanings parts before the scan asks
-                // whether it is an internal quantity: each path reads its
-                // member, a register whole (tex.web § 449).
+                // A name of several meanings splits before the internal-quantity
+                // test: each path reads its member, a register whole (tex.web § 449).
                 _ if self.split_scanned(token) => {}
                 _ => return Some((negative, token)),
             }
@@ -441,10 +428,8 @@ impl Machine<'_> {
         Some((level, value))
     }
 
-    /// ⟨number⟩ (tex.web § 440, `scan_int`).
-    /// Whether a number scan starting with `token` reads a whole quantity
-    /// whose interval the test that scans it may keep: a register, an
-    /// internal quantity, typed digits.
+    /// Whether a number scan at `token` reads a whole quantity (a register,
+    /// an internal quantity or typed digits) whose interval the test may keep.
     fn reads_whole(&self, token: Token) -> bool {
         token.tok == Tok::Chr('`', Catcode::Other)
             || token.cs().is_some_and(|sym| {
@@ -466,8 +451,7 @@ impl Machine<'_> {
             })
     }
 
-    /// The slot that holds the value of `sym`, a count register's name or an integer
-    /// parameter. Looked up without a read.
+    /// The slot holding `sym`'s value, if `sym` is a count register or integer parameter.
     pub(crate) fn count_slot(&mut self, sym: Sym) -> Option<Sym> {
         match self.env.peek(sym.0)?.meaning {
             Meaning::Register(RegKind::Count, index) if index != crate::engine::tex::UNNUMBERED => {
@@ -478,6 +462,7 @@ impl Machine<'_> {
         }
     }
 
+    /// ⟨number⟩ (tex.web § 440, `scan_int`).
     pub fn scan_int(&mut self) -> Option<i64> {
         self.amb = None;
         let (negative, token) = self.scan_signs()?;
@@ -546,11 +531,9 @@ impl Machine<'_> {
     /// [`Machine::scan_int_from`] at a token that is no [`Machine::plain_token`]: `None` where
     /// it is read as TeX reads it after all.
     fn scan_unknown_int(&mut self, token: Token) -> Option<(Option<i64>, bool)> {
-        // An unknown command may stand for any quantity or for digits that
-        // a decimal point may follow. Unknown digits are read on with the
-        // rest of the number, making the whole number unknown.
-        // Typed unknown digits leave their interval to the test or
-        // assignment, as a register read as the whole number does.
+        // An unknown command may stand for any quantity, or for digits a decimal
+        // point may follow. Unknown digits make the number unknown. Typed ones leave
+        // their interval to the test or assignment, as a whole register read does.
         if let Some(mut num) = token.cs().and_then(|sym| self.typed_digits_of(sym)) {
             // Reading on may expand a scan of its own, which leaves its own
             // interval, so this one is set once the constant has ended.
@@ -646,10 +629,9 @@ impl Machine<'_> {
         None
     }
 
-    /// A token TeX's own rules read: a known character, or a name of one known meaning
-    /// that is none of satex's own (unknown text, typed digits, one-ofs), so no check for
-    /// those applies. It reads the slot and the meaning once, logged as the checks it
-    /// replaces log them: memo keys and caches see the same reads.
+    /// A token TeX reads by its own rules: a known character, or a name with one
+    /// known meaning that is no satex name (unknown text, typed digits, one-ofs).
+    /// Reads are logged as the checks it replaces log them, so caches see the same reads.
     fn plain_token(&self, token: Token) -> bool {
         match token.tok {
             Tok::Chr(c, cat) => cat != Catcode::Active && !crate::engine::tex::is_unknown_char(c),
@@ -745,12 +727,9 @@ impl Machine<'_> {
         Some((hull?, exact))
     }
 
-    /// A token a join left one of several texts, or parameterless macros,
-    /// met by a number scan: a path per text, each read as TeX would read
-    /// it, so an error is the one path's and a name keeps the meaning its
-    /// path read ([`Machine::split_meaning`]). Only texts satex read in
-    /// full: one with unknown parts reads as unknown digits, as before.
-    /// `true` when the run parted; the scan then reads on.
+    /// A token a join left as several texts or parameterless macros: a path per
+    /// text, each read as TeX reads it ([`Machine::split_meaning`]). Texts with
+    /// unknown parts read as unknown digits. Returns `true` when the run parted.
     fn split_scanned(&mut self, token: Token) -> bool {
         let texts: Option<Vec<std::rc::Rc<[Token]>>> = self.one_of_members(token).or_else(|| {
             let may = token.cs().and_then(|sym| self.env.slot(sym)?.may.clone())?;
@@ -776,9 +755,8 @@ impl Machine<'_> {
         split
     }
 
-    /// A one-of token whose texts are each empty or begin with a known
-    /// character other than a digit (not active), after digits: a path
-    /// per text, as the digits end at it on each
+    /// A one-of token whose texts each are empty or start with a known non-digit
+    /// character, after digits: a path per text, where the digits end
     /// ([`Machine::split_one_of_refining`]).
     fn split_digits_end(&mut self, token: Token) -> bool {
         let ends = |t: Option<&Token>| match t.map(|t| t.tok) {
@@ -794,12 +772,10 @@ impl Machine<'_> {
             && self.split_one_of_refining(token)
     }
 
-    /// Whether TeX would read `text` as satex has it: no unknown name,
-    /// untyped digits or character in it. Typed digits read as their
-    /// interval. A token for one of several texts is read as each of them.
+    /// Whether TeX would read `text` as satex has it: no unknown name, untyped
+    /// digits or character. Typed digits read as their interval.
     fn exact_text(&self, text: &[Token]) -> bool {
-        // A worklist, not recursion: one-of texts nest one-of tokens to any
-        // depth, and each is looked at once.
+        // A worklist, not recursion: one-of texts nest to any depth, each seen once.
         let mut work: Vec<std::rc::Rc<[Token]>> = vec![std::rc::Rc::from(text)];
         let mut seen: crate::fixed::HashSet<crate::engine::tex::Sym> = crate::fixed::HashSet::default();
         while let Some(text) = work.pop() {
@@ -852,9 +828,9 @@ impl Machine<'_> {
         let mut next = first.or_else(|| self.next_x_token());
         // The last digit, while it is known: it decides the parity.
         let mut last = None;
-        // The value as an interval while each part is a known digit or typed digits whose
-        // interval is known: `9` then digits in 331..350 is 9331..9350. Appending the digits of
-        // `d` is increasing in `d`, so the ends of the interval make the ends of the value.
+        // The value as an interval while each part is a known digit or typed digits
+        // of known interval: `9` then 331..350 is 9331..9350. Appending is increasing
+        // in the digit, so the interval's ends make the value's ends.
         let mut hull = Some((0i64, 0i64));
         // tex.web § 445: past the largest number TeX says so and reads on at it.
         let cap = |v: i64| v.min(MAX_INT);
@@ -875,8 +851,7 @@ impl Machine<'_> {
                 Tok::Cs(sym) => self.is_unknown_digits(sym),
                 _ => false,
             };
-            // Unknown text may be digits, read on and making the number
-            // unknown. It may also be empty, so it is not itself a digit.
+            // Unknown text may be digits, making the number unknown. It may be empty too.
             unsigned.get_or_insert_with(|| self.digits_first(token));
             let maybe = !plain && !digits && self.is_unknown(token);
             if digits || maybe {
@@ -892,8 +867,8 @@ impl Machine<'_> {
                     next = self.next_x_token();
                     continue;
                 }
-                // a slice of a number's places is as wide as the places it holds, leading zeros too;
-                // one open to the number's end has no known width
+                // A slice is as wide as the places it holds, leading zeros too. One open
+                // to the number's end has no known width.
                 let width = |d: i64| match token.cs().and_then(|c| self.typed_slice(c)) {
                     Some((_, _, i, j)) => (j != OPEN).then(|| j - i),
                     None => Some(d.to_string().len() as u32),
@@ -1048,9 +1023,8 @@ impl Machine<'_> {
         self.scanning_value(|m| m.scan_dimen_with(true, false, None).0)
     }
 
-    /// `scan_dimen(mu, inf, shortcut)`: with `shortcut` the integer part is
-    /// already known.  Returns the value and, when `inf`, its order of
-    /// infinity.
+    /// `scan_dimen(mu, inf, shortcut)`: `shortcut` is an already known integer part.
+    /// Returns the value and, when `inf`, its order of infinity.
     fn scan_dimen_with(&mut self, mu: bool, inf: bool, shortcut: Option<Option<i64>>) -> (Option<Scaled>, u8) {
         // Only a dimension register read as the whole value leaves its
         // interval (`Machine::abs`) to the test or assignment that scans it.
@@ -1125,10 +1099,8 @@ impl Machine<'_> {
                             self.abs_from = None;
                         }
                         self.abs_exact = None;
-                        // `attach_sign` clamps before the sign is attached,
-                        // so the interval is clamped here too. What it
-                        // clamped is no longer the register's own value, so
-                        // no test may narrow the register by it.
+                        // `attach_sign` clamps before the sign, so the interval is clamped too.
+                        // The clamped value is not the register's own: no test may narrow by it.
                         if let Some(num) = self.abs.take() {
                             let clamped = clamp_dimen(&num);
                             if clamped != num {
@@ -1290,11 +1262,9 @@ impl Machine<'_> {
         }
     }
 
-    /// tex.web § 452: the digits after a decimal point, as a fraction in
-    /// units of 2^-16, the least and the most it may be. Typed digits of a
-    /// fixed width spell their interval's ends there. Other unknown text
-    /// ends the least at the digits before it; the most takes 9s for it,
-    /// as many as it may hold, and for all digits after it.
+    /// tex.web § 452: the fraction's least and most in units of 2^-16. Typed digits
+    /// of fixed width spell their interval's ends. Other unknown text sets the least
+    /// at the digits before it, and the most takes 9s for all digits it may hold.
     fn scan_fraction(&mut self) -> ((i64, i64), Option<Sym>) {
         let (mut lo, mut hi) = (Vec::new(), Vec::new());
         // The one unknown token the fraction is, if it is one.
@@ -1444,9 +1414,8 @@ impl Machine<'_> {
         Some(num.meet(&ty).unwrap_or(ty))
     }
 
-    /// Whether every value of typed digits `t`, a whole number of one known
-    /// length, is spelled beginning with the digits `prefix`: TeX's match of
-    /// a delimiter there is then decided (tex.web § 392), no path parts.
+    /// Whether every value of typed digits `t`, one known length, begins with
+    /// the digits `prefix`. TeX's delimiter match is then decided (tex.web § 392).
     pub(crate) fn digits_all_begin(&self, t: Token, prefix: &[Tok]) -> bool {
         let digits: Option<String> = (prefix.iter())
             .map(|d| match d {
@@ -1527,12 +1496,9 @@ impl Machine<'_> {
         Token::new(Tok::Cs(sym), span)
     }
 
-    /// What TeX may read as the first token of the digits `whole` stands
-    /// for, which lie in `num`: one arm for a sign, for one digit and for
-    /// each longer length up to `limits.digit_lengths` digit counts, the
-    /// last of them all longer lengths with the length open, each with the
-    /// interval `whole` has on it and the tokens it spells. Several digits
-    /// are its first place and the rest, slices of `whole`
+    /// What TeX may read first from the digits `whole` stands for, in `num`: an arm
+    /// per sign, per digit count up to `limits.digit_lengths`, and one for all longer
+    /// lengths with the length open. Several digits are a first place and slices of `whole`
     /// ([`Machine::slice_token`]).
     pub(crate) fn digit_arms(&mut self, whole: Sym, num: Num, span: Span) -> Vec<(Num, Vec<Token>)> {
         let mut arms = Vec::new();
@@ -1588,11 +1554,9 @@ impl Machine<'_> {
         arms
     }
 
-    /// The digits of a number in `num`: the number itself when it is one,
-    /// else one token of unknown digits typed with the interval (its `-`,
-    /// when the number may be negative, is part of the token), which a
-    /// scan reading it back keeps ([`Machine::abs`]), so `\number\numexpr`
-    /// of a bounded value stays bounded through text.
+    /// The digits of a number in `num`: the number itself, else one token of unknown
+    /// digits typed with the interval (with its `-` when negative). A scan reading it
+    /// back keeps the bound ([`Machine::abs`]), so `\number\numexpr` stays bounded.
     pub(crate) fn digits_in(&mut self, num: Num, span: Span) -> Vec<Token> {
         self.digits_set(num, None, span)
     }
@@ -1603,16 +1567,14 @@ impl Machine<'_> {
         if num.lo == num.hi {
             return self.text_tokens(&num.lo.to_string(), span);
         }
-        // One name per number made: a test that narrows it narrows this
-        // number on its path, never another one with the same interval.
+        // One name per number: a test narrows this number on its path only.
         // Counted in TeX's steps, so a replayed call names alike.
         self.mints += 1;
         let steps = self.out.tex_steps();
         let n = if self.digits_made.0 == steps { self.digits_made.1 + 1 } else { 0 };
         self.digits_made = (steps, n);
-        // Named by the line begun and the steps since, which an edit on another line keeps. Steps
-        // that fell behind the line's (a run begun anew counts from 0) begin a new count, so no
-        // two numbers share a name.
+        // Named by the line begun and the steps since, which an edit elsewhere keeps.
+        // A run begun anew counts from 0, so no two numbers share a name.
         if steps < self.line_seq.2 {
             self.line_seq = (self.line_seq.0, self.line_seq.1 + 1, steps);
         }
@@ -1620,9 +1582,8 @@ impl Machine<'_> {
         self.digits_valued(num, set, &format!("{line}.{}.{n}", steps - begun), span)
     }
 
-    /// One token of unknown digits in `num`, the number called `id`: every read of
-    /// that number is this token, so a test of it against itself is decided
-    /// ([`Machine::decide_numbers`]) and one that narrows it narrows every read.
+    /// One token of unknown digits in `num`, the number `id`: every read of it is this
+    /// token, so a test against itself is decided ([`Machine::decide_numbers`]).
     pub(crate) fn digits_of(&mut self, num: Num, id: &str, span: Span) -> Vec<Token> {
         self.digits_valued(num, None, id, span)
     }
@@ -1641,10 +1602,8 @@ impl Machine<'_> {
         vec![Token::new(Tok::Cs(sym), span)]
     }
 
-    /// The digits of count register `reg`, which holds a number in `num`.
-    /// Read again before it is written, it holds the same number: the same
-    /// token, so a test or a name split that narrows one read narrows the
-    /// other (`\int_use:N` twice in one `\tl_map_inline:nn`).
+    /// The digits of count register `reg`, holding a number in `num`. Read again
+    /// before a write, it is the same token: a test narrowing one read narrows both.
     pub(crate) fn register_digits(&mut self, reg: Sym, num: Num, span: Span) -> Vec<Token> {
         let storage = self.storage(reg);
         let key = (storage, self.env.stamp_of(storage), num.lo, num.hi);
@@ -1661,12 +1620,9 @@ impl Machine<'_> {
         tokens
     }
 
-    /// tex.web §§ 453-458: the ⟨unit of measure⟩, applied to
-    /// `integer + fraction/2^16`.
-    ///
-    /// `range`: an integer part in an interval with the fraction in
-    /// another; each unit is monotone in both, so the value's interval,
-    /// left in [`Machine::abs`], is the hull of the corners' values.
+    /// tex.web §§ 453-458: the ⟨unit of measure⟩ applied to `integer + fraction/2^16`.
+    /// Each unit is monotone in both parts, so the value's interval (in [`Machine::abs`])
+    /// is the hull of the corners' values.
     fn scan_units(
         &mut self,
         mu: bool,
@@ -1690,8 +1646,7 @@ impl Machine<'_> {
         (value, order)
     }
 
-    /// The value at the corners of `range`, through `conv` of a magnitude
-    /// and fraction, with the sign attached (tex.web § 448).
+    /// The value at the corners of `range`, through `conv`, with the sign attached (tex.web § 448).
     fn set_ranged(&mut self, range: Option<Ranged>, conv: impl Fn(i64, i64) -> Option<Scaled>) {
         self.ranged = range.and_then(|(r, (flo, fhi), paired)| {
             let at = |n: i64, f: i64| {
@@ -1733,15 +1688,12 @@ impl Machine<'_> {
                     if let Some(v) = unit {
                         self.set_ranged(range, |n, f| Some(scale_unit(n, v, f)));
                     }
-                    // A known factor (at least zero: its sign is attached
-                    // after) times a dimension in an interval: the product
-                    // is monotone in the dimension, so its interval is that
-                    // of the ends' products.
+                    // A known factor (at least zero, its sign attached after) times an
+                    // interval: monotone, so the interval is that of the ends' products.
                     let abs = self.abs.take().filter(|_| value.is_none() && kind == RegKind::Dimen);
                     self.abs = abs.and_then(|num| {
                         let n = integer?;
-                        // An end whose product is too large is an error
-                        // (\maxdimen), which is not monotone: then any.
+                        // An end too large is an error (\maxdimen), which is not monotone: then any.
                         let fits = |v: i64| (n as i128 * v as i128).abs() + (v as i128).abs() < MAX_DIMEN as i128;
                         Some(if fits(num.lo) && fits(num.hi) {
                             crate::engine::value::Num::range(
@@ -2009,9 +1961,8 @@ fn attach_fraction(integer: i64, fraction: i64) -> Scaled {
     if integer >= MAX_POINTS { DIMEN_LIMIT } else { integer * UNIT + fraction }
 }
 
-/// What a `scan_expr` term is in terms of one unknown operand `x` (a
-/// register or typed digits, read twice as one value): `x + c`,
-/// `round((x + c)/d)`, or that times `d`, with the interval of `x + c`.
+/// What a `scan_expr` term is in terms of one unknown operand `x` (read twice as one
+/// value): `x + c`, `round((x + c)/d)`, or that times `d`, with the interval of `x + c`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Form {
     None,
@@ -2021,9 +1972,8 @@ enum Form {
 }
 
 impl Machine<'_> {
-    /// An expression `x + c` of one unknown read earlier: what `x` holds now
-    /// bounds it, as an arm of a test on `x` read since may have narrowed it
-    /// (`x - (0/d)*d` where the test found `x` is 0).
+    /// An expression `x + c` of one unknown read earlier: what `x` holds now bounds it,
+    /// as a test on `x` since may have narrowed it (`x - (0/d)*d` where `x` is 0).
     fn as_now(&self, form: Form, value: Num) -> Num {
         let Form::Lin(x, c) = form else { return value };
         let now = self.typed_digits_of(x).or_else(|| self.env.slot(x).and_then(|b| b.value.num()).map(|(_, n)| n));
@@ -2143,12 +2093,10 @@ fn unbounded() -> (i64, i64) {
     (-i64::MAX, i64::MAX)
 }
 
-/// One abstract step of `scan_expr`: the exact result over every
-/// combination of bounded exact operands, while there are few enough
-/// (`Num::lift_points`, the set lift applied to the running example), else
-/// the interval result on their hulls (`Num::lift`, then [`settle`]). An
-/// error is only flagged: it zeroes the whole expression, which joins
-/// that 0 in once, at the end.
+/// One abstract step of `scan_expr`: the exact result over all combinations of bounded
+/// exact operands while there are few (`Num::lift_points`), else the interval result on
+/// their hulls (`Num::lift`, then [`settle`]). An error is only flagged: it zeroes the
+/// whole expression, joined in once at the end.
 #[allow(clippy::too_many_arguments)]
 fn step(
     nums: &[&Num],
@@ -2173,14 +2121,10 @@ fn step(
 }
 
 impl Machine<'_> {
-    /// e-TeX's `scan_expr`: `\numexpr`, `\dimexpr`, `\glueexpr`,
-    /// `\muexpr` (etex.ch "Declare procedures needed for expressions").
-    /// Overflow anywhere zeroes the whole expression, with "Arithmetic
-    /// overflow". Alongside the concrete evaluation, count and dimen levels
-    /// are also evaluated on intervals ([`Num::lift`]), so `\numexpr` of an
-    /// unknown register is the interval of its results, joined with 0 when
-    /// some may overflow. A glue expression with an unknown operand is
-    /// unknown. `site` is the expression command's token: whose code it is.
+    /// e-TeX's `scan_expr` (`\numexpr`, `\dimexpr`, `\glueexpr`, `\muexpr`). Overflow
+    /// zeroes the whole expression, with "Arithmetic overflow". Count and dimen levels are
+    /// also evaluated on intervals ([`Num::lift`]), joined with 0 when some may overflow.
+    /// A glue expression with an unknown operand is unknown. `site` is the command's token.
     pub(crate) fn scan_expr(&mut self, kind: RegKind, site: Span) -> Value {
         struct Frame {
             l: RegKind,
@@ -2240,10 +2184,8 @@ impl Machine<'_> {
                         glue
                     }
                 };
-                // A register of unknown value leaves its interval; anything
-                // else unknown may be any 32-bit number. A register (or
-                // sub-expression) a join left one of a few exact values
-                // keeps them (`fa_x`), the set lift for the arithmetic below.
+                // A register of unknown value leaves its interval, else any 32-bit number.
+                // A join's few exact values are kept (`fa_x`), for the set lift below.
                 let mut fa_x = match &f {
                     Some(g) => Some(smallvec::smallvec![g.width]),
                     None => self.abs_exact.take(),
@@ -2472,7 +2414,7 @@ impl Machine<'_> {
                 }
             }
         };
-        // The whole expression one unknown plus a constant: a test of it narrows that unknown.
+        // One unknown plus a constant: a test of the whole narrows that unknown.
         self.abs_from = match ef {
             Form::Lin(x, c) if kind == RegKind::Count => Some((x, crate::engine::value::Quantity::Int, c)),
             Form::Lin(x, c) if kind == RegKind::Dimen => Some((x, crate::engine::value::Quantity::Dimen, c)),
@@ -2519,8 +2461,7 @@ impl Machine<'_> {
                 .unwrap_or(Value::Unknown),
             None => Value::from_num(quantity, ea),
         };
-        // Overflow zeroes the whole expression: that 0 is one more member,
-        // not a bound the interval stretches to.
+        // Overflow zeroes the whole expression: that 0 is one more member, not a bound.
         if err.0 { value.join(&zero, self.env.sets) } else { value }
     }
 }

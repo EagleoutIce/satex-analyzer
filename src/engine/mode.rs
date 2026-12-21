@@ -1,8 +1,7 @@
 //! TeX's modes (tex.web §§ 211-213): what `\ifvmode`, `\ifhmode`, `\ifmmode`
-//! and `\ifinner` ask. The run keeps the set of modes it may be in; paths
-//! that disagree join to their union, and a test decides only when every
-//! mode in the set answers alike. The nest lives in the save stack: a group
-//! that begins its own list (a box, math, an insertion) saves the modes
+//! and `\ifinner` ask. The run keeps the set of modes it may be in and joins
+//! paths that disagree to their union. A test decides only when every mode in
+//! the set answers alike. A group that begins its own list saves the modes
 //! around it (tex.web § 216 `push_nest`) and restores them at `pop_nest`.
 
 use std::rc::Rc;
@@ -134,8 +133,7 @@ pub struct Nest {
     pub list: Modes,
     /// tex.web § 269; `None` where paths disagree.
     pub code: Option<u8>,
-    /// Whether the group holds a list of its own, whose end restores every
-    /// mode. A math group `{…}` gives back only math.
+    /// Whether its end restores every mode. A math group `{…}` gives back only math.
     pub level: bool,
     /// Which part of a `\discretionary` or `\mathchoice`, or `EQNO`.
     pub part: u8,
@@ -148,22 +146,20 @@ pub struct Nest {
     pub to: Packing,
     /// What may have been put on the enclosing list ([`MATERIAL`], [`BOXED`]).
     pub material: u8,
-    /// The enclosing list's natural size, and whether the box goes onto
-    /// that list when it ends (tex.web § 1076 `box_end`).
+    /// The enclosing list's natural size, and whether the box joins it at its end (tex.web § 1076 `box_end`).
     pub natural: Option<Natural>,
     pub placed: bool,
     /// How many characters the document had set when the group opened.
     pub from: u32,
-    /// How many ranges boxes used before carried when it opened: the rest are its own.
+    /// How many box-use ranges existed when it opened: later ones are its own.
     pub carried: u32,
-    /// How many literals the run had written when it opened: the rest are in it.
+    /// How many literals existed when it opened: later ones are in it.
     pub literals: u32,
     /// An `\halign`'s rows, or a `\noalign` in one.
     pub align: Option<Align>,
     /// How many conditionals were open when the group opened.
     pub conds: u32,
-    /// The enclosing vertical list's `\prevgraf`, which a vertical list of
-    /// its own gives back at its end (tex.web §§ 216, 1244: the nest's).
+    /// The enclosing list's `\prevgraf`, restored at its end (tex.web §§ 216, 1244).
     #[serde(default)]
     pub graf: Option<crate::engine::value::Num>,
     /// The looks at `natural` when the group opened ([`Looked`]).
@@ -174,7 +170,7 @@ pub struct Nest {
     pub direction: Option<i64>,
 }
 
-/// A count of looks a [`Nest`] keeps: no part of what the group saved, so any two are equal.
+/// A count of looks, not part of what the group saved: any two compare equal.
 #[derive(Clone, Copy, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Looks(pub u64);
 
@@ -194,9 +190,7 @@ pub struct Align {
     pub widest: Option<Dim>,
     /// A row has more than one column, whose widths are not followed.
     pub columns: bool,
-    /// The alignment's width where every cell was set with its template
-    /// (tex.web §§ 789-791) and is followed: its columns' widths and the
-    /// `\tabskip` glue between them, summed (§ 801).
+    /// The width, when every cell was set with its template (tex.web §§ 789-791) and is followed: its columns and the `\tabskip` glue between them, summed (§ 801).
     pub exact: Option<Dim>,
 }
 
@@ -250,9 +244,7 @@ impl Nest {
     }
 }
 
-/// A length satex knows only within an interval. `hpack` (tex.web § 649) and
-/// `vpack` (§ 668) add the list's items up. An item satex cannot follow
-/// widens the interval rather than being left out, to avoid under-approximating.
+/// A length known only within an interval. `hpack` (tex.web § 649) and `vpack` (§ 668) sum the items. An item satex cannot follow widens the interval, never drops out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Dim {
     pub lo: Scaled,
@@ -266,17 +258,14 @@ impl Default for Dim {
 }
 
 impl Dim {
-    /// Every length TeX holds, the 32-bit word: the top of the lattice.
-    /// Lists add up and `\advance` adds past `\maxdimen` unchecked
-    /// (tex.web §§ 656, 668, 1238); only a scan checks it (§ 461).
+    /// The top of the lattice: any 32-bit length. Lists and `\advance` add past `\maxdimen` unchecked (tex.web §§ 656, 668, 1238); only a scan checks it (§ 461).
     pub const ANY: Dim = Dim { lo: crate::engine::value::WORD_MIN, hi: crate::engine::value::WORD_MAX };
 
     pub const fn exact(v: Scaled) -> Dim {
         Dim::bounded(v, v)
     }
 
-    /// A length whose sum left the word wraps, which is not modeled: any
-    /// length then.
+    /// A sum past the word wraps, which is not modeled: any length then.
     const fn bounded(lo: Scaled, hi: Scaled) -> Dim {
         if lo < Dim::ANY.lo || hi > Dim::ANY.hi || lo > hi { Dim::ANY } else { Dim { lo, hi } }
     }
@@ -338,9 +327,7 @@ struct Interline {
 }
 
 impl Interline {
-    /// tex.web § 679: from one baseline to the next, past a depth `d` and a
-    /// height `h`: `\baselineskip`, or `d+\lineskip+h` where the glue
-    /// left would be below `\lineskiplimit`.
+    /// tex.web § 679: the glue past a depth `d` and a height `h`: `\baselineskip`, or `d+\lineskip+h` where that is below `\lineskiplimit`.
     fn distance(self, d: Dim, h: Dim) -> Dim {
         let s = d.extended_by(h);
         let t = self.baseline.reduced_by(self.limit);
@@ -353,62 +340,48 @@ impl Interline {
     }
 }
 
-/// The lines a paragraph made at its forced breaks so far (tex.web
-/// §§ 813-890), as the vertical list `post_line_break` builds of them, and
-/// the line being set since.
+/// The lines a paragraph made at its forced breaks (tex.web §§ 813-890), as the vertical list `post_line_break` builds them, and the line being set.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Para {
     /// How many lines, at least and at most.
     pub(crate) lines: (u32, u32),
-    /// The vertical list the lines go onto, as `vpack` sums it (tex.web
-    /// § 668): the length down to its last box's baseline, and that box's
-    /// depth. Its first height and `\prevdepth` are the paragraph's
-    /// `first` and `prev_depth`.
+    /// The lines' vertical list, as `vpack` sums it (tex.web § 668): length to the last box's baseline, and its depth. Its first height and `\prevdepth` are the paragraph's `first` and `prev_depth`.
     pub(crate) along: Dim,
     depth: Dim,
-    /// The line parameters the lines were set with: `line_break` reads them
-    /// at `\par`, so they must not have changed by then.
+    /// Line parameters `line_break` reads at `\par`: they must not change before.
     shape: u64,
     /// The lines are not followed.
     pub(crate) lost: bool,
-    /// A line before may not be `decent_fit` (tex.web § 817), so
-    /// `\adjdemerits` may favour another break.
+    /// A line before may not be `decent_fit` (tex.web § 817): `\adjdemerits` may favour another break.
     pub(crate) rough: bool,
     /// Legal breakpoints (tex.web § 831) on the current line, or more.
     breakpoints: u32,
     /// The vertical list's tail before the lines: `\parskip`, or empty.
     below: Last,
-    /// Glue came on the current line: the words after it may be hyphenated
-    /// (tex.web § 866, § 894).
+    /// Glue came on the current line: later words may hyphenate (tex.web §§ 866, 894).
     glued: bool,
-    /// The breakpoints the characters since that glue added, while only characters
-    /// came: a box or rule right after them takes them back (tex.web § 899).
+    /// Breakpoints the characters after that glue added: a box or rule right after them takes them back (tex.web § 899).
     #[serde(default)]
     hyph: u32,
-    /// The current line may hold a better break than none: a negative
-    /// penalty, a negative or unknown infinite stretch (tex.web § 859).
+    /// The line may hold a break better than none: a negative penalty, or a negative or unknown infinite stretch (tex.web § 859).
     awkward: bool,
-    /// After a forced break: the glue, kerns and penalties that follow are
-    /// discarded (tex.web § 879).
+    /// After a forced break, glue, kerns and penalties that follow are discarded (tex.web § 879).
     fresh: bool,
     /// The current line's items, for the line breaker
     /// ([`crate::engine::linebreak`]); `None` where not followed.
     pub(crate) items: Option<u32>,
     /// The last line's fitness class (tex.web § 817).
     pub(crate) fit: u8,
-    /// On an empty page: the `\topskip` its first box or line is topped up
-    /// to (tex.web § 1001).
+    /// On an empty page, the `\topskip` the first box or line is topped up to (tex.web § 1001).
     top: Option<Dim>,
     /// The recorded vertical list the lines go onto, `\parskip` on it
     /// (tex.web § 1091); `None` where not followed.
     #[serde(default)]
     vlist: Option<u32>,
-    /// A box or rule wider than the lines was set in it: that finding
-    /// covers its overfull line.
+    /// A box or rule wider than the lines: that finding covers its overfull line.
     #[serde(default)]
     pub(crate) wide: bool,
-    /// A mark, insertion or `\vadjust` may be in it: it would follow
-    /// the last line (tex.web § 655), which then is not the list's tail.
+    /// A mark, insertion or `\vadjust` may follow the last line, which is then no tail (tex.web § 655).
     #[serde(default)]
     moved: bool,
 }
@@ -467,8 +440,7 @@ impl Dim {
         }
     }
 
-    /// The value a document reads back: a number only where there is one,
-    /// and never zero for a length satex could not follow.
+    /// The value a document reads back: a number if any, never zero for an unfollowed length.
     pub fn value(self) -> Value {
         match self.known() {
             Some(v) => Value::Dimen(v),
@@ -501,12 +473,9 @@ impl Packing {
     }
 }
 
-/// Machine state whose every access counts a look: a run that ends at the
-/// count it began with never read nor wrote the value, so what it did holds
-/// whatever the value is. The count only grows: a copy carries it and
-/// [`Looked::adopt`] puts a copy back above both. [`Looked::peek`] is for
-/// snapshots that are compared with each other only: two of one run differ
-/// only after a write, which counted.
+/// Machine state whose every access counts a look. A run that ends at its starting count never read or wrote the value, so its effect holds for any value.
+/// The count only grows: a copy carries it, and [`Looked::adopt`] puts a copy back above both.
+/// [`Looked::peek`] serves snapshots compared only with each other: they differ only after a counted write.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Looked<T> {
     value: T,
@@ -546,9 +515,7 @@ impl<T> Looked<T> {
         Self { value, looks: Default::default(), ends: Default::default(), shared: Default::default() }
     }
 
-    /// The value behind a pointer, without counting a look: the same pointer while
-    /// nobody looks. What records where a call began holds a word, not the value,
-    /// and two such records compare by the pointer.
+    /// The value behind a pointer, without counting a look. Call-start records hold the pointer, not the value, and compare by it.
     pub fn shared(&self) -> std::rc::Rc<T>
     where
         T: Clone,
@@ -589,15 +556,13 @@ impl<T> Looked<T> {
         self.looks.set(self.looks.get() + 1);
     }
 
-    /// Puts `value` in place of the one held, which it gives back: what runs until that is put back
-    /// sees another list, so neither swap is a look at this one.
+    /// Swaps in `value` and returns the held one. Runs until it is put back see another list, so neither swap counts as a look.
     pub fn set_aside(&mut self, value: T) -> T {
         self.shared.take();
         std::mem::replace(&mut self.value, value)
     }
 
-    /// Takes `other`'s value, keeping the larger count: it never goes back,
-    /// so no run that began before misses a look.
+    /// Takes `other`'s value, keeping the larger count, so no earlier run misses a look.
     pub fn adopt(&mut self, other: &Self)
     where
         T: Clone,
@@ -630,13 +595,7 @@ impl<T> std::ops::DerefMut for Looked<T> {
     }
 }
 
-/// The natural size of the list being built, as `hpack` (tex.web § 649)
-/// and `vpack` (§ 668) find it, and the tail `\lastskip` and `\unskip`
-/// reach (§ 424, § 1105).
-/// An inline formula as TeX's hlist of it (tex.web §§ 760-767): pieces
-/// between the places it may break or stretch at, the spacing glue and
-/// penalties there. Glue in it is no breakpoint (§ 866), so a penalty 10000
-/// goes before each.
+/// An inline formula as TeX's hlist (tex.web §§ 760-767): pieces between the places it may break or stretch, with the spacing glue and penalties there. Glue in it is no breakpoint (§ 866), so a penalty 10000 goes before each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct MathSeg {
     /// Where the current piece starts along the formula.
@@ -650,84 +609,54 @@ pub struct MathSeg {
     pub after: Option<u8>,
 }
 
+/// The natural size of the list being built, as `hpack` (tex.web § 649) and `vpack` (§ 668) find it, and the tail `\lastskip` and `\unskip` reach (§ 424, § 1105).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Natural {
     /// The sum along the list: the width of a horizontal list, the height
     /// of a vertical one (tex.web § 668 `x`).
     pub along: Dim,
-    /// The largest height on a horizontal list (tex.web § 649 `h`).  Not
-    /// used on a vertical one.
+    /// The largest height on a horizontal list (tex.web § 649 `h`); unused on a vertical one.
     pub height: Dim,
     /// The largest depth on a horizontal list, the depth the last box left
     /// on a vertical one (tex.web § 668 `d`).
     pub depth: Dim,
-    /// A vertical list's width: the largest of its boxes' (tex.web § 668
-    /// `w`).  Not used on a horizontal list.
+    /// The largest width of a vertical list's boxes (tex.web § 668 `w`); unused on a horizontal list.
     pub wide: Dim,
-    /// The height of the first box or rule of a vertical list: `\vtop` takes
-    /// it as its height (tex.web § 1087). Zero once anything else came
-    /// first, `None` while the list is empty.
+    /// The first box's or rule's height on a vertical list, which `\vtop` takes (tex.web § 1087). Zero once anything else came first; `None` while empty.
     pub first: Option<Dim>,
-    /// Whether a vertical list already holds a box or rule, so that the
-    /// next one takes interline glue (tex.web § 679 `prev_depth`).  On a
-    /// paragraph: whether it may still hold nothing, so that `\par` may
-    /// make no line (§ 1096).
+    /// Whether a vertical list holds a box or rule, so the next takes interline glue (tex.web § 679 `prev_depth`). On a paragraph: whether it may still be empty, so `\par` makes no line (§ 1096).
     pub prior: bool,
-    /// Whether `\boxmaxdepth` was set while this list was being built:
-    /// `package` reads it before the group ends (tex.web § 1086), which is
-    /// past where satex can still see it.
+    /// Whether `\boxmaxdepth` was set while building: `package` reads it (tex.web § 1086) past where satex still sees it.
     pub capped: bool,
-    /// The tail of the list, nearest first: what `\lastskip` and relatives
-    /// read (tex.web § 424) and what `\unskip` and relatives uncover as
-    /// they take items away (§ 1105).  `\sw@slant` in the LaTeX kernel
-    /// reaches three deep.
+    /// The tail, nearest item first: what `\lastskip` reads (tex.web § 424) and `\unskip` uncovers (§ 1105). `\sw@slant` in the LaTeX kernel reaches three deep.
     pub tail: [Last; TAIL],
-    /// What lies under the tail window, where known: that many items of an
-    /// alignment row (tex.web § 799), glue at even places from the list's
-    /// start and cell boxes at odd ones, and nothing below them.
+    /// What lies under the tail window, where known: alignment row items (tex.web § 799), glue at even places and cell boxes at odd ones; nothing below.
     pub below: Option<u16>,
     /// The shape of the alignment row whose first items the list is ([`Row`]).
     pub row: Option<Sym>,
-    /// How many items the list holds at least: items leave only from its
-    /// end (tex.web §§ 1080, 1105), so it is not empty while this is not
-    /// zero. Followed on internal vertical lists.
+    /// Items the list holds at least: they leave only from its end (tex.web §§ 1080, 1105). Followed on internal vertical lists.
     pub held: u8,
-    /// The font and character of the word being set that ligatures and
-    /// kerns with what comes next, not yet counted (tex.web § 1034 `cur_l`).
+    /// The font and character of the word being set that ligatures and kerns with the next, not yet counted (tex.web § 1034 `cur_l`).
     pub pending: Option<(u32, u32)>,
-    /// A native word's exact advances and kerns so far, in font units, and whether loose glyphs went onto `along` on their own: XeTeX rounds a word's
-    /// width once, as it ends (`native_word_node`).
+    /// A native word's advances and kerns so far, in font units, and whether loose glyphs went onto `along`: XeTeX rounds the word's width once, at its end (`native_word_node`).
     #[serde(default)]
     pub word: (i64, bool),
     /// A horizontal list's space factor (tex.web § 212), where known.
     pub space_factor: Option<i64>,
-    /// Whether the character node `tail[0]` is a ligature (tex.web § 143),
-    /// where known: `\lastnodetype` tells the two apart. A ligature's
-    /// letters, packed as [`crate::engine::linebreak::Kp::Box`]'s `lig`.
+    /// Whether `tail[0]` is a ligature (tex.web § 143), where known: `\lastnodetype` tells them apart. Its letters go in [`crate::engine::linebreak::Kp::Box`]'s `lig`.
     pub ligature: Option<u32>,
     /// A `\noboundary` came: the word it ends, or the one it starts, meets
     /// no boundary character (tex.web §§ 1030, 1038).
     pub no_boundary: bool,
-    /// For the items of `tail` on a vertical list: the item, and the height, depth and
-    /// first height the list had before it (tex.web § 668 adds the depth before an item
-    /// into the height), so that `\unskip`, `\unkern` or `\lastbox` taking it away
-    /// restores them; with the three after it, which tell that nothing else changed them
-    /// since. Glue and kerns appended here and the items of an `\unvbox`ed recorded list
-    /// have them.
+    /// For `tail`'s items on a vertical list: the item, then the height, depth and first height before it (tex.web § 668), so `\unskip`, `\unkern` or `\lastbox` restores them; with the three after it, which show nothing changed since. Glue, kerns and `\unvbox`ed items have them.
     pub undo: [Option<(Last, [Undo; 2])>; TAIL],
-    /// How many boxes and rules came onto the list through
-    /// [`State::append_item`]: with the tail, whether it holds nothing else.
+    /// Boxes and rules that came onto the list through [`State::append_item`]: with the tail, whether it holds nothing else.
     pub solid: u8,
     /// An internal vertical list whose tail is [`Last::Box`]: the one line
     /// it holds, its width, height and depth, and the left margin kern
     /// pdfTeX put at its start (`None`: not known).
     pub line: Option<Line>,
-    /// The forced breaks (penalties of -10000 or less) its `\vadjust`
-    /// material carries to the page, in order, each with whether a box
-    /// or other node came before it there: they follow the paragraph's
-    /// lines onto the main vertical list (tex.web § 889) and fire the
-    /// output routine there (§ 1005). A LaTeX float brings two, a
-    /// `\pagebreak` in the same line one more.
+    /// The forced breaks (penalties of -10000 or less) its `\vadjust` material carries to the page, in order, each with whether a box came before it. They follow the lines onto the main list (tex.web § 889) and fire the output routine (§ 1005). A LaTeX float brings two, a `\pagebreak` in the same line one more.
     pub forced: [Option<Forced>; FORCED],
     /// In inline math: the last math character (family, font, char), whose
     /// italic correction and kern wait for the next (tex.web §§ 752, 755).
@@ -746,17 +675,14 @@ pub struct Natural {
     /// In inline math: a `^` (`true`) or `_` came after that character,
     /// whose script is the next character (tex.web § 1176).
     pub script: Option<bool>,
-    /// In inline math: the last atom is a box, the nucleus a script after it sits on (tex.web
-    /// § 756).
+    /// In inline math: the last atom is a box that a script after it sits on (tex.web § 756).
     pub math_box: Option<Nucleus>,
     /// In math: the code of the `\mathaccent` or `\radical` ([`RADICAL`]) whose nucleus comes
     /// next (tex.web §§ 1163, 1165);
     /// [`UNKNOWN_CODE`] where paths differ.
     #[serde(default)]
     pub accent: Option<u32>,
-    /// In math: the `\left` delimiter of the list and the list's math size, which sizes both
-    /// delimiters whatever styles the list sets (tex.web §§ 726, 762); [`UNKNOWN_CODE`] where
-    /// paths differ.
+    /// In math: the `\left` delimiter and the list's math size, which sizes both delimiters whatever styles the list sets (tex.web §§ 726, 762); [`UNKNOWN_CODE`] where paths differ.
     #[serde(default)]
     pub left: Option<(u32, u8)>,
     /// In inline math: the list may hold a fraction (tex.web § 1181
@@ -886,11 +812,7 @@ impl Natural {
         }
     }
 
-    /// A forced break `\vadjust` material carries ([`Natural::forced`]).
-    /// Every one is kept: whether it finds the page empty (tex.web § 1000)
-    /// is the page builder's to decide, after the routine the one before
-    /// fired. Repeats share a slot ([`Forced`]). Past [`FORCED`] runs the
-    /// last slot stands for the rest.
+    /// A forced break `\vadjust` material carries ([`Natural::forced`]). Each is kept, and the page builder decides whether it finds the page empty (tex.web § 1000). Repeats share a slot ([`Forced`]); past [`FORCED`] the last slot stands for the rest.
     fn force(&mut self, penalty: i32, after_box: bool) {
         let x = (penalty, after_box);
         let last = self.forced.iter().rposition(Option::is_some);
@@ -1212,10 +1134,7 @@ impl Natural {
         }
     }
 
-    /// tex.web §§ 894-899: TeX tries one word after each glue, and gives it up where a box
-    /// or rule (`solid`) follows the characters after the glue with nothing between. So
-    /// the breakpoints those characters added are none, and no word is tried until the
-    /// next glue. Any other item ends the word with its breakpoints kept.
+    /// tex.web §§ 894-899: a word after glue is tried once, and dropped where a box or rule (`solid`) follows the characters after the glue at once. Those characters add no breakpoints, and no word is tried until the next glue. Any other item ends the word with its breakpoints kept.
     fn word_ends(&mut self, solid: bool) {
         let p = &mut self.para;
         if solid {
@@ -1632,9 +1551,7 @@ pub enum Removed {
 
 /// An item appended to the current list, by what it adds to its size.
 pub(crate) enum Item {
-    /// Nothing, or a whatsit, mark or insertion, which no list counts
-    /// (tex.web §§ 655, 669).  Which of them is not told apart, so what a
-    /// later `\unskip` takes stays as it was.
+    /// Nothing, or a whatsit, mark or insertion (tex.web §§ 655, 669). Which is not told apart, so a later `\unskip` leaves it as it was.
     Zero,
     /// A node of no size and this `\lastnodetype` (etex.ch), surely the new
     /// tail: an insertion (4), an adjust (6), a whatsit (9, tex.web
@@ -2513,10 +2430,7 @@ pub(crate) fn interword(
 mod tests {
     use super::Dim;
 
-    /// TeX keeps a length in a 32-bit word (tex.web § 461 checks only a scan); satex holds it in an
-    /// i64 interval. A sum past the word is "any length" (the sound over-approximation), never a
-    /// panic: an unknown glue width can reach the i64 ends, and a box adding two of them up once
-    /// crashed `hpack` with an overflow on the newest TeX Live.
+    /// TeX keeps a length in a 32-bit word (tex.web § 461 checks only a scan); satex holds an i64 interval. A sum past the word is "any length", never a panic: an unknown glue width can reach the i64 ends, and adding two once crashed `hpack` on the newest TeX Live.
     #[test]
     fn lengths_past_the_word_are_any_and_sums_saturate() {
         let huge = Dim::exact(i64::MAX);

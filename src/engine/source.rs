@@ -1,17 +1,13 @@
 //! Input decoding: a file's bytes as the characters the engine reads.
 //!
-//! `tex` and `pdftex` are 8-bit.  They read bytes, and a byte ≥ 128 gets its
-//! category from the catcode table like any other character, 12 by default
-//! (tex.web § 232).  XeTeX and LuaTeX read UTF-8 characters.  The choice is
-//! made once per run, from the settled [`Engine`](crate::project::config::Engine),
-//! and every source a [`Mouth`](crate::engine::tex::Mouth) reads passes through
-//! [`decode`] or [`recode`] first.
+//! `tex` and `pdftex` are 8-bit: a byte ≥ 128 gets its category from the catcode table like any character,
+//! 12 by default (tex.web § 232). XeTeX and LuaTeX read UTF-8. The choice is made once per run, from the
+//! settled [`Engine`](crate::project::config::Engine), and every source a [`Mouth`](crate::engine::tex::Mouth)
+//! reads passes through [`decode`] or [`recode`] first.
 //!
-//! A decoded source is held as a Rust `String` in which one `char` is one
-//! input character: under [`Encoding::Bytes`] that is one byte, so a column
-//! counts bytes, and under [`Encoding::Utf8`] it is one character.
-//! [`byte_of_col`] and [`col_of_byte`] convert between such a column and a
-//! byte offset in the file as it is written.
+//! A decoded source is a Rust `String` with one `char` per input character: under [`Encoding::Bytes`] a column
+//! counts bytes, under [`Encoding::Utf8`] characters. [`byte_of_col`] and [`col_of_byte`] convert between a
+//! column and a byte offset in the file as written.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -54,9 +50,9 @@ pub fn without_bom(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
 }
 
-/// A file's bytes as the characters the engine reads, with the count of
-/// bytes that were no UTF-8. A UTF-8 byte order mark at the start is no text: web2c's
-/// `input_line` skips it (texmfmp.c), so `\documentclass` after it is the first command.
+/// A file's bytes as the characters the engine reads, and the count of bytes that were no UTF-8.
+/// A UTF-8 byte order mark at the start is no text: web2c's `input_line` skips it (texmfmp.c),
+/// so `\documentclass` after it is the first command.
 pub fn decode_counted(bytes: &[u8]) -> (String, usize) {
     let bytes = without_bom(bytes);
     if encoding() == Encoding::Bytes {
@@ -74,10 +70,8 @@ pub fn decode_counted(bytes: &[u8]) -> (String, usize) {
             Err(error) => {
                 let (good, tail) = rest.split_at(error.valid_up_to());
                 out.push_str(std::str::from_utf8(good).unwrap_or_default());
-                // XeTeX reads one replacement character per byte sequence it
-                // cannot use, however long: `E2 80 78` gives one and then
-                // `x`.  LuaTeX stops with "invalid utf-8 sequence" instead,
-                // which is why the caller records a gap.
+                // XeTeX reads one replacement character per unusable byte sequence, however long
+                // (`E2 80 78` gives one, then `x`). LuaTeX stops with "invalid utf-8 sequence" instead, so the caller records a gap.
                 let skip = error.error_len().unwrap_or(tail.len()).clamp(1, tail.len());
                 out.push(REPLACEMENT);
                 invalid += skip;
@@ -92,8 +86,7 @@ pub fn decode(bytes: &[u8]) -> String {
     decode_counted(bytes).0
 }
 
-/// Text already held as UTF-8 — a document read before the encoding was
-/// settled, or an editor's buffer — as the characters the engine reads.
+/// Text already held as UTF-8 (read before the encoding was settled, or an editor's buffer), as the engine's characters.
 pub fn recode(text: &str) -> Cow<'_, str> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match encoding() {
@@ -102,15 +95,14 @@ pub fn recode(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// Bytes read as text before the encoding is settled: UTF-8, else one character per byte, which
-/// [`recode_read`] turns back into those bytes. Every reader of a document goes through it: a path's,
-/// an `\input`'s, stdin's.
+/// Bytes read before the encoding is settled: UTF-8, else one character per byte, which [`recode_read`]
+/// turns back. Every reader of a document goes through it: a path's, an `\input`'s, stdin's.
 pub fn read_text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| char::from(b)).collect())
 }
 
-/// Whether `bytes` are no text: a quarter of them control bytes or no UTF-8, as in an image or an
-/// archive named by mistake. A stray NUL or Latin-1 byte in a text is TeX's to report, where it stands.
+/// Whether `bytes` are no text: a quarter of them control bytes or no UTF-8, as an image or archive named by mistake.
+/// A stray NUL or Latin-1 byte in a text is TeX's to report.
 pub fn binary(bytes: &[u8]) -> bool {
     let control = |&b: &u8| b == 0x7F || b < b' ' && !b"\t\n\x0c\r".contains(&b);
     let odd: usize = bytes.utf8_chunks().map(|c| c.invalid().len() + c.valid().bytes().filter(control).count()).sum();
@@ -127,9 +119,9 @@ pub fn read_piped(bytes: Vec<u8>) -> String {
     text
 }
 
-/// [`recode`] of the document text [`read_text`] read from `path`, or from stdin without one. Text
-/// [`read_text`] took one character per byte is decoded from those bytes, as an `\input` file is: recoding
-/// them would split each one. Only the very text read counts: an editor's buffer is Unicode.
+/// [`recode`] of the document text [`read_text`] read from `path`, or from stdin when there is no path.
+/// Text read one character per byte is decoded from those bytes, as an `\input` file is (recoding would split each one).
+/// Only the text read counts: an editor's buffer is Unicode.
 pub fn recode_read<'t>(text: &'t str, path: Option<&std::path::Path>) -> Cow<'t, str> {
     // the disk's bytes, read past the overlay: this look is no read of the run's, so it records nothing
     let raw = path.map_or_else(|| PIPED.get().cloned(), |p| std::fs::read(p).ok());
@@ -166,9 +158,8 @@ fn outside(text: &str, other: fn(u8) -> char) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Text an 8-bit engine read byte by byte (`H\u{c3}\u{a4}rer`) as the file wrote it (`Härer`). A key
-/// compared with a `.bib` file, or shown to the author, is the written one. A byte that is no
-/// UTF-8 is the Latin-1 character a file with such bytes is shown with.
+/// Text an 8-bit engine read byte by byte (`H\u{c3}\u{a4}rer`), as the file wrote it (`Härer`),
+/// so a key compares with a `.bib` file. A byte that is no UTF-8 is the Latin-1 character it is shown with.
 pub fn as_written(text: &str) -> Cow<'_, str> {
     outside(text, char::from)
 }
@@ -178,9 +169,8 @@ pub fn file_name(name: &str) -> Cow<'_, str> {
     outside(name, |_| REPLACEMENT)
 }
 
-/// Each byte a character of its own, as an 8-bit engine reads it; only
-/// the unknown text a run wrote and the mark between the texts a file may
-/// hold stay one character each, so they read back as such.
+/// Each byte a character of its own, as an 8-bit engine reads it. Unknown text a run wrote, and the mark
+/// between texts, stay one character each, so they read back as such.
 fn as_bytes(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len());
     let mut at = 0;
@@ -216,8 +206,7 @@ pub fn byte_of_col(line: &str, col: u32) -> usize {
     let skip = col.saturating_sub(1) as usize;
     match encoding() {
         Encoding::Utf8 => line.char_indices().nth(skip).map_or(line.len(), |(at, _)| at),
-        // A column inside a character names the character it is part of,
-        // since a byte offset must stand where a character starts.
+        // A column inside a character names the character it is part of: a byte offset must start one.
         Encoding::Bytes => floor(line, skip.min(line.len())),
     }
 }

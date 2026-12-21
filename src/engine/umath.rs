@@ -13,8 +13,7 @@ use crate::engine::tex::{RegKind, Span};
 use crate::engine::value::{Glue, MAX_DIMEN, Scaled, Value};
 
 named_enum! {
-    /// A math parameter, in the engine's order. Those that space two atoms follow
-    /// ([`spacing`]).
+    /// A math parameter, in the engine's order. Those that space two atoms follow ([`spacing`]).
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub enum MathParam {
         Quad => "quad",
