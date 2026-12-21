@@ -17,6 +17,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Playground
 
+- `fix` **Typing PDF.** While you typed nonstop, the page you typed on showed no new build until you paused, and now updates at least once a second. [`ae7a1fa`](https://github.com/EagleoutIce/satex-analyzer/commit/ae7a1fa)
 - `fix` **Lost drafts.** Closing an idle second tab deleted the first tab's drafts, and an uploaded project was lost on reload. [`f057246`](https://github.com/EagleoutIce/satex-analyzer/commit/f057246)
 - `perf` **Big views.** The Files diff is about 20 times faster at 4000 lines, and the Typeset view places findings about 70 times faster. [`f057246`](https://github.com/EagleoutIce/satex-analyzer/commit/f057246)
 - `fix` **Format-aware writing.** Ctrl+B, Ctrl+M and the Format and Insert menus wrote `\textbf`, `\(` or environments into plain TeX files, and now write `{\bf …}`, `$…$` or nothing. [`fb81022`](https://github.com/EagleoutIce/satex-analyzer/commit/fb81022)
