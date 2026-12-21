@@ -64,6 +64,10 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Load order.** babel after amsmath no longer gets a load-order warning, since the document's `\[` reads amsmath's meaning. [`3677607`](https://github.com/EagleoutIce/satex-analyzer/commit/3677607)
+- `fix` **Quote language.** Quote rules and sentence-capital read the language each mark is set in, not the one at the end of the run. [`3677607`](https://github.com/EagleoutIce/satex-analyzer/commit/3677607)
+- `fix` **Geometry kept.** unused-package no longer offers to delete a package such as `[margin=3cm]{geometry}` whose text width the page uses. [`3677607`](https://github.com/EagleoutIce/satex-analyzer/commit/3677607)
+- `fix` **Order checks.** `cleveref must be loaded after hyperref` now carries a safe fix that moves the load, so `--fix` repairs it. [`3677607`](https://github.com/EagleoutIce/satex-analyzer/commit/3677607)
 - `perf` **expl3 step loops.** `\int_step_inline` with an unknown bound forks a third less and keeps 40 % fewer slots. [`dae1a57`](https://github.com/EagleoutIce/satex-analyzer/commit/dae1a57)
 - `perf` **Counting loops.** A nested `\loop` with an unknown bound settles about 60 times faster, from 53M steps to under 1M. [`2db8258`](https://github.com/EagleoutIce/satex-analyzer/commit/2db8258)
 - `fix` **Bibliography model.** Plain style did not sort or set titles in sentence case, authoryear citations were empty, and `@string`, `#` and `crossref` were ignored. [`3a9d6f9`](https://github.com/EagleoutIce/satex-analyzer/commit/3a9d6f9)
