@@ -868,24 +868,33 @@
     pdfEdited();
     keepDrafts();
   }
-  /** Drafts: the examples' edited and added files, kept in this browser, so a reload, a crash or a closed tab loses no text. */
+  /** Drafts (dialogs.ts `drafts`): every project's edited files, an upload's too, kept in this browser, so a reload,
+   * a crash or a closed tab loses no text, and taken over when another tab changes them. */
   const DRAFTS = 'satex-drafts';
-  let draftTimer = 0, draftsBack = false; // draftsBack: Undo reset put them back, the page reloads
+  /** The build the page came from: a hash of its manifest, which names every shipped file by content. */
+  const BUILD = (() => { let h = 0x811c9dc5; const t = $('satex-play').textContent; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return (h >>> 0).toString(36); })();
+  const draftStore = self.satexDialogs.drafts(BUILD);
+  let draftTimer = 0, draftsBack = false, draftFull = false; // draftsBack: Undo reset put them back, the page reloads
+  const shippedList = (ex) => [ex, ...(projects[ex] ?? [])];
+  /** The open project as the drafts keep it: an example's changed texts and lists, all of an upload's texts. */
+  function draftFlat() {
+    if (editor && state.file && !(state.file in state.ro)) state.texts[state.file] = editor.text();
+    const texts = Object.entries(state.texts).filter(([n, t]) => !(n in state.ro) && (state.upload || t !== sampleTexts[n]));
+    const lists = state.upload ? [] : Object.entries(state.lists).filter(([ex, l]) => l.join('\n') !== shippedList(ex).join('\n'));
+    return Object.fromEntries([...texts.map(([n, t]) => [`t:${n}`, t]), ...lists.map(([ex, l]) => [`l:${ex}`, l])]);
+  }
   function keepDrafts(now = false) {
     clearTimeout(draftTimer);
     if (!now) { draftTimer = setTimeout(() => keepDrafts(true), 300); return; }
-    if (state.upload || !sampleTexts || draftsBack) return;
-    if (editor && state.file && !(state.file in state.ro)) state.texts[state.file] = editor.text();
-    const texts = Object.fromEntries(Object.entries(state.texts).filter(([n, t]) => !(n in state.ro) && t !== sampleTexts[n]));
-    // a file deleted from an example stays deleted
-    const deleted = Object.entries(state.lists).some(([ex, list]) => [ex, ...(projects[ex] ?? [])].some((n) => !list.includes(n)));
-    try { if (Object.keys(texts).length || deleted) localStorage.setItem(DRAFTS, JSON.stringify({ texts, lists: state.lists, build: BUILD })); else localStorage.removeItem(DRAFTS); } catch {}
+    if (manifest.local || !sampleTexts || draftsBack) return;
+    const ok = draftStore.save(draftFlat(), state.root);
+    if (ok === !draftFull) return;
+    draftFull = !ok;
+    toast(ok ? 'Your edits are kept in this browser again' : 'This browser\'s storage is full: the latest edits are not kept. Copy a link or download the project to keep them.', ok ? 2600 : null);
   }
-  /** The build the page came from: a hash of its manifest, which names every shipped file by content. */
-  const BUILD = (() => { let h = 0x811c9dc5; const t = $('satex-play').textContent; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); return (h >>> 0).toString(36); })();
   /** Drafts made on another build are set aside (the examples may have changed under them); "Undo reset" brings them back. */
   function draftsOfThisBuild() {
-    const kept = drafts();
+    const kept = draftStore.read();
     if (!kept.texts || kept.build === BUILD) return kept;
     try { localStorage.removeItem(DRAFTS); } catch {}
     toast('Examples reset for the new build', 9000);
@@ -894,8 +903,36 @@
     toastBox.append(' ', undo);
     return {};
   }
+  /** Back from an upload to the examples, as last kept; the upload is forgotten (the replace dialog said so). */
+  function leaveUpload() {
+    draftStore.drop(state.uploadId);
+    try { sessionStorage.removeItem('satex-upload'); } catch {}
+    const d = draftStore.read();
+    Object.assign(state, { dir: '/work', texts: { ...sampleTexts, ...d.texts }, upload: false, uploadId: '', lists: d.lists ?? {}, bins: {} });
+    draftStore.track('');
+  }
   addEventListener('pagehide', () => keepDrafts(true));
-  const drafts = () => { try { return JSON.parse(localStorage.getItem(DRAFTS) ?? 'null') ?? {}; } catch { return {}; } };
+  // another tab changed drafts: take the files this tab did not change
+  addEventListener('storage', (e) => {
+    if (e.key !== DRAFTS || manifest.local || !sampleTexts || !editor) return;
+    const got = Object.entries(draftStore.take(draftFlat()));
+    if (!got.length) return;
+    const changed = [], removed = [];
+    for (const [k, v] of got) {
+      const n = k.slice(2);
+      if (k.startsWith('l:')) { state.lists[n] = v ?? shippedList(n); if (n === state.example && !state.upload) state.files = state.lists[n]; continue; }
+      const text = v ?? (state.upload ? undefined : sampleTexts[n]);
+      if (text === undefined) { delete state.texts[n]; if (state.files.includes(n) && n !== state.file) { state.files.splice(state.files.indexOf(n), 1); removed.push(n); } continue; }
+      state.texts[n] = text;
+      if (state.upload && !state.files.includes(n)) state.files.push(n);
+      if (n === state.file) editor.set(text);
+      else if (opened.has(uri(n))) lsp('textDocument/didChange', { textDocument: { uri: uri(n), version: ++version }, contentChanges: [{ text }] }, true);
+      else if (state.files.includes(n)) changed.push(n);
+    }
+    store(changed, removed);
+    redraw();
+    analyze();
+  });
   /** After an analysis, the command list the server would offer after a `\\`, asked once at a command
    * of the file: the first `\\` typed then completes at once. */
   function prefetchCommands() {
@@ -2443,17 +2480,24 @@
     typesetBody.querySelectorAll('.ts-finding').forEach((m) => m.remove());
     tsMarked = [];
     const rows = [...typesetBody.querySelectorAll('p.ts[data-line]:not(.ts-excerpt)')];
-    const uriOf = (p) => { const o = p.closest('.ts-other'); return o ? Object.keys(diagnostics).find((u) => p.dataset.path && (p.dataset.path.endsWith(u.split('/').pop()))) : uri(); };
-    const by = new Map();
-    for (const p of rows) { const u = uriOf(p); if (u) by.set(u, [...by.get(u) ?? [], p]); }
-    const on = new Map();
-    const span = new Map(rows.map((p) => [p, [+p.dataset.line, +(p.dataset.last ?? p.dataset.line)]])), line = (p) => span.get(p)[0];
-    for (const [u, ps] of by) for (const d of diagnostics[u] ?? []) {
-      const n = d.range.start.line + 1, before = ps.filter((p) => line(p) <= n), holds = before.filter((p) => n <= span.get(p)[1]);
-      // a finding outside every paragraph's lines: an error only, on the paragraph set before it
-      // one before every paragraph (the preamble's) on the document's begin mark when the view has one
-      const p = holds.sort((a, b) => line(b) - line(a))[0] ?? (sev(d) === 'error' ? before.sort((a, b) => line(b) - line(a))[0] ?? (u === uri() && typesetBody.classList.contains('show-envs') && typesetBody.querySelector('.ts-envmark.ts-env-begin[data-env="document"]')) ?? ps[0] : null);
-      if (p) on.set(p, [...on.get(p) ?? [], { ...d, target: u }]);
+    // each file's paragraphs indexed once by their lines (dialogs.ts `lineIndex`): a finding is a binary search
+    const paths = new Map(), uriOf = (p) => {
+      if (!p.closest('.ts-other')) return uri();
+      const path = p.dataset.path;
+      if (!paths.has(path)) paths.set(path, path ? Object.keys(diagnostics).find((u) => path.endsWith(u.split('/').pop())) : undefined);
+      return paths.get(path);
+    };
+    const by = new Map(), on = new Map();
+    for (const p of rows) { const u = uriOf(p); if (u) (by.get(u) ?? by.set(u, []).get(u)).push(p); }
+    for (const [u, ps] of by) {
+      const at = self.satexDialogs.lineIndex(ps.map((p) => [+p.dataset.line, +(p.dataset.last ?? p.dataset.line)]));
+      for (const d of diagnostics[u] ?? []) {
+        // a finding outside every paragraph's lines: an error only, on the paragraph set before it
+        // one before every paragraph (the preamble's) on the document's begin mark when the view has one
+        const error = sev(d) === 'error', i = at(d.range.start.line + 1, error);
+        const p = i >= 0 ? ps[i] : error ? (u === uri() && typesetBody.classList.contains('show-envs') && typesetBody.querySelector('.ts-envmark.ts-env-begin[data-env="document"]')) ?? ps[0] : null;
+        if (p) (on.get(p) ?? on.set(p, []).get(p)).push({ ...d, target: u });
+      }
     }
     for (const [p, fs] of on) {
       const worst = ['error', 'warning', 'info', 'hint'].find((v) => fs.some((d) => sev(d) === v));
@@ -2569,10 +2613,12 @@
     if (!f) return;
     // a `\\thispagestyle` of the open file between two breaks: `empty` sets neither, `plain` the number at the foot alone
     const lines = editor.text().split('\n');
-    let from = 0;
-    for (const sep of typesetBody.querySelectorAll('.ts-page')) {
+    let from = 0, path = '';
+    // one pass in document order: a page break belongs to the file of the paragraph before it
+    for (const sep of typesetBody.querySelectorAll('p.ts[data-path], .ts-page')) {
+      if (!sep.classList.contains('ts-page')) { path = sep.dataset.path; continue; }
       sep.querySelector('.ts-hf')?.remove();
-      const all = [...typesetBody.querySelectorAll('p.ts[data-path], .ts-page')], mine = (all.slice(0, all.indexOf(sep)).findLast((q) => q.dataset.path)?.dataset.path ?? '').endsWith(state.file);
+      const mine = path.endsWith(state.file);
       const style = mine ? lines.slice(from, +sep.dataset.line).join('\n').match(/\\thispagestyle\s*\{(\w+)\}/g)?.at(-1)?.match(/\{(\w+)\}/)?.[1] : null;
       if (mine) from = +sep.dataset.line;
       const n = +sep.dataset.page || 0, row = (part, page) => f.spots.map((spot, i) => {
@@ -3179,7 +3225,7 @@
     const groups = new Map(CATEGORIES.map(([cat]) => [cat, []]));
     listed.forEach((d, i) => {
       const cat = manifest.rules[d.code]?.category ?? 'other';
-      groups.set(cat, [...(groups.get(cat) ?? []), [d, i]]);
+      (groups.get(cat) ?? groups.set(cat, []).get(cat)).push([d, i]);
     });
     list.innerHTML = [...groups].filter(([, rows]) => rows.length).map(([cat, rows]) => {
       const sevs = ['error', 'warning', 'info'].map((s) => [s, rows.filter(([d]) => sev(d) === s || (s === 'info' && sev(d) === 'hint')).length]).filter(([, n]) => n);
@@ -6237,7 +6283,7 @@
   async function example(ex, { file = ex, list = null, root = null, command = null } = {}) {
     if (!editor || !(ex in sampleTexts)) return;
     sync();
-    if (state.upload) Object.assign(state, { dir: '/work', texts: { ...sampleTexts, ...drafts().texts }, upload: false, lists: drafts().lists ?? {}, bins: {} });
+    if (state.upload) leaveUpload();
     for (const n of Object.keys(state.ro)) delete state.texts[n];
     state.ro = {};
     state.files = state.lists[ex] ??= list ?? [ex, ...(projects[ex] ?? [])];
@@ -6301,9 +6347,8 @@
   const changedFiles = () => { sync(); return state.files.filter((n) => n in state.texts && !(n in state.ro) && (state.upload || state.texts[n] !== sampleTexts[n])); };
   /** Asks before `what` (a name, `hash` the page's address for it) takes the place of an edited project:
    * true to go on, a new tab on request. */
-  function replaceOk(what, hash) {
-    const changed = changedFiles();
-    if (!changed.length || (!state.upload && what === state.example)) return Promise.resolve(true);
+  function replaceOk(what, hash, changed = changedFiles()) {
+    if (!changed.length) return Promise.resolve(true);
     const box = $('play-replace');
     $('replace-text').innerHTML = `Open ${escape(what)} in place of ${state.upload ? 'your project' : escape(state.example)}? ` +
       `Your edits to ${changed.map((n) => `<code>${escape(n)}</code>`).join(', ')} are ${state.upload ? 'lost' : 'replaced'}. Copy a link first to keep them.`;
@@ -6759,18 +6804,7 @@
     const kinds = [...run].map((c) => MARKS[c] ?? 'char');
     return `<span class="unk" title="unknown: ${kinds.length} ${kinds[0]}${kinds.length > 1 ? 's' : ''}">${kinds.length > 1 ? `${kinds[0]}×${kinds.length}` : kinds[0]}</span>`;
   });
-  /** The lines of `b` against those of `a` (an LCS): [kind, line], kind '+' added, '-' removed, ' ' kept. */
-  function lineDiff(a, b) {
-    const x = a.split('\n'), y = b.split('\n'), m = x.length, n = y.length;
-    const L = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
-    for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
-    const out = [];
-    let i = 0, j = 0;
-    while (i < m || j < n) {
-      if (i < m && j < n && x[i] === y[j]) { out.push([' ', y[j]]); i++; j++; } else if (i < m && (j >= n || L[i + 1][j] >= L[i][j + 1])) out.push(['-', x[i++]]); else out.push(['+', y[j++]]);
-    }
-    return out;
-  }
+  const lineDiff = self.satexDialogs.lineDiff;
   /** The written files (`satex/written`): per file its runs, the final text, each against the run before; alternatives as tabs. */
   let writtenFiles = [];
   const writtenPick = new Map(); // name -> [view, alternative]: view is a run's index, or 'final'
@@ -15525,7 +15559,7 @@
     return named.length ? named : Object.keys(texts).filter((n) => /\\documentclass/.test(texts[n]) && /\\begin\s*\{document\}/.test(texts[n]));
   }
   /** A new project: a .zip or a folder, its root found, the examples set aside. */
-  async function project(files, label, root = null, dir = '/work/upload') {
+  async function project(files, label, root = null, dir = '/work/upload', id = null) {
     sync();
     const decoder = new TextDecoder();
     const texts = Object.fromEntries(Object.entries(files).filter(([n]) => TEXT.test(n)).sort(([a], [b]) => a.localeCompare(b)).map(([n, d]) => [n, decoder.decode(d)]));
@@ -15534,6 +15568,10 @@
     const first = root in texts ? root : found[0];
     manualKernel = false;
     Object.assign(state, { dir, texts, root: first, file: first, open: [first], files: Object.keys(texts), example: null, upload: true, ro: {}, bins: Object.fromEntries(Object.entries(files).filter(([n]) => !TEXT.test(n))) });
+    // the upload is kept as the examples are (not `satex gui`'s, on disk): a new one in full, a kept one from where it was
+    state.uploadId = id ?? Math.random().toString(36).slice(2);
+    draftStore.track(state.uploadId, id ? undefined : {});
+    if (!manifest.local) { keepDrafts(true); try { sessionStorage.setItem('satex-upload', state.uploadId); } catch {} }
     post({ type: 'project', dir: state.dir, files, replace: true });
     redraw();
     editor.set(texts[state.file]);
@@ -15768,7 +15806,11 @@
     return link;
   }
   /** A shared project: its settings, kernel, files, open file, command and cursor. */
-  async function openLink(link) {
+  async function openLink(link, hash) {
+    // the viewer's edits the link replaces: an upload's all, an example's those the link sets otherwise
+    const d = draftStore.read(), x = link.x, lost = state.upload ? changedFiles() : [];
+    if (x) lost.push(...self.satexDialogs.linkLoss(state.upload ? { ...sampleTexts, ...d.texts } : (draftFlat(), state.texts), (state.upload ? d.lists?.[x] : state.lists[x]) ?? shippedList(x), shippedList(x), sampleTexts, link));
+    if (!await replaceOk(x ? `the shared ${x}` : 'the shared project', hash, lost)) return false;
     const refused = link.s && await configRefused(link.s);
     if (refused) toast(`The link's settings were not applied: ${refused}`);
     else if (link.s) configKeep(link.s);
@@ -15779,16 +15821,19 @@
       if (link.f in state.texts) choose(link.f);
       args.value = link.a;
     } else {
-      if (state.upload) Object.assign(state, { dir: '/work', texts: { ...sampleTexts, ...drafts().texts }, upload: false, lists: drafts().lists ?? {}, bins: {} });
+      if (state.upload) leaveUpload();
+      // the example as shipped, then the link's files: none of the viewer's edits stays mixed in
+      for (const n of new Set([...state.lists[link.x] ?? [], ...shippedList(link.x), ...link.l ?? []])) if (n in sampleTexts) state.texts[n] = sampleTexts[n]; else delete state.texts[n];
       Object.assign(state.texts, link.p);
       delete state.lists[link.x];
       await example(link.x, { file: link.f, list: link.l, root: link.r, command: link.a });
     }
     if (link.c) editor.select(link.c);
+    return true;
   }
   async function linkAsked(hash) {
     const link = await restore(hash.slice(2));
-    if (link && await replaceOk(link.x ? `the shared ${link.x}` : 'the shared project', hash)) await openLink(link);
+    if (link) await openLink(link, hash);
   }
   $('play-link').onclick = async () => {
     const link = await permalink();
@@ -16365,9 +16410,14 @@
     if (hash.startsWith('open=')) history.replaceState(null, '', location.pathname);
     const ex = link ? link.x : hash in sampleTexts && !shared.has(hash) ? hash : projectOf(hash) ?? manifest.sample;
     const kept = manifest.local ? {} : draftsOfThisBuild(), restored = Object.keys(kept.texts ?? {}).filter((n) => typeof kept.texts[n] === 'string');
-    state.texts = { ...sampleTexts, ...Object.fromEntries(restored.map((n) => [n, kept.texts[n]])), ...(link?.x ? link.p : {}) };
+    state.texts = { ...sampleTexts, ...Object.fromEntries(restored.map((n) => [n, kept.texts[n]])) };
     if (kept.lists && typeof kept.lists === 'object') state.lists = Object.fromEntries(Object.entries(kept.lists).filter(([ex, l]) => ex in sampleTexts && Array.isArray(l) && l.every((n) => n in state.texts)));
-    if (restored.length) toast(`Your edits to ${restored.slice(0, 3).join(', ')}${restored.length > 3 ? ` and ${restored.length - 3} more` : ''} are restored from this browser.`);
+    draftStore.track('');
+    const some = (l) => `${l.slice(0, 3).join(', ')}${l.length > 3 ? ` and ${l.length - 3} more` : ''}`;
+    if (kept.stale?.length) toast(`The browser's storage was full: the kept ${some(kept.stale)} may be older than your last edits.`, null);
+    else if (restored.length) toast(`Your edits to ${some(restored)} are restored from this browser.`);
+    let upload = null;
+    try { upload = !named && kept.upload?.id && sessionStorage.getItem('satex-upload') === kept.upload.id ? kept.upload : null; } catch {}
     const k = manifest.kernels.findIndex((x) => x.id === link?.k);
     if (link?.s) configKeep(link.s);
     // stored settings satex refuses, or with which the last start failed, are set aside: the page starts with the defaults
@@ -16394,7 +16444,8 @@
     if (setting) cfgFromLink(setting);
     if (asked && !link) widgetAsked(asked);
     if (ready.local) await openLocal(ready.local);
-    else if (link) await openLink(link);
+    else if (link && await openLink(link, hash)) {}
+    else if (upload) await project(Object.fromEntries(Object.entries(upload.texts).map(([n, t]) => [n, encode(t)])), 'Your project, kept in this browser', upload.root, undefined, upload.id);
     else await example(ex, { file: shared.has(hash) ? hash : ex });
     const opening = hash.match(/^open=(.+):(\d+)$/);
     if (opening) await openPlace(opening[1], { line: Number(opening[2]) - 1, character: 0 });

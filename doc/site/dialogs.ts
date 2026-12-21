@@ -327,6 +327,125 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     clear() { try { for (const k of Object.keys(localStorage)) if (k.startsWith('satex:')) localStorage.removeItem(k); } catch {} },
   };
 
+  /** Drafts: every project's edits in one entry `{build, texts, lists, upload: {id, root, texts}}`, `texts` and `lists`
+   * the examples' changed files and file lists. A project is seen flat, `t:<file>` its texts and `l:<example>` its lists
+   * (`id` '' the examples, else the upload's). A tab writes only what it changed since it last wrote or read it, merged
+   * per entry into what is stored, and `take` gives what another tab changed: no tab undoes another's edits. */
+  type Flat = Record<string, string | string[]>;
+  const DRAFTS = 'satex-drafts';
+  const same = (a: unknown, b: unknown) => a === b || Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]);
+  const pick = (o: Rec | undefined, p: string): Flat => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => typeof v === 'string' || Array.isArray(v)).map(([k, v]) => [p + k, v]));
+  const strip = (f: Flat, p: string) => Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith(p)).map(([k, v]) => [k.slice(p.length), v]));
+  function drafts(build: string) {
+    const read = (): Rec => { try { return JSON.parse(localStorage.getItem(DRAFTS) ?? 'null') ?? {}; } catch { return {}; } };
+    /** Project `id` in `d`; null when `d` holds another upload. */
+    const flat = (d: Rec, id: string): Flat | null => id ? d.upload?.id === id ? pick(d.upload.texts, 't:') : null : { ...pick(d.texts, 't:'), ...pick(d.lists, 'l:') };
+    let id = '', base: Flat = {};
+    /** Follows project `id`, as stored now (`now` what the tab shows, when it differs). */
+    const track = (to: string, now?: Flat) => { id = to; base = { ...(now ?? flat(read(), id) ?? {}) }; for (const k in base) if (Array.isArray(base[k])) base[k] = [...base[k]]; };
+    const keys = (a: Flat, b: Flat) => new Set([...Object.keys(a), ...Object.keys(b)]);
+    return {
+      KEY: DRAFTS, read, flat,
+      track,
+      /** Writes what the tab changed (`now` against the last write or read); `root` the upload's. False when the browser refuses (full). */
+      save(now: Flat, root?: string): boolean {
+        let changed = [...keys(now, base)].filter((k) => !same(now[k], base[k]));
+        if (!changed.length) return true;
+        const d = read(), kept = flat(d, id), mine = kept ?? {};
+        // another upload took the place: this one is written whole
+        if (!kept) changed = Object.keys(now);
+        for (const k of changed) if (now[k] === undefined) delete mine[k]; else mine[k] = now[k];
+        if (id) d.upload = { id, root, texts: strip(mine, 't:') }; else Object.assign(d, { texts: strip(mine, 't:'), lists: strip(mine, 'l:') });
+        d.build = build;
+        delete d.stale;
+        try {
+          if (Object.keys(d.texts ?? {}).length || Object.keys(d.lists ?? {}).length || d.upload) localStorage.setItem(DRAFTS, JSON.stringify(d)); else localStorage.removeItem(DRAFTS);
+        } catch {
+          // full: the stored copy stays, marked older than the edits of these files
+          const old = read();
+          try { localStorage.setItem(DRAFTS, JSON.stringify({ ...old, stale: [...new Set([...old.stale ?? [], ...changed.map((k) => k.slice(2))])] })); } catch {}
+          return false;
+        }
+        track(id, now);
+        return true;
+      },
+      /** What another tab changed that this one did not (`now` what it shows): key → value, undefined for back as shipped. */
+      take(now: Flat): Record<string, string | string[] | undefined> {
+        const theirs = flat(read(), id) ?? {}, out: Record<string, string | string[] | undefined> = {};
+        for (const k of keys(theirs, base)) if (!same(theirs[k], base[k]) && same(now[k], base[k])) out[k] = theirs[k];
+        for (const k in out) if (out[k] === undefined) delete base[k]; else base[k] = Array.isArray(out[k]) ? [...out[k] as string[]] : out[k] as string;
+        return out;
+      },
+      /** Forgets upload `id` (its tab opened another project). */
+      drop(gone: string) { const d = read(); if (d.upload?.id !== gone) return; delete d.upload; try { localStorage.setItem(DRAFTS, JSON.stringify(d)); } catch {} },
+    };
+  }
+
+  /** The files of an example whose viewer edits a shared link of it replaces: edited (`texts` against `samples`, `had`
+   * the viewer's list against `shipped`) and set otherwise by the link (`p` its changed files, `l` its list). */
+  const linkLoss = (texts: Rec, had: string[], shipped: string[], samples: Rec, link: { p: Rec; l?: string[] }) => {
+    const will = link.l ?? shipped, at = (l: string[], n: string, t: unknown) => l.includes(n) ? t : undefined;
+    return [...new Set([...had, ...will])].filter((n) => {
+      const now = at(had, n, texts[n]);
+      return now !== at(shipped, n, samples[n]) && now !== at(will, n, link.p[n] ?? samples[n]);
+    });
+  };
+
+  /** The lines of `b` against those of `a`: [kind, line], '+' added, '-' removed, ' ' kept. The common head and tail
+   * are cut first, then Myers' O(ND) diff; past `cap` differences the middle is all removed, then all added. */
+  function lineDiff(a: string, b: string, cap = 2000): [string, string][] {
+    const x = a.split('\n'), y = b.split('\n');
+    let s = 0, e = 0;
+    while (s < x.length && s < y.length && x[s] === y[s]) s++;
+    while (e < x.length - s && e < y.length - s && x[x.length - 1 - e] === y[y.length - 1 - e]) e++;
+    const X = x.slice(s, x.length - e), Y = y.slice(s, y.length - e), N = X.length, M = Y.length, off = N + M + 1;
+    const keep = (l: string[]) => l.map((t): [string, string] => [' ', t]);
+    const v = new Int32Array(2 * off + 1), trace: Int32Array[] = [];
+    let mid: [string, string][] | null = null;
+    for (let d = 0; d <= Math.min(N + M, cap) && !mid; d++) {
+      trace.push(v.slice(off - d - 1, off + d + 2));
+      for (let k = -d; k <= d; k += 2) {
+        let i = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1, j = i - k;
+        while (i < N && j < M && X[i] === Y[j]) i++, j++;
+        v[off + k] = i;
+        if (i < N || j < M) continue;
+        // back from the end: each step one edit, then the run of kept lines before it
+        const out: [string, string][] = [];
+        for (let D = d; D > 0; D--) {
+          const V = trace[D], at = (q: number) => V[q + D + 1], q = i - j;
+          const pk = q === -D || (q !== D && at(q - 1) < at(q + 1)) ? q + 1 : q - 1, pi = at(pk), pj = pi - pk;
+          while (i > pi && j > pj) out.push([' ', X[--i]]), j--;
+          out.push(i === pi ? ['+', Y[--j]] : ['-', X[--i]]);
+        }
+        while (i > 0) out.push([' ', X[--i]]);
+        mid = out.reverse();
+        break;
+      }
+    }
+    mid ??= [...X.map((t): [string, string] => ['-', t]), ...Y.map((t): [string, string] => ['+', t])];
+    return [...keep(x.slice(0, s)), ...mid, ...keep(x.slice(x.length - e))];
+  }
+  /** Places lines on paragraphs: `spans` their `[first, last]` lines; `at(n, before)` the paragraph whose lines hold line
+   * `n` (the latest first line wins, then the earliest written), else with `before` the latest one starting before it, else -1. */
+  function lineIndex(spans: number[][]) {
+    const order = spans.map((_, i) => i).sort((a, b) => spans[a][0] - spans[b][0] || a - b), reach: number[] = [];
+    order.forEach((p, i) => { reach[i] = Math.max(reach[i - 1] ?? -Infinity, spans[p][1]); });
+    return (n: number, before = false) => {
+      let lo = 0, hi = order.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (spans[order[m]][0] <= n) lo = m + 1; else hi = m; }
+      let hit = -1;
+      // back while some paragraph before can still reach `n`; among equal first lines the earliest written
+      for (let i = lo - 1; i >= 0 && reach[i] >= n; i--) {
+        if (hit >= 0 && spans[order[i]][0] !== spans[hit][0]) break;
+        if (spans[order[i]][1] >= n) hit = order[i];
+      }
+      if (hit >= 0 || !before || !lo) return hit;
+      let i = lo - 1;
+      while (i > 0 && spans[order[i - 1]][0] === spans[order[i]][0]) i--;
+      return order[i];
+    };
+  }
+
   // ------------------------------------------------------------ popup
 
   const ICON = {
@@ -2135,7 +2254,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (view?.kind === 'float') return placement(view, host);
       return null;
     },
-    popup, enhance, store, picker, footer, discard, applier, keys, texText, texIssue, texSafe, check, guard, table: T, image: { contentBox, trimTo, colorModel, DECODE, sizeIssue, imageIssues, dragged },
+    popup, enhance, store, drafts, linkLoss, lineDiff, lineIndex, picker, footer, discard, applier, keys, texText, texIssue, texSafe, check, guard, table: T, image: { contentBox, trimTo, colorModel, DECODE, sizeIssue, imageIssues, dragged },
     texTokens, history, HINT, properties, keyval: { split: splitKeys, of: keyOf, text: keyText },
   };
   return api;
