@@ -1681,7 +1681,10 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         put(it, "Umathchar", P::Command(Syntax::Numbers(3)));
         put(it, "Umathcharnum", P::Command(Syntax::Numbers(1)));
         put(it, "Udelimiter", P::Command(Syntax::Numbers(3)));
-        put(it, "Uradical", P::Command(Syntax::Numbers(2)));
+        if !engine.has_luatex() {
+            // LuaTeX registers its own `\Uradical` below
+            put(it, "Uradical", P::Command(Syntax::Numbers(2)));
+        }
         put(it, "Umathaccent", P::Command(Syntax::MathAccent));
         put(it, "Uchar", P::Convert(Convert::Uchar { catcode: false }));
         put(it, "ifprimitive", P::If(Cond::Primitive));
