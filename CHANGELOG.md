@@ -64,6 +64,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `perf` **expl3 step loops.** `\int_step_inline` with an unknown bound forks a third less and keeps 40 % fewer slots. [`dae1a57`](https://github.com/EagleoutIce/satex-analyzer/commit/dae1a57)
 - `perf` **Counting loops.** A nested `\loop` with an unknown bound settles about 60 times faster, from 53M steps to under 1M. [`2db8258`](https://github.com/EagleoutIce/satex-analyzer/commit/2db8258)
 - `fix` **Bibliography model.** Plain style did not sort or set titles in sentence case, authoryear citations were empty, and `@string`, `#` and `crossref` were ignored. [`3a9d6f9`](https://github.com/EagleoutIce/satex-analyzer/commit/3a9d6f9)
 - `fix` **Failed builds.** `satex compile` said "settled" and exited 0 when pdflatex failed and wrote no PDF. [`39e91b5`](https://github.com/EagleoutIce/satex-analyzer/commit/39e91b5)
