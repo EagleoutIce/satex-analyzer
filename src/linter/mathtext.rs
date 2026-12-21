@@ -818,25 +818,29 @@ fn sets_letters(analysis: &Analysis, word: &str) -> bool {
 
 /// Whether a replacement text reaches TeX's `\mathop` (The TeXbook, chapter 17) through the
 /// macros it names: `\log` and a `\DeclareMathOperator` name do, `\section`, whose body
-/// also holds the word `section`, does not.
+/// also holds the word `section`, does not. A body that also reaches `\mathaccent` is an accent
+/// (`\vec` is `\mathaccentV{vec}17E`): its letters name the accent, not an operator.
 fn reaches_mathop(analysis: &Analysis, body: &[Token]) -> bool {
     use crate::engine::builtins::Syntax;
     let mut seen = HashSet::default();
+    let accents: Vec<Sym> = ["mathaccent", "Umathaccent"].iter().filter_map(|n| analysis.interner.lookup(n)).collect();
     let mut work: Vec<Sym> = body.iter().filter_map(Token::cs).collect();
+    let mut operator = false;
     // each macro once: the walk ends, and runs only for a word some macro's body sets
     while let Some(sym) = work.pop() {
         if !seen.insert(sym) {
             continue;
         }
         let meaning = analysis.env.meaning(sym);
-        if meaning.prim() == Some(Primitive::Command(Syntax::MathComp(1))) {
-            return true;
+        operator |= meaning.prim() == Some(Primitive::Command(Syntax::MathComp(1)));
+        if accents.contains(&sym) {
+            return false;
         }
         if let Some(mac) = meaning.as_macro() {
             work.extend(mac.replacement_text.iter().filter_map(Token::cs));
         }
     }
-    false
+    operator
 }
 
 /// Whether a replacement text holds `word` as one run of character tokens.
@@ -914,6 +918,11 @@ fn doubled_punctuation(report: &mut Report) {
         // Three periods or more are an ellipsis, the business of `ellipsis-dots`.
         let dots = |k: Option<usize>| k.and_then(|k| view.char_at(k)) == Some('.');
         if a == '.' && (dots(i.checked_sub(1)) || dots(Some(i + 2))) {
+            continue;
+        }
+        // `1..n` and `a..z` are ranges.
+        let alnum = |k: Option<usize>| k.and_then(|k| view.char_at(k)).is_some_and(char::is_alphanumeric);
+        if a == '.' && alnum(i.checked_sub(1)) && alnum(Some(i + 2)) {
             continue;
         }
         if !view.beside(i + 1) || !view.is_word_prose(i) || !view.is_word_prose(i + 1) {

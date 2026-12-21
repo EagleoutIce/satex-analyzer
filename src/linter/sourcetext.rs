@@ -201,9 +201,30 @@ fn unbalanced_brackets(report: &mut Report) {
     // Prose, not prose text: a bracket that may have been set in math or
     // in text is unplaced, not math.
     let pair_of = |c| PAIRS.iter().position(|(open, close)| *open == c || *close == c);
+    // A bracket the text wrote is set once, where it stands.  One a macro body holds is set per
+    // call, and one in a label format (`\alph*)`) per item: they belong to the macro's or the
+    // list's own count, not to the file's.
+    let in_body: HashSet<Span> = analysis
+        .facts
+        .defs
+        .iter()
+        .filter_map(|d| d.mac.as_ref())
+        .flat_map(|m| m.replacement_text.iter())
+        .filter(|t| matches!(t.tok, Tok::Chr(c, _) if pair_of(c).is_some()))
+        .map(|t| t.span)
+        .collect();
+    let mut sets: HashMap<Span, usize> = HashMap::default();
+    for (i, _) in view.find(|c| pair_of(c).is_some()) {
+        if let Some(span) = view.span(i) {
+            *sets.entry(span).or_default() += 1;
+        }
+    }
     for (i, c) in view.find(|c| pair_of(c).is_some()) {
         let Some(pair) = pair_of(c).filter(|_| view.is_prose(i)) else { continue };
         let Some(span) = view.span(i) else { continue };
+        if in_body.contains(&span) || sets[&span] > 1 {
+            continue;
+        }
         if !view.modes(i).is_known() {
             unplaced.insert(span.file);
             continue;
@@ -565,6 +586,12 @@ fn ignored_verbatim_tail(report: &mut Report) {
         }
         // The run set something there, so this implementation kept it.
         if lines.get(&(v.file, v.to)).is_some_and(|cols| cols.iter().any(|(col, _)| *col >= v.after)) {
+            continue;
+        }
+        // So did a command that sets no text (`\label`): the run read the tail.
+        let after = |at: Span| at.file == v.file && at.line == v.to && at.col >= v.after;
+        let facts = &report.analysis.facts;
+        if facts.expansions.iter().any(|e| after(e.span)) || facts.occurrences.iter().any(|o| after(o.span)) {
             continue;
         }
         findings.push((Span { file: v.file, line: v.to, col: v.after }, v.name.clone(), tail.to_string()));

@@ -2706,3 +2706,61 @@ fn source_lexing_rules_follow_what_the_run_read() {
         }
     }
 }
+
+/// A bracket a label format writes (`\alph*)`) is not one the document's text
+/// wrote: only the source's own brackets are counted, each once.
+#[test]
+fn a_bracket_a_label_format_produces_is_not_counted() {
+    let source = "\\documentclass{article}\n\\usepackage{enumitem}\n\\begin{document}\n\
+                  \\begin{enumerate}[label=\\alph*)]\n\\item\\label{i:a} First\n\\item Second\n\\end{enumerate}\n\
+                  See \\ref{i:a} (above).\n\\end{document}\n";
+    let Some(doc) = on_disk("bracket-label-format", source, true) else { return };
+    let found = findings(&doc.analysis, "unbalanced-brackets");
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// A macro that sets a bracket does not unbalance the file defining it when a
+/// call sets only one of its two.
+#[test]
+fn a_bracket_a_macro_sets_is_not_counted_at_its_definition() {
+    let source = "\\documentclass{article}\n\\def\\lorem{\\textbackslash(}\n\\def\\ipsum{\\textbackslash)}\n\
+                  \\begin{document}\n\\lorem{} dolor.\n\\end{document}\n";
+    let Some(doc) = on_disk("bracket-macro-body", source, true) else { return };
+    let found = findings(&doc.analysis, "unbalanced-brackets");
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// `\label` after the end of a listings-based `minted` runs and sets no text:
+/// the tail is kept, not ignored.
+#[test]
+fn a_label_after_a_listings_environment_is_not_an_ignored_tail() {
+    let source = "\\documentclass{article}\n\\usepackage{listings}\n\\lstnewenvironment{minted}[1][]{\\lstset{#1}}{}\n\
+                  \\begin{document}\n\\section{Lorem}\n\\begin{minted}\nx <- 1\n\\end{minted}\\label{lst:ex}\n\
+                  Lorem \\ref{lst:ex} dolor.\n\\end{document}\n";
+    let Some(doc) = on_disk("verbatim-tail-label", source, true) else { return };
+    let found = findings(&doc.analysis, "ignored-verbatim-tail");
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// `1..n` is a range, not a doubled period: digits or letters stand on both sides.
+#[test]
+fn a_range_is_not_doubled_punctuation() {
+    if !crate::support::installed() {
+        return;
+    }
+    let found = records("range", &math_document("Pick 1..n items and a..z too, etc.. Done."), "doubled-punctuation");
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+/// `\vec` is a math accent whose definition names the letters `vec`, not an operator. With `mathtools`
+/// loaded its body still reaches a `\mathop`-like primitive, and a variable `vec` was advised to become `\vec`.
+#[test]
+fn a_math_accent_is_not_suggested_as_an_operator() {
+    let source = "\\documentclass{article}\n\\usepackage{mathtools}\n\\begin{document}\nLorem $mid \\leq length(vec)$ dolor.\n\\end{document}\n";
+    let Some(doc) = on_disk("accent-vec", source, true) else { return };
+    assert!(
+        findings(&doc.analysis, "math-operator-name").is_empty(),
+        "{:?}",
+        findings(&doc.analysis, "math-operator-name")
+    );
+}
