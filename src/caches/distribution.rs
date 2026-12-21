@@ -304,7 +304,7 @@ fn fallback_roots(year: Option<u32>, platform: Platform, on_path: Option<PathBuf
 
 /// The year TeX Live's `release-texlive.txt` beside or above a tree names
 /// ("… version 2026").
-fn released(root: &Path) -> Option<u32> {
+pub(crate) fn released(root: &Path) -> Option<u32> {
     let text = root.ancestors().take(2).find_map(|d| std::fs::read_to_string(d.join("release-texlive.txt")).ok())?;
     let line = text.lines().next()?;
     line.rsplit(' ').next()?.parse().ok().filter(|y| (1990..=2100).contains(y))

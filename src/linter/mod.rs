@@ -36,6 +36,7 @@ pub mod style;
 pub mod suppress;
 pub mod tables;
 pub mod tagging;
+pub mod texlive;
 pub mod text;
 pub mod typography;
 pub mod units;
@@ -83,6 +84,7 @@ pub fn all() -> impl Iterator<Item = &'static Rule> {
         .chain(xref::RULES)
         .chain(clones::RULES)
         .chain(spelled::RULES)
+        .chain(texlive::RULES)
 }
 
 /// Which lint family a [`Rule`] belongs to. `satex lint --filter category=…`

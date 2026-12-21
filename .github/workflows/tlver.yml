@@ -1,0 +1,125 @@
+name: TeX Live version database
+
+# Builds the base pack of `satex tlver` (doc/wiki/tlver.md): one job per TeX Live image extracts
+# that release, a last job joins them into tlver-base.tlp with its SHA-256. Uploads a workflow
+# artifact only; attaching it to the `tlver-<extractor>` release is a manual step.
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "URL of a pack to patch: only releases it lacks are extracted (empty: all)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tlver
+  cancel-in-progress: false
+
+jobs:
+  binary:
+    name: Build satex
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --locked --release --bin satex
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: satex
+          path: target/release/satex
+
+  extract:
+    name: TeX Live ${{ matrix.year }}
+    needs: binary
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { year: 2019, image: "texlive/texlive:TL2019-historic" }
+          - { year: 2020, image: "texlive/texlive:TL2020-historic" }
+          - { year: 2021, image: "texlive/texlive:TL2021-historic" }
+          - { year: 2022, image: "texlive/texlive:TL2022-historic" }
+          - { year: 2023, image: "registry.gitlab.com/islandoftex/images/texlive:TL2023-2023-03-27-full" }
+          - { year: 2024, image: "texlive/texlive:TL2024-historic" }
+          - { year: 2025, image: "texlive/texlive:TL2025-historic" }
+          - { year: 2026, image: "texlive/texlive:latest" }
+    env:
+      SATEX_CACHE: ${{ github.workspace }}/cache
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: satex
+      - name: Skip releases the base pack has
+        id: skip
+        run: |
+          chmod +x satex
+          if [ -n "${{ inputs.base }}" ] && ./satex tlver fetch --url "${{ inputs.base }}" \
+             && ./satex tlver report | grep -q "^${{ matrix.year }} "; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+          rm -rf cache/tlver/base
+      - name: Copy the tree out of the image
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          docker pull "${{ matrix.image }}"
+          id=$(docker image inspect --format '{{.Id}}' "${{ matrix.image }}")
+          echo "IMAGE_ID=$id" >> "$GITHUB_ENV"
+          mkdir -p tree
+          docker run --rm --network none "${{ matrix.image }}" sh -c \
+            'cd /usr/local/texlive/*/ && tar -cf - texmf-dist/tex texmf-dist/web2c tlpkg/texlive.tlpdb release-texlive.txt' \
+            | tar -x -C tree
+          docker image rm "${{ matrix.image }}"
+      - name: Extract
+        if: steps.skip.outputs.skip != 'true'
+        run: ./satex tlver extract tree --id "$IMAGE_ID" --jobs 4 --timeout 120
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.skip.outputs.skip != 'true'
+        with:
+          name: layer-${{ matrix.year }}
+          path: cache/tlver/local
+
+  pack:
+    name: Join and pack
+    needs: extract
+    if: always() && needs.binary.result == 'success'
+    runs-on: ubuntu-latest
+    env:
+      SATEX_CACHE: ${{ github.workspace }}/cache
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: satex
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: layer-*
+          path: layers
+      - name: Join the layers
+        run: |
+          chmod +x satex
+          [ -z "${{ inputs.base }}" ] || ./satex tlver fetch --url "${{ inputs.base }}"
+          mkdir -p cache/tlver/local
+          for layer in layers/layer-*; do
+            cp "$layer"/*.shard cache/tlver/local/
+            cp "$layer"/blobs.tlb "cache/tlver/local/$(basename "$layer").tlb"
+          done
+          ./satex tlver build
+          ./satex tlver pack tlver-base.tlp
+          sha256sum tlver-base.tlp | cut -d' ' -f1 > tlver-base.tlp.sha256
+          ./satex tlver report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tlver-base
+          path: |
+            tlver-base.tlp
+            tlver-base.tlp.sha256

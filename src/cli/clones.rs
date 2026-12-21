@@ -137,17 +137,13 @@ fn tree_package(inside: &Path) -> String {
 
 /// The package of each file as TeX Live's own database, beside its tree, has it.
 fn owners(tree: &Path) -> HashMap<PathBuf, String> {
-    let database = tree.parent().map(|up| up.join("tlpkg/texlive.tlpdb"));
-    let text = database.and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
     let folder = format!("{}/", name_of(tree));
-    let (mut out, mut package) = (HashMap::new(), "");
-    for line in text.lines() {
-        if let Some(name) = line.strip_prefix("name ") {
-            package = name;
-        } else if let Some(file) = line.strip_prefix(' ') {
-            let file = file.strip_prefix(&folder).or_else(|| file.strip_prefix("RELOC/"));
-            if let Some(file) = file {
-                out.insert(PathBuf::from(file.split(' ').next().unwrap_or(file)), package.to_string());
+    let packages = tree.parent().and_then(crate::tlver::tlpdb::read).unwrap_or_default();
+    let mut out = HashMap::new();
+    for p in packages {
+        for (_, file) in &p.files {
+            if let Some(file) = file.strip_prefix(&folder).or_else(|| file.strip_prefix("RELOC/")) {
+                out.insert(PathBuf::from(file), p.name.clone());
             }
         }
     }

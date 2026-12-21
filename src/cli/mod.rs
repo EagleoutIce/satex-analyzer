@@ -3,6 +3,7 @@
 pub mod board;
 pub mod cache;
 pub mod clones;
+mod compat;
 pub mod compile;
 mod graph;
 #[cfg(not(target_os = "emscripten"))]
@@ -24,6 +25,7 @@ pub mod snap;
 #[cfg(not(target_os = "emscripten"))]
 pub mod stepper;
 mod summary;
+pub mod tlver;
 mod tokens;
 pub mod updates;
 #[cfg(target_os = "linux")]
@@ -153,6 +155,22 @@ pub enum Command {
         #[arg(long, value_name = "FORMAT=FILE", value_parser = output_spec, help_heading = "Output",
             conflicts_with_all = ["fix", "diff", "rules", "explain", "chktex", "style"])]
         output: Vec<(Format, std::path::PathBuf)>,
+        /// Check against these TeX Live releases (`texlive-compat`): `2019..2026`, `2020..`,
+        /// `2019,2022`. Replaces `texlive.min`, `max` and `years` of satex.yaml.
+        #[arg(long, value_name = "RANGE", help_heading = "Rules")]
+        texlive: Option<String>,
+    },
+    /// Which TeX Live releases have the commands, packages, options and
+    /// package dates the document uses: `ok`, `no` or `?` per release. Exits
+    /// non-zero when a release lacks one.
+    Compat {
+        /// The releases: `2019..2026`, `2020..`, `2019,2022`. Default: `texlive` in
+        /// satex.yaml, else every release the version database has.
+        #[arg(long, value_name = "RANGE")]
+        texlive: Option<String>,
+        /// Every use, not only those a release lacks or cannot answer for.
+        #[arg(long)]
+        all: bool,
     },
     /// What the document and every file it loads contribute.
     Summary {
@@ -331,6 +349,11 @@ pub enum Command {
     /// Whether each package the document loads is its newest release (`updates.index`), and
     /// with `updates.changes` what the newest defines differently, from running both.
     Updates,
+    /// The TeX Live version database: which releases ship a file, a date, a command.
+    Tlver {
+        #[command(subcommand)]
+        action: tlver::Action,
+    },
     /// Code that stands in more than one package: whole files, blocks and definitions copied, also
     /// with names, values or comments changed, and how much each two packages share.  Reads files
     /// as TeX's mouth does and runs none.  `satex clones --installed` compares the installed
@@ -553,6 +576,7 @@ impl Command {
                 | Command::Lsp { .. }
                 | Command::Gui { .. }
                 | Command::Clones { .. }
+                | Command::Tlver { .. }
                 | Command::Completions { .. }
                 | Command::New { list: true, .. }
         ) && !matches!(self, Command::Cache { .. })
@@ -665,6 +689,14 @@ impl Command {
         }
     }
 
+    /// `--texlive` of `lint` or `compat`.
+    pub fn texlive(&self) -> Option<&str> {
+        match self {
+            Command::Lint { texlive, .. } | Command::Compat { texlive, .. } => texlive.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn opaque_conditionals(&self) -> Vec<String> {
         match self {
             // Without a name the document's own switches are analyzed as
@@ -710,6 +742,7 @@ impl Command {
                 };
                 lint::run(context, selection, fixing, out)
             }
+            Command::Compat { all, .. } => compat::run(context, *all),
             Command::Summary { all, depth } => summary::run(context, *all, *depth, out),
             Command::Scope { at, filter, all } => inspect::scope(context, at.as_deref(), filter.as_deref(), *all),
             Command::Explain { names, all, at } => inspect::explain(context, names, *all, at.as_deref()),
@@ -741,7 +774,7 @@ impl Command {
             }
             Command::Tokens => tokens::run(context),
             // `main.rs` runs them with the config
-            Command::Updates | Command::Clones { .. } => Ok(Output::Done),
+            Command::Updates | Command::Clones { .. } | Command::Tlver { .. } => Ok(Output::Done),
         }
     }
 }

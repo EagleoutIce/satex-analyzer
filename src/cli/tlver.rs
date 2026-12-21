@@ -1,0 +1,196 @@
+//! `satex tlver`: builds, fetches and asks the TeX Live version database.
+
+use crate::tlver::{self, TlDb, extract};
+use std::path::{Path, PathBuf};
+
+/// Where releases of the base database are published: one pack per extractor.
+const BASE: &str = "https://github.com/eagleoutice/satex-analyzer/releases/download";
+
+#[derive(Clone, clap::Subcommand)]
+pub enum Action {
+    /// Extract one installation (the folder holding `texmf-dist` and `tlpkg`) into the
+    /// local layer and rebuild the database.
+    Extract {
+        root: PathBuf,
+        /// The snapshot's name, as an image id; default the folder.
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+        /// Seconds one package's run may take.
+        #[arg(long, default_value_t = 120)]
+        timeout: u64,
+        /// Only these packages or classes (`tikz`, `beamer.cls`), repeatable.
+        #[arg(long)]
+        only: Vec<String>,
+        /// Files, packages and dates only: no runs.
+        #[arg(long)]
+        files_only: bool,
+    },
+    /// Join the base and local layers into the database.
+    Build {
+        /// Past the sanity gate (a release with under half the files of the one before).
+        #[arg(long)]
+        force: bool,
+    },
+    /// Write base and local layers as one pack, the file `fetch` reads.
+    Pack { out: PathBuf },
+    /// Download the base pack, check its SHA-256, and rebuild.
+    Fetch {
+        /// A pack's URL or path; default the release of this satex's extractor.
+        #[arg(long)]
+        url: Option<String>,
+        /// The pack's SHA-256; default the `.sha256` beside it.
+        #[arg(long)]
+        sha256: Option<String>,
+    },
+    /// Releases, sizes and settled runs per release.
+    Report,
+    /// Each release's answer for control sequences (`\NewDocumentCommand`) and files (`tikz.sty`).
+    Query { names: Vec<String> },
+    /// One run, as `extract` starts it: what each file defined, as JSON.
+    #[command(hide = true)]
+    Probe {
+        #[arg(long)]
+        root: PathBuf,
+        #[arg(long)]
+        package: Option<String>,
+    },
+}
+
+fn dir(cfg: &crate::Config) -> Result<PathBuf, String> {
+    let cache = crate::caches::format::enabled_cache_dir(cfg)
+        .or_else(crate::caches::format::default_cache_dir)
+        .ok_or("no cache directory")?;
+    Ok(extract::dir(&cache))
+}
+
+pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::error::Error>> {
+    let dir = dir(cfg)?;
+    Ok(match action {
+        Action::Probe { root, package } => serde_json::to_string(&extract::probe(root, package.as_deref()))?,
+        Action::Extract { root, id, jobs, timeout, only, files_only } => {
+            let id = id.clone().unwrap_or_else(|| extract::tree_id(root));
+            let timeout = std::time::Duration::from_secs(*timeout);
+            let e = extract::Extract {
+                root: root.clone(),
+                out: dir.clone(),
+                id,
+                jobs: *jobs,
+                timeout,
+                only: only.clone(),
+                files_only: *files_only,
+            };
+            let report = extract::extract(&e)?;
+            let (store, path) = extract::build_dir(&dir, false)?;
+            format!("{}\n{}\n", serde_json::to_string_pretty(&report)?, summary(&store, &path))
+        }
+        Action::Build { force } => {
+            let (store, path) = extract::build_dir(&dir, *force)?;
+            summary(&store, &path)
+        }
+        Action::Pack { out } => {
+            extract::pack(&dir, out)?;
+            format!("{} ({})\n", out.display(), sha256(&std::fs::read(out)?))
+        }
+        Action::Fetch { url, sha256: want } => {
+            let url = url.clone().unwrap_or_else(|| format!("{BASE}/{}/tlver-base.tlp", tlver::EXTRACTOR));
+            let bytes = get(&url)?;
+            let want = match want {
+                Some(w) => w.clone(),
+                None => String::from_utf8(get(&format!("{url}.sha256"))?)?
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .into(),
+            };
+            let got = sha256(&bytes);
+            if !got.eq_ignore_ascii_case(want.trim()) {
+                return Err(format!("{url}: SHA-256 {got}, expected {want}").into());
+            }
+            let base = dir.join("base");
+            std::fs::create_dir_all(&base)?;
+            std::fs::write(base.join("base.tlp"), &bytes)?;
+            let (store, path) = extract::build_dir(&dir, false)?;
+            summary(&store, &path)
+        }
+        Action::Report => {
+            let db = tlver::Db::open(std::fs::read(dir.join("db.tlv"))?)?;
+            let mut out = String::new();
+            for (i, v) in db.versions().iter().enumerate() {
+                let shipped = db.packages().iter().filter(|(_, p)| p.presence.present.has(i)).count();
+                out += &format!("{} {} kernel {} files {shipped} id {}\n", v.year, v.release, v.kernel_date, v.id);
+            }
+            out
+        }
+        Action::Query { names } => {
+            let start = std::time::Instant::now();
+            let db = tlver::load(dir.parent().unwrap_or(&dir))?;
+            let opened = start.elapsed();
+            let years: Vec<String> = db.versions().iter().map(|v| v.year.to_string()).collect();
+            let mut out = format!("{:<32} {}\n", "", years.join(" "));
+            let cell = |p: &tlver::Presence, i| match p.at(i) {
+                tlver::Avail::Yes => "  ok ",
+                tlver::Avail::No => "  -- ",
+                tlver::Avail::Unknown => "  ?  ",
+            };
+            for name in names {
+                let row = |label: String, p: &tlver::Presence| {
+                    let cells: String = (0..years.len()).map(|i| cell(p, i)).collect();
+                    format!("{label:<32}{cells}\n")
+                };
+                if name.contains('.') && !name.starts_with('\\') {
+                    match db.package(name) {
+                        Some(p) => out += &row(name.clone(), &p.presence),
+                        None => out += &format!("{name:<32} not in any release\n"),
+                    }
+                    continue;
+                }
+                let facts = db.name(name);
+                if facts.is_empty() {
+                    out += &format!("{name:<32} no provider known\n");
+                }
+                for f in facts {
+                    out +=
+                        &row(format!("{name} {}", f.provider.file.rsplit('/').next().unwrap_or_default()), &f.presence);
+                }
+            }
+            out + &format!("opened in {:.1} ms, asked in {:.1} ms\n", ms(opened), ms(start.elapsed() - opened))
+        }
+    })
+}
+
+fn ms(d: std::time::Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+fn summary(store: &tlver::Store, path: &Path) -> String {
+    let size = std::fs::metadata(path).map_or(0, |m| m.len());
+    let years: Vec<String> = store.versions.iter().map(|v| v.year.to_string()).collect();
+    format!(
+        "{}: {} releases ({}), {} names, {} files, {} KiB\n",
+        path.display(),
+        years.len(),
+        years.join(" "),
+        store.names.len(),
+        store.packages.len(),
+        size / 1024
+    )
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A URL's bytes through `curl`, or a local file's.
+fn get(url: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    if !url.contains("://") {
+        return Ok(std::fs::read(url)?);
+    }
+    let out = std::process::Command::new("curl").args(["-fsSL", "--max-time", "300", url]).output()?;
+    if !out.status.success() {
+        return Err(format!("{url}: {}", String::from_utf8_lossy(&out.stderr).trim()).into());
+    }
+    Ok(out.stdout)
+}

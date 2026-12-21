@@ -213,13 +213,10 @@ fn catalogue(base: &Path) -> Option<Arc<Catalogue>> {
     let read = read.get_or_insert_with(HashMap::new);
     read.entry(base.to_path_buf())
         .or_insert_with(|| {
-            let text = std::fs::read_to_string(base.join("tlpkg/texlive.tlpdb")).ok()?;
             let mut lines = HashMap::new();
-            for block in text.split("\n\n") {
-                let Some(desc) = block.lines().find_map(|l| l.strip_prefix("shortdesc ")) else { continue };
-                for file in block.lines().filter(|l| l.starts_with(' ')) {
-                    let rel = file.split_whitespace().next().unwrap_or_default();
-                    lines.entry(rel.to_string()).or_insert_with(|| desc.trim().to_string());
+            for p in crate::tlver::tlpdb::read(base)?.into_iter().filter(|p| !p.shortdesc.is_empty()) {
+                for (_, file) in p.files {
+                    lines.entry(file).or_insert_with(|| p.shortdesc.clone());
                 }
             }
             Some(Arc::new(Catalogue { base: base.to_path_buf(), lines }))

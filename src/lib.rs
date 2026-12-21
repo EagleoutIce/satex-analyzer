@@ -45,6 +45,7 @@ pub mod plugins;
 pub mod project;
 pub mod queries;
 pub mod text;
+pub mod tlver;
 
 pub use analysis::machine::{Analysis, Machine};
 pub use project::config::Config;

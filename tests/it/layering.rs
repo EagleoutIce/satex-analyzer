@@ -10,7 +10,7 @@ const LAYERS: &[&[&str]] = &[
     &["fixed", "text", "util"],
     &["engine"],
     &["analysis"],
-    &["caches", "project", "plugins"],
+    &["caches", "project", "plugins", "tlver"],
     &["knowledge"],
     &["linter", "queries"],
     &["lsp"],

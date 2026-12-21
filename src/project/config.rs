@@ -2205,12 +2205,71 @@ impl Default for Load {
 }
 
 /// `texlive:` in `satex.yaml`: the installation to use instead of detecting
-/// one.
+/// one, and the TeX Live releases `texlive-compat` checks the document against.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Texlive {
     pub root: Option<PathBuf>,
     pub year: Option<u32>,
+    /// The oldest release to support. Without it or `years` the rule is off.
+    pub min: Option<u16>,
+    /// The newest; none or `latest` for the newest the version database has.
+    #[serde(deserialize_with = "year_or_latest")]
+    pub max: Option<u16>,
+    /// Exactly these releases instead of `min`..`max`.
+    pub years: Vec<u16>,
+    /// Check internal names too (`\@…`, `\__…`).
+    pub private: bool,
+}
+
+/// The releases asked for: (min, max, list).
+pub type Wanted<'a> = (Option<u16>, Option<u16>, &'a [u16]);
+
+impl Texlive {
+    /// The releases asked for, `None` when none are: the rule is off.
+    pub fn wanted(&self) -> Result<Option<Wanted<'_>>, String> {
+        match (self.min.is_some() || self.max.is_some(), self.years.is_empty()) {
+            (true, false) => Err("texlive: give `years` or `min`/`max`, not both".into()),
+            (false, true) => Ok(None),
+            _ => Ok(Some((self.min, self.max, &self.years))),
+        }
+    }
+
+    /// Takes `--texlive`: `2019..2026`, `2020..`, `..2022`, `2019,2022` or `2025`.
+    pub fn restrict(&mut self, range: &str) -> Result<(), String> {
+        let year = |s: &str| match s.trim() {
+            "" | "latest" => Ok(None),
+            y => y.parse().map(Some).map_err(|_| format!("--texlive {range}: `{y}` is no year")),
+        };
+        (self.min, self.max, self.years) = match range.split_once("..") {
+            Some((lo, hi)) => (year(lo)?, year(hi)?, Vec::new()),
+            None => (
+                None,
+                None,
+                range
+                    .split(',')
+                    .map(|y| year(y)?.ok_or_else(|| format!("--texlive {range}: empty year")))
+                    .collect::<Result<_, _>>()?,
+            ),
+        };
+        Ok(())
+    }
+}
+
+/// `max: latest` or a year.
+fn year_or_latest<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u16>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Bound {
+        Year(u16),
+        Word(String),
+    }
+    match Option::<Bound>::deserialize(d)? {
+        None => Ok(None),
+        Some(Bound::Year(y)) => Ok(Some(y)),
+        Some(Bound::Word(w)) if w == "latest" => Ok(None),
+        Some(Bound::Word(w)) => Err(serde::de::Error::custom(format!("`{w}` is no year: give one or `latest`"))),
+    }
 }
 
 /// `texmf:` in `satex.yaml`: where a run looks for the installation besides
@@ -5079,6 +5138,28 @@ mod tests {
         assert!(!cfg.load.classes);
         assert_eq!(files.last(), Some(&dir.join("satex.yaml")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The `texlive-compat` range: off by default, `max: latest` is the open
+    /// end, `years` and `min`/`max` contradict, and `--texlive` spells each
+    /// form. A range silently read wrong would check the wrong releases.
+    #[test]
+    fn texlive_range_reads_every_form() {
+        let read = |yaml: &str| serde_yaml_ng::from_str::<Texlive>(yaml).unwrap();
+        assert!(Texlive::default().wanted().unwrap().is_none());
+        let t = read("{min: 2020, max: latest}");
+        assert_eq!(t.wanted().unwrap(), Some((Some(2020), None, &[][..])));
+        assert_eq!(read("{years: [2019, 2025]}").wanted().unwrap(), Some((None, None, &[2019, 2025][..])));
+        assert!(read("{years: [2019], min: 2020}").wanted().is_err());
+        assert!(serde_yaml_ng::from_str::<Texlive>("{max: newest}").is_err());
+        let mut t = Texlive::default();
+        t.restrict("2019..2026").unwrap();
+        assert_eq!((t.min, t.max), (Some(2019), Some(2026)));
+        t.restrict("..latest").unwrap();
+        assert_eq!((t.min, t.max), (None, None));
+        t.restrict("2019,2022").unwrap();
+        assert_eq!((t.min, t.years.as_slice()), (None, &[2019, 2022][..]));
+        assert!(t.restrict("20x9..").is_err());
     }
 
     #[test]

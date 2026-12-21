@@ -679,6 +679,11 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         });
         return satex::cli::lsp::run(&cfg, configure, cli.file.as_deref(), *port, host.as_deref(), *lines);
     }
+    if let Some(Command::Tlver { action }) = &cli.command {
+        let _ =
+            write!(satex::cli::out::stdout(), "{}", satex::cli::tlver::run(action, &cfg).map_err(|e| e.to_string())?);
+        return Ok(());
+    }
     if let Some(Command::Clones { paths, installed, against, package, min_tokens, within, all }) = &cli.command {
         cfg.clones.min_tokens = min_tokens.unwrap_or(cfg.clones.min_tokens);
         cfg.clones.within |= within;
@@ -1003,6 +1008,12 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     if let (Output::Lint(records), Some(Command::Lint { output: files, .. })) = (&output, &cli.command) {
         written = satex::cli::watch::write_outputs(files, records, &analysis, !cli.no_group());
     }
+    // `compat` is a check: a release that lacks a use fails it
+    if let (Some(Command::Compat { .. }), Output::Partial(records, _)) = (&cli.command, &output)
+        && records.iter().any(|r| r.values().any(|v| v == "no"))
+    {
+        written = Err("a TeX Live release in the range lacks what the document uses".into());
+    }
     let end = match &output {
         Output::Lint(_) if text && written.is_ok() => render::lint_end(&analysis),
         _ => String::new(),
@@ -1161,6 +1172,9 @@ fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<
         let (path, value) =
             assignment.split_once('=').ok_or_else(|| format!("--set {assignment}: expected PATH=VALUE"))?;
         cfg.set(path.trim(), value)?;
+    }
+    if let Some(range) = cli.command.as_ref().and_then(Command::texlive) {
+        cfg.texlive.restrict(range)?;
     }
     cfg.load.packages &= !cli.no_packages;
     cfg.load.classes &= !cli.no_classes;

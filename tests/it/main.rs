@@ -135,6 +135,7 @@ mod termination;
 mod tex_compliance;
 mod tex_end;
 mod tex_semantics;
+mod texlive_compat;
 mod trace_range;
 mod typed_mistakes;
 mod umath;

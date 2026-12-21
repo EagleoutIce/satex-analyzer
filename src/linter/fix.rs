@@ -450,6 +450,15 @@ impl<'a> Edits<'a> {
         Some((options, names))
     }
 
+    /// The date of the `\usepackage[…]{…}[date]` call at `span`: the kernel keeps it nowhere.
+    pub fn load_date(&self, span: Span) -> Option<String> {
+        let (_, text, mut scan, _) = self.command(span)?;
+        scan.optional();
+        scan.group()?;
+        let date = scan.optional()?;
+        Some(text.slice(date.inner_start, date.inner_end)?.trim().to_string())
+    }
+
     /// Give a load the options it lacks, when it loads nothing else.
     pub fn add_options(&self, load: &Load, extra: &[&str]) -> Option<Vec<Edit>> {
         let (path, _, mut scan, cs) = self.command(load.span)?;

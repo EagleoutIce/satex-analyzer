@@ -31,7 +31,7 @@ const FREE: &str = "
     playground.math_inline playground.pdf_zoom playground.shortcuts playground.theme
     playground.tint_argument playground.tint_macro playground.tint_moved playground.typeset_layers
     plugins.augment preload pretex project.frozen project.root search_paths stubs texlive.root
-    texlive.year texmf.bundle texmf.roots trace_file trace_lines trace_steps trace_stop
+    texlive.max texlive.min texlive.year texlive.years texmf.bundle texmf.roots trace_file trace_lines trace_steps trace_stop
     type_plugins.color.name type_plugins.font.fonts type_plugins.font.sizes
     type_plugins.units.units
 ";
