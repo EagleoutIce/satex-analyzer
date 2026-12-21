@@ -7,6 +7,9 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Site and docs
 
+- `fix` **Still films.** Debugger films stand at their key frame and move only on hover or click. [`e17d228`](https://github.com/EagleoutIce/satex-analyzer/commit/e17d228)
+- `fix` **Terms inline.** Wiki terms are defined where they first appear, without a glossary table. [`e17d228`](https://github.com/EagleoutIce/satex-analyzer/commit/e17d228)
+- `fix` **Docs build memory.** The wiki build keeps only the trace fields its films read and fits its memory cap. [`29f0909`](https://github.com/EagleoutIce/satex-analyzer/commit/29f0909)
 - `docs` **Step debugger.** How SaTeX works and the examples step through a run and show each step's tokens, state and graph. [`69f9bea`](https://github.com/EagleoutIce/satex-analyzer/commit/69f9bea) [`f1f3df7`](https://github.com/EagleoutIce/satex-analyzer/commit/f1f3df7) [`ff526d1`](https://github.com/EagleoutIce/satex-analyzer/commit/ff526d1)
 - `docs` **How SaTeX works.** The page gives the dataflow and the formal rule of each stage. [`cb15efc`](https://github.com/EagleoutIce/satex-analyzer/commit/cb15efc)
 - `docs` **Inferred types.** A page lists the types SaTeX infers, draws their lattice and says what an editor does with each. [`99e5dd2`](https://github.com/EagleoutIce/satex-analyzer/commit/99e5dd2)
@@ -17,6 +20,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Playground
 
+- `fix` **Fresh TikZ names.** A new node gets a name nothing in the picture uses yet. [`84326d2`](https://github.com/EagleoutIce/satex-analyzer/commit/84326d2)
 - `fix` **Drags in scopes.** A node dragged inside a scaled, flipped or turned scope landed elsewhere, and the first node after `\begin{scope}` could not be dragged at all. [`8877c66`](https://github.com/EagleoutIce/satex-analyzer/commit/8877c66)
 - `fix` **Edge names.** "Add edge" between two unnamed nodes gave both the same name, and could reuse an existing coordinate's name. [`8877c66`](https://github.com/EagleoutIce/satex-analyzer/commit/8877c66)
 - `fix` **Escape keeps edits.** Escape on the unsaved bar discarded a dialog's edits, and reopening a dialog dropped unwritten ones. [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884)
@@ -66,6 +70,13 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Cite after umlauts.** Lint no longer crashes on a `\cite` after a non-ASCII word in a caption. [`04b1607`](https://github.com/EagleoutIce/satex-analyzer/commit/04b1607)
+- `fix` **Kernel cache roots.** A kernel cache built with an extra search path serves every project again. [`ffa1ee3`](https://github.com/EagleoutIce/satex-analyzer/commit/ffa1ee3)
+- `fix` **Lint roots.** `satex lint` picks the file that reads a chapter as its root and rejects conflicting format flags. [`1b2f3d1`](https://github.com/EagleoutIce/satex-analyzer/commit/1b2f3d1)
+- `fix` **Compat table.** `satex compat` prints one text table and leaves out what the kernel loads. [`1b2f3d1`](https://github.com/EagleoutIce/satex-analyzer/commit/1b2f3d1)
+- `feat` **TeX Live releases.** `satex compat` extracts missing releases from local installations and checks their fonts. [`fd7ebec`](https://github.com/EagleoutIce/satex-analyzer/commit/fd7ebec)
+- `fix` **Tool-written files.** Files a shell-escape tool writes count as build files, not project code. [`cd46f41`](https://github.com/EagleoutIce/satex-analyzer/commit/cd46f41)
+- `feat` **Widen steps.** `satex trace` shows where a loop's values are widened. [`153eda8`](https://github.com/EagleoutIce/satex-analyzer/commit/153eda8)
 - `fix` **Run-read structure.** Table, list, label and accent rules ignore commands in `\verb`, under `\makeatletter` and in expl3 code. [`4e83af6`](https://github.com/EagleoutIce/satex-analyzer/commit/4e83af6)
 - `feat` **Bytes read as Latin-1.** A new rule warns when UTF-8 text is read under an 8-bit `inputenc` and prints as mojibake. [`151f57d`](https://github.com/EagleoutIce/satex-analyzer/commit/151f57d)
 - `fix` **Explain usage.** `satex explain` shows environments as `\begin{…}`, does not count a star as an argument and hides internal names. [`00ce398`](https://github.com/EagleoutIce/satex-analyzer/commit/00ce398)
@@ -176,6 +187,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Editors
 
+- `fix` **Colour hover.** Hover names colour arguments by their role and explains `\begin`. [`72dd2b7`](https://github.com/EagleoutIce/satex-analyzer/commit/72dd2b7)
 - `fix` **Offers on dead text.** Image, heading and frame offers also appeared in comments, listings and skipped code. [`4452bf8`](https://github.com/EagleoutIce/satex-analyzer/commit/4452bf8)
 - `fix` **Citation keys.** Commands that only have `cite` in their name, such as `\citestyle`, completed citation keys. [`4452bf8`](https://github.com/EagleoutIce/satex-analyzer/commit/4452bf8)
 - `fix` **Renaming keys.** Renaming a citation left its `.bib` entry behind, and renaming a label also renamed citations and counters of the same name. [`044d027`](https://github.com/EagleoutIce/satex-analyzer/commit/044d027)
