@@ -213,6 +213,16 @@ impl<'a> Machine<'a> {
                 open.map(|o| (o.file, o.line))
             );
         }
+        // TeX's fatal stop (tex.web § 93): every path halted with input left and no `\end`
+        let fatal = open.is_some() && self.halted && !self.job_ended && !self.out.exhausted && self.probe.is_none();
+        self.out.stopped = match fatal {
+            true => self
+                .input
+                .iter()
+                .filter_map(|f| if let Frame::File { mouth, .. } = f { Some(mouth.here()) } else { None })
+                .collect(),
+            false => Vec::new(),
+        };
         if let Some(at) = open.filter(|_| !self.halted && !self.out.exhausted) {
             let span = Span { file: at.file, line: at.line, col: at.col };
             self.diagnose(
@@ -283,8 +293,12 @@ impl<'a> Machine<'a> {
         if self.out.facts.diagnostics.iter().any(|d| d.code == "analysis-ended-early") {
             return;
         }
-        let (lines, last) = (source.lines().count().max(1) as u32, source.lines().last().unwrap_or_default());
-        let span = Span { file: self.out.main_file, line: lines, col: last.chars().count() as u32 + 1 };
+        // where TeX's input ran out: the main file's last line read, short of its end after `\endinput`
+        let main = self.out.main_file;
+        let read = self.out.facts.lines.keys().filter(|(f, _)| *f == main).map(|(_, l)| *l).max();
+        let line = read.unwrap_or(source.lines().count() as u32).max(1);
+        let text = source.lines().nth(line as usize - 1).unwrap_or_default();
+        let span = Span { file: main, line, col: text.chars().count() as u32 + 1 };
         self.diagnose(
             Severity::Warning,
             "missing-end",

@@ -532,6 +532,10 @@ pub struct Analysis {
     /// Source lines read from files, each counted to where it stopped.
     pub lines: u64,
     pub exhausted: bool,
+    /// Where TeX's fatal stop left each file still open, outermost first: TeX reads nothing past
+    /// them, so neither do the findings. Empty when a path ran to its end.
+    #[serde(default)]
+    pub stopped: Vec<Span>,
     /// When the run's time budget began (`limits.seconds`).
     #[serde(skip)]
     pub started: Option<std::time::Instant>,
@@ -2424,6 +2428,8 @@ pub(crate) struct Scratch {
     pub(crate) approximations_at_command: u64,
     /// A file ended while a conditional's text was skipped (tex.web § 336).
     pub(crate) skip_ended: bool,
+    /// TeX's `skip_line` (tex.web § 494) and the `\currentiftype` of the conditional skipped.
+    pub(crate) skipping: Option<(u32, Option<i8>)>,
     /// Calls not written in their caller's text ([`Machine::observe_call`]): the caller's
     /// definition, the name called and where it stands. The entry holds the definition, so its
     /// address names no other.

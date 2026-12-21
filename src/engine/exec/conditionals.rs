@@ -642,7 +642,7 @@ impl Machine<'_> {
             0 => true,
             1 => {
                 let mut open = nested;
-                while let Some((end, _)) = m.pass_text(to_fi, span, m.conds.len()) {
+                while let Some((end, _)) = m.pass_text(to_fi, span, m.conds.len(), None) {
                     match end {
                         Primitive::Fi if open == 0 => break,
                         Primitive::Fi => open -= 1,
@@ -725,7 +725,7 @@ impl Machine<'_> {
         }
         self.record_with(Step::Branch, by, span, || outcome("false"));
         let found = loop {
-            match self.pass_outer(false, span, base) {
+            match self.pass_outer(false, span, base, kind) {
                 // tex.web § 500: "Extra \or", and the skip goes on.
                 Some((Primitive::Or, mark)) => {
                     self.diagnose(Severity::Warning, "extra-else", mark, "Extra \\or".into())
@@ -783,7 +783,7 @@ impl Machine<'_> {
         self.diagnose(Severity::Assumption, "undecided-condition", span, message);
         self.record_with(Step::Branch, by, span, || Some("widened"));
         let outer = self.skip_log.replace(Vec::new());
-        self.pass_outer(true, span, base);
+        self.pass_outer(true, span, base, None);
         let skipped = std::mem::replace(&mut self.skip_log, outer).unwrap_or_default();
         if let Some(log) = &mut self.skip_log {
             log.extend_from_slice(&skipped);
@@ -942,7 +942,7 @@ impl Machine<'_> {
                 break Some(CondLimit::Or);
             }
             // tex.web § 509: the selector's own test may leave a conditional open.
-            match self.pass_outer(false, span, base) {
+            match self.pass_outer(false, span, base, kind) {
                 Some((Primitive::Or, mark)) => {
                     remaining -= 1;
                     marks.push((mark, false));
@@ -1035,7 +1035,7 @@ impl Machine<'_> {
             }
             Some(frame) => {
                 let at = frame.at;
-                if let Some((_, fi)) = self.pass_text(true, at, self.conds.len() - 1) {
+                if let Some((_, fi)) = self.pass_text(true, at, self.conds.len() - 1, None) {
                     self.note_cond_mark(at, fi, true);
                 }
                 self.pop_conditional();

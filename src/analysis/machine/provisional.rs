@@ -626,7 +626,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     // Kept as the run's end has them: its clock and the caches filled after it.
     let Analysis { interner, graph, calls, observed, files, main_file, literate, project, plugins, distribution,
         document_depth, preamble_cost, justified_text, entry, format, config, settings, metadata, kernel_sites, fonts,
-        font_states, env, catcodes, facts, trace, typeset, steps, load_steps, served_steps, limits, lines, exhausted,
+        font_states, env, catcodes, facts, trace, typeset, steps, load_steps, served_steps, limits, lines, exhausted, stopped,
         journal_size, held_tokens_left, loop_heads, peak_paths, peak_output_paths, forks, output_forks, call_memo, call_memo_carried,
         joined_slots, memory_reported, untyped, package_caches, written, written_runs, build_runs, class_caches,
         cached_files, preamble, kernel, timings: _, started: _, caching: _, hot: _, probes: _, context_probes: _, takes: _, run: _, since: _,
@@ -757,7 +757,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     // Kept from the end: equal here, so the rest left them as the last run's end has them.
     let _ = (interner, graph, files, main_file, literate, project, plugins, distribution, document_depth,
         preamble_cost, entry, format, config, settings, metadata, kernel_sites, fonts, font_states, env, catcodes,
-        exhausted, journal_size, held_tokens_left,
+        exhausted, stopped, journal_size, held_tokens_left,
         package_caches, written, written_runs, build_runs, class_caches, cached_files, preamble, kernel);
     checks.into_iter().find(|(ok, _)| !ok).map_or(Ok(()), |(_, what)| Err(what))
 }

@@ -124,6 +124,7 @@ impl<'a> Machine<'a> {
                 limits: Vec::new(),
                 lines: 0,
                 exhausted: false,
+                stopped: Vec::new(),
                 started: None,
                 caching: std::time::Duration::ZERO,
                 journal_size: 0,

@@ -672,6 +672,12 @@ impl<'a> Machine<'a> {
     /// token list it stood in (tex.web § 1335).
     pub fn end_job(&mut self) {
         self.job_ended = true;
+        // tex.web § 1335: TeX notes the groups still open, at the innermost's opener
+        let open = self.env.open_group_spans();
+        if let Some(&(_, opened)) = open.last() {
+            let said = format!("(\\end occurred inside a group at level {})", open.len());
+            self.diagnose(Severity::Warning, "mismatched-group", opened, said);
+        }
         // `\end{document}` ends the job inside the environment it names.
         if let Some((_, at)) = self.file_call
             && let Some(name) = crate::analysis::observe::current_environment(self).filter(|n| !n.is_empty())

@@ -4093,7 +4093,8 @@ fn a_lookahead_at_a_cell_end_meets_its_v_part() {
 
 /// tex.web §§ 342, 780, 336: an `&` that skipped conditional text reads at
 /// `align_state` zero ends the cell, and the `v` part TeX inserts ends in
-/// `\endtemplate`, which counts as `\outer`: "Incomplete \iffalse", then
+/// `\endtemplate`, which counts as `\outer`: "Incomplete \iffalse; all text was ignored
+/// after line 3" (satex once said "Forbidden control sequence"), then
 /// "Extra \fi" and "Extra alignment tab" (pdflatex). Bug pinned: satex skipped
 /// past the `&` and said nothing, on a run it called complete. After a
 /// `\relax` only: `align_peek` expands a leading `\iffalse` at `align_state`
@@ -4114,7 +4115,7 @@ fn an_alignment_tab_in_skipped_text_ends_the_cell() {
     };
     let skipped = errors("\\relax\\iffalse a&b\\fi");
     assert_eq!(skipped.len(), 3, "{skipped:?}");
-    assert!(skipped.iter().any(|m| m.contains("endtemplate")), "{skipped:?}");
+    assert!(skipped.iter().any(|m| m.contains("Incomplete \\iffalse")), "{skipped:?}");
     assert_eq!(errors("\\iffalse a&b\\fi"), Vec::<String>::new());
 }
 
@@ -4201,7 +4202,7 @@ fn an_alignment_tab_in_skipped_text_ends_a_braced_cell() {
         errors.filter_map(|f| f.get("message")?.as_str().map(str::to_string)).collect::<Vec<_>>()
     };
     let skipped = errors("\\relax\\iffalse a&b\\fi x&y");
-    assert!(skipped.iter().any(|m| m.contains("endtemplate")), "{skipped:?}");
+    assert!(skipped.iter().any(|m| m.contains("Incomplete \\iffalse")), "{skipped:?}");
     assert_eq!(errors("\\relax\\iffalse a\\fi x&y"), Vec::<String>::new());
     assert_eq!(errors("\\iffalse a&b\\fi x&y"), Vec::<String>::new());
 }

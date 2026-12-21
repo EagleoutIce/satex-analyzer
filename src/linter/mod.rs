@@ -1052,6 +1052,16 @@ fn lint_kept(
     let main = std::path::Path::new(analysis.file_name(analysis.main_file));
     let frozen = Frozen::new(&analysis.settings.project, &[crate::project::paths::dir_of(main)]);
     out.retain(|r| r.get("path").and_then(|v| v.as_str()).is_none_or(|p| !frozen.holds(std::path::Path::new(p))));
+    // Reports stop where TeX stopped: nothing past its fatal stop was read, and the run had no end.
+    if !analysis.stopped.is_empty() {
+        out.retain(|r| match (r.get("path").and_then(|v| v.as_str()), r.get("line").and_then(|v| v.as_u64())) {
+            (_, None | Some(0)) => false,
+            (None, _) => true,
+            (Some(p), Some(l)) => {
+                analysis.stopped.iter().all(|s| analysis.file_name(s.file) != p || l <= u64::from(s.line))
+            }
+        });
+    }
     if silent(analysis) {
         out.retain(|r| {
             matches!(r.get("code").and_then(|v| v.as_str()), Some("limit-reached" | "analysis-ended-early"))

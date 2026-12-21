@@ -319,12 +319,15 @@ impl<'a> Machine<'a> {
     /// primitive that ended the skip.
     /// `level` is the skipped conditional's frame's index on the stack,
     /// where it stands or, not pushed yet, will stand.
-    pub fn pass_text(&mut self, to_fi: bool, at: Span, level: usize) -> Option<(Primitive, Span)> {
+    /// `kind` is its `\currentiftype` while its frame is not pushed yet.
+    pub fn pass_text(&mut self, to_fi: bool, at: Span, level: usize, kind: Option<i8>) -> Option<(Primitive, Span)> {
         let scanner = std::mem::replace(&mut self.scanner, Scanner::Skipping);
+        let kind = kind.or_else(|| self.conds.iter().rev().find(|c| c.at == at).and_then(|c| c.kind));
+        let skipping = self.scratch.skipping.replace((self.position_span().line, kind));
         let id = self.scan_begin();
         let found = self.pass_text_in(to_fi, at, level);
         self.scan_end(id);
-        self.scanner = scanner;
+        (self.scanner, self.scratch.skipping) = (scanner, skipping);
         found
     }
 
@@ -341,9 +344,15 @@ impl<'a> Machine<'a> {
     /// of one of those ends that one and the skip goes on, and an `\or` or
     /// `\else` of one is passed over.  `base` is how deep the condition stack
     /// was before the conditional was read.
-    pub(crate) fn pass_outer(&mut self, to_fi: bool, at: Span, base: usize) -> Option<(Primitive, Span)> {
+    pub(crate) fn pass_outer(
+        &mut self,
+        to_fi: bool,
+        at: Span,
+        base: usize,
+        kind: Option<i8>,
+    ) -> Option<(Primitive, Span)> {
         loop {
-            match self.pass_text(to_fi, at, base)? {
+            match self.pass_text(to_fi, at, base, kind)? {
                 (Primitive::Fi, mark) if self.conds.len() > base => {
                     if let Some(inner) = self.conds.last() {
                         self.note_cond_mark(inner.at, mark, true);

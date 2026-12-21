@@ -32,7 +32,7 @@ pub struct Built {
     keep: PathBuf,
     job: String,
     logged: Vec<Logged>,
-    /// The status, when the build failed without a TeX error in the log.
+    /// The engine's status, when it failed or wrote no PDF.
     failed: Option<String>,
     /// The key of the explanation: the logged messages, the source, satex and its settings.
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -55,6 +55,11 @@ impl Built {
     /// `lint`: the analysis's own findings are listed too, so even a clean log needs it.
     pub fn needs_analysis(&self, lint: bool) -> bool {
         self.stored.is_none() && (lint || self.logged.iter().any(|l| l.line.is_some()))
+    }
+
+    /// Why the build failed, if it did: the engine's status and whether a PDF was written.
+    pub fn failed(&self) -> Option<&str> {
+        self.failed.as_deref()
     }
 
     fn file(&self, ext: &str) -> PathBuf {
@@ -472,7 +477,7 @@ pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, an
         let own = |f: &Record| f.get("origin").and_then(|o| o.as_str()) == Some("document");
         records.extend(findings.iter().zip(&used).filter(|(f, u)| !**u && own(f)).map(|(f, _)| f.clone()));
     }
-    if let Some(status) = &built.failed {
+    if let Some(status) = built.failed.as_ref().filter(|_| !built.logged.iter().any(|l| l.error)) {
         let message = format!("the build failed ({status}) without a TeX error in the log");
         records.push(record(&built.main, None, true, "build", message, None));
     }
@@ -775,7 +780,9 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     // a preamble read from a format said its messages while the format was dumped
     let mut logged = parse_log(&preamble, &dir);
     logged.extend(parse_log(&String::from_utf8_lossy(&log), &dir));
-    let failed = (!status.success() && !logged.iter().any(|l| l.error)).then(|| status.to_string());
+    // the engine's word and the PDF decide, not whether the log names an error
+    let pdf = log_path.with_extension("pdf").is_file();
+    let failed = (!status.success() || !pdf).then(|| format!("{status}{}", if pdf { "" } else { ", no PDF" }));
     if failed.is_some() && Board::new().tty && QUIET.get() {
         super::board::last_output(5).iter().for_each(|l| Board::new().say("failed", l));
     }
@@ -1159,10 +1166,12 @@ fn own(
         let resumed = snapped.as_ref().and_then(|s| s.1.clone());
         let how = [(ran_warm.is_some(), "warm"), (formatted, "format"), (!formatted, "full preamble")];
         let how: Vec<&str> = how.iter().filter(|h| h.0).map(|h| h.1).chain(resumed.as_deref()).collect();
+        let failed = status.is_some_and(|s| !s.success());
         let why = match (extracted, moved.is_empty(), asked) {
             (true, ..) => "rerun: memoize externs".to_string(),
             (_, false, _) => format!("rerun: {} changed", moved.join(", ")),
             (_, true, true) => "rerun: log asks".to_string(),
+            _ if failed => "failed".to_string(),
             _ => "settled".to_string(),
         };
         let how = how.join(", ");
@@ -1225,7 +1234,11 @@ fn own(
             timed(!with).map(|t| format!("{} {t}\n", if with { "without" } else { "with" })).unwrap_or_default();
         let _ = std::fs::write(&mark, format!("{}{} {}\n", other, if with { "with" } else { "without" }, pass.millis));
     }
-    let settled = if rest { "settled" } else { "pass limit hit, references may be stale (compile.passes)" };
+    let settled = match (status.success(), rest) {
+        (false, _) => "failed",
+        (true, true) => "settled",
+        _ => "pass limit hit, references may be stale (compile.passes)",
+    };
     board.tell("done", &format!("{ran} pass{} in {secs:.2} s, {settled}", if ran == 1 { "" } else { "es" }));
     #[cfg(not(target_os = "linux"))]
     let _ = (warm, command);
@@ -1530,9 +1543,12 @@ struct Tool {
 fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, Vec<String>), String> {
     let read = |name: &str| std::fs::read_to_string(at.join(name)).unwrap_or_default();
     let text = |ext: &str| read(&format!("{job}.{ext}"));
-    let bib = |names: &mut dyn Iterator<Item = &str>| -> String {
-        names.map(|n| std::fs::read_to_string(dir.join(n.trim()).with_extension("bib")).unwrap_or_default()).collect()
+    // the files a tool reads beside the document, as it names them: their edits rerun it
+    let files = |ext: &str, names: &mut dyn Iterator<Item = &str>| -> String {
+        let file = |n: &str| crate::plugins::bib::bibtex_file(n.trim(), ext);
+        names.map(|n| std::fs::read_to_string(dir.join(file(n))).unwrap_or_default()).collect()
     };
+    let bib = |names: &mut dyn Iterator<Item = &str>| files("bib", names);
     let mut listed: Vec<String> =
         std::fs::read_dir(at).into_iter().flatten().filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
     listed.sort();
@@ -1560,8 +1576,9 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
             let cites: String = (aux.lines())
                 .filter(|l| ["\\citation", "\\bibdata", "\\bibstyle"].iter().any(|p| l.starts_with(p)))
                 .collect();
-            let data = aux.lines().filter_map(|l| l.strip_prefix("\\bibdata{")?.strip_suffix('}'));
-            let input = cites.clone() + &bib(&mut data.flat_map(|d| d.split(',')));
+            let named = |p: &str| aux.lines().filter_map(|l| l.strip_prefix(p)?.strip_suffix('}')).collect::<Vec<_>>();
+            let style = files("bst", &mut named("\\bibstyle{").into_iter());
+            let input = cites.clone() + &bib(&mut named("\\bibdata{").into_iter().flat_map(|d| d.split(','))) + &style;
             runs.push(tool("bibtex", &[&stem], input, format!("{stem}.bbl")));
         }
     } else {
@@ -1571,20 +1588,21 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
         runs.push(tool("biber", &[job], input, format!("{job}.bbl")));
     }
     for stem in stems("idx") {
-        let idx = read(&format!("{stem}.idx"));
-        if !idx.trim().is_empty() {
-            runs.push(tool("makeindex", &[&stem], idx, format!("{stem}.ind")));
-        }
+        // an emptied index sets an empty one: no entry is no reason to keep the last
+        runs.push(tool("makeindex", &[&stem], read(&format!("{stem}.idx")), format!("{stem}.ind")));
     }
     // nomencl: its entries in `.nlo`, set by makeindex with its own style
-    let nlo = text("nlo");
-    if !nlo.trim().is_empty() {
+    if at.join(format!("{job}.nlo")).is_file() {
         let (from, to) = (format!("{job}.nlo"), format!("{job}.nls"));
-        runs.push(tool("makeindex", &[&from, "-s", "nomencl.ist", "-o", &to], nlo, to.clone()));
+        runs.push(tool("makeindex", &[&from, "-s", "nomencl.ist", "-o", &to], text("nlo"), to.clone()));
     }
     // glossaries' `\makeglossaries` names its style in the `.aux`, the entries are in `.glo`, `.acn`, …
-    let glossaries = ["glo", "acn", "slo"].map(text).concat();
-    if aux.contains("\\@istfilename") && !glossaries.trim().is_empty() {
+    let kinds = ["glo", "acn", "slo"];
+    let ist = aux.lines().find_map(|l| l.strip_prefix("\\@istfilename{")?.strip_suffix('}'));
+    if let Some(ist) = ist
+        && kinds.iter().any(|k| at.join(format!("{job}.{k}")).is_file())
+    {
+        let glossaries = kinds.map(text).concat() + &read(ist);
         let program = ["makeglossaries", "makeglossaries-lite"]
             .into_iter()
             .find(|t| crate::project::paths::which(t).is_ok())

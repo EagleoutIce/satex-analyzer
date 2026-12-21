@@ -131,6 +131,7 @@ mod tagging;
 mod templates;
 mod termination;
 mod tex_compliance;
+mod tex_end;
 mod tex_semantics;
 mod trace_range;
 mod typed_mistakes;

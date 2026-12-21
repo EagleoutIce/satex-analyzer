@@ -668,7 +668,11 @@ impl Machine<'_> {
             && let Some(kind) = self.env.group_kind()
         {
             let hrule = token.cs().is_some_and(|sym| matches!(self.name(self.env.identity(sym)), "hrule" | "nohrule"));
-            let msg = if hrule { "\\hrule in a box is dropped" } else { "missing } inserted before vertical material" };
+            let msg = if hrule {
+                "You can't use `\\hrule' here except with leaders"
+            } else {
+                "missing } inserted before vertical material"
+            };
             self.diagnose(Severity::Warning, "mismatched-group", token.span, msg.into());
             if !hrule {
                 self.unread(token);

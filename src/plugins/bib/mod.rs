@@ -62,6 +62,15 @@ pub struct Entry {
     pub fault: Option<(usize, &'static str)>,
 }
 
+/// The file BibTeX opens for a `\bibdata` or `\bibstyle` name: `ext` appended unless it is there
+/// (`smith.2019` is `smith.2019.bib`).
+pub fn bibtex_file(name: &str, ext: &str) -> String {
+    match name.strip_suffix(ext).is_some_and(|n| n.ends_with('.')) {
+        true => name.to_string(),
+        false => format!("{name}.{ext}"),
+    }
+}
+
 /// A database as BibTeX finds it: `⟨name⟩.bib` beside the document, or the
 /// name as given when it carries the extension (BibTeX reads `\bibdata`
 /// names with `.bib` appended; btxdoc, "Using BibTeX").  The project walk
@@ -72,7 +81,7 @@ pub fn resolve(analysis: &Analysis, name: &str) -> Option<PathBuf> {
         .get(usize::from(analysis.main_file))
         .map(|file| crate::project::paths::dir_of(Path::new(&file.path)))
         .unwrap_or_default();
-    let file = if name.ends_with(".bib") { name.to_string() } else { format!("{name}.bib") };
+    let file = bibtex_file(name, "bib");
     let beside = base.join(&file);
     crate::project::overlay::probed(&beside);
     if beside.is_file() || crate::project::overlay::holds(&beside) {

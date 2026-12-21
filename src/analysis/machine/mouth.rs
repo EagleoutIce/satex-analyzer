@@ -703,12 +703,10 @@ impl<'a> Machine<'a> {
             _ => String::new(),
         };
         let name = sym.map_or_else(|| "endtemplate".to_string(), |sym| self.name(sym).to_string());
-        self.diagnose(
-            Severity::Warning,
-            "forbidden-outer",
-            token.span,
-            format!("Forbidden control sequence found while scanning {what}{of}: \\{name} is \\outer, so the scan stops here"),
-        );
+        let said = self.incomplete_if().unwrap_or_else(|| {
+            format!("Forbidden control sequence found while scanning {what}{of}: \\{name} is \\outer, so the scan stops here")
+        });
+        self.diagnose(Severity::Warning, "forbidden-outer", token.span, said);
         self.unread(token);
         self.unread(Token::new(recovery, token.span));
         Some(Token::new(Tok::Chr(' ', Catcode::Space), token.span))
@@ -749,18 +747,27 @@ impl<'a> Machine<'a> {
             }
             self.library_runaway(&format!("File ended while scanning {what}"), opener);
         }
-        self.diagnose(
-            Severity::Warning,
-            "file-ended",
-            span,
-            format!("file ended while scanning {what}. {recovery} inserted"),
-        );
+        let said =
+            self.incomplete_if().unwrap_or_else(|| format!("file ended while scanning {what}. {recovery} inserted"));
+        self.diagnose(Severity::Warning, "file-ended", span, said);
         if recovery != "}" || file.is_some() {
             return false;
         }
         self.end_input_frame();
         self.unread(Token::new(Tok::Chr('}', Catcode::End), span));
         true
+    }
+
+    /// tex.web § 336: a scan of skipped text cut short is "Incomplete" its conditional, named as
+    /// `print_cmd_chr(if_test, cur_if)` names it, since the line the skip began on.
+    fn incomplete_if(&self) -> Option<String> {
+        const IFS: &str = "if ifcat ifnum ifdim ifodd ifvmode ifhmode ifmmode ifinner ifvoid ifhbox ifvbox ifx ifeof \
+                           iftrue iffalse ifcase ifdefined ifcsname iffontchar ifincsname ifpdfprimitive ifpdfabsnum \
+                           ifpdfabsdim";
+        let (line, kind) = self.scratch.skipping.filter(|_| self.scanner == Scanner::Skipping)?;
+        let name =
+            kind.and_then(|k| IFS.split(' ').nth(usize::from(k.unsigned_abs()).checked_sub(1)?)).unwrap_or("if...");
+        Some(format!("Incomplete \\{name}; all text was ignored after line {line}"))
     }
 
     /// How many frames the input stack holds.

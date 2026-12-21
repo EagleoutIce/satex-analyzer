@@ -1963,3 +1963,65 @@ fn a_build_cut_off_is_made_anew() {
     assert_eq!(std::fs::read_to_string(dir.join("doc.notes")).unwrap(), "mine, edited");
     assert!(!dir.join(".satex-build").join("doc.building").exists());
 }
+
+/// Intuition: a build is judged by the engine's exit status and the PDF it wrote, as `make` would
+/// judge it, not by whether satex's log parser found an error. Bug pinned: a missing package ended
+/// pdfLaTeX with "no output PDF file produced", and `satex compile` said "settled", "complete" and
+/// exited 0.
+#[test]
+fn a_failed_build_says_failed_and_exits_non_zero() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-compile-fail-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let doc = "\\documentclass{article}\n\\usepackage{nosuchpackagexyz}\n\\begin{document}\nHi\n\\end{document}\n";
+    std::fs::write(dir.join("b.tex"), doc).unwrap();
+    let out = crate::support::satex()
+        .env("SATEX_CACHE", own_cache(&dir))
+        .args(["compile", "-f", "b.tex", "--no-tui", "--set", "limits.seconds=0", "--set", "compile.explain=false"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!dir.join("b.pdf").exists(), "{stderr}");
+    assert!(!out.status.success(), "{stdout}{stderr}");
+    assert!(stderr.contains("the build failed") && !stderr.contains("settled"), "{stderr}");
+    assert!(!stdout.contains("complete"), "{stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: a tool runs again when any file it reads changed: BibTeX's style and every database
+/// as BibTeX names it, makeindex's input even once it is empty. Bugs pinned: an edited `.bst` and
+/// an edited `smith.2019.bib` (looked up as `smith.bib`) left the `.bbl` stale, and an index
+/// emptied of its last entry kept the old `.ind`.
+#[test]
+fn the_satex_build_reruns_a_tool_on_any_file_it_reads() {
+    let tools = ["pdflatex", "bibtex", "makeindex", "kpsewhich"];
+    if !crate::support::installed() || tools.iter().any(|t| satex::project::paths::which(t).is_err()) {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-tool-inputs"));
+    let found = std::process::Command::new("kpsewhich").arg("plain.bst").output().unwrap();
+    let plain = std::fs::read_to_string(String::from_utf8_lossy(&found.stdout).trim()).unwrap();
+    std::fs::write(dir.join("own.bst"), &plain).unwrap();
+    let bib = |title: &str| format!("@misc{{k, author={{Jane Smith}}, title={{{title}}}, year={{2001}}}}\n");
+    std::fs::write(dir.join("smith.2019.bib"), bib("Last Title")).unwrap();
+    let doc = |index: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{makeidx}}\n\\makeindex\n\\begin{{document}}\n\
+             \\cite{{k}}{index}\n\\bibliographystyle{{own}}\n\\bibliography{{smith.2019}}\n\\printindex\n\\end{{document}}\n"
+        )
+    };
+    std::fs::write(dir.join("doc.tex"), doc("\\index{alpha}")).unwrap();
+    satex_build(&dir, "doc.tex");
+    let read = |ext: &str| std::fs::read_to_string(dir.join(format!("doc.{ext}"))).unwrap_or_default();
+    assert!(read("bbl").contains("Last title") && read("ind").contains("alpha"), "{}{}", read("bbl"), read("ind"));
+    std::fs::write(dir.join("own.bst"), plain.replace("\"\\bibitem{\"", "\"\\bibitem[ZZ]{\"")).unwrap();
+    std::fs::write(dir.join("smith.2019.bib"), bib("Edited Title")).unwrap();
+    std::fs::write(dir.join("doc.tex"), doc("")).unwrap();
+    let (_, said) = satex_build(&dir, "doc.tex");
+    let bbl = read("bbl");
+    assert!(bbl.contains("Edited title") && bbl.contains("\\bibitem[ZZ]{k}"), "{bbl}\n{said}");
+    assert!(!read("ind").contains("alpha"), "{}\n{said}", read("ind"));
+}

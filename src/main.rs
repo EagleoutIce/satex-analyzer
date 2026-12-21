@@ -942,7 +942,13 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         satex::util::progress::phase("checking the rules");
     }
     let mut output = match compiled {
-        Some((built, analyzed)) => satex::cli::compile::explained(built, &analysis, analyzed),
+        Some((built, analyzed)) => {
+            // the build's verdict is the run's: a failed build exits non-zero and says so
+            if let Some(why) = built.failed() {
+                written = Err(format!("the build failed ({why})"));
+            }
+            satex::cli::compile::explained(built, &analysis, analyzed)
+        }
         None if matches!(cli.command, Some(Command::Updates)) => satex::cli::updates::run(&analysis, &cfg)?,
         // the text form ends with the environment: the JSON object gets it as a key
         None if matches!(cli.command, Some(Command::Summary { .. })) && cli.format == Format::Json => {
@@ -999,7 +1005,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
         written = satex::cli::watch::write_outputs(files, records, &analysis, !cli.no_group());
     }
     let end = match &output {
-        Output::Lint(_) if text => render::lint_end(&analysis),
+        Output::Lint(_) if text && written.is_ok() => render::lint_end(&analysis),
         _ => String::new(),
     };
     // on a terminal the findings' summary and the verdict are one line
