@@ -606,7 +606,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     return { el, apply: ok as HTMLButtonElement };
   }
   /** Asks in `root` (a dialog's or view's own element) whether to drop the changes: true to discard. One ask at a time:
-   * closing again while it asks (the X, Esc) is Discard, the first ask closes; Keep editing goes back. */
+   * closing again while it asks (the X) is Discard; Escape (`back`) and Keep editing go back to the edits. */
   function discard(root: HTMLElement): Promise<boolean> {
     style();
     if (root.satexAsk) { root.satexDrop!(); return Promise.resolve(false); }
@@ -617,10 +617,19 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const bar = h('div', { class: 'sd-row sd-confirm sd-discard', role: 'alertdialog', 'aria-label': 'unsaved changes' },
       h('span', { class: 'sd-muted' }, 'Your changes are not written yet.'),
       h('button', { type: 'button', class: 'tv-button tv-danger sd-danger', onclick: () => done(true) }, 'Discard'), keep);
-    bar.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(true); } });
+    bar.satexBack = () => done(false);
+    bar.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } });
     root.insertBefore(bar, root.querySelector(':scope > footer, :scope > .tv-foot'));
     keep.focus();
     return (root.satexAsk = new Promise<boolean>((r) => { resolve = r; }));
+  }
+
+  /** Escape in `root`: back one level. An open question in it (`.sd-confirm`: the unsaved bar, an import's ask) goes,
+   * the edits stay; with none, `close` (which asks first when something is unwritten). Never a discard unasked. */
+  function back(root: HTMLElement, close: () => unknown) {
+    const ask = [...root.querySelectorAll<HTMLElement>('.sd-confirm:not([hidden])')].pop();
+    if (ask) ask.satexBack ? ask.satexBack() : (ask.hidden = true);
+    else close();
   }
 
   function popup(opts: Rec) {
@@ -645,13 +654,22 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     );
     if (opts.parent) opts.parent.replaceChildren(root);
     else {
-      // one dialog per widget: opening it again replaces the open one
-      for (const old of document.querySelectorAll(`dialog.sd-dialog[data-pop="${opts.name ?? 'widget'}"]`)) { old.close(); old.remove(); }
-      dlg = h('dialog', { class: 'sd-dialog', 'aria-label': opts.title }, root);
-      document.body.append(dlg);
-      enhance(dlg, opts.name ?? 'widget');
-      dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
-      dlg.showModal();
+      // one dialog per widget: opening it again replaces the open one, through its own close (unwritten edits ask
+      // first: Keep editing keeps the old one, the new one never shows)
+      const olds = [...document.querySelectorAll<HTMLDialogElement>(`dialog.sd-dialog[data-pop="${opts.name ?? 'widget'}"]`)];
+      const d = dlg = h('dialog', { class: 'sd-dialog', 'aria-label': opts.title }, root) as HTMLDialogElement;
+      d.satexClose = close;
+      document.body.append(d);
+      enhance(d, opts.name ?? 'widget');
+      // Escape, modal or detached (a non-modal dialog gets no `cancel`): back one level; a field that used it is left alone
+      // (once per key: a `cancel` the same Escape still raises is the step already taken)
+      let esc = false;
+      d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); esc = true; setTimeout(() => { esc = false; }); back(root, close); } });
+      d.addEventListener('cancel', (e) => { e.preventDefault(); if (!esc) back(root, close); });
+      // a clean one closes at once (its close awaits nothing): the new one shows in the same task
+      const closing = olds.map((o) => o.satexClose ? o.satexClose() : (o.close(), o.remove(), true));
+      if (olds.every((o) => !o.isConnected)) d.showModal();
+      else Promise.all(closing).then((ok) => { if (ok.every(Boolean)) d.showModal(); else { d.remove(); opts.onClose?.(); } });
     }
     return { root, close, dialog: dlg, apply: foot.apply };
   }
@@ -2254,7 +2272,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (view?.kind === 'float') return placement(view, host);
       return null;
     },
-    popup, enhance, store, drafts, linkLoss, lineDiff, lineIndex, picker, footer, discard, applier, keys, texText, texIssue, texSafe, check, guard, table: T, image: { contentBox, trimTo, colorModel, DECODE, sizeIssue, imageIssues, dragged },
+    popup, enhance, store, drafts, linkLoss, lineDiff, lineIndex, picker, footer, discard, back, applier, keys, texText, texIssue, texSafe, check, guard, table: T, image: { contentBox, trimTo, colorModel, DECODE, sizeIssue, imageIssues, dragged },
     texTokens, history, HINT, properties, keyval: { split: splitKeys, of: keyOf, text: keyText },
   };
   return api;

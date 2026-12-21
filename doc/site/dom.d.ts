@@ -4,6 +4,7 @@ interface Loose {
   [prop: string]: any; // form-field, dialog, media members and the fields the pages hang on elements
   closest(selector: string): HTMLElement | null;
   satexAsk?: Promise<boolean> | null; satexDrop?: () => void; // a widget's open discard question, answered Discard (dialogs.js `discard`)
+  satexBack?: () => void; satexClose?: (force?: boolean) => Promise<boolean>; // an inline question's Escape, a dialog's close path (dialogs.ts `back`, `popup`)
 }
 interface EventTarget extends Loose {}
 interface Element extends Loose {}

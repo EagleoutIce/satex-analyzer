@@ -3427,7 +3427,8 @@
     dialog.close();
     editor?.refocus?.();
   }
-  $('play-view').addEventListener('cancel', (e) => { e.preventDefault(); closeView(); });
+  // Escape: back one level (an open question goes first), never a discard unasked
+  $('play-view').addEventListener('cancel', (e) => { e.preventDefault(); self.satexDialogs.back($('play-view'), closeView); });
   /** The views at `p`, the one of `plugin` opened at once (`focus`: what it shows first). */
   var viewFocus = null;
   async function openViews(p, plugin, focus = null) {
@@ -6017,21 +6018,32 @@
     }
     return seen;
   }
-  // The engine follows the root: a `% !TEX program =` comment or a package only XeTeX has, else pdfTeX
-  // (plain TeX for a `\bye` file without a class). Choosing in the selector overrides it until the root changes.
+  // The engine follows the root by satex's own rule (src/plugins/mod.rs `sniff_engine`, `Kernel::detect`): a
+  // `% !TeX program =` comment names it, else pdfTeX, the default of satex and latexmk; the text's opening picks the
+  // plain or ConTeXt kernel. No guess from packages: fontspec on pdfTeX fails here as it does there.
+  // Choosing in the selector overrides it until the root changes.
   let manualKernel = false, following = false;
-  const ENGINES = { xelatex: 'xetex', lualatex: 'luatex', luatex: 'luatex', context: 'context', xetex: 'xetex', pdflatex: 'pdftex', pdftex: 'pdftex', latex: 'pdftex', tex: 'plain', plain: 'plain' };
-  function engineOf(text = '') {
-    const magic = text.match(/^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*(\w+)/m);
-    if (magic && ENGINES[magic[1].toLowerCase()]) return ENGINES[magic[1].toLowerCase()];
-    if (/\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{[^}]*\b(?:fontspec|unicode-math|polyglossia|xltxtra|xunicode)\b/.test(text)) return 'xetex';
-    if (/\\starttext\b/.test(text) && !/\\documentclass/.test(text)) return 'context';
-    return /\\bye\b/.test(text) && !/\\documentclass/.test(text) ? 'plain' : 'pdftex';
+  /** `Engine::PROGRAMS` (src/project/config.rs): a program's engine, ConTeXt's programs its kernel. */
+  const ENGINES = Object.fromEntries([['pdftex', 'pdflatex latex pdftex etex'], ['luatex', 'lualatex luatex lualatex-dev dvilualatex dviluatex'],
+    ['xetex', 'xelatex xetex'], ['plain', 'tex plain'], ['context', 'context contextjit luametatex mtxrun']].flatMap(([e, ps]) => ps.split(' ').map((p) => [p, e])));
+  /** The root's engine and why: `[engine, 'magic comment' | 'its opening' | 'default']`. */
+  function engineWhy(text = '') {
+    const named = ENGINES[text.match(/^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*([\w-]+)/m)?.[1].toLowerCase()];
+    if (named) return [named, 'magic comment'];
+    if (/^\s*\\start(?:text|product)\b/m.test(text) && !/\\documentclass/.test(text)) return ['context', 'its opening'];
+    return /\\bye\b/.test(text) && !/\\documentclass/.test(text) ? ['plain', 'its opening'] : ['pdftex', 'default'];
   }
+  const engineOf = (text) => engineWhy(text)[0];
   // an engine offered on another kernel's bundle (ConTeXt on LuaTeX's) names itself in `engine`
   const wanted = () => Math.max(0, manifest.kernels.findIndex((k) => (k.engine ?? k.id) === engineOf(state.texts[state.root])));
+  /** The selector says where its engine came from. */
+  const kernelWhy = () => {
+    const root = state.root ?? state.file, why = engineWhy(state.texts[state.root])[1];
+    kernelBox.title = `The TeX engine and format: ${manualKernel ? 'chosen here' : why === 'default' ? `pdfTeX, the default of satex compile (${root} names no % !TeX program)` : `from ${root}'s ${why}`}`;
+  };
   /** Loads and selects the engine the root asks for, unless the selector was used; true if it changed. */
   async function followRoot() {
+    kernelWhy();
     const want = wanted();
     if (manualKernel || want === state.kernel) return false;
     try { await kernel(want); } catch (e) { toast(`The ${manifest.kernels[want].label} kernel did not load: ${e.message}`); return false; }
@@ -7234,6 +7246,9 @@
             if (!await pdfOpen(built)) Object.assign(built, { pdf: null, kept: false, folder: false });
           }
           const view = await pdfOpen(built);
+          // the page typed on being drawn waits for no newer build: landing under it would drop that draw, and builds
+          // landing faster than a page draws would never show one (PDF_DRAW_WAIT bounds the wait)
+          if (pdfTypedDraw) await Promise.race([pdfTypedDraw, new Promise((ok) => setTimeout(ok, PDF_DRAW_WAIT))]);
           // a newer build came first: this one is never shown; its view stays open while a newer build of the same PDF
           // (from the cache) is handed it too
           if (gen !== pdfGen) { if (view !== pdfViewer && pdfOpening?.v !== view) pdfClose(view); for (const url of Object.values(built.blobs ?? {})) URL.revokeObjectURL(/** @type {string} */ (url)); return; }
@@ -7562,6 +7577,9 @@
   const PDF_HOLD = 400;
   /** How long the page typed on is held at most: keys that never pause (a build per key) would hold it forever. */
   const PDF_HELD_MAX = 1000;
+  /** The draw of the page typed on under way (a build lands after it), and how long a build waits for it at most. */
+  var pdfTypedDraw = null;
+  const PDF_DRAW_WAIT = 3000;
   const pdfWant = new Set();
   /** The build's PDF opened, where pdf.js is at hand; without it (or a PDF) the pane shows the server's page images. */
   let pdfOpening = null;
@@ -7594,7 +7612,7 @@
     const now = performance.now(), idle = now - pdfKeyAt;
     let hold = due.some((e) => typed(e) < 0) && (idle < PDF_HOLD || coming && pdfBuiltText(pdf) !== editor.text());
     const heldFor = hold ? now - (pdfHeldSince ||= now) : (pdfHeldSince = 0);
-    if (heldFor >= PDF_HELD_MAX) { hold = false; pdfHeldSince = 0; }
+    if (heldFor >= PDF_HELD_MAX) hold = false;
     else if (hold) { clearTimeout(pdfHoldTimer); pdfHoldTimer = setTimeout(pdfDrawNext, Math.min(PDF_HELD_MAX - heldFor, idle < PDF_HOLD ? PDF_HOLD - idle : Infinity) + 10); }
     // the pages an echo stands on (its rows went on to the next page, a push moved its text) swap in one frame, held
     // together: one by one, the first swapped (the build now holds the text) ends the echo while the others still show
@@ -7608,6 +7626,9 @@
     }
     pdfDrawing = view;
     const group = echo.includes(el) ? [el, ...echo.filter((e) => e !== el)] : [el];
+    /** @type {(v?: unknown) => void} */
+    let drew = () => {};
+    const mine = group.some((e) => typed(e) < 0) ? pdfTypedDraw = new Promise((ok) => { drew = ok; }) : null;
     const drawn = [];
     try {
       for (const e of group) {
@@ -7622,11 +7643,13 @@
       }
       if (!shown()) { for (const d of drawn) URL.revokeObjectURL(d.img.__url); return; }
       for (const d of drawn) pdfPageSwap(d, typed(d.el) < 0, gen);
+      // the page typed on swapped: a new hold may start
+      if (drawn.some((d) => typed(d.el) < 0)) pdfHeldSince = 0;
       // tints held from the build these pages showed (pdfOverlayBuild) go with it, in the same frame
       if (drawn.length && pdfTintsOf && pdfTintsOf.pdf !== pdf) pdfOverlay();
       else if (drawn.length && pdfCaret?.view === 'pdf') pdfCaretDraw();
       if (drawn.length) { pdfFacesPrune(); pdfLoaded_(); }
-    } finally { if (pdfDrawing === view) pdfDrawing = null; pdfDrawNext(); }
+    } finally { drew(); if (pdfTypedDraw === mine) pdfTypedDraw = null; if (pdfDrawing === view) pdfDrawing = null; pdfDrawNext(); }
   }
   /** Page `el`'s image of the build `view` shows, drawn and decoded, not yet shown: `{ el, img, old }`. */
   async function pdfPageDraw(view, el) {
@@ -15522,6 +15545,7 @@
   kernelBox.addEventListener('change', () => kernelList(false));
   kernelBox.onchange = async () => {
     manualKernel = true;
+    kernelWhy();
     kernelBox.disabled = true;
     try { await kernel(+kernelBox.value); await restart(); if (!plainLint()) await start(); } catch (e) { toast(`The kernel did not load: ${e.message}`); kernelBox.value = String(state.kernel); }
     kernelBox.disabled = false;
