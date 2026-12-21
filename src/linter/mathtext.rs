@@ -319,6 +319,17 @@ impl Lexed {
         self.scan.name(self.tokens.get(index)?)
     }
 
+    /// Whether the run read the script character at `k` as one: it set no character there, and
+    /// set the first one after it right where it stands, in math. The file is lexed with LaTeX's
+    /// catcodes; a region spans the math set between its ends, so a macro body's text there
+    /// (`\cs_new:Npn` under `\ExplSyntaxOn`) is no formula the run read.
+    fn read_as_script(&self, view: &View, file: FileId, k: usize) -> bool {
+        let set = |i: usize| view.at_span(span_at(file, self.tokens[i].start));
+        let next = (k + 1..self.tokens.len().min(k + 1 + self.near))
+            .find(|&i| !matches!(self.tokens[i].tok, Tok::Chr(_, Catcode::Space | Catcode::Begin | Catcode::End)));
+        set(k).is_none() && next.and_then(set).is_some_and(|c| view.math(c))
+    }
+
     fn shift(&self, index: usize) -> bool {
         matches!(self.tokens.get(index).map(|l| l.tok), Some(Tok::Chr(_, Catcode::Math)))
     }
@@ -458,7 +469,9 @@ fn math_script_braces(report: &mut Report) {
             let Some(Tok::Chr(script, Catcode::Sup | Catcode::Sub)) = lexed.tokens.get(k).map(|l| l.tok) else {
                 continue;
             };
-            if !seen.insert((region.first.file, lexed.tokens[k].start)) {
+            if !seen.insert((region.first.file, lexed.tokens[k].start))
+                || !lexed.read_as_script(view, region.first.file, k)
+            {
                 continue;
             }
             findings.extend(previous_bracket(analysis, lexed, k).map(|bracket| Script {

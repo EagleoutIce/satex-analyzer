@@ -624,6 +624,33 @@ fn a_script_on_a_closing_bracket_is_reported() {
     assert!(!levels.is_empty() && levels.iter().all(|s| s == "info"), "{levels:?}");
 }
 
+/// A formula set from a macro body carries the definition's positions, and the rule lexes the
+/// file with LaTeX's catcodes: the definition's source (`\cs_new:Npn` under `\ExplSyntaxOn`) is no
+/// formula the run read. A text-mode error that drops the paragraph into math gave 39 warnings on
+/// the expl3 definition lines. The family: the same definitions used in math reached by an error,
+/// by `$`, by `\(`. Under `\ExplSyntaxOn` `$a_bc$` still sets `b` alone as the script (`_` is
+/// math-active, mathcode "8000): it stays reported.
+#[test]
+fn math_set_from_a_macro_body_reports_no_script_at_its_definition() {
+    let defs = "\\ExplSyntaxOn\n\\cs_new:Npn \\my_show: { [a] }\n\\tl_new:N \\l_my_tl\n\\cs_new:Npn \\my_x: { x }\n\\ExplSyntaxOff\n";
+    for (name, body) in [
+        ("error", "\\my_x:\n\\ExplSyntaxOn \\my_show: \\my_x: \\ExplSyntaxOff"),
+        ("dollar", "\\ExplSyntaxOn $\\my_show: \\my_x:$ \\ExplSyntaxOff"),
+        ("paren", "\\ExplSyntaxOn \\( \\my_show: \\) \\ExplSyntaxOff"),
+        ("letter", "\\ExplSyntaxOn $a_bc$ \\ExplSyntaxOff"),
+    ] {
+        let source = format!("\\documentclass{{article}}\n{defs}\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let Some(doc) = on_disk(&format!("bodymath-{name}"), &source, true) else { return };
+        let lines: Vec<u64> = satex::linter::lint(&doc.analysis)
+            .into_iter()
+            .filter(|r| r["code"] == "math-script-braces")
+            .filter_map(|r| r["line"].as_u64())
+            .collect();
+        assert!(lines.iter().all(|l| !(2..=6).contains(l)), "{name}: {lines:?}");
+        assert_eq!(name == "letter", lines.contains(&8), "{name}: {lines:?}");
+    }
+}
+
 math_none! {
     /// `\left … \right` is one atom, so the script takes all of it; chktex
     /// reports this one.
