@@ -2517,14 +2517,20 @@ interface Stream {
       const { say, what, here, to, stage } = el.dataset, lit = steps[at]!.dataset.stages!.split(' ');
       const next = stage && !lit.includes(stage) ? steps.findIndex((s, i) => i > at && open(i) && s.dataset.stages!.split(' ').includes(stage)) : -1;
       note.show(el, `<div class="cs-card"><div class="cs-head"><b>${esc(say)}</b></div><p>${told(what!)}</p>${here ? `<p>${told(here)}</p>` : ''}` +
-        `<div class="cs-src">${next > 0 ? `Press to go to the next step that needs it. ` : ''}<a href="#${to}">Read more</a></div></div>`);
+        `<div class="cs-src">${next > 0 ? `Used again in step ${next + 1}. ` : ''}<a href="#${to}">Read more</a></div></div>`);
       return next;
     };
     const look = (el: SVGElement | null) => {
       box.classList.toggle('held', !!el);
       const node = el?.dataset.node;
       film.classList.toggle('fm-focus', !!node);
-      for (const edge of steps[at]!.querySelectorAll<SVGElement>('.fm-edge')) edge.classList.toggle('fm-lit', !!node && edge.dataset.ends!.split(' ').includes(node));
+      const near = new Set(node ? [node] : []);
+      for (const edge of steps[at]!.querySelectorAll<SVGElement>('.fm-edge')) {
+        const ends = edge.dataset.ends!.split(' '), lit = !!node && ends.includes(node);
+        edge.classList.toggle('fm-lit', lit);
+        if (lit) ends.forEach((e) => near.add(e));
+      }
+      for (const v of steps[at]!.querySelectorAll<SVGElement>('.fm-vertex')) v.classList.toggle('fm-near', near.has(v.dataset.node!));
       if (el) tell(el);
     };
     // on the document, after the handler there that closes the note
@@ -2625,7 +2631,10 @@ interface Stream {
     box.addEventListener('keydown', (e) => {
       const at = hits.querySelector<HTMLAnchorElement>('a[aria-selected="true"]');
       if (e.key === 'Enter' && e.target === input && !e.isComposing) { e.preventDefault(); at?.click(); }
-      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const as = [...hits.querySelectorAll('a')], i = at ? as.indexOf(at) : -1; choose(as[(i + (e.key === 'ArrowDown' ? 1 : as.length - 1)) % as.length]); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        // in the input: native caret move unless it is already at that end
+        if (e.target === input && (e.key === 'ArrowUp' ? input.selectionStart! > 0 : input.selectionEnd! < input.value.length)) return;
+        e.preventDefault(); const as = [...hits.querySelectorAll('a')], i = at ? as.indexOf(at) : -1; choose(as[(i + (e.key === 'ArrowDown' ? 1 : as.length - 1)) % as.length]); }
     });
     // a hit on this page only moves it: the dialog has to go
     hits.addEventListener('click', (e) => {

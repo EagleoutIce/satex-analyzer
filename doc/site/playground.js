@@ -4111,7 +4111,7 @@
     $('lib-count').textContent = libNames.length ? short(libNames.length) : '';
     const counts = { '': libNames.length };
     for (const r of libNames) counts[kind(r)] = (counts[kind(r)] ?? 0) + 1;
-    $('lib-kinds').innerHTML = [['', 'all'], ['command', 'commands'], ['environment', 'environments'], ['primitive', 'primitives']]
+    $('lib-kinds').innerHTML = [['', 'All'], ['command', 'Commands'], ['environment', 'Environments'], ['primitive', 'Primitives']]
       .map(([k, label]) => `<button type="button" class="lib-kind" aria-pressed="${k === libKind}" data-kind="${k}">${label} <b title="${num(counts[k] ?? 0)}">${short(counts[k] ?? 0)}</b></button>`).join('');
     libList.innerHTML = hits.slice(0, 200).map((r, i) => {
       const env = kind(r) === 'environment', use = r.effective ?? r.name, args = use.startsWith(r.name) ? use.slice(r.name.length) : '';
@@ -4142,7 +4142,7 @@
     const hit = (p) => all || p.toLowerCase().includes(q);
     const row = (p, label = p) => `<li role="option" data-pick="${escape(p)}" aria-selected="${p === libPick}">${escape(label)}${manual.has(p) ? ' <span class="manual" title="its manual is mined for descriptions">docs</span>' : ''}${counts.has(p) ? ` <b class="count" title="${num(counts.get(p))} names">${short(counts.get(p))}</b>` : ''}</li>`;
     const rest = known.filter(hit);
-    libFromList.innerHTML = [...(all || !q ? [row('', 'every package')] : []), ...[...first, ...loaded].filter(hit).map((p) => row(p)),
+    libFromList.innerHTML = [...(all || !q ? [row('', 'Every package')] : []), ...[...first, ...loaded].filter(hit).map((p) => row(p)),
       ...(rest.length ? [`<li class="muted" role="presentation">not loaded</li>`, ...rest.map((p) => row(p))] : [])].join('') || '<li class="muted">Nothing found.</li>';
     libFromList.hidden = false;
     libFrom.setAttribute('aria-expanded', 'true');
@@ -7949,7 +7949,8 @@
   const pdfTagsTree = new WeakMap();
   function pdfTagsPut() {
     const top = pdfTagsEl.scrollTop;
-    pdfBody.querySelector(':scope > [data-view=tags]').replaceWith(pdfTagsEl);
+    const ph = pdfBody.querySelector(':scope > [data-view=tags]');
+    if (ph) ph.replaceWith(pdfTagsEl); else pdfBody.append(pdfTagsEl);
     pdfTagsEl.hidden = pdfView !== 'tags';
     pdfTagsEl.scrollTop = top;
   }
@@ -15785,7 +15786,7 @@
   function feedback(plugin, line = null) {
     const dlg = $('play-feedback') ?? document.body.appendChild(Object.assign(document.createElement('dialog'), { id: 'play-feedback', className: 'cache-dialog feedback-dialog' }));
     const where = line == null ? state.file : `${state.file}:${line + 1}`;
-    dlg.innerHTML = `<header><h3>${plugin ? `Feedback on ${escape(plugin)}` : 'Request a plugin'}</h3><button type="button" class="ghost small" data-close aria-label="close">✕</button></header>
+    dlg.innerHTML = `<header><h3>${plugin ? `Feedback on ${escape(plugin)}` : 'Request a plugin'}</h3><button type="button" class="ghost small" data-close title="Close" aria-label="Close">×</button></header>
       <form method="dialog" class="fb-form"><p class="muted">${plugin ? `Tell us what to change in this widget. It names the plugin and ${escape(where)}.` : 'Tell us which widget or hover you miss, and for which package or command.'}</p>
       <textarea name="what" rows="4" placeholder="${plugin ? 'What did you expect?' : 'What should the plugin do?'}" aria-label="your feedback"></textarea>
       ${plugin && line != null ? '<label class="fb-snip"><input type="checkbox" name="snip"> include my snippet (the lines around the cursor)</label>' : ''}
