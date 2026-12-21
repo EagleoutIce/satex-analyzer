@@ -56,7 +56,8 @@ next `\\ref` of a list never count.
 
 The fix writes what the document uses: its own one-argument reference
 command (as last defined), else `\\cref` (`\\Cref` opening a sentence), else
-`\\autoref`, else `\\<counter>name~\\ref`, else `\\S~\\ref` for a section.",
+`\\autoref`.  Without these it only asks for the name, since any word it wrote
+itself would change the typeset text.",
         references: &[Ref { source: Source::Cleveref, at: "2" }, Ref { source: Source::Hyperref, at: "4" }],
         fixes: &[Applicability::Unsafe],
         engines: &[],
@@ -568,7 +569,7 @@ fn label_environments(analysis: &Analysis) -> HashMap<&str, Vec<String>> {
 }
 
 fn bare_reference(report: &mut Report) {
-    use crate::linter::shared::{loaded, macro_text};
+    use crate::linter::shared::loaded;
     let analysis = report.analysis();
     let edits = report.edits();
     let counters = label_counters(analysis);
@@ -625,12 +626,12 @@ fn bare_reference(report: &mut Report) {
         // What the document itself writes for this kind, as the run left it.
         let own_kind = own.iter().find(|(_, k)| k.as_deref() == Some(kind.as_str()));
         let own_any = own.iter().find(|(_, k)| k.is_none());
-        let name_command = macro_text(analysis, &format!("{kind}name")).map(|_| format!("\\{kind}name~\\ref{{{key}}}"));
         let call = match (own_kind.or(own_any), cleveref, hyperref) {
             (Some((name, _)), ..) => Some(format!("\\{name}{{{key}}}")),
             (None, true, _) => Some(format!("{}{{{key}}}", if upper { r"\Cref" } else { r"\cref" })),
             (None, false, true) => Some(format!("\\autoref{{{key}}}")),
-            _ => name_command.or_else(|| SECTIONING.contains(&kind.as_str()).then(|| format!("\\S~\\ref{{{key}}}"))),
+            // Any other name would be text the author never wrote: only a hint then.
+            _ => None,
         };
         let typed: String = site.line[site.at..site.end].iter().collect();
         let message = format!("`{typed}` sets only the number of a {kind}, not what it numbers");

@@ -2173,7 +2173,7 @@ fn doubled_punctuation_is_reported_and_the_extra_mark_deleted() {
     assert!(fixes.iter().all(String::is_empty), "{found:?}");
 }
 
-/// A bare `\ref` to a section: `\S` without any reference package, `\cref`
+/// A bare `\ref` to a section: `\autoref` with hyperref, `\cref`
 /// with cleveref (`\Cref` opening a sentence), and the document's own command first.
 #[test]
 fn a_bare_reference_gets_a_name_the_document_uses() {
@@ -2198,6 +2198,20 @@ fn a_bare_reference_gets_a_name_the_document_uses() {
                In \\ref{sec:a} we start, \\secref{sec:a}.\n\\end{document}\n";
     let found = records("bare-own", own, "bare-reference");
     assert_eq!(found.iter().flat_map(replacements).collect::<Vec<_>>(), [r"\secref{sec:a}"], "{found:?}");
+}
+
+/// Without a reference package the fix had written `\S~\ref`, so `see 1.` became `see § 1.`:
+/// text the author never typed. Only the hint stays, with no edit to apply.
+#[test]
+fn a_bare_reference_without_a_package_gets_no_invented_name() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{sec:intro}\n\
+                  Also see \\ref{sec:intro}.\n\\end{document}\n";
+    let found = records("bare-plain", source, "bare-reference");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found.iter().flat_map(replacements).next().is_none(), "{found:?}");
 }
 
 /// A `\ref` in a table's cell needs no name: the column's header says what it numbers, and a
