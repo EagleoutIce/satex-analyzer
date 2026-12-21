@@ -288,3 +288,54 @@ fn verdicts_match_real_compilations() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// `satex compat`'s columns are the releases, which the generic table's column list does not know:
+/// piped, it printed one blank line per use. Its text table must carry every release and the
+/// cells, the same with and without a terminal (the header's style is all that differs).
+#[test]
+fn the_compat_table_shows_every_release_in_a_pipe() {
+    let record = |what: &str, cells: [&str; 3], at: &str| {
+        let mut r = satex::queries::query::Record::new();
+        r.insert("use".into(), what.into());
+        for (year, cell) in ["2019", "2022", "2025"].into_iter().zip(cells) {
+            r.insert(year.into(), cell.into());
+        }
+        r.insert("at".into(), at.into());
+        r
+    };
+    let records = [
+        record("\\NewDocumentCommand", ["no", "ok", "ok"], "main.tex:2"),
+        record("\\qty", ["?", "no", "ok"], "main.tex:5"),
+    ];
+    let text = satex::cli::compat::text(&records);
+    let plain: String = anstream::adapter::strip_str(&text).to_string();
+    let lines: Vec<Vec<&str>> = plain.lines().map(|l| l.split_whitespace().collect()).collect();
+    assert_eq!(lines[0], ["use", "2019", "2022", "2025", "at"], "{plain}");
+    assert_eq!(lines[1], ["\\NewDocumentCommand", "no", "ok", "ok", "main.tex:2"]);
+    assert_eq!(lines[2], ["\\qty", "?", "no", "ok", "main.tex:5"]);
+}
+
+/// A package the kernel loads itself (`epstopdf-base` from latex.ltx under pdfTeX's graphics
+/// driver) is no use the document makes: `satex compat` listed it at latex.ltx:19670. Only loads
+/// in the document's own files are rows.
+#[test]
+fn a_load_the_kernel_makes_is_no_document_use() {
+    if !crate::support::installed_file_has("graphicx.sty", "") {
+        return;
+    }
+    let db = releases()
+        .package("graphicx.sty", &[2019, 2022, 2025], &[])
+        .package("epstopdf-base.sty", &[2019, 2022, 2025], &[])
+        .build();
+    let document = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\nx\n\\end{document}\n";
+    let directory = crate::support::tmp_root().join(format!("satex-texlive-kernel-load-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let main = directory.join("main.tex");
+    std::fs::write(&main, document).unwrap();
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(document, Some(&main), &cfg);
+    let uses: Vec<String> =
+        rows(&analysis, &db).into_iter().map(|r| r.what).filter(|w| w.starts_with("\\usepackage{")).collect();
+    let _ = std::fs::remove_dir_all(&directory);
+    assert_eq!(uses, ["\\usepackage{graphicx}"]);
+}

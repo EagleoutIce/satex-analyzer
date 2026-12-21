@@ -998,18 +998,19 @@ fn single_scripts_per_nucleus_are_no_error() {
 /// paragraph through its own code (`\section`, whose `\@startsection` runs
 /// `\par`): the bold text must not take the next heading. Bug pinned: the
 /// scan saw only `\par`, unmatched `\end` and `}`. Now the run's
-/// `paragraph_enders` fact (the first `\section` ran `\par`) ends it.
+/// `paragraph_enders` fact (the first `\section` ended the paragraph before it) ends it. The
+/// second `\section` never runs: the runaway swallows it, and TeX drops what it swallowed.
 #[test]
 fn runaway_paragraph_fix_stops_before_a_heading() {
     if !installed() {
         return;
     }
     let (records, dir) =
-        lint_codes("err-heading", &article("\\section{A}\n\\textbf{a\nb\n\\section{B}\nc\n"), "raised-error");
+        lint_codes("err-heading", &article("x\n\\section{A}\n\\textbf{a\nb\n\\section{B}\nc\n"), "raised-error");
     let record = records.first().expect("a raised error");
     let paragraph = &record["alternatives"][0]["edits"][0]["start"];
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(paragraph, &serde_json::json!({ "line": 5, "col": 2 }), "{record:?}");
+    assert_eq!(paragraph, &serde_json::json!({ "line": 6, "col": 2 }), "{record:?}");
 }
 
 fix_cases! {

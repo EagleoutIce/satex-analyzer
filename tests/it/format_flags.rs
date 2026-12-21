@@ -121,3 +121,39 @@ fn scope_names_the_format_s_environments() {
     }
     assert_ne!(tag("\\input"), Some(serde_json::json!("environment")));
 }
+
+/// A flag another flag would override is refused, never dropped: `--fix` with a listing
+/// (`--rules`, `--explain`, `--chktex`, `--style`) printed the listing and left the file as it
+/// was, `--unsafe-fixes` alone changed nothing, `--fix --diff` wrote nothing and `--diff` printed
+/// its diff under any `--format`. Each combination fails before a file is touched.
+#[test]
+fn lint_refuses_flags_that_would_be_ignored() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-lint-flags"));
+    let file = dir.join("t.tex");
+    let body = "\\documentclass{article}\n\\begin{document}\n$$ a $$\n\\end{document}\n";
+    std::fs::write(&file, body).unwrap();
+    let path = file.to_str().unwrap();
+    for combination in [
+        &["--fix", "--rules"][..],
+        &["--fix", "--explain", "raised-error"],
+        &["--diff", "--chktex"],
+        &["--fix", "--style"],
+        &["--unsafe-fixes"],
+        &["--fix", "--diff"],
+        &["--diff", "--format", "json"],
+    ] {
+        let out = run(&[&["lint", "-f", path][..], combination].concat());
+        assert!(!out.status.success(), "{combination:?} succeeded: {}", String::from_utf8_lossy(&out.stdout));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), body, "{combination:?} changed the file");
+    }
+    assert!(run(&["lint", "-f", path, "--unsafe-fixes", "--diff"]).status.success());
+}
+
+/// `dependencies` prints one DOT graph: a note after the closing `}` (what the run could not
+/// follow) made it no graph Graphviz reads.
+#[test]
+fn dependencies_print_nothing_after_the_graph() {
+    let out = run(&["dependencies", "-f", SAMPLE]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.trim_end().ends_with('}'), "{text}");
+}

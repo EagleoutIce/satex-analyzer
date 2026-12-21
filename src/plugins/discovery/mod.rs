@@ -80,9 +80,11 @@ fn head_of(path: &Path) -> String {
 /// names the program that runs it (`% !TeX program = tex`), is plain TeX
 /// ([`crate::plugins::Kernel::detect`]), or is a ConTeXt text or product.
 pub fn is_document(text: &str) -> bool {
-    text.contains("\\documentclass")
-        || text.contains("\\begin{document}")
-        || crate::plugins::Kernel::detect(text) == Some(crate::plugins::Kernel::Plain)
+    crate::plugins::code_words(text).iter().any(|(name, after)| match *name {
+        "documentclass" => true,
+        "begin" => after.trim_start().starts_with("{document}"),
+        _ => false,
+    }) || crate::plugins::Kernel::detect(text) == Some(crate::plugins::Kernel::Plain)
         || crate::plugins::Kernel::is_context_document(text)
         || crate::plugins::magic::scan(text).iter().any(|m| m.key.eq_ignore_ascii_case("TeX program"))
 }
@@ -463,6 +465,25 @@ impl Discovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A document is one by the commands it runs, not by text it shows: a chapter that writes
+    /// `\verb|\documentclass{article}|` or comments one out was linted alone with three false
+    /// errors, and `\byenote` ended a file as `\bye`.
+    #[test]
+    fn a_document_is_known_by_its_commands_only() {
+        for document in ["\\documentclass{article}", "x\n  \\begin {document}", "\\bye", "Ü \\documentclass[a]{b}"] {
+            assert!(is_document(document), "{document}");
+        }
+        for chapter in [
+            "Use \\verb|\\documentclass{article}| first. \\foo",
+            "\\verb*+\\begin{document}+ then \\verb!\\bye!",
+            "% \\documentclass{article}\n\\section{A}",
+            "\\byenote{x} \\begin{itemize}",
+            "100\\% \\% \\documentclass",
+        ] {
+            assert_eq!(is_document(chapter), chapter.ends_with("\\documentclass"), "{chapter}");
+        }
+    }
 
     /// A macro's bare `{#1}` names no file; a part pattern around it (`{fancyqr-style-#1.code}`) does.
     /// Pins expand.tex's `\\def\\x#1{#1}` counted as reading `chapter.tex`.

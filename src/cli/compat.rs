@@ -56,3 +56,27 @@ pub fn run(context: &Context, all: bool) -> Result<Output, String> {
     );
     Ok(Output::Partial(records, note))
 }
+
+/// The text table: the use, one column per release, the place. The same on a terminal and in a
+/// pipe; the header's style is dropped where colours are not shown.
+pub fn text(records: &[Record]) -> String {
+    let bold = anstyle::Style::new().bold();
+    let Some(first) = records.first() else { return String::new() };
+    let releases: Vec<&String> = first.keys().filter(|k| *k != "use" && *k != "at").collect();
+    let cell = |r: &Record, k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let wide = |k: &str| records.iter().map(|r| cell(r, k).chars().count()).max().unwrap_or(0).max(k.len());
+    let (uses, widths) = (wide("use"), releases.iter().map(|k| wide(k)).collect::<Vec<_>>());
+    let mut out = format!("{bold}{:<uses$}", "use");
+    for (k, w) in releases.iter().zip(&widths) {
+        out += &format!("  {k:<w$}");
+    }
+    out += &format!("  at{bold:#}\n");
+    for r in records {
+        out += &format!("{:<uses$}", cell(r, "use"));
+        for (k, w) in releases.iter().zip(&widths) {
+            out += &format!("  {:<w$}", cell(r, k));
+        }
+        out += &format!("  {}\n", cell(r, "at"));
+    }
+    out
+}

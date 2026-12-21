@@ -67,7 +67,12 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
     let mut rows = Vec::new();
     let sources = Sources::default();
     let edits = Edits { analysis, sources: &sources };
-    for load in analysis.facts.loads.iter().filter(|l| l.kind.is_package() && l.depth == 0 && l.by.is_none()) {
+    let own: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as FileId)).collect();
+    let own = |s: Span| own.get(usize::from(s.file)).copied().unwrap_or(false);
+    // a load the kernel or a package makes (`epstopdf-base` from latex.ltx) is none of the document's
+    for load in
+        analysis.facts.loads.iter().filter(|l| l.kind.is_package() && l.depth == 0 && l.by.is_none() && own(l.span))
+    {
         let ext = if load.kind == LoadKind::Class { "cls" } else { "sty" };
         let file = format!("{}.{ext}", load.name);
         let fact = db.package(&file);
@@ -99,8 +104,6 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
         }
     }
     let read: HashSet<&str> = analysis.files.iter().map(|f| base(&f.path)).collect();
-    let own: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as FileId)).collect();
-    let own = |s: Span| own.get(usize::from(s.file)).copied().unwrap_or(false);
     // per name: 0 never defined in the run (the format's), 1 by a package, 2 by the document
     let mut defined = vec![0u8; analysis.interner.len()];
     for def in analysis.facts.defs.iter() {

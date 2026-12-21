@@ -132,8 +132,8 @@ impl Kernel {
 const LATEX_OPENING: &str = "documentclass";
 
 /// The control words of `source`'s code, each with the rest of its line: what follows a `%`
-/// is a comment, and `\\bye` is a control symbol and a word.
-fn code_words(source: &str) -> Vec<(&str, &str)> {
+/// is a comment, a `\\verb` body shows text, and `\\bye` is a control symbol and a word.
+pub(crate) fn code_words(source: &str) -> Vec<(&str, &str)> {
     let mut out = Vec::new();
     for line in source.lines() {
         let mut at = 0;
@@ -143,10 +143,16 @@ fn code_words(source: &str) -> Vec<(&str, &str)> {
             }
             let rest = &line[k + 1..];
             let n = rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len());
-            if n > 0 {
+            at = k + 1 + n.max(rest.chars().next().map_or(0, char::len_utf8));
+            if &rest[..n] == "verb" {
+                // `\verb|\bye|` shows a command, it runs none
+                let body = rest[n..].strip_prefix('*').unwrap_or(&rest[n..]);
+                let Some(delim) = body.chars().next() else { break };
+                let Some(end) = body[delim.len_utf8()..].find(delim) else { break };
+                at = line.len() - body.len() + 2 * delim.len_utf8() + end;
+            } else if n > 0 {
                 out.push((&rest[..n], &rest[n..]));
             }
-            at = k + 1 + n.max(rest.chars().next().map_or(0, char::len_utf8));
         }
     }
     out

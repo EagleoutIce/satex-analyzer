@@ -8819,6 +8819,12 @@
     },
     "texlive": {
       "properties": {
+        "max": {},
+        "min": {},
+        "private": {
+          "default": false,
+          "type": "boolean"
+        },
         "root": {
           "description": "the folder that holds each year's TeX Live, used when kpsewhich cannot say where it is",
           "x-affects": [
@@ -8834,6 +8840,13 @@
           ],
           "x-example": "`texlive.year: 2025`",
           "x-plugin": "provider"
+        },
+        "years": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"

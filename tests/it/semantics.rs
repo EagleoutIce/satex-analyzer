@@ -2883,18 +2883,21 @@ fn problems(analysis: &Analysis) -> Vec<(String, String, u64, u64, String)> {
 
 /// tex.web §§ 338, 396: a file that ends inside an argument is one certain
 /// error at the call. `\newcommand` makes `\long` macros, so it is not
-/// "Paragraph ended", and the unclosed group is the same cause.
+/// "Paragraph ended", and the unclosed group is the same cause. TeX drops
+/// what the argument read, the `\end{document}` with it, so the job ends
+/// with no `\end`, as pdflatex says: "*** (job aborted, no legal \end found)".
 #[test]
 fn an_argument_the_file_ends_in_is_one_error_at_the_call() {
     let analysis =
         analyze_kernel("\\newcommand{\\greet}[1]{Hello, #1!}\n\\begin{document}\n\\greet{world\n\\end{document}\n");
     // Without a class `\begin{document}` and every page the output routine
-    // makes miss `\normalsize`, as pdflatex reports; the runaway is one error.
+    // makes miss `\normalsize`, as pdflatex reports.
     let found: Vec<_> = problems(&analysis).into_iter().filter(|p| !p.4.contains("\\normalsize")).collect();
-    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found.len(), 2, "{found:?}");
     let (code, severity, line, col, message) = &found[0];
     assert_eq!((code.as_str(), severity.as_str(), *line, *col), ("raised-error", "error", 3, 1), "{found:?}");
     assert!(message.starts_with("File ended while scanning use of \\greet"), "{message}");
+    assert!(found[1].0 == "missing-end" && found[1].4.contains("no legal \\end found"), "{found:?}");
 }
 
 /// tex.web § 396: `\par` in the argument of a macro not `\long` is an error

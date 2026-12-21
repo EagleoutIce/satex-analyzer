@@ -564,7 +564,7 @@ fn run() -> Result<(), String> {
     if reads_input && piped.is_none() {
         let roots = input_for(&std::env::current_dir().unwrap_or_default(), explaining)?;
         if roots.len() < 2 {
-            return run_on(&mut cli, roots.into_iter().next(), explaining, None);
+            return run_on(&mut cli, roots.into_iter().next(), explaining, None, false);
         }
         // One machine-readable document per run: several roots would
         // concatenate them.
@@ -576,7 +576,7 @@ fn run() -> Result<(), String> {
         let mut failed = Vec::new();
         for root in roots {
             anstream::eprintln!("{}", render::report(&format!("satex: root {}", root.display())));
-            if let Err(why) = run_on(&mut cli, Some(root.clone()), explaining, None) {
+            if let Err(why) = run_on(&mut cli, Some(root.clone()), explaining, None, false) {
                 anstream::eprintln!("satex: {}: {why}", root.display());
                 failed.push(root.display().to_string());
             }
@@ -588,7 +588,7 @@ fn run() -> Result<(), String> {
     }
     // `satex cache` without a document: the smallest LaTeX document, for the kernel
     let smallest = explaining || (caching && cli.file.is_none());
-    run_on(&mut cli, None, smallest, piped)
+    run_on(&mut cli, None, smallest, piped, false)
 }
 
 /// One run of the command on `file`, on what `cli` names, or on the `piped` text.
@@ -624,7 +624,19 @@ fn root_of_input(path: &std::path::Path, text: &str) -> Option<PathBuf> {
     discovery::declared_root(path, text).or_else(named).filter(|root| !satex::project::paths::same_file(root, path))
 }
 
-fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<String>) -> Result<(), String> {
+/// Whether the run read the file at `path`.
+fn reads(analysis: &Analysis, path: &Path) -> bool {
+    analysis.files.iter().any(|f| satex::project::paths::same_file(Path::new(&f.path), path))
+}
+
+/// `alone`: `file` is analyzed as it is, never through a root that names it.
+fn run_on(
+    cli: &mut Cli,
+    file: Option<PathBuf>,
+    explaining: bool,
+    piped: Option<String>,
+    alone: bool,
+) -> Result<(), String> {
     cli.file = file.or(cli.file.take());
     let mut source = match (piped, cli.file.as_deref()) {
         (Some(text), _) => text,
@@ -643,12 +655,14 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     // An input file (no `\\documentclass`) is read through the document that reads it, as the editor
     // reads it: its `% !TeX root` line, else the first root a scan finds naming it. Alone, a chapter
     // reads `\\section` as undefined.
-    if let Some(path) = cli.file.clone().filter(|_| cli.command().needs_source())
+    let mut through = None;
+    if let Some(path) = cli.file.clone().filter(|_| cli.command().needs_source() && !alone)
         && let Some(root) = root_of_input(&path, &source)
     {
         eprintln!("satex: {} is read through its root {}", path.display(), root.display());
         source = satex::project::overlay::read_to_string(&root).map_err(|e| format!("{}: {e}", root.display()))?;
         cli.file = Some(root);
+        through = Some(path);
     }
     if cli.file.is_none() && explaining && cli.command().needs_source() && source.trim().is_empty() {
         note_minimal_document("nothing was piped in");
@@ -887,6 +901,18 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     } else {
         Analysis::empty()
     };
+    // A root counts only for what its run read: one whose text merely spells the file (a comment,
+    // another folder's file of that name) would report its own findings for the file's.
+    if let Some(path) = through.filter(|p| {
+        cli.command().needs_analysis() && !matches!(cli.command, Some(Command::Compile { .. })) && !reads(&analysis, p)
+    }) {
+        eprintln!(
+            "satex: {} does not read {}: it is analyzed alone",
+            cli.file.as_deref().unwrap_or(&path).display(),
+            path.display()
+        );
+        return run_on(cli, Some(path), explaining, None, true);
+    }
     // The process ends with it: its memory goes back as a whole, not name by name.
     let analysis = std::mem::ManuallyDrop::new(analysis);
     // the key reader stops here (a guard only on Linux, nothing to drop elsewhere)
@@ -978,7 +1004,7 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     let owns_gaps = (cli.format.is_text() && matches!(output, Output::Lint(_)))
         || cli.command().fixes()
         || cli.command().reports_gaps();
-    let text = cli.format.is_text();
+    let text = cli.format.is_text() && !cli.command().writes_document();
     // the early findings' fate is detail: their line and `l` cover them
     let verdict = match &output {
         Output::Lint(records) if cfg.verbose >= 1 => satex::linter::early::verdict(&early, records, &analysis),
@@ -1035,6 +1061,10 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
     let (body, hint) = match output {
         Output::Done => (String::new(), None),
         Output::Records(records) => (rendered(&records, cli, links), None),
+        // `compat`'s columns are the releases: no column list of the generic table knows them
+        Output::Partial(records, hint) if text && matches!(cli.command, Some(Command::Compat { .. })) => {
+            (satex::cli::compat::text(&records), Some(hint))
+        }
         Output::Partial(records, hint) => (rendered(&records, cli, links), Some(hint)),
         Output::Detail(records) if text => (render::fields(&records, links), None),
         Output::DetailPartial(records, hint) if text => (render::fields(&records, links), Some(hint)),
@@ -1066,8 +1096,10 @@ fn run_on(cli: &mut Cli, file: Option<PathBuf>, explaining: bool, piped: Option<
             false => anstream::eprintln!("{}", render::report(&format!("satex: {hint}"))),
         }
     }
-    if !owns_gaps {
-        let _ = write!(out, "{}", safe(&unfollowed));
+    match cli.command().writes_document() {
+        _ if owns_gaps => {}
+        true => anstream::eprint!("{unfollowed}"),
+        false => drop(write!(out, "{}", safe(&unfollowed))),
     }
     if let Some(later) = deferred.take() {
         let _ = out.flush();

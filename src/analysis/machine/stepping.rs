@@ -232,6 +232,10 @@ impl<'a> Machine<'a> {
             }
             // tex.web § 785: an `&` ends a cell, and between rows begins one.
             Some(Catcode::Tab) => {
+                // The `&` is the document's command: an error it raises (an extra cell) stands at it.
+                if self.own_file(token.span.file) {
+                    self.project_site = Some(token.span);
+                }
                 if !self.template_cell_end(token, false) {
                     self.end_word();
                     self.align_cell(true);

@@ -35,6 +35,9 @@ pub fn run(
     out: &mut impl Write,
 ) -> Result<Output, String> {
     let Selection { filter, all, rules, explain, chktex, style } = selection;
+    if fixing.diff && context.format != Format::Text {
+        return Err(format!("`--diff` prints a unified diff, never `--format {}`", context.format.as_str()));
+    }
     if rules {
         return Ok(Output::Records(lint::rules()));
     }

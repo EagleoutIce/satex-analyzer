@@ -2209,11 +2209,15 @@ impl Default for Load {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Texlive {
+    /// The folder that holds one folder per release (`/usr/local/texlive`). With `year`, its
+    /// `texmf-dist` and `texmf-local` are the trees, unless `texmf.roots` names some.
     pub root: Option<PathBuf>,
+    /// The release to run against. Without `root` it picks among the installed ones, else the
+    /// one whose `tex` is on the path is used.
     pub year: Option<u32>,
     /// The oldest release to support. Without it or `years` the rule is off.
     pub min: Option<u16>,
-    /// The newest; none or `latest` for the newest the version database has.
+    /// The newest. Without it, or with `latest`, the newest the version database has.
     #[serde(deserialize_with = "year_or_latest")]
     pub max: Option<u16>,
     /// Exactly these releases instead of `min`..`max`.

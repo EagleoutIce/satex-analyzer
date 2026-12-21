@@ -498,6 +498,23 @@ impl<'a> Machine<'a> {
     pub(super) fn line_naming_file(&self, name: &str) -> Option<Span> {
         let stem = std::path::Path::new(name.trim_matches('"')).file_stem()?.to_string_lossy();
         let stem = crate::engine::source::recode(&stem);
+        // A request on a project file's last line: the look for `[date]` after
+        // `\RequirePackage{x}` read past it and ended the file's input level, as TeX does, but the
+        // tokens the call still holds carry the line that names the file.
+        let ended = self.input.iter().rev().take_while(|f| !matches!(f, Frame::File { .. })).find_map(|frame| {
+            let Frame::Tokens { toks, .. } = frame else { return None };
+            let t = toks.iter().find(|t| self.project_file(t.span.file) && self.reading(t.span.file).is_none())?;
+            let body = crate::project::overlay::read_to_string(self.out.file_path(t.span.file)?).ok()?;
+            let line = body.lines().nth(usize::try_from(t.span.line).ok()?.checked_sub(1)?)?;
+            crate::engine::source::recode(line).contains(&*stem).then_some(Span {
+                file: t.span.file,
+                line: t.span.line,
+                col: 1,
+            })
+        });
+        if ended.is_some() {
+            return ended;
+        }
         let mouth = self.input.iter().rev().find_map(|frame| match frame {
             Frame::File { mouth, .. } => Some(mouth),
             _ => None,

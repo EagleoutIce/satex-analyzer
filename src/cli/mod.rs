@@ -3,7 +3,7 @@
 pub mod board;
 pub mod cache;
 pub mod clones;
-mod compat;
+pub mod compat;
 pub mod compile;
 mod graph;
 #[cfg(not(target_os = "emscripten"))]
@@ -105,6 +105,8 @@ pub enum Command {
         request: Option<String>,
     },
     /// Context-sensitive lints for the input file. `--all` includes libraries.
+    // One listing instead of the findings, or one way to fix: a flag another one overrides is refused.
+    #[command(group(clap::ArgGroup::new("listing")), group(clap::ArgGroup::new("fixing")))]
     Lint {
         /// Filter expression, for example `tag=switch and package~^my`.
         #[arg(long, value_name = "EXPR", help_heading = "Selection")]
@@ -113,30 +115,30 @@ pub enum Command {
         #[arg(long, help_heading = "Selection")]
         all: bool,
         /// List the rules instead of running them.
-        #[arg(long, help_heading = "Rules")]
+        #[arg(long, help_heading = "Rules", group = "listing")]
         rules: bool,
         /// Explain one rule and how to fix what it reports.
-        #[arg(long, value_name = "CODE", help_heading = "Rules")]
+        #[arg(long, value_name = "CODE", help_heading = "Rules", group = "listing")]
         explain: Option<String>,
         /// List chktex's warnings and the rule that covers each.
-        #[arg(long, help_heading = "Rules")]
+        #[arg(long, help_heading = "Rules", group = "listing")]
         chktex: bool,
         /// Print every finding, instead of a count for a rule that repeats.
         #[arg(long, help_heading = "Selection")]
         no_group: bool,
         /// List the rules the project breaks so often they may be its style
         /// (`lints.style-prompt` in satex.yaml), instead of the findings.
-        #[arg(long, help_heading = "Rules")]
+        #[arg(long, help_heading = "Rules", group = "listing")]
         style: bool,
         /// Apply the safe fixes to the project's files, lint again until
         /// nothing fixable is left, and report what remains.
-        #[arg(long, help_heading = "Fixes")]
+        #[arg(long, help_heading = "Fixes", group = "fixing", conflicts_with = "listing")]
         fix: bool,
         /// Apply the fixes that need a review too, with `--fix` or `--diff`.
-        #[arg(long, help_heading = "Fixes")]
+        #[arg(long, help_heading = "Fixes", requires = "fixing")]
         unsafe_fixes: bool,
         /// Print the fixes as a unified diff instead of writing them.
-        #[arg(long, help_heading = "Fixes")]
+        #[arg(long, help_heading = "Fixes", group = "fixing", conflicts_with = "listing")]
         diff: bool,
         /// Lint, then wait for a change of a file the run read (the document, its inputs,
         /// bibliography, local packages, `satex.yaml`) and lint again, until Ctrl+C. A round after
@@ -647,6 +649,12 @@ impl Command {
     /// gaps` prints exactly the records the footer would summarize, so the
     /// footer would repeat them and point the reader at the command they
     /// are already running.
+    /// Whether standard output is one document in a language of its own (DOT), which a note
+    /// after it would break: notes go to stderr.
+    pub fn writes_document(&self) -> bool {
+        matches!(self, Command::Dependencies)
+    }
+
     pub fn reports_gaps(&self) -> bool {
         matches!(self, Command::Query { name: Some(n), request: None, .. } if n == "gaps")
     }

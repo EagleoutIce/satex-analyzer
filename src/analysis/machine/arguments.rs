@@ -181,11 +181,15 @@ impl<'a> Machine<'a> {
             out.push(t);
         }
         let at = out.first().map(|t| t.span).unwrap_or_default();
-        // A file that ended the scan is the call's error, reported there.
-        if self.runaway != Runaway::FileEnded {
-            self.diagnose(Severity::Unsupported, "unbalanced-group", at, "group never closes".into());
+        // A file that ended the scan is the call's error, reported there, and TeX drops what the
+        // argument read (tex.web § 396 `flush_list`): the `\end{document}` it swallowed never runs.
+        match self.runaway {
+            Runaway::FileEnded => {}
+            _ => {
+                self.diagnose(Severity::Unsupported, "unbalanced-group", at, "group never closes".into());
+                self.unread_all(&out);
+            }
         }
-        self.unread_all(&out);
         let unknown = self.unknown_argument(&out, at);
         self.body = out;
         unknown

@@ -455,3 +455,163 @@ fn a_missing_input_in_a_subfolder_file_is_an_error() {
         }
     }
 }
+
+/// An error a package raises while the project's own class or package loads it stands at that
+/// load in the project's file, wherever the load is: also on the file's last line, where the look
+/// for `[date]` after `\RequirePackage{xcolor}` has ended the file's input level before xcolor is
+/// read. Bug pinned: the load then stood in latex.ltx, library code, and the error was dropped.
+#[test]
+fn an_error_of_a_package_the_project_loads_stands_at_the_load() {
+    for (last, kind) in [(true, "cls"), (false, "cls"), (true, "sty"), (false, "sty")] {
+        let dir =
+            crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-local-load-{last}-{kind}")));
+        let (head, main) = match kind {
+            "cls" => ("\\NeedsTeXFormat{LaTeX2e}\n\\ProvidesClass{x}\n\\LoadClass{article}\n", "\\documentclass{x}\n"),
+            _ => ("\\NeedsTeXFormat{LaTeX2e}\n\\ProvidesPackage{x}\n", "\\documentclass{article}\n\\usepackage{x}\n"),
+        };
+        let tail = if last { "" } else { "\\relax\n" };
+        std::fs::write(dir.join(format!("x.{kind}")), format!("{head}\\RequirePackage[bogus]{{xcolor}}\n{tail}"))
+            .unwrap();
+        std::fs::write(dir.join("y.tex"), format!("{main}\\begin{{document}}\nx\n\\end{{document}}\n")).unwrap();
+        let out = crate::support::satex()
+            .args(["--no-config", "--set", "limits.seconds=0"])
+            .args(["lint", "--format", "json", "-f"])
+            .arg(dir.join("y.tex"))
+            .output()
+            .unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap_or_default();
+        let line = head.lines().count() + 1;
+        let said = rows.iter().any(|r| {
+            r["file"] == format!("x.{kind}")
+                && r["line"] == line
+                && r["message"].as_str().is_some_and(|m| m.contains("bogus"))
+        });
+        assert!(said, "last line {last}, .{kind}: {rows:?}");
+    }
+}
+
+/// A file is read through a root only when that root's run reads it. A root that merely spells
+/// the file's name (in a comment, or naming `sub/intro` beside an `intro.tex`) took its place,
+/// and the file's own errors vanished behind "read through its root".
+#[test]
+fn a_root_that_does_not_read_a_file_does_not_stand_for_it() {
+    type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+    let cases: [Case; 3] = [
+        (
+            "commented",
+            "ch.tex",
+            &[(
+                "main.tex",
+                "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{ch}\n% \\input{ch}\nsee \\ref{ch}\n\\end{document}\n",
+            )],
+        ),
+        (
+            "other-folder",
+            "intro.tex",
+            &[
+                ("main.tex", "\\documentclass{article}\n\\begin{document}\n\\input{sub/intro}\n\\end{document}\n"),
+                ("sub/intro.tex", "sub ok\n"),
+            ],
+        ),
+        (
+            "read",
+            "ch.tex",
+            &[("main.tex", "\\documentclass{article}\n\\begin{document}\n\\input{ch}\n\\end{document}\n")],
+        ),
+    ];
+    for (tag, file, others) in cases {
+        let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-root-reads-{tag}")));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join(file), "\\section{Orphan} \\zqundefined\n").unwrap();
+        for (name, text) in others {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let out = crate::support::satex()
+            .args(["--no-config", "--set", "limits.seconds=0"])
+            .args(["lint", "--format", "json", "-f"])
+            .arg(dir.join(file))
+            .output()
+            .unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap_or_default();
+        let own = rows.iter().any(|r| r["file"] == file && r["code"] == "undefined-control-sequence");
+        assert!(own, "{tag}: {rows:?}\n{}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+/// TeX raises "Extra alignment tab" on reading the `&` with no template left, and its log line
+/// stops right after that `&` (`l.11 a & b &`). The error stood one token early, on the space or
+/// letter before the `&`, in every alignment kind.
+#[test]
+fn an_extra_tab_stands_at_its_own_ampersand() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-extra-tab"));
+    let rows = ["a&b&c\\\\", "aa & bb & c \\\\", "Ü & é & c\\\\"];
+    let body = format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\n\\begin{{tabular}}{{ll}}\n{}\n\\end{{tabular}}\n\\halign{{#\\cr x&y\\cr}}\n\\end{{document}}\n",
+        rows.join("\n")
+    );
+    std::fs::write(dir.join("t.tex"), &body).unwrap();
+    let out = crate::support::satex()
+        .args(["--no-config", "--set", "limits.seconds=0", "lint", "--format", "json", "-f"])
+        .arg(dir.join("t.tex"))
+        .output()
+        .unwrap();
+    let found: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let extra: Vec<(u64, u64)> = found
+        .iter()
+        .filter(|r| r["message"].as_str().is_some_and(|m| m.contains("Extra alignment tab")))
+        .map(|r| (r["line"].as_u64().unwrap(), r["col"].as_u64().unwrap()))
+        .collect();
+    // the second `&` of each line, in characters
+    let want: Vec<(u64, u64)> = body
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.matches('&').count() == 2 || l.starts_with("\\halign"))
+        .map(|(i, l)| {
+            let at = if l.starts_with("\\halign") { l.find('&') } else { l.rfind('&') }.unwrap();
+            (i as u64 + 1, l[..at].chars().count() as u64 + 1)
+        })
+        .collect();
+    assert_eq!(extra, want, "{found:?}");
+}
+
+/// A file that ends inside a macro's argument ends the call, and TeX drops what the argument
+/// read: `\verb|50%|` in a footnote comments out its `}`, the argument swallows `\end{document}`,
+/// and pdflatex stops without running it. Satex read the swallowed text again, ran
+/// `\end{document}`, wrote an `.aux` and then reported errors in that `.aux`, a file the author
+/// never wrote. The same holds where the file is an `\input` chapter.
+#[test]
+fn a_file_ending_inside_an_argument_runs_none_of_it() {
+    let note = "Note\\footnote{Use \\verb|50%| here.} and more text.\n";
+    for (tag, files) in [
+        (
+            "main",
+            vec![("t.tex", format!("\\documentclass{{article}}\n\\begin{{document}}\n{note}\\end{{document}}\n"))],
+        ),
+        (
+            "chapter",
+            vec![
+                (
+                    "t.tex",
+                    "\\documentclass{article}\n\\begin{document}\n\\input{ch}\nafter\n\\end{document}\n".to_string(),
+                ),
+                ("ch.tex", format!("{note}\\section{{X}}\n")),
+            ],
+        ),
+    ] {
+        let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-file-ends-arg-{tag}")));
+        for (name, text) in &files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let out = crate::support::satex()
+            .args(["--no-config", "--set", "limits.seconds=0", "lint", "--format", "json", "-f"])
+            .arg(dir.join("t.tex"))
+            .output()
+            .unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap_or_default();
+        let file = |r: &serde_json::Value| r["file"].as_str().unwrap_or_default().to_string();
+        assert!(rows.iter().all(|r| file(r).ends_with(".tex")), "{tag}: a finding in a file satex wrote: {rows:?}");
+        let said =
+            rows.iter().any(|r| r["message"].as_str().is_some_and(|m| m.contains("File ended while scanning use of")));
+        assert!(said, "{tag}: {rows:?}");
+    }
+}
