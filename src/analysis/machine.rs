@@ -183,6 +183,15 @@ pub struct FileInfo {
     /// folder below it, else its base name; under its directory when another
     /// file of the run has that name too.
     pub short: String,
+    /// Written by the run or by a program it ran before the first read ([`Analysis::build_file`]).
+    #[serde(default)]
+    pub built: bool,
+}
+
+/// Whether the file `name` the run writes, beside the main file in `dir`, is `path`.
+pub(crate) fn named(dir: &Path, name: &str, path: &Path) -> bool {
+    let norm = |p: &Path| p.components().filter(|c| *c != std::path::Component::CurDir).collect::<PathBuf>();
+    norm(&dir.join(name)) == norm(path)
 }
 
 /// A build between two of its runs: the runs done, the build's files as the
@@ -794,14 +803,22 @@ impl Analysis {
         let dir = crate::project::paths::dir_of(Path::new(main));
         self.files.get(usize::from(file)).is_some_and(|f| {
             let path = Path::new(&f.path);
-            crate::project::paths::within(&dir, path) && !self.build_file(path)
+            crate::project::paths::within(&dir, path) && !f.built && !self.built_path(&dir, path)
         })
     }
 
-    /// Whether `path` is a build file (`.aux`, `.bbl`) or any the run
+    /// Whether `path` is a build file (`.aux`, `.bbl`) or any the run or a program it ran
     /// writes: its own output read back, derived from the sources.
     pub fn build_file(&self, path: &Path) -> bool {
-        self.settings.load.is_build_file(path) || self.written.iter().any(|(name, _)| path.ends_with(name))
+        let main = self.files.get(usize::from(self.main_file)).map(|f| f.path.as_str()).unwrap_or_default();
+        let dir = crate::project::paths::dir_of(Path::new(main));
+        self.built_path(&dir, path) || self.files.iter().any(|f| f.built && Path::new(&f.path) == path)
+    }
+
+    /// [`Analysis::build_file`] by name: a name the run wrote is the file beside the main
+    /// file `dir`, never one of that name in another folder.
+    fn built_path(&self, dir: &Path, path: &Path) -> bool {
+        self.settings.load.is_build_file(path) || self.written.iter().any(|(name, _)| named(dir, name, path))
     }
 
     /// Whether the run left `\name` defined.

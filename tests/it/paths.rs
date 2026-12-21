@@ -379,3 +379,56 @@ fn a_shell_escape_conversion_makes_its_output_file() {
         assert_eq!((defined(&analysis, "made"), defined(&analysis, "missing")), (made, !made), "{name}");
     }
 }
+
+/// A program the run starts writes files no document text names (minted's `_minted/`):
+/// read back, they are built, never the document's code, and neither is the file a
+/// `--outfile=` names. A user's file of that name in another folder, and one read before
+/// any program ran, stay the document's. Pinned: `origin` went by folder alone, so 38
+/// findings stood in `_minted/default.style.minted`, and a written `gen.tex` made every
+/// `…/gen.tex` a build file.
+#[test]
+fn a_file_a_program_of_the_run_wrote_is_no_document_code() {
+    let root =
+        crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-built-{}", std::process::id())));
+    let doc = root.join("doc");
+    for dir in ["doc/made", "doc/sub"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let lib = "\\immediate\\write18{tool --outfile=gen.tex}\n\\immediate\\write18{tool}\n\\input made/style\n";
+    for (file, text) in [
+        ("lib.tex", lib),
+        ("doc/mine.tex", "\\def\\mine{}\n"),
+        ("doc/made/style.tex", "\\def\\style{}\n"),
+        ("doc/gen.tex", "\\def\\gen{}\n"),
+        ("doc/sub/gen.tex", "\\def\\sub{}\n"),
+    ] {
+        std::fs::write(root.join(file), text).unwrap();
+    }
+    let source =
+        format!("{}\\input mine\n\\input ../lib\n\\input sub/gen\n\\input gen\n\\relax\n", crate::support::PRELUDE);
+    let shell = Some(satex::project::config::ShellEscape::Full);
+    let cfg = Config {
+        shell_escape: shell,
+        load: Load { inputs: true, ..crate::support::bare().load },
+        ..crate::support::bare()
+    };
+    let main = doc.join("doc.tex");
+    std::fs::write(&main, &source).unwrap();
+    let analysis = Machine::analyze(&source, Some(&main), &cfg);
+    let _ = std::fs::remove_dir_all(&root);
+    for name in ["mine", "style", "gen", "sub"] {
+        assert!(defined(&analysis, name), "{name} is read");
+    }
+    let origin = |file: &str| {
+        let id = analysis.files.iter().position(|f| Path::new(&f.path).ends_with(file)).expect(file);
+        satex::queries::query::origin(&analysis, id as _)
+    };
+    let found: Vec<_> = ["doc/mine.tex", "made/style.tex", "doc/gen.tex", "sub/gen.tex"].map(|f| (f, origin(f))).into();
+    let want = [
+        ("doc/mine.tex", "document"),
+        ("made/style.tex", "library"),
+        ("doc/gen.tex", "library"),
+        ("sub/gen.tex", "document"),
+    ];
+    assert_eq!(found, want);
+}

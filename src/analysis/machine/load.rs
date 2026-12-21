@@ -64,7 +64,7 @@ impl<'a> Machine<'a> {
         }
         self.file_ids.insert(PathBuf::from(&path), self.out.files.len());
         self.read_stamps.entry(path.clone()).or_insert_with(|| crate::caches::format::stamp(Path::new(&path)));
-        self.out.files.push(FileInfo { path, kind, short });
+        self.out.files.push(FileInfo { path, kind, short, built: false });
         self.out.entry.push(None);
         (self.out.files.len() - 1) as FileId
     }
@@ -241,10 +241,17 @@ impl<'a> Machine<'a> {
                 self.occurrence(OccKind::PassedOption, key, Some(name.to_string()), span);
             }
         }
+        let known = self.out.files.len();
         let file = resolved.as_ref().map(|path| {
             let display = path.display().to_string();
             self.register_file(display, kind)
         });
+        // First read after the run wrote it, or after a program of the run that names no output may
+        // have, by a name no project file gives: the file is built, never the document's code.
+        if let Some(f) = file.map(usize::from).filter(|&f| f >= known) {
+            let tool = self.outputs.contains_key(ANY_OUTPUT) && !self.project_file(span.file);
+            self.out.files[f].built = self.written_named(&search).is_some() || tool;
+        }
         // XeTeX reads a replacement character there and says so in the log, which satex does too;
         // LuaTeX stops with "String contains an invalid utf-8 sequence",
         // which satex cannot follow.

@@ -2548,15 +2548,10 @@ fn symbol(analysis: &Analysis, sym: Option<Sym>) -> Json {
     }
 }
 
-/// `document` for the main file and the files beside or below it, the
-/// project; `library` for everything else the run read.
+/// `document` for the project's files ([`Analysis::project_file`]); `library` for everything
+/// else the run read, the files it or its programs built too.
 pub fn origin(analysis: &Analysis, file: crate::engine::tex::FileId) -> &'static str {
-    let path = |id: crate::engine::tex::FileId| analysis.files.get(id as usize).map(|f| Path::new(&f.path));
-    let inside = match (path(file), path(analysis.main_file)) {
-        (Some(file), Some(main)) => crate::project::paths::within(&crate::project::paths::dir_of(main), file),
-        _ => false,
-    };
-    if file == analysis.main_file || inside { "document" } else { "library" }
+    if analysis.project_file(file) { "document" } else { "library" }
 }
 
 fn definitions(analysis: &Analysis) -> Vec<Record> {

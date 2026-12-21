@@ -14,7 +14,7 @@ This page is the reference for the queries. A query prints facts one run of the 
 
 ### definitions
 
-Every name the document or its packages define. `origin` is `document` for files in the main file's directory tree, `library` otherwise. `package` names the package or class.
+Every name the document or its packages define. `origin` is `document` for files in the main file's directory tree, `library` otherwise. A file the run or a program it ran wrote is `library` wherever it lies. `package` names the package or class.
 
 {{run(6): satex query definitions -f samples/paper.tex --filter 'tag=macro and arity>0'}}
 

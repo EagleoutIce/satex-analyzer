@@ -624,8 +624,9 @@ impl<'a> Machine<'a> {
     /// it or below its directory.
     pub fn project_file(&self, file: FileId) -> bool {
         // What the run writes is listed in `written` only once it ends.
-        let path = self.out.file_path(file);
-        self.out.project_file(file) && !path.is_some_and(|p| self.outputs.keys().any(|name| p.ends_with(name)))
+        let (path, main) = (self.out.file_path(file), self.out.file_path(self.out.main_file));
+        let dir = crate::project::paths::dir_of(main.unwrap_or(Path::new("")));
+        self.out.project_file(file) && !path.is_some_and(|p| self.outputs.keys().any(|name| named(&dir, name, p)))
     }
 
     /// Notes the lines every file being read has read to their end so far.
