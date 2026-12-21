@@ -71,6 +71,14 @@ export default [
       { do: { press: { sel: 'dialog.sd-dialog[open] .sd-ins', title: 'column at the end' } } }, { do: { press: { sel: 'dialog.sd-dialog[open] footer .sd-primary' } } }, { wait: 1000 }],
     expect: [{ has: /\\begin\{tabular\}\{lll\}\n\s*Item & Cost/ }],
     steps: 'a paper, built; click after "numbers." in the PDF, Insert ▸ Table; type Item, Tab, Cost in the grid; click + (a column at the end): NotFoundError replaceChildren … moved in a blur event handler' },
+  // G9 (hunt 2026-12-21): Escape is back one level, never a discard unasked
+  { kind: 'user', name: 'u-table-escape-keeps-edits', pdf: true, source: PAPER, word: { word: 'numbers.' },
+    do: [{ pdf: 'numbers.' }, INSERT, { wait: 300 }, row('Table'), { wait: 2500 }, { type: 'Item' }, { key: 'Tab' }, { wait: 300 },
+      { key: 'Escape' }, { wait: 300 }, { js: "(window.g9 = String(!!document.querySelector('dialog.sd-dialog[open] .sd-discard')))" },
+      { key: 'Escape' }, { wait: 300 }, { js: "(window.g9 += ',' + !!document.querySelector('dialog.sd-dialog[open]') + ',' + !!document.querySelector('.sd-discard'))" },
+      { do: { press: { sel: 'dialog.sd-dialog[open] footer .sd-primary' } } }, { wait: 1000 }],
+    expect: [{ js: /^true,true,false$/ }, { has: /\n\s*Item & / }],
+    steps: 'a paper, built; Insert ▸ Table, type Item, Tab; Escape: the unsaved bar asks; Escape again: the bar goes, the dialog and its edit stay (one Escape discarded them); Apply writes Item' },
   { kind: 'user', name: 'u-paren-autoclose', do: [{ editor: '\\greet{world}' }, { type: ' \\(x\\)' }, { wait: 500 }],
     expect: [{ has: /\\greet\{world\} \\\(x\\\)\n/ }],
     steps: 'hello.tex; type ` \\(x\\)` after \\greet{world} in the editor: the editor closes the `(` of `\\(` with `)`, the text becomes `\\(x\\))` (completion Enter on `\\(\\alp` gives `\\(\\alpha)`)' },
@@ -358,7 +366,7 @@ export default [
   // user 2026-12-15: the commands of a failed build read, the next good build shows its pages
   { kind: 'user', name: 'u-pages-after-failure', source: '\\documentclass{nosuchclass}\n\\begin{document}\nText.\n\\end{document}\n',
     do: [{ do: { press: { sel: '.side-tabs [data-panel=play-pdf]' } } }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
-      { until: { sel: '#play-pdf .x-err' }, ms: 60000 }, { do: { press: { sel: '#pdf-views [data-view=commands]' } } },
+      { until: { sel: '#play-pdf .x-err' }, ms: 60000 }, { do: { choose: { sel: '#pdf-views-sel', value: 'commands' } } },
       { until: { sel: '#pdf-body > [data-view=commands]:not([hidden])' }, ms: 5000 },
       { text: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n' }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
       { until: { sel: '#pdf-body > .pdf-pages:not([hidden]) .pdf-page' }, ms: 60000 }],
@@ -380,7 +388,7 @@ export default [
     steps: 'a document with a title; the document information manager, Title page: the title changed and saved; the source gets the new title and no empty \\date' },
   // the PDF's structure tree: each element with its role and text, a click shows its place
   { kind: 'user', name: 'u-tags', pdf: true, word: { word: 'First' }, source: '\\DocumentMetadata{tagging=on,lang=en}\n\\documentclass{article}\n\\begin{document}\n\\section{First <i>part</i>}\nA paragraph of words.\n\\newpage\nOn the second page.\n\\end{document}\n',
-    do: [{ do: { press: { sel: '#pdf-views [data-view=tags]' } } }, { until: { sel: '#pdf-body > .pdf-tags:not([hidden]) details[data-page="2"]' }, ms: 15000 },
+    do: [{ do: { choose: { sel: '#pdf-views-sel', value: 'tags' } } }, { until: { sel: '#pdf-body > .pdf-tags:not([hidden]) details[data-page="2"]' }, ms: 15000 },
       { js: "(() => { const row = (role) => [...document.querySelectorAll('.pdf-tags .pdf-tag')].filter((b) => b.textContent === role).map((b) => b.parentElement.textContent).join('|'); window.tagsSeen = /First <i>part<\\/i>/.test(row('H1')) && /A paragraph of words/.test(row('P')) && !document.querySelector('.pdf-tags i') ? 'tree' : document.querySelector('.pdf-tags').textContent; document.querySelector('.pdf-tags details[data-page=\"2\"] > summary').click(); })()" },
       { until: { sel: '.pdf-tags details[data-page="2"] button.pdf-tag' }, ms: 3000 },
       { js: "[...document.querySelectorAll('.pdf-tags details[data-page=\"2\"] button.pdf-tag')].at(-1).click()" },
@@ -389,7 +397,7 @@ export default [
     expect: [{ js: /^tree, in view$/ }],
     steps: 'a tagged document, built; Tags: a heading and a paragraph with their text; page 2 unfolded, its paragraph clicked: the pages shown, its place marked and in view' },
   { kind: 'user', name: 'u-tags-none', pdf: true, word: { word: 'Text.' }, source: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n',
-    do: [{ do: { press: { sel: '#pdf-views [data-view=tags]' } } }, { until: { sel: '#pdf-body > .pdf-tags:not([hidden]) code' }, ms: 15000 }, { js: "document.querySelector('.pdf-tags').textContent" }],
+    do: [{ do: { choose: { sel: '#pdf-views-sel', value: 'tags' } } }, { until: { sel: '#pdf-body > .pdf-tags:not([hidden]) code' }, ms: 15000 }, { js: "document.querySelector('.pdf-tags').textContent" }],
     expect: [{ js: /^This PDF is not tagged\. Put \\DocumentMetadata\{tagging=on\} before \\documentclass\.$/ }],
     steps: 'an untagged document, built; Tags: says so and how to turn them on' },
   // user 2026-12-15: the cursor's place in the PDF, from the menu and by Alt+click, with Follow off

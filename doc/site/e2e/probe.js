@@ -7,7 +7,7 @@
 // Conditions (`until`): 'quiet' 'built' 'ready' 'caret' 'dialog' 'pdf' 'words' 'echo' 'drawn' 'newBuild' 'oneBuild', { sel, …, visible, count }, { none: element },
 // { src: text } / { srcMatch: regex } the editor's text, { echoed: text } the typing preview spells it, { scrolled: { sel, min } }, { word }, { diag: regex } a finding, { open: sel } a dialog
 // open, { hidden: sel }, { pressed: [sel, bool] }, { health: { key: value } }, { not }, { all: […] }, { any: […] }.
-// Actions (`act`): { press } an element's click(), { toggle: { sel, attr, want } }, { check: sel, want = true } (each box set, with its change event), { inputs: { sel,
+// Actions (`act`): { press } an element's click() (a hidden one throws), { choose: { sel, value } } a <select>'s option picked, { toggle: { sel, attr, want } }, { check: sel, want = true } (each box set, with its change event), { inputs: { sel,
 // values: { label: value } } }, { text } / { replace: [from, to] } / { insert: { at, k, text } } the editor's text,
 // { tab: file }, { caret: { src, k } }, { select: { from, to, k } }, { scroll: { src, top } | 0 }, { css: text },
 // { size: { sel, width, height } }, { highlight: { match, color } | null }, { blur }, { focus: sel }, { keydown: { key, keyCode, shift, on } }, { fill: { sel, value } }, { remove: sel }, { clear: sel } (its text emptied), { close: sel }, { mark: 'builds' }, { cursor }, { open: { widget, at, k } }.
@@ -135,7 +135,18 @@
   let marks = null;
   async function act(a) {
     const v = view();
-    if (a.press) { const e = element(a.press); if (!e) return false; e.click(); return true; }
+    // a press (or a pick) on an element no one sees (display: none on it or above, as `hidden` gives) fails loudly: a
+    // hidden button matched first passed for the one meant (05201325). A closed <details>' content counts: its menu opens
+    const shown = (e, t) => { for (let x = e; x; x = x.parentElement) if (getComputedStyle(x).display === 'none') throw new Error(`${JSON.stringify(t)} matches a hidden ${e.tagName.toLowerCase()} "${e.textContent.trim().slice(0, 40)}"`); return e; };
+    if (a.press) { const e = element(a.press); if (!e) return false; shown(e, a.press).click(); return true; }
+    // `choose: { sel, value }`: a <select>'s option picked as a person picks it, with its change event
+    if (a.choose) {
+      const e = element(a.choose);
+      if (!e || ![...e.options].some((o) => o.value === a.choose.value)) return false;
+      shown(e, a.choose).value = a.choose.value;
+      e.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
     if (a.toggle) { const e = element(a.toggle); if (e && (e.getAttribute(a.toggle.attr ?? 'aria-pressed') === 'true') !== a.toggle.want) e.click(); return !!e; }
     if (a.check) { for (const e of elements(a.check)) if (e.checked !== (a.want ?? true)) { e.checked = a.want ?? true; e.dispatchEvent(new Event('change', { bubbles: true })); } return true; }
     if (a.inputs) {

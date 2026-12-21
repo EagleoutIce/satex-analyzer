@@ -33,10 +33,10 @@ async function build(p) {
   await d.until(['built', 'newBuild'], 180000);
   await sleep(600);
   const { status } = await d.run({ buildState: true });
-  await d.act({ press: { sel: '#pdf-views button, #pdf-views [data-view]', text: 'Messages' } });
+  await d.act({ choose: { sel: '#pdf-views-sel', value: 'messages' } });
   await sleep(400);
   const msgs = await d.run({ read: '#play-pdf' });
-  await d.act({ press: { sel: '#pdf-views button, #pdf-views [data-view]', text: 'Pages' } });
+  await d.act({ choose: { sel: '#pdf-views-sel', value: 'pages' } });
   await sleep(300);
   const errors = [...msgs.matchAll(/^error\s+\S+\s+(.*?)\s+[\w.-]+\.tex:(\d+)\s*$/gm)].map((m) => [+m[2], m[1]]);
   return { status, errors };

@@ -49,8 +49,8 @@ export async function follow(p, sc) {
   await cursor(7, 2); await sleep(200);
   ok('again on line 7', (await p.eval(marks)).length > 0);
   // a view change
-  const views = await p.eval(`[...document.querySelectorAll('#pdf-views [data-view]')].map((v) => v.dataset.view)`);
-  if (views.length > 1) { await p.eval(`document.querySelector('#pdf-views [data-view="${views[1]}"]').click()`); await sleep(100); ok(`view change (${views[1]}): gone`, (await p.eval(marks)).length === 0); await p.eval(`document.querySelector('#pdf-views [data-view="${views[0]}"]').click()`); }
+  const views = await p.eval(`[...document.querySelectorAll('#pdf-views-sel option')].map((v) => v.value)`);
+  if (views.length > 1) { await p.drv.act({ choose: { sel: '#pdf-views-sel', value: views[1] } }); await sleep(100); ok(`view change (${views[1]}): gone`, (await p.eval(marks)).length === 0); await p.drv.act({ choose: { sel: '#pdf-views-sel', value: views[0] } }); }
   // follow off: gone; on again: back
   await cursor(7, 4); await sleep(200);
   await p.eval(`document.getElementById('pdf-follow').click()`); await sleep(100);
