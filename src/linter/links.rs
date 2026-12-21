@@ -230,7 +230,7 @@ fn written(report: &Report) -> Vec<Written> {
             raw,
             command: name.into(),
             doi,
-            nested: in_argument(body, at),
+            nested: x.tokenized,
         });
     }
     out
@@ -265,29 +265,6 @@ fn has_parameter(text: &str) -> bool {
     text.match_indices('#').any(|(at, _)| {
         !text[..at].ends_with('\\') && text[at + 1..].starts_with(|c: char| c.is_ascii_digit() && c != '0')
     })
-}
-
-/// Whether byte `at` of `body` stands in a command's braced argument: its innermost open
-/// brace follows a control word, or another argument's `}` or `]`. A group of its own
-/// (`{\bf …}`) is none.
-fn in_argument(body: &str, at: usize) -> bool {
-    let (b, mut open, mut i) = (body.as_bytes(), Vec::<bool>::new(), 0);
-    while i < at {
-        match b[i] {
-            b'\\' => i += 1,
-            b'%' => i += body[i..at].find('\n').unwrap_or(at - i),
-            b'{' => {
-                let before = body[..i].trim_end();
-                let word = before.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-                let argument = before.ends_with(['}', ']']) || (word.len() < before.len() && word.ends_with('\\'));
-                open.push(argument);
-            }
-            b'}' => _ = open.pop(),
-            _ => {}
-        }
-        i += 1;
-    }
-    open.last().copied().unwrap_or(false)
 }
 
 /// A link of an entry: the field's index and name, the link, and whether it is a DOI.

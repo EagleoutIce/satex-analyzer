@@ -990,6 +990,43 @@ fn a_lemma_sharing_the_theorem_counter_is_named_by_its_environment() {
     assert!(findings(&doc.analysis, "bare-reference").is_empty());
 }
 
+/// Intuition: a theorem kind's name is the title its defining call gave, whatever the package keeps
+/// of it: amsthm and the kernel define no `\theoremname`. A bare `\ref` to a theorem prints only
+/// its number with either, so it is reported under both, as it is with a `\theoremname` the
+/// document defines. Bug pinned: amsthm theorem labels were never reported.
+#[test]
+fn a_bare_reference_to_a_theorem_is_reported_whatever_defined_it() {
+    for (package, name) in
+        [("", ""), ("\\usepackage{amsthm}", ""), ("\\usepackage{amsthm}", "\\newcommand\\theoremname{Theorem}")]
+    {
+        let source = format!(
+            "\\documentclass{{article}}\n{package}\n\\newtheorem{{theorem}}{{Theorem}}[section]\n{name}\n\\begin{{document}}\n\\section{{A}}\n\\begin{{theorem}}\\label{{thm:a}}x\\end{{theorem}}\nProved in \\ref{{thm:a}}.\n\\end{{document}}\n"
+        );
+        let Some(doc) = on_disk("thm-name", &source, true) else { return };
+        let found = findings(&doc.analysis, "bare-reference");
+        assert!(found.len() == 1 && found[0].contains("of a theorem"), "{package} {name}: {found:?}");
+    }
+}
+
+/// Intuition: the tie fix writes `~` only where `~` is the format's tie. After the document makes
+/// `~` an ordinary character (`\catcode`), or defines it, a written `~` prints a tilde: the
+/// finding stays, without the fix. A `\verb` holding a `~` changes its category only inside the
+/// verbatim, so the fix is still offered there. Bug pinned: `--fix` wrote `in~\ref` after
+/// `\catcode`\~=12`.
+#[test]
+fn the_tie_fix_writes_a_tilde_only_where_it_is_the_tie() {
+    let head = "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{s}\n";
+    for (change, fixed) in
+        [("", true), ("Code \\verb|a~b| here.\n", true), ("\\catcode`\\~=12\n", false), ("\\def~{x}\n", false)]
+    {
+        let source = format!("{head}{change}See the text in \\ref{{s}}.\n\\end{{document}}\n");
+        let found = records("tie-held", &source, "missing-nonbreaking-space");
+        assert_eq!(found.len(), 1, "{change:?}: {found:?}");
+        let edits: Vec<String> = found.iter().flat_map(replacements).collect();
+        assert_eq!(edits == ["~"], fixed, "{change:?}: {found:?}");
+    }
+}
+
 /// Intuition: LaTeX defines a label anew at each `\newlabel`, so `\ref` prints what the last one
 /// numbers. Bug pinned: the first one's kind was named in the finding and its fix.
 #[test]

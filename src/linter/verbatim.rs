@@ -229,7 +229,7 @@ fn any(analysis: &Analysis) -> bool {
 
 /// A category code change that stops `\` from being an escape: setting it
 /// to 0 (`\ref`'s sanitizing restores it) reads nothing verbatim.
-fn verbatim_reader(occ: &crate::analysis::facts::Occurrence) -> bool {
+pub(crate) fn verbatim_reader(occ: &crate::analysis::facts::Occurrence) -> bool {
     occ.kind == OccKind::Catcode && occ.key == "\\" && occ.detail.as_deref() != Some("0")
 }
 

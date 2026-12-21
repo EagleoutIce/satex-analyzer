@@ -165,6 +165,10 @@ pub struct Expansion {
     pub mode: crate::engine::mode::Modes,
     /// The group level at the first use; 0 for one a package cache replays.
     pub depth: u16,
+    /// What the call read was tokens before it ran (its parameters, a list it stands in): a
+    /// catcode change it makes, as `\url`'s, cannot reach it. Of the first use.
+    #[serde(default)]
+    pub tokenized: bool,
 }
 
 /// How a `\usepackage`-family [`Load`] turned out: read, skipped by

@@ -3751,6 +3751,8 @@ impl Machine<'_> {
                 count: e.count,
                 mode: e.mode,
                 depth: f.depth,
+                // a package's own site: no lint reads it
+                tokenized: false,
             });
             self.expansion_sites
                 .insert_mut(key, Site { repeats: e.repeats, progress: 0, source: 0, unread: 1, ..Site::fresh(fact) });

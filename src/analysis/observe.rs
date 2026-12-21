@@ -2262,7 +2262,9 @@ pub fn text_break(m: &mut Machine) {
 
 fn flush(m: &mut Machine, run: Option<Run>) {
     let Some(q) = run else { return };
-    if q.unit.is_empty() || m.out.facts.quantities.len() >= m.cfg.limits.facts {
+    // One token printed the number and the unit, as `\\the` prints a length (tex.web § 465):
+    // the document typed no quantity there.
+    if q.unit.is_empty() || q.unit_span == q.span || m.out.facts.quantities.len() >= m.cfg.limits.facts {
         return;
     }
     m.out.facts.quantities.push(crate::analysis::facts::Quantity {

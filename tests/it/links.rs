@@ -95,6 +95,11 @@ fn lint(name: &str, preamble: &str, body: &str, bib: &str, adjust: impl Fn(&mut 
     let dir = crate::support::tmp_root().join(format!("satex-links-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    lint_at(&dir, preamble, body, bib, adjust)
+}
+
+/// [`lint`] in `dir`, which may hold other files of the document.
+fn lint_at(dir: &std::path::Path, preamble: &str, body: &str, bib: &str, adjust: impl Fn(&mut Config)) -> Vec<Record> {
     let path = dir.join("doc.tex");
     let source = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
     std::fs::write(&path, &source).unwrap();
@@ -272,6 +277,45 @@ fn a_macros_parameter_is_no_part_of_a_link() {
         assert!(said.iter().any(|m| m.contains(fault)), "{fault}: {said:#?}");
     }
     assert_eq!(said.len(), 2, "{said:#?}");
+}
+
+/// Intuition: whether `\url` reads its link verbatim is a fact of the run, not of the bytes before
+/// it: TeX tokenized the link before `\url` ran exactly when the call stands in a token list (an
+/// argument). The same `#` link is put after every neighbour that fooled a byte scan (a `{` or
+/// `%` inside `\verb`, an open group, `\item`'s lookahead, a non-ASCII line, an `\input` file) and
+/// is clean there, and into arguments (`\emph`, `\footnote`, `\section`) where it is reported.
+/// Bug pinned: a `{` in `\verb|\textbf{|` kept a later top-level `\url` "in an argument".
+#[test]
+fn a_url_is_nested_only_where_the_run_read_it_as_an_argument() {
+    let link = "\\url{https://d.org/x#y}";
+    let free = [
+        "Code \\verb|\\textbf{| then LINK.",
+        "Sign \\verb|%| then LINK.",
+        "Plain LINK.",
+        "{\\bfseries in a group LINK}",
+        "\\begin{itemize}\\item LINK\\end{itemize}",
+        "Grüße, café: LINK.",
+        "\\input{part}",
+    ];
+    let nested = ["\\emph{LINK}", "\\footnote{LINK}", "\\section{LINK}"];
+    if !crate::support::installed() {
+        return;
+    }
+    let body: Vec<String> = free.iter().chain(&nested).map(|l| format!("{}\n", l.replace("LINK", link))).collect();
+    let dir = crate::support::tmp_root().join(format!("satex-links-nested-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::write(dir.join("part.tex"), format!("Read from a file: {link}.\n")).unwrap();
+    let found = lint_at(&dir, "\\usepackage{hyperref}", &body.concat(), "", |_| {});
+    let mut lines: Vec<(String, u64)> = found
+        .iter()
+        .filter(|r| r["code"] == "malformed-url")
+        .map(|r| (r["file"].as_str().unwrap_or_default().to_string(), r["line"].as_u64().unwrap_or_default()))
+        .collect();
+    lines.sort();
+    // the body starts on line 4 of doc.tex
+    let first = 4 + free.len() as u64;
+    let want: Vec<(String, u64)> = (first..first + nested.len() as u64).map(|l| ("doc.tex".into(), l)).collect();
+    assert_eq!(lines, want, "{found:#?}");
 }
 
 /// A local HTTP server: what each path answers, and how many connections it took.

@@ -454,6 +454,7 @@ fn missing_nonbreaking_space(report: &mut Report) {
         .filter(|e| ties.naming.contains(&analysis.interner.cs(e.name)))
         .map(|e| e.span)
         .collect();
+    let tie = tie_holds(analysis);
     for (span, what) in sites {
         if naming.contains(&span) {
             continue;
@@ -465,7 +466,7 @@ fn missing_nonbreaking_space(report: &mut Report) {
         if !word.is_some_and(char::is_alphanumeric) {
             continue;
         }
-        let fix = (at.line == span.line).then(|| write_over(&path, at, width, "~"));
+        let fix = (at.line == span.line && tie).then(|| write_over(&path, at, width, "~"));
         report.add_fix(
             at,
             "tie",
@@ -473,6 +474,21 @@ fn missing_nonbreaking_space(report: &mut Report) {
             Fix::new("write a tie, `~`, instead of the space", Applicability::Unsafe, fix),
         );
     }
+}
+
+/// Whether `~` is the format's tie wherever the document reads it: active at the end, and the
+/// document neither defined it nor changed its category, but in a verbatim reader (which also
+/// makes `\\` no escape). Else a written `~` may print a tilde.
+fn tie_holds(analysis: &Analysis) -> bool {
+    let own = |s: Span| analysis.project_file(s.file);
+    let occurrences = || analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Catcode && own(o.span));
+    let readers: HashSet<Span> =
+        occurrences().filter(|o| crate::linter::verbatim::verbatim_reader(o)).map(|o| o.span).collect();
+    let changed =
+        occurrences().any(|o| o.key == "~" && o.detail.as_deref() != Some("13") && !readers.contains(&o.span));
+    let active = analysis.interner.lookup(&format!("{}~", crate::engine::tex::ACTIVE));
+    let defined = active.is_some_and(|s| analysis.facts.defs.iter().any(|d| d.name == s && own(d.span)));
+    analysis.catcodes.get('~') == crate::engine::tex::Catcode::Active && !changed && !defined
 }
 
 /// The abbreviation ending at the period at `index`, dots and all.

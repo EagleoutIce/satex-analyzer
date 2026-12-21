@@ -141,3 +141,18 @@ fn a_variable_after_a_number_is_no_unit() {
     assert!(findings("variable", "\\(2N+1\\), \\(3m\\) and \\[\\frac{N(2N+1)}{6}\\]").is_empty());
     assert_eq!(findings("upright", "\\(2\\mathrm{N}\\) and \\(5kg\\) and 2N."), ["2N", "5kg", "2N"]);
 }
+
+/// Intuition: a quantity is hand-set only where the document typed its digits and unit. `\the`,
+/// `\showthe`'s cousin in the text, prints a register's value and its `pt` from one token
+/// (tex.web § 465). The same length printed by `\the` of a set, a computed and a kernel length,
+/// alone, in a group and inside an argument, is never reported; the typed `12pt` among them is.
+/// Bug pinned: `Width \the\mylen` was said to space its unit by hand.
+#[test]
+fn printed_register_values_are_no_hand_set_quantities() {
+    if !installed() {
+        return;
+    }
+    let preamble = "\\newlength\\mylen\\setlength{\\mylen}{12pt}\n\\newlength\\other\\setlength{\\other}{\\textwidth}\\addtolength{\\other}{-2cm}\n";
+    let body = "Width \\the\\mylen\\ here. The rule is \\the\\textwidth. {\\bfseries \\the\\other} and \\emph{\\the\\mylen}.\n\nA literal 12pt here.";
+    assert_eq!(findings_with("printed", preamble, body), ["12pt"]);
+}

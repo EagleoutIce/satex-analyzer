@@ -496,7 +496,18 @@ fn has_name(analysis: &Analysis, cleveref: bool, kind: &str) -> bool {
     !quiet
         && (SECTIONING.contains(&kind)
             || macro_text(analysis, &format!("{kind}name")).is_some()
-            || (cleveref && macro_text(analysis, &format!("cref@{kind}@name")).is_some()))
+            || (cleveref && macro_text(analysis, &format!("cref@{kind}@name")).is_some())
+            || heads_its_name(analysis, kind))
+}
+
+/// Whether one document call defined environment `kind` together with its number `\the<kind>`:
+/// a theorem-like kind, whose head prints the name that call gave (`\newtheorem`,
+/// `\declaretheorem`), whatever the package keeps of it.
+fn heads_its_name(analysis: &Analysis, kind: &str) -> bool {
+    let (defs, name) = (&analysis.facts.defs, |s| analysis.interner.name(s));
+    let the = format!("the{kind}");
+    let mut envs = defs.iter().filter(|d| d.tag == "environment" && d.package.is_none() && name(d.name) == kind);
+    envs.any(|e| defs.iter().any(|t| t.span == e.span && name(t.name) == the))
 }
 
 /// The document's own one-argument commands that refer to a label: by the

@@ -315,7 +315,13 @@ impl<'a> Machine<'a> {
         let fact = |m: &Self, count, arguments| {
             let (meaning, cds) = fact_of(m);
             let (package, within, mode, depth) = (m.package(), within(m), m.mode, m.env.group_level() as u16);
-            Expansion { name, span, package, node, meaning, within, arguments, cds, count, mode, depth }
+            let parameters = || {
+                m.env
+                    .peek(name.0)
+                    .is_some_and(|b| matches!(&b.meaning, Meaning::Macro(d) if d.parameter_text.arity > 0))
+            };
+            let tokenized = m.input.ahead_tokenized() || parameters();
+            Expansion { name, span, package, node, meaning, within, arguments, cds, count, mode, depth, tokenized }
         };
         // A site this run already had before a package being cached reached
         // it: the package records the fact it would have made, for a run
@@ -399,7 +405,8 @@ impl<'a> Machine<'a> {
         depth: u16,
     ) {
         let made =
-            Expansion { name, span, package, node, meaning, within, arguments: Vec::new(), cds, count: 0, mode, depth };
+            // Every replayed site stands at a token of the call's arguments, tokenized before it.
+            Expansion { name, span, package, node, meaning, within, arguments: Vec::new(), cds, count: 0, mode, depth, tokenized: true };
         let fact = self.out.facts.expansions.len();
         let saved = u32::try_from(self.undo.len()).unwrap_or(u32::MAX);
         if self.undo_mark != NO_UNDO {
