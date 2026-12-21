@@ -902,7 +902,7 @@ fn an_edit_inside_a_comment_serves_the_stored_run() {
     let cfg = config(&dir);
     let doc = dir.join("doc.tex");
     std::fs::write(dir.join("part.tex"), "Input text. % note in the input\nMore.\n").expect("part.tex");
-    let source = "\\documentclass{article} % first note\n% class note\n% a line of its own\n\\begin{document}\n\
+    let source = "% !TeX program = pdflatex\n\\documentclass{article} % first note\n% class note\n% a line of its own\n\\begin{document}\n\
         \\input{part}\nBody % trailing note\n\\begin{verbatim}\nraw % not a comment\n\\end{verbatim}\n\\end{document}\n";
     let cold = analyze(&doc, source, &cfg);
     // Each edit is judged against the last served text, not the first.
@@ -927,8 +927,9 @@ fn an_edit_inside_a_comment_serves_the_stored_run() {
         ("a verbatim line", |s| s.replace("raw % not a comment", "raw % not a comment, changed")),
         ("a line added", |s| s.replace("% a line of its own", "% a line of its own\n% another")),
         ("a directive", |s| s.replace("% trailing note", "%\\satex@assert{true}")),
-        ("a magic comment", |s| s.replace("% a line of its own", "% !TeX program = xelatex")),
-        ("the first line", |s| s.replace("first note", "first note ")),
+        // magic comments are read from the leading comment block only
+        ("a magic comment", |s| s.replace("program = pdflatex", "program = xelatex")),
+        ("the first line", |s| s.replace("program = pdflatex\n", "program = pdflatex \n")),
     ];
     for (what, edit) in cases {
         let (hit, run) = after_edit(&dir, &cfg, edit);
