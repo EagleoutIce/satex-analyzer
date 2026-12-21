@@ -180,3 +180,4 @@ C076 pdf-string-drops
 P007 transparent-image
 P008 repeated-test
 C077 unnumbered-label
+C078 utf8-read-as-bytes

@@ -197,3 +197,31 @@ fn a_byte_order_mark_moves_no_caret() {
     };
     assert_eq!(shown("bom.tex"), shown("plain.tex"));
 }
+
+/// Intuition: pdflatex sets UTF-8 text under an 8-bit input encoding without a word (`München`
+/// comes out `MÃ¼nchen`), so satex says so from what the run set: each byte of the sequence set a
+/// character of its own. The same bytes under `utf8`, and Latin-1 bytes under `latin1`, set one
+/// character each and are quiet. Bug pinned: UTF-8 under `[latin1]inputenc` gave no finding.
+#[test]
+fn utf8_under_an_eight_bit_input_encoding_is_reported() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("malformed-mojibake"));
+    let cfg = latex(&dir);
+    let doc = |encoding: &str, word: &[u8]| {
+        let head = format!("\\documentclass{{article}}\n\\usepackage[{encoding}]{{inputenc}}\n\\begin{{document}}\n");
+        [head.as_bytes(), word, b"\n\\end{document}\n"].concat()
+    };
+    let read_as_bytes = |bytes: &[u8]| {
+        let found = satex::linter::lint(&run(&dir, &cfg, bytes));
+        found
+            .iter()
+            .filter(|r| r["code"] == "utf8-read-as-bytes")
+            .map(|r| (r["line"].clone(), r["col"].clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read_as_bytes(&doc("latin1", "Gr\u{fc}\u{df}e aus M\u{fc}nchen".as_bytes())), [(4.into(), 3.into())]);
+    assert_eq!(read_as_bytes(&doc("utf8", "M\u{fc}nchen".as_bytes())), []);
+    assert_eq!(read_as_bytes(&doc("latin1", b"M\xFCnchen")), []);
+}

@@ -180,6 +180,30 @@ is closed right before it (safe), at `\\end` too (a review).",
         run: raised_errors,
     },
     Rule {
+        code: "utf8-read-as-bytes",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "UTF-8 text read by an 8-bit input encoding",
+        explanation: "\
+pdfTeX reads bytes.  Under `inputenc`'s `utf8` the first byte of a UTF-8
+character takes the bytes after it as its arguments and sets one character.
+Under an 8-bit encoding (`latin1`, `cp1252`, ...) each byte is a character of
+its own, so `ü` written in UTF-8 comes out as `Ã¼`.  pdflatex says nothing.
+
+The rule reads what the run did: a valid UTF-8 sequence in the document's
+source whose every byte the run expanded as a character of its own, where
+`utf8` would take the bytes after the first as arguments.  It is reported once
+per file.
+
+Fix by saving the file in the encoding the document declares, or by declaring
+`\\usepackage[utf8]{inputenc}` (the default since LaTeX 2018).",
+        references: &[Ref { source: Source::Source2e, at: "utf8ienc.dtx" }],
+        fixes: &[],
+        engines: &[],
+        run: utf8_read_as_bytes,
+    },
+    Rule {
         code: "missing-end",
         since: "0.2.0",
         category: Category::Correctness,
@@ -768,6 +792,52 @@ fn ended_by(message: &str) -> Option<(String, String)> {
 }
 
 /// The run's `missing-end`, with the ending its kernel takes appended.
+/// A UTF-8 character in the source whose every byte the run expanded as an active character of
+/// its own, where `utf8` hands the bytes after the first to it as arguments.
+fn utf8_read_as_bytes(report: &mut Report) {
+    let analysis = report.analysis();
+    if analysis.plugins.engine.encoding() != crate::project::config::Encoding::Bytes {
+        return;
+    }
+    let active = |e: &&crate::analysis::facts::Expansion| {
+        analysis.interner.name(e.name).strip_prefix(crate::engine::tex::ACTIVE).is_some_and(|c| c.len() > 1)
+    };
+    let expanded: crate::fixed::HashSet<Span> =
+        analysis.facts.expansions.iter().filter(active).map(|e| e.span).collect();
+    let mut lines: crate::fixed::HashMap<crate::engine::tex::FileId, Option<Vec<Vec<u8>>>> = Default::default();
+    let mut found: Vec<(Span, String)> = Vec::new();
+    let mut spans: Vec<Span> = expanded.iter().copied().filter(|s| analysis.project_file(s.file)).collect();
+    spans.sort_by_key(|s| (s.file, s.line, s.col));
+    for span in spans {
+        if found.iter().any(|(f, _)| f.file == span.file) {
+            continue;
+        }
+        let file = lines.entry(span.file).or_insert_with(|| {
+            let bytes = crate::project::overlay::peek_bytes(std::path::Path::new(analysis.file_name(span.file)));
+            Some(bytes.ok()?.split(|&b| b == b'\n').map(<[u8]>::to_vec).collect())
+        });
+        let line = file.as_ref().and_then(|l| l.get(span.line.checked_sub(1)? as usize));
+        let rest = line.and_then(|l| l.get(span.col.checked_sub(1)? as usize..)).unwrap_or_default();
+        let len = match rest.first() {
+            Some(0xC2..=0xDF) => 2,
+            Some(0xE0..=0xEF) => 3,
+            Some(0xF0..=0xF4) => 4,
+            _ => continue,
+        };
+        let Some(Ok(written)) = rest.get(..len).map(std::str::from_utf8) else { continue };
+        if (1..len as u32).all(|k| expanded.contains(&Span { col: span.col + k, ..span })) {
+            found.push((span, written.to_string()));
+        }
+    }
+    for (span, written) in found {
+        let n = written.len();
+        let message = format!(
+            "`{written}` is written in UTF-8, but the input encoding in force reads its {n} bytes as {n} characters"
+        );
+        report.add(span, "", message, None);
+    }
+}
+
 fn missing_end(report: &mut Report) {
     let analysis = report.analysis();
     // A row the run gave on a path it approximated (not a warning) is no
