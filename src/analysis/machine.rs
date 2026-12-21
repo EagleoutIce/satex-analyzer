@@ -3065,6 +3065,8 @@ pub struct Machine<'a> {
     head_call: bool,
     /// The trace reached `limits.trace` and its truncation was reported.
     trace_full: bool,
+    /// The steps the trace kept or `--steps` left out: the next step's `index`.
+    traced: u32,
     /// The token the last `get_r_token` read: the name a definition makes.
     pub(crate) name_token: Option<Token>,
     /// A definition [`Machine::definition_site`] placed at its name: the

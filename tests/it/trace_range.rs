@@ -60,12 +60,35 @@ fn a_line_range_keeps_its_lines_and_what_their_calls_do() {
 fn a_step_range_keeps_only_those_steps() {
     let dir = document("steps");
     let all = events(&dir, &[]);
-    let some = events(&dir, &["--steps", "2:"]);
-    let first = events(&dir, &["--steps", "0:1"]);
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&trace(&dir, &[]).stdout).unwrap();
+    let index = |i: usize| rows[i]["index"].to_string();
+    let some = events(&dir, &["--steps", &format!("{}:", index(2))]);
+    let first = events(&dir, &["--steps", &format!(":{}", index(1))]);
     assert!(!first.is_empty() && !some.is_empty());
     assert!(first.len() + some.len() <= all.len());
     assert_eq!(&all[..first.len()], &first[..]);
     assert_eq!(&all[all.len() - some.len()..], &some[..]);
+}
+
+/// A step's `index` is its number in the whole run, so `--steps N:N` finds the row the full trace numbers N, and a
+/// range does not number its rows anew. u09 saw `--steps 678:678` miss the row labelled 678.
+#[test]
+fn a_step_keeps_its_number_under_a_step_range() {
+    let dir = document("numbers");
+    let rows = |range: &[&str]| -> Vec<(u64, String)> {
+        let output = trace(&dir, range);
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+        rows.iter().map(|r| (r["index"].as_u64().unwrap(), r["name"].as_str().unwrap().to_string())).collect()
+    };
+    let all = rows(&[]);
+    assert!(all.len() > 3, "{all:?}");
+    for (index, name) in &all {
+        let n = index.to_string();
+        assert_eq!(rows(&["--steps", &format!("{n}:{n}")]), [(*index, name.clone())]);
+    }
+    let (from, to) = (all[1].0, all[all.len() - 2].0);
+    let inner: Vec<_> = all.iter().filter(|(i, _)| (from..=to).contains(i)).cloned().collect();
+    assert_eq!(rows(&["--steps", &format!("{from}:{to}")]), inner);
 }
 
 #[test]
@@ -140,6 +163,23 @@ fn interactive_o_steps_over_a_call() {
     let over = stepped(&dir, "s 3\no\nq\n");
     assert_eq!(over.get(1), Some(&(3, "\\b".to_string())), "{over:?}");
     assert_eq!(over.get(2), Some(&(4, "\\a".to_string())), "{over:?}");
+}
+
+/// A key the line stepper does not know steps nowhere: it says so with the keys, and `?` lists them.
+#[test]
+fn interactive_an_unknown_key_says_so_and_does_not_step() {
+    let dir = document("keys");
+    assert_eq!(stepped(&dir, "x\n?\nq\n").len(), 1);
+    let mut child = crate::support::satex()
+        .args(["--no-config", "--no-classes", "--no-packages", "--set", "limits.seconds=0", "trace", "-i", "-f"])
+        .arg(dir.join("main.tex"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"x\n?\nq\n").unwrap();
+    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(out.contains("unknown key, one of:") && out.contains("keys:"), "{out}");
 }
 
 #[test]

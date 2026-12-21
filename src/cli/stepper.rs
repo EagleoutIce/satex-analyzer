@@ -1,6 +1,7 @@
 //! `satex trace --interactive` on a terminal: the document with the step's token lit, what the step
 //! does, and its state. It reads only the trace's records, as `--state --format json` prints them.
 use super::screen::{self, Caps, Glyphs, Theme};
+use crate::plugins::debug::{self, Fields};
 use crate::queries::query::Record;
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
@@ -31,14 +32,6 @@ pub struct Stepper<'a> {
     found: String,
     say: &'static str,
     help: bool,
-}
-
-fn text<'a>(r: &'a Json, key: &str) -> &'a str {
-    r.get(key).and_then(Json::as_str).unwrap_or_default()
-}
-
-fn list<'a>(r: &'a Json, key: &str) -> &'a [Json] {
-    r.get(key).and_then(Json::as_array).map_or(&[], Vec::as_slice)
 }
 
 impl<'a> Stepper<'a> {
@@ -94,11 +87,11 @@ impl<'a> Stepper<'a> {
     }
 
     fn str(&self, i: usize, key: &str) -> &str {
-        self.steps[i].get(key).and_then(Json::as_str).unwrap_or_default()
+        self.steps[i].text(key)
     }
 
     fn num(&self, i: usize, key: &str) -> u64 {
-        self.steps[i].get(key).and_then(Json::as_u64).unwrap_or_default()
+        self.steps[i].num(key)
     }
 
     /// Goes to the next (`by` 1) or earlier (-1) step that `is`, or says there is none.
@@ -125,17 +118,8 @@ impl<'a> Stepper<'a> {
         self.seek(by, "not found", |s, i| !name.is_empty() && s.str(i, "name").contains(&name));
     }
 
-    /// The calls the step runs inside, outermost first: the last step of each smaller depth before it.
     fn calls(&self) -> Vec<usize> {
-        let (mut depth, mut found) = (self.num(self.at, "depth"), Vec::new());
-        for i in (0..self.at).rev() {
-            if depth > 0 && self.num(i, "depth") < depth && self.str(i, "step") == "expand" {
-                depth = self.num(i, "depth");
-                found.push(i);
-            }
-        }
-        found.reverse();
-        found
+        debug::calls(&self.steps, self.at)
     }
 
     /// One key. False: the stepper ends.
@@ -260,7 +244,7 @@ impl<'a> Stepper<'a> {
             Span::styled(self.str(self.at, "parameters").to_string(), th.dim),
         ])];
         let mut row = |label: &str, text: &str, max: usize| out.extend(rows(label, text, width, max, th));
-        for (i, a) in list(&Json::Object(r.clone()), "arguments").iter().enumerate() {
+        for (i, a) in r.list("arguments").iter().enumerate() {
             row(&format!("#{}", i + 1), a.as_str().unwrap_or_default(), 3);
         }
         row("becomes", self.str(self.at, "inserts"), 6);
@@ -273,8 +257,8 @@ impl<'a> Stepper<'a> {
         row("sets", self.str(self.at, "sets"), 2);
         row("next", self.str(self.at, "ahead"), 2);
         let mut calls: Vec<&str> = self.calls().into_iter().map(|i| self.str(i, "name")).collect();
-        // A call ending its caller's text takes its place: the body being read says which.
-        let reading = r.get("state").and_then(|s| list(s, "input").first()).map_or("", |i| text(i, "expanding"));
+        // a call that ends its caller's text takes its place: the body being read says which
+        let reading = r.get("state").and_then(|s| s.list("input").first()).map_or("", |i| i.text("expanding"));
         if !reading.is_empty() && !calls.contains(&reading) {
             calls.push(reading);
         }
@@ -299,16 +283,16 @@ impl<'a> Stepper<'a> {
             out.retain(|r| !r.is_empty());
             return out;
         };
-        let modes: Vec<&str> = list(s, "mode").iter().filter_map(Json::as_str).collect();
+        let modes: Vec<&str> = s.list("mode").iter().filter_map(Json::as_str).collect();
         row("mode", modes.join(" in "));
-        for c in list(s, "conditionals") {
+        for c in s.list("conditionals") {
             let many = if c["many"] == true { ", on some paths" } else { "" };
-            row("if", format!("{}, up to \\{}{many}", text(c, "at"), text(c, "limit").to_lowercase()));
+            row("if", format!("{}, up to \\{}{many}", c.text("at"), c.text("limit").to_lowercase()));
         }
-        for g in list(s, "groups") {
-            row("group", format!("{} {}", text(g, "kind").to_lowercase(), text(g, "at")));
+        for g in s.list("groups") {
+            row("group", format!("{} {}", g.text("kind").to_lowercase(), g.text("at")));
         }
-        for i in list(s, "input").iter().take(4) {
+        for i in s.list("input").iter().take(4) {
             let left = |key: &str| i.get(key).and_then(Json::as_u64);
             let many = |n: u64, what: &str| format!("{n} token{} {what}", if n == 1 { "" } else { "s" });
             row(
@@ -316,32 +300,32 @@ impl<'a> Stepper<'a> {
                 match (i.get("file").or(i.get("scantokens")).and_then(Json::as_str), left("returned"), left("tokens")) {
                     (Some(at), ..) => at.to_string(),
                     (_, Some(n), _) => many(n, "given back"),
-                    (.., Some(n)) if text(i, "expanding").is_empty() => many(n, "left"),
-                    (.., n) => many(n.unwrap_or(0), &format!("left of {}", text(i, "expanding"))),
+                    (.., Some(n)) if i.text("expanding").is_empty() => many(n, "left"),
+                    (.., n) => many(n.unwrap_or(0), &format!("left of {}", i.text("expanding"))),
                 },
             );
         }
         let live = s["paths"]["live"].as_u64().unwrap_or(1);
         if live > 1 {
-            row("paths", format!("{live}, {}", text(&s["paths"], "apart")));
+            row("paths", format!("{live}, {}", s["paths"].text("apart")));
         }
-        for c in list(s, "choices") {
-            row("chose", format!("arm {} of {} of {} at {}", c["arm"], c["arms"], text(c, "by"), text(c, "at")));
+        for c in s.list("choices") {
+            row("chose", format!("arm {} of {} of {} at {}", c["arm"], c["arms"], c.text("by"), c.text("at")));
         }
-        for b in list(s, "bindings") {
+        for b in s.list("bindings") {
             let v = &b["value"];
             let known = match (v.get("exact").and_then(Json::as_str), v.get("interval"), v.get("set")) {
                 (Some(x), ..) => x.to_string(),
                 (_, Some(i), _) => format!("{} to {}", i[0], i[1]),
-                (.., Some(_)) => list(v, "set").iter().filter_map(Json::as_str).collect::<Vec<_>>().join(" or "),
+                (.., Some(_)) => v.list("set").iter().filter_map(Json::as_str).collect::<Vec<_>>().join(" or "),
                 _ if v.is_object() => "unknown".to_string(),
                 _ if b.get("may").is_some() => {
-                    list(b, "may").iter().filter_map(Json::as_str).collect::<Vec<_>>().join(" or ")
+                    b.list("may").iter().filter_map(Json::as_str).collect::<Vec<_>>().join(" or ")
                 }
-                _ if text(b, "meaning") == "primitive" => continue,
-                _ => text(b, "meaning").to_string(),
+                _ if b.text("meaning") == "primitive" => continue,
+                _ => b.text("meaning").to_string(),
             };
-            row(text(b, "name"), known);
+            row(b.text("name"), known);
         }
         out
     }

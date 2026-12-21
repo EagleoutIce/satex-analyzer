@@ -5,6 +5,7 @@ use serde_json::{Value as Json, json};
 
 use super::{Context, Output, parse_filter};
 use crate::analysis::machine::Machine;
+use crate::plugins::debug;
 use crate::project::config::Config;
 use crate::queries::query::{self, Query, Record};
 
@@ -86,12 +87,12 @@ pub fn run(
     Ok(Output::Records(records))
 }
 
-/// `trace --compact`: [`query::compact_trace`] of the whole run, as text.
+/// `trace --compact`: [`debug::compact`] of the whole run, as text.
 pub fn trace_compact(context: &Context, out: &mut impl Write) -> Result<Output, String> {
     let analysis = context.analysis;
     let rows = query::run(analysis, Query::Trace, &parse_filter(None)?);
     let file = analysis.short_name(analysis.main_file);
-    for line in query::compact_trace(&rows, file, context.source) {
+    for line in debug::compact(&rows, file, context.source) {
         let _ = writeln!(out, "{line}");
     }
     Ok(Output::Done)
@@ -105,28 +106,26 @@ pub fn trace(
     file: Option<&str>,
     out: &mut impl Write,
 ) -> Result<Output, String> {
+    let (analysis, filter) = (context.analysis, parse_filter(filter)?);
+    let keep = |e: &crate::analysis::machine::Event| internal || debug::user_code(analysis, e);
     #[cfg(not(target_os = "emscripten"))]
     if interactive && crate::cli::stepper::wanted() {
-        let (analysis, filter) = (context.analysis, parse_filter(filter)?);
-        let mut steps = query::trace(analysis, |e| internal || user_code(analysis, e));
+        let mut steps = debug::steps(analysis, keep);
         steps.retain(|r| filter.accepts(r));
         if steps.is_empty() {
             return Err("no step to show: the range holds none of the document's commands".into());
         }
-        let inner = |from: u64, to: u64| query::trace(analysis, |e| (from..to).contains(&u64::from(e.index)));
+        let inner = |from: u64, to: u64| debug::steps(analysis, |e| (from..to).contains(&u64::from(e.index)));
         if crate::cli::stepper::run(steps, &inner) {
             return Ok(Output::Done);
         }
     }
     if interactive {
-        step_through(context.analysis, file, internal, context.links, out);
+        step_through(analysis, file, keep, context.links, out);
         return Ok(Output::Done);
     }
-    let analysis = context.analysis;
-    let mut records = query::run(analysis, Query::Trace, &parse_filter(filter)?);
-    if !internal {
-        records.retain(|r| of_document(analysis, r));
-    }
+    let mut records = debug::steps(analysis, keep);
+    records.retain(|r| filter.accepts(r));
     // A table has no room for a call's definition; `--interactive` and JSON show it.
     // A dev-mode state goes to JSON and CSV (one JSON cell), not to a table.
     use crate::plugins::format::Format;
@@ -140,57 +139,48 @@ pub fn trace(
     Ok(Output::Records(records))
 }
 
-fn of_document(analysis: &crate::analysis::machine::Analysis, record: &Record) -> bool {
-    let event = record.get("index").and_then(Json::as_u64).and_then(|i| analysis.trace.get(i as usize));
-    event.is_some_and(|e| user_code(analysis, e))
-}
+/// The keys of [`step_through`], one line each.
+const KEYS: &str = "Enter or [e]nter call, step [o]ver call, next [l]ine, [s] LINE to go to a line, [c]ontinue, [q]uit";
 
-/// Whether a trace event belongs to the document's own files, and is no bookkeeping on an
-/// internal register (`\^^Bcount188`, named by a control character) of the kernel's allocators.
-fn user_code(analysis: &crate::analysis::machine::Analysis, event: &crate::analysis::machine::Event) -> bool {
-    query::origin(analysis, event.span.file) == "document"
-        && !analysis.interner.name(event.name).starts_with(|c: char| c.is_control())
-}
-
-/// `trace --interactive`: one event at a time, with the macro's definition, its arguments and
-/// the tokens the call put back.
+/// `trace --interactive` with keys from a pipe: the steps printed one by one, each with the place it reads, what it
+/// took and what it inserts. The records are those the screen stepper shows.
 fn step_through(
     analysis: &crate::analysis::machine::Analysis,
     file: Option<&str>,
-    internal: bool,
+    keep: impl Fn(&crate::analysis::machine::Event) -> bool,
     links: crate::cli::render::Links,
     out: &mut impl Write,
 ) {
-    use crate::analysis::facts::MeaningKind;
-    use crate::analysis::machine::Step;
-    use crate::engine::tex::detokenize;
-    let show = |toks: &[crate::engine::tex::Token]| detokenize(toks, &analysis.interner);
-    let total = analysis.trace.len();
+    use debug::Fields;
+    let steps = debug::Steps::new(analysis);
+    // the run's last step number: a range keeps fewer steps than the run made
+    let total = analysis.trace.last().map_or(0, |e| e.index + 1);
     let ansi = matches!(
         anstream::stdout().current_choice(),
         anstream::ColorChoice::Always | anstream::ColorChoice::AlwaysAnsi
     );
-    let bold = anstyle::Style::new().bold();
+    let (bold, gray) = (anstyle::Style::new().bold(), anstyle::Style::new().dimmed());
+    let paint = |style: anstyle::Style, text: &str| match ansi {
+        true => format!("{style}{text}{style:#}"),
+        false => text.to_string(),
+    };
     let mut stdin = std::io::stdin().lock();
     let mut sources: crate::fixed::HashMap<String, Option<Vec<String>>> = Default::default();
     let mut run_on = false;
     // The events the default view hides since the last one shown.
     let mut hidden: Option<(u32, u32)> = None;
-    let gray = anstyle::Style::new().dimmed();
     let flush = |hidden: &mut Option<(u32, u32)>, out: &mut dyn Write| {
         if let Some((from, to)) = hidden.take() {
-            let (on, off) = if ansi { (format!("{gray}"), format!("{gray:#}")) } else { Default::default() };
-            let _ = writeln!(
-                out,
-                "{on}[{}/{total}] -> [{}/{total}]  {} internal steps skipped (use --include-internal){off}",
+            let skipped = format!(
+                "[{}/{total}] -> [{}/{total}]  {} internal steps skipped (use --include-internal)",
                 from + 1,
                 to + 1,
                 to - from + 1
             );
+            let _ = writeln!(out, "{}", paint(gray, &skipped));
         }
     };
-    // What the last command skips: the events inside a call, or up to a line
-    // of the main file.
+    // What the last command skips: the events inside a call, or up to a line of the main file.
     enum Skip {
         Over(u16),
         NextLine(u32),
@@ -204,7 +194,7 @@ fn step_through(
                 Some(name) => crate::project::config::names_file(analysis.file_name(event.span.file), name),
                 None => event.span.file == analysis.main_file,
             };
-        if !internal && !user_code(analysis, event) {
+        if !keep(event) {
             hidden = Some(hidden.map_or((event.index, event.index), |(from, _)| (from, event.index)));
             continue;
         }
@@ -221,138 +211,78 @@ fn step_through(
         if main {
             here = event.span.line;
         }
-        let name = analysis.interner.cs(event.name);
         flush(&mut hidden, out);
-        let file = analysis.short_name(event.span.file);
-        let linked = crate::cli::render::hyperlink(
-            &name,
-            &crate::cli::render::file_url(analysis.file_name(event.span.file)),
-            links,
-        );
-        let shown = if ansi { format!("{bold}{linked}{bold:#}") } else { name.to_string() };
-        let step = event.kind.as_str();
-        let style = crate::cli::render::step_style(event.kind);
-        let step = if ansi { format!("{style}{step}{style:#}") } else { step.to_string() };
+        let r = steps.record(event);
+        let (name, path) = (r.text("name"), analysis.file_name(event.span.file));
+        let linked = crate::cli::render::hyperlink(name, &crate::cli::render::file_url(path), links);
+        let shown = if ansi { paint(bold, &linked) } else { name.to_string() };
         let _ = writeln!(
             out,
-            "[{}/{total}] {step} {shown}  {file}:{}:{}  depth {}",
+            "[{}/{total}] {} {shown}  {}:{}:{}  depth {}",
             event.index + 1,
+            paint(crate::cli::render::step_style(event.kind), event.kind.as_str()),
+            r.text("file"),
             event.span.line,
             event.span.col,
             event.depth
         );
-        if let Some((head, tail)) = window(
-            &mut sources,
-            analysis.file_name(event.span.file),
-            event.span.line,
-            event.span.col,
-            name.chars().count(),
-        ) {
-            let gray = anstyle::Style::new().dimmed();
-            let (on, off) = if ansi { (format!("{gray}"), format!("{gray:#}")) } else { Default::default() };
+        if let Some((head, tail)) = window(&mut sources, path, event.span.line, event.span.col, name.chars().count()) {
             let lead = format!("l.{} ", event.span.line);
             let pad = " ".repeat(lead.chars().count() + head.chars().count());
-            let _ = writeln!(out, "  {on}{lead}{head}{off}");
-            let _ = writeln!(out, "  {on}{pad}{tail}{off}");
+            let _ = writeln!(out, "  {}", paint(gray, &format!("{lead}{head}")));
+            let _ = writeln!(out, "  {}", paint(gray, &format!("{pad}{tail}")));
         }
-        if let Some(detail) = &event.detail {
-            let _ = writeln!(out, "  took: {detail}");
-        }
-        let defined = |node| analysis.facts.defs.iter().find(|d| d.node == node);
-        match event.kind {
-            Step::Expand => {
-                let call = analysis.facts.expansions.iter().find(|e| e.span == event.span && e.name == event.name);
-                if let Some(call) = call {
-                    let def = match call.meaning {
-                        MeaningKind::Macro(n) => defined(n),
-                        _ => None,
-                    };
-                    if let Some(def) = def {
-                        let _ = writeln!(
-                            out,
-                            "  because: {} defined by {} at {}:{}",
-                            name,
-                            analysis.interner.cs(def.by),
-                            analysis.short_name(def.span.file),
-                            def.span.line
-                        );
-                        if let Some(m) = &def.mac {
-                            let _ = writeln!(
-                                out,
-                                "  macro:   {name}{} -> {}",
-                                m.parameter_text.render(&analysis.interner),
-                                show(&m.replacement_text)
-                            );
-                            let args: Vec<Vec<_>> = call.arguments.iter().map(|a| a.to_vec()).collect();
-                            if !args.is_empty() {
-                                let joined: Vec<String> = args.iter().map(|a| format!("{{{}}}", show(a))).collect();
-                                let _ = writeln!(out, "  args:    {}", joined.join(" "));
-                            }
-                            if let Some(body) = crate::analysis::machine::substitute(m, &args, usize::MAX) {
-                                let _ = writeln!(out, "  inserts: {}", show(&body));
-                            }
-                        }
-                    } else {
-                        let _ = writeln!(out, "  because: {name} is {}", call.meaning.as_str());
-                    }
-                }
+        let args: Vec<String> =
+            r.list("arguments").iter().map(|a| format!("{{{}}}", a.as_str().unwrap_or(""))).collect();
+        let macro_ =
+            (!r.text("body").is_empty()).then(|| format!("{name}{} -> {}", r.text("parameters"), r.text("body")));
+        for (label, text) in [
+            ("took", r.text("detail")),
+            ("macro", macro_.as_deref().unwrap_or("")),
+            ("args", &args.join(" ")),
+            ("inserts", r.text("inserts")),
+        ] {
+            if !text.is_empty() {
+                let _ = writeln!(out, "  {:<9}{text}", format!("{label}:"));
             }
-            Step::Define | Step::Assign => {
-                if let Some(def) = analysis.facts.defs.iter().find(|d| d.span == event.span && d.name == event.name) {
-                    let body = def.mac.as_ref().map(|m| show(&m.replacement_text)).unwrap_or_default();
-                    let _ = writeln!(
-                        out,
-                        "  now:     {name} := {body}  ({} scope)",
-                        if def.global { "global" } else { "local" }
-                    );
-                }
-            }
-            Step::Branch => {
-                let _ = writeln!(
-                    out,
-                    "  because: the test decided the {} arm",
-                    event.detail.as_deref().unwrap_or("undecided")
-                );
-            }
-            _ => {}
         }
         if run_on {
             continue;
         }
-        let _ = write!(
-            out,
-            "  [e]nter call, step [o]ver call, goto next [l]ine, [s]kip to <LINE>, [c]ontinue,  [q]uit\n> "
-        );
-        let _ = out.flush();
-        let mut line = String::new();
-        let read = std::io::BufRead::read_line(&mut stdin, &mut line);
-        if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-            let _ = writeln!(out);
-        } else if ansi {
-            // Wipe the legend and the typed key: only the latest one shows.
-            let _ = write!(out, "\x1b[2A\r\x1b[J");
-        }
-        match read {
-            Ok(0) | Err(_) => run_on = true,
-            Ok(_) => match line.trim() {
-                "q" => return,
-                "c" => run_on = true,
-                "o" => skip = Some(Skip::Over(event.depth)),
-                "l" => skip = Some(Skip::NextLine(here)),
-                other => {
-                    if let Some(line) = other.strip_prefix('s').and_then(|n| n.trim().parse().ok()) {
-                        skip = Some(Skip::ToLine(line));
-                    }
+        // a key the stepper does not know says so and asks again: it never steps on by mistake
+        let mut said = "";
+        loop {
+            let _ = write!(out, "{said}  {KEYS}\n> ");
+            let _ = out.flush();
+            let mut line = String::new();
+            let read = std::io::BufRead::read_line(&mut stdin, &mut line);
+            if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                let _ = writeln!(out);
+            } else if ansi {
+                // Wipe the legend and the typed key: only the latest one shows.
+                let _ = write!(out, "\x1b[{}A\r\x1b[J", 2 + usize::from(!said.is_empty()));
+            }
+            let to_line = line.trim().strip_prefix('s').and_then(|n| n.trim().parse().ok());
+            match (read, line.trim()) {
+                (Ok(0) | Err(_), _) | (_, "c") => run_on = true,
+                (_, "q") => return,
+                (_, "" | "e") => {}
+                (_, "o") => skip = Some(Skip::Over(event.depth)),
+                (_, "l") => skip = Some(Skip::NextLine(here)),
+                _ if to_line.is_some() => skip = to_line.map(Skip::ToLine),
+                (_, key) => {
+                    said = if matches!(key, "?" | "h") { "  keys:\n" } else { "  unknown key, one of:\n" };
+                    continue;
                 }
-            },
+            }
+            break;
         }
     }
     flush(&mut hidden, out);
-    let _ = writeln!(out, "-- end of the trace: {total} events --");
+    let _ = writeln!(out, "-- end of the trace: {} events --", analysis.trace.len());
     let text = analysis.typeset.split_whitespace().collect::<Vec<_>>().join(" ");
     if !text.is_empty() {
-        let (on, off) = if ansi { (format!("{bold}"), format!("{bold:#}")) } else { Default::default() };
-        let _ = writeln!(out, "{on}output:{off}\n{text}");
+        let _ = writeln!(out, "{}\n{text}", paint(bold, "output:"));
     }
 }
 

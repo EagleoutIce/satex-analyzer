@@ -39,8 +39,16 @@ impl<'a> Machine<'a> {
     /// Whether `--lines`/`--steps` keep an event at `span`: a line range keeps the main file's tokens on those lines and
     /// everything the calls there do, in macro bodies and in the files they read.
     pub(in crate::analysis) fn in_trace_range(&self, span: Span) -> bool {
-        let steps = self.cfg.trace_steps.is_none_or(|(a, b)| (a..=b).contains(&self.read.saturating_sub(1)));
-        let lines = self.cfg.trace_lines.is_none_or(|(a, b)| {
+        self.in_trace_steps() && self.in_trace_lines(span)
+    }
+
+    /// Whether `--steps` keeps the step last numbered.
+    fn in_trace_steps(&self) -> bool {
+        self.cfg.trace_steps.is_none_or(|(a, b)| (a..=b).contains(&u64::from(self.traced.saturating_sub(1))))
+    }
+
+    fn in_trace_lines(&self, span: Span) -> bool {
+        self.cfg.trace_lines.is_none_or(|(a, b)| {
             let main = |s: &Span| self.is_trace_file(s.file);
             let anchor = match self.last_file == Some(span.file) && main(&span) {
                 true => Some(span),
@@ -57,8 +65,7 @@ impl<'a> Machine<'a> {
                     && (s.line > a || s.col >= self.cfg.trace_col)
                     && (s.line < b || s.col <= self.cfg.trace_end_col)
             })
-        });
-        steps && lines
+        })
     }
 
     /// A math atom of math code `code` set at `span` ([`crate::analysis::observe::math_atom`]).
@@ -125,12 +132,16 @@ impl<'a> Machine<'a> {
         span: Span,
         detail: impl FnOnce() -> Option<D>,
     ) {
-        if !self.cfg.trace || self.trace_full || self.reading_format() || !self.in_trace_range(span) {
+        let library = || self.cfg.trace_document_only && self.reading_library();
+        if !self.cfg.trace || self.trace_full || self.reading_format() || !self.in_trace_lines(span) || library() {
             return;
         }
-        if self.cfg.trace_document_only && self.reading_library() {
+        // numbered before `--steps` picks, so `--steps N:N` keeps the step the same trace without it numbers N
+        self.traced += 1;
+        if !self.in_trace_steps() {
             return;
         }
+        let index = self.traced - 1;
         if self.out.trace.len() >= self.cfg.limits.trace {
             self.trace_full = true;
             self.diagnose(
@@ -142,7 +153,6 @@ impl<'a> Machine<'a> {
             self.limit_reached("trace", span);
             return;
         }
-        let index = self.out.trace.len() as u32;
         let (queued, text) = self.ahead(24, 80);
         let ahead: Option<Box<str>> =
             Some(format!("{}{text}", crate::engine::tex::detokenize(&queued, &self.out.interner)).into());

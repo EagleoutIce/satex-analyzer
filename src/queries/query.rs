@@ -458,86 +458,6 @@ fn gaps(analysis: &Analysis) -> Vec<Record> {
         .collect()
 }
 
-/// The main file's top-level calls, at most 8 lines: what a macro inserts and
-/// defines, the text a primitive sets, and each conditional's outcome.
-pub fn compact_trace(rows: &[Record], file: &str, source: &str) -> Vec<String> {
-    fn f<'a>(r: &'a Record, k: &str) -> &'a Json {
-        static NULL: Json = Json::Null;
-        r.get(k).unwrap_or(&NULL)
-    }
-    let lines: Vec<&str> = source.lines().collect();
-    let ours: Vec<&Record> =
-        rows.iter().filter(|r| f(r, "file") == file || f(r, "depth").as_u64() != Some(0)).collect();
-    let short = |s: &str, n: usize| {
-        if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s.to_string() }
-    };
-    // From the call's column to the first space.
-    let written = |r: &Record| {
-        let (l, c) = (f(r, "line").as_u64().unwrap_or(0) as usize, f(r, "col").as_u64().unwrap_or(1) as usize);
-        let text = lines.get(l.wrapping_sub(1)).and_then(|t| t.get(c.saturating_sub(1)..)).unwrap_or("");
-        text.split_whitespace().next().unwrap_or("").trim_end_matches(',').to_string()
-    };
-    let mut out: Vec<String> = Vec::new();
-    for (i, r) in ours.iter().enumerate() {
-        if f(r, "file") != file || f(r, "depth").as_u64() != Some(0) {
-            continue;
-        }
-        let name = f(r, "name").as_str().unwrap_or("");
-        if matches!(
-            name,
-            "\\documentclass"
-                | "\\makeatletter"
-                | "\\makeatother"
-                | "\\usepackage"
-                | "\\begin"
-                | "\\end"
-                | "\\document"
-        ) {
-            continue;
-        }
-        let call = if f(r, "step") == "expand" { name.to_string() } else { written(r) };
-        let at = format!("l.{} {call}", f(r, "line"));
-        let then = match (f(r, "step").as_str(), f(r, "detail").as_str()) {
-            (Some("condition"), Some("undecided")) => "undecided".to_string(),
-            (Some("branch"), Some(arm)) if !out.last().is_some_and(|l| l.starts_with(&at)) => arm.to_string(),
-            (Some("expand"), _) if r.get("inserts").is_some() => {
-                let mut defines: Vec<String> = ours[i + 1..]
-                    .iter()
-                    .take_while(|n| f(n, "depth").as_u64() != Some(0))
-                    .filter(|n| f(n, "step") == "define")
-                    .filter_map(|n| f(n, "name").as_str().map(str::to_string))
-                    .collect();
-                let inserts = short(f(r, "inserts").as_str().unwrap_or(""), 40);
-                let inserts = if inserts.is_empty() { "nothing".to_string() } else { inserts };
-                defines.dedup();
-                if defines.len() > 3 {
-                    let more = format!("… {} more", defines.len() - 3);
-                    defines.truncate(3);
-                    defines.push(more);
-                }
-                match defines.is_empty() {
-                    true => inserts,
-                    false => format!("{inserts} (defines {})", defines.join(" ")),
-                }
-            }
-            _ => match f(r, "sets").as_str() {
-                Some(text) => short(text, 30),
-                None => continue,
-            },
-        };
-        let entry = format!("{at} ⇒ {then}");
-        if out.last() != Some(&entry) {
-            out.push(entry);
-        }
-    }
-    if out.len() > 8 {
-        let more = out.len() - 7;
-        out.truncate(7);
-        out.push(format!("… {more} more"));
-    }
-    out
-}
-
 /// The text the document typesets, one record per paragraph, then the
 /// named assumptions it rests on. Text under an undecided conditional reads
 /// `{taken|not taken}`. Text in a box reads `⟦…⟧`: it reaches the page only
@@ -1598,46 +1518,6 @@ fn sets_dashes(fonts: &mut crate::plugins::typeset::Fonts, font: u16) -> bool {
         .is_some_and(|(m, size)| matches!(m.lig_kern(hyphen, hyphen, size), Some(LigKern::Lig { char: 123, .. })))
 }
 
-/// The names allocated to each register, by the register as [`step_name`]
-/// writes it (`\count188`): a `\countdef`-style name's own register, and
-/// the box of a `\chardef` constant made by an allocation macro, the macro
-/// that made such names (`\newbox` gives `\@tempboxa` its number so).
-fn register_aliases(analysis: &Analysis) -> HashMap<String, Vec<String>> {
-    use crate::engine::tex::RegKind;
-    let meaning = |sym| analysis.env.meaning(sym);
-    let register = |m: &Meaning| matches!(m, Meaning::Register(k, _) if !matches!(k, RegKind::Char | RegKind::MathChar | RegKind::UMathChar));
-    let allocators: BTreeSet<Sym> =
-        analysis.facts.defs.iter().filter(|d| register(&meaning(d.name))).filter_map(|d| d.via).collect();
-    let boxes: BTreeSet<Sym> =
-        analysis.facts.defs.iter().filter(|d| d.via.is_some_and(|v| allocators.contains(&v))).map(|d| d.name).collect();
-    let mut out: HashMap<String, Vec<String>> = HashMap::default();
-    for i in 0..analysis.interner.len() as u32 {
-        let sym = Sym(i);
-        let key = match meaning(sym) {
-            Meaning::Register(RegKind::Char, n) if boxes.contains(&sym) => format!("\\{}{n}", RegKind::Box.as_str()),
-            m @ Meaning::Register(kind, n) if register(&m) => format!("\\{}{n}", kind.as_str()),
-            _ => continue,
-        };
-        out.entry(key).or_default().push(analysis.interner.cs(sym));
-    }
-    out
-}
-
-/// A trace step's name: a register addressed by number as TeX writes it
-/// (`\count188`), not by the slot satex keeps its value in.
-fn step_name(analysis: &Analysis, sym: crate::engine::tex::Sym) -> String {
-    let name = analysis.interner.name(sym);
-    match name.strip_prefix(crate::analysis::machine::REGISTER_PREFIX) {
-        Some(rest)
-            if rest.trim_end_matches(|c: char| c.is_ascii_digit()).chars().all(|c| c.is_ascii_lowercase())
-                && rest.ends_with(|c: char| c.is_ascii_digit()) =>
-        {
-            format!("\\{rest}")
-        }
-        _ => analysis.interner.cs(sym),
-    }
-}
-
 /// What an 8-bit font encoding's slots stand for.
 struct Slots {
     symbols: HashMap<u32, char>,
@@ -2456,7 +2336,7 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         Query::Recursion => recursion(analysis),
         Query::Calls => calls(analysis),
         Query::DependencyGraph => dependency_graph(analysis),
-        Query::Trace => trace(analysis, |_| true),
+        Query::Trace => crate::plugins::debug::steps(analysis, |_| true),
         Query::Files => files(analysis),
         Query::Diagnostics => diagnostics(analysis),
         Query::Distribution => distribution(analysis),
@@ -2687,108 +2567,6 @@ fn dependency_graph(analysis: &Analysis) -> Vec<Record> {
                 ),
             );
             record.insert("controls".into(), json!(vertex.cds.len()));
-            record
-        })
-        .collect()
-}
-
-/// Each step, with what a macro call inserts and the text a step set at
-/// its own position (`\meaning`, `\the`, a character). Only the steps to `keep`: a run has many.
-pub fn trace(analysis: &Analysis, keep: impl Fn(&crate::analysis::machine::Event) -> bool) -> Vec<Record> {
-    let aliases = register_aliases(analysis);
-    let mut set: HashMap<Span, String> = HashMap::default();
-    for (c, spot) in analysis.facts.text.chars.chars().zip(&analysis.facts.text.at) {
-        set.entry(spot.span).or_default().push(c);
-    }
-    let calls: HashMap<_, _> = analysis.facts.expansions.iter().map(|e| ((e.span, e.name), e)).collect();
-    let defs: HashMap<_, _> = analysis.facts.defs.iter().map(|d| (d.node, d)).collect();
-    // The paragraph so far at a step: its characters from the paragraph's start, the last 200.
-    let chars: Vec<char> = analysis.facts.text.chars.chars().collect();
-    let text = &analysis.facts.text;
-    let so_far = |n: u32| -> String {
-        let n = (n as usize).min(chars.len());
-        let start = text.par_starts.iter().map(|(at, _)| *at as usize).take_while(|at| *at <= n).last().unwrap_or(0);
-        let from =
-            text.pars.iter().map(|at| *at as usize).filter(|at| *at <= n).max().map_or(start, |end| start.max(end));
-        chars[from.max(n.saturating_sub(200))..n].iter().collect()
-    };
-    analysis
-        .trace
-        .iter()
-        .filter(|event| keep(event))
-        .map(|event| {
-            let mut record = place(analysis, event.span);
-            record.insert("index".into(), json!(event.index));
-            record.insert("depth".into(), json!(event.depth));
-            record.insert("step".into(), json!(event.kind.as_str()));
-            let name = match (event.name, event.kind) {
-                (Sym(0), crate::analysis::machine::Step::OpenGroup) => "{".to_string(),
-                (Sym(0), crate::analysis::machine::Step::CloseGroup) => "}".to_string(),
-                // a file step names the package (no backslash: it is no control sequence) or else the file
-                (sym, crate::analysis::machine::Step::OpenFile | crate::analysis::machine::Step::CloseFile) => {
-                    match sym {
-                        Sym(0) => analysis.short_name(event.span.file).to_string(),
-                        sym => analysis.interner.name(sym).to_string(),
-                    }
-                }
-                (sym, _) => step_name(analysis, sym),
-            };
-            record.insert("name".into(), json!(name));
-            let expand = matches!(event.kind, crate::analysis::machine::Step::Expand);
-            record.insert("detail".into(), json!(if expand { None } else { event.detail.as_deref() }));
-            let call = expand.then(|| calls.get(&(event.span, event.name))).flatten();
-            let def = call.and_then(|call| match call.meaning {
-                crate::analysis::facts::MeaningKind::Macro(n) => {
-                    defs.get(&n).and_then(|d| Some((*call, d.mac.as_ref()?)))
-                }
-                _ => None,
-            });
-            if let Some(c) = &event.call {
-                record.insert("parameters".into(), json!(c.parameters));
-                record.insert("body".into(), json!(c.body));
-                record.insert("arguments".into(), json!(c.arguments));
-            }
-            if expand && let Some(body) = event.detail.as_deref() {
-                record.insert("inserts".into(), json!(body));
-            } else if let Some((call, m)) = def {
-                let args: Vec<Vec<_>> = call.arguments.iter().map(|a| a.to_vec()).collect();
-                if let Some(body) = crate::analysis::machine::substitute(m, &args, usize::MAX) {
-                    record.insert("inserts".into(), json!(detokenize(&body, &analysis.interner)));
-                }
-            }
-            if !event.fork.is_empty() {
-                record.insert("fork".into(), json!(event.fork.as_ref()));
-            }
-            if let Some(text) = set.get(&event.span) {
-                record.insert("sets".into(), json!(text));
-            }
-            let paragraph = so_far(event.set);
-            if !paragraph.is_empty() {
-                record.insert("set_so_far".into(), json!(paragraph));
-            }
-            record.insert("ahead".into(), json!(event.ahead.as_deref()));
-            if !event.queued.is_empty() {
-                record.insert(
-                    "tokens".into(),
-                    json!(event.queued.iter().map(|(t, c)| json!([t.as_ref(), c])).collect::<Vec<_>>()),
-                );
-            }
-            if !event.meanings.is_empty() {
-                let meanings: Map<String, Json> =
-                    event.meanings.iter().map(|(s, m)| (step_name(analysis, *s), json!(m.as_ref()))).collect();
-                record.insert("meanings".into(), Json::Object(meanings));
-            }
-            let named: Map<String, Json> = std::iter::once(event.name)
-                .chain(event.meanings.iter().map(|(s, _)| *s))
-                .map(|s| step_name(analysis, s))
-                .filter_map(|n| Some((n.clone(), json!(aliases.get(&n)?))))
-                .collect();
-            if !named.is_empty() {
-                record.insert("aliases".into(), Json::Object(named));
-            }
-            if let Some(state) = &event.state {
-                record.insert("state".into(), (**state).clone());
-            }
             record
         })
         .collect()

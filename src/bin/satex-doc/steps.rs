@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use satex::plugins::debug::Fields;
 use serde_json::Value;
 
 /// The most steps of a run and inside one command.
@@ -60,12 +61,8 @@ fn trace(file: &str, what: &str) -> Result<Arc<Vec<Value>>, String> {
     Ok(all)
 }
 
-fn text<'a>(r: &'a Value, key: &str) -> &'a str {
-    r[key].as_str().unwrap_or("")
-}
-
 fn num(r: &Value, key: &str) -> usize {
-    r[key].as_u64().unwrap_or(0) as usize
+    r.num(key) as usize
 }
 
 /// On one line of a film: a digit after `#` would read as an escape of Mermaid's.
@@ -86,7 +83,7 @@ fn meaning(text: &str) -> (String, bool) {
 
 /// The call as written: the name and the arguments it took.
 fn call(r: &Value) -> String {
-    let mut out = text(r, "name").to_string();
+    let mut out = r.text("name").to_string();
     for a in r["arguments"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         let _ = write!(out, "{{{a}}}");
     }
@@ -97,17 +94,17 @@ fn call(r: &Value) -> String {
 fn inner(steps: &[&Value], at: &str) -> String {
     let mut out = String::new();
     for r in steps {
-        let (stage, why) = match text(r, "step") {
+        let (stage, why) = match r.text("step") {
             "expand" => (3, "A macro like any other: its body takes its place."),
             "open-file" => (9, "The file is run from its first line on."),
             _ => (4, "Changes the state."),
         };
         let _ = writeln!(out, "inner {at} {stage}\nwhy {stage} {why}\nstep {}", num(r, "index")); // not prose
-        let _ = writeln!(out, "from {}:{}\nin {}", text(r, "file"), num(r, "line"), call(r)); // not prose
-        let to = match text(r, "step") {
-            "expand" => flat(text(r, "inserts")),
-            "define" => meaning(text(r, "detail")).0,
-            _ => flat(text(r, "detail")),
+        let _ = writeln!(out, "from {}:{}\nin {}", r.text("file"), num(r, "line"), call(r)); // not prose
+        let to = match r.text("step") {
+            "expand" => flat(r.text("inserts")),
+            "define" => meaning(r.text("detail")).0,
+            _ => flat(r.text("detail")),
         };
         if !to.is_empty() {
             let _ = writeln!(out, "to {to}");
@@ -122,7 +119,7 @@ fn inside(all: &[Value], from: usize, to: usize) -> Vec<&Value> {
     let start = all.partition_point(|r| num(r, "index") <= from);
     let depth = start.checked_sub(1).map_or(0, |i| num(&all[i], "depth"));
     let run = all[start..].iter().take_while(|r| num(r, "index") < to);
-    let told = |r: &&Value| matches!(text(r, "step"), "expand" | "define" | "branch" | "assign" | "open-file");
+    let told = |r: &&Value| matches!(r.text("step"), "expand" | "define" | "branch" | "assign" | "open-file");
     run.filter(|r| num(r, "depth") == depth + 1).filter(told).take(INSIDE).collect()
 }
 
@@ -130,12 +127,12 @@ fn inside(all: &[Value], from: usize, to: usize) -> Vec<&Value> {
 pub fn inside_of(spec: &str) -> Result<String, String> {
     let (file, at) = spec.split_once(' ').ok_or("inside: FILE LINE:COL")?;
     let all = trace(file, "--include-internal")?;
-    let own = |r: &&Value| text(r, "path") == file || text(r, "file") == file;
+    let own = |r: &&Value| r.text("path") == file || r.text("file") == file;
     let here = |r: &&Value| own(r) && format!("{}:{}", num(r, "line"), num(r, "col")) == at;
-    let first = all.iter().find(|r| here(r) && text(r, "step") == "expand").ok_or("inside: no call there")?;
+    let first = all.iter().find(|r| here(r) && r.text("step") == "expand").ok_or("inside: no call there")?;
     let from = num(first, "index");
     let next = all.iter().filter(own).map(|r| num(r, "index")).find(|&i| i > from + INSIDE).unwrap_or(usize::MAX);
-    let cols = format!("{at}-{}", num(first, "col") + text(first, "name").chars().count() - 1);
+    let cols = format!("{at}-{}", num(first, "col") + first.text("name").chars().count() - 1);
     let found = inside(&all, from, next);
     if found.is_empty() { Err(format!("inside: nothing runs inside {at}")) } else { Ok(inner(&found, &cols)) }
 }
@@ -147,14 +144,14 @@ pub fn film(file: &str) -> Result<String, String> {
     let all = trace(file, "--include-internal")?;
     let own: Vec<Value> = trace(file, "--state")?
         .iter()
-        .filter(|r| text(r, "path") == file && num(r, "line") > 0 && text(r, "step") != "close-file")
+        .filter(|r| r.text("path") == file && num(r, "line") > 0 && r.text("step") != "close-file")
         .cloned()
         .collect();
     // the records of one command: it is read, it decides, it defines
     let same = |a: &Value, b: &Value| {
         let place = |r: &Value| (num(r, "line"), num(r, "col"));
-        let near = num(b, "index") <= num(a, "index") + 2 || text(b, "step") == "open-file";
-        place(a) == place(b) && text(b, "step") != "execute" && near
+        let near = num(b, "index") <= num(a, "index") + 2 || b.text("step") == "open-file";
+        place(a) == place(b) && b.text("step") != "execute" && near
     };
     let steps: Vec<&[Value]> = own.chunk_by(same).collect();
     let mut out = format!(
@@ -174,15 +171,15 @@ pub fn film(file: &str) -> Result<String, String> {
         let (Some(first), Some(last)) = (step.first(), step.last()) else { continue };
         let (line, col) = (num(first, "line"), num(first, "col").max(1));
         let Some(read) = lines.get(line - 1) else { continue };
-        let kind = |k: &str| step.iter().find(|r| text(r, "step") == k);
+        let kind = |k: &str| step.iter().find(|r| r.text("step") == k);
         let (open, branch) = (kind("condition"), kind("branch"));
-        let undecided = open.is_some_and(|r| text(r, "detail") == "undecided");
-        let name = text(first, "name");
+        let undecided = open.is_some_and(|r| r.text("detail") == "undecided");
+        let name = first.text("name");
         // the next step of the document, past those inside this one
         let next = steps.get(k + 1).and_then(|s| s.first()).map_or(usize::MAX, |r| num(r, "index"));
         let here = inside(&all, num(last, "index"), next);
         let mut why: Vec<(usize, &str)> = Vec::new();
-        match text(first, "step") {
+        match first.text("step") {
             "expand" => why.push((3, "A macro: its body takes its place in the input.")),
             _ if branch.is_some() && !undecided => why.push((4, "A test. SaTeX knows the values it compares.")),
             _ if undecided => why.push((4, "A test.")),
@@ -202,9 +199,9 @@ pub fn film(file: &str) -> Result<String, String> {
             let _ = writeln!(out, "why {stage} {told}");
         }
         let _ = writeln!(out, "step {}\nin {}", num(first, "index"), call(first)); // not prose
-        let detail = branch.map_or("", |r| text(r, "detail"));
-        let to = match (text(first, "step"), undecided) {
-            ("expand", _) => flat(text(first, "inserts")),
+        let detail = branch.map_or("", |r| r.text("detail"));
+        let to = match (first.text("step"), undecided) {
+            ("expand", _) => flat(first.text("inserts")),
             (_, true) => format!("true or false? Now the arm for {}.", detail.rsplit(' ').next().unwrap_or(detail)),
             _ => flat(detail),
         };
@@ -213,23 +210,23 @@ pub fn film(file: &str) -> Result<String, String> {
         }
         let mut now: BTreeMap<(char, String), (String, bool)> =
             state.iter().filter(|((part, _), _)| *part == 'E').map(|(k, v)| (k.clone(), v.clone())).collect();
-        for d in step.iter().filter(|r| text(r, "step") == "define") {
-            now.insert(('E', flat(text(d, "name"))), meaning(text(d, "detail")));
+        for d in step.iter().filter(|r| r.text("step") == "define") {
+            now.insert(('E', flat(d.text("name"))), meaning(d.text("detail")));
         }
-        for d in step.iter().filter(|r| text(r, "step") == "assign") {
-            let value = text(d, "detail").rsplit("→ ").next().unwrap_or("").to_string();
-            now.insert(('E', flat(text(d, "name"))), (flat(&value), false));
+        for d in step.iter().filter(|r| r.text("step") == "assign") {
+            let value = d.text("detail").rsplit("→ ").next().unwrap_or("").to_string();
+            now.insert(('E', flat(d.text("name"))), (flat(&value), false));
         }
-        for d in step.iter().filter(|r| matches!(text(r, "step"), "define" | "assign")) {
-            let name = flat(text(d, "name"));
+        for d in step.iter().filter(|r| matches!(r.text("step"), "define" | "assign")) {
+            let name = flat(d.text("name"));
             latest.retain(|n| *n != name);
             latest.push(name);
         }
         let old = latest.len().saturating_sub(NAMES);
         latest.drain(..old);
         now.retain(|(part, name), _| *part != 'E' || latest.contains(name));
-        let (file, s) = (text(last, "file"), &last["state"]);
-        let place = |r: &Value| text(r, "at").strip_prefix(&format!("{file}:")).map(str::to_string);
+        let (file, s) = (last.text("file"), &last["state"]);
+        let place = |r: &Value| r.text("at").strip_prefix(&format!("{file}:")).map(str::to_string);
         let line_of = |at: &str| format!("line {}", at.split(':').next().unwrap_or(at));
         for g in s["groups"].as_array().into_iter().flatten() {
             if let Some(at) = place(g) {
@@ -243,7 +240,7 @@ pub fn film(file: &str) -> Result<String, String> {
                     (1, 2) => "false".into(),
                     (arm, arms) => format!("arm {} of {arms}", arm + 1),
                 };
-                now.insert(('C', format!("{} in {}", flat(text(c, "by")), line_of(&at))), (arm, true));
+                now.insert(('C', format!("{} in {}", flat(c.text("by")), line_of(&at))), (arm, true));
             }
         }
         let mode = s["mode"].as_array().and_then(|m| m.first()).and_then(Value::as_str);

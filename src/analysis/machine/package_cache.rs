@@ -2342,6 +2342,7 @@ impl Machine<'_> {
             reading_command: _,
             head_call: _,
             trace_full: _,
+            traced: _,
             started: _,
             step_depth: _,
             read_depth: _,

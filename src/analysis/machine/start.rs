@@ -456,6 +456,7 @@ impl<'a> Machine<'a> {
             main_depth: crate::engine::mode::Dim::ANY,
             wild: Wild::default(),
             trace_full: false,
+            traced: 0,
             checkpoints: Default::default(),
         }
     }

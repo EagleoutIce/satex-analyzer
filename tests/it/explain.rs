@@ -1548,3 +1548,12 @@ fn colors_read_as_color_names() {
     assert!(line("usage", "textcolor").starts_with(r"\textcolor{⟨color name⟩}"), "{text}");
     assert!(["colorlet", "color", "textcolor"].iter().all(|n| !line("types", n).contains("key")), "{text}");
 }
+
+/// A macro that calls itself on its own argument still takes that one argument: the recursive call
+/// `\cnt{\numexpr#1-1\relax}` is a use, no second parameter. u09 saw `takes 2` and `signature ms`.
+#[test]
+fn a_recursive_one_argument_macro_takes_one_argument() {
+    let analysis = analyze_kernel(r"\newcommand{\cnt}[1]{\ifnum#1>0 \cnt{\numexpr#1-1\relax}\fi}\cnt{2}");
+    let record = explain_one(&analysis, "cnt");
+    assert_eq!(record.get("takes"), Some(&json!({ "min": 1, "max": 1 })), "{record:?}");
+}

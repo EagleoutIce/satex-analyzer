@@ -61,6 +61,7 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("doc/src/wiki/queries.md.in", "doc/wiki/queries.md"),
     ("doc/src/wiki/configuration.md.in", "doc/wiki/configuration.md"),
     ("doc/src/wiki/lsp.md.in", "doc/wiki/lsp.md"),
+    ("doc/src/wiki/debugging.md.in", "doc/wiki/debugging.md"),
     ("doc/src/wiki/type-plugins.md.in", "doc/wiki/type-plugins.md"),
     ("doc/src/wiki/writing-type-plugins.md.in", "doc/wiki/writing-type-plugins.md"),
     ("doc/src/wiki/intellij.md.in", "doc/wiki/intellij.md"),
