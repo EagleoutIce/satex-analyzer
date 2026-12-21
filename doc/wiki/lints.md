@@ -205,14 +205,14 @@ An engine error can arise inside a package while the document's own call caused 
 
 ## Suppressing findings
 
-A comment in the document silences findings. Without codes it silences every rule, with codes (comma-separated) only those. `lint_off` in `satex.yaml` turns a rule off everywhere.
+A comment in the document silences findings. Without codes it silences every rule, with codes (separated by commas or spaces) only those. `lint_off` in `satex.yaml` turns a rule off everywhere.
 
 * `% satex-disable-next-line CODE,…` silences the next line.
 * `% satex-disable-line CODE,…` at the end of a line silences that line.
 * `% satex-disable CODE,…` … `% satex-enable CODE,…` silences a region.
 * `% satex-disable-file CODE,…` silences the whole file.
 
-They apply to every output format and to `--fix`. An unknown code is reported as `unknown-suppress-code`.
+They apply to every output format and to `--fix`. An unknown code is reported as `unknown-suppress-code`. Directives and magic comments are read only from real comments, never from verbatim text or `\verb`.
 
 `satex lint --style` lists the rules the project breaks so often that they may be its style, as an editor asks about them (`lints.style-prompt` in `satex.yaml`, see the [style prompt](lsp.md)).
 
