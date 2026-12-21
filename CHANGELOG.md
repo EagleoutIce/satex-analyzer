@@ -61,6 +61,10 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Pragmas in comments only.** A `%` inside verbatim or `\verb` could silence a file or set the engine, and a code list after `satex-disable` kept only its first code. [`ba444d3`](https://github.com/EagleoutIce/satex-analyzer/commit/ba444d3)
+- `fix` **Subfiles, import loads.** `subfiles` and `import` were offered for deletion though the document calls `\subfile` or `\import`. [`ba444d3`](https://github.com/EagleoutIce/satex-analyzer/commit/ba444d3)
+- `fix` **Includeonly references.** A reference into a chapter `\includeonly` leaves out was reported as undefined. [`ba444d3`](https://github.com/EagleoutIce/satex-analyzer/commit/ba444d3)
+- `perf` **Reference rules.** Hand-written reference checks are up to 290 times faster on big documents, duplicate bibliography entries up to 55 times. [`db45497`](https://github.com/EagleoutIce/satex-analyzer/commit/db45497)
 - `fix` **Fix loop.** `--fix` wrote a load after `\begin{document}` or above the class on a one-line preamble, and wrote the same line again each round. [`df91326`](https://github.com/EagleoutIce/satex-analyzer/commit/df91326)
 - `fix` **Tie list.** Dropping `\ref` from `conventions.ties.before` did not stop the `\ref` findings. [`df91326`](https://github.com/EagleoutIce/satex-analyzer/commit/df91326)
 - `perf` **Edits in arguments.** After an edit inside a macro's argument, the rest of the last run is reused once the run meets it again. [`c45c4fc`](https://github.com/EagleoutIce/satex-analyzer/commit/c45c4fc)
