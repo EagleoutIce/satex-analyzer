@@ -80,10 +80,10 @@ fn bin() -> String {
     if let Ok(bin) = std::env::var("SATEX_DOC_BIN") {
         return bin;
     }
+    // the satex beside satex-doc, which `current` builds when it is missing or stale
     std::env::current_exe()
         .ok()
         .and_then(|exe| Some(exe.parent()?.join(format!("satex{}", std::env::consts::EXE_SUFFIX))))
-        .filter(|bin| bin.exists())
         .map_or_else(|| "satex".to_string(), |bin| bin.display().to_string())
 }
 
@@ -328,9 +328,6 @@ fn types_picture() -> String {
 
 fn run(check: bool) -> Result<(), String> {
     let bin = bin();
-    if !Path::new(&bin).exists() {
-        return Err(format!("{bin} not found. Run `cargo build --release` first"));
-    }
     current(&bin)?;
     // A cold cache reports the kernel as interpreted, not cached, changing the text. One warm-up run settles it.
     let _ = Command::new(&bin).args(["cache", "-f", "samples/paper.tex"]).output();
