@@ -7,3 +7,4 @@ pub mod preview;
 pub mod query;
 pub mod rename;
 pub mod said;
+pub mod xref;

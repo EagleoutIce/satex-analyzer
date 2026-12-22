@@ -118,6 +118,7 @@ mod produces;
 mod profiles;
 mod progressive;
 mod quick_fixes;
+mod reference_learned_names;
 mod rename;
 mod roots;
 mod semantics;

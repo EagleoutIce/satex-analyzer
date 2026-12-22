@@ -1591,7 +1591,14 @@ fn written_after(report: &Report, character: char, at: Span) -> bool {
 }
 
 fn expl_syntax_left_on(report: &mut Report) {
-    if report.analysis.catcodes.get('_') != crate::engine::tex::Catcode::Letter {
+    // The kernel's own flag (`\ExplSyntaxOn` sets it), not the catcode of `_` a document may set alone.
+    use crate::engine::tex::{Meaning, RegKind};
+    let on = report
+        .analysis
+        .interner
+        .lookup("l__kernel_expl_bool")
+        .is_some_and(|sym| matches!(report.analysis.env.meaning(sym), Meaning::Register(RegKind::Char, 1)));
+    if !on {
         return;
     }
     report.add_at_end(

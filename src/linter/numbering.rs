@@ -11,6 +11,7 @@ use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan, Text};
 use crate::linter::text::View;
 use crate::linter::xref::label_text;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
+use crate::queries::xref::{Learned, Site, name_before, ref_sites};
 
 pub static RULES: &[Rule] = &[
     Rule {
@@ -284,74 +285,9 @@ struct Named {
     source: String,
 }
 
-/// The `\ref{label}` at `at`: the label and the column after its `}`.
-fn ref_at(line: &[char], at: usize) -> Option<(String, usize)> {
-    let head: Vec<char> = r"\ref{".chars().collect();
-    if line.get(at..at + head.len())? != head.as_slice() {
-        return None;
-    }
-    let close = at + head.len() + line[at + head.len()..].iter().position(|&c| c == '}')?;
-    Some((line[at + head.len()..close].iter().collect(), close + 1))
-}
-
-/// One `\ref{label}` typed in the document's own text.
-struct Site {
-    span: Span,
-    path: String,
-    /// The source line, and the columns (0-based) of the `\` and after the `}`.
-    line: Vec<char>,
-    at: usize,
-    end: usize,
-    label: String,
-}
-
-/// Every `\ref{label}` of the document's own files, once per place, in order.
-fn ref_sites(report: &Report) -> Vec<Site> {
-    let (analysis, view, edits) = (report.analysis(), report.text(), report.edits());
-    let mut spans: Vec<Span> = (analysis.facts.occurrences.iter())
-        .filter(|o| o.kind == OccKind::Ref && view.prose_at(o.span))
-        .map(|o| o.span)
-        .collect();
-    spans.sort_by_key(|s| (s.file, s.line, s.col));
-    spans.dedup();
-    spans
-        .into_iter()
-        .filter_map(|span| {
-            let (path, text) = edits.text(span.file)?;
-            let line: Vec<char> = text.line(span.line).chars().collect();
-            let at = span.col as usize - 1;
-            let (label, end) = ref_at(&line, at)?;
-            // The word before it decides: one set in math, code or
-            // typewriter type (`\texttt{see \ref{a}}`) is no prose.
-            let before = line[..at].iter().rposition(|c| !c.is_whitespace() && *c != '~');
-            let set = before.and_then(|k| view.at_span(Span { col: k as u32 + 1, ..span }));
-            if set.is_some_and(|i| !view.is_text(i)) {
-                return None;
-            }
-            Some(Site { span, path, line, at, end, label })
-        })
-        .collect()
-}
-
 /// LaTeX's sectioning units, outermost first (`\part` to `\subparagraph`).
 const SECTIONING: [&str; 7] =
     ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"];
-
-/// The name tied or spaced directly before column `at`: letters with an optional period, and where it starts.
-fn name_before(line: &[char], at: usize) -> Option<(usize, String)> {
-    let sep = at.checked_sub(1).filter(|&k| matches!(line[k], '~' | ' '))?;
-    let mut start = sep;
-    if start > 0 && line[start - 1] == '.' {
-        start -= 1;
-    }
-    let letters = start;
-    while start > 0 && line[start - 1].is_alphabetic() {
-        start -= 1;
-    }
-    let word: String = line[start..sep].iter().collect();
-    let odd = start > 0 && (line[start - 1].is_alphanumeric() || matches!(line[start - 1], '\\' | '@' | '_' | ':'));
-    (letters - start >= 2 && !odd).then_some((start, word))
-}
 
 fn unnumbered_label(report: &mut Report) {
     // References that print the number: all but the page's and the title's (`\pageref`, `\nameref`).
@@ -487,7 +423,7 @@ fn prefer_cleveref(report: &mut Report) {
     let all_counters: std::collections::BTreeSet<&str> =
         analysis.facts.defs.iter().filter_map(|d| analysis.interner.name(d.name).strip_prefix("c@")).collect();
     let mut found: Vec<Named> = Vec::new();
-    for Site { span, path, line, at, end, label } in ref_sites(report) {
+    for Site { span, path, line, at, end, label } in ref_sites(analysis, report.text(), &edits) {
         // After a plural name, `, ` `and~` or `or~` carry the list on.
         let joined = found.last_mut().filter(|n| {
             let gap: String = line.get(n.end..at).unwrap_or_default().iter().collect();
@@ -659,7 +595,9 @@ fn bare_reference(report: &mut Report) {
     let own = own_ref_commands(analysis, cleveref, &kinds);
     let mut last: Option<(Span, usize)> = None;
     let mut found = Vec::new();
-    for site in ref_sites(report) {
+    let sites = ref_sites(analysis, report.text(), &edits);
+    let learned = Learned::read(&sites, &counters);
+    for site in sites {
         let previous = last.replace((site.span, site.end));
         let Some(kind) = counters.get(site.label.as_str()) else { continue };
         if !has_name(analysis, cleveref, kind) {
@@ -678,6 +616,7 @@ fn bare_reference(report: &mut Report) {
         // (`Lemma~\ref` of a lemma that counts as a theorem).
         if name_before(&site.line, site.at).is_some_and(|(_, w)| {
             kinds.iter().any(|c| names_counter(analysis, cleveref, c, &w))
+                || learned.names(&w)
                 || label_envs.get(site.label.as_str()).is_some_and(|e| e.contains(&w.to_lowercase()))
         }) {
             continue;
@@ -749,7 +688,9 @@ fn reference_name_mismatch(report: &mut Report) {
     let rank = |c: &str| SECTIONING.iter().position(|s| *s == c);
     let appendix = macro_text(analysis, "appendixname");
     let mut found = Vec::new();
-    for site in ref_sites(report) {
+    let sites = ref_sites(analysis, report.text(), &report.edits());
+    let learned = Learned::read(&sites, &counters);
+    for site in sites {
         let Some(kind) = counters.get(site.label.as_str()).filter(|k| comparable.contains(&k.as_str())) else {
             continue;
         };
@@ -760,17 +701,23 @@ fn reference_name_mismatch(report: &mut Report) {
         let appendix_word = appendix.as_deref().is_some_and(|a| crate::linter::xref::names(a, &word));
         let said = match appendix_word && matches!(kind.as_str(), "section" | "chapter") {
             true => Some("appendix"),
-            false => comparable.iter().copied().find(|c| names_counter(analysis, cleveref, c, &word)),
+            false => comparable
+                .iter()
+                .copied()
+                .find(|c| names_counter(analysis, cleveref, c, &word))
+                .or_else(|| learned.kind_elsewhere(&word, site.span).filter(|k| comparable.contains(k))),
         };
+        let from_counter = appendix_word || comparable.iter().any(|c| names_counter(analysis, cleveref, c, &word));
         let Some(said) = said else { continue };
         // A deeper unit may go by the general word: a subsection is a section.
         let general = matches!(said, "section" | "subsection") && rank(said) < rank(kind);
-        if general {
+        // A learned word of the label's own kind says nothing against it.
+        if general || (!from_counter && said == kind.as_str()) {
             continue;
         }
-        found.push((site, start, word, said, kind.clone()));
+        found.push((site, start, word, said, kind.clone(), from_counter));
     }
-    for (site, start, word, said, kind) in found {
+    for (site, start, word, said, kind, names_it) in found {
         let right = kind_name(analysis, cleveref, &kind, &word);
         let a = if said.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
         let message = format!("`{word}` names {a} {said}, but `{}` labels a {kind}", site.label);
@@ -780,8 +727,13 @@ fn reference_name_mismatch(report: &mut Report) {
             end: Pos::new(site.span.line, (start + word.chars().count()) as u32 + 1),
             replacement: right.clone(),
         };
-        let fix = Fix::new(format!("write `{right}`"), Applicability::Unsafe, Some(vec![edit]));
         let at = Span { col: start as u32 + 1, ..site.span };
+        // A word only learned from the document may be no name at all: report it, never rewrite it.
+        if !names_it {
+            report.add(at, "mismatch", message, None);
+            continue;
+        }
+        let fix = Fix::new(format!("write `{right}`"), Applicability::Unsafe, Some(vec![edit]));
         report.add_fix(at, "mismatch", message, fix);
     }
 }

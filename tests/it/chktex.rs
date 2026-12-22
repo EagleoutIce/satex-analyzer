@@ -2808,3 +2808,25 @@ fn a_math_accent_is_not_suggested_as_an_operator() {
         findings(&doc.analysis, "math-operator-name")
     );
 }
+
+/// Intuition: a document that ties a word to its references (`Abschnitt~\ref`) names the kind with that word, in any
+/// language, so no `\sectionname` has to exist. A word tied to labels of two kinds (`siehe~\ref`) names none, and a
+/// document that never ties anything still has its bare references reported. Bug pinned: `Abschnitt~\ref` under
+/// ngerman was reported bare, as babel defines no `\sectionname`.
+#[test]
+fn a_word_the_document_ties_to_its_references_names_their_kind() {
+    let head = "\\documentclass{article}\n\\usepackage[ngerman]{babel}\n\\begin{document}\n\\section{A}\\label{a}\n\\begin{table}\\caption{T}\\label{t}\\end{table}\n";
+    let run = |name: &str, body: &str| {
+        let source = format!("{head}{body}\n\\end{{document}}\n");
+        let doc = on_disk(name, &source, true)?;
+        Some(findings(&doc.analysis, "bare-reference"))
+    };
+    let Some(tied) = run("tied-name", "Siehe Abschnitt~\\ref{a} und Abschnitt \\ref{a}.") else { return };
+    assert!(tied.is_empty(), "{tied:?}");
+    let untied = run("untied-name", "Siehe Abschnitt \\ref{a}.").unwrap();
+    assert_eq!(untied.len(), 1, "{untied:?}");
+    let both = run("both-kinds", "Siehe~\\ref{a} und siehe~\\ref{t}, siehe \\ref{a}.").unwrap();
+    assert_eq!(both.len(), 3, "{both:?}");
+    let english = run("english-tied", "See Section~\\ref{a}, Section \\ref{a}.").unwrap();
+    assert!(english.is_empty(), "{english:?}");
+}

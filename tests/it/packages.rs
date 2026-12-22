@@ -734,3 +734,18 @@ fn an_error_of_what_the_file_expects_is_not_the_file_s() {
     let made_up: Vec<_> = found.iter().filter(|f| f["file"] != "mine.sty").collect();
     assert!(made_up.is_empty(), "{made_up:?}");
 }
+
+/// Intuition: `expl-syntax-left-on` judges the kernel's own `\ExplSyntaxOn` flag at the run's end. A lone
+/// `\catcode`\_=11` leaves `_` a letter without expl3 syntax on, which `catcode-left-changed` already reports. Bug
+/// pinned: the rule read the catcode of `_` and blamed `\ExplSyntaxOn` for it.
+#[test]
+fn a_lone_underscore_catcode_is_no_expl_syntax() {
+    let run = |body: &str| {
+        let analysis = analyze(&format!("\\documentclass{{article}}\n{body}\n\\begin{{document}}x\\end{{document}}"));
+        let findings = satex::linter::lint(&analysis);
+        findings.iter().filter_map(|f| f["code"].as_str().map(str::to_string)).collect::<Vec<_>>()
+    };
+    assert!(!run("\\catcode`\\_=11").contains(&"expl-syntax-left-on".to_string()));
+    assert!(run("\\ExplSyntaxOn").contains(&"expl-syntax-left-on".to_string()));
+    assert!(!run("\\ExplSyntaxOn\\ExplSyntaxOff").contains(&"expl-syntax-left-on".to_string()));
+}
