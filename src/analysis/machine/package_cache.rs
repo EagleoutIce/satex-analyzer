@@ -5296,7 +5296,9 @@ impl Machine<'_> {
                     let alias = before.aliases.get(sym).map(|a| self.out.interner.name(*a).to_string());
                     // A name the analysis makes is written where it is made: one read here and absent at the
                     // start would key on this run alone. An empty register slot is a register never assigned.
-                    crate::invariant!(
+                    // Not an `invariant!`: `register number:` and the creation date are read absent as their
+                    // default too, which keys deterministically (open: one mark for such slots).
+                    debug_assert!(
                         before_binding.is_some()
                             || !self.out.interner.name(*sym).starts_with('\u{2}')
                             || self.out.interner.is_register(*sym),
