@@ -250,6 +250,11 @@ impl<'a> View<'a> {
         !self.site(span).is_some_and(|(m, _)| m.is_known() && m.meets(Modes::ANY_MATH))
     }
 
+    /// The commands the run read at a source position of the document.
+    pub fn commands_at(&self, span: Span) -> &[crate::engine::tex::Sym] {
+        self.site(span).map_or(&[], |(_, names)| names)
+    }
+
     /// The mode and names of the first command at a source position. Tokens from templates or packages share positions.
     fn site(&self, span: Span) -> Option<&(Modes, Vec<crate::engine::tex::Sym>)> {
         let sites = self.sites.get_or_init(|| {

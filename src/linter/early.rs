@@ -62,6 +62,7 @@ fn occurrence(kind: OccKind, key: &str, detail: Option<&str>, span: Span) -> Occ
         section: None,
         // The sketch follows one path, so the run's findings replace its own.
         certain: true,
+        arg: None,
     }
 }
 

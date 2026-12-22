@@ -142,6 +142,13 @@ conventions:  # how TeX is usually written, where the text alone does not say
       #! affects: output
       #! example: `abbreviations: [Dr., Fig., e.g., i.e.]`
       #! example: `Dr. Smith` then asks for `Dr.\ Smith`
+    bare: ['\ref']  # references that set the number alone, asked only where the run kept no text to tell
+      #! affects: output
+      #! example: `bare+: ['\zref']`
+    learned: 2  # references by number one word must stand before to count as the document's name for their kind
+      #! affects: output
+      #! example: `learned: 3`
+      #! range: 1..100
   quotes:  # how quotation marks are written
     english: [english, american, USenglish, canadian, british, UKenglish, australian, newzealand]  # babel's names of the languages that quote with `` and ''
       #! affects: output
@@ -200,6 +207,9 @@ conventions:  # how TeX is usually written, where the text alone does not say
       #! affects: output
       #! example: `numbers: 3`
       #! range: 1..100
+    plain_rules: ['\hline']  # commands whose rule across a table booktabs replaces, and commands that come down to them
+      #! affects: output
+      #! example: `plain_rules+: ['\hhline']`
   math:  # how math is written
     tags: [notag, nonumber, tag]  # commands that say whether a display line is numbered
       #! affects: output

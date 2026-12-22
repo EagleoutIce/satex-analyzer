@@ -232,6 +232,10 @@ pub struct Occurrence {
     /// per line. An error that tokens stored earlier raise later (a key list `\pgfkeys` runs at the group's
     /// end) points back there.
     pub written: Box<[Span]>,
+    /// Where the call's own text spells the key, at or after `span`: its first character and the delimiter
+    /// closing the argument the run read it from. `None` for a key the text does not spell (built in a macro body).
+    #[serde(default)]
+    pub arg: Option<(Span, Span)>,
 }
 
 /// A number and the letters set right after it, as the run typeset them
@@ -459,7 +463,8 @@ pub struct Text {
     /// Character ranges (start, end) set in an `\insert` (a footnote's text): the page
     /// places them at its foot, not where they were set.
     pub inserts: Vec<(u32, u32)>,
-    /// Rules set between characters (tex.web § 463): the characters before each, its kind, its source,
+    /// Rules set between characters (tex.web § 463): the characters before each, its kind, where the document
+    /// asks for it (the rule's own token typed there, else the call in its file that led to it),
     /// and the [`Text::align`] marks before it (orders a `\bottomrule` before its alignment's end).
     pub rules: Vec<(u32, Rule, Span, u32)>,
     /// Alignment parts (`\halign`, a `tabular`), `\hbox to` boxes and leaders in the line, as the characters before each.
@@ -851,12 +856,13 @@ impl Placed for Diagnostic {
 
 impl Placed for Occurrence {
     fn places(&mut self, f: &mut dyn FnMut(&mut Span)) {
-        let Occurrence { span, expanded, call, site, written, .. } = self;
+        let Occurrence { span, expanded, call, site, written, arg, .. } = self;
         (std::iter::once(span)
             .chain(expanded)
             .chain(written.iter_mut())
             .chain(call.iter_mut().chain(site).map(|c| &mut c.1)))
-        .for_each(f);
+        .for_each(&mut *f);
+        arg.iter_mut().flat_map(|(a, b)| [a, b]).for_each(f);
     }
 }
 

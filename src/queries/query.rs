@@ -3308,10 +3308,13 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
     let mut out = String::new();
     let mut origin = Vec::new();
     let mut current: Option<FileId> = None;
+    let alone = analysis.settings.slice.standalone && !frame.class.is_empty();
+    let stand_ins = if alone { stand_ins(analysis, &texts) } else { Default::default() };
     for (_, file, number) in chunks {
         let Some(line) = texts.get(&file).and_then(|t| t.get(number as usize - 1)) else {
             continue;
         };
+        let line = stand_ins.get(&(file, number)).unwrap_or(line);
         if current != Some(file) && file != analysis.main_file {
             let _ = writeln!(out, "%% from {}", analysis.file_name(file));
             origin.push(None);
@@ -3320,7 +3323,7 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
         let _ = writeln!(out, "{line}");
         origin.push(Some((analysis.file_name(file).to_string(), number)));
     }
-    if !analysis.settings.slice.standalone || frame.class.is_empty() {
+    if !alone {
         return (out, origin);
     }
     let out = standalone(analysis, &out, &lines);
@@ -3358,10 +3361,9 @@ fn whole_inputs(
 }
 
 /// `slice.standalone`: the reconstruction as one file compiling in an empty directory. Local files go
-/// in front as `filecontents*`; each graphic becomes `example-image` with the original's bounding box.
+/// in front as `filecontents*`; [`stand_ins`] has swapped the graphics.
 fn standalone(analysis: &Analysis, text: &str, inlined: &BTreeMap<FileId, BTreeSet<u32>>) -> String {
     let main = Path::new(analysis.file_name(analysis.main_file));
-    let main_dir = main.parent().unwrap_or_else(|| Path::new(""));
     let root = std::fs::canonicalize(main).ok().and_then(|p| Some(p.parent()?.to_path_buf())).unwrap_or_default();
     let local = |path: &Path| !analysis.distribution.roots.iter().any(|root| path.starts_with(root));
     let written =
@@ -3389,15 +3391,46 @@ fn standalone(analysis: &Analysis, text: &str, inlined: &BTreeMap<FileId, BTreeS
             contents.trim_end().to_string() + "\n"
         );
     }
-    let graphic = Regex::new(r"\\includegraphics(\*?)\s*(?:\[([^\]]*)\])?\s*\{([^{}]*)\}").expect("a valid pattern");
-    let body = graphic.replace_all(text, |c: &regex::Captures| {
-        let options = c.get(2).map_or("", |m| m.as_str());
-        match example_image(main_dir, &c[3], options) {
-            Some(options) => format!("\\includegraphics{}[{options}]{{example-image}}", &c[1]),
-            None => c[0].to_string(),
-        }
-    });
-    head + &body
+    head + text
+}
+
+/// The lines of `texts` with each graphic the run placed swapped for `example-image`, where its call spells the
+/// file ([`Occurrence::arg`]). A command of the installation gets the original's size in the options before the
+/// file. One the document defines takes arguments of its own, so only its file changes.
+fn stand_ins(analysis: &Analysis, texts: &BTreeMap<FileId, Vec<String>>) -> HashMap<(FileId, u32), String> {
+    let main = Path::new(analysis.file_name(analysis.main_file));
+    let main_dir = main.parent().unwrap_or_else(|| Path::new(""));
+    let own = |name: Sym| analysis.facts.defs.iter().any(|d| d.name == name && analysis.project_file(d.span.file));
+    let mut graphics: Vec<(Span, Span)> = (analysis.facts.occurrences.iter())
+        .filter(|o| o.kind == OccKind::Graphics)
+        .filter_map(|o| o.arg.filter(|(at, close)| at.line == close.line))
+        .collect();
+    // Last first: an edit moves nothing before it.
+    graphics.sort_by_key(|g| std::cmp::Reverse((g.0.file, g.0.line, g.0.col)));
+    graphics.dedup();
+    let mut out: HashMap<(FileId, u32), String> = HashMap::default();
+    for (at, close) in graphics {
+        let Some(line) = texts.get(&at.file).and_then(|t| t.get(at.line as usize - 1)) else { continue };
+        let line = out.entry((at.file, at.line)).or_insert_with(|| line.clone());
+        let chars: Vec<char> = line.chars().collect();
+        let (from, to) = (at.col as usize - 1, close.col as usize - 1);
+        let (Some(file), Some(rest)) = (chars.get(from..to), chars.get(to..)) else { continue };
+        let (file, rest): (String, String) = (file.iter().collect(), rest.iter().collect());
+        // The call as written before the file's argument: its command, a star, the options.
+        let before: String = chars[..from.saturating_sub(1)].iter().collect();
+        let call = before.trim_end();
+        let (call, options) = match call.strip_suffix(']').and_then(|c| c.rsplit_once('[')) {
+            Some((call, options)) => (call.trim_end(), options),
+            None => (call, ""),
+        };
+        let name = call.trim_end_matches('*').rsplit_once('\\').map_or("", |n| n.1);
+        let Some(sized) = example_image(main_dir, &file, options) else { continue };
+        *line = match analysis.interner.lookup(name).filter(|n| !name.is_empty() && !own(*n)) {
+            Some(_) => format!("{call}[{sized}]{{example-image{rest}"),
+            None => format!("{before}{{example-image{rest}"),
+        };
+    }
+    out
 }
 
 /// The options that draw `example-image` as large as `file` with `options`:

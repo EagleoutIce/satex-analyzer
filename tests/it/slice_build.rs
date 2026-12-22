@@ -626,6 +626,21 @@ fn a_standalone_slice_compiles_in_an_empty_directory() {
     run_all(&[graphic, input]);
 }
 
+/// Intuition: a graphic is what the run placed, under any command, and its stand-in goes where the call spells
+/// the file. Bug pinned: the text was searched for `\includegraphics{`, so a command of the document kept its
+/// file, which an empty directory does not hold.
+#[test]
+fn a_standalone_slice_swaps_a_graphic_under_any_command() {
+    if !crate::support::installed() {
+        return;
+    }
+    const OWN: &str = "\\documentclass{article}\n\\usepackage{graphicx}\n\\newcommand\\fig[1]{\\includegraphics[width=3cm]{#1}}\n\\begin{document}\n\\sbox0{\\fig{pic}}\n\\typeout{SATEX<a|\\the\\wd0|SATEX}\n\\end{document}\n";
+    let directory = scratch("standalone-own-graphic");
+    std::fs::write(directory.join("pic.pdf"), tiny_pdf(200, 50)).unwrap();
+    let text = sliced(&Case::new("standalone-own-graphic", "pdflatex", OWN, line_of(OWN, OPEN)), &directory);
+    assert!(text.contains("\\fig{example-image}") && !text.contains("{pic}"), "{text}");
+}
+
 /// `slice --out` on nothing fails and says why, which the playground's Slice shows.
 #[test]
 fn an_empty_slice_with_out_fails_with_its_reason() {

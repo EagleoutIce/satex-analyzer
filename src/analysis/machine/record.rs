@@ -531,7 +531,12 @@ impl<'a> Machine<'a> {
         if seen.is_some() {
             return seen;
         }
-        let context = crate::analysis::observe::OccContext { written, ..self.occurrence_context() };
+        // A file the call names stands in its text.
+        let context = match (kind, self.file_call) {
+            (OccKind::Graphics, Some((_, call))) => crate::analysis::observe::call_context(self, call),
+            _ => self.occurrence_context(),
+        };
+        let context = crate::analysis::observe::OccContext { written, ..context };
         let node = self.occurrence_in(kind, key, detail, span, &context);
         Some(node)
     }
@@ -565,6 +570,7 @@ impl<'a> Machine<'a> {
             section: self.section.clone(),
             certain: self.exact(),
             written: Box::default(),
+            parts: Default::default(),
         }
     }
 
@@ -591,6 +597,7 @@ impl<'a> Machine<'a> {
         }
         self.out.facts.occurrences.push(Occurrence {
             kind,
+            arg: context.arg(&key, span),
             key,
             detail,
             span,

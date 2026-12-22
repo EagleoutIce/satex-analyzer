@@ -228,21 +228,26 @@ impl Scan {
     /// A balanced `{…}`, after the spaces TeX skips before an argument.
     pub fn group(&mut self) -> Option<Group> {
         self.skip_spaces();
-        let open = self.advance()?;
-        if !matches!(open.tok, Tok::Chr(_, Catcode::Begin)) {
+        if !self.peek().is_some_and(|l| matches!(l.tok, Tok::Chr(_, Catcode::Begin))) {
             return None;
         }
+        let open = self.advance()?;
         self.until(open, |_, _| false)
     }
 
     /// `[…]` when one follows, the way `\@ifnextchar[` looks for it.
     pub fn optional(&mut self) -> Option<Group> {
+        self.delimited('[', ']')
+    }
+
+    /// `open … close` when `open` follows.
+    pub fn delimited(&mut self, open: char, close: char) -> Option<Group> {
         self.skip_spaces();
-        if !self.peek_is('[', Catcode::Other) {
+        if !self.peek_is(open, Catcode::Other) {
             return None;
         }
         let open = self.advance()?;
-        self.until(open, |tok, depth| depth == 0 && tok == Tok::Chr(']', Catcode::Other))
+        self.until(open, |tok, depth| depth == 0 && tok == Tok::Chr(close, Catcode::Other))
     }
 
     pub fn star(&mut self) -> bool {

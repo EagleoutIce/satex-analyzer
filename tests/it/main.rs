@@ -151,6 +151,7 @@ mod umath;
 mod units;
 mod updates;
 mod user_settings;
+mod uses;
 mod warm;
 mod write_set;
 mod xref;

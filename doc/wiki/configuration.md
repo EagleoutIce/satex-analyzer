@@ -223,11 +223,14 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `conventions.signatures.w` | `"an argument read to a delimiter of its own"` |  |
 | `conventions.signatures.x` | `"a token list expanded fully, as \\edef does"` |  |
 | `conventions.tables.numbers` | `2` | numbers a column needs to count as a column of numbers |
+| `conventions.tables.plain_rules` | `["\\hline"]` | commands whose rule across a table booktabs replaces, and commands that come down to them |
 | `conventions.tables.unit_length` | `6` | longest unit after a number in a cell |
 | `conventions.ties.abbreviations` | `[]` | abbreviations whose period ends no sentence, whatever follows, so they want \ after them |
+| `conventions.ties.bare` | `["\\ref"]` | references that set the number alone, asked only where the run kept no text to tell |
 | `conventions.ties.before` | `["\\ref", "\\pageref", "\\eqref", "\\cite"]` | commands a tie belongs in front of |
 | `conventions.ties.footnote` | `["\\footnote", "\\footnotemark"]` | footnote commands, which no space may stand in front of either |
 | `conventions.ties.hard` | `["~", "\\nobreakspace"]` | what sets a hard space, so two in a row are reported |
+| `conventions.ties.learned` | `2` | references by number one word must stand before to count as the document's name for their kind |
 | `conventions.ties.naming` | `["\\cref", "\\Cref", "\\crefrange", "\\Crefr…` | references that set the name in front of the number themselves, so no tie goes before them |
 | `conventions.ties.unspaced` | `["\\index"]` | commands no space may stand in front of, beside \label |
 | `conventions.units.legacy` | `"SI"` | the older name of quantity, used where only it is defined |

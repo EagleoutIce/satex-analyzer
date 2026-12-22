@@ -473,6 +473,35 @@ pub struct OccContext {
     pub certain: bool,
     /// [`Occurrence::written`].
     pub written: Box<[Span]>,
+    /// The braced and bracketed parts of the call's own text, as far as it was read ([`call_parts`]).
+    #[serde(default)]
+    pub parts: std::rc::Rc<[Part]>,
+}
+
+/// A braced or bracketed part of a call's text, or a member of its list: where it starts, and the delimiter closing
+/// its argument.
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Part {
+    text: String,
+    at: Span,
+    close: Span,
+}
+
+impl AsRef<str> for Part {
+    fn as_ref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl OccContext {
+    /// [`Occurrence::arg`](crate::analysis::facts::Occurrence::arg) of `key` at `from`. A file's name may gain
+    /// its extension on the way (`pic` for `pic.png`).
+    pub fn arg(&self, key: &str, from: Span) -> Option<(Span, Span)> {
+        let place = |p: &Part| (p.at.line, p.at.col);
+        let spells = |p: &&Part| p.text == key || key.strip_prefix(p.text.as_str()).is_some_and(|e| e.starts_with('.'));
+        let found = self.parts.iter().filter(|p| p.at.file == from.file && place(p) >= (from.line, from.col));
+        found.filter(spells).min_by_key(|p| (p.text != key, place(p))).map(|p| (p.at, p.close))
+    }
 }
 
 /// The element biber reads a database from in the `.bcf`.
@@ -494,8 +523,6 @@ pub struct WrittenLine {
     /// The braced texts of a command the document wrote to another file through this line, each
     /// where that command stands (`\label{k}` of a margin note), if the call's own text has it.
     carried: Vec<(String, Option<Span>)>,
-    /// The contents of the writing call's own braced arguments.
-    parts: std::rc::Rc<[String]>,
     defined: Vec<String>,
     span: Span,
     context: OccContext,
@@ -575,8 +602,6 @@ impl NameRead {
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NameRead {
     pub(crate) name: crate::engine::tex::Sym,
-    /// The contents of the call's braced arguments.
-    parts: std::rc::Rc<[String]>,
     call: crate::engine::tex::Sym,
     span: Span,
     /// Where the read's occurrence stands ([`Machine::own_site`]).
@@ -665,16 +690,22 @@ pub(crate) fn key_name(m: &mut Machine, sym: crate::engine::tex::Sym) {
     if !m.own_file(span.file) {
         return;
     }
-    let parts = call_parts(m, span);
+    let context = call_context(m, span);
     let name = m.name(sym).to_string();
-    let Some((key, _, _)) = within(&name, &parts).filter(|(_, p, s)| !p.is_empty() || !s.is_empty()) else { return };
-    let context = m.occurrence_context();
+    let Some((key, _, _)) = within(&name, &context.parts).filter(|(_, p, s)| !p.is_empty() || !s.is_empty()) else {
+        return;
+    };
     m.key_names.push((name, key, call, span, context));
+}
+
+/// [`Machine::occurrence_context`] with the parts of the call at `span`.
+pub(crate) fn call_context(m: &mut Machine, span: Span) -> OccContext {
+    OccContext { parts: call_parts(m, span), ..m.occurrence_context() }
 }
 
 /// What the call at `span` in a document file was given: the contents of
 /// its braced arguments, so far as it has read them.
-fn call_parts(m: &mut Machine, span: Span) -> std::rc::Rc<[String]> {
+fn call_parts(m: &mut Machine, span: Span) -> std::rc::Rc<[Part]> {
     if !m.own_file(span.file) {
         return std::rc::Rc::from([]);
     }
@@ -685,16 +716,23 @@ fn call_parts(m: &mut Machine, span: Span) -> std::rc::Rc<[String]> {
     {
         return parts.clone();
     }
-    let parts: std::rc::Rc<[String]> = argument_parts(&mouth.since(span.line, span.col)).into();
+    let parts: std::rc::Rc<[Part]> = argument_parts(&mouth.since(span.line, span.col), span).into();
     m.call_parts = Some((span, here, parts.clone()));
     parts
 }
 
 /// The contents of the braced groups and bracketed options in `text`, at every depth: a key in an
 /// argument's argument (`\textbf{see \ref{a}}`) or an option (`\hyperref[a]{text}`) is a part too.
-fn argument_parts(text: &str) -> Vec<String> {
+fn argument_parts(text: &str, call: Span) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut open: Vec<(char, usize)> = Vec::new();
+    // where each byte of `text` stands
+    let mut places = Vec::with_capacity(text.len());
+    let mut here = call;
+    for c in text.chars() {
+        places.extend(std::iter::repeat_n(here, c.len_utf8()));
+        here = if c == '\n' { Span::new(call.file, here.line + 1, 1) } else { Span { col: here.col + 1, ..here } };
+    }
     for (at, c) in text.char_indices() {
         match c {
             '{' | '[' => open.push((c, at + 1)),
@@ -708,32 +746,39 @@ fn argument_parts(text: &str) -> Vec<String> {
                 if let Some((_, start)) = open.drain(depth..).next() {
                     // a list's members are parts too (`\cref{a,b}`)
                     let part = &text[start..at];
-                    parts.extend(part.split(',').chain([part]).map(|p| p.trim().to_string()));
+                    let members =
+                        part.split(',').scan(start, |from, m| Some((std::mem::replace(from, *from + m.len() + 1), m)));
+                    for (from, member) in members.chain([(start, part)]) {
+                        let lead = member.len() - member.trim_start().len();
+                        let text = member.trim().to_string();
+                        parts.push(Part { text, at: places[from + lead], close: places[at] });
+                    }
                 }
             }
             _ => {}
         }
     }
-    parts.retain(|p| !p.is_empty() && !p.contains(['{', '}', '\\']));
-    parts.sort();
-    parts.dedup();
+    parts.retain(|p| !p.text.is_empty() && !p.text.contains(['{', '}', '\\']));
+    parts.sort_by(|a, b| (&a.text, a.at.line, a.at.col).cmp(&(&b.text, b.at.line, b.at.col)));
+    parts.dedup_by(|a, b| a.text == b.text && a.at == b.at);
     parts
 }
 
 /// The argument a name is made of, whole and bounded by what is not a
 /// letter or digit, and the shape around it: the one that leaves least.
-fn within(name: &str, args: &[String]) -> Option<(String, String, String)> {
+fn within<S: AsRef<str>>(name: &str, args: &[S]) -> Option<(String, String, String)> {
     args.iter()
-        .filter(|a| !a.is_empty() && a.len() < name.len())
+        .map(AsRef::as_ref)
+        .filter(|a: &&str| !a.is_empty() && a.len() < name.len())
         .filter_map(|a| {
-            name.match_indices(a.as_str())
+            name.match_indices(a)
                 .map(|(at, _)| at)
                 .find(|&at| {
                     let (before, after) = (&name[..at], &name[at + a.len()..]);
                     !before.ends_with(|c: char| c.is_alphanumeric())
                         && !after.starts_with(|c: char| c.is_alphanumeric())
                 })
-                .map(|at| (a.clone(), name[..at].to_string(), name[at + a.len()..].to_string()))
+                .map(|at| (a.to_string(), name[..at].to_string(), name[at + a.len()..].to_string()))
         })
         .min_by_key(|(_, p, s)| p.len() + s.len())
 }
@@ -753,9 +798,9 @@ pub fn read_sym(m: &mut Machine, name: crate::engine::tex::Sym) {
     let Some((call, span)) = m.file_call else { return };
     let recent = m.name_reads.list.iter().rev().take(8).any(|r| r.name == name && r.span == span);
     if !recent {
-        let context = m.occurrence_context();
+        let context = call_context(m, span);
         let site = m.own_site(span);
-        let read = NameRead { name, parts: call_parts(m, span), call, span, site, context };
+        let read = NameRead { name, call, span, site, context };
         m.name_reads.push(read);
     }
 }
@@ -962,7 +1007,7 @@ pub(crate) fn shipped_later(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
 /// A written line, run where its file is read back: the kernel state at
 /// `\begin{document}`. A line an argument carries (`\@writefile{toc}{\contentsline…}`) is written onward.
 fn line(m: &mut Machine, tokens: &[Token], span: Span) {
-    let context = m.occurrence_context();
+    let context = call_context(m, span);
     let Some((head, mut at)) = head(m, tokens) else {
         // Text, not a command: the element contents of an XML file.
         let text = m.text_of(tokens);
@@ -980,7 +1025,6 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
             args,
             keys: Vec::new(),
             carried: Vec::new(),
-            parts: std::rc::Rc::from([]),
             defined: Vec::new(),
             span,
             context,
@@ -1061,14 +1105,12 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
             m.out.facts.label_counters.push((key.clone(), counter, restyled));
         }
     }
-    let parts = call_parts(m, span);
     m.written_lines.push(WrittenLine {
         head,
         elements: Vec::new(),
         args,
         keys,
         carried,
-        parts,
         defined,
         span,
         context,
@@ -1319,10 +1361,10 @@ fn families(
         touch(lines[*i].span, key, (shapes[*at].0.clone(), shapes[*at].1.clone()));
     }
     for read in reads {
-        for part in read.parts.iter().filter(|part| own.contains(part.as_str())) {
+        for part in read.context.parts.iter().filter(|part| own.contains(part.text.as_str())) {
             let hit = within(m.name(read.name), std::slice::from_ref(part)).map(|(_, p, s)| (p, s));
             if let Some(shape) = hit.filter(|shape| known.contains(shape)) {
-                touch(read.span, part, shape);
+                touch(read.span, &part.text, shape);
             }
         }
     }
@@ -1527,7 +1569,7 @@ pub fn relate(m: &mut Machine) {
         let again = !running(&key, &shape) && first_shapes.contains(&(key.clone(), shape.clone()));
         let kind = if again || first(&key, &shape).is_some_and(|f| f.0 == line.span) {
             if shapes[at].3.is_some() { OccKind::BibItem } else { OccKind::Label }
-        } else if line.parts.contains(&key) {
+        } else if line.context.parts.iter().any(|p| p.text == key) {
             use_kind(&key, &shape)
         } else {
             continue;
@@ -1585,7 +1627,8 @@ pub fn relate(m: &mut Machine) {
             // A declared key is told by the shape alone: a body that builds it (`\\ref{sec:#1}` in
             // `\\body{1}`) does not spell it in the file. An undeclared one must stand in the call;
             // only a key a written line declares is read by code that walks them all (acro's `\\begin{document}`).
-            let told = first(key, shape).is_some_and(|f| !f.1) || read.parts.iter().any(|part| part == key);
+            let told =
+                first(key, shape).is_some_and(|f| !f.1) || read.context.parts.iter().any(|part| part.text == key);
             (!key.is_empty() && told).then(|| (key.to_string(), first(key, shape), *run))
         });
         let Some((key, declared, run)) = key else { continue };
@@ -1973,7 +2016,15 @@ pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Opt
         true => crate::analysis::facts::Rule::Vertical,
         false => crate::analysis::facts::Rule::Horizontal,
     };
-    let site = m.call_site(span);
+    // Where the document asks for it: the rule's own token typed there, else the call of the file that led to it.
+    let (here, place) = (m.call_site(span), |s: Span| (s.line, s.col));
+    let call = m.file_call.map(|c| c.1).filter(|c| m.own_file(c.file));
+    let typed = here.file == span.file && place(span) < place(here);
+    let site = match call {
+        Some(call) if !typed || call.file == span.file && place(span) < place(call) => call,
+        _ if typed => span,
+        _ => here,
+    };
     let text = &mut m.out.facts.text;
     let (at, marks) = (text.at.len() as u32, text.align.len() as u32);
     if text.rules.len() < m.cfg.limits.facts && !text.rules.ends_with(&[(at, kind, site, marks)]) {

@@ -111,21 +111,27 @@ fn tables(report: &Report) -> Vec<Table> {
     let analysis = report.analysis();
     let view = report.text();
     let mut out = Vec::new();
+    // Where the run set a rule across, and which of those commands come down to a plain one.
+    let across = |r: &&(u32, crate::analysis::facts::Rule, Span, u32)| r.1 == crate::analysis::facts::Rule::Horizontal;
+    let across: crate::fixed::HashSet<Span> = analysis.facts.text.rules.iter().filter(across).map(|r| r.2).collect();
+    let kin = crate::queries::xref::Kin::of(analysis, &analysis.settings.conventions.tables.plain_rules);
+    let rule = |at: Span| across.contains(&at).then(|| view.commands_at(at).iter().any(|c| kin.has(analysis, *c)));
     for occurrence in &analysis.facts.occurrences {
         if occurrence.kind != OccKind::BeginEnvironment || !occurrence.certain {
             continue;
         }
         let Some(skip) = analysis.settings.conventions.tables.environments.get(&occurrence.key) else { continue };
         let Some((_, text)) = report.edits().text(occurrence.span.file) else { continue };
-        if let Some(table) = read(&text, view, occurrence.span, *skip) {
+        if let Some(table) = read(&text, view, occurrence.span, *skip, &rule) {
             out.push(table);
         }
     }
     out
 }
 
-/// The table at `begin`, if its source reads as one. Cell ends and commands count as the run read them ([`View::read_as_lexed`]).
-fn read(text: &Text, view: &View, begin: Span, skip: usize) -> Option<Table> {
+/// The table at `begin`, if its source reads as one. Cell ends and commands count as the run read them
+/// ([`View::read_as_lexed`]). `rule` says whether the command at a place set a rule across, and if a plain one.
+fn read(text: &Text, view: &View, begin: Span, skip: usize, rule: &dyn Fn(Span) -> Option<bool>) -> Option<Table> {
     let mut scan = Scan::at(text, Pos::new(begin.line, begin.col), CatcodeTable::latex())?;
     let head = scan.advance()?;
     if scan.name(&head)? != "begin" {
@@ -140,6 +146,7 @@ fn read(text: &Text, view: &View, begin: Span, skip: usize) -> Option<Table> {
     let (columns, vertical) = columns(text.slice(spec.inner_start, spec.inner_end)?, 0)?;
     let mut table = Table { begin, columns, vertical, hline: false, rows: Vec::new(), lines: 0 };
     let (mut row, mut cell, mut depth, mut spans) = (Vec::new(), None::<Pos>, 0usize, false);
+    let at = |pos: Pos| Span::new(begin.file, pos.line, pos.col);
     // Environments a cell holds, whose `\end` ends no table.
     let mut nested = 0usize;
     while let Some(lexeme) = scan.advance() {
@@ -175,17 +182,16 @@ fn read(text: &Text, view: &View, begin: Span, skip: usize) -> Option<Table> {
                     scan.optional();
                     continue;
                 }
-                // Rules stand between rows, and are no cell's text.
-                "hline" | "toprule" | "midrule" | "bottomrule" | "cline" | "cmidrule" | "addlinespace"
-                    if cell.is_none() =>
-                {
-                    table.hline |= scan.name(&lexeme)? == "hline";
-                    if scan.peek().is_some_and(|l| l.tok == Tok::Chr('(', Catcode::Other)) {
-                        while scan.advance().is_some_and(|l| l.tok != Tok::Chr(')', Catcode::Other)) {}
-                    }
-                    scan.optional();
-                    if matches!(scan.name(&lexeme)?, "cline" | "cmidrule") {
-                        scan.group();
+                // Rules stand between rows, and are no cell's text, nor are the arguments read with them:
+                // what follows in `(…)`, `[…]` or `{…}` and set no character at its own place.
+                _ if let Some(plain) = rule(at(lexeme.start)).filter(|_| cell.is_none()) => {
+                    table.hline |= plain;
+                    while let Some(arg) = scan.delimited('(', ')').or_else(|| scan.optional()).or_else(|| scan.group())
+                    {
+                        if arg.inner.iter().any(|l| view.at_span(at(l.start)).is_some()) {
+                            cell = Some(arg.start);
+                            break;
+                        }
                     }
                     continue;
                 }

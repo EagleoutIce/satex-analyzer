@@ -3075,7 +3075,7 @@ pub struct Machine<'a> {
     pub line_defined: Option<Vec<Sym>>,
     /// The call whose argument parts [`crate::analysis::observe::defined_name`] last
     /// computed, and those parts.
-    pub call_parts: Option<(Span, Span, std::rc::Rc<[String]>)>,
+    pub call_parts: Option<(Span, Span, std::rc::Rc<[crate::analysis::observe::Part]>)>,
     /// Where [`Machine::read_group_body`] collects a body, kept between calls so a long body is
     /// not regrown each time.
     body: Vec<Token>,

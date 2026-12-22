@@ -388,6 +388,19 @@ The [types page](types.md#all-types) lists each type with an example.
 - **Reads** see the run's files first (tex.web § 537), then the disk. A file neither written nor on disk is absent (tex.web § 1275).
 - **`\openin` streams** hold the texts each may read and where in each it stands, an interval of lines. A join keeps both sides' texts and the hull of their places. Widened, a place that moved may be anywhere up to the text's end. `\ifeof` and `\read` part the path per place, each exact. Past `limits.value_set` places the stream is unknown. An unknown line stands for any number of lines, none too: `\read` of it gives unknown text and leaves the stream on it, after it, or one line further (closed past the end), and before unknown lines only `\ifeof` is undecided. A stream number in an interval parts the path per stream (tex.web § 435).
 
+## Uses
+
+A rule asks what a call did, never how it is spelled. The run records each use as an occurrence where the document's own text made it ([`src/analysis/facts.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/facts.rs)), so a command of the document that comes down to `\ref`, a copy made with `\let` and the command itself are one use, and text a conditional skips is none.
+
+| Fact | Holds |
+| --- | --- |
+| the occurrence's kind | what the run saw: a reference is a read of a name a written line declares, a citation and a label are the lines written, a graphic is a file placed, a rule is a rule set in an alignment |
+| `arg` | where the call's own text spells the key, and the delimiter closing that argument. Absent for a key a macro body built: no rewrite is offered there |
+| what a reference set | which group of the label's record (the number, the page) its characters come from, read off the typeset characters: each stands where its token was read, and a record's tokens stand in its `.aux` line (`records_set`). Line, column and the group's text are compared, not the file: a stretch served from a cache names the file of the run that stored it. A reference without characters to tell (a stretch served from a cache keeps none) is one by number if its command is kin of `conventions.ties.bare` |
+| kin of a convention | a command is one of `conventions.ties.naming`, `conventions.ties.bare` or `conventions.tables.plain_rules` if it means the same as a listed one, or if the document defines it and its body calls one (`Kin`) |
+
+- **Unread inputs.** A project file is unread only if the run met its input and did not follow it, or if the document's text calls a command known to read a file and no run of that call read it: text after a cut, or read as an argument that never ended. Known is a command the run saw read a file, one meaning the same, or one `lints.early.inputs` lists. A call in an arm no test selected is none, unless the run left its ground before the test (a cut, a widening): it cannot rule on what follows then. Text not run is read as written: a command defined only there is not known.
+
 ## Call summaries
 
 [`src/analysis/machine/calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/calls.rs) summarizes a call by its effect, so parsers that read unknown text one token at a time (pgfmath, l3fp, calc, listings) converge after two runs.

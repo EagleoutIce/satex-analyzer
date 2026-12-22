@@ -456,7 +456,9 @@ fn sites(
             continue;
         }
         let name = analysis.interner.cs(expansion.name);
-        if names.iter().any(|group| group.contains(&name)) && seen.insert(expansion.span) {
+        // A listed name the document defines itself is what its calls do: only an occurrence makes it a site.
+        let listed = names.iter().any(|group| group.contains(&name)) && !own.contains(&expansion.name);
+        if listed && seen.insert(expansion.span) {
             out.push((expansion.span, name));
         }
     }

@@ -1563,6 +1563,11 @@ area! {
         pub hard: Vec<String> = strs(&["~", r"\nobreakspace"]),
         /// Abbreviations whose period ends no sentence, whatever follows.
         pub abbreviations: Vec<String> = Vec::new(),
+        /// References that set the number alone, where the run kept no text to tell.
+        pub bare: Vec<String> = strs(&[r"\ref"]),
+        /// References a word must stand before, one of them tied, to name their kind in this document
+        /// (convention `tied-word-names-reference`).
+        pub learned: usize = 2,
     }
 }
 
@@ -1643,6 +1648,8 @@ area! {
         pub unit_length: usize = 6,
         /// Numbers a column needs to count as one of numbers.
         pub numbers: usize = 2,
+        /// Commands whose rule across a table booktabs replaces. One that comes down to them counts too.
+        pub plain_rules: Vec<String> = strs(&[r"\hline"]),
     }
 }
 

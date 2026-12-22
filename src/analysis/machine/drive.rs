@@ -341,81 +341,122 @@ impl<'a> Machine<'a> {
             .any(|bytes| crate::plugins::discovery::is_document(&crate::engine::source::read_text(bytes)))
     }
 
-    /// The project's inputs the run should have come to and did not. A run that reached the end and
-    /// left out no text knows of none: what the files still name stands in skipped or typed text.
+    /// The project's inputs the run should have come to and did not: a load it met and left unread, and what an
+    /// input command names in text it never ran (a line no mouth read to its end, or any line once code was left
+    /// out, but for what a decided conditional skipped). Input commands are those the run saw read a file, the
+    /// `lints.early.inputs` (assumption `early-standard-names`), and every name that means the same as one of them.
     pub(super) fn report_unread_inputs(&mut self) {
+        use crate::analysis::facts::LoadStatus::{NotFollowed, Skipped, TooDeep, Unreadable};
         let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let facts = &self.out.facts;
+        let missed_end = facts.diagnostics.iter().any(|d| matches!(d.code, "missing-end" | "analysis-ended-early"));
+        let lost = ["limit-reached", "line-budget-cut", "region-skipped", "stalled-line-skipped", "call-summarized"];
+        let widened = ["recursion-widened", "site-forks-widened", "paths-widened", "nesting-widened"];
+        let input = |l: &&crate::analysis::facts::Load| matches!(l.kind, LoadKind::Input | LoadKind::Include);
+        // an input it met and did not read (`load.inputs: false`, a depth limit, no right to read)
+        let met: Vec<(Span, String)> = (facts.loads.iter().filter(input))
+            .filter(|l| matches!(l.status, NotFollowed | Skipped | TooDeep | Unreadable))
+            .map(|l| (l.call.unwrap_or(l.span), l.name.clone()))
+            .collect();
+        // Where the run left its ground: it cannot rule on what follows, a part a later test skips included.
+        let cut = facts.diagnostics.iter().filter(|d| lost.contains(&d.code) || widened.contains(&d.code));
+        let cut: Vec<Span> = cut.map(|d| d.origin.unwrap_or(d.span)).collect();
+        let main = self
+            .out
+            .files
+            .get(usize::from(self.out.main_file))
+            .map(|f| crate::project::paths::dir_of(Path::new(&f.path)));
+        let Some(main) = main.filter(|_| missed_end || !cut.is_empty() || !met.is_empty()) else {
+            self.out.facts.unread.clear();
+            return;
+        };
         // Read as input: a file `\openin` only tested (an older `\IfFileExists`) was not.
-        let read: HashSet<PathBuf> = (self.out.facts.loads.iter())
+        let read: HashSet<PathBuf> = (facts.loads.iter())
             .filter(|l| l.status == LoadStatus::Read)
             .filter_map(|l| l.file)
             .chain([self.out.main_file])
             .filter_map(|f| self.out.files.get(usize::from(f)))
             .map(|f| real(Path::new(&f.path)))
             .collect();
-        let main = self
-            .out
-            .files
-            .get(usize::from(self.out.main_file))
-            .map(|f| crate::project::paths::dir_of(Path::new(&f.path)));
-        let Some(main) = main else { return };
-        let (mut unread, mut lost) = (Vec::new(), std::collections::BTreeSet::new());
-        let missed_end =
-            (self.out.facts.diagnostics.iter()).any(|d| matches!(d.code, "missing-end" | "analysis-ended-early"));
-        let mut only = false;
+        // The commands whose call the run saw read a file, with what each did; `\includeonly` leaves an `\include` out on purpose.
+        let calls: HashMap<Span, LoadKind> =
+            facts.loads.iter().filter(input).map(|l| (l.call.unwrap_or(l.span), l.kind)).collect();
+        let mut inputs: HashMap<Sym, LoadKind> =
+            facts.expansions.iter().filter_map(|e| Some((e.name, *calls.get(&e.span)?))).collect();
+        // A listed name the run never read is no symbol yet.
+        let listed = |name: &str| self.cfg.lints.early.inputs.iter().any(|n| n == name).then_some(LoadKind::Input);
+        let named = self.cfg.lints.early.inputs.iter().filter_map(|n| self.out.interner.lookup(n));
+        named.for_each(|sym| _ = inputs.entry(sym).or_insert(LoadKind::Input));
+        let means: Vec<(Meaning, LoadKind)> =
+            inputs.iter().map(|(&sym, &kind)| (self.env.meaning(sym), kind)).collect();
+        let only = (self.out.interner.lookup("if@partsw")).is_some_and(|sym| {
+            self.env.meaning(sym).prim() != Some(Primitive::If(crate::engine::builtins::Cond::False))
+        });
+        let reads = |name: &str| {
+            let known = self.out.interner.lookup(name).and_then(|sym| {
+                let meaning = self.env.meaning(sym);
+                let same = || means.iter().find(|m| m.0 == meaning && meaning != Meaning::Undefined).map(|m| m.1);
+                inputs.get(&sym).copied().or_else(same)
+            });
+            let kind = known.or_else(|| listed(name))?;
+            (!only || kind != LoadKind::Include).then_some(())
+        };
+        let place = |s: Span| (s.line, s.col);
+        // Skipped by a conditional decided on firm ground: in an arm no test selected.
+        let firm = |c: Span| !cut.iter().any(|d| d.file != c.file || place(*d) < place(c));
+        let tests = facts.conditionals.iter().filter(|c| !c.undecided && firm(c.at));
+        let dead = |at: Span| {
+            tests.clone().filter(|c| c.at.file == at.file && place(c.at) < place(at)).any(|c| {
+                let arm = c.arms.iter().filter(|a| place(**a) < place(at)).count() as u32;
+                c.fi.is_some_and(|fi| place(at) < place(fi)) && !c.taken.contains(&Some(arm))
+            })
+        };
+        let mut unread = met;
         for id in 0..self.out.files.len() {
             let Ok(file) = FileId::try_from(id) else { break };
-            if !self.project_file(file) {
+            let Some(text) = Some(file)
+                .filter(|&f| self.project_file(f))
+                .and_then(|_| crate::project::overlay::peek(Path::new(&self.out.files[id].path)))
+            else {
                 continue;
-            }
-            let path = PathBuf::from(&self.out.files[id].path);
-            let Some(text) = crate::project::overlay::peek(&path) else { continue };
-            only |= text.lines().any(|l| l.split('%').next().is_some_and(|c| c.contains("\\includeonly")));
-            let dirs = [crate::project::paths::dir_of(&path), main.clone()];
+            };
+            // A call that ran read its file or is among `met`: what is left is text no run came to as code.
             for (n, line) in text.lines().enumerate() {
-                let code = line
-                    .char_indices()
-                    .find(|&(i, c)| c == '%' && !line[..i].ends_with('\\'))
-                    .map_or(line, |(i, _)| &line[..i]);
-                for cmd in ["\\input{", "\\include{", "\\subfile{"] {
-                    for (at, _) in code.match_indices(cmd) {
-                        let Some(name) = code[at + cmd.len()..].split('}').next().map(str::trim) else { continue };
-                        // `\\includeonly` leaves the others out on purpose.
-                        if name.is_empty() || name.contains(['#', '\\']) || (cmd == "\\include{" && only) {
-                            continue;
-                        }
-                        let names = [format!("{name}.tex"), name.to_string()];
-                        let found =
-                            dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file());
-                        let Some(found) = found else { continue };
-                        if !read.contains(&real(&found)) {
-                            let span = Span { file, line: n as u32 + 1, col: at as u32 + 1 };
-                            unread.push((span, name.to_string()));
-                            lost.extend(missed_end.then(|| real(&found)));
-                        }
+                let code = &line[..crate::engine::tex::comment_start(line).unwrap_or(line.len())];
+                for (at, _) in code.match_indices('\\') {
+                    let rest = &code[at + 1..];
+                    let (name, tail) =
+                        rest.split_at(rest.find(|c: char| !c.is_ascii_alphabetic() && c != '@').unwrap_or(rest.len()));
+                    let Some(arg) =
+                        tail.trim_start().strip_prefix('{').and_then(|t| t.split('}').next()).map(str::trim)
+                    else {
+                        continue;
+                    };
+                    let span = Span { file, line: n as u32 + 1, col: crate::engine::source::col_of_byte(line, at) };
+                    if !arg.is_empty() && !arg.contains(['#', '\\']) && reads(name).is_some() && !dead(span) {
+                        unread.push((span, arg.to_string()));
                     }
                 }
             }
         }
-        self.out.facts.unread = lost;
+        let found = |(span, name): (Span, String)| {
+            let dirs = [
+                self.out.files.get(usize::from(span.file)).map(|f| crate::project::paths::dir_of(Path::new(&f.path))),
+                Some(main.clone()),
+            ];
+            let names = [format!("{name}.tex"), name.clone()];
+            let path =
+                dirs.iter().flatten().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())?;
+            (!read.contains(&real(&path))).then(|| (span, name, real(&path)))
+        };
+        let mut unread: Vec<(Span, String, PathBuf)> = unread.into_iter().filter_map(found).collect();
+        unread.sort_by_key(|u| (u.0.file, u.0.line, u.0.col));
+        unread.dedup_by_key(|u| u.0);
+        self.out.facts.unread = unread.iter().filter(|_| missed_end).map(|u| u.2.clone()).collect();
         if self.cfg.verbose >= 4 {
             crate::util::progress::note!("satex: {} project inputs never read", unread.len());
         }
-        let lost = ["limit-reached", "line-budget-cut", "region-skipped", "stalled-line-skipped", "call-summarized"];
-        let widened = ["recursion-widened", "site-forks-widened", "paths-widened", "nesting-widened"];
-        // an input it met and did not read (`load.inputs: false`, a depth limit, no right to read)
-        let met = |l: &crate::analysis::facts::Load| {
-            use crate::analysis::facts::LoadStatus::{NotFollowed, Skipped, TooDeep, Unreadable};
-            matches!(l.kind, LoadKind::Input | LoadKind::Include)
-                && matches!(l.status, NotFollowed | Skipped | TooDeep | Unreadable)
-        };
-        if !missed_end
-            && !self.out.facts.loads.iter().any(met)
-            && !self.out.facts.diagnostics.iter().any(|d| lost.contains(&d.code) || widened.contains(&d.code))
-        {
-            return;
-        }
-        for (span, name) in unread {
+        for (span, name, _) in unread {
             self.diagnose(
                 Severity::Unsupported,
                 "file-not-read",

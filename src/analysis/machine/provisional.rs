@@ -699,7 +699,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (rows(&n.loads, &a.loads, loads, |r| s(&r.span)), "loads"),
         // Raised in a package's file by a call on an edited line: that call's place moved.
         (rows(&n.occurrences, &a.occurrences, occurrences, |r| {
-            s(&r.span) || [r.expanded, r.call.map(|c| c.1), r.site.map(|c| c.1)].iter().flatten().any(s)
+            s(&r.span) || [r.expanded, r.call.map(|c| c.1), r.site.map(|c| c.1), r.arg.map(|a| a.1)].iter().flatten().any(s)
         }), "occurrences"),
         (rows(&n.literals, &at_literals, literals, |r| s(&r.at)), "literals"),
         // A repeat is counted on its first row, which `diag_seen` names by index.

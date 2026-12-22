@@ -11,7 +11,7 @@ use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan, Text};
 use crate::linter::text::View;
 use crate::linter::xref::label_text;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
-use crate::queries::xref::{Learned, Site, name_before, ref_sites};
+use crate::queries::xref::{number_refs, records_set};
 
 pub static RULES: &[Rule] = &[
     Rule {
@@ -289,17 +289,98 @@ struct Named {
 const SECTIONING: [&str; 7] =
     ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"];
 
+/// One reference by number in the document's prose ([`number_refs`]).
+struct Site {
+    span: Span,
+    path: String,
+    /// The source line, and the columns (0-based) of the call's `\` and after the `}` that closes its label.
+    line: Vec<char>,
+    at: usize,
+    end: usize,
+    label: String,
+}
+
+fn ref_sites(report: &Report) -> Vec<Site> {
+    let (view, edits) = (report.text(), report.edits());
+    let refs =
+        number_refs(report.analysis()).into_iter().filter(|r| view.prose_at(r.span) && r.close.line == r.span.line);
+    refs.filter_map(|r| {
+        let (path, text) = edits.text(r.span.file)?;
+        let line: Vec<char> = text.line(r.span.line).chars().collect();
+        let (at, end) = (r.span.col as usize - 1, r.close.col as usize);
+        // The word before it decides: one set in math, code or typewriter type (`\texttt{see \ref{a}}`) is no prose.
+        let before = line.get(..at)?.iter().rposition(|c| !c.is_whitespace() && *c != '~');
+        let set = before.and_then(|k| view.at_span(Span { col: k as u32 + 1, ..r.span }));
+        let prose = !set.is_some_and(|i| !view.is_text(i)) && end <= line.len();
+        prose.then(|| Site { span: r.span, path, line, at, end, label: r.label.to_string() })
+    })
+    .collect()
+}
+
+/// The name tied or spaced directly before column `at`: letters with an optional period, and where it starts.
+fn name_before(line: &[char], at: usize) -> Option<(usize, String)> {
+    let sep = at.checked_sub(1).filter(|&k| matches!(line[k], '~' | ' '))?;
+    let mut start = sep;
+    if start > 0 && line[start - 1] == '.' {
+        start -= 1;
+    }
+    let letters = start;
+    while start > 0 && line[start - 1].is_alphabetic() {
+        start -= 1;
+    }
+    let word: String = line[start..sep].iter().collect();
+    let odd = start > 0 && (line[start - 1].is_alphanumeric() || matches!(line[start - 1], '\\' | '@' | '_' | ':'));
+    (letters - start >= 2 && !odd).then_some((start, word))
+}
+
+/// Convention `tied-word-names-reference`: a word the document ties to its own references (`Abschnitt~\ref{a}`)
+/// names their kind, so no language needs a word list. Each word comes with the one counter of the labels it
+/// precedes. It counts before `conventions.ties.learned` references with one tied (a lone `text~\ref{a}` is no
+/// naming) and never before references of two kinds (`siehe~\ref`).
+#[derive(Default)]
+struct Learned(HashMap<String, Vec<(Span, String, bool)>>, usize);
+
+impl Learned {
+    fn read(sites: &[Site], counters: &HashMap<&str, String>, least: usize) -> Self {
+        let mut words: HashMap<String, Vec<(Span, String, bool)>> = HashMap::default();
+        for site in sites {
+            let Some(kind) = counters.get(site.label.as_str()) else { continue };
+            let Some((_, word)) = name_before(&site.line, site.at) else { continue };
+            words.entry(word.to_lowercase()).or_default().push((
+                site.span,
+                kind.clone(),
+                site.line[site.at - 1] == '~',
+            ));
+        }
+        Self(words, least)
+    }
+
+    /// The kind the document ties `word` to, from the references other than the one at `but`: a judgement of one
+    /// site may leave that site out, so a word is never evidence about the references it was learned from alone.
+    fn kind_of(&self, word: &str, but: Option<Span>) -> Option<&str> {
+        let uses: Vec<_> = self.0.get(&word.to_lowercase())?.iter().filter(|u| Some(u.0) != but).collect();
+        let kind = uses.first()?.1.as_str();
+        (uses.len() >= self.1 && uses.iter().any(|u| u.2) && uses.iter().all(|u| u.1 == kind)).then_some(kind)
+    }
+
+    /// Whether the document ties `word` to references of any kind.
+    fn names(&self, word: &str) -> bool {
+        self.kind_of(word, None).is_some()
+    }
+
+    /// The kind the other references of the document tie `word` to.
+    fn kind_elsewhere(&self, word: &str, site: Span) -> Option<&str> {
+        self.kind_of(word, Some(site))
+    }
+}
+
 fn unnumbered_label(report: &mut Report) {
-    // References that print the number: all but the page's and the title's (`\pageref`, `\nameref`).
-    let (analysis, edits) = (report.analysis(), report.edits());
-    let command = |span: Span| {
-        let (_, text) = edits.text(span.file)?;
-        let line: String = text.line(span.line).chars().skip(span.col as usize).collect();
-        Some(line.chars().take_while(char::is_ascii_alphabetic).collect::<String>())
-    };
+    // References that print the number: those that set none of the record's other groups (the page, the title).
+    let analysis = report.analysis();
+    let set = records_set(analysis);
     let mut refs: HashMap<&str, usize> = HashMap::default();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Ref) {
-        if command(o.span).is_some_and(|c| !c.ends_with("pageref") && !c.ends_with("nameref")) {
+        if set.get(&o.span).is_none_or(|s| s.0 == 0) {
             *refs.entry(o.key.as_str()).or_default() += 1;
         }
     }
@@ -423,7 +504,7 @@ fn prefer_cleveref(report: &mut Report) {
     let all_counters: std::collections::BTreeSet<&str> =
         analysis.facts.defs.iter().filter_map(|d| analysis.interner.name(d.name).strip_prefix("c@")).collect();
     let mut found: Vec<Named> = Vec::new();
-    for Site { span, path, line, at, end, label } in ref_sites(analysis, report.text(), &edits) {
+    for Site { span, path, line, at, end, label } in ref_sites(report) {
         // After a plural name, `, ` `and~` or `or~` carry the list on.
         let joined = found.last_mut().filter(|n| {
             let gap: String = line.get(n.end..at).unwrap_or_default().iter().collect();
@@ -595,8 +676,8 @@ fn bare_reference(report: &mut Report) {
     let own = own_ref_commands(analysis, cleveref, &kinds);
     let mut last: Option<(Span, usize)> = None;
     let mut found = Vec::new();
-    let sites = ref_sites(analysis, report.text(), &edits);
-    let learned = Learned::read(&sites, &counters);
+    let sites = ref_sites(report);
+    let learned = Learned::read(&sites, &counters, analysis.settings.conventions.ties.learned);
     for site in sites {
         let previous = last.replace((site.span, site.end));
         let Some(kind) = counters.get(site.label.as_str()) else { continue };
@@ -688,8 +769,8 @@ fn reference_name_mismatch(report: &mut Report) {
     let rank = |c: &str| SECTIONING.iter().position(|s| *s == c);
     let appendix = macro_text(analysis, "appendixname");
     let mut found = Vec::new();
-    let sites = ref_sites(analysis, report.text(), &report.edits());
-    let learned = Learned::read(&sites, &counters);
+    let sites = ref_sites(report);
+    let learned = Learned::read(&sites, &counters, analysis.settings.conventions.ties.learned);
     for site in sites {
         let Some(kind) = counters.get(site.label.as_str()).filter(|k| comparable.contains(&k.as_str())) else {
             continue;

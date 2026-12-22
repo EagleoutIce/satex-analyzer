@@ -10,7 +10,7 @@ use crate::fixed::{HashMap, HashSet};
 use crate::analysis::facts::ListItem;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
-use crate::engine::tex::{Catcode, Span, Tok};
+use crate::engine::tex::Span;
 use crate::linter::fix::{Applicability, Edit, Fix, Pos};
 use crate::linter::numbering::{label_counters, names_counter, names_label};
 use crate::linter::shared::{loaded, macro_text};
@@ -131,26 +131,7 @@ Fix by naming the type after `\\usepackage{cleveref}`:
     },
 ];
 
-/// What `\ref{key}` prints: the first group of `\r@key`, read from the
-/// `.aux` file the run wrote.
-pub(crate) fn label_text(analysis: &Analysis, key: &str) -> Option<String> {
-    let sym = analysis.interner.lookup(&format!("r@{key}"))?;
-    let crate::engine::tex::Meaning::Macro(m) = analysis.env.meaning(sym) else { return None };
-    let toks = &m.replacement_text;
-    if !toks.first()?.is_cat(Catcode::Begin) {
-        return None;
-    }
-    let mut depth = 0;
-    let end = toks.iter().position(|t| {
-        match t.tok {
-            Tok::Chr(_, Catcode::Begin) => depth += 1,
-            Tok::Chr(_, Catcode::End) => depth -= 1,
-            _ => {}
-        }
-        depth == 0
-    })?;
-    Some(crate::engine::tex::label_text_of(&toks[1..end], &analysis.interner))
-}
+pub(crate) use crate::queries::xref::label_text;
 
 /// What each `\label` of the document prints, read once per run.
 fn label_texts(analysis: &Analysis) -> HashMap<&str, String> {
@@ -505,19 +486,26 @@ fn hand_written_author(report: &mut Report) {
             authors.entry(entry.key).or_insert(entry.author);
         }
     }
-    // One citation per call: a call citing several keys names no one author.
-    let mut keys: crate::fixed::HashMap<Span, Vec<&str>> = Default::default();
+    // One citation per call: a call citing several keys names no one author. A citation that prints words of the
+    // sentence itself (`conventions.ties.naming`, or a command that comes down to one) has its author already.
+    let naming = crate::queries::xref::Kin::of(analysis, &analysis.settings.conventions.ties.naming);
+    let mut keys: crate::fixed::HashMap<Span, Vec<(&str, Span)>> = Default::default();
     for o in &analysis.facts.occurrences {
-        if o.kind == OccKind::Cite && view.document(o.span.file) {
-            keys.entry(o.span).or_default().push(&o.key);
+        if let (OccKind::Cite, true, Some((_, close))) = (o.kind, view.document(o.span.file), o.arg) {
+            keys.entry(o.span).or_default().push((&o.key, close));
         }
     }
-    let mut keys: Vec<_> = keys.into_iter().collect();
+    let named = |s: &Span| view.commands_at(*s).iter().any(|c| naming.has(analysis, *c));
+    let mut keys: Vec<_> = keys.into_iter().filter(|(s, _)| !named(s)).collect();
     keys.sort_by_key(|(s, _)| (s.file, s.line, s.col));
     let other = ET_AL_BEFORE.get_or_init(|| Regex::new(r"(\p{Lu}[\p{L}'-]*)[ ~]+et[ ~]+al\.$").unwrap());
     for (span, mut keys) in keys {
         keys.dedup();
-        let [key] = keys.as_slice() else { continue };
+        let [(key, close)] = keys.as_slice() else { continue };
+        let close = *close;
+        if close.line != span.line {
+            continue;
+        }
         let Some(author) = authors.get(*key) else { continue };
         let Some((path, source)) = edits.text(span.file) else { continue };
         let line = source.line(span.line);
@@ -527,12 +515,10 @@ fn hand_written_author(report: &mut Report) {
         let Some(word) = rest.strip_prefix('\\') else { continue };
         let name_len = word.find(|c: char| !c.is_ascii_alphabetic()).map_or(rest.len(), |k| k + 1);
         let name = &rest[1..name_len];
-        if !matches!(name, "cite" | "citep" | "parencite" | "autocite") {
-            continue;
-        }
-        // The arguments as written, up to the key's closing brace.
-        let Some(close) = rest.find(&format!("{{{key}}}")).map(|k| k + key.len() + 2) else { continue };
-        let args = &rest[name_len..close];
+        // The arguments as written, up to the delimiter closing the key's.
+        let close = line.char_indices().nth(close.col as usize - 1).map(|(b, _)| b + 1 - call);
+        let Some(args) = close.and_then(|close| rest.get(name_len..close)) else { continue };
+        let close = name_len + args.len();
         let before = line[..call].trim_end_matches([' ', '~']);
         let (before, open) = match before.strip_suffix(['[', '(']) {
             Some(b) => (b.trim_end_matches([' ', '~']), true),

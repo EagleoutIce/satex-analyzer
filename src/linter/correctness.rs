@@ -1621,13 +1621,10 @@ fn written_after(report: &Report, character: char, at: Span) -> bool {
 }
 
 fn expl_syntax_left_on(report: &mut Report) {
-    // The kernel's own flag (`\ExplSyntaxOn` sets it), not the catcode of `_` a document may set alone.
-    use crate::engine::tex::{Meaning, RegKind};
-    let on = report
-        .analysis
-        .interner
-        .lookup("l__kernel_expl_bool")
-        .is_some_and(|sym| matches!(report.analysis.env.meaning(sym), Meaning::Register(RegKind::Char, 1)));
+    // What `\ExplSyntaxOn` leaves, all of it: `_` and `:` letters, spaces ignored. A document may set one alone.
+    use crate::engine::tex::Catcode::{Ignored, Letter};
+    let cats = &report.analysis.catcodes;
+    let on = cats.get('_') == Letter && cats.get(':') == Letter && cats.get(' ') == Ignored;
     if !on {
         return;
     }
