@@ -1,0 +1,15 @@
+\documentclass{article}
+\makeatletter
+\@namedef{my@macro}{named}
+\newcommand\probe{\@ifnextchar[{\probe@opt}{\probe@plain}}
+\def\probe@opt[#1]{opt #1}
+\def\probe@plain{plain}
+\DeclareRobustCommand\robust{Robust}
+\def\collected{}
+\@for\x:=a,b,c\do{\g@addto@macro\collected{\x}}
+\@tfor\y:=xyz\do{\g@addto@macro\collected{\y}}
+\AtEndDocument{\gdef\reached{y}}
+\makeatother
+\begin{document}
+\probe[1] \probe\ \csname my@macro\endcsname\ \robust\ \collected.
+\end{document}

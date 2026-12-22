@@ -7,6 +7,10 @@
 #   flaky      green alone, red now and then beside others.
 # One or two comment lines per entry: owner, root guess, MWE. S = target/scratch.
 
+# == soundness ==
+# owner formats (fm3 2026-12-22): `\@for\x:=a,b\do{\g@addto@macro\collected{\x}}` then `\collected`: pdflatex raises "Undefined control sequence" (`\x ->\@nil`), satex raises no error. MWE S/gen1222/fm3/mwe.tex.
+formats_latex::a_loop_variable_used_after_its_loop_is_an_error
+
 # == precision ==
 # pa (footprint agent 2026-12-22): a call replayed from its summary (Env::replay_reads) notes every read as a read of the text and no test,
 # so a footprint is coarser where a summary stood for the call. Root: the summary keeps no read parts. MWE the test, design in S/gen1222/pa/memo-parts.txt.

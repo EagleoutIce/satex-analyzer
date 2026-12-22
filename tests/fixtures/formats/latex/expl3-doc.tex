@@ -1,0 +1,14 @@
+\documentclass{article}
+\NewDocumentCommand\twice{o m s D(){x}}{[#1|#2|\IfBooleanT{#3}{star}|#4]}
+\ExplSyntaxOn
+\seq_new:N \g_doc_seq
+\prop_new:N \g_doc_prop
+\seq_gput_right:Nn \g_doc_seq {one}
+\seq_gput_right:Nn \g_doc_seq {two}
+\prop_gput:Nnn \g_doc_prop {k} {value}
+\NewDocumentCommand\showdoc{}{\seq_use:Nn \g_doc_seq {,}~\prop_item:Nn \g_doc_prop {k}~\fp_eval:n {1+2*3}}
+\ExplSyntaxOff
+\begin{document}
+\twice[a]{b}* \twice{c}(y) \showdoc
+\gdef\reached{y}
+\end{document}
