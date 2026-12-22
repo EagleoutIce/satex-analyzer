@@ -207,6 +207,10 @@ Code that stands in more than one package. Its paths are arguments: `satex query
 
 One row per use the document makes of a command, package, option or package date, with one field per TeX Live release: `ok`, `no`, or `?` where the [version database](tlver.md) cannot say. The releases are `texlive: {min, max, years}` of `satex.yaml` or `--texlive 2019..2026`. Narrow the rows with the filter: `--filter '2019=no'` lists what TeX Live 2019 lacks. The query needs the database (`satex cache tlver fetch`) and fails without one. It does not set an exit status: the `texlive-compat` lint rule fails a build.
 
+### tlver
+
+Which TeX Live releases ship each name given: a control sequence (`\NewDocumentCommand`), a package or a file (`tikz.sty`). One row per name and file that defines it, with one field per release of the [version database](tlver.md): `ok`, `no`, or `?` where it cannot say. Its names are arguments: `satex query tlver '\NewDocumentCommand' tikz.sty`. The query needs the database (`satex cache tlver fetch`) and fails without one.
+
 ### dependencies
 
 The files, packages and classes the document reads, and what loaded each. Lua modules loaded by `\directlua` chunks appear with kind `lua`. `texlive` names each file's TeX Live package (see [configuration](configuration.md#plugins)).

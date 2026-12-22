@@ -12,7 +12,8 @@ fn shard(year: Year, kernel: &str, files: &[(&str, u64)]) -> Shard {
 }
 
 fn blob(status: Status, names: &[&str]) -> Blob {
-    Blob { status, names: names.iter().map(|n| (n.to_string(), NameKind::Macro)).collect() }
+    let names = names.iter().map(|n| (n.to_string(), NameKind::Macro, Flags::default())).collect();
+    Blob { status, names, ..Blob::default() }
 }
 
 /// The soundness core: a release whose extraction did not settle a name is
@@ -201,6 +202,7 @@ fn a_document_is_answered_in_milliseconds() {
             &format!("name{i}"),
             Provider { file: format!("tex/latex/p{}/p.sty", i % 3000), package: String::new() },
             NameKind::Macro,
+            Flags::default(),
             p,
         );
     }
@@ -213,4 +215,132 @@ fn a_document_is_answered_in_milliseconds() {
     assert!(took < std::time::Duration::from_millis(250), "{took:?} for 1000 names");
     // compact: interned providers and one bitset pair per fact
     assert!(bytes.len() < 200_000 * 8, "{} bytes", bytes.len());
+}
+
+/// Options are rows of kind `Option`: present where declared, "no" only without the package,
+/// unknown where the declaring run did not settle.
+#[test]
+fn option_rows_are_three_valued() {
+    let db = Mem::new()
+        .version(2019, "")
+        .version(2022, "")
+        .version(2025, "")
+        .package("p.sty", &[2022, 2025], &[])
+        .name_unknown("ds@draft", "tex/latex/p/p.sty", NameKind::Option, &[2025], &[2022])
+        .build();
+    let draft = db.option("p.sty", "draft");
+    assert_eq!([0, 1, 2].map(|i| draft.at(i)), [Avail::No, Avail::Unknown, Avail::Yes]);
+}
+
+/// Two files writing one name keep their own rows and flags: a `\def` beside a `\newcommand` is the
+/// pair a conflict check asks about, and joining them would lose which one tests first.
+#[test]
+fn flags_stay_per_writer() {
+    let db = Mem::new()
+        .version(2025, "")
+        .flagged("x", "tex/latex/a/a.sty", NameKind::Macro, Flags::BLIND, &[2025])
+        .flagged("x", "tex/latex/b/b.sty", NameKind::Macro, Flags::TEST | Flags::CERTAIN, &[2025])
+        .build();
+    let mut rows: Vec<(&str, u8)> = db.name("x").iter().map(|f| (f.provider.file.as_str(), f.flags.0)).collect();
+    rows.sort();
+    assert_eq!(rows, [("tex/latex/a/a.sty", Flags::BLIND), ("tex/latex/b/b.sty", Flags::TEST | Flags::CERTAIN)]);
+}
+
+/// `reads` and `loads` survive the file format beside many names: the reverse questions ("who reads
+/// `\x`", "what does `a.sty` load") are lookups, and an empty answer is "none recorded", not an error.
+#[test]
+fn reads_and_loads_round_trip() {
+    let mut mem = Mem::new().version(2024, "").version(2025, "");
+    for i in 0..1000 {
+        mem = mem.name(&format!("n{i}"), "tex/latex/a/a.sty", NameKind::Macro, &[2025]);
+    }
+    let db = mem
+        .read("\\n7", "tex/latex/b/b.sty", 3, &[2024, 2025])
+        .load("tex/latex/a/a.sty", "tex/latex/k/keyval.sty", &[2025])
+        .build();
+    let r = db.readers("n7");
+    assert_eq!((r.len(), r[0].provider.file.as_str(), r[0].bits), (1, "tex/latex/b/b.sty", 3));
+    assert_eq!(r[0].presence.at(0), Avail::Yes);
+    let l = db.loads("a.sty");
+    assert_eq!(
+        (l[0].provider.file.as_str(), l[0].presence.at(0), l[0].presence.at(1)),
+        ("tex/latex/k/keyval.sty", Avail::No, Avail::Yes)
+    );
+    assert_eq!(db.loads("tex/latex/a/a.sty").len(), 1);
+    assert!(db.readers("n8").is_empty() && db.loads("b.sty").is_empty());
+}
+
+/// `tlver report` says how far each release was extracted: a database of mostly unrun packages
+/// answers "unknown" nearly everywhere, and only these counts tell it from a settled one.
+#[test]
+fn runs_are_counted_per_release() {
+    let files =
+        [("tex/a.sty", 1), ("tex/b.sty", 2), ("tex/c.sty", 3), ("tex/d.sty", 4), ("tex/e.def", 5), ("tex/f.fd", 6)];
+    let mut blobs = Blobs::new();
+    blobs.insert((1, "k".into()), blob(Status::Ok, &["a"]));
+    blobs.insert((2, "k".into()), blob(Status::Partial("stopped".into()), &[]));
+    blobs.insert((3, "k".into()), blob(Status::Failed("exit 1".into()), &[]));
+    blobs.insert((5, "k".into()), blob(Status::Ok, &[]));
+    let db = Db::open(build(vec![shard(2025, "k", &files)], &blobs, true).unwrap().encode()).unwrap();
+    let r = &db.runs()[0];
+    assert_eq!((r.settled, r.partial.len(), r.failed.len(), r.unrun, r.unread), (2, 1, 1, 1, 1));
+    assert_eq!(db.files()[r.partial[0].0 as usize].file, "tex/b.sty");
+    assert_eq!(r.failed[0].1, "exit 1");
+}
+
+/// A database, blob file or pack of the first format is refused as stale, naming its extractor,
+/// never decoded into a database without options that answers "no" for them.
+#[test]
+fn first_format_is_refused() {
+    use super::extract::Layer;
+    #[derive(serde::Serialize)]
+    struct HeaderV1 {
+        extractor: String,
+        versions: Vec<VersionInfo>,
+        files: Vec<Provider>,
+        packages: Vec<(String, PackageFact)>,
+        ends: Vec<u64>,
+    }
+    let zst = |raw: Vec<u8>| zstd::bulk::compress(&raw, 3).unwrap();
+    let header = zst(postcard::to_allocvec(&HeaderV1 {
+        extractor: "tlver-1".into(),
+        versions: vec![],
+        files: vec![],
+        packages: vec![],
+        ends: vec![0],
+    })
+    .unwrap());
+    let mut v1 = b"SATEXTLV".to_vec();
+    v1.extend((header.len() as u64).to_le_bytes());
+    v1.extend(header);
+    assert!(matches!(Db::open(v1), Err(DbError::Stale(e)) if e == "tlver-1"));
+
+    let dir = std::env::temp_dir().join(format!("satex-tlver-v1-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    type BlobV1 = (Status, Vec<(String, NameKind)>);
+    let blobs_v1: Vec<((u64, String), BlobV1)> =
+        vec![((1, "k".into()), (Status::Ok, vec![("x".into(), NameKind::Macro)]))];
+    std::fs::write(dir.join("blobs.tlb"), zst(postcard::to_allocvec(&blobs_v1).unwrap())).unwrap();
+    assert!(matches!(Layer(dir.clone()).load(), Err(DbError::Stale(_))));
+    std::fs::remove_file(dir.join("blobs.tlb")).unwrap();
+    let mut old = shard(2025, "k", &[]);
+    old.extractor = "tlver-1".into();
+    std::fs::write(dir.join("p.tlp"), zst(postcard::to_allocvec(&(vec![old], blobs_v1)).unwrap())).unwrap();
+    assert!(matches!(Layer(dir.clone()).load(), Err(DbError::Stale(e)) if e == "tlver-1"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Two builds of the same layers give the same bytes and the same row order: `tlver query` listed a
+/// name's providers in hash order, so two databases of one release read as different.
+#[test]
+fn builds_are_deterministic() {
+    let files: Vec<(String, u64)> = (0..50).map(|i| (format!("tex/p{i}.sty"), i)).collect();
+    let files: Vec<(&str, u64)> = files.iter().map(|(p, d)| (p.as_str(), *d)).collect();
+    let mut blobs = Blobs::new();
+    for i in 0..50 {
+        blobs.insert((i, "k".into()), blob(Status::Ok, &["shared", &format!("own{i}")]));
+    }
+    let bytes = || build(vec![shard(2025, "k", &files)], &blobs, true).unwrap().encode();
+    let first = bytes();
+    assert!((0..5).all(|_| bytes() == first));
 }

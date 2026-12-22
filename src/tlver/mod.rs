@@ -9,12 +9,12 @@ pub mod tlpdb;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub use format::{Db, Store};
+pub use format::{Db, Flags, LinkFact, Runs, Store};
 
 pub type Year = u16;
 
 /// The identity of the extractor: a database written by another one is stale.
-pub const EXTRACTOR: &str = "tlver-1";
+pub const EXTRACTOR: &str = "tlver-2";
 
 /// A set of releases: bit `i` is the `i`-th of [`TlDb::versions`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
@@ -87,7 +87,7 @@ pub struct VersionInfo {
 
 /// What a control sequence is. `Other` covers char constants and the
 /// registers without their own kind (`\skip`, `\toks`, ...).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum NameKind {
     Macro,
     Primitive,
@@ -111,6 +111,7 @@ pub struct Provider {
 pub struct NameFact {
     pub provider: Provider,
     pub kind: NameKind,
+    pub flags: Flags,
     pub presence: Presence,
 }
 
@@ -135,7 +136,21 @@ pub trait TlDb {
     fn name(&self, cs: &str) -> &[NameFact];
     /// `foo.sty` / `foo.cls`.
     fn package(&self, file: &str) -> Option<&PackageFact>;
-    /// Whether `file` declares `opt` (`\DeclareOption` makes `\ds@opt`). Never
+    /// The files that read `cs` without defining it first. Empty where the runs recorded no reads:
+    /// an answer from this is unknown unless the reader's presence is settled.
+    fn readers(&self, _cs: &str) -> &[LinkFact] {
+        &[]
+    }
+    /// The files `file` (`foo.sty`, or a path) loads.
+    fn loads(&self, _file: &str) -> &[LinkFact] {
+        &[]
+    }
+    /// How far each release was extracted, as [`TlDb::versions`].
+    fn runs(&self) -> &[Runs] {
+        &[]
+    }
+    /// Whether `file` declares `opt` (`\DeclareOption` makes `\ds@opt`, kept as an option row although
+    /// `\ProcessOptions` relaxes it). Never
     /// absent while the file is present: `opt` may be a key or fall to `\DeclareOption*`.
     fn option(&self, file: &str, opt: &str) -> Presence {
         let gone = self.package(file).map_or(VerSet::default(), |p| p.presence.present.not_in(p.presence.known));
@@ -179,7 +194,10 @@ impl std::fmt::Display for DbError {
         match self {
             DbError::Missing(p) => write!(f, "no TeX Live version database at {}", p.display()),
             DbError::Corrupt(why) => write!(f, "corrupt TeX Live version database: {why}"),
-            DbError::Stale(found) => write!(f, "TeX Live version database from {found}, need {EXTRACTOR}"),
+            DbError::Stale(found) => write!(
+                f,
+                "TeX Live version database from {found}, need {EXTRACTOR}: `satex cache tlver fetch`, or remove the old layer and extract again"
+            ),
             DbError::Io(e) => write!(f, "{e}"),
         }
     }
@@ -204,15 +222,23 @@ pub fn load(cache: &Path) -> Result<Box<dyn TlDb>, DbError> {
 pub mod testdb {
     use super::*;
 
-    /// Name, provider, kind, releases holding it, releases that settled it.
-    type NameRow = (String, String, NameKind, Vec<Year>, Vec<Year>);
+    /// Which section a row goes to: a name with its kind and flags, a read with its parts, a load.
+    #[derive(Clone, Copy)]
+    enum Row {
+        Name(NameKind, Flags),
+        Read(u8),
+        Load,
+    }
+
+    /// Key, file, section, releases holding it, releases that did not settle it.
+    type Fact = (String, String, Row, Vec<Year>, Vec<Year>);
     /// A package: its name, the releases holding it, and (release, date, version) per release.
     type PackageRow = (String, Vec<Year>, Vec<(Year, String, String)>);
 
     #[derive(Default)]
     pub struct Mem {
         versions: Vec<VersionInfo>,
-        names: Vec<NameRow>,
+        facts: Vec<Fact>,
         packages: Vec<PackageRow>,
     }
 
@@ -225,14 +251,29 @@ pub mod testdb {
             self.versions.push(VersionInfo { year, id, kernel_date: kernel_date.into(), release: kernel_date.into() });
             self
         }
+        fn fact(mut self, key: &str, file: &str, row: Row, years: &[Year], unknown: &[Year]) -> Self {
+            self.facts.push((key.into(), file.into(), row, years.to_vec(), unknown.to_vec()));
+            self
+        }
         /// `cs` defined by `file` in `years`, settled in every release.
         pub fn name(self, cs: &str, file: &str, kind: NameKind, years: &[Year]) -> Self {
-            self.name_unknown(cs, file, kind, years, &[])
+            self.fact(cs, file, Row::Name(kind, Flags::default()), years, &[])
         }
         /// As [`Mem::name`], with `unknown` releases not settled.
-        pub fn name_unknown(mut self, cs: &str, file: &str, kind: NameKind, years: &[Year], unknown: &[Year]) -> Self {
-            self.names.push((cs.into(), file.into(), kind, years.to_vec(), unknown.to_vec()));
-            self
+        pub fn name_unknown(self, cs: &str, file: &str, kind: NameKind, years: &[Year], unknown: &[Year]) -> Self {
+            self.fact(cs, file, Row::Name(kind, Flags::default()), years, unknown)
+        }
+        /// As [`Mem::name`], written as `flags` say.
+        pub fn flagged(self, cs: &str, file: &str, kind: NameKind, flags: u8, years: &[Year]) -> Self {
+            self.fact(cs, file, Row::Name(kind, Flags(flags)), years, &[])
+        }
+        /// `file` reads `cs` (parts `bits`) in `years`.
+        pub fn read(self, cs: &str, file: &str, bits: u8, years: &[Year]) -> Self {
+            self.fact(cs, file, Row::Read(bits), years, &[])
+        }
+        /// `by` (a path) loads `file` in `years`.
+        pub fn load(self, by: &str, file: &str, years: &[Year]) -> Self {
+            self.fact(by, file, Row::Load, years, &[])
         }
         /// `file` (`foo.sty`) shipped in `years` with these identification changes.
         pub fn package(mut self, file: &str, years: &[Year], idents: &[(Year, &str, &str)]) -> Self {
@@ -247,11 +288,16 @@ pub mod testdb {
                 VerSet::of(self.versions.iter().enumerate().filter(|(_, v)| ys.contains(&v.year)).map(|(i, _)| i))
             };
             let mut store = Store::new(self.versions.clone());
-            for (cs, file, kind, years, unknown) in &self.names {
+            for (key, file, row, years, unknown) in &self.facts {
                 let package = file.rsplit('/').nth(1).unwrap_or_default().to_string();
                 let present = set(years);
-                let known = present.or(set(unknown).not_in(all));
-                store.add(cs, Provider { file: file.clone(), package }, *kind, Presence { present, known });
+                let presence = Presence { present, known: present.or(set(unknown).not_in(all)) };
+                let provider = Provider { file: file.clone(), package };
+                match *row {
+                    Row::Name(kind, flags) => store.add(key, provider, kind, flags, presence),
+                    Row::Read(bits) => store.add_read(key, provider, bits, presence),
+                    Row::Load => store.add_load(key, provider, presence),
+                }
             }
             for (file, years, idents) in self.packages {
                 let fact = PackageFact { presence: Presence { present: set(&years), known: all }, idents };

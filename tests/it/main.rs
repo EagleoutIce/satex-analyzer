@@ -144,6 +144,7 @@ mod tex_compliance;
 mod tex_end;
 mod tex_semantics;
 mod texlive_compat;
+mod tlver;
 mod trace_range;
 mod typed_mistakes;
 mod typeset_glyphs;

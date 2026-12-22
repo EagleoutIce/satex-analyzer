@@ -92,6 +92,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Missing packages.** A package that is not installed is an error also where SaTeX names a near or installable one.
 - `fix` **Command line slips.** Columns count characters in every format, line formats lint every root, and `--explain c015` gets an answer.
 - `feat` **Linear numbers.** Numbers are linear forms over unknowns, so a value minus itself is zero and its test takes one arm.
+- `feat` **Version database reads.** The TeX Live database records which files read and load each name, and `report --files` names partly extracted files.
 
 ### Editors
 

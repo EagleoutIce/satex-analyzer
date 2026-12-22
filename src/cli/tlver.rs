@@ -44,10 +44,21 @@ pub enum Action {
         #[arg(long)]
         sha256: Option<String>,
     },
-    /// Releases, sizes and settled runs per release.
-    Report,
-    /// Each release's answer for control sequences (`\NewDocumentCommand`) and files (`tikz.sty`), as `satex query tlver`.
-    Query { names: Vec<String> },
+    /// Releases, files, and how many runs settled per release; with `--files`, the files only partly extracted.
+    Report {
+        #[arg(long)]
+        files: bool,
+    },
+    /// Each release's answer for control sequences (`\NewDocumentCommand`) and files (`tikz.sty`), as `satex query tlver`; `--readers` and `--loads` only here.
+    Query {
+        names: Vec<String>,
+        /// The files that read each name instead of those defining it.
+        #[arg(long, conflicts_with = "loads")]
+        readers: bool,
+        /// The files each named file (`hyperref.sty`) loads.
+        #[arg(long)]
+        loads: bool,
+    },
     /// One run, as `extract` starts it: what each file defined, as JSON.
     #[command(hide = true)]
     Probe {
@@ -114,16 +125,31 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
             let (store, path) = extract::build_dir(&dir, false)?;
             summary(&store, &path)
         }
-        Action::Report => {
+        Action::Report { files } => {
             let db = tlver::Db::open(std::fs::read(dir.join("db.tlv"))?)?;
             let mut out = String::new();
             for (i, v) in db.versions().iter().enumerate() {
                 let shipped = db.packages().iter().filter(|(_, p)| p.presence.present.has(i)).count();
                 out += &format!("{} {} kernel {} files {shipped} id {}\n", v.year, v.release, v.kernel_date, v.id);
+                let Some(r) = db.runs().get(i) else { continue };
+                out += &format!(
+                    "  settled {}, partial {}, failed {}, packages not run {}, other files not read {}\n",
+                    r.settled,
+                    r.partial.len(),
+                    r.failed.len(),
+                    r.unrun,
+                    r.unread
+                );
+                if *files {
+                    for (f, why) in r.partial.iter().chain(&r.failed) {
+                        out +=
+                            &format!("    {}: {why}\n", db.files().get(*f as usize).map_or("?", |p| p.file.as_str()));
+                    }
+                }
             }
             out
         }
-        Action::Query { names } => {
+        Action::Query { names, readers, loads } => {
             let start = std::time::Instant::now();
             let db = tlver::load(dir.parent().unwrap_or(&dir))?;
             let opened = start.elapsed();
@@ -139,6 +165,16 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
                     let cells: String = (0..years.len()).map(|i| cell(p, i)).collect();
                     format!("{label:<32}{cells}\n")
                 };
+                if *readers || *loads {
+                    let links = if *loads { db.loads(name) } else { db.readers(name) };
+                    if links.is_empty() {
+                        out += &format!("{name:<32} none recorded\n");
+                    }
+                    for l in links {
+                        out += &row(format!("{name} {}", base(&l.provider.file)), &l.presence);
+                    }
+                    continue;
+                }
                 if name.contains('.') && !name.starts_with('\\') {
                     match db.package(name) {
                         Some(p) => out += &row(name.clone(), &p.presence),
@@ -150,9 +186,8 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
                 if facts.is_empty() {
                     out += &format!("{name:<32} no provider known\n");
                 }
-                for f in facts {
-                    out +=
-                        &row(format!("{name} {}", f.provider.file.rsplit('/').next().unwrap_or_default()), &f.presence);
+                for (file, p) in by_file(facts) {
+                    out += &row(format!("{name} {}", base(file)), &p);
                 }
             }
             out + &format!("opened in {:.1} ms, asked in {:.1} ms\n", ms(opened), ms(start.elapsed() - opened))
@@ -188,14 +223,30 @@ pub fn lookup(cfg: &crate::Config, names: &[String]) -> Result<Vec<crate::querie
         if facts.is_empty() {
             rows.push(row(name.clone(), None));
         }
-        for f in facts {
-            rows.push(row(
-                format!("{name} {}", f.provider.file.rsplit('/').next().unwrap_or_default()),
-                Some(&f.presence),
-            ));
+        for (file, p) in by_file(facts) {
+            rows.push(row(format!("{name} {}", base(file)), Some(&p)));
         }
     }
     Ok(rows)
+}
+
+/// One row per providing file: its rows of other kinds or flags join.
+fn by_file(facts: &[tlver::NameFact]) -> Vec<(&str, tlver::Presence)> {
+    let mut by_file: Vec<(&str, tlver::Presence)> = Vec::new();
+    for f in facts {
+        match by_file.iter_mut().find(|(p, _)| *p == f.provider.file) {
+            Some((_, p)) => {
+                p.present = p.present.or(f.presence.present);
+                p.known = p.known.or(f.presence.known);
+            }
+            None => by_file.push((&f.provider.file, f.presence)),
+        }
+    }
+    by_file
+}
+
+fn base(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or_default()
 }
 
 fn ms(d: std::time::Duration) -> f64 {
@@ -206,11 +257,13 @@ fn summary(store: &tlver::Store, path: &Path) -> String {
     let size = std::fs::metadata(path).map_or(0, |m| m.len());
     let years: Vec<String> = store.versions.iter().map(|v| v.year.to_string()).collect();
     format!(
-        "{}: {} releases ({}), {} names, {} files, {} KiB\n",
+        "{}: {} releases ({}), {} names, {} read names, {} loading files, {} files, {} KiB\n",
         path.display(),
         years.len(),
         years.join(" "),
         store.names.len(),
+        store.reads.len(),
+        store.loads.len(),
         store.packages.len(),
         size / 1024
     )

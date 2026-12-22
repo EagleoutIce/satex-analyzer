@@ -1,0 +1,9 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{tlvopt}[2024/01/01 v1.0 options for the tlver tests]
+\RequirePackage{keyval}
+\newif\iftlvopt@alpha
+\DeclareOption{alpha}{\tlvopt@alphatrue}
+\DeclareOption{beta}{}
+\newcount\tlvopt@count
+\ProcessOptions\relax
+\newcommand\tlvoptcmd{\the\tlvopt@count}

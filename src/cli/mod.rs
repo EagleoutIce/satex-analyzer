@@ -607,7 +607,7 @@ impl Command {
             Command::Tokens => "tokens",
             Command::Updates => "updates",
             Command::Clones { .. } => "clones",
-            Command::Tlver { action: tlver::Action::Query { .. } } => {
+            Command::Tlver { action: tlver::Action::Query { readers: false, loads: false, .. } } => {
                 return Some("satex tlver query is now `satex query tlver`".into());
             }
             Command::Tlver { .. } => return Some("satex tlver is now `satex cache tlver`".into()),
