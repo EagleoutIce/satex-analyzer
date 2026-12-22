@@ -1498,7 +1498,7 @@ fn sets_dashes(fonts: &mut crate::plugins::typeset::Fonts, font: u16) -> bool {
 }
 
 /// What an 8-bit font encoding's slots stand for.
-struct Slots {
+pub(crate) struct Slots {
     symbols: HashMap<u32, char>,
     /// The accent command whose accent a slot holds (`\"`).
     accents: HashMap<u32, String>,
@@ -1506,6 +1506,16 @@ struct Slots {
 }
 
 impl Slots {
+    /// What slot `c` of this encoding sets, from the run's own `\DeclareTextSymbol`s: its symbol, else the slot
+    /// itself where it is ASCII, else unknown (`U+FFFD`), never the Latin-1 character of the same number.
+    pub(crate) fn decode(&self, c: char) -> char {
+        match self.symbols.get(&(c as u32)) {
+            Some(&shown) => shown,
+            None if c.is_ascii() => c,
+            None => '\u{FFFD}',
+        }
+    }
+
     /// `base` under the accent in slot `accent`: the composed character, else the two in a row.
     fn accented(&self, accent: u16, base: &str) -> Option<String> {
         let command = self.accents.get(&u32::from(accent))?;
@@ -1564,7 +1574,7 @@ fn base(symbols: &HashMap<String, char>, name: &str) -> Option<String> {
 /// Per font encoding of the run (`OMS`), what its slots stand for: `\DeclareTextSymbol`, `\DeclareTextAccent`
 /// and `\DeclareTextComposite` in the encoding's `.def` file name the commands, `tuenc.def` their characters.
 /// `\{` sets slot 102 of an OMS font, which is `{`, not `f`.
-fn encoding_slots(analysis: &Analysis) -> HashMap<String, Slots> {
+pub(crate) fn encoding_slots(analysis: &Analysis) -> HashMap<String, Slots> {
     let roots = &analysis.distribution.roots;
     let read =
         |name: &str| crate::caches::distribution::tex_file(roots, name).and_then(|p| std::fs::read_to_string(p).ok());

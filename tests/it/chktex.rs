@@ -850,6 +850,30 @@ fn an_active_character_that_ate_its_space_is_reported() {
     assert!(found[0].contains("`\"`") && found[0].contains("Hausünd"), "{found:?}");
 }
 
+/// Intuition: the characters a font sets are named by its encoding, not by Latin-1. T1 slot 255 is `\ss` (t1enc.def
+/// `\DeclareTextSymbol{\ss}{T1}{255}`), so ngerman's `" s` sets `ß`. Bug pinned: the message said `Hausÿind`.
+#[test]
+fn a_t1_slot_reads_as_its_encoding_declares_it() {
+    let source = "\\documentclass{article}\n\\usepackage[T1]{fontenc}\n\\usepackage[ngerman]{babel}\n\\begin{document}\n\
+                  A Haus\" sind B.\n\\end{document}\n";
+    let Some(doc) = on_disk("t1-slot-sharp-s", source, true) else { return };
+    let found = findings(&doc.analysis, "command-terminated-space");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("Hausßind"), "{found:?}");
+}
+
+/// Intuition: every message shows what the reader sees, so a T1 `ß` (slot 255) is quoted as `ß`, never as Latin-1 `ÿ`.
+/// Bug pinned: `sentence-capital` quoted the lowercase word `große` as `groÿe`.
+#[test]
+fn a_message_quoting_a_t1_word_shows_its_sharp_s() {
+    let source = "\\documentclass{article}\n\\usepackage[T1]{fontenc}\n\\usepackage[ngerman]{babel}\n\\begin{document}\n\
+                  Es ist spaet. gro\"se Haeuser stehen da.\n\\end{document}\n";
+    let Some(doc) = on_disk("t1-slot-message", source, true) else { return };
+    let found = findings(&doc.analysis, "sentence-capital");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("große"), "{found:?}");
+}
+
 /// Intuition: a macro with a parameter reads the letters after a space as its argument (`\two abc` is `\two{a}bc`). The
 /// space is no mistake; `\two{}` would pass an empty argument.
 #[test]

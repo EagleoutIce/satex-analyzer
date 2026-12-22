@@ -42,6 +42,9 @@ pub struct View<'a> {
     expansions: &'a crate::fixed::Chunked<crate::analysis::facts::Expansion>,
     /// The first character the run set at each source position. Built on first use.
     at_span: OnceCell<HashMap<Span, usize>>,
+    analysis: &'a Analysis,
+    /// What each font encoding of the run makes of its slots. Built on first use.
+    slots: OnceCell<HashMap<String, crate::queries::query::Slots>>,
 }
 
 impl<'a> View<'a> {
@@ -80,6 +83,8 @@ impl<'a> View<'a> {
             interner: &analysis.interner,
             expansions: &analysis.facts.expansions,
             at_span: OnceCell::new(),
+            analysis,
+            slots: OnceCell::new(),
         }
     }
 
@@ -322,22 +327,49 @@ impl<'a> View<'a> {
         (index..self.len()).map(|i| (i, self.char_at(i))).find_map(|(i, c)| c.filter(|c| *c != ' ').map(|c| (i, c)))
     }
 
-    /// The word ending right before `index`.
-    pub fn word_before(&self, index: usize) -> &'a str {
+    /// The characters of the word ending right before `index`.
+    pub fn word_range_before(&self, index: usize) -> std::ops::Range<usize> {
         let mut start = index;
         while start > 0 && self.char_at(start - 1).is_some_and(char::is_alphanumeric) {
             start -= 1;
         }
-        self.slice(start..index)
+        start..index
     }
 
-    /// The word starting at `index`.
-    pub fn word_after(&self, index: usize) -> &'a str {
+    /// The characters of the word starting at `index`.
+    pub fn word_range_after(&self, index: usize) -> std::ops::Range<usize> {
         let mut end = index;
         while self.char_at(end).is_some_and(char::is_alphanumeric) {
             end += 1;
         }
-        self.slice(index..end)
+        index..end
+    }
+
+    /// The word ending right before `index`.
+    pub fn word_before(&self, index: usize) -> &'a str {
+        self.slice(self.word_range_before(index))
+    }
+
+    /// The word starting at `index`.
+    pub fn word_after(&self, index: usize) -> &'a str {
+        self.slice(self.word_range_after(index))
+    }
+
+    /// The characters of `range` as the reader sees them: each slot of an 8-bit font read through the encoding the
+    /// run loaded for it (T1 slot 255 is `ß`, not Latin-1 `ÿ`). For messages; matching works on [`View::chars`].
+    pub fn shown(&self, range: std::ops::Range<usize>) -> String {
+        let slots = self.slots.get_or_init(|| crate::queries::query::encoding_slots(self.analysis));
+        range
+            .filter_map(|i| {
+                let c = self.char_at(i)?;
+                let encoding = self.font(i).map(|f| &*f.encoding);
+                // OT1's slots stay as typed: its dashes and quotes sit where the font's ligatures read them
+                Some(match encoding.and_then(|e| slots.get(e)).filter(|_| encoding != Some("OT1")) {
+                    Some(slots) if c != ' ' => slots.decode(c),
+                    _ => c,
+                })
+            })
+            .collect()
     }
 
     /// Whether `range` stands as those very characters in one line of one

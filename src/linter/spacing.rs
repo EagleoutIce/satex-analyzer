@@ -370,8 +370,8 @@ fn command_terminated_space(report: &mut Report) {
             continue;
         }
         let name = analysis.interner.cs(expansion.name);
-        let set = format!("{}{}", view.word_before(i), view.word_after(i));
-        findings.push((eaten, path, name, set, view.word_after(i), active.is_some()));
+        let set = view.shown(view.word_range_before(i).start..view.word_range_after(i).end);
+        findings.push((eaten, path, name, set, view.shown(view.word_range_after(i)), active.is_some()));
     }
     for (at, path, name, set, next, active) in findings {
         if active {
@@ -514,16 +514,16 @@ fn tie_holds(analysis: &Analysis) -> bool {
 }
 
 /// The abbreviation ending at the period at `index`, dots and all.
-fn abbreviation(view: &View, index: usize) -> String {
+fn abbreviation(view: &View, index: usize) -> std::ops::Range<usize> {
     // after a group's end or a command (`\\emph{done}.`) the period follows the word set before it
     if !view.joined(index) && view.beside(index) {
-        return format!("{}{}", view.word_before(index), view.slice(index..index + 1));
+        return view.word_range_before(index).start..index + 1;
     }
     let mut start = index;
     while start > 0 && view.joined(start) && view.char_at(start - 1).is_some_and(|c| c.is_alphanumeric() || c == '.') {
         start -= 1;
     }
-    view.slice(start..index + 1).to_string()
+    start..index + 1
 }
 
 /// Whether the character at `index` is a space the run turned into glue in author text.
@@ -563,9 +563,11 @@ fn sentence_spacing(report: &mut Report) {
             && view.char_at(i - 2).is_some_and(char::is_uppercase)
             && view.joined(i - 1)
             && view.joined(i);
-        let word = view.word_before(i).to_string();
-        let spelled = abbreviation(view, i);
-        let listed = report.analysis.settings.conventions.ties.abbreviations.contains(&spelled);
+        let word = view.shown(view.word_range_before(i));
+        let range = abbreviation(view, i);
+        let listed =
+            report.analysis.settings.conventions.ties.abbreviations.iter().any(|a| a == view.slice(range.clone()));
+        let spelled = view.shown(range);
         // A lowercase word continues the sentence only if it follows the space on the same line and in the
         // same group: after a line break or a brace (`\textcolor{…}{henlo}`) it does not.
         let runs_on = (before.is_lowercase() || before.is_numeric())
@@ -595,7 +597,7 @@ const CLOSERS: &str = ")]'\"’”»›";
 /// not an abbreviation, in a capitalizing language, after a word of four or more letters with no period and in no list.
 fn ends_sentence(report: &Report, index: usize) -> bool {
     let (analysis, view) = (report.analysis, report.text());
-    let spelled = abbreviation(view, index);
+    let spelled = view.slice(abbreviation(view, index)).to_string();
     let listed = |list: &[String]| list.contains(&spelled);
     // an abbreviation's period follows its letters, not a closing bracket or quote (`[1].`)
     let closed = index.checked_sub(1).and_then(|k| view.char_at(k)).is_some_and(|c| CLOSERS.contains(c));
@@ -647,7 +649,7 @@ fn sentence_capital(report: &mut Report) {
         if exceptions.iter().any(|e| e == word) || word.chars().skip(1).any(char::is_uppercase) {
             continue;
         }
-        findings.push((i + 2, next, word.to_string()));
+        findings.push((i + 2, next, view.shown(i + 2..end)));
     }
     for (at, next, word) in findings {
         let message = format!("the sentence starts with lowercase `{word}`");

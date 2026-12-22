@@ -149,6 +149,7 @@ fn spelled_out(report: &mut Report) {
             (true, Some(key)) => format!("\\glsentrytext{{{key}}}"),
             _ => command(&words[k].1),
         };
+        let text = view.shown(start..i);
         let message =
             format!("`{text}` is what `{want}` sets: write the command, so a renamed {text} changes here too");
         findings.push(Rewrite::new(start..i, "typed", message, want.clone()).fix(format!("write `{want}`")));

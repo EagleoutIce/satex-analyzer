@@ -753,8 +753,9 @@ fn operator(analysis: &Analysis, view: &View, edits: &Edits, range: std::ops::Ra
         return None;
     }
     let name = format!("\\{word}");
+    let word = view.shown(range.clone());
     let message = format!(
-        "operator name in math italic: `{word}` is a product of {} variables, where `{name}` sets one upright operator",
+        "operator name in math italic: `{word}` is a product of {} variables, where `\\{word}` sets one upright operator",
         range.len()
     );
     Some(Rewrite::new(range, "operator", message, name))
@@ -974,7 +975,7 @@ fn between_numbers(view: &View, at: usize) -> Option<String> {
         return None;
     }
     let end = right + view.word_after(right).chars().count();
-    Some(view.slice(start..end).to_string())
+    Some(view.shown(start..end))
 }
 
 // chktex warning 40: `You should put punctuation outside inner/inside
@@ -994,9 +995,9 @@ fn math_punctuation(report: &mut Report) {
                 let goes_on =
                     following(view, region.end, after).is_some_and(|(i, next)| next.is_lowercase() && !view.math(i));
                 if matches!(c, '.' | '?') && goes_on {
-                    let word = view.word_before(last);
-                    if word.chars().count() > 1 {
-                        findings.push((last, c, false, Some(format!("{word}{c}"))));
+                    let range = view.word_range_before(last);
+                    if range.len() > 1 {
+                        findings.push((last, c, false, Some(format!("{}{c}", view.shown(range)))));
                     }
                     continue;
                 }
