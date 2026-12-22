@@ -589,8 +589,7 @@ fn biber_without_validation_only_notes_missing_fields_and_reads_extended_names()
 /// Intuition: "no entry declares `k`" is a claim about the whole database. A faulty entry still
 /// names its key (BibTeX reads `@article{bad,` and then reports the fault), and the `\bibdata{e}`
 /// line `\bibliography{e}` writes names a file, never a citation, also when the job is called `e`
-/// too. Past a fault BibTeX may read other entries than satex, so a key missing there is no
-/// claim. Bug pinned: C066 plus false C035s for `bad` and the database `e`.
+/// too. A fault that swallows a later `@` loses the rest, so a key missing there is only a note. Bug pinned: C066 plus false C035s for `bad` and the database `e`.
 #[test]
 fn a_faulty_database_declares_its_keys_and_names_no_citation() {
     if !crate::support::installed() {
@@ -612,10 +611,45 @@ fn a_faulty_database_declares_its_keys_and_names_no_citation() {
     };
     let found = run("faulty", "@article{bad,\n  author = {B}\n  title = {X}\n");
     assert_eq!(keys(&found, "malformed-bibliography-entry"), ["bad"], "{found:#?}");
-    assert!(!found.iter().any(|r| r["code"] == "undefined-citation"), "{found:#?}");
+    // a missing comma breaks one entry, the reader goes on: `zzz` is still undefined, `bad` is not
+    assert!(matches!(&said_of(&found)[..], [m] if m.contains("`zzz`") && !m.contains("`bad`")), "{found:#?}");
     // read whole, the database answers for `zzz` alone
     let found = run("whole", "@article{bad,\n  author = {B},\n  title = {X}\n}\n");
     let undefined: Vec<&str> =
         found.iter().filter(|r| r["code"] == "undefined-citation").filter_map(|r| r["message"].as_str()).collect();
     assert!(matches!(undefined[..], [m] if m.contains("`zzz`") && !m.contains("`e`")), "{undefined:?}");
+}
+
+/// Intuition: BibTeX and biber skip a broken entry and read on, so one malformed entry must not
+/// hide the undefined citation of a key in no entry. When the break swallows the entries after it
+/// (an unclosed brace), a missing key may sit in the lost rest: a precision note, never silence,
+/// never a definite claim. A key inside the broken entry is the malformed entry's finding.
+#[test]
+fn a_malformed_entry_neither_hides_nor_fakes_an_undefined_citation() {
+    if !crate::support::installed() {
+        return;
+    }
+    let body = "\\cite{nokey}\\cite{bad}\\cite{good}";
+    let comma = "@article{bad,\n  author = {B}\n  title = {X}\n}\n@misc{good, title={G}}\n";
+    let brace = "@misc{good, title={G}}\n@article{bad,\n  title = {X\n@misc{later, title={L}}\n";
+    for biblatex in [false, true] {
+        let found = lint("malformed-cite", biblatex, body, comma);
+        if found.is_empty() {
+            continue;
+        }
+        let said = said_of(&found);
+        assert!(matches!(&said[..], [m] if m.contains("`nokey`") && !m.contains("`bad`")), "{biblatex}: {said:?}");
+        assert!(found.iter().filter(|r| r["code"] == "undefined-citation").all(|r| r["category"] != "precision"));
+        let found = lint("malformed-cite-lost", biblatex, body, brace);
+        let said = said_of(&found);
+        assert!(said.iter().any(|m| m.contains("`nokey`") && m.contains("swallows")), "{biblatex}: {said:?}");
+        assert!(said.iter().all(|m| !m.contains("`bad`")), "{said:?}");
+    }
+}
+
+fn said_of(found: &[Record]) -> Vec<String> {
+    (found.iter())
+        .filter(|r| r["code"] == "undefined-citation")
+        .filter_map(|r| r["message"].as_str().map(str::to_string))
+        .collect()
 }

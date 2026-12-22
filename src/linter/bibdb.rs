@@ -76,11 +76,21 @@ impl Bib {
         entry(&self.dbs, &self.model, key).is_some()
     }
 
-    /// A database not read whole: one not found, or one with a fault, past which the reader may see
-    /// other entries than satex. `None` when every database was read whole.
+    /// A database that was not found: it may declare any key.
     pub fn gap(&self) -> Option<&str> {
-        let faulty = self.dbs.iter().find(|d| d.entries.iter().any(|e| e.fault.is_some()));
-        self.unread.first().map(String::as_str).or(faulty.map(|d| d.path.as_str()))
+        self.unread.first().map(String::as_str)
+    }
+
+    /// A faulty entry whose break swallowed a later entry's `@`: the reader lost what follows, so a
+    /// key missing here may sit there. BibTeX and biber skip a broken entry to the next `@` and read on,
+    /// so a fault that swallows no `@` leaves the file read whole.
+    pub fn lost(&self) -> Option<&str> {
+        self.dbs.iter().find_map(|d| {
+            let body = d.text.body();
+            let eaten =
+                |e: &Entry| e.fault.is_some() && body.get(e.span.0 + 1..e.span.1).is_some_and(|s| s.contains("\n@"));
+            d.entries.iter().any(eaten).then_some(d.path.as_str())
+        })
     }
 }
 

@@ -185,11 +185,16 @@ fn undefined_citation(report: &mut Report) {
             keys.push(o.key.clone());
         }
     }
-    // a database not read whole may declare them: no claim; a part the run did not read: a note
+    // a database not read whole may declare them: no claim; a part the run or the reader did not read: a note
     if bib.gap().is_some() {
         return;
     }
-    let gap = report.unread("declared");
+    let gap = (report.unread("declared").into_iter())
+        .chain(
+            bib.lost()
+                .map(|p| format!(" (a broken entry in `{p}` swallows what follows it: it may be declared there)")),
+        )
+        .reduce(|a, b| a + &b);
     let declared: Vec<String> = items
         .iter()
         .map(|k| k.to_string())
