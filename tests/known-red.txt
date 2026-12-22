@@ -54,6 +54,8 @@ tagging::lualatex_without_unicode_math_writes_no_mathml
 formats_unicode::an_optex_document_agrees_with_the_real_engine
 # owner explain (p1 debugging round 2026-12-21, sweep u09): the signature inference reads a recursive call's argument as a second
 # parameter, so `explain` shows `takes 2`, `signature ms` for a one-argument macro. MWE in the test, S/ux1221/work/u09/rec.tex.
+# b3 2026-12-23 narrowed: only recursion through a `\numexpr` argument (`\cnx{\numexpr#1-1\relax}`) misprobes; plain, `\expandafter`-evaluated
+# and non-recursive bodies probe right. Suspect the probe's X arguments: error recovery in the nested `\ifnum\numexpr X` reads on. S/gen1222/b3/mwe/r3.tex.
 explain::a_recursive_one_argument_macro_takes_one_argument
 
 # == speed ==
