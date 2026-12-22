@@ -840,8 +840,9 @@ pub struct Interner {
     /// The hottest of them by a row and a column the caller places them in ([`Interner::keyed`]): no hash.
     /// Rows are shared apart, so a copy that adds a name copies one row.
     cells: Rc<Vec<Rc<Vec<Sym>>>>,
-    /// The names of typed unknown text as the format holds them ([`Machine::typed_syms`]). Not written:
-    /// a read-back interner has none, and whoever needs them makes them.
+    /// The names of typed unknown text as the format holds them ([`Machine::typed_syms`]). Written with
+    /// the names: a run read back (a served run, a stored report) hands them to its sandboxes, each of
+    /// which made all of them anew (2 ms a probe run).
     ///
     /// [`Machine::typed_syms`]: crate::analysis::machine::Machine::typed_syms
     pub(crate) typed: Option<Rc<[Sym]>>,
@@ -1165,15 +1166,16 @@ impl Serialize for Interner {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let names = self.names();
         let kept = crate::fixed::shared::names_kept(&names);
-        (kept as u32, names.iter().skip(kept).collect::<NameTable>()).serialize(s)
+        let typed = self.typed.as_ref().map(|t| t.iter().map(|s| s.0).collect::<Vec<u32>>());
+        (kept as u32, names.iter().skip(kept).collect::<NameTable>(), typed).serialize(s)
     }
 }
 
 impl<'de> Deserialize<'de> for Interner {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let (kept, more) = <(u32, NameTable)>::deserialize(d)?;
+        let (kept, more, typed) = <(u32, NameTable, Option<Vec<u32>>)>::deserialize(d)?;
         // The interner read before, which shares its table, and the names since.
-        let interner = match kept {
+        let mut interner = match kept {
             0 => Interner::from_table(more),
             _ => {
                 let last = crate::fixed::shared::last_read::<Interner>().filter(|i| i.len() == kept as usize);
@@ -1182,6 +1184,7 @@ impl<'de> Deserialize<'de> for Interner {
                 last
             }
         };
+        interner.typed = typed.map(|t| t.into_iter().map(Sym).collect());
         crate::fixed::shared::read_last(interner.clone());
         Ok(interner)
     }
@@ -1347,6 +1350,11 @@ impl Interner {
             }
         }
         out
+    }
+
+    /// The names of typed unknown text, where this interner holds them ([`Interner::typed`]).
+    pub fn typed_names(&self) -> Option<&[Sym]> {
+        self.typed.as_deref()
     }
 
     pub fn len(&self) -> usize {

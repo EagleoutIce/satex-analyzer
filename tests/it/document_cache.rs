@@ -1289,3 +1289,24 @@ fn a_package_probe_is_kept_between_processes() {
     assert!(lint().1 > 0, "a kept verdict outlived a file its run looked for");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Intuition: every probe (a lint's call of a package command, a hover) runs in a sandbox of the run,
+/// which needs the names of typed unknown text. A run read back from its encoding (stored, served,
+/// a build's report) lost them, so each sandbox made all of them anew: a third of the lint time of
+/// a package docstrip makes of a `.dtx`. Pins that both the stored run and the served one keep them.
+#[test]
+fn a_run_read_back_keeps_its_typed_names() {
+    if !installed() {
+        return;
+    }
+    let dir = project("typed-names");
+    let cfg = config(&dir);
+    let source = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
+    let stored = analyze(&dir.join("doc.tex"), source, &cfg);
+    let warm = analyze(&dir.join("doc.tex"), source, &cfg);
+    assert!(served(&warm), "not served: {:?}", warm.package_caches);
+    for (run, a) in [("stored", &stored), ("served", &warm)] {
+        assert!(a.interner.typed_names().is_some_and(|t| !t.is_empty()), "{run}: no typed names");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
