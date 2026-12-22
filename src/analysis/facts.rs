@@ -468,6 +468,10 @@ pub struct Text {
     pub accents: Vec<(u32, u16)>,
     /// Where an `\unskip` took a space off the list (§ 1105), as the characters before. See [`Text::taken`].
     pub unskips: Vec<u32>,
+    /// The space tokens of the document a macro skipped on the way to an undelimited argument
+    /// (tex.web § 393), so none was set: the characters before each, and where it stands.
+    #[serde(default)]
+    pub eaten: Vec<(u32, Span)>,
     /// For a paragraph's first character: the `\parskip` width (sp), when one value.
     pub skips: Vec<(u32, crate::engine::value::Scaled)>,
     /// For a paragraph's first character: its line alignment, from `\leftskip` and `\rightskip`.
@@ -681,6 +685,7 @@ impl Text {
             + self.lines.len()
             + self.accents.len()
             + self.unskips.len()
+            + self.eaten.len()
     }
 
     /// The spaces an `\unskip` took. A space set again right there (the kernel does so around an italic correction) is the one taken.

@@ -2248,6 +2248,16 @@ pub fn unskip(m: &mut Machine) {
     }
 }
 
+/// A macro's argument scan skipped a space token (tex.web § 393). One read straight from the
+/// document shows in the source and sets nothing.
+pub fn eaten_space(m: &mut Machine, span: Span) {
+    if m.package().is_some() || m.reading_format() || m.last_file != Some(span.file) {
+        return;
+    }
+    let text = &mut m.out.facts.text;
+    text.eaten.push((text.at.len() as u32, span));
+}
+
 /// A `\/` or a paragraph's end: the last character's overhang is taken
 /// back or has nothing after it on its line.
 pub fn close_overhang(m: &mut Machine) {

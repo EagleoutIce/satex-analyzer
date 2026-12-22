@@ -363,13 +363,30 @@ impl<'a> View<'a> {
             .filter_map(|i| {
                 let c = self.char_at(i)?;
                 let encoding = self.font(i).map(|f| &*f.encoding);
+                let slots = encoding.and_then(|e| slots.get(e));
                 // OT1's slots stay as typed: its dashes and quotes sit where the font's ligatures read them
-                Some(match encoding.and_then(|e| slots.get(e)).filter(|_| encoding != Some("OT1")) {
+                let c = match slots.filter(|_| encoding != Some("OT1")) {
                     Some(slots) if c != ' ' => slots.decode(c),
                     _ => c,
-                })
+                };
+                // a letter `\accent` built (OT1's `ü`) reads as the one letter it shows
+                let accents = &self.text.accents;
+                let accent = accents.binary_search_by_key(&(i as u32), |a| a.0).ok().map(|k| accents[k].1);
+                Some(accent.zip(slots).and_then(|(a, s)| s.accented(a, &c.to_string())).unwrap_or(c.to_string()))
             })
             .collect()
+    }
+
+    /// Whether the character reaches the page: not set into a box that was measured and never placed.
+    pub fn on_page(&self, index: usize) -> bool {
+        let within = |ranges: &[(u32, u32)]| ranges.iter().any(|r| (r.0 as usize..r.1 as usize).contains(&index));
+        within(&self.text.placed) || !(within(&self.text.dropped) || within(&self.text.boxed))
+    }
+
+    /// The document's space tokens an argument scan skipped ([`crate::analysis::facts::Text::eaten`]), each with
+    /// the first character set after it.
+    pub fn eaten(&self) -> HashMap<Span, usize> {
+        self.text.eaten.iter().map(|&(i, at)| (at, i as usize)).collect()
     }
 
     /// Whether `range` stands as those very characters in one line of one

@@ -1517,7 +1517,7 @@ impl Slots {
     }
 
     /// `base` under the accent in slot `accent`: the composed character, else the two in a row.
-    fn accented(&self, accent: u16, base: &str) -> Option<String> {
+    pub(crate) fn accented(&self, accent: u16, base: &str) -> Option<String> {
         let command = self.accents.get(&u32::from(accent))?;
         match self.unicode.composites.get(&(command.clone(), base.to_string())) {
             Some(c) => Some(c.to_string()),

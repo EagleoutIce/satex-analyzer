@@ -306,7 +306,7 @@ impl<'a> Machine<'a> {
         let t = loop {
             match self.next_token() {
                 None => return self.next_token(),
-                Some(t) if t.is_space() => {}
+                Some(t) if t.is_space() => crate::analysis::observe::eaten_space(self, t.span),
                 Some(t) => break t,
             }
         };

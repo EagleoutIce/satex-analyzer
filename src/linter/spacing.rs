@@ -274,13 +274,11 @@ fn write_over(path: &str, at: Span, width: u32, with: &str) -> Vec<Edit> {
     }]
 }
 
-/// The column after the control word or active character at `col`.
+/// The column after the control word at `col`.
 fn command_end(line: &[char], col: u32) -> u32 {
     let mut end = col as usize;
-    if line.get(end - 1) == Some(&'\\') {
-        while line.get(end).is_some_and(|c| c.is_alphabetic()) {
-            end += 1;
-        }
+    while line.get(end).is_some_and(|c| c.is_alphabetic()) {
+        end += 1;
     }
     end as u32 + 1
 }
@@ -295,34 +293,45 @@ fn command_terminated_space(report: &mut Report) {
     let view = report.text();
     let edits = report.edits();
     let mut findings = Vec::new();
+    let eaten = view.eaten();
     for expansion in &analysis.facts.expansions {
         let span = expansion.span;
+        if expansion.package.is_some() || span.col == 0 || !view.document(span.file) {
+            continue;
+        }
         // An active character (a babel shorthand) keeps the space after it, unless what it runs
-        // reads it as the gap before an argument: `"Haus" und` sets `Hausünd` under ngerman.
-        let active = analysis.interner.name(expansion.name).strip_prefix(crate::engine::tex::ACTIVE);
-        let active = active.and_then(|c| c.parse::<char>().ok());
+        // skipped it on the way to an argument: `"Haus" und` sets `Hausünd` under ngerman.
+        if analysis.interner.name(expansion.name).starts_with(crate::engine::tex::ACTIVE) {
+            let at = Span { col: span.col + 1, ..span };
+            let Some(&before) = eaten.get(&at).filter(|_| !analysis.facts.spaces.contains_key(&at)) else { continue };
+            // a letter `\accent` builds is measured in a box first, which never reaches the page
+            let Some(i) = (before..view.len()).find(|j| view.on_page(*j)) else { continue };
+            let joins = |j: usize| view.char_at(j).is_some_and(|c| c != ' ');
+            if before == 0 || !joins(before - 1) || !joins(i) || !view.is_word_prose(before - 1) {
+                continue;
+            }
+            // what the character set first may be a mark of its own, not a letter: the word follows it
+            let word = (i..view.len()).find(|j| !joins(*j) || view.char_at(*j).is_some_and(char::is_alphanumeric));
+            let mut set = view.shown(view.word_range_before(before));
+            set += &view.shown(i..view.word_range_after(word.unwrap_or(i)).end);
+            findings.push((at, String::new(), analysis.interner.cs(expansion.name), set, String::new(), true));
+            continue;
+        }
         // a macro that took arguments read the letters after the space as one: `\two abc` is `\two{a}bc`
-        if expansion.package.is_some()
-            || span.col == 0
-            || !view.document(span.file)
-            || active.is_none() && takes_arguments(analysis, expansion.name)
-        {
+        if takes_arguments(analysis, expansion.name) {
             continue;
         }
         let Some((path, source)) = edits.text(span.file) else { continue };
         let line = source.columns(span.line);
-        if line.get(span.col as usize - 1) != Some(&active.unwrap_or('\\')) {
-            continue;
-        }
         // A command that continues a word is not a word of its own: in the source (`Stra\ss e`), or
-        // in the typeset text (`Gr\"u{}\ss e`), below. An active character ends the word it stands in.
-        let inside = span.col >= 2 && line.get(span.col as usize - 2).is_some_and(|c| c.is_alphanumeric());
-        if inside && active.is_none() {
+        // in the typeset text (`Gr\"u{}\ss e`), below.
+        if line.get(span.col as usize - 1) != Some(&'\\')
+            || span.col >= 2 && line.get(span.col as usize - 2).is_some_and(|c| c.is_alphanumeric())
+        {
             continue;
         }
-
         let end = command_end(&line, span.col);
-        if (end <= span.col + 1 && active.is_none()) || line.get(end as usize - 1) != Some(&' ') {
+        if end <= span.col + 1 || line.get(end as usize - 1) != Some(&' ') {
             continue;
         }
         let eaten = Span { file: span.file, line: span.line, col: end };
@@ -334,22 +343,14 @@ fn command_terminated_space(report: &mut Report) {
             next += 1;
         }
         let after = Span { file: span.file, line: span.line, col: next as u32 + 1 };
-        // what an active character set in place of the next word's first letter stands at its own
-        // code (`\"u` for `"u`): found after the character typed before it
-        let typed_before = || view.at_span(Span { col: span.col - 1, ..span }).map(|j| j + 1);
-        let Some(i) = (if active.is_some() { typed_before() } else { view.at_span(after) }) else { continue };
-        // the letter an active character set is its own code's: the word typed before it is the prose
-        if !view.char_at(i).is_some_and(char::is_alphanumeric)
-            || i == 0
-            || !view.is_word_prose(i - active.map_or(0, |_| 1))
-        {
+        let Some(i) = view.at_span(after) else { continue };
+        if !view.char_at(i).is_some_and(char::is_alphanumeric) || i == 0 || !view.is_word_prose(i) {
             continue;
         }
         // Anything set in a box of its own stands apart from the word: both sides in one
         // horizontal list (a paragraph, or an `\hbox` such as a TikZ node's text) or no finding.
         let one_list = |m: Modes| m == Modes::HORIZONTAL || m == Modes::RESTRICTED_HORIZONTAL;
-        if i == 0
-            || view.char_at(i - 1) == Some(' ')
+        if view.char_at(i - 1) == Some(' ')
             || !one_list(view.modes(i - 1))
             || view.modes(i) != view.modes(i - 1)
             || !view.beside(i)
@@ -365,13 +366,12 @@ fn command_terminated_space(report: &mut Report) {
         while !typed(j) && j > 0 && view.beside(j) && view.char_at(j - 1).is_some_and(char::is_alphabetic) {
             j -= 1;
         }
-        let continues = typed(j) && view.char_at(j).is_some_and(char::is_alphabetic);
-        if continues && active.is_none() {
+        if typed(j) && view.char_at(j).is_some_and(char::is_alphabetic) {
             continue;
         }
         let name = analysis.interner.cs(expansion.name);
         let set = view.shown(view.word_range_before(i).start..view.word_range_after(i).end);
-        findings.push((eaten, path, name, set, view.shown(view.word_range_after(i)), active.is_some()));
+        findings.push((eaten, path, name, set, view.shown(view.word_range_after(i)), false));
     }
     for (at, path, name, set, next, active) in findings {
         if active {

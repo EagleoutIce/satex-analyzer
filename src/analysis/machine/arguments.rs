@@ -120,6 +120,9 @@ impl<'a> Machine<'a> {
                 self.unread_uncounted(t);
                 return;
             }
+            if matches!(self.scanner, Scanner::Matching(_)) {
+                crate::analysis::observe::eaten_space(self, t.span);
+            }
         }
     }
 

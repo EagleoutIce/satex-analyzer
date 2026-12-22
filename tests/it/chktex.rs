@@ -850,6 +850,41 @@ fn an_active_character_that_ate_its_space_is_reported() {
     assert!(found[0].contains("`\"`") && found[0].contains("Hausünd"), "{found:?}");
 }
 
+/// Intuition: the space is gone because an argument scan skipped it (tex.web § 393), whatever the character then
+/// sets: under OT1 an `\accent`-built `ü`, a discretionary for `"t`, the same letter for a braced argument. The run
+/// records the skipped space and the rule reads that. Bug pinned: under OT1 `"Haus" und` was missed (the box
+/// `\accent`'s letter is measured in parts it from `Haus`), and the message would have said `Hausund`.
+#[test]
+fn an_active_character_that_ate_its_space_is_reported_in_ot1() {
+    let source = "\\documentclass{article}\n\\usepackage[ngerman]{babel}\n\\begin{document}\n\
+                  A \"Haus\" und \"Baum\" test D\" {u}nd B~ ok.\n\\end{document}\n";
+    let found = records("active-space-ot1", source, "command-terminated-space");
+    let texts: Vec<_> = found.iter().map(|r| r["message"].as_str().unwrap_or_default()).collect();
+    assert_eq!(found.len(), 3, "{found:?}");
+    for (text, set) in texts.iter().zip(["Hausünd", "Baumttest", "Dünd"]) {
+        assert!(text.contains(set), "{set}: {found:?}");
+    }
+    let space = |word: &str| source.lines().find_map(|l| l.find(word)).map(|at| at as u64 + word.len() as u64 + 1);
+    assert_eq!(found[0]["col"].as_u64(), space("Haus\""), "{found:?}");
+}
+
+/// Intuition: a space the run set is no finding, whatever stands around it. Without babel `"` is no active
+/// character, so `"Haus" und` keeps its space. Under ngerman a shorthand followed by a letter (`"a`), a control
+/// space or punctuation ate nothing.
+#[test]
+fn an_active_character_that_kept_its_space_is_not_reported() {
+    let body = "A \"Haus\", und \"a B\"\\ und D~ ok.";
+    let cases = [
+        ("kept-space-english", "", "A \"Haus\" und B."),
+        ("kept-space-german", "\\usepackage[ngerman]{babel}\n", body),
+    ];
+    for (name, babel, body) in cases {
+        let source = format!("\\documentclass{{article}}\n{babel}\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let found = records(name, &source, "command-terminated-space");
+        assert!(found.is_empty(), "{name}: {found:?}");
+    }
+}
+
 /// Intuition: the characters a font sets are named by its encoding, not by Latin-1. T1 slot 255 is `\ss` (t1enc.def
 /// `\DeclareTextSymbol{\ss}{T1}{255}`), so ngerman's `" s` sets `ß`. Bug pinned: the message said `Hausÿind`.
 #[test]
