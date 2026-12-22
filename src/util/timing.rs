@@ -73,6 +73,11 @@ impl Timings {
         }
     }
 
+    /// The phases of a stored run, which this one reports in place of its own.
+    pub fn restore(&mut self, phases: Vec<(Phase, Duration)>) {
+        self.phases = phases;
+    }
+
     /// Puts the phases of the run this one started over from first.
     pub fn after(&mut self, mut earlier: Timings) {
         earlier.finish();

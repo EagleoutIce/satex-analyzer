@@ -83,6 +83,8 @@ struct Head {
     /// The files a finished build left: where a build of the document starts once this one
     /// is no longer served (an edit), so it settles in one run where a build from nothing takes three.
     files: Vec<(PathBuf, String)>,
+    /// How long each phase of the storing run took: what `--stats` shows of a served run.
+    phases: Vec<(crate::util::timing::Phase, std::time::Duration)>,
 }
 
 /// A run that stores its analysis once it ends.
@@ -123,7 +125,7 @@ fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Opt
     use crate::project::overlay;
     // `satex cache build` prepares packages; another run's files in the overlay
     // (`lint --fix`, the language server) are no input a key holds. `--stats`
-    // measures a run, so nothing is served, but it builds from the last build's files.
+    // reports a run's phases, which the stored run keeps.
     let off = !cfg.cache.enabled || !cfg.cache.document || cfg.cache.index.building || cfg.trace;
     // A run inside a recorded one: served, the recorder's log would lack what it read.
     if off || !overlay::is_empty() || overlay::recording() {
@@ -131,7 +133,7 @@ fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Opt
     }
     let dir = cfg.cache.dir.clone().or_else(format::default_cache_dir)?;
     let absolute = path.map(|p| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
-    let settings = serde_json::to_string(cfg).unwrap_or_default();
+    let settings = cfg.analysis_key();
     let mut key = Digest::new();
     key.put(&(VERSION, format::cache_key(), &absolute, std::env::current_dir().ok(), environment(), &settings));
     // The project around it: build files, plugin discovery, magic comments.
@@ -179,7 +181,6 @@ impl Kept {
 
 /// The served analysis, or the recording a run makes, for `source` at `path`.
 pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup {
-    let hot = crate::analysis::machine::HOT.load(std::sync::atomic::Ordering::Relaxed);
     let Some((dir, absolute, key)) = slot(source, path, cfg) else { return Lookup::Off };
     crate::util::progress::phase("looking up the stored run");
     let mut text = Digest::new();
@@ -188,7 +189,7 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
     let file = file_for(&dir, absolute.as_deref());
     let mut pending = None;
     if !cfg.cache.rebuild && !cfg.cache.index.refresh {
-        match serve(&file, (key.0, text.0), cfg, hot, path.is_some()) {
+        match serve(&file, (key.0, text.0), cfg, path.is_some()) {
             Ok((analysis, None)) => {
                 format::touch(&file);
                 return Lookup::Served(Box::new(analysis));
@@ -218,12 +219,11 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
     Lookup::Record(Recording { file, key: key.0, text: text.0, document: absolute }, pending)
 }
 
-/// The stored analysis, or why it is not served (`measure`: `--stats`) and the build files it was stored with.
+/// The stored analysis, or why it is not served and the build files it was stored with.
 fn serve(
     file: &Path,
     (key, text): (u64, u64),
     cfg: &Config,
-    measure: bool,
     named: bool,
 ) -> Result<(Analysis, Option<BuildPending>), (String, BuildFiles)> {
     use std::io::Read as _;
@@ -259,17 +259,17 @@ fn serve(
             None => "the text changed".to_string(),
         }),
         _ => None,
-    }
-    .or_else(|| measure.then(|| "`--stats` measures a run".to_string()));
+    };
     // An edit of comments alone leaves the run as it was ([`comment_edits`]).
     let same = head.version == VERSION && head.key == key && trees;
-    let by_comments = same && changed && named && !measure && head.pending.is_none();
+    let by_comments = same && changed && named && head.pending.is_none();
     let edited = by_comments.then(|| comment_edits(&head, &stale)).flatten();
     if let Some(why) = why.filter(|_| edited.is_none()) {
         return Err((why, head.pending.map_or(head.files, |p| p.files)));
     }
     stored.read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;
     let pending = head.pending.clone();
+    let phases = head.phases.clone();
     let mut analysis: Analysis =
         crate::fixed::shared::with(|| postcard::from_bytes(&bytes[at..])).map_err(|e| none(e.to_string()))?;
     if let Some(edits) = edited {
@@ -284,6 +284,10 @@ fn serve(
             crate::util::progress::note!("satex: only comments changed ({}): the stored run stands", names.join(", "));
         }
         renew(file, label, head, text, edits, &bytes[at..]);
+    }
+    if cfg.timings {
+        analysis.timings.restore(phases);
+        crate::util::progress::note!("satex: the phases are those of the stored run, `cache.document: false` measures");
     }
     analysis.served_steps = analysis.steps;
     analysis.cached_files = (0..analysis.files.len()).filter_map(|i| i.try_into().ok()).collect();
@@ -444,6 +448,7 @@ impl Recording {
             reads,
             pending: pending.clone(),
             files: std::mem::take(&mut analysis.build_files),
+            phases: analysis.timings.phases(),
         };
         let label = Label { version: VERSION, document: self.document.clone() };
         crate::util::progress::phase("storing the run");
@@ -522,6 +527,7 @@ mod tests {
             reads: vec![read_of(&part, old)],
             pending: None,
             files: Vec::new(),
+            phases: Vec::new(),
         };
         std::fs::write(&part, judged).expect("part");
         let stale: Vec<&Read> = head.reads.iter().filter(|r| !r.holds()).collect();

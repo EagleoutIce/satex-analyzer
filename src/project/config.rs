@@ -2435,6 +2435,21 @@ area! {
     }
 }
 
+/// Settings that shape a run's report, never its facts: [`Config::analysis_key`] leaves them out.
+/// A setting not listed is keyed, so a new one never serves a stale run.
+pub const OUTPUT_ONLY: [&str; 2] = ["verbose", "timings"];
+
+impl Config {
+    /// What the analysis of a document depends on: the settings without [`OUTPUT_ONLY`].
+    pub fn analysis_key(&self) -> String {
+        let mut value = serde_json::to_value(self).unwrap_or_default();
+        if let Some(map) = value.as_object_mut() {
+            OUTPUT_ONLY.iter().for_each(|name| drop(map.remove(*name)));
+        }
+        value.to_string()
+    }
+}
+
 named_enum! {
     /// Which TeX engine's primitive set the run assumes: plain TeX, pdfTeX,
     /// LuaTeX or XeTeX. [`crate::plugins::Plugins::engine`] and `\ifpdf`-style
@@ -4366,6 +4381,34 @@ pub fn schema(documented: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: the document cache serves a stored run whenever the key matches, so a setting that
+    /// changes the analysis but is left out of the key serves a stale run. Every top-level setting is
+    /// named here as keyed or output-only; a new one fails this test until it is classified, and only
+    /// the output-only ones may be left out of the key.
+    #[test]
+    fn every_setting_is_classified_for_the_analysis_key() {
+        const KEYED: &str = "load search_paths paths texlive texmf cache preload pretex limits stubs plugins \
+            expand_in_reports lints conventions profile profiles trace trace_state trace_document_only trace_lines \
+            trace_col trace_file trace_end_col trace_steps trace_stop opaque_conditionals arm_joins call_rows fast \
+            keep_freed record_arguments depp magic bib lua lsp stream compile watch docs slice templates updates \
+            clones playground type_plugins l3build analysis at_letter clock engine gaps interaction kernel \
+            latex_alternatives lint_off output platform project provider shell_escape";
+        let value = serde_json::to_value(Config::default()).expect("settings");
+        let mut have: Vec<&str> = value.as_object().expect("a map").keys().map(String::as_str).collect();
+        let mut named: Vec<&str> = KEYED.split_whitespace().chain(OUTPUT_ONLY).collect();
+        have.sort_unstable();
+        named.sort_unstable();
+        assert_eq!(have, named, "classify the new setting: keyed (default) or in OUTPUT_ONLY");
+        let base = Config::default().analysis_key();
+        for name in KEYED.split_whitespace() {
+            assert!(base.contains(&format!("\"{name}\":")), "{name} is in the key");
+        }
+        let loud = Config { verbose: 4, timings: true, ..Config::default() };
+        assert_eq!(loud.analysis_key(), base, "output-only settings leave the key alone");
+        let other = Config { fast: !Config::default().fast, ..Config::default() };
+        assert_ne!(other.analysis_key(), base, "a setting of the analysis changes the key");
+    }
 
     /// Intuition: a browser's worker has one small stack, so a run started inside another shares its
     /// allowance. With one of its own each, two nested runs pass the 500 KB a worker has ("Maximum call

@@ -213,6 +213,31 @@ fn a_rerun_rebuilds_and_runs_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: a plain run, `-vv` and `--stats` ask the same of the analysis, so they share one stored
+/// run. Pinned bug: the key held `verbose` and `timings`, so each evicted the others and `--stats`
+/// always ran again. A setting the analysis reads still misses.
+#[test]
+fn reports_share_one_run_and_an_analysis_setting_does_not() {
+    if !installed() {
+        return;
+    }
+    let dir = project("key");
+    let doc = dir.join("doc.tex");
+    let source = "\\documentclass{article}\\begin{document}\\section{A}\\end{document}\n";
+    let cfg = config(&dir);
+    assert!(!served(&analyze(&doc, source, &cfg)), "the first run stores");
+    let with = |edit: fn(&mut Config)| {
+        let mut c = cfg.clone();
+        edit(&mut c);
+        served(&analyze(&doc, source, &c))
+    };
+    assert!(with(|c| c.verbose = 2), "-vv is served from the plain run");
+    assert!(with(|c| c.timings = true), "--stats is served from the stored run");
+    assert!(served(&analyze(&doc, source, &cfg)), "plain is still served after both");
+    assert!(!with(|c| c.pretex = "\\def\\x{}".into()), "an analysis setting misses");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Intuition: the report says what this run built. Pins a document served from its stored run after
 /// that run built the kernel: it said `kernel: rebuilt` in every run and counted the document as a package segment.
 #[test]
@@ -663,12 +688,11 @@ fn an_edited_document_keeps_one_entry() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `--stats` measures a run, so it is never served. Intuition: it still starts from the files the last
-/// build left, as an edit does, so an unchanged document takes one run whose files are what it read,
-/// with the findings of a build from nothing. Pinned bug: `--stats` turned the document cache off, so
-/// each call built from an empty `.aux` in two runs (4.9 s for a tagged document where one run takes 3 s).
+/// `--stats` is served from the stored run. Intuition: the key leaves out what only shapes the report,
+/// so a warm `--stats` takes no build run and gives the findings of the cold one. Pinned bug: `--stats`
+/// measured every call, 240 ms where a served run takes 60 ms.
 #[test]
-fn stats_builds_from_the_last_builds_files() {
+fn stats_is_served_from_the_stored_run() {
     if !installed() {
         return;
     }
@@ -692,7 +716,7 @@ fn stats_builds_from_the_last_builds_files() {
     let (cold, cold_runs) = lint();
     assert!(cold_runs > 1, "the label needs a second run from nothing: {cold_runs}");
     let (warm, warm_runs) = lint();
-    assert_eq!(warm_runs, 1, "a run that writes what it read ends the build");
+    assert_eq!(warm_runs, 0, "the stored run is served");
     assert_eq!(String::from_utf8_lossy(&warm), String::from_utf8_lossy(&cold), "differs from a build from nothing");
     let _ = std::fs::remove_dir_all(&dir);
 }
