@@ -223,6 +223,26 @@ Fix by ending the document with `\\bye` (plain TeX) or `\\end{document}` (LaTeX)
         run: missing_end,
     },
     Rule {
+        code: "open-at-end",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "group or conditional still open at the end",
+        explanation: "\
+TeX's `\\end` meets a group or a conditional that never closed.  TeX notes it
+in the log, `(\\end occurred inside a group at level 1)` or `(\\end occurred
+when \\iftrue on line 3 was incomplete)`, and ends the job anyway: it is no
+error, but a `{` or `\\begingroup` without its end, or an `\\if` without its
+`\\fi`, is likely a mistake.  Macro sets that leave a switch open on purpose
+(WEB's `\\ifon`) get the note too.
+
+Fix by closing the group or the conditional before the end.",
+        references: &[Ref { source: Source::TeXbook, at: "chapter 23" }],
+        fixes: &[],
+        engines: &[],
+        run: open_at_end,
+    },
+    Rule {
         code: "caused-library-error",
         since: "0.2.0",
         category: Category::Correctness,
@@ -834,6 +854,16 @@ fn utf8_read_as_bytes(report: &mut Report) {
         let message = format!(
             "`{written}` is written in UTF-8, but the input encoding in force reads its {n} bytes as {n} characters"
         );
+        report.add(span, "", message, None);
+    }
+}
+
+/// TeX's notes at `\end` (tex.web § 1335), where the document asked for the code that opened the level.
+fn open_at_end(report: &mut Report) {
+    let analysis = report.analysis();
+    for d in analysis.facts.diagnostics.iter().filter(|d| d.code == "open-at-end" && exact(d)) {
+        let (span, via) = crate::linter::shared::requested_at(analysis, report.text(), d.span);
+        let message = via.map_or_else(|| d.message.clone(), |via| format!("reading {via}: {}", d.message));
         report.add(span, "", message, None);
     }
 }

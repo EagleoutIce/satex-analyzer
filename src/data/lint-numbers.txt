@@ -183,3 +183,4 @@ C077 unnumbered-label
 C078 utf8-read-as-bytes
 C079 texlive-compat
 C080 unescaped-percent
+C082 open-at-end

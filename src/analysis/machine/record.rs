@@ -758,24 +758,26 @@ impl<'a> Machine<'a> {
         Some(self.intern(&base))
     }
 
-    /// The names the kernel keeps counters under, learnt by running its
-    /// own `\value{⟨counter⟩}` (ltcounts: `\csname c@#1\endcsname`) on a
-    /// probe. None while `\value` is not a macro.
+    /// The names the kernel keeps counters under: the prefix of its `\value` (ltcounts:
+    /// `\csname c@#1\endcsname`), read from the text, never run. Running it here would run the
+    /// document's own `\value` (texinfo's never returns) where TeX runs nothing.
     pub(super) fn counter_namespace(&mut self) -> Option<String> {
-        const PROBE: &str = "satex@probe";
         let value = self.out.interner.lookup("value")?;
-        self.env.meaning(value).as_macro()?;
         if let Some(known) = &self.counter_namespace {
             return Some(known.clone());
         }
-        let span = Span::default();
-        let mut tokens = vec![Token::new(Tok::Cs(value), span), Token::new(Tok::Chr('{', Catcode::Begin), span)];
-        tokens.extend(PROBE.chars().map(|c| Token::new(Tok::Chr(c, Catcode::Letter), span)));
-        tokens.push(Token::new(Tok::Chr('}', Catcode::End), span));
-        let expanded = self.expand_tokens(Rc::from(tokens));
-        let [only] = expanded.as_slice() else { return None };
-        let name = self.name(only.cs()?).to_string();
-        let prefix = name.strip_suffix(PROBE)?.to_string();
+        let m = self.env.meaning(value).as_macro()?.clone();
+        let is = |t: &Token, p: Primitive| t.cs().is_some_and(|s| self.env.meaning(s).prim() == Some(p));
+        let [open, prefix @ .., last, close] = &m.replacement_text[..] else { return None };
+        let simple = m.parameter_text.arity == 1 && m.parameter_text.items.len() == 1;
+        if !(simple && is(open, Primitive::Csname) && last.tok == Tok::Param(1) && is(close, Primitive::Endcsname)) {
+            return None;
+        }
+        let chr = |t: &Token| match t.tok {
+            Tok::Chr(c, Catcode::Letter | Catcode::Other) => Some(c),
+            _ => None,
+        };
+        let prefix: String = prefix.iter().map(chr).collect::<Option<_>>()?;
         self.counter_namespace = Some(prefix.clone());
         Some(prefix)
     }

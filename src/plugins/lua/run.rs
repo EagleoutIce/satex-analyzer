@@ -1308,7 +1308,7 @@ fn set_macro<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     let def = crate::engine::tex::MacroDef {
         parameter_text: Default::default(),
         arg_spec: None,
-        replacement_text: crate::engine::tex::parameterize(body, 9, |sym| run.m.means_align_mark(sym)).into(),
+        replacement_text: crate::engine::tex::parameterize(body, 9, |sym| run.m.means_param(sym)).into(),
         long: flags.iter().any(|f| f == "long"),
         outer: flags.iter().any(|f| f == "outer"),
         protected: flags.iter().any(|f| f == "protected"),

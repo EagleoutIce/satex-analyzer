@@ -717,11 +717,18 @@ impl<'a> Machine<'a> {
     /// The engine's `\end`: nothing after it is read, whatever file or token list it stood in (tex.web § 1335).
     pub fn end_job(&mut self) {
         self.job_ended = true;
-        // tex.web § 1335: TeX notes the groups still open, at the innermost's opener
+        // tex.web § 1335: TeX notes the groups and conditionals still open, at the innermost's opener, and ends
+        // anyway: notes, no errors
         let open = self.env.open_group_spans();
         if let Some(&(_, opened)) = open.last() {
             let said = format!("(\\end occurred inside a group at level {})", open.len());
-            self.diagnose(Severity::Warning, "mismatched-group", opened, said);
+            self.diagnose(Severity::Warning, "open-at-end", opened, said);
+        }
+        if let Some(opened) = self.conds.last().map(|c| c.at) {
+            let file = self.out.short_name(opened.file);
+            let said = format!("(\\end occurred when a conditional begun at {file}:{} was incomplete)", opened.line);
+            self.diagnose(Severity::Warning, "open-at-end", opened, said);
+            self.drop_conditionals(0);
         }
         // `\end{document}` ends the job inside the environment it names.
         if let Some((_, at)) = self.file_call

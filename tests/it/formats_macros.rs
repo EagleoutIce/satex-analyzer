@@ -58,4 +58,9 @@ rows! {
     miniltx_xcolor: "miniltx-xcolor", "xcolor.sty", true, "red"; // xcolor needs the LaTeX kernel: engine errors
     tikz_plain: "tikz-plain", "tikz.tex", false, "AB"; // pgf in plain, nodes and a path
     pstricks_plain: "pstricks-plain", "pstricks.tex", true, ""; // pstricks wants expl3: engine errors
+    // The MWEs of the four above, each checked with etex.
+    let_hash_parameter: "let-hash", "plain.tex", false, "(A,B)"; // miniltx's `\@hash@`: a name let to `#` is `#` in `\def`
+    value_never_run: "value-loop", "plain.tex", false, "Text"; // texinfo's `\value`: recording a counter runs no macro
+    open_conditional_at_end: "open-if", "plain.tex", false, "Open"; // webmac's `\ifon`: `\end` closes it with a note
+    library_undefined: "lib-undefined", "tikzlibrarypgfplots.decorations.softclip.code.tex", true, ""; // TeX's error in library code
 }

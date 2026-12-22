@@ -182,9 +182,12 @@ impl<'a> Machine<'a> {
         let kind = self.undefined_kind();
         self.count_expansion(sym, span, kind, node, Vec::new());
         self.record(Step::Undefined, sym, span);
-        // TeX's error on its own path, one towards its hundredth (tex.web § 82)
-        if kind == MeaningKind::Undefined {
-            self.count_error(self.raised_at(span));
+        // TeX's error on its own path, one towards its hundredth (tex.web § 82). Met in library code it has no
+        // place of the author's: raised where the document's run is, as TeX shows it.
+        match kind == MeaningKind::Undefined {
+            true if self.project_file(span.file) => self.count_error(self.raised_at(span)),
+            true => self.tex_error(&format!("Undefined control sequence \\{}", self.name(sym)), span),
+            false => {}
         }
         if raise {
             let text = format!("Undefined control sequence \\{}", self.name(sym));

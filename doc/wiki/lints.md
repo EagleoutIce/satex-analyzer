@@ -95,6 +95,7 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | C078 | [`utf8-read-as-bytes`](#utf8-read-as-bytes) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | UTF-8 text read by an 8-bit input encoding | 0.2.11 | — |
 | C079 | [`texlive-compat`](#texlive-compat) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | not in every TeX Live release supported | 0.2.11 | — |
 | C080 | [`unescaped-percent`](#unescaped-percent) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | percent sign starts a comment | 0.2.11 | — |
+| C082 | [`open-at-end`](#open-at-end) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | group or conditional still open at the end | 0.2.11 | — |
 | P001 | [`package-after-preamble`](#package-after-preamble) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package loaded after the preamble | 0.1.0 | — |
 | X001 | [`build-shell-escape-unneeded`](#build-shell-escape-unneeded) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | build allows unused shell escape | 0.1.0 | — |
 | X002 | [`shell-escape`](#shell-escape) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | document runs a program | 0.1.0 | — |
@@ -313,7 +314,7 @@ Look for a helper before writing a scan. `src/linter/shared.rs` has the shared f
 One group per category, each with its first rules. A group's button shows the rest.
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (81 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (82 rules)</h3>
 
 ### already-defined
 
@@ -1285,6 +1286,18 @@ The rule reports a `%` right after a digit the run set as text, with more on the
 Fix by writing `\%`.
 
 See [The TeXbook, chapter 7](https://ctan.org/pkg/texbook).
+
+### open-at-end
+
+<p class="badges"><code class="num" title="rule number">C082</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**group or conditional still open at the end**
+
+TeX's `\end` meets a group or a conditional that never closed. TeX notes it in the log, `(\end occurred inside a group at level 1)` or `(\end occurred when \iftrue on line 3 was incomplete)`, and ends the job anyway: it is no error, but a `{` or `\begingroup` without its end, or an `\if` without its `\fi`, is likely a mistake. Macro sets that leave a switch open on purpose (WEB's `\ifon`) get the note too.
+
+Fix by closing the group or the conditional before the end.
+
+See [The TeXbook, chapter 23](https://ctan.org/pkg/texbook).
 
 ### package-after-preamble
 

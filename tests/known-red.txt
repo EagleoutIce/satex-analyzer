@@ -7,10 +7,6 @@
 #   flaky      green alone, red now and then beside others.
 # One or two comment lines per entry: owner, root guess, MWE. S = target/scratch.
 
-# == soundness ==
-# owner formats (fm3 2026-12-22): `\@for\x:=a,b\do{\g@addto@macro\collected{\x}}` then `\collected`: pdflatex raises "Undefined control sequence" (`\x ->\@nil`), satex raises no error. MWE S/gen1222/fm3/mwe.tex.
-formats_latex::a_loop_variable_used_after_its_loop_is_an_error
-
 # == precision ==
 # pa (footprint agent 2026-12-22): a call replayed from its summary (Env::replay_reads) notes every read as a read of the text and no test,
 # so a footprint is coarser where a summary stood for the call. Root: the summary keeps no read parts. MWE the test, design in S/gen1222/pa/memo-parts.txt.
@@ -81,12 +77,3 @@ package_cache::the_backend_loaded_by_begin_document_is_served_from_a_cache
 # 2026-12-08 (cls2): with the one-of fold the xcolor errors are gone and 34 paths reach `\clearpage`; each `\newpage` group end widens its writes (Env::unfold -> widen_in_place, macro hulls), now charged as walks: ends in ~105 s on line-budget-cut at main.tex:18 instead of hanging.
 termination::convergence::tikz_nodes_of_unknown_width
 
-# == formats (fm2 2026-12-22): macro packages on plain TeX, engine is truth; MWEs are the fixtures in S/gen1222/fm2/ ==
-# owner formats: miniltx+graphicx.sty: satex raises `\DeclareRelease doesn't match its definition` (graphics.sty:28), tex/etex are clean.
-formats_macros::miniltx_graphicx
-# owner formats: `\input texinfo` under kernel=plain ends with "TeX capacity exceeded (\value never returns)", real tex runs a short Texinfo doc clean.
-formats_macros::texinfo_short
-# owner formats: webmac `\fin` leaves an unbalanced-conditional gap, so the run is incomplete; engine ends normally.
-formats_macros::webmac_section
-# owner formats: pstricks.tex under etex errors at `\ExplSyntaxOn` (undefined); satex raises nothing.
-formats_macros::pstricks_plain

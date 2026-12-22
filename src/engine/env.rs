@@ -673,7 +673,7 @@ impl MemoMark {
     }
 }
 
-/// A binding's kind: `\outer` macro, primitive, and 0 undefined, 1 unknown, 2 other.
+/// A binding's kind: `\outer` macro, primitive, and 0 undefined, 1 unknown, 2 other, 3 a parameter character.
 pub type Kind = (bool, Option<crate::engine::builtins::Primitive>, u8);
 
 /// [`Env::kind`] of a slot. `None` if the binding is not one meaning for sure.
@@ -687,6 +687,7 @@ pub fn kind_of(b: Option<&Binding>) -> Option<Kind> {
             match b.meaning {
                 Meaning::Undefined => 0,
                 Meaning::Unknown => 1,
+                Meaning::Char(_, crate::engine::tex::Catcode::Param) => 3,
                 _ => 2,
             },
         )),
@@ -2246,6 +2247,14 @@ impl Env {
     pub fn is_outer(&self, sym: Sym) -> bool {
         self.kind_touched.note(sym.0 as usize);
         self.memo_log_kind(sym.0).is_some_and(|b| matches!(&b.meaning, Meaning::Macro(m) if m.outer))
+    }
+
+    /// Whether `sym` is `\let` to a parameter character, which a definition's scan reads as `#` (tex.web § 476).
+    /// Not a read of the meaning.
+    pub fn is_param_char(&self, sym: Sym) -> bool {
+        self.kind_touched.note(sym.0 as usize);
+        self.memo_log_kind(sym.0)
+            .is_some_and(|b| matches!(b.meaning, Meaning::Char(_, crate::engine::tex::Catcode::Param)))
     }
 
     /// The primitive, as skipped text sees it: only whether it is a conditional, `\else`, `\or` or `\fi` is read.

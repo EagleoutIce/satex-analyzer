@@ -570,17 +570,18 @@ impl Machine<'_> {
         }
     }
 
-    /// Whether a definition's scan reads `sym` as `#`: LuaTeX does so for
-    /// a token meaning `\alignmark`, `\let` alias and all.
-    pub fn means_align_mark(&self, sym: Sym) -> bool {
-        self.out.plugins.engine.has_luatex()
-            && matches!(self.env.meaning(sym), Meaning::Primitive(Primitive::AlignMark))
+    /// Whether a definition's scan reads `sym` as `#` (tex.web §§ 474, 476: it tests the command code, not
+    /// the token): a name `\let` to a parameter character (miniltx's `\@hash@`), and in LuaTeX `\alignmark`.
+    pub fn means_param(&self, sym: Sym) -> bool {
+        self.env.is_param_char(sym)
+            || (self.out.plugins.engine.has_luatex()
+                && matches!(self.env.meaning(sym), Meaning::Primitive(Primitive::AlignMark)))
     }
 
     /// tex.web § 479: a `#` in a body must be followed by `#` or a parameter number.
     /// Otherwise TeX says so and keeps the `#` as a character.
     pub(super) fn check_parameters(&mut self, name: Sym, body: &[Token], arity: u8) {
-        let param = |m: &Self, t: &Token| t.is_cat(Catcode::Param) || t.cs().is_some_and(|s| m.means_align_mark(s));
+        let param = |m: &Self, t: &Token| t.is_cat(Catcode::Param) || t.cs().is_some_and(|s| m.means_param(s));
         let mut i = 0;
         while i < body.len() {
             if param(self, &body[i]) {
@@ -599,8 +600,7 @@ impl Machine<'_> {
     }
 
     pub fn make_macro(&self, parameter_text: ParameterText, body: Vec<Token>) -> Meaning {
-        let mut replacement =
-            crate::engine::tex::parameterize(body, parameter_text.arity, |sym| self.means_align_mark(sym));
+        let mut replacement = crate::engine::tex::parameterize(body, parameter_text.arity, |sym| self.means_param(sym));
         // `\def\a#1#{…}`: the `{` that ended the parameter text belongs to the
         // replacement text as well (tex.web § 476).
         if parameter_text.brace_end {
@@ -682,7 +682,7 @@ impl Machine<'_> {
                 Some(t) => pattern.push(t),
             }
         }
-        let (parameter_text, misnumbered) = ParameterText::parse(&pattern, |sym| self.means_align_mark(sym));
+        let (parameter_text, misnumbered) = ParameterText::parse(&pattern, |sym| self.means_param(sym));
         if let Some(at) = misnumbered {
             let text = if parameter_text.arity < 9 {
                 "Parameters must be numbered consecutively"

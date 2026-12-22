@@ -4206,9 +4206,10 @@ pub(crate) const BREAKING: [&str; 6] =
     ["extra-right-brace", "runaway-argument", "too-many-braces", "extra-fi", "extra-else", "extra-endcsname"];
 
 /// Errors and stops of the engine that satex reports as warnings, not through [`TEX_ERRORS`].
-const ENGINE_WARNINGS: [&str; 9] = [
+const ENGINE_WARNINGS: [&str; 10] = [
     "bad-direction",
     "mismatched-group",
+    "open-at-end",
     "file-ended",
     "wrong-mode",
     "arithmetic-overflow",

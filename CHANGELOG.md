@@ -82,6 +82,8 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `feat` **Profiles per file.** A `.sty` a document loads is styled as a package, and l3build tests get a `test` profile.
 - `fix` **Plain TeX jobs.** Alignment templates and `\valign` run as TeX sets them, and a job ending in `\bye` is read as plain TeX.
 - `fix` **Primitive precision.** `\-`, `\vsplit` and math parameters set after a formula give the sizes TeX gives.
+- `fix` **Plain TeX packages.** Undefined commands in package code are errors, and miniltx, texinfo and webmac run as TeX runs them.
+- `feat` **Open at the end.** The new `open-at-end` rule notes groups and conditionals that `\end` finds still open.
 
 ### Editors
 
