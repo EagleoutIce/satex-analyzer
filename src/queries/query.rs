@@ -1531,7 +1531,8 @@ impl Glyphs {
 /// What an 8-bit font encoding's slots stand for, read from the run's own declarations: `\DeclareTextSymbol` made
 /// `\<enc>\<command>` a `\chardef` of the slot, `\DeclareTextAccent` an `\add@accent{slot}` macro, `\DeclareTextComposite`
 /// `\<enc>\<accent>-<base>` a one-character macro, and `\DeclareUnicodeCharacter` (inputenc) `\u8:<bytes>` an
-/// `\IeC{<command>}`, which says what Unicode character a command stands for. There is no second reading of the
+/// `\IeC{<command>}`, which says what Unicode character a command stands for, as TU's `\TU\<command>` does
+/// ([`unicode_symbols`]). There is no second reading of the
 /// `.def` files.
 pub(crate) struct Slots {
     /// What each slot sets, for the commands whose character the run declared.
@@ -1592,7 +1593,8 @@ pub(crate) fn encoding_slots(analysis: &Analysis) -> HashMap<String, Slots> {
     };
     // `\u8:<bytes>`: the character, and the command or accent and base its `\IeC` makes it of
     let mut unicode: HashMap<(String, String), char> = HashMap::default();
-    let mut command_char: HashMap<String, char> = HashMap::default();
+    // TU's own first: inputenc maps both `~` and U+02DC to `\textasciitilde`, TU's slot of it is `~`
+    let mut command_char: HashMap<String, char> = (*unicode_symbols(analysis)).clone();
     for (i, n) in names.iter().enumerate().filter(|(_, n)| n.starts_with("u8:")) {
         let bytes: Vec<u8> = n[3..].chars().filter_map(|c| u8::try_from(u32::from(c)).ok()).collect();
         let Some(c) = std::str::from_utf8(&bytes).ok().and_then(|s| s.chars().next()) else { continue };
@@ -1668,6 +1670,27 @@ pub(crate) fn encoding_slots(analysis: &Analysis) -> HashMap<String, Slots> {
         );
     }
     out
+}
+
+/// The character each text command stands for, from the TU encoding, whose slots are Unicode code points: LaTeX's own
+/// `tuenc.def`, which a XeTeX run of the kernel reads, makes `\TU\textbraceleft` a `\chardef` of `{`. Run once.
+fn unicode_symbols(analysis: &Analysis) -> std::sync::Arc<HashMap<String, char>> {
+    use crate::engine::tex::{Meaning, Sym};
+    let mut settings = crate::caches::document::probing(&analysis.settings);
+    settings.engine = Some(crate::project::config::Engine::XeTeX);
+    // what the kernel declares, never the machine's load: steps bound it, the clock would cut a cold kernel build short
+    settings.limits.seconds = 0;
+    let text = "\\documentclass{article}\\begin{document}\\end{document}\n";
+    crate::caches::document::once(text, &analysis.distribution.roots, &settings, |run| {
+        let names = run.interner.names();
+        let symbols = names.iter().enumerate().filter_map(|(i, n)| match run.env.meaning(Sym(i as u32)) {
+            Meaning::Register(kind, c) if kind.is_constant() => {
+                Some((n.strip_prefix("TU\\")?.to_string(), char::from_u32(c.into())?))
+            }
+            _ => None,
+        });
+        (std::sync::Arc::new(symbols.collect()), !run.stopped())
+    })
 }
 
 /// A character as typeset text: satex's private-use sentinels vanish.

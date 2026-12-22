@@ -193,6 +193,58 @@ impl Kept {
     }
 }
 
+/// `cfg` for a probe: a small document run beside the user's.
+pub(crate) fn probing(cfg: &Config) -> Config {
+    let mut settings = cfg.clone();
+    // its own budget, never the run's: a probe of 100 paths ran past any limit (limits.seconds was 0 here).
+    // Steps decide; the clock only stops a stuck one.
+    settings.limits.steps = cfg.limits.provider_steps;
+    settings.limits.seconds = cfg.limits.probe_seconds;
+    // A probe stores no package cache: its verdict is kept whole, and a cache built under its root
+    // took the place of the document's own (one per package), at twice the cost of a plain load.
+    settings.cache.index.auto = false;
+    settings
+}
+
+/// What `make` says of a run of the text `source` under `cfg` and the trees `roots`: once per process, and
+/// once per installation where `make` lets it be kept ([`Kept`]). `make` gives the value and whether to keep it.
+pub(crate) fn once<T>(source: &str, roots: &[PathBuf], cfg: &Config, make: impl FnOnce(&Analysis) -> (T, bool)) -> T
+where
+    T: Clone + Send + serde::Serialize + serde::de::DeserializeOwned + 'static,
+{
+    type Runs = crate::fixed::HashMap<(u64, Vec<PathBuf>, String), (Box<dyn std::any::Any + Send>, Vec<Read>)>;
+    static RUNS: std::sync::Mutex<Option<Runs>> = std::sync::Mutex::new(None);
+    let key =
+        (format::digest(serde_json::to_string(cfg).unwrap_or_default().as_bytes()), roots.to_vec(), source.into());
+    let held = RUNS.lock().ok().and_then(|r| {
+        let (value, reads) = r.as_ref()?.get(&key)?;
+        Some((value.downcast_ref::<T>()?.clone(), reads.clone()))
+    });
+    // a log around it (a kept lint) holds on what the value read, however it was had
+    if let Some((value, reads)) = held {
+        crate::project::overlay::served(&reads);
+        return value;
+    }
+    let memo = |value: &T, reads: Vec<Read>| {
+        RUNS.lock()
+            .ok()
+            .map(|mut r| r.get_or_insert_with(Default::default).insert(key.clone(), (Box::new(value.clone()), reads)))
+    };
+    let kept = match Kept::find::<T>(source, cfg) {
+        Ok((value, reads)) => {
+            memo(&value, reads);
+            return value;
+        }
+        Err(kept) => kept,
+    };
+    let run = crate::analyze(source, None, cfg);
+    let (value, keep) = make(&run);
+    if keep {
+        memo(&value, kept.map(|kept| kept.keep(&run, &value)).unwrap_or_default());
+    }
+    value
+}
+
 /// The served analysis, or the recording a run makes, for `source` at `path`.
 pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup {
     // A run inside a recorded one: served, the recorder's log would lack what it read.
