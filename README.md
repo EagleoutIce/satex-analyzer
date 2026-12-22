@@ -130,12 +130,12 @@ For CI, `satex lint` exits 1 on an error finding (`--fail-on warning|incomplete|
 
 ```text
 $ satex lint -f samples/paper.tex --format github
-::warning file=samples/paper.tex,line=24,col=13,title=C018 unguarded-recursion::\recurse names itself in its replacement text with no conditional to stop it. Nothing expands it, so this is read off the text
-::notice file=samples/paper.tex,line=76,col=1,title=S050 unused-label::label `sec:conclusion` is never referenced
-::notice file=samples/paper.tex,line=42,col=1,title=S050 unused-label::label `sec:method` is never referenced
-::notice file=samples/paper.tex,line=22,col=1,title=S040 primitive-tex-command::`\csname` is plain TeX. Here it uses a control sequence by name
-::notice file=samples/preamble.tex,line=1,col=1,title=S049 unused-definition::\hello is never used
 ::notice file=samples/paper.tex,line=14,col=1,title=S049 unused-definition::\WeirdMore is never used
+::notice file=samples/paper.tex,line=16,col=1,title=S049 unused-definition::\Weird is never used
+::notice file=samples/paper.tex,line=22,col=1,title=S040 primitive-tex-command::`\csname` is plain TeX. Here it uses a control sequence by name
+::warning file=samples/paper.tex,line=24,col=13,title=C018 unguarded-recursion::\recurse names itself in its replacement text with no conditional to stop it. Nothing expands it, so this is read off the text
+::notice file=samples/paper.tex,line=24,col=13,title=S049 unused-definition::\recurse is never used
+::notice file=samples/paper.tex,line=26,col=1,title=P003 preamble-cost::4 packages requested directly, 275 files read, 82%25 of the tokens the build takes
 … 6 more lines omitted
 ```
 
@@ -183,7 +183,7 @@ $ satex explain -f samples/paper.tex '\usepackage'
   error          LaTeX Error: Can be used only in preamble.
   roles          #1 package
   types          #1 package (.sty)
-  takes          0+
+  takes          not known
   uses           0 times, in this run
   package        kernel
   by             \let
@@ -327,9 +327,9 @@ The kernel and the packages are interpreted once and cached. `satex cache build`
 ```text
 $ satex cache
 cache ~/.cache/satex
-  kernel     pdftex-2025 cached (9.0 MiB)
-  packages   176 stored, 224.6 MiB
-  prepare    48 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +42
+  kernel     pdftex-2025 cached (9.0 MiB), xetex-2025 cached (24.6 MiB)
+  packages   72 stored, 101.8 MiB
+  prepare    30 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +24
 … 1 more line omitted
 ```
 
@@ -412,12 +412,12 @@ type-plugins      the editor's type plugins: the types each triggers on and its 
 
 ```text
 $ satex trace -f samples/paper.tex
-index   step         name                      detail    arguments                 file           
-678     expand       \documentclass                                                paper.tex      @ paper.tex:1:1
-8412    open-file    article                   /usr/lo…                            paper.tex      @ paper.tex:1:1
-10261   expand       \par                                                          paper.tex      @ paper.tex:2:1
-10268   expand       \newif                              \ifdraft                  paper.tex      @ paper.tex:3:1
-… 186 more lines omitted
+index   step         name                      detail    arguments           file           
+678     expand       \documentclass                                          paper.tex      @ paper.tex:1:1
+8412    open-file    article                   /usr/lo…                      paper.tex      @ paper.tex:1:1
+10261   expand       \par                                                    paper.tex      @ paper.tex:2:1
+10268   expand       \newif                              \ifdraft            paper.tex      @ paper.tex:3:1
+… 149 more lines omitted
 ```
 
 </details>

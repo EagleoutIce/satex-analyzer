@@ -1604,7 +1604,7 @@ pub fn shown(mut out: Vec<Record>) -> Vec<Record> {
         }
         let num = |r: &Record, k: &str| r.get(k).and_then(Json::as_u64).unwrap_or(0);
         let file = |r: &Record| files.iter().position(|f| *f == field(r, "path"));
-        out.sort_by_cached_key(|r| (file(r), num(r, "line"), num(r, "col")));
+        out.sort_by_cached_key(|r| (file(r), num(r, "line"), num(r, "col"), field(r, "code"), field(r, "message")));
     }
     out
 }
