@@ -1131,7 +1131,7 @@ fn an_ifcase_skips_past_the_conditionals_its_selector_left_open() {
 
 #[test]
 fn a_switch_asked_about_governs_both_arms() {
-    // `satex controls \ifdraft` makes that one switch undecidable, which is
+    // `satex query controls \ifdraft` makes that one switch undecidable, which is
     // what lets the reached-through-\csname arm be recorded as well.
     let cfg = Config {
         load: Load { packages: false, classes: false, inputs: false, ..Default::default() },
@@ -1168,7 +1168,7 @@ fn a_switch_is_asked_about_by_its_stem_or_its_option() {
 
 #[test]
 fn a_switch_is_found_by_its_meaning_not_its_name() {
-    // `satex controls` lists what means `\iftrue` or `\iffalse`, whatever it is called
+    // `satex query controls` lists what means `\iftrue` or `\iffalse`, whatever it is called
     // and however it was made: `\newif`, `\let`, or a toggle macro.
     let cfg = Config {
         load: Load { packages: false, classes: false, inputs: false, ..Default::default() },
@@ -1189,7 +1189,7 @@ fn a_switch_is_found_by_its_meaning_not_its_name() {
 
 #[test]
 fn every_switch_means_the_documents_own() {
-    // `satex controls` without a name leaves the document's switches
+    // `satex query controls` without a name leaves the document's switches
     // undecided, and only those: the kernel's `\if@tempswa` and the like
     // keep deciding the code they drive.
     if satex::project::paths::which("kpsewhich").is_err() {

@@ -41,6 +41,29 @@ This page is the reference for the queries. A query prints facts one run of the 
 
 - [typeset](#typeset): the text the document typesets, one row per paragraph (since 0.2.0)
 - [previews](#previews): arrow tips and patterns the run declared, drawn by TeX (since 0.2.0)
+
+**[Files and setup](#files-and-setup)**
+
+- [compat](#compat): per TeX Live release (`--texlive`), whether it has each command, package, option and package date the document uses: `ok`, `no` or `?` (since 0.2.11)
+- [summary](#summary): what the document and every file it loads contribute (since 0.2.11)
+
+**[Names](#names)**
+
+- [scope](#scope): the control sequences visible at `--at` for completion (since 0.2.11)
+- [explain](#explain): what each named control sequence means and where it comes from (since 0.2.11)
+- [controls](#controls): everything a switch, option or conditional governs, or without a name the ones in effect (since 0.2.11)
+
+**[What the run did](#what-the-run-did)**
+
+- [tokens](#tokens): the token stream the mouth produces, before anything is expanded (since 0.2.11)
+
+**[Files and setup](#files-and-setup)**
+
+- [updates](#updates): whether each loaded package is its newest release (since 0.2.11)
+- [clones](#clones): code that stands in more than one package (since 0.2.11)
+
+**[The typeset result](#the-typeset-result)**
+
 - [tagging](#tagging): PDF tagging: whether it is on, the standard, language, title and each package's status (since 0.2.5)
 
 **[What SaTeX itself decided](#what-satex-itself-decided)**
@@ -70,6 +93,22 @@ macro  \reserved@a               #1\@nil                                        
 ### letters
 
 Where a punctuation character becomes a letter (catcode 11) or stops being one, per file of the project, at the user's line that caused it (`\makeatletter`, `\ExplSyntaxOn`). Line 0 holds the letters a file opened with (`@` in a package). Replayed up to a place, the records give the characters a command's name may hold there. Completion uses them to end the name typed (after `\sum_` in a body none is typed) and to offer only names typeable there, and the playground's editor colors command names by them.
+
+### scope
+
+The control sequences visible at `--at [FILE:]LINE:COL`, for completion. `--all` adds internals.
+
+### explain
+
+What each named control sequence means and where it comes from: see [Explain](#explain).
+
+### controls
+
+What a switch, option or conditional governs: see [Controls](#controls).
+
+### tokens
+
+The token stream the mouth produces under the LaTeX category codes, before anything is expanded.
 
 ### options
 
@@ -324,6 +363,22 @@ id   kind     file
 … 300 more lines omitted
 ```
 
+### summary
+
+What the document and every file it loads contribute. `--all` lists every file and the names each one defines, `--depth N` limits the load tree.
+
+### updates
+
+Whether each package the document loads is its newest release (`updates.index`), and with `updates.changes` what the newest defines differently. See the [command line](cli.md).
+
+### clones
+
+Code that stands in more than one package. Its paths are arguments: `satex query clones --installed`, `satex query clones mypackage/ --installed`. See the [command line](cli.md).
+
+### compat
+
+One row per use the document makes of a command, package, option or package date, with one field per TeX Live release: `ok`, `no`, or `?` where the [version database](tlver.md) cannot say. The releases are `texlive: {min, max, years}` of `satex.yaml` or `--texlive 2019..2026`. Narrow the rows with the filter: `--filter '2019=no'` lists what TeX Live 2019 lacks. The query needs the database (`satex cache tlver fetch`) and fails without one. It does not set an exit status: the `texlive-compat` lint rule fails a build.
+
 ### dependencies
 
 The files, packages and classes the document reads, and what loaded each. Lua modules loaded by `\directlua` chunks appear with kind `lua`. `texlive` names each file's TeX Live package (see [configuration](configuration.md#plugins)).
@@ -341,7 +396,7 @@ package  already-loaded  amsgen          amsbsy          amsbsy.sty          @ a
 
 ### dependency-graph
 
-The dependency graph as records. `satex dependencies` renders it as DOT or JSON (see the [command line](cli.md)).
+The dependency graph as records. `--format dot` renders it as DOT.
 
 ```text
 $ satex query dependency-graph -f samples/paper.tex --filter 'file=paper.tex'
@@ -482,10 +537,10 @@ widget       float            environment the run met                     a floa
 
 # Explain
 
-`satex explain NAME…` shows what a control sequence means: where it is defined, what it takes, what it does. Without `-f` it explains against the smallest LaTeX document.
+`satex query explain NAME…` shows what a control sequence means: where it is defined, what it takes, what it does. Without `-f` it explains against the smallest LaTeX document.
 
 ```text
-$ satex explain '\itshape'
+$ satex query explain '\itshape'
 \itshape @ latex.ltx:12499:13
   tag            macro
   context        outside environments
@@ -545,7 +600,7 @@ SaTeX finds a signature by running the command on probe input and watching what 
 In a [request](#json-requests), an `explain` entry takes the same place as `"at"`.
 
 ```text
-$ satex explain '\itshape' --at preamble
+$ satex query explain '\itshape' --at preamble
 \itshape @ latex.ltx:13803:22
   tag      macro
   when     preamble
@@ -603,10 +658,10 @@ The scratch document is the root's preamble as written, the body definitions the
 
 # Controls
 
-`satex controls NAME…` shows what a switch, package option or conditional governs. With several names, the `for` column says which. Without a name it lists the switches and options in effect (`--all` includes the kernel's and packages'). That analyzes the document's own switches as undecided and is slower. The kernel's and the packages' switches keep their values.
+`satex query controls NAME…` shows what a switch, package option or conditional governs. With several names, the `for` column says which. Without a name it lists the switches and options in effect (`--all` includes the kernel's and packages'). That analyzes the document's own switches as undecided and is slower. The kernel's and the packages' switches keep their values.
 
 ```text
-$ satex controls my@draft my@wide -f samples/mypackage.sty
+$ satex query controls my@draft my@wide -f samples/mypackage.sty
 tag    name         for       means                              detail    file           
 use    \newcommand  my@draft  \ifmy@draft, the switch `\newif`…  \ifmy@d…  mypackage.sty  @ mypackage.sty:29:3
 macro  \mymode      my@draft  \ifmy@draft, the switch `\newif`…  \ifmy@d…  mypackage.sty  @ mypackage.sty:29:15
@@ -627,7 +682,7 @@ macro  \mymode      my@draft  \ifmy@draft, the switch `\newif`…  \ifmy@d…  m
   * `options`: `name` (required).
   * `explain`: `names` (array), `all` (bool), `at` (a place as in [Locations](#locations)). Its answer also holds `hints`, the notes the CLI prints as a footer.
   * `controls`: `names` (array), `all` (bool).
-  * `scope`: `all` (bool), `lean` (bool). Every name in force at the document's end, as `satex scope` lists them. `lean` gives the short form completion uses.
+  * `scope`: `all` (bool), `lean` (bool). Every name in force at the document's end, as `satex query scope` lists them. `lean` gives the short form completion uses.
   * `slice`: `names` (array), `at` (a range as for `--at`), `forward` (bool). One of `names` and `at` is required.
   * `providers`: `names` (array). For each name, the installed package or class that defines it while loading the fewest files.
   * `docs`: no arguments. What the manuals of the packages and classes the run read say about their commands, one record per command with the directory it was mined from.

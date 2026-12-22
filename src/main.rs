@@ -165,7 +165,7 @@ impl From<Color> for anstream::ColorChoice {
 #[global_allocator]
 static ALLOCATOR: satex::analysis::budget::Counted = satex::analysis::budget::Counted;
 
-/// What `satex explain` analyzes when it has no document of its own: the
+/// What `satex query explain` analyzes when it has no document of its own: the
 /// smallest one that still loads the kernel and a class, so a name from
 /// either has something to be explained in.
 const EMPTY_DOCUMENT: &str = "\\documentclass{article}\n\\begin{document}\n\\end{document}\n";
@@ -469,6 +469,11 @@ fn run() -> Result<(), String> {
             return Ok(());
         }
     };
+    // the queries that were commands: the command runs, and a hidden old name says what replaces it
+    if let Some(note) = cli.command.as_ref().and_then(Command::alias_note) {
+        anstream::eprintln!("{}", render::report(&format!("satex: {note}")));
+    }
+    cli.command = cli.command.take().map(|c| c.folded(cli.format));
     cli.set = every_set(std::env::args().skip(1), std::mem::take(&mut cli.set));
     // `satex compile DOCUMENT`: the document as `-f` names it
     if let Some(Command::Compile { document: Some(doc), .. }) = &cli.command {
@@ -727,6 +732,18 @@ fn run_on(
             write!(satex::cli::out::stdout(), "{}", satex::cli::tlver::run(action, &cfg).map_err(|e| e.to_string())?);
         return Ok(());
     }
+    if cli.command().asks_tlver() {
+        let Some(Command::Query { args, filter, .. }) = &cli.command else { unreachable!() };
+        let filter = satex::cli::parse_filter(filter.as_deref())?;
+        let records: Vec<_> =
+            satex::cli::tlver::lookup(&cfg, args)?.into_iter().filter(|r| filter.accepts(r)).collect();
+        let text = match cli.format.is_text() {
+            true => satex::queries::compat::text(&records),
+            false => rendered(&records, cli, cli.link_policy(false)),
+        };
+        let _ = write!(satex::cli::out::stdout(), "{text}");
+        return Ok(());
+    }
     if let Some(Command::Clones { paths, installed, against, package, min_tokens, within, all }) = &cli.command {
         cfg.clones.min_tokens = min_tokens.unwrap_or(cfg.clones.min_tokens);
         cfg.clones.within |= within;
@@ -795,6 +812,10 @@ fn run_on(
             CacheAction::Stop => satex::cli::cache::stop(&cfg, json, &mut out),
             CacheAction::Show { packages } => satex::cli::cache::show(&cfg, packages, json, &mut out),
             CacheAction::Status => satex::cli::cache::status(&cfg, json, &mut out),
+            CacheAction::Tlver { action } => {
+                let _ = write!(out, "{}", satex::cli::tlver::run(action, &cfg).map_err(|e| e.to_string())?);
+                Ok(())
+            }
         };
     }
     if let Some(Command::Query { request: Some(request), .. }) = &cli.command {
@@ -1064,14 +1085,6 @@ fn run_on(
     if let (Output::Lint(records), Some(Command::Lint { output: files, .. })) = (&output, &cli.command) {
         written = satex::cli::watch::write_outputs(files, records, &analysis, !cli.no_group());
     }
-    // `compat` is a check: a release that lacks a use fails it
-    if let (Some(Command::Compat { .. }), Output::Partial(records, hint)) = (&cli.command, &output) {
-        if records.iter().any(|r| r.values().any(|v| v == "no")) {
-            written = Err("a TeX Live release in the range lacks what the document uses".into());
-        } else if hint.starts_with(satex::cli::compat::INCOMPLETE) {
-            written = Err("the version database has no data for a release in the range".into());
-        }
-    }
     let end = match &output {
         Output::Lint(records) if text && written.is_ok() => render::lint_end(&analysis, records),
         _ => String::new(),
@@ -1099,11 +1112,14 @@ fn run_on(
     }
     let (body, hint) = match output {
         Output::Done => (String::new(), None),
-        Output::Records(records) => (rendered_owned(records, cli, links), None),
         // `compat`'s columns are the releases: no column list of the generic table knows them
-        Output::Partial(records, hint) if text && matches!(cli.command, Some(Command::Compat { .. })) => {
-            (satex::cli::compat::text(&records), Some(hint))
+        Output::Records(records)
+            if text
+                && matches!(&cli.command, Some(Command::Query { name: Some(n), .. }) if n == "compat" || n == "tlver") =>
+        {
+            (satex::queries::compat::text(&records), None)
         }
+        Output::Records(records) => (rendered_owned(records, cli, links), None),
         Output::Partial(records, hint) => (rendered_owned(records, cli, links), Some(hint)),
         Output::Detail(records) if text => (render::fields(&records, links), None),
         Output::DetailPartial(records, hint) if text => (render::fields(&records, links), Some(hint)),

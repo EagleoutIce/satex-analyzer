@@ -27,10 +27,10 @@ satex lsp --port 9257 --host 0.0.0.0
 | --- | --- | --- |
 | Diagnostics | `textDocument/publishDiagnostics` | `satex lint --format lsp` |
 | Quick fixes | `textDocument/codeAction` | the [fix edits](lints.md#quick-fixes) of a finding |
-| Hover | `textDocument/hover` | `satex explain`, on a citation key its `.bib` entry |
-| Definition | `textDocument/definition` | `satex explain`, else a source scan |
+| Hover | `textDocument/hover` | `satex query explain`, on a citation key its `.bib` entry |
+| Definition | `textDocument/definition` | `satex query explain`, else a source scan |
 | References | `textDocument/references` | `satex query expansions`/`occurrences` |
-| Completion | `textDocument/completion` | `satex scope`, labels, citation keys, environments, files, stored pgfkeys/l3keys |
+| Completion | `textDocument/completion` | `satex query scope`, labels, citation keys, environments, files, stored pgfkeys/l3keys |
 | Document symbols | `textDocument/documentSymbol` | sections, labels, document-defined names |
 | Rename | `textDocument/prepareRename`, `rename` | `satex query definitions`/`expansions`/`occurrences` |
 | Linked editing | `textDocument/linkedEditingRange` | a `\begin` name and its `\end`, paired by nesting in the open text |

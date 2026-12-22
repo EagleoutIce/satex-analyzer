@@ -158,7 +158,7 @@ pub fn film(file: &str) -> Result<String, String> {
         "source {file}\nalt The run of this document step by step: the input, what it becomes, and the state after it.\n\n"
     );
     // the tokens of each line, which every step shows under its input
-    out += &super::stdout_of(&format!("satex tokens -f {file}"))?;
+    out += &super::stdout_of(&format!("satex query tokens -f {file}"))?;
     out.push('\n');
     let mut state: BTreeMap<(char, String), (String, bool)> = BTreeMap::new();
     let mut latest: Vec<String> = Vec::new();

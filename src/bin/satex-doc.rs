@@ -20,7 +20,7 @@
 //!                           escaped for a Mermaid label.
 //!   {{text: REGEX :: …}}    As `pick`, unescaped, for page text.
 //!   {{graph: FILE LINE:FROM-TO…}}, {{steps: FILE}}, {{inside: FILE LINE:COL}}
-//!                           What `satex dependencies` has between these pieces, as a Mermaid flowchart.
+//!                           What `satex query dependency-graph` has between these pieces, as a Mermaid flowchart.
 //!
 //! `--check` verifies the output is current without writing, and fails if any file is stale. CI and
 //! `tests/it/docs.rs` use it.
@@ -132,21 +132,21 @@ const REGISTRY: &str = satex::lsp::registry::FILE;
 const STAMP: &str = "doc/src/.installation";
 
 /// What the sample output depends on besides satex: the kernel and loaded packages, which differ per
-/// TeX Live. `satex summary` reports the first line, the loaded files the rest.
+/// TeX Live. `satex query summary` reports the first line, the loaded files the rest.
 fn installation(bin: &str) -> Result<String, String> {
     let out = Command::new(bin)
-        .args(["summary", "--all", "-f", "samples/paper.tex"])
+        .args(["query", "summary", "--all", "-f", "samples/paper.tex"])
         .output()
-        .map_err(|e| format!("running `satex summary`: {e}"))?;
+        .map_err(|e| format!("running `satex query summary`: {e}"))?;
     stamp_of(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// The stamp of the installation that `satex summary --all` described by `text`.
+/// The stamp of the installation that `satex query summary --all` described by `text`.
 fn stamp_of(text: &str) -> Result<String, String> {
     let kernel = text
         .lines()
         .find_map(|line| line.trim().strip_prefix("installation "))
-        .ok_or("`satex summary` reported no installation")?;
+        .ok_or("`satex query summary` reported no installation")?;
     // A cache hit says nothing about the installation. Stamping it made the check skip itself on
     // every run but the first.
     let files: Vec<&str> =
@@ -974,7 +974,7 @@ fn pick(pattern: &str, source: &str, escaped: bool) -> Result<String, String> {
     Ok(if escaped { label(&found) } else { found })
 }
 
-/// `{{graph: FILE LINE:FROM-TO…}}`: what `satex dependencies` has between these pieces of FILE, as lines of a
+/// `{{graph: FILE LINE:FROM-TO…}}`: what `satex query dependency-graph` has between these pieces of FILE, as lines of a
 /// film from writer to reader. A piece holds every vertex starting in it.
 fn graph_chart(spec: &str) -> Result<String, String> {
     let mut words = spec.split_whitespace();
@@ -991,13 +991,13 @@ fn graph_chart(spec: &str) -> Result<String, String> {
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| format!("graph: bad piece in `{spec}`"))?;
     let json: serde_json::Value =
-        serde_json::from_str(&stdout_of(&format!("satex dependencies --format json -f {file}"))?)
-            .map_err(|e| format!("satex dependencies: {e}"))?;
-    let list = |key: &str| json[key].as_array().cloned().unwrap_or_default();
+        serde_json::from_str(&stdout_of(&format!("satex query dependency-graph --format json -f {file}"))?)
+            .map_err(|e| format!("satex query dependency-graph: {e}"))?;
+    let vertices: Vec<serde_json::Value> = json.as_array().cloned().unwrap_or_default();
     let mut piece_of: HashMap<u64, usize> = HashMap::new();
     let mut kinds = vec!["out"; pieces.len()];
-    for v in list("vertices").iter().filter(|v| v["file"] == file) {
-        let (Some(id), Some(line), Some(col)) = (v["id"].as_u64(), v["line"].as_u64(), v["col"].as_u64()) else {
+    for v in vertices.iter().filter(|v| v["file"] == file) {
+        let (Some(id), Some(line), Some(col)) = (v["node"].as_u64(), v["line"].as_u64(), v["col"].as_u64()) else {
             continue;
         };
         let holds = |p: &(usize, usize, usize, &str)| p.0 as u64 == line && (p.1 as u64..=p.2 as u64).contains(&col);
@@ -1008,7 +1008,15 @@ fn graph_chart(spec: &str) -> Result<String, String> {
         }
     }
     let mut edges: BTreeSet<(usize, usize, bool)> = BTreeSet::new();
-    for e in list("edges") {
+    let arrows = vertices.iter().flat_map(|v| {
+        let from = v["node"].clone();
+        v["edges"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(move |e| serde_json::json!({ "from": from, "to": e["to"], "types": e["types"] }))
+    });
+    for e in arrows {
         let end = |key: &str| e[key].as_u64().and_then(|v| piece_of.get(&v)).copied();
         let (Some(reader), Some(written)) = (end("from"), end("to")) else { continue };
         for t in e["types"].as_array().into_iter().flatten().filter_map(|t| t.as_str()) {

@@ -1,4 +1,4 @@
-//! `satex tlver`: builds, fetches and asks the TeX Live version database.
+//! `satex cache tlver`: builds and fetches the TeX Live version database, and `satex query tlver` asks it.
 
 use crate::tlver::{self, TlDb, extract};
 use std::path::{Path, PathBuf};
@@ -46,7 +46,7 @@ pub enum Action {
     },
     /// Releases, sizes and settled runs per release.
     Report,
-    /// Each release's answer for control sequences (`\NewDocumentCommand`) and files (`tikz.sty`).
+    /// Each release's answer for control sequences (`\NewDocumentCommand`) and files (`tikz.sty`), as `satex query tlver`.
     Query { names: Vec<String> },
     /// One run, as `extract` starts it: what each file defined, as JSON.
     #[command(hide = true)]
@@ -158,6 +158,44 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
             out + &format!("opened in {:.1} ms, asked in {:.1} ms\n", ms(opened), ms(start.elapsed() - opened))
         }
     })
+}
+
+/// `satex query tlver NAME…`: one row per name and providing file, one field per release.
+pub fn lookup(cfg: &crate::Config, names: &[String]) -> Result<Vec<crate::queries::query::Record>, String> {
+    let dir = dir(cfg)?;
+    let db = tlver::load(dir.parent().unwrap_or(&dir)).map_err(|e| e.to_string())?;
+    let years: Vec<String> = db.versions().iter().map(|v| v.year.to_string()).collect();
+    let row = |label: String, p: Option<&tlver::Presence>| {
+        let mut r = crate::queries::query::Record::new();
+        r.insert("use".into(), label.into());
+        for (i, year) in years.iter().enumerate() {
+            let cell = match p.map_or(tlver::Avail::No, |p| p.at(i)) {
+                tlver::Avail::Yes => "ok",
+                tlver::Avail::No => "no",
+                tlver::Avail::Unknown => "?",
+            };
+            r.insert(year.clone(), cell.into());
+        }
+        r
+    };
+    let mut rows = Vec::new();
+    for name in names {
+        if name.contains('.') && !name.starts_with('\\') {
+            rows.push(row(name.clone(), db.package(name).map(|p| &p.presence)));
+            continue;
+        }
+        let facts = db.name(name);
+        if facts.is_empty() {
+            rows.push(row(name.clone(), None));
+        }
+        for f in facts {
+            rows.push(row(
+                format!("{name} {}", f.provider.file.rsplit('/').next().unwrap_or_default()),
+                Some(&f.presence),
+            ));
+        }
+    }
+    Ok(rows)
 }
 
 fn ms(d: std::time::Duration) -> f64 {

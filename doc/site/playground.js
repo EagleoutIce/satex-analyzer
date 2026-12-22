@@ -3977,7 +3977,7 @@
 
   // ---------------------------------------------------------------- the Explain panel
 
-  /** The command at the caret or under the mouse, explained live: what `satex explain`
+  /** The command at the caret or under the mouse, explained live: what `satex query explain`
    * says of it in the current text, run in the worker and kept per name and text version.
    * The language server's hover fills in until the run is back. */
   const explainBody = $('explain-body'), explainOff = $('explain-off');
@@ -3998,7 +3998,7 @@
     if (!w?.[3]) return;
     return explainName(`\\${w[2]}`, at);
   }
-  /** `satex explain name`, answered by the language server from the analysis it holds,
+  /** `satex query explain name`, answered by the language server from the analysis it holds,
    *  unless the same text was explained already. */
   /** The last records each name was explained with, whatever text they were of: a hover during a run shows them. */
   const explainedLast = new Map();

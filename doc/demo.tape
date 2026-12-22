@@ -39,7 +39,7 @@ Sleep 5s
 # Enter
 # Type "# Provide general document overviews "
 # Enter
-# Type "satex summary -f paper.tex --stats | head -20"
+# Type "satex query summary -f paper.tex --stats | head -20"
 # Enter
 # Sleep 4.5s
 
@@ -55,12 +55,12 @@ Type "clear"
 Enter
 Type "# Inspection of macros"
 Enter
-Type "satex explain -f paper.tex '\norm'"
+Type "satex query explain -f paper.tex '\norm'"
 Enter
 Sleep 1.5s
 Type "# These are also sensitive to the document position"
 Enter
-Type "satex explain -f paper.tex '\usepackage'"
+Type "satex query explain -f paper.tex '\usepackage'"
 Enter
 Sleep 6s
 
@@ -79,7 +79,7 @@ Type "clear"
 Enter
 Type "# See the switches and options in effect, and what they govern"
 Enter
-Type "satex controls -f paper.tex | head -9"
+Type "satex query controls -f paper.tex | head -9"
 Enter
 Sleep 4.5s
 

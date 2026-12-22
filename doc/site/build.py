@@ -1042,7 +1042,7 @@ COMMON = ["beamer.cls", "scrbook.cls", "geometry.sty", "tagpdf.sty"]
 
 
 def scope_cards(satex, work, names):
-    """What `satex scope --all` knows of the control sequences the pages name, for their hover cards: the records
+    """What `satex query scope --all` knows of the control sequences the pages name, for their hover cards: the records
     by name from a document loading the packages the pages use, and each engine's primitives. Memoized."""
     found = re.compile(r"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^{}#\\]*)\}")
     texts = [p.read_text() for p in [ROOT / "README.md", ROOT / "SEMANTICS.md", *(ROOT / "doc/wiki").glob("*.md")]]
@@ -1056,7 +1056,7 @@ def scope_cards(satex, work, names):
         doc = tmp / f"{name or kernel}.tex"
         doc.write_text(text)
         env = dict(os.environ, SATEX_CACHE=str(work / f"cache-{kernel}"))
-        done = proc([str(satex), *flags, "--format", "json", "scope", "--all", *extra, "-f", doc.name], cwd=tmp, env=env, capture_output=True, text=True)
+        done = proc([str(satex), *flags, "--format", "json", "query", "scope", "--all", *extra, "-f", doc.name], cwd=tmp, env=env, capture_output=True, text=True)
         try:
             return json.loads(done.stdout)
         except json.JSONDecodeError:
@@ -1092,7 +1092,7 @@ def scope_cards(satex, work, names):
         doc.write_text(text)
         asked = sorted(n for n in names if n in records and records[n].get("tag") != "primitive")
         env = dict(os.environ, SATEX_CACHE=str(work / "cache-pdftex"))
-        done = proc([str(satex), *KERNELS[0][2], "--format", "json", "explain", *asked, "-f", doc.name], cwd=tmp, env=env,
+        done = proc([str(satex), *KERNELS[0][2], "--format", "json", "query", "explain", *asked, "-f", doc.name], cwd=tmp, env=env,
                               capture_output=True, text=True) if asked else None
         try:
             seen = set()
@@ -1347,7 +1347,7 @@ def tex_html(line, n, lints=()):
 
 
 def explained(satex, project, env, name, names, dist):
-    """`satex explain` of each of `names` in example `name`, records by name. Paths are the
+    """`satex query explain` of each of `names` in example `name`, records by name. Paths are the
     playground's: a distribution file under /texmf.bundle, a project file by its name."""
     if not names:
         return {}
@@ -1356,7 +1356,7 @@ def explained(satex, project, env, name, names, dist):
 
 
 def explained_run(satex, project, env, name, names, dist):
-    done = proc([str(satex), "explain", *sorted(names), "--format", "json", "-f", name], cwd=project, env=env,
+    done = proc([str(satex), "query", "explain", *sorted(names), "--format", "json", "-f", name], cwd=project, env=env,
                           capture_output=True, text=True)
     by = {}
     for r in json.loads(done.stdout or "[]"):
@@ -1426,7 +1426,7 @@ def typeset(satex, project, env, name, source):
 
 def examples(satex, work, project):
     """Each example as a tab, analyzed at build time: its findings underlined in the source with
-    a marker at the line's end, what it typesets beside it, and what `satex explain` says of every
+    a marker at the line's end, what it typesets beside it, and what `satex query explain` says of every
     command it uses, shown on hover. A last tab is the reader's own text, analyzed in the page.
     Also the showcase's live windows as they stand before the page's engine starts: name -> (source HTML, data)."""
     env = dict(os.environ, SATEX_CACHE=str(work / f"cache-{KERNELS[0][0]}"))
@@ -2307,7 +2307,7 @@ def main():
     for key in ("intro", "install"):
         parts[key], found = sem.mark_cards(parts[key], PREVIEW_NAMES())
         names |= found
-    with stage("hover cards: satex scope --all per engine"):
+    with stage("hover cards: satex query scope --all per engine"):
         scoped = scope_cards(args.satex.resolve(), work, names)
         # a --fast build without this binary's records: no search of the sources for each name it lacks (minutes)
         fallback = None if "cards-scope-keyed4" in SKIPPED else source_fallback()

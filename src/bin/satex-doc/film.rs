@@ -25,7 +25,7 @@
 //! mark FROM-TO KIND       a bar beside these lines: old, new or open
 //! why STAGE TEXT          why the step needs this stage
 //! cells                   the step's line as tokens, each over its category code
-//! cs NAME … @ L:C         a line of `satex tokens` (`{{run(999): …}}`): what the mouth made of the source
+//! cs NAME … @ L:C         a line of `satex query tokens` (`{{run(999): …}}`): what the mouth made of the source
 //! ```
 //!
 //! Every part says what it is in `data-` attributes, which the site shows as a card (site.ts, `films`).
@@ -810,10 +810,10 @@ mod tests {
         assert!(super::parse(&film.replace("why 3", "why 5")).is_err(), "a reason for a stage that is not at work");
     }
 
-    /// Each token of the source carries the category code `satex tokens` gives it, and letters in a row are one word.
+    /// Each token of the source carries the category code `satex query tokens` gives it, and letters in a row are one word.
     #[test]
     fn the_source_tells_its_category_codes() {
-        let film = "source doc/src/wiki/how/size.tex\nalt a\n```text\n$ satex tokens\nkind name\ncs    \\x      @ 1:1\nchar  a   cat 11  @ 1:3\n\
+        let film = "source doc/src/wiki/how/size.tex\nalt a\n```text\n$ satex query tokens\nkind name\ncs    \\x      @ 1:1\nchar  a   cat 11  @ 1:3\n\
                     char  b   cat 11  @ 1:4\nchar      cat 10  @ 1:5\n```\nframe 1 1\ncells\n";
         let tokens = super::parse(film).expect("a film").tokens;
         let read: Vec<_> = tokens.iter().map(|t| (t.text.as_str(), t.code, t.col)).collect();

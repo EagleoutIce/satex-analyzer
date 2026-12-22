@@ -96,7 +96,7 @@ SaTeX has no list of what LaTeX commands do. It knows TeX's primitives, and ever
 | font metrics (`.tfm`, OpenType) and `\patterns` | the size of each character, where a word may break | stage [8](#8-typesetting) |
 | the file database of the TeX installation | where a file is, which package it belongs to | `\input`, links to CTAN |
 | the text of all installed packages | which package defines a name | the fix that adds a `\usepackage` |
-| manuals and commented sources (`.dtx`) | what a command is for, and the page that documents it | hover, [`satex explain`](queries.md#explain) |
+| manuals and commented sources (`.dtx`) | what a command is for, and the page that documents it | hover, [`satex query explain`](queries.md#explain) |
 | the `.bib` files of the project | keys and fields | citation lints and completion |
 
 The packages' text, the manuals and the `.bib` files never decide which path the run takes. They explain or suggest. The file database decides which file `\input` reads.
@@ -110,7 +110,7 @@ So SaTeX does not parse the file first. It reads characters with the codes in fo
 
 ![Line 1 as tokens, each character with its category code](img/how-codes.svg)
 
-{{run(18): satex tokens -f doc/src/wiki/how/example.tex}}
+{{run(18): satex query tokens -f doc/src/wiki/how/example.tex}}
 
 **The effect.** The codes are part of the store. Reading the character $`c`$ at the front of the input $`I = c \cdot I'`$ gives the token $`(c, \mathrm{code}_E(c))`$ and the state with the rest of the input:
 
@@ -158,7 +158,7 @@ For line 7, $`x`$ is `\greet`, $`\bar t`$ is `World`, and the input now starts w
 A token that does not expand is executed: it assigns a register, defines a macro, opens a group, adds text to the paragraph ([SEMANTICS § 10](../../SEMANTICS.md#10-grouping-and-the-save-stack), [§ 11](../../SEMANTICS.md#11-base-types)).
 The store of meanings and values is the main part of the state, and the document rewrites it as it runs.
 
-{{run: satex explain \stars -f doc/src/wiki/how/example.tex}}
+{{run: satex query explain \stars -f doc/src/wiki/how/example.tex}}
 
 **The effect.** A definition $`d`$ of $`x`$ with the body $`b`$:
 
@@ -351,7 +351,7 @@ The count the test reads is set on line 10 or by the `\advance` of an earlier pa
 
 The pictures draw the edges in the direction of time, from the definition to its use. A [slice](queries.md#slice) of a name is everything one reaches from it over these edges. The graph is not part of the Lean model.
 
-**More:** [dependencies](queries.md#dependencies), [several definitions of one name](queries.md#several-definitions), `satex dependencies -f doc/src/wiki/how/example.tex` for the whole graph.
+**More:** [dependencies](queries.md#dependencies), [several definitions of one name](queries.md#several-definitions), `satex query dependency-graph --format dot -f doc/src/wiki/how/example.tex` for the whole graph.
 
 ## 11. Results read off the run
 
@@ -362,7 +362,7 @@ Nothing below runs the document again. Each is a view of the facts and the graph
 | Reader | What it says about the example |
 |---|---|
 | lint | `{{text: ^example\.tex:(12:25: warning undefined-reference) :: satex lint --format compact -f doc/src/wiki/how/example.tex}}` |
-| query | at 9:1 in scope: `{{text: ^(macro +\\parity) :: satex scope --at 9:1 -f doc/src/wiki/how/example.tex}}` |
+| query | at 9:1 in scope: `{{text: ^(macro +\\parity) :: satex query scope --at 9:1 -f doc/src/wiki/how/example.tex}}` |
 | editor | the same over the language server, with the type of each argument |
 | PDF side | {{text: page +(page 1–2)$ :: satex query typeset -f doc/src/wiki/how/example.tex}} |
 

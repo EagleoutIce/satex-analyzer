@@ -575,7 +575,7 @@ fn the_document_body_is_not_bounded_by_the_argument_budget() {
     assert!(!found.contains(&"unterminated-verbatim".to_string()), "{found:?}");
 }
 
-/// The document properties as `satex summary` shows them: what hyperref's
+/// The document properties as `satex query summary` shows them: what hyperref's
 /// `\pdfstringdef` makes of `\title`, `\author` and `\date`. Every expectation
 /// is what pdflatex wrote for the same source.
 fn metadata(analysis: &Analysis, field: &str) -> String {

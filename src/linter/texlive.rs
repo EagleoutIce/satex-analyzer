@@ -26,9 +26,9 @@ release in the supported range does not have: `\\NewDocumentCommand` needs
 fails with every release that ships an older `p`.  The range is
 `texlive: {min: 2020, max: latest}` or `texlive: {years: [2019, 2025]}` in
 `satex.yaml`, or `lint --texlive 2020..`. Without one the rule is off.
-`satex compat` prints the whole table.
+`satex query compat` prints the whole table.
 
-The answers come from the TeX Live version database (`satex tlver`), which
+The answers come from the TeX Live version database (`satex cache tlver`), which
 records what each release's files define.  A release the database cannot
 answer for is reported once as unverified, never as fine.  The rule skips
 what the document defines itself and uses under a version test such as
@@ -250,7 +250,7 @@ pub fn unverified(rows: &[Row], set: VerSet) -> (Vec<&Row>, Vec<usize>) {
 
 /// Runs the packages and classes the document loaded from this installation that no database
 /// layer has run yet ([`crate::tlver::extract::on_demand`]), so their cells are computed, not
-/// unknown. Only `satex compat` does this: a lint never runs anything.
+/// unknown. Only `satex query compat` does this: a lint never runs anything.
 pub fn complete(analysis: &Analysis) -> Result<(), String> {
     let settings = &analysis.settings;
     let Some(cache) = settings.cache.dir.clone().or_else(crate::caches::format::default_cache_dir) else {
@@ -307,6 +307,6 @@ pub fn run_with(report: &mut Report, db: &dyn TlDb) {
             open.len(),
             years(db, &versions)
         );
-        report.add_as(Severity::Info, first.span, "texlive", message, Some("`satex compat` lists them".into()));
+        report.add_as(Severity::Info, first.span, "texlive", message, Some("`satex query compat` lists them".into()));
     }
 }

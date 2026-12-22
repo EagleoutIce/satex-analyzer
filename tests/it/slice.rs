@@ -422,7 +422,7 @@ fn a_reconstruction_gives_the_name_the_same_meaning() {
     }
 }
 
-/// What `satex explain` says the name finally means: its body and call shape.
+/// What `satex query explain` says the name finally means: its body and call shape.
 fn meaning(analysis: &Analysis, name: &str) -> (String, String) {
     let record = query::explain(analysis, &[name.to_string()], false)
         .unwrap_or_else(|e| panic!("\\{name} did not explain: {e}"))

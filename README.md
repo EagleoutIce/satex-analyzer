@@ -155,7 +155,7 @@ Use `--all` to list every definition and `--at` to ask at a specific place in th
 <summary>Explain the <code>\usepackage</code> macro</summary>
 
 ```text
-$ satex explain -f samples/paper.tex '\usepackage'
+$ satex query explain -f samples/paper.tex '\usepackage'
 \usepackage @ latex.ltx:18619:25
   tag            alias
   when           preamble
@@ -200,7 +200,7 @@ $ satex explain -f samples/paper.tex '\usepackage'
 <summary>Explain a user-defined macro such as <code>\norm</code></summary>
 
 ```text
-$ satex explain -f samples/paper.tex '\norm'
+$ satex query explain -f samples/paper.tex '\norm'
 \norm @ paper.tex:12:13
   tag         macro
   context     outside environments
@@ -227,7 +227,7 @@ A document summary shows the commands, dependencies, and metadata of a document.
 <summary>What the document contains with <code>summary</code></summary>
 
 ```text
-$ satex summary -f samples/paper.tex
+$ satex query summary -f samples/paper.tex
 paper.tex
   identified LaTeX2e document, class article [2025/01/22 v1.4n Standard LaTeX document class][11pt]
   title A Sample Document for saTeX
@@ -249,7 +249,7 @@ The `controls` command shows the switches and options a package or class defines
 <summary>Switches and options, and what each one governs, with <code>controls</code></summary>
 
 ```text
-$ satex controls -f samples/paper.tex
+$ satex query controls -f samples/paper.tex
 tag     name       count  value                                  governs  file           
 option  article           11pt                                            paper.tex      @ paper.tex:1:1
 switch  \ifdraft          false                                  292      paper.tex      @ paper.tex:3:7
@@ -294,7 +294,7 @@ $ satex slice -f samples/paper.tex '\ifdraft'
 <summary>What is visible at a position, for completion, with <code>scope</code></summary>
 
 ```text
-$ satex scope -f samples/paper.tex --at 20:1
+$ satex query scope -f samples/paper.tex --at 20:1
 tag          name                           usage     does      file                
 macro        \Weird                         \Weird …            paper.tex           @ paper.tex:16:1
 macro        \WeirdMore                     \WeirdM…            paper.tex           @ paper.tex:14:1
@@ -425,7 +425,7 @@ index   step         name                      detail    arguments           fil
 <summary>The token stream with <code>tokens</code></summary>
 
 ```text
-$ satex tokens -f samples/paper.tex
+$ satex query tokens -f samples/paper.tex
 kind  name            detail  
 cs    \documentclass          @ 1:1
 char  [               cat 12  @ 1:15

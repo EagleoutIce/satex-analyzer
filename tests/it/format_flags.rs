@@ -26,14 +26,14 @@ fn every_command_honors_format_json() {
         &["lint", "-f", SAMPLE, "--fail-on", "never"],
         &["lint", "--rules"],
         &["lint", "-f", SAMPLE, "--explain", "unguarded-recursion"],
-        &["summary", "-f", SAMPLE],
-        &["scope", "-f", SAMPLE],
-        &["explain", "-f", SAMPLE, "\\usepackage"],
+        &["query", "summary", "-f", SAMPLE],
+        &["query", "scope", "-f", SAMPLE],
+        &["query", "explain", "-f", SAMPLE, "\\usepackage"],
         &["slice", "-f", SAMPLE, "\\ifdraft"],
-        &["controls", "-f", SAMPLE],
-        &["dependencies", "-f", SAMPLE],
+        &["query", "controls", "-f", SAMPLE],
+        &["query", "dependency-graph", "-f", SAMPLE],
         &["cache", "-f", SAMPLE],
-        &["tokens", "-f", SAMPLE],
+        &["query", "tokens", "-f", SAMPLE],
         &["--version"],
     ];
     for args in commands {
@@ -53,13 +53,12 @@ fn every_command_honors_format_json() {
 #[test]
 fn inapplicable_formats_error_clearly() {
     let cases: &[&[&str]] = &[
-        &["tokens", "-f", SAMPLE, "--format", "sarif"],
-        &["tokens", "-f", SAMPLE, "--format", "dot"],
-        &["summary", "-f", SAMPLE, "--format", "csv"],
-        &["summary", "-f", SAMPLE, "--format", "sarif"],
+        &["query", "tokens", "-f", SAMPLE, "--format", "sarif"],
+        &["query", "tokens", "-f", SAMPLE, "--format", "dot"],
+        &["query", "summary", "-f", SAMPLE, "--format", "csv"],
+        &["query", "summary", "-f", SAMPLE, "--format", "sarif"],
         &["cache", "-f", SAMPLE, "--format", "markdown"],
-        &["dependencies", "-f", SAMPLE, "--format", "csv"],
-        &["dependencies", "-f", SAMPLE, "--format", "github"],
+        &["query", "dependency-graph", "-f", SAMPLE, "--format", "github"],
         &["--version", "--format", "csv"],
         &["lint", "-f", SAMPLE, "--format", "dot"],
         &["lint", "-f", SAMPLE, "--explain", "unguarded-recursion", "--format", "csv"],
@@ -99,7 +98,7 @@ fn diagnostics_formats_are_accepted_by_lint() {
 /// sequence it reads: a star wanted there is an item of its own.
 #[test]
 fn newcommand_takes_a_star_before_its_name() {
-    let output = run(&["explain", "-f", SAMPLE, "\\newcommand", "--format", "json"]);
+    let output = run(&["query", "explain", "-f", SAMPLE, "\\newcommand", "--format", "json"]);
     let rows: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
     let signature = rows[0]["signature"].as_str().unwrap_or_default();
     assert!(signature.starts_with('s'), "{rows}");
@@ -109,7 +108,7 @@ fn newcommand_takes_a_star_before_its_name() {
 /// them: `\X` and `\endX` are both macros.
 #[test]
 fn scope_names_the_format_s_environments() {
-    let output = run(&["scope", "-f", SAMPLE, "--format", "json"]);
+    let output = run(&["query", "scope", "-f", SAMPLE, "--format", "json"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
     let tag = |name: &str| rows.iter().find(|r| r["name"] == name).map(|r| r["tag"].clone());
@@ -146,11 +145,11 @@ fn lint_refuses_flags_that_would_be_ignored() {
     assert!(run(&["lint", "-f", path, "--unsafe-fixes", "--diff"]).status.success());
 }
 
-/// `dependencies` prints one DOT graph: a note after the closing `}` (what the run could not
+/// `query dependency-graph --format dot` prints one DOT graph: a note after the closing `}` (what the run could not
 /// follow) made it no graph Graphviz reads.
 #[test]
 fn dependencies_print_nothing_after_the_graph() {
-    let out = run(&["dependencies", "-f", SAMPLE]);
+    let out = run(&["query", "dependency-graph", "-f", SAMPLE, "--format", "dot"]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.trim_end().ends_with('}'), "{text}");
 }

@@ -209,7 +209,7 @@ fn two_hundred_names_against_eight_releases_in_ten_ms() {
 /// The rule against real compilations (h5: pdflatex on the TeX Live 2019 and 2025 images). Where the
 /// database says a release lacks a use, that release must fail to compile. Where a release fails, the
 /// rule says "no" or "?" for it, never all "ok". Runs need the database in the satex cache
-/// (`satex tlver build`), else there is nothing to compare.
+/// (`satex cache tlver build`), else there is nothing to compare.
 #[test]
 fn verdicts_match_real_compilations() {
     let Some(dir) = satex::caches::format::default_cache_dir() else { return };
@@ -282,7 +282,7 @@ fn verdicts_match_real_compilations() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// `satex compat`'s columns are the releases, which the generic table's column list does not know.
+/// `satex query compat`'s columns are the releases, which the generic table's column list does not know.
 /// Piped, it printed one blank line per use. Its text table must carry every release and the cells,
 /// with and without a terminal (only the header style differs).
 #[test]
@@ -300,7 +300,7 @@ fn the_compat_table_shows_every_release_in_a_pipe() {
         record("\\NewDocumentCommand", ["no", "ok", "ok"], "main.tex:2"),
         record("\\qty", ["?", "no", "ok"], "main.tex:5"),
     ];
-    let text = satex::cli::compat::text(&records);
+    let text = satex::queries::compat::text(&records);
     let plain: String = anstream::adapter::strip_str(&text).to_string();
     let lines: Vec<Vec<&str>> = plain.lines().map(|l| l.split_whitespace().collect()).collect();
     assert_eq!(lines[0], ["use", "2019", "2022", "2025", "at"], "{plain}");
@@ -309,7 +309,7 @@ fn the_compat_table_shows_every_release_in_a_pipe() {
 }
 
 /// A package the kernel loads itself (`epstopdf-base` from latex.ltx under pdfTeX's graphics driver)
-/// is no use the document makes: `satex compat` listed it at latex.ltx:19670. Only loads in the
+/// is no use the document makes: `satex query compat` listed it at latex.ltx:19670. Only loads in the
 /// document's own files are rows.
 #[test]
 fn a_load_the_kernel_makes_is_no_document_use() {
@@ -334,8 +334,8 @@ fn a_load_the_kernel_makes_is_no_document_use() {
 }
 
 /// Intuition: `--texlive 2019..2026` over a database that has only some of those years used to show
-/// the columns it had and say nothing of the rest, which reads as "all fine". The note must name the
-/// years without data and the command that fetches them, and start as an incomplete answer.
+/// the fields it had and say nothing of the rest, which reads as "all fine". The query fails on the
+/// years without data (and names the command that fetches them), so they are known here.
 #[test]
 fn compat_names_the_asked_years_the_database_lacks() {
     let mut cfg = crate::support::config();
@@ -343,16 +343,10 @@ fn compat_names_the_asked_years_the_database_lacks() {
     cfg.texlive.max = Some(2026);
     let analysis = Machine::analyze("\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n", None, &cfg);
     let db = Mem::new().version(2025, "2025-11-01").build();
-    let satex::cli::Output::Partial(_, note) = satex::cli::compat::on(&analysis, &db, true).unwrap() else {
-        panic!("compat gives a partial table")
-    };
-    assert!(note.starts_with(satex::cli::compat::INCOMPLETE), "{note}");
-    assert!(note.contains("2019") && note.contains("2024") && note.contains("2026"), "{note}");
-    assert!(!note.contains("2025,") && note.contains("tlver fetch"), "{note}");
+    let absent = satex::queries::compat::absent(&analysis, &db).unwrap();
+    assert_eq!(absent.first().map(String::as_str), Some("2019"), "{absent:?}");
+    assert!(absent.contains(&"2024".into()) && absent.contains(&"2026".into()) && !absent.contains(&"2025".into()));
     // a database with every asked year has nothing to add
     let full = (2019..=2026).fold(Mem::new(), |m, y| m.version(y, &format!("{y}-11-01"))).build();
-    let satex::cli::Output::Partial(_, note) = satex::cli::compat::on(&analysis, &full, true).unwrap() else {
-        panic!("compat gives a partial table")
-    };
-    assert!(!note.starts_with(satex::cli::compat::INCOMPLETE), "{note}");
+    assert!(satex::queries::compat::absent(&analysis, &full).unwrap().is_empty());
 }

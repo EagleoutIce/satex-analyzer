@@ -66,13 +66,13 @@ const FILE: [&str; 2] = ["-f", "tests/fixtures/project/paper.tex"];
 fn every_command_survives_with_no_installation() {
     for args in [
         &["lint", "--fail-on", "never"][..],
-        &["summary"],
-        &["explain", "highlight"],
+        &["query", "summary"],
+        &["query", "explain", "highlight"],
         &["query", "definitions"],
         &["slice", "highlight"],
-        &["controls"],
+        &["query", "controls"],
         &["trace"],
-        &["tokens"],
+        &["query", "tokens"],
         &["cache"],
     ] {
         let full: Vec<&str> = args.iter().chain(FILE.iter()).copied().collect();
@@ -118,12 +118,12 @@ fn cache_clear_and_prune_survive_with_no_installation() {
 
 #[test]
 fn version_reports_no_installation() {
-    let out = run(&["summary", "-f", "tests/fixtures/project/paper.tex"]);
-    assert_clean(&out, &["summary"]);
+    let out = run(&["query", "summary", "-f", "tests/fixtures/project/paper.tex"]);
+    assert_clean(&out, &["query", "summary"]);
     assert!(out.status.success());
     assert!(
         out.stdout.contains("no installation"),
-        "`satex summary` did not report \"no installation\":\n{}",
+        "`satex query summary` did not report \"no installation\":\n{}",
         out.stdout
     );
 

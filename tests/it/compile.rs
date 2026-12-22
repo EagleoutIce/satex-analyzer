@@ -879,7 +879,7 @@ fn a_run_by_hand_never_waits_on_the_warm_engines_pipe() {
     std::fs::write(warm.join("source"), text).unwrap();
     assert!(std::process::Command::new("mkfifo").arg(dir.join("main.tex")).status().unwrap().success());
     let mut run = crate::support::satex()
-        .args(["--format", "json", "tokens", "-f", "main.tex"])
+        .args(["--format", "json", "query", "tokens", "-f", "main.tex"])
         .current_dir(&dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

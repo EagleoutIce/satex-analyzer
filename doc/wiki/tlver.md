@@ -59,13 +59,13 @@ A local shard of a release replaces the base's. Runs already in either layer for
 
 ### On demand
 
-`satex tlver extract /usr/local/texlive/2026 --only tikz --only siunitx` runs just those packages, with the files and dates of the whole release. Facts that were never computed stay unknown, so a database grows by use without ever claiming an absence it did not check.
+`satex cache tlver extract /usr/local/texlive/2026 --only tikz --only siunitx` runs just those packages, with the files and dates of the whole release. Facts that were never computed stay unknown, so a database grows by use without ever claiming an absence it did not check.
 
 A program asks for this with `tlver::extract::on_demand(cache, root, packages)`. An installation is named by its path and the time of its `tlpkg/texlive.tlpdb`, so a `tlmgr update` makes a new snapshot, and a release already walked is not walked again.
 
 ### The base pack from GitHub
 
-`satex tlver fetch` downloads `tlver-base.tlp` from the release `tlver-1` (the extractor's identity), checks it against the SHA-256 in `tlver-base.tlp.sha256` beside it, or the one given with `--sha256`, and rebuilds `db.tlv`. `--url` takes another URL or a local file.
+`satex cache tlver fetch` downloads `tlver-base.tlp` from the release `tlver-1` (the extractor's identity), checks it against the SHA-256 in `tlver-base.tlp.sha256` beside it, or the one given with `--sha256`, and rebuilds `db.tlv`. `--url` takes another URL or a local file.
 A database written by another extractor is refused as stale, never read.
 
 The workflow `.github/workflows/tlver.yml` builds the pack. It runs on a schedule and by hand. Per TeX Live image it copies the tree out of the image, extracts it, and uploads the release's layer. A last job joins the layers, writes the pack and its checksum, and uploads them as a workflow artifact. Publishing them as a release asset is a manual step.
@@ -74,9 +74,9 @@ The workflow `.github/workflows/tlver.yml` builds the pack. It runs on a schedul
 
 | Command | Does |
 |---|---|
-| `satex tlver extract ROOT [--only P] [--files-only] [--jobs N] [--timeout S]` | extract one installation (the folder holding `texmf-dist` and `tlpkg`) and rebuild |
-| `satex tlver build [--force]` | join the layers into `db.tlv` |
-| `satex tlver pack OUT` | write both layers as one pack |
-| `satex tlver fetch [--url U] [--sha256 H]` | download and check the base pack, then rebuild |
-| `satex tlver report` | the releases, their kernels and file counts |
-| `satex tlver query NAME...` | each release's answer for control sequences and files: `ok`, `--` (no), `?` (unknown) |
+| `satex cache tlver extract ROOT [--only P] [--files-only] [--jobs N] [--timeout S]` | extract one installation (the folder holding `texmf-dist` and `tlpkg`) and rebuild |
+| `satex cache tlver build [--force]` | join the layers into `db.tlv` |
+| `satex cache tlver pack OUT` | write both layers as one pack |
+| `satex cache tlver fetch [--url U] [--sha256 H]` | download and check the base pack, then rebuild |
+| `satex cache tlver report` | the releases, their kernels and file counts |
+| `satex query tlver NAME...` | each release's answer for control sequences and files: `ok`, `no`, `?` (unknown) |

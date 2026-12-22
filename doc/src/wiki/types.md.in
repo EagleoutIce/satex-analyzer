@@ -5,11 +5,11 @@ SaTeX runs the command, sees how TeX reads each argument, and gives the argument
 
 {{file: doc/src/wiki/types/own.tex}}
 
-The two commands declare nothing about their arguments. `satex explain` shows what the run found:
+The two commands declare nothing about their arguments. `satex query explain` shows what the run found:
 
-{{run: satex explain '\note' -f doc/src/wiki/types/own.tex}}
+{{run: satex query explain '\note' -f doc/src/wiki/types/own.tex}}
 
-{{run: satex explain '\gap' -f doc/src/wiki/types/own.tex}}
+{{run: satex query explain '\gap' -f doc/src/wiki/types/own.tex}}
 
 So in the editor the first argument of `\note` completes color names and opens the color picker, and the argument of `\gap` gets the unit converter. The same picker works at a package's command, a TikZ key and your own macro.
 

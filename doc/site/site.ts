@@ -247,7 +247,7 @@ interface Stream {
     return { language: withLetters(null), withLetters, bib, highlighter, unbreakable };
   })());
 
-  // One renderer for `satex explain --format json`: the landing page's cards, the
+  // One renderer for `satex query explain --format json`: the landing page's cards, the
   // playground's Explain panel, its run output and its hover cards.
   /** A duration for reading: ms under a second, else seconds. */
   const duration = (ms: number) => ms < 1000 ? `${Math.round(ms)} ms` : ms < 60e3 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60e3)} min ${Math.round(ms % 60e3 / 1000)} s`;

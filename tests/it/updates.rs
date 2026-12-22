@@ -1,4 +1,4 @@
-//! `satex updates` (src/cli/updates.rs): installed releases against the newest, and what changed.
+//! `satex query updates` (src/cli/updates.rs): installed releases against the newest, and what changed.
 //! Offline: a folder stands in for CTAN, its JSON records and its archives read over `file://`.
 
 use satex::analysis::machine::Machine;
@@ -51,7 +51,7 @@ fn updates() -> PathBuf {
     crate::support::test_cache().join("updates")
 }
 
-/// The `demo` row of `satex updates` on a document loading it.
+/// The `demo` row of `satex query updates` on a document loading it.
 fn demo(dir: &Path, cfg: &Config) -> Record {
     let source = "\\documentclass{article}\n\\usepackage{demo}\n\\begin{document}\n\\end{document}\n";
     let analysis = Machine::analyze(source, Some(&dir.join("main.tex")), cfg);

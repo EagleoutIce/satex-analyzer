@@ -302,19 +302,34 @@ pub enum Query {
     Exports,
     /// Punctuation that became a letter, per user file: [`letters`].
     Letters,
+    /// Which TeX Live releases have each use: [`crate::queries::compat`].
+    Compat,
+    /// Each is a command of its own: see [`crate::cli::Command::folded`].
+    Summary,
+    Scope,
+    Explain,
+    Controls,
+    Tokens,
+    Updates,
+    Clones,
+    /// Which TeX Live releases ship a name or file: [`crate::cli::tlver::lookup`].
+    Tlver,
 }
 
 impl Query {
     /// One row per query, by group: `--list`, the wiki and the playground show this order.
     /// Columns: name, query, the heading it stands under, the release that first had it, what it answers.
     #[rustfmt::skip]
-    const TABLE: [(&'static str, Query, &'static str, &'static str, &'static str); 26] = [
+    const TABLE: [(&'static str, Query, &'static str, &'static str, &'static str); 35] = [
         ("definitions", Query::Definitions, "Names", "0.1.0", "every macro, environment and register the document or its packages define"),
         ("letters", Query::Letters, "Names", "0.2.6", "where a punctuation character becomes a letter or stops being one: what names are typeable where", ),
         ("options", Query::Options, "Names", "0.1.0", "the keys an environment or command's optional argument accepts"),
         ("pgfkeys", Query::Pgfkeys, "Names", "0.1.0", "pgfkeys defined at the end of the run and what each does"),
         ("exports", Query::Exports, "Names", "0.2.5", "the names installed packages define, each with the package or library to load", ),
         ("library", Query::Library, "Names", "0.2.10", "every installed name and the run's keys, with their documentation", ),
+        ("scope", Query::Scope, "Names", "0.2.11", "the control sequences visible at `--at` for completion", ),
+        ("explain", Query::Explain, "Names", "0.2.11", "what each named control sequence means and where it comes from", ),
+        ("controls", Query::Controls, "Names", "0.2.11", "everything a switch, option or conditional governs, or without a name the ones in effect", ),
         ("trace", Query::Trace, "What the run did", "0.1.0", "every step: macro expansions, primitives run, changes made (only with `trace: true`, or use `satex trace`)", ),
         ("expansions", Query::Expansions, "What the run did", "0.1.0", "how often each macro was expanded during the run", ),
         ("calls", Query::Calls, "What the run did", "0.1.0", "which control sequences each macro's body invokes"),
@@ -323,11 +338,17 @@ impl Query {
         ("catcodes", Query::Catcodes, "What the run did", "0.1.0", "explicit \\catcode assignments the document makes"),
         ("occurrences", Query::Occurrences, "What the run did", "0.1.0", "package banners, passed options and other one-off events", ),
         ("produces", Query::Produces, "What the run did", "0.1.0", "where a given text can come from, expanded or not"),
+        ("tokens", Query::Tokens, "What the run did", "0.2.11", "the token stream the mouth produces, before anything is expanded", ),
         ("files", Query::Files, "Files and setup", "0.1.0", "every file read, in the order it was opened"),
         ("dependencies", Query::Dependencies, "Files and setup", "0.1.0", "files, packages and classes read, and what loaded each", ),
         ("dependency-graph", Query::DependencyGraph, "Files and setup", "0.1.0", "the dependency graph between files and packages as records", ),
         ("project", Query::Project, "Files and setup", "0.1.0", "document class, engine and build settings detected or assumed", ),
         ("distribution", Query::Distribution, "Files and setup", "0.1.0", "the detected TeX installation, version and searched trees", ),
+        ("compat", Query::Compat, "Files and setup", "0.2.11", "per TeX Live release (`--texlive`), whether it has each command, package, option and package date the document uses: `ok`, `no` or `?`", ),
+        ("summary", Query::Summary, "Files and setup", "0.2.11", "what the document and every file it loads contribute", ),
+        ("updates", Query::Updates, "Files and setup", "0.2.11", "whether each loaded package is its newest release", ),
+        ("clones", Query::Clones, "Files and setup", "0.2.11", "code that stands in more than one package", ),
+        ("tlver", Query::Tlver, "Files and setup", "0.2.11", "which TeX Live releases ship each named control sequence, package or file, from the version database", ),
         ("typeset", Query::Typeset, "The typeset result", "0.2.0", "the text the document typesets, one row per paragraph", ),
         ("previews", Query::Previews, "The typeset result", "0.2.0", "arrow tips and patterns the run declared, drawn by TeX", ),
         ("tagging", Query::Tagging, "The typeset result", "0.2.5", "PDF tagging: whether it is on, the standard, language, title and each package's status", ),
@@ -338,10 +359,10 @@ impl Query {
     ];
 
     /// The names of [`Query::TABLE`] in its order.
-    pub const ALL: [(&'static str, Query); 26] = {
-        let mut all = [("", Query::Files); 26];
+    pub const ALL: [(&'static str, Query); 35] = {
+        let mut all = [("", Query::Files); 35];
         let mut i = 0;
-        while i < 26 {
+        while i < 35 {
             all[i] = (Self::TABLE[i].0, Self::TABLE[i].1);
             i += 1;
         }
@@ -2420,7 +2441,15 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         Query::Plugins => plugins(analysis),
         Query::TypePlugins => crate::lsp::plugins::list(analysis),
         // `--text` arrives too late for `run`: `cmd::query` calls `produces` directly.
-        Query::Produces => Vec::new(),
+        Query::Produces
+        | Query::Summary
+        | Query::Scope
+        | Query::Explain
+        | Query::Controls
+        | Query::Tokens
+        | Query::Updates
+        | Query::Clones
+        | Query::Tlver => Vec::new(),
         Query::Gaps => gaps(analysis),
         Query::Pgfkeys => pgfkeys(analysis, None),
         Query::Library => crate::queries::library::library(analysis),
@@ -2428,6 +2457,9 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         Query::Options => Vec::new(),
         Query::Typeset => typeset(analysis),
         Query::Tagging => tagging(analysis),
+        Query::Compat => crate::linter::texlive::open(&analysis.settings)
+            .map(|db| crate::queries::compat::records(analysis, &*db))
+            .unwrap_or_default(),
         Query::Exports => crate::linter::shared::export_names(analysis)
             .into_iter()
             .map(|(name, file)| {
@@ -4395,7 +4427,7 @@ fn option_handler(analysis: &Analysis, package: &str) -> (Vec<String>, Vec<Strin
     (out, passed)
 }
 
-/// `satex controls`: what each of `names` governs, or with none named the document's switches
+/// `satex query controls`: what each of `names` governs, or with none named the document's switches
 /// (all with `all`), in document order. Several names share one table; each row's `for` names its name.
 pub fn controls_of(analysis: &Analysis, names: &[String], all: bool) -> Vec<Record> {
     let mut records = if names.is_empty() {
@@ -4470,7 +4502,7 @@ pub fn controls(analysis: &Analysis, name: &str) -> Vec<Record> {
     out
 }
 
-/// One file in the `satex summary` tree: what it defines, provides and
+/// One file in the `satex query summary` tree: what it defines, provides and
 /// costs, with its `\input`/`\usepackage` children nested inside.
 pub struct Node {
     pub name: String,
@@ -4750,7 +4782,7 @@ pub(crate) fn origin_of(analysis: &Analysis, package: Option<Sym>, file: FileId)
     }
 }
 
-/// `satex scope`: the control sequences a completion at this position could
+/// `satex query scope`: the control sequences a completion at this position could
 /// offer, one row per name — the meaning in force there, not a log of
 /// everything the run ever touched. `all` adds the names a document never
 /// spells: package and kernel internals (`internal_name`), and the ones the
@@ -6473,7 +6505,7 @@ fn record_for_meaning(analysis: &Analysis, sym: Sym, window: Window, meaning: Me
     Some(record)
 }
 
-/// A `satex explain` location suffix, `NAME@LOCATION`: which of a name's
+/// A `satex query explain` location suffix, `NAME@LOCATION`: which of a name's
 /// possibly several definitions to report, the way `latexdef` lets a
 /// document pick where it asks.  `explain_at` resolves it to a graph node;
 /// definitions at or before that node are in force there.
@@ -6877,7 +6909,7 @@ fn meanings_by_error(
     )
 }
 
-/// `satex explain`: what names mean, from the definition site nearest the place asked about,
+/// `satex query explain`: what names mean, from the definition site nearest the place asked about,
 /// or the kernel's meaning for a name never redefined.
 ///
 /// Without a `@location` suffix or `all`, a name with several definitions shows at most two: its

@@ -1,3 +1,4 @@
+pub mod compat;
 pub mod debug;
 pub mod languages;
 pub mod library;

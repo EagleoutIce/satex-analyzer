@@ -16,10 +16,10 @@ SaTeX runs the command, sees how TeX reads each argument, and gives the argument
 \end{document}
 ```
 
-The two commands declare nothing about their arguments. `satex explain` shows what the run found:
+The two commands declare nothing about their arguments. `satex query explain` shows what the run found:
 
 ```text
-$ satex explain '\note' -f doc/src/wiki/types/own.tex
+$ satex query explain '\note' -f doc/src/wiki/types/own.tex
 \note @ own.tex:3:12
   tag        macro
   context    outside environments
@@ -35,7 +35,7 @@ $ satex explain '\note' -f doc/src/wiki/types/own.tex
 ```
 
 ```text
-$ satex explain '\gap' -f doc/src/wiki/types/own.tex
+$ satex query explain '\gap' -f doc/src/wiki/types/own.tex
 \gap @ own.tex:4:12
   tag        macro
   context    outside environments

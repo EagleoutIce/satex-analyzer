@@ -1,4 +1,4 @@
-//! `satex clones`: the code TeX packages share. Finds the files and the package
+//! `satex query clones`: the code TeX packages share. Finds the files and the package
 //! each belongs to, and prints what [`crate::linter::clones::tree`] finds among them.
 
 use std::collections::HashMap;

@@ -1265,9 +1265,9 @@ See [source2e § utf8ienc.dtx](https://ctan.org/pkg/source2e).
 
 **not in every TeX Live release supported**
 
-The document uses a command, package, option or package date that a TeX Live release in the supported range does not have: `\NewDocumentCommand` needs `xparse` before the LaTeX kernel of 2020-10-01, and `\usepackage{p}[2022/01/01]` fails with every release that ships an older `p`. The range is `texlive: {min: 2020, max: latest}` or `texlive: {years: [2019, 2025]}` in `satex.yaml`, or `lint --texlive 2020..`. Without one the rule is off. `satex compat` prints the whole table.
+The document uses a command, package, option or package date that a TeX Live release in the supported range does not have: `\NewDocumentCommand` needs `xparse` before the LaTeX kernel of 2020-10-01, and `\usepackage{p}[2022/01/01]` fails with every release that ships an older `p`. The range is `texlive: {min: 2020, max: latest}` or `texlive: {years: [2019, 2025]}` in `satex.yaml`, or `lint --texlive 2020..`. Without one the rule is off. `satex query compat` prints the whole table.
 
-The answers come from the TeX Live version database (`satex tlver`), which records what each release's files define. A release the database cannot answer for is reported once as unverified, never as fine. The rule skips what the document defines itself and uses under a version test such as `\IfFormatAtLeastTF`, which picks the code for each release itself. It checks the files the run read: a release that loads a command through other files than this one is outside its view.
+The answers come from the TeX Live version database (`satex cache tlver`), which records what each release's files define. A release the database cannot answer for is reported once as unverified, never as fine. The rule skips what the document defines itself and uses under a version test such as `\IfFormatAtLeastTF`, which picks the code for each release itself. It checks the files the run read: a release that loads a command through other files than this one is outside its view.
 
 Fix by loading the package that provides the command in the older releases, guarding the use with `\IfFormatAtLeastTF`, or raising `texlive.min`.
 

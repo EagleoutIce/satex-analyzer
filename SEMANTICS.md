@@ -353,7 +353,7 @@ streams.
 **[abstraction]** When the test is not decidable, `satex` analyzes every arm
 and merges the resulting environments: a name defined in one arm becomes
 *uncertain* and carries a control dependency on the conditional. This is what
-makes `satex controls` able to say what a package option governs.
+makes `satex query controls` able to say what a package option governs.
 
 ## 10. Grouping and the save stack
 

@@ -1031,7 +1031,7 @@ area! {
 }
 
 area! {
-    /// `updates:` in `satex.yaml`: how `satex updates` learns the newest release of each package the
+    /// `updates:` in `satex.yaml`: how `satex query updates` learns the newest release of each package the
     /// document loads, and whether it runs that release to tell what changed.
     pub struct UpdatesConfig {
         /// Asks `index` and `archives` over HTTPS. Off, only the cache and `file://` sources serve.
@@ -1061,7 +1061,7 @@ area! {
 }
 
 area! {
-    /// `clones:` in `satex.yaml`: what `satex clones` reads and reports of the code packages share.
+    /// `clones:` in `satex.yaml`: what `satex query clones` reads and reports of the code packages share.
     /// A command, a brace and a run of text are one token each.
     pub struct PackageClones {
         /// Globs on the names of the files read.
@@ -1960,7 +1960,7 @@ pub struct Texlive {
     /// The release to run against. Without `root` it picks among the installed ones, else the
     /// one whose `tex` is on the path is used.
     pub year: Option<u32>,
-    /// The oldest release to support. Without it or `years` the rule is off.
+    /// The oldest release to support, as `--texlive 2020..` on `lint` and `query`. Without it or `years` the rule is off.
     pub min: Option<u16>,
     /// The newest. Without it, or with `latest`, the newest the version database has.
     #[serde(deserialize_with = "year_or_latest")]
@@ -2361,7 +2361,7 @@ area! {
         /// The profile in force: `--profile`, `profile:` here, or
         /// [`Profile::detect`], in that order. [`Config::apply_profile`] sets it
         /// for every run, so it is `Some` once analysis starts. `satex --version`
-        /// and `satex summary` show it.
+        /// and `satex query summary` show it.
         #[serde(default)]
         pub profile: Option<Profile> = None,
         /// `profiles.document`/`.package`/`.class`/`.literate`/`.plain` in
@@ -2441,10 +2441,10 @@ area! {
         /// Where `satex new` gets provider files, and what an imported archive may hold.
         #[serde(default)]
         pub templates: TemplatesConfig = TemplatesConfig::default(),
-        /// Where `satex updates` learns of new releases and gets them.
+        /// Where `satex query updates` learns of new releases and gets them.
         #[serde(default)]
         pub updates: UpdatesConfig = UpdatesConfig::default(),
-        /// What `satex clones` reads and reports of the code packages share.
+        /// What `satex query clones` reads and reports of the code packages share.
         #[serde(default)]
         pub clones: PackageClones = PackageClones::default(),
         #[serde(default)]

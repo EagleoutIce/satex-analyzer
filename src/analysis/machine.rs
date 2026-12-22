@@ -2240,7 +2240,7 @@ macro_rules! carried {
 // Per-load state a package cache stores as part of a load's effect.
 carried! {
     /// The switches the document's own files declare (`\newif` and the like): the ones
-    /// `satex controls` leaves undecided without a name.
+    /// `satex query controls` leaves undecided without a name.
     pub(crate) own_switches: HashSet<Sym>,
     /// Names `\csname` built where the document wrote only part of them.
     pub(crate) foreign_names: HashSet<(Sym, Span)>,

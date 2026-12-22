@@ -1,4 +1,4 @@
-//! `satex clones` (src/linter/clones/tree.rs): code that stands in more than one package.
+//! `satex query clones` (src/linter/clones/tree.rs): code that stands in more than one package.
 
 use std::path::{Path, PathBuf};
 
@@ -57,7 +57,7 @@ impl Tree {
     }
 
     fn run(&self, args: &[&str]) -> String {
-        let out = crate::support::satex().current_dir(&self.0).arg("clones").args(args).output().unwrap();
+        let out = crate::support::satex().current_dir(&self.0).args(["query", "clones"]).args(args).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap()
     }
@@ -214,7 +214,7 @@ fn tables_of_data_are_left_out() {
     assert_eq!((rows.len(), &rows[0]["tables"]), (1, &2.into()), "{rows:#?}");
 }
 
-/// `satex clones mine --against tree` reports what `mine` copies, not what the tree's packages
+/// `satex query clones mine --against tree` reports what `mine` copies, not what the tree's packages
 /// copy of each other, and in a TEXMF tree the package is the folder below the format's.
 #[test]
 fn against_asks_only_for_the_named_folder() {

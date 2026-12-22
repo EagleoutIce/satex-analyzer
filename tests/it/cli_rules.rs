@@ -54,7 +54,7 @@ fn explain_names_the_arguments_in_the_terminal() {
         "\\documentclass{article}\n\\newcommand\\pair[2][left]{#1#2}\n\\begin{document}\n\\pair{x}\n\\end{document}\n";
     std::fs::write(dir.join("main.tex"), body).unwrap();
     let out = crate::support::satex()
-        .args(["explain", "\\newcommand", "\\pair", "-f", "main.tex"])
+        .args(["query", "explain", "\\newcommand", "\\pair", "-f", "main.tex"])
         .current_dir(&dir)
         .stdin(Stdio::null())
         .output()
@@ -73,8 +73,12 @@ fn explain_with_empty_stdin_uses_the_root() {
         return;
     }
     let dir = project("explain");
-    let out =
-        crate::support::satex().args(["explain", "rootmacro"]).current_dir(&dir).stdin(Stdio::null()).output().unwrap();
+    let out = crate::support::satex()
+        .args(["query", "explain", "rootmacro"])
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success(), "{stderr}");
     assert!(stdout.contains("main.tex"), "{stdout}");
@@ -247,7 +251,7 @@ fn every_analysis_names_its_package_caches() {
         return;
     }
     let dir = project("caches-line");
-    for args in [&["query", "files", "-f", "main.tex"][..], &["explain", "rootmacro", "-f", "main.tex"]] {
+    for args in [&["query", "files", "-f", "main.tex"][..], &["query", "explain", "rootmacro", "-f", "main.tex"]] {
         let out = crate::support::satex().args(args).current_dir(&dir).stdin(Stdio::null()).output().unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{args:?}: {stderr}");
@@ -425,7 +429,7 @@ fn summary_with_no_config_reads_no_config_file() {
     let dir = project("summary-no-config");
     std::fs::write(dir.join("satex.yaml"), "no_such_key: 1\n").unwrap();
     let out = crate::support::satex()
-        .args(["summary", "--no-config", "-f", "main.tex"])
+        .args(["query", "summary", "--no-config", "-f", "main.tex"])
         .current_dir(&dir)
         .output()
         .expect("satex runs");
@@ -551,8 +555,8 @@ fn output_that_cannot_be_written_fails_the_command() {
         &["lint", "-f", "main.tex"],
         &["query", "files", "-f", "main.tex"],
         &["query", "--list"],
-        &["summary", "-f", "main.tex", "--format", "json"],
-        &["tokens", "-f", "main.tex"],
+        &["query", "summary", "-f", "main.tex", "--format", "json"],
+        &["query", "tokens", "-f", "main.tex"],
         &["cache", "status"],
         &["--version"],
     ];
@@ -873,4 +877,42 @@ fn a_provider_probe_stores_no_package_cache() {
     let names: Vec<String> =
         std::fs::read_dir(&cache).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert!(!names.iter().any(|n| n.starts_with("package-xcolor")), "{names:?}");
+}
+
+/// The commands that became `satex query` names still run for one release, hidden, and say on stderr
+/// what to type: scripts keep working and learn the new name. The answer is the query's.
+#[test]
+fn a_folded_command_runs_and_names_its_query() {
+    let dir = project("folded-alias");
+    std::fs::write(dir.join("main.tex"), "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n").unwrap();
+    let run = |args: &[&str]| {
+        crate::support::satex()
+            .args(args)
+            .args(["-f", "main.tex"])
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let (old, new) = (run(&["tokens"]), run(&["query", "tokens"]));
+    assert_eq!(old.stdout, new.stdout);
+    assert!(String::from_utf8_lossy(&old.stderr).contains("satex tokens is now `satex query tokens`"));
+    assert!(new.stderr.is_empty(), "{}", String::from_utf8_lossy(&new.stderr));
+}
+
+/// `satex dependencies` and `satex tlver` were commands of their own: now a format of the dependency-graph
+/// query and `cache tlver`. The old names run for one release and say what replaces them.
+#[test]
+fn the_dependencies_and_tlver_commands_name_their_replacements() {
+    let dir = project("folded-dependencies");
+    std::fs::write(dir.join("main.tex"), "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n").unwrap();
+    let run =
+        |args: &[&str]| crate::support::satex().args(args).current_dir(&dir).stdin(Stdio::null()).output().unwrap();
+    let old = run(&["dependencies", "-f", "main.tex"]);
+    let new = run(&["query", "dependency-graph", "--format", "dot", "-f", "main.tex"]);
+    assert_eq!(old.stdout, new.stdout);
+    assert!(String::from_utf8_lossy(&old.stderr).contains("`satex query dependency-graph --format dot`"));
+    let old = run(&["tlver", "report"]);
+    assert!(String::from_utf8_lossy(&old.stderr).contains("`satex cache tlver`"));
+    assert!(!String::from_utf8_lossy(&run(&["cache", "tlver", "report"]).stderr).contains("is now"));
 }

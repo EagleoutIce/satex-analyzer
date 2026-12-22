@@ -1,6 +1,6 @@
 name: TeX Live version database
 
-# Builds the base pack of `satex tlver` (doc/wiki/tlver.md): one job per TeX Live image extracts
+# Builds the base pack of `satex cache tlver` (doc/wiki/tlver.md): one job per TeX Live image extracts
 # that release, a last job joins them into tlver-base.tlp with its SHA-256. Uploads a workflow
 # artifact only; attaching it to the `tlver-<extractor>` release is a manual step.
 on:
@@ -64,8 +64,8 @@ jobs:
         id: skip
         run: |
           chmod +x satex
-          if [ -n "${{ inputs.base }}" ] && ./satex tlver fetch --url "${{ inputs.base }}" \
-             && ./satex tlver report | grep -q "^${{ matrix.year }} "; then
+          if [ -n "${{ inputs.base }}" ] && ./satex cache tlver fetch --url "${{ inputs.base }}" \
+             && ./satex cache tlver report | grep -q "^${{ matrix.year }} "; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
           rm -rf cache/tlver/base
@@ -82,7 +82,7 @@ jobs:
           docker image rm "${{ matrix.image }}"
       - name: Extract
         if: steps.skip.outputs.skip != 'true'
-        run: ./satex tlver extract tree --id "$IMAGE_ID" --jobs 4 --timeout 120
+        run: ./satex cache tlver extract tree --id "$IMAGE_ID" --jobs 4 --timeout 120
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.skip.outputs.skip != 'true'
         with:
@@ -107,16 +107,16 @@ jobs:
       - name: Join the layers
         run: |
           chmod +x satex
-          [ -z "${{ inputs.base }}" ] || ./satex tlver fetch --url "${{ inputs.base }}"
+          [ -z "${{ inputs.base }}" ] || ./satex cache tlver fetch --url "${{ inputs.base }}"
           mkdir -p cache/tlver/local
           for layer in layers/layer-*; do
             cp "$layer"/*.shard cache/tlver/local/
             cp "$layer"/blobs.tlb "cache/tlver/local/$(basename "$layer").tlb"
           done
-          ./satex tlver build
-          ./satex tlver pack tlver-base.tlp
+          ./satex cache tlver build
+          ./satex cache tlver pack tlver-base.tlp
           sha256sum tlver-base.tlp | cut -d' ' -f1 > tlver-base.tlp.sha256
-          ./satex tlver report
+          ./satex cache tlver report
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tlver-base

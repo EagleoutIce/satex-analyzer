@@ -435,7 +435,7 @@
       "x-example": "`clock: 2026-09-29`\n`\\today` is September 29, 2026"
     },
     "clones": {
-      "description": "what satex clones reads and reports of the code packages share. A command, a brace and a run of text are one token each",
+      "description": "what `satex query clones` reads and reports of the code packages share. A command, a brace and a run of text are one token each",
       "properties": {
         "definers": {
           "default": "\\\\(\\w*@)?(\\w*def|g?let|futurelet|(re)?new\\w*|provide\\w*|(New|Renew|Provide|Declare)\\w*|\\w+_(g?set|new)\\w*:\\w*)",
@@ -9765,7 +9765,7 @@
       "type": "object"
     },
     "updates": {
-      "description": "how satex updates learns the newest release of each package the document loads, and what changed in it",
+      "description": "how `satex query updates` learns the newest release of each package the document loads, and what changed in it",
       "properties": {
         "archives": {
           "default": [
@@ -9798,7 +9798,7 @@
           "x-affects": [
             "output"
           ],
-          "x-example": "`fetch: true`: satex updates asks CTAN for each package"
+          "x-example": "`fetch: true`: `satex query updates` asks CTAN for each package"
         },
         "index": {
           "default": "https://ctan.org/json/2.0/pkg/{name}",

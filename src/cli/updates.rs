@@ -1,4 +1,4 @@
-//! `satex updates`: whether each package the document loads is its newest release,
+//! `satex query updates`: whether each package the document loads is its newest release,
 //! and with `updates.changes`, what that release defines differently. The installed
 //! version is the run's `\ver@⟨file⟩`; the newest is the `updates.index` record
 //! (CTAN's JSON API). Changes come from running both releases, never from their text.

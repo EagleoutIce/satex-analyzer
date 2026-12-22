@@ -3,7 +3,6 @@
 pub mod board;
 pub mod cache;
 pub mod clones;
-pub mod compat;
 pub mod compile;
 pub mod exit;
 mod graph;
@@ -93,6 +92,38 @@ pub enum Command {
         /// List the query names instead of running one.
         #[arg(long)]
         list: bool,
+        /// What the `summary`, `scope`, `explain`, `controls` and `clones` queries ask about: control
+        /// sequence, switch or option names, or the package folders `clones` compares.
+        #[arg(value_name = "ARG")]
+        args: Vec<String>,
+        /// The place `scope` and `explain` ask at (`[FILE:]LINE:COL`, `preamble`, `document`, `after:PACKAGE`).
+        #[arg(long, value_name = "WHERE")]
+        at: Option<String>,
+        /// Everything instead of the usual selection: `summary`, `scope`, `explain`, `controls`, `clones`.
+        #[arg(long)]
+        all: bool,
+        /// How deep the `summary`'s load tree goes.
+        #[arg(long, value_name = "N")]
+        depth: Option<usize>,
+        /// `clones`: compare with the installed TEXMF trees.
+        #[arg(long)]
+        installed: bool,
+        /// `clones`: compare with this package folder, file or TEXMF tree (repeatable).
+        #[arg(long, value_name = "PATH")]
+        against: Vec<std::path::PathBuf>,
+        /// `clones`: only what this package shares with others (repeatable).
+        #[arg(long, value_name = "NAME")]
+        package: Vec<String>,
+        /// `clones`: tokens a copy must hold, instead of `clones.min_tokens`.
+        #[arg(long, value_name = "N")]
+        min_tokens: Option<usize>,
+        /// `clones`: copies within one package too.
+        #[arg(long)]
+        within: bool,
+        /// The TeX Live releases the `compat` query answers for: `2019..2026`, `2020..`, `2019,2022`.
+        /// Replaces `texlive.min`, `max` and `years` of satex.yaml.
+        #[arg(long, value_name = "RANGE")]
+        texlive: Option<String>,
         /// Run every query a JSON request names, against one analysis, and
         /// print one answer per query in the same order. `-` reads stdin.
         /// See `doc/wiki/queries.md`.
@@ -154,19 +185,8 @@ pub enum Command {
             conflicts_with_all = ["rules", "explain", "chktex", "style"])]
         fail_on: Option<crate::project::config::FailOn>,
     },
-    /// Which TeX Live releases have the commands, packages, options and
-    /// package dates the document uses: `ok`, `no` or `?` per release. Exits
-    /// non-zero when a release lacks one.
-    Compat {
-        /// The releases: `2019..2026`, `2020..`, `2019,2022`. Default: `texlive` in
-        /// satex.yaml, else every release the version database has.
-        #[arg(long, value_name = "RANGE")]
-        texlive: Option<String>,
-        /// Every use, not only those a release lacks or cannot answer for.
-        #[arg(long)]
-        all: bool,
-    },
     /// What the document and every file it loads contribute.
+    #[command(hide = true)]
     Summary {
         /// Every file, and the names each one defines.
         #[arg(long)]
@@ -176,6 +196,7 @@ pub enum Command {
         depth: Option<usize>,
     },
     /// Control sequences visible at a position, for completion.
+    #[command(hide = true)]
     Scope {
         /// Position as `[FILE:]LINE:COL`, the main file without FILE. Omit it
         /// for the end of the document.
@@ -189,6 +210,7 @@ pub enum Command {
         all: bool,
     },
     /// What a control sequence means and where it comes from.
+    #[command(hide = true)]
     Explain {
         /// Control sequence names to explain, with or without the leading
         /// backslash.
@@ -232,7 +254,7 @@ pub enum Command {
         out: Option<std::path::PathBuf>,
     },
     /// Everything a switch, option or conditional governs. Without a name, the switches and options in effect. Several names answer in one table, with a `for` column per row.
-    #[command(alias = "options")]
+    #[command(alias = "options", hide = true)]
     Controls {
         /// A switch (`\ifdraft`), a package option, or any conditional.
         /// Repeatable.
@@ -333,16 +355,19 @@ pub enum Command {
     },
     /// Whether each package the document loads is its newest release (`updates.index`), and
     /// with `updates.changes` what the newest defines differently, from running both.
+    #[command(hide = true)]
     Updates,
     /// The TeX Live version database: which releases ship a file, a date, a command.
+    #[command(hide = true)]
     Tlver {
         #[command(subcommand)]
         action: tlver::Action,
     },
+    #[command(hide = true)]
     /// Code that stands in more than one package: whole files, blocks and definitions copied, also
     /// with names, values or comments changed, and how much each two packages share.  Reads files
-    /// as TeX's mouth does and runs none.  `satex clones --installed` compares the installed
-    /// packages, `satex clones DIR --installed` asks what DIR copies from them.
+    /// as TeX's mouth does and runs none.  `satex query clones --installed` compares the installed
+    /// packages, `satex query clones DIR --installed` asks what DIR copies from them.
     Clones {
         /// Package folders, files or TEXMF trees. Compared with each other, or with `--against`
         /// and `--installed` only with those.
@@ -368,6 +393,7 @@ pub enum Command {
         all: bool,
     },
     /// The token stream the mouth produces.
+    #[command(hide = true)]
     Tokens,
     /// Print the shell completion script: bash, zsh, fish, elvish or
     /// powershell.  Values complete from the running binary.  `install
@@ -520,6 +546,12 @@ pub enum CacheAction {
     Stop,
     /// The kernel and package caches: what is there and what is in use (as `satex cache`).
     Status,
+    /// The TeX Live version database `satex query compat` and `satex query tlver` read: `extract`,
+    /// `build`, `pack`, `fetch` and `report` keep it.
+    Tlver {
+        #[command(subcommand)]
+        action: tlver::Action,
+    },
     /// What the cache files of the named packages hold: one line per
     /// variant (what keys it), its segments, and the bytes they take.
     /// Then the documents an analysis is stored of, with size and age.
@@ -565,6 +597,69 @@ fn output_spec(spec: &str) -> Result<(Format, std::path::PathBuf), String> {
 }
 
 impl Command {
+    /// What a hidden command, kept one release for `satex query NAME`, says to type instead.
+    pub fn alias_note(&self) -> Option<String> {
+        let old = match self {
+            Command::Summary { .. } => "summary",
+            Command::Scope { .. } => "scope",
+            Command::Explain { .. } => "explain",
+            Command::Controls { .. } => "controls",
+            Command::Tokens => "tokens",
+            Command::Updates => "updates",
+            Command::Clones { .. } => "clones",
+            Command::Tlver { action: tlver::Action::Query { .. } } => {
+                return Some("satex tlver query is now `satex query tlver`".into());
+            }
+            Command::Tlver { .. } => return Some("satex tlver is now `satex cache tlver`".into()),
+            Command::Dependencies => {
+                return Some("satex dependencies is now `satex query dependency-graph --format dot`".into());
+            }
+            _ => return None,
+        };
+        Some(format!("satex {old} is now `satex query {old}`"))
+    }
+
+    /// `satex query NAME` for a folded name, as the command that runs it.
+    pub fn folded(self, format: Format) -> Command {
+        let Command::Query {
+            name: Some(name),
+            args,
+            at,
+            all,
+            depth,
+            filter,
+            installed,
+            against,
+            package,
+            min_tokens,
+            within,
+            ..
+        } = &self
+        else {
+            return self;
+        };
+        let (names, all) = (args.clone(), *all);
+        match name.as_str() {
+            "summary" => Command::Summary { all, depth: *depth },
+            "scope" => Command::Scope { at: at.clone(), filter: filter.clone(), all },
+            "explain" => Command::Explain { names, all, at: at.clone() },
+            "controls" => Command::Controls { names, all },
+            "tokens" => Command::Tokens,
+            "dependency-graph" if format == Format::Dot => Command::Dependencies,
+            "updates" => Command::Updates,
+            "clones" => Command::Clones {
+                paths: names.into_iter().map(Into::into).collect(),
+                installed: *installed,
+                against: against.clone(),
+                package: package.clone(),
+                min_tokens: *min_tokens,
+                within: *within,
+                all,
+            },
+            _ => self,
+        }
+    }
+
     pub fn needs_source(&self) -> bool {
         !matches!(
             self,
@@ -580,6 +675,12 @@ impl Command {
                 | Command::Completions { .. }
                 | Command::New { list: true, .. }
         ) && !matches!(self, Command::Cache { .. })
+            && !self.asks_tlver()
+    }
+
+    /// `satex query tlver`: answered from the version database, no document read.
+    pub fn asks_tlver(&self) -> bool {
+        matches!(self, Command::Query { name: Some(n), .. } if n == "tlver")
     }
 
     /// A plain `lint` of the document: its early findings ([`crate::linter::early`]) print first.
@@ -680,10 +781,10 @@ impl Command {
         }
     }
 
-    /// `--texlive` of `lint` or `compat`.
+    /// `--texlive` of `lint` or `query`.
     pub fn texlive(&self) -> Option<&str> {
         match self {
-            Command::Lint { texlive, .. } | Command::Compat { texlive, .. } => texlive.as_deref(),
+            Command::Lint { texlive, .. } | Command::Query { texlive, .. } => texlive.as_deref(),
             _ => None,
         }
     }
@@ -704,7 +805,7 @@ impl Command {
 
     pub fn run(&self, context: &Context, out: &mut impl Write) -> Result<Output, String> {
         match self {
-            Command::Query { name, filter, text, prefix, for_, list, request: _ } => query::run(
+            Command::Query { name, filter, text, prefix, for_, list, .. } => query::run(
                 context,
                 name.as_deref(),
                 filter.as_deref(),
@@ -733,7 +834,6 @@ impl Command {
                 };
                 lint::run(context, selection, fixing, out)
             }
-            Command::Compat { all, .. } => compat::run(context, *all),
             Command::Summary { all, depth } => summary::run(context, *all, *depth, out),
             Command::Scope { at, filter, all } => inspect::scope(context, at.as_deref(), filter.as_deref(), *all),
             Command::Explain { names, all, at } => inspect::explain(context, names, *all, at.as_deref()),

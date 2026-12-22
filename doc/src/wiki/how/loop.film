@@ -16,7 +16,7 @@ frame 11:1-5 3,7
 why 3 \rate is a macro, so its body takes its place.
 why 7 The first pass starts.
 in \rate
-to {{pick: ^ +body +(.*)$ :: satex explain \rate -f doc/src/wiki/how/example.tex}}
+to {{pick: ^ +body +(.*)$ :: satex query explain \rate -f doc/src/wiki/how/example.tex}}
 use call 11 \rate
 edge rate call
 
@@ -64,7 +64,7 @@ frame 4:56-60 3,7
 why 3 The same body is put in again.
 why 7 The second pass starts with 0..2.
 in \rate
-to {{pick: ^ +body +(.*)$ :: satex explain \rate -f doc/src/wiki/how/example.tex}}
+to {{pick: ^ +body +(.*)$ :: satex query explain \rate -f doc/src/wiki/how/example.tex}}
 use again 4 \rate
 edge rate again
 
@@ -86,5 +86,5 @@ why 7 The stars it set are zero or more.
 in \rate
 to \fi
 drop E \stars behind the loop
-set E \stars | {{pick: ^ +value +(0)$ :: satex explain \stars -f doc/src/wiki/how/example.tex}}
+set E \stars | {{pick: ^ +value +(0)$ :: satex query explain \stars -f doc/src/wiki/how/example.tex}}
 set M {{pick: \. (\{\*…\|\})See :: satex query typeset -f doc/src/wiki/how/example.tex}} | open

@@ -420,7 +420,7 @@ pub fn on_demand(cache: &Path, root: &Path, packages: &[String]) -> Result<Repor
     Ok(report)
 }
 
-/// Runs one probe as a child process (`satex tlver probe`): a run that
+/// Runs one probe as a child process (`satex cache tlver probe`): a run that
 /// crashes or overruns costs only its own file.
 fn child(root: &Path, file: Option<&str>, timeout: std::time::Duration) -> Result<Vec<(String, Blob)>, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;

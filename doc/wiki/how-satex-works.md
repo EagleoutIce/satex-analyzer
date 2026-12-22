@@ -112,7 +112,7 @@ SaTeX has no list of what LaTeX commands do. It knows TeX's primitives, and ever
 | font metrics (`.tfm`, OpenType) and `\patterns` | the size of each character, where a word may break | stage [8](#8-typesetting) |
 | the file database of the TeX installation | where a file is, which package it belongs to | `\input`, links to CTAN |
 | the text of all installed packages | which package defines a name | the fix that adds a `\usepackage` |
-| manuals and commented sources (`.dtx`) | what a command is for, and the page that documents it | hover, [`satex explain`](queries.md#explain) |
+| manuals and commented sources (`.dtx`) | what a command is for, and the page that documents it | hover, [`satex query explain`](queries.md#explain) |
 | the `.bib` files of the project | keys and fields | citation lints and completion |
 
 The packages' text, the manuals and the `.bib` files never decide which path the run takes. They explain or suggest. The file database decides which file `\input` reads.
@@ -127,7 +127,7 @@ So SaTeX does not parse the file first. It reads characters with the codes in fo
 ![Line 1 as tokens, each character with its category code](img/how-codes.svg)
 
 ```text
-$ satex tokens -f doc/src/wiki/how/example.tex
+$ satex query tokens -f doc/src/wiki/how/example.tex
 kind  name                detail  
 cs    \def                        @ 1:1
 cs    \greet                      @ 1:5
@@ -206,7 +206,7 @@ A token that does not expand is executed: it assigns a register, defines a macro
 The store of meanings and values is the main part of the state, and the document rewrites it as it runs.
 
 ```text
-$ satex explain \stars -f doc/src/wiki/how/example.tex
+$ satex query explain \stars -f doc/src/wiki/how/example.tex
 \stars @ example.tex:3:10
   tag        register
   context    outside environments
@@ -466,7 +466,7 @@ The count the test reads is set on line 10 or by the `\advance` of an earlier pa
 
 The pictures draw the edges in the direction of time, from the definition to its use. A [slice](queries.md#slice) of a name is everything one reaches from it over these edges. The graph is not part of the Lean model.
 
-**More:** [dependencies](queries.md#dependencies), [several definitions of one name](queries.md#several-definitions), `satex dependencies -f doc/src/wiki/how/example.tex` for the whole graph.
+**More:** [dependencies](queries.md#dependencies), [several definitions of one name](queries.md#several-definitions), `satex query dependency-graph --format dot -f doc/src/wiki/how/example.tex` for the whole graph.
 
 ## 11. Results read off the run
 

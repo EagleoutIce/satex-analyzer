@@ -33,18 +33,18 @@ fn names(rows: &[serde_json::Value]) -> Vec<&str> {
 fn scope_at_a_position_in_a_subfile() {
     let dir = document("scope");
     for at in ["child.tex:2:1", "child:2:1"] {
-        let rows = run(&dir, &["scope", "--at", at]).unwrap();
+        let rows = run(&dir, &["query", "scope", "--at", at]).unwrap();
         let seen = names(&rows);
         assert!(seen.contains(&"\\a") && seen.contains(&"\\c"), "{at}: {seen:?}");
         assert!(!seen.contains(&"\\late"), "{at}: {seen:?}");
     }
     // Before `\c` is defined, in the same file.
-    let rows = run(&dir, &["scope", "--at", "child.tex:1:1"]).unwrap();
+    let rows = run(&dir, &["query", "scope", "--at", "child.tex:1:1"]).unwrap();
     assert!(!names(&rows).contains(&"\\c"));
     // The main file still sees the child's definitions after the `\input`.
-    let rows = run(&dir, &["scope", "--at", "3:1"]).unwrap();
+    let rows = run(&dir, &["query", "scope", "--at", "3:1"]).unwrap();
     assert!(names(&rows).contains(&"\\c"));
-    assert!(run(&dir, &["scope", "--at", "nowhere.tex:1:1"]).is_err());
+    assert!(run(&dir, &["query", "scope", "--at", "nowhere.tex:1:1"]).is_err());
 }
 
 /// A completion needs only a name's tag, shape and package, so a `lean` scope returns those: same names,
@@ -105,7 +105,7 @@ fn a_request_is_run_under_the_settings_of_its_document() {
 fn explain_and_slice_take_a_file_without_its_extension() {
     let dir = document("explain");
     for at in ["child.tex:2", "child:2"] {
-        let rows = run(&dir, &["explain", "\\a", "--at", at]).unwrap();
+        let rows = run(&dir, &["query", "explain", "\\a", "--at", at]).unwrap();
         assert!(!rows.is_empty(), "{at}");
     }
     let rows = run(&dir, &["slice", "--at", "child:2:1", "--list"]);

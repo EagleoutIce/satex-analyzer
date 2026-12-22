@@ -149,7 +149,7 @@ fn site_card_of_draw_names_tikz_and_its_manual() {
         "\\documentclass{article}\n\\usepackage{tikz}\n\\usepackage{tikz-timing}\n\\begin{document}\n\\end{document}\n";
     std::fs::write(&doc, text).unwrap();
     let out = crate::support::satex()
-        .args(["--format", "json", "scope", "--all", "-f"])
+        .args(["--format", "json", "query", "scope", "--all", "-f"])
         .arg(&doc)
         .output()
         .expect("satex runs");

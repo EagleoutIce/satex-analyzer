@@ -113,7 +113,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 </details>
 
-<details><summary><code>clones</code> what satex clones reads and reports of the code packages share. A command, a brace and a run of text are one token each</summary>
+<details><summary><code>clones</code> what `satex query clones` reads and reports of the code packages share. A command, a brace and a run of text are one token each</summary>
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -553,7 +553,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 </details>
 
-<details><summary><code>updates</code> how satex updates learns the newest release of each package the document loads, and what changed in it</summary>
+<details><summary><code>updates</code> how `satex query updates` learns the newest release of each package the document loads, and what changed in it</summary>
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -609,7 +609,7 @@ The interpreted kernel is cached after the first run (`satex cache`, `satex cach
 
 A package is cached per **read set**: the meanings, registers, hooks, options and catcodes it consulted, with the values seen. Its **effect** (bindings, hooks, facts, diagnostics) is replayed in any later run that agrees with the read set. Register allocations are renumbered on replay.
 
-- **Rejected** when a file it read changed, a name now resolves to another file, or the state disagrees. `-v` says why. `satex summary` shows `cached`, `stored`, `stale: …`.
+- **Rejected** when a file it read changed, a name now resolves to another file, or the state disagrees. `-v` says why. `satex query summary` shows `cached`, `stored`, `stale: …`.
 - **Not cached**: loads under a conditional, or that ran out of budget or left a group open. `-v` names each one and why.
 - **In a group** a load is cached apart for each group level. Its local assignments stay local there.
 - **Nested loads** have their own entries, also from a file `\input` in between. The outer one resumes at its next line at rest.
@@ -625,7 +625,7 @@ Each further **round** of a build ([stage 9](how-satex-works.md#9-files-and-repe
 
 A **document cache** keeps a run's whole analysis, one file per document (`cache.document`, on by default). A run of the edited text, or under other settings, replaces it. `satex cache show document` lists the documents with size and age. What a rule asks a package's own run (whether it defines an undefined command) is kept on the same terms, as the verdict alone.
 
-- **Served** when the document's text, the settings, the installation's trees (their `ls-R` stamps, or those of every directory of a tree without one) and every file the run read or looked for are unchanged. Files the run wrote itself (`.aux`, `.toc`) are its output, not its input. A served run executes nothing: `served_steps` equals `steps`, and `satex summary` shows `cached` for `document`.
+- **Served** when the document's text, the settings, the installation's trees (their `ls-R` stamps, or those of every directory of a tree without one) and every file the run read or looked for are unchanged. Files the run wrote itself (`.aux`, `.toc`) are its output, not its input. A served run executes nothing: `served_steps` equals `steps`, and `satex query summary` shows `cached` for `document`.
 - **Exact**: the stored run is served as the bytes it was stored as, so a later run's facts are the first run's, byte for byte. A run a budget stopped is stored once it built no cache. The next run would stop at the same place, so it is served, with the limit's note (`--set cache.document=false` runs again).
 - **Comment edits stand**: a changed text is served too when every change lies inside one line behind a `%` that every read of the run took as a comment ([tex.web § 354](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7401)), in the main file or in a project file. Not when the edit touches a `%\satex@` directive or a magic comment, when a line is added or removed, when the file was read raw (`\read`, `\pdffilesize` digits), or when the engine is LuaTeX. The rules read the files as they are, so findings follow the new comment (a suppression, a `TODO`). `-v` says `only comments changed`.
 - **A build goes on**: when `limits.seconds` leaves no time for the build's next run, the build keeps the files that run reads (`.aux`, `.toc`). The next `satex` process starts from that run and has the whole time for it.
@@ -751,13 +751,13 @@ A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) list
 
 `lints.clones.parameter_cost` (default `12`): Characters one argument costs at a call: its braces, its value's reading, the reader's lookup of what it means.
 
-`texlive-compat` checks the document against the TeX Live releases `texlive` names, with the version database `satex tlver` keeps. `satex compat` prints the whole table.
+`texlive-compat` checks the document against the TeX Live releases `texlive` names, with the version database `satex cache tlver` keeps. `satex query compat` prints the whole table, one field per release. `min` and `max` give a range, `years` a list. `--texlive 2019..2026` on `lint` and `query` replaces all three.
 
 `texlive.root`: The folder that holds one folder per release (`/usr/local/texlive`). With `year`, its `texmf-dist` and `texmf-local` are the trees, unless `texmf.roots` names some.
 
 `texlive.year`: The release to run against. Without `root` it picks among the installed ones, else the one whose `tex` is on the path is used.
 
-`texlive.min`: The oldest release to support. Without it or `years` the rule is off.
+`texlive.min`: The oldest release to support, as `--texlive 2020..` on `lint` and `query`. Without it or `years` the rule is off.
 
 `texlive.max`: The newest. Without it, or with `latest`, the newest the version database has.
 

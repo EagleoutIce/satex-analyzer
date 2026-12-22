@@ -65,7 +65,10 @@ pub fn run(
         (Query::Options, _, Some(for_)) => return kept(query::options(context.analysis, for_)),
         _ => {}
     }
-    let all = query::run(context.analysis, query, &crate::queries::query::Filter::Always);
+    let all = match query {
+        Query::Compat => crate::queries::compat::answer(context.analysis)?,
+        _ => query::run(context.analysis, query, &crate::queries::query::Filter::Always),
+    };
     super::known_fields(&filter, &all, "record")?;
     let records: Vec<Record> = all.into_iter().filter(|r| filter.accepts(r)).collect();
     if query == Query::Typeset && context.format.is_text() {
@@ -466,7 +469,7 @@ fn answer(analysis: &crate::analysis::machine::Analysis, source: &str, entry: &J
             };
         }
         "controls" => query::controls_of(analysis, &strings("names"), flag("all")),
-        // Every name in force at the document's end, as `satex scope` lists them.
+        // Every name in force at the document's end, as `satex query scope` lists them.
         "scope" if flag("lean") => query::scope_lean(analysis, flag("all")),
         "scope" => query::scope(analysis, None, flag("all")),
         "slice" => {

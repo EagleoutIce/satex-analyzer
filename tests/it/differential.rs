@@ -1259,7 +1259,7 @@ fn names_one_call_defines_are_defined_together() {
     .unwrap();
     let out = crate::support::satex()
         .current_dir(&dir)
-        .args(["explain", "\\c@steps", "\\note", "\\pick", "--format", "json", "-f", "t.tex"])
+        .args(["query", "explain", "\\c@steps", "\\note", "\\pick", "--format", "json", "-f", "t.tex"])
         .output()
         .expect("satex runs");
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");
@@ -1415,7 +1415,7 @@ fn a_use_after_a_join_names_every_definition_it_read() {
     .unwrap();
     let out = crate::support::satex()
         .current_dir(&dir)
-        .args(["explain", "\\t", "--at", "3", "--format", "json", "-f", "j.tex", "--set", "limits.seconds=0"])
+        .args(["query", "explain", "\\t", "--at", "3", "--format", "json", "-f", "j.tex", "--set", "limits.seconds=0"])
         .args(["--set", "engine=tex", "--set", "kernel=plain", "--set", "clock=unknown"])
         .output()
         .expect("satex runs");

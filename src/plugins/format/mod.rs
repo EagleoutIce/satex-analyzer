@@ -24,7 +24,7 @@ named_enum! {
         Csv => "csv",
         /// A Markdown table, for a report or a pull request.
         Markdown => "markdown",
-        /// Graphviz, for `satex dependencies`.
+        /// Graphviz, for `satex query dependency-graph`.
         Dot => "dot",
         /// GitHub Actions annotations.
         Github => "github",

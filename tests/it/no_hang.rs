@@ -58,15 +58,15 @@ fn subcommands() -> Vec<Vec<String>> {
     let queries = names.map(|name| vec!["query".to_string(), name.to_string()]);
     let commands = [
         &["lint"][..],
-        &["summary"],
-        &["scope"],
-        &["explain", "highlight"],
+        &["query", "summary"],
+        &["query", "scope"],
+        &["query", "explain", "highlight"],
         &["slice", "highlight"],
-        &["controls"],
-        &["dependencies"],
+        &["query", "controls"],
+        &["query", "dependency-graph"],
         &["trace"],
         &["cache"],
-        &["tokens"],
+        &["query", "tokens"],
     ];
     queries.chain(commands.iter().map(|c| c.iter().map(|a| a.to_string()).collect())).collect()
 }

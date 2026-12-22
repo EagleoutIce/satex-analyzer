@@ -641,7 +641,7 @@ def unmark(body, known):
 
 def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins, defs=None, fallback=None):
     r"""name -> card: kind (primitive / kernel macro / package macro), engines, the semantics row with links to its
-    Lean rule and Rust site, signature, documentation, a preview picture. `scope` is `satex scope --all`'s records by name,
+    Lean rule and Rust site, signature, documentation, a preview picture. `scope` is `satex query scope --all`'s records by name,
     `engines` the primitives of each engine (label -> names), `rows` primitives.tsv's, `defs` example_defs'.
     An environment's card is from its start macro, an example's own from its definition. A name nothing defines gets none (`unmark`).
 

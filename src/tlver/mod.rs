@@ -1,5 +1,5 @@
 //! Which TeX Live releases ship a file, date, control sequence or option. The
-//! database is built offline (`satex tlver extract`). Each fact is three-valued
+//! database is built offline (`satex cache tlver extract`). Each fact is three-valued
 //! per release: unsettled by extraction means unknown, never absent.
 
 pub mod extract;

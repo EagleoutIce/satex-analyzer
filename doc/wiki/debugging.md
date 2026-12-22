@@ -12,8 +12,8 @@ Pick the tool by the question you have.
 
 | Question | Command |
 | --- | --- |
-| What does `\foo` mean here, and who defined it? | `satex explain foo --at 42` |
-| Which names are visible at this place? | `satex scope --at 42:7` |
+| What does `\foo` mean here, and who defined it? | `satex query explain foo --at 42` |
+| Which names are visible at this place? | `satex query scope --at 42:7` |
 | What does line 12 do, step by step? | `satex trace --lines 12:12` |
 | I want to walk through it myself. | `satex trace -i --from 12` |
 | What did each top-level command do, in a few lines? | `satex trace --format compact` |

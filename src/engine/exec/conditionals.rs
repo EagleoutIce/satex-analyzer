@@ -13,7 +13,7 @@ impl Machine<'_> {
             *gaps = crate::analysis::machine::UNSURE;
         }
         self.command_level = false;
-        // `satex controls` asks what a switch governs, which only has an
+        // `satex query controls` asks what a switch governs, which only has an
         // answer if the switch is left undecided.
         let opaque = !self.building_kernel && self.cfg.opaque_conditionals.iter().any(|wanted| {
             crate::analysis::facts::switches_named(&self.out.interner, &self.out.facts.defs, wanted).iter().any(|(n, _)| n == self.name(by))
@@ -80,7 +80,7 @@ impl Machine<'_> {
             (Some(v), true) => Some(!v),
             (v, _) => v,
         };
-        // A conditional left open on request (`satex controls`) needs only what
+        // A conditional left open on request (`satex query controls`) needs only what
         // each arm does. A path per arm multiplies paths through every loop
         // testing it. A mode test splits the modes between its arms.
         let refine = self.mode_parts(cond).map(|(yes, no)| if negate { (no, yes) } else { (yes, no) });

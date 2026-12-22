@@ -136,25 +136,25 @@ A release has the pages built in, also from `cargo install`. Links to the docume
 
 ## Package updates
 
-`satex updates -f main.tex` lists each package and class the document loads with its status. `outdated` means the index knows a newer release. `current` means the installed one is the newest. `unknown` means satex cannot tell.
+`satex query updates -f main.tex` lists each package and class the document loads with its status. `outdated` means the index knows a newer release. `current` means the installed one is the newest. `unknown` means satex cannot tell.
 
 The installed version is what the file's `\ProvidesPackage` set when it ran. The newest comes from `updates.index`, by default CTAN's JSON API. Network access is off by default (`updates.fetch: false`). Without a fresh record a package is `unknown`, never `current`. Records are cached in the cache directory under `updates` for `updates.refresh_days`.
 
 With `updates.changes: true` satex also gets the newest release of each outdated package from `updates.archives` and unpacks it under the cache. It then runs a document that loads the package once with each release. The columns `added`, `removed` and `changed` name the commands (`\x`), environments (`{x}`) and options (`[x]`) whose meaning differs. A command changed when its arity, prefixes or body differ. Internal names are only counted. A release that ships only `.dtx` sources is reported in `note`.
 
 ```sh
-satex updates -f main.tex --set updates.fetch=true --set updates.changes=true
+satex query updates -f main.tex --set updates.fetch=true --set updates.changes=true
 ```
 
 ## Shared code between packages
 
-`satex clones` finds code that stands in more than one package. It is made for people who keep a package archive or prepare an upload. It reads the files as TeX's mouth does and runs none of them.
+`satex query clones` finds code that stands in more than one package. It is made for people who keep a package archive or prepare an upload. It reads the files as TeX's mouth does and runs none of them.
 
 ```sh
-satex clones --installed                          # every installed package against every other
-satex clones mypackage/ --installed               # what mypackage copies from them
-satex clones mypackage.sty --against other/       # one file against one folder
-satex clones --installed --package beamer         # what beamer shares with others
+satex query clones --installed                          # every installed package against every other
+satex query clones mypackage/ --installed               # what mypackage copies from them
+satex query clones mypackage.sty --against other/       # one file against one folder
+satex query clones --installed --package beamer         # what beamer shares with others
 ```
 
 A path is a package folder, a file, a TEXMF tree or a folder of packages. In a tree the package is the one TeX Live's database names, else the folder below the format's (`tex/latex/⟨package⟩`).

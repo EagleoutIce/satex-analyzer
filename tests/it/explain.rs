@@ -1,4 +1,4 @@
-//! `satex explain`: what a control sequence means, and where it comes from.
+//! `satex query explain`: what a control sequence means, and where it comes from.
 
 use crate::support::{analyze_kernel, analyze_plain as analyze};
 use serde_json::{Value as Json, json};
@@ -1137,7 +1137,7 @@ fn a_definition_carries_its_source_comment() {
     std::fs::write(&file, "% Greets someone.\n% #1 is the name to greet\n\\def\\foo#1{Hello #1}\n\\foo{World}\n")
         .unwrap();
     let out = crate::support::satex()
-        .args(["explain", "-f", file.to_str().unwrap(), "\\foo", "--no-packages", "--no-classes"])
+        .args(["query", "explain", "-f", file.to_str().unwrap(), "\\foo", "--no-packages", "--no-classes"])
         .output()
         .expect("satex runs");
     let text = String::from_utf8_lossy(&out.stdout);
@@ -1272,7 +1272,7 @@ fn pretty_prints_edge_cases() {
 }
 
 /// A name the run gave no meaning still gets an answer.
-/// Bug pinned: `satex explain \nosuch` printed nothing at all and exited 0,
+/// Bug pinned: `satex query explain \nosuch` printed nothing at all and exited 0,
 /// the same as a run that never got to look.
 #[test]
 fn explaining_a_name_nothing_defines_says_so() {
@@ -1351,7 +1351,17 @@ fn explain_gives_the_comment_or_the_sources_asked() {
     std::fs::write(&file, "\\def\\tleapy{}% Special leap year.\n\\def\\bare#1{#1}\n\\tleapy\\bare{x}\n").unwrap();
     let explain = |name: &str| {
         let out = crate::support::satex()
-            .args(["explain", "-f", file.to_str().unwrap(), name, "--no-packages", "--no-classes", "--format", "json"])
+            .args([
+                "query",
+                "explain",
+                "-f",
+                file.to_str().unwrap(),
+                name,
+                "--no-packages",
+                "--no-classes",
+                "--format",
+                "json",
+            ])
             .output()
             .expect("satex runs");
         let text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -1396,7 +1406,7 @@ fn explained(dir: &str, file: &str, source: &str, names: &[&str]) -> String {
     let path = dir.join(file);
     std::fs::write(&path, source).unwrap();
     let out = crate::support::satex()
-        .args(["explain", "-f", path.to_str().unwrap()])
+        .args(["query", "explain", "-f", path.to_str().unwrap()])
         .args(names)
         .output()
         .expect("satex runs");

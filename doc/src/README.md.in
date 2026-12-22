@@ -85,13 +85,13 @@ Use `--all` to list every definition and `--at` to ask at a specific place in th
 <details>
 <summary>Explain the <code>\usepackage</code> macro</summary>
 
-{{run: satex explain -f samples/paper.tex '\usepackage'}}
+{{run: satex query explain -f samples/paper.tex '\usepackage'}}
 </details>
 
 <details>
 <summary>Explain a user-defined macro such as <code>\norm</code></summary>
 
-{{run: satex explain -f samples/paper.tex '\norm'}}
+{{run: satex query explain -f samples/paper.tex '\norm'}}
 
 </details>
 
@@ -104,7 +104,7 @@ A document summary shows the commands, dependencies, and metadata of a document.
 <details>
 <summary>What the document contains with <code>summary</code></summary>
 
-{{run(8): satex summary -f samples/paper.tex}}
+{{run(8): satex query summary -f samples/paper.tex}}
 
 </details>
 
@@ -115,7 +115,7 @@ The `controls` command shows the switches and options a package or class defines
 <details>
 <summary>Switches and options, and what each one governs, with <code>controls</code></summary>
 
-{{run(4): satex controls -f samples/paper.tex}}
+{{run(4): satex query controls -f samples/paper.tex}}
 
 </details>
 <details>
@@ -135,7 +135,7 @@ The slice is a compilable document by default. `--where EXPR` slices to every oc
 <details>
 <summary>What is visible at a position, for completion, with <code>scope</code></summary>
 
-{{run(3): satex scope -f samples/paper.tex --at 20:1}}
+{{run(3): satex query scope -f samples/paper.tex --at 20:1}}
 
 </details>
 
@@ -187,7 +187,7 @@ The commands a document defines itself, without packages and without internal `@
 <details>
 <summary>The token stream with <code>tokens</code></summary>
 
-{{run(5): satex tokens -f samples/paper.tex}}
+{{run(5): satex query tokens -f samples/paper.tex}}
 
 </details>
 

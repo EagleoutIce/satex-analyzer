@@ -40,7 +40,7 @@ fn bytes_of(text: &str) -> String {
     text.bytes().map(|b| satex::engine::tex::printable(char::from(b))).collect()
 }
 
-/// What `satex tokens` prints for `text` under `engine`: each character token with its category and column.
+/// What `satex query tokens` prints for `text` under `engine`: each character token with its category and column.
 fn tokens(text: &str, engine: Engine) -> Vec<(char, u8, u32)> {
     let analysis = Analysis::empty();
     let context = Context { analysis: &analysis, source: text, format: Format::Json, links: Links(false) };

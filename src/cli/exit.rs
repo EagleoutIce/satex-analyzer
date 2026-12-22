@@ -6,8 +6,7 @@
 pub enum Exit {
     /// The command ran and, for `lint`, found nothing over `lints.fail-on`.
     Ok = 0,
-    /// The command could not run, a build failed, an output file could not be written, `compat`
-    /// found a release that lacks a use, or `lint` found what `lints.fail-on` fails on.
+    /// The command could not run, a build failed, an output file could not be written, or `lint` found what `lints.fail-on` fails on.
     Failed = 1,
     /// The command line did not parse (clap's own exit).
     Usage = 2,

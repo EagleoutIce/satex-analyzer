@@ -1255,10 +1255,10 @@ templates:  # where satex new and the New document dialog get the provider files
     #! affects: output
     #! example: `max_files: 10000` imports a large repository
 
-updates:  # how satex updates learns the newest release of each package the document loads, and what changed in it
+updates:  # how `satex query updates` learns the newest release of each package the document loads, and what changed in it
   fetch: false  # ask the index and the archives over HTTPS. Off, only the cache and file:// sources serve. Only your own config sets it
     #! affects: output
-    #! example: `fetch: true`: satex updates asks CTAN for each package
+    #! example: `fetch: true`: `satex query updates` asks CTAN for each package
   index: https://ctan.org/json/2.0/pkg/{name}  # the release record of package {name}, with its version number and date. A file:// path serves a local copy. Only your own config sets it
     #! affects: output
     #! example: `index: file:///srv/ctan/json/{name}.json` reads a local mirror
@@ -1281,7 +1281,7 @@ updates:  # how satex updates learns the newest release of each package the docu
     #! affects: output
     #! example: `max_files: 20000` takes a large bundle
 
-clones:  # what satex clones reads and reports of the code packages share. A command, a brace and a run of text are one token each
+clones:  # what `satex query clones` reads and reports of the code packages share. A command, a brace and a run of text are one token each
   files: ['*.sty', '*.cls', '*.def', '*.tex', '*.ldf', '*.cfg', '*.clo', '*.tikz', '*.bbx', '*.cbx', '*.lbx', '*.dtx']  # globs on the names of the files read. Font definitions (*.fd) are written by tools and left out
     #! affects: output
     #! example: `files: ['*.sty', '*.cls']` reads packages and classes only
