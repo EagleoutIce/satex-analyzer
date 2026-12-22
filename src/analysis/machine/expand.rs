@@ -1180,9 +1180,11 @@ impl<'a> Machine<'a> {
                     // long before its stacks fill.
                     if erring >= stacked && certain {
                         self.hundredth_error(self.raised_at(span), ", and so does satex");
-                    } else if erring >= stacked {
-                        self.possible_tex_error(HUNDREDTH, span);
                     } else {
+                        // uncertain: the warning stands wherever the code is, the possible error where it can name a place
+                        if erring >= stacked {
+                            self.possible_tex_error(HUNDREDTH, span);
+                        }
                         let ends = if certain { ": TeX stops here, and so does satex" } else { "" };
                         let msg = format!("TeX capacity exceeded, sorry (\\{} never returns){ends}", self.name(sym));
                         self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
