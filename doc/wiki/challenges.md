@@ -982,7 +982,7 @@ The label was on page \pageref{x}.
 <tr><td>⊇</td><td><code>The label was on page 1.</code></td><td><code>The label was on page <b>⟨1 or 2⟩</b>.</code></td></tr>
 <tr><td>✓</td><td><code>Here.</code></td><td><code>Here.</code></td></tr>
 </table>
-<p><img class="page" src="img/page-11-fixpoint.svg" width="245" alt="The page pdflatex makes"></p>
+<p><img class="page" src="img/page-11-fixpoint.svg" width="192" alt="The page pdflatex makes"></p>
 
 Why:
 

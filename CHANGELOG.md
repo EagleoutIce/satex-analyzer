@@ -70,6 +70,13 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **LuaLaTeX build files.** Under LuaLaTeX, `\IfFileExists` sees the `.bbl`, `.aux` and `.toc` satex models, so citations, references and the contents are no longer definite placeholders. [`97ecde1`](https://github.com/EagleoutIce/satex-analyzer/commit/97ecde1)
+- `fix` **Bibliography labels.** The modelled `.bbl` follows biber's name order and turns `and others` into et al. [`97ecde1`](https://github.com/EagleoutIce/satex-analyzer/commit/97ecde1)
+- `fix` **Text symbols.** `\textendash` and T1 quotes are set with hyperref loaded, where they were dropped. [`97ecde1`](https://github.com/EagleoutIce/satex-analyzer/commit/97ecde1)
+- `fix` **Number reading.** pgfmath reads a typed signed number without false errors, since paths at different digits no longer join. [`47f1d86`](https://github.com/EagleoutIce/satex-analyzer/commit/47f1d86)
+- `perf` **Checkpoint memory.** Writing checkpoints streams them, so a thesis run peaks about 35% lower. [`10f2dde`](https://github.com/EagleoutIce/satex-analyzer/commit/10f2dde)
+- `fix` **Cancel inserts nothing.** Closing the Table or TikZ widget of a fresh Insert without Apply takes the template back out. [`581260d`](https://github.com/EagleoutIce/satex-analyzer/commit/581260d)
+- `fix` **Help program name.** `satex lint --help` in the playground console says `satex`, not `this.program`. [`581260d`](https://github.com/EagleoutIce/satex-analyzer/commit/581260d)
 - `fix` **Hundredth error.** A run stops at TeX's hundredth error in a paragraph, as TeX does. [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26)
 - `fix` **Engine choice.** The engine set in `satex.yaml` wins over a `% !TEX program` comment. [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26)
 - `fix` **Table cells.** Each `tabular` cell is a group of its own, so a `\multicolumn` row no longer causes a false `Missing {`. [`1402cfb`](https://github.com/EagleoutIce/satex-analyzer/commit/1402cfb)
