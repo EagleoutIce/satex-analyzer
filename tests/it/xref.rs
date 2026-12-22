@@ -147,7 +147,8 @@ fn a_reference_to_an_unnamed_counter_asks_for_crefname_once() {
     if !crate::support::installed() {
         return;
     }
-    let fix = vec!["\n\\crefname{task}{task}{tasks}".to_string()];
+    // a line of its own at the next line's start ([`satex::linter::fix::Edits::insert_after_load`])
+    let fix = vec!["\\crefname{task}{task}{tasks}\n".to_string()];
     assert_eq!(found, [("warning".to_string(), text_line(""), fix)]);
 }
 
@@ -158,7 +159,8 @@ fn a_theorem_range_without_crefname_asks_for_it() {
     if !crate::support::installed() {
         return;
     }
-    let fix = vec!["\n\\crefname{claim}{claim}{claims}".to_string()];
+    // a line of its own at the next line's start ([`satex::linter::fix::Edits::insert_after_load`])
+    let fix = vec!["\\crefname{claim}{claim}{claims}\n".to_string()];
     assert_eq!(found, [("warning".to_string(), text_line("") + 1, fix)]);
 }
 

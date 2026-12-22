@@ -907,9 +907,10 @@ fn plan_load(
     let Some(planned) = edits.load(cmd, items, options) else {
         return notes.push(format!("needs \\{cmd}{{{}}} in the preamble", items.join(",")));
     };
+    let added = edits.unloaded(cmd, items).0.join(",");
     for e in planned {
-        let into = if e.path == path { String::new() } else { format!(" in {}", short_of(analysis, &e.path)) };
-        notes.push(format!("loads {} with \\{cmd}{into}", items.join(", ")));
+        let into = if e.path == path { String::new() } else { format!(" to {}", short_of(analysis, &e.path)) };
+        notes.push(format!("adds \\{cmd}{{{added}}}{into}"));
         match e.path == path {
             true => {
                 let at = doc.offset(e.start).unwrap_or_default();

@@ -504,46 +504,26 @@ impl<'a> Edits<'a> {
     }
 
     /// The one planner of package and library loads: the edits that make the run load `items` by `\\cmd`
-    /// (`usepackage`, `usetikzlibrary`, `usepgflibrary`), none where it does. A library joins the last call of
-    /// its command, in the list's separator (`{calc}` -> `{calc,positioning}`). Else the call goes on its own
-    /// line: a package after the last `\usepackage` (hyperref asks to come late), else after `\documentclass`
-    /// (before the document's own definitions, which a later package may clash with), else before
-    /// `\begin{document}`; a library before it. Places come from the run's loads, so a file the root reads
-    /// (`\input{preamble}`) gets its load where the run met it. `None` where the run met no preamble to put it in.
+    /// (`usepackage`, `usetikzlibrary`, `usepgflibrary`), none where it does or the preamble's text lists them
+    /// ([`Edits::unloaded`]). A library joins the last call of its command, in the list's separator (`{calc}` ->
+    /// `{calc,positioning}`). Else the call goes on a line of its own: a package after the last `\usepackage`
+    /// (hyperref asks to come late), else after `\documentclass` (before the document's own definitions, which a
+    /// later package may clash with), else before `\begin{document}`; a library before it. Places come from the
+    /// run's loads, so a file the root reads (`\input{preamble}`) gets its load where the run met it. `None`
+    /// where the run met no preamble to put it in.
     pub fn load(&self, cmd: &str, items: &[&str], options: &str) -> Option<Vec<Edit>> {
-        let facts = &self.analysis.facts;
-        let package = cmd == "usepackage";
-        let run = crate::queries::preview::libraries(self.analysis);
-        // `\usetikzlibrary` reads pgf's libraries too: either command's load has it
-        let have = |i: &str| match package {
-            true => crate::linter::shared::loaded(self.analysis, i),
-            false => ["usetikzlibrary", "usepgflibrary"].iter().any(|c| run.contains(&format!("\\{c}{{{i}}}"))),
-        };
-        let mut missing: Vec<&str> = Vec::new();
-        for item in items.iter().map(|i| i.trim()).filter(|i| !i.is_empty() && !have(i)) {
-            if !missing.contains(&item) {
-                missing.push(item);
-            }
-        }
+        let (missing, calls) = self.unloaded(cmd, items);
         if missing.is_empty() {
             return Some(Vec::new());
         }
-        let own = || facts.loads.iter().rev().filter(|l| l.by.is_none());
-        if !package {
-            let join = own().filter_map(|l| l.call).find_map(|call| {
-                let (path, text, mut scan, cs) = self.command(call)?;
-                scan.name(&cs).filter(|n| *n == cmd)?;
-                scan.optional();
-                let list = scan.group()?;
-                let old = text.slice(list.inner_start, list.inner_end)?;
-                let sep = if old.contains(", ") { ", " } else { "," };
-                let lead = if old.trim().is_empty() { "" } else { sep };
-                Some(vec![insert(path, list.inner_end, format!("{lead}{}", missing.join(sep)))])
-            });
-            if join.is_some() {
-                return join;
-            }
+        let package = cmd == "usepackage";
+        if let Some((path, text, _, list)) = calls.into_iter().rev().find(|(_, _, c, _)| !package && c == cmd) {
+            let old = text.slice(list.inner_start, list.inner_end)?;
+            let sep = if old.contains(", ") { ", " } else { "," };
+            let lead = if old.trim().is_empty() { "" } else { sep };
+            return Some(vec![insert(path, list.inner_end, format!("{lead}{}", missing.join(sep)))]);
         }
+        let own = || self.analysis.facts.loads.iter().rev().filter(|l| l.by.is_none());
         let options = if options.is_empty() { String::new() } else { format!("[{options}]") };
         let line = format!("\\{cmd}{options}{{{}}}", missing.join(","));
         let after = |kind: LoadKind| own().filter(|l| l.kind == kind).find_map(|l| self.insert_after_load(l, &line));
@@ -554,8 +534,66 @@ impl<'a> Edits<'a> {
         }
     }
 
-    /// A line of its own after the `\usepackage` or `\documentclass` that made `load`: at the end of its line,
-    /// or right after its argument when more follows (`\documentclass{article}\begin{document}`).
+    /// What of `items` neither the run loads by `\\cmd` nor the preamble's text lists (an open buffer may be ahead
+    /// of the run, or a `\\usetikzlibrary` there no load), and the text's calls of the command's kind: each
+    /// call's file, name and list, top-level ones before `\\begin{document}` in the files the run's preamble
+    /// spans, in order. A library is had under either command, `\\usetikzlibrary` reads pgf's too.
+    pub fn unloaded(&self, cmd: &str, items: &[&str]) -> (Vec<String>, Vec<(String, Rc<Text>, String, Group)>) {
+        let kinds: &[&str] = match cmd {
+            "usepackage" => &["usepackage", "RequirePackage"],
+            _ => &["usetikzlibrary", "usepgflibrary"],
+        };
+        let own = self.analysis.facts.loads.iter().filter(|l| l.by.is_none());
+        let begin = crate::linter::shared::document_start(self.analysis).map(|s| s.file);
+        let mut files: Vec<FileId> = Vec::new();
+        for f in own.flat_map(|l| [Some(l.span.file), l.call.map(|c| c.file)]).chain([begin]).flatten() {
+            if !files.contains(&f) {
+                files.push(f);
+            }
+        }
+        let mut calls = Vec::new();
+        let mut listed: Vec<String> = Vec::new();
+        for file in files {
+            let Some((path, text)) = self.text(file) else { continue };
+            let Some(mut scan) = Scan::at(&text, Pos::new(1, 1), self.cats(file)) else { continue };
+            let mut depth = 0u32;
+            while let Some(lexeme) = scan.advance() {
+                match (&lexeme.tok, scan.name(&lexeme).map(str::to_string)) {
+                    (Tok::Chr(_, Catcode::Begin), _) => depth += 1,
+                    (Tok::Chr(_, Catcode::End), _) => depth = depth.saturating_sub(1),
+                    (_, Some(name)) if name == "begin" => {
+                        let env = scan.group().and_then(|g| text.slice(g.inner_start, g.inner_end).map(str::to_string));
+                        if env.as_deref() == Some("document") {
+                            break;
+                        }
+                    }
+                    (_, Some(name)) if depth == 0 && kinds.contains(&name.as_str()) => {
+                        scan.optional();
+                        let Some(list) = scan.group() else { continue };
+                        listed.extend(list_items(&list).into_iter().flatten().map(|(_, _, i)| i));
+                        calls.push((path.clone(), text.clone(), name, list));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let run = crate::queries::preview::libraries(self.analysis);
+        let have = |i: &str| match cmd {
+            "usepackage" => crate::linter::shared::loaded(self.analysis, i),
+            _ => kinds.iter().any(|c| run.contains(&format!("\\{c}{{{i}}}"))),
+        };
+        let mut missing: Vec<String> = Vec::new();
+        for item in items.iter().map(|i| i.trim()).filter(|i| !i.is_empty()) {
+            if !have(item) && !listed.iter().any(|l| l == item) && !missing.iter().any(|m| m == item) {
+                missing.push(item.to_string());
+            }
+        }
+        (missing, calls)
+    }
+
+    /// A line of its own after the `\usepackage` or `\documentclass` that made `load`: at the start of the next
+    /// line (the shape editors keep the cursor and undo by), or right after its argument when more follows
+    /// (`\documentclass{article}\begin{document}`).
     pub fn insert_after_load(&self, load: &Load, line: &str) -> Option<Vec<Edit>> {
         let (path, text, mut scan, cs) = self.command(load.span)?;
         scan.name(&cs).filter(|n| matches!(*n, "usepackage" | "RequirePackage" | "documentclass"))?;
@@ -565,6 +603,7 @@ impl<'a> Edits<'a> {
         let rest: String = columns.iter().skip(end.col as usize - 1).collect();
         let edit = |at: Pos, replacement: String| Some(vec![insert(path, at, replacement)]);
         match rest.trim_start().is_empty() || rest.trim_start().starts_with('%') {
+            true if (end.line as usize) < text.line_count() => edit(Pos::new(end.line + 1, 1), format!("{line}\n")),
             true => edit(Pos::new(end.line, columns.len() as u32 + 1), format!("\n{line}")),
             false => edit(end, format!("\n{line}\n")),
         }
