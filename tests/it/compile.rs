@@ -2020,3 +2020,41 @@ fn the_satex_build_reruns_a_tool_on_any_file_it_reads() {
     assert!(bbl.contains("Edited title") && bbl.contains("\\bibitem[ZZ]{k}"), "{bbl}\n{said}");
     assert!(!read("ind").contains("alpha"), "{}\n{said}", read("ind"));
 }
+
+/// A build names the product it made: one `wrote:` line with the PDF and its pages, taken from the
+/// engine's own report, and none when the build failed. Pins: a compile that only showed the log
+/// left the user to find out whether and where a PDF came out.
+#[test]
+fn a_build_names_the_pdf_it_wrote_and_a_failed_one_none() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-wrote"));
+    std::fs::write(
+        dir.join("m.tex"),
+        "\\documentclass{article}\n\\begin{document}\nOne.\\newpage Two.\n\\end{document}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("bad.tex"),
+        "\\documentclass{article}\n\\begin{document}\n\\undefinedmacro\n\\end{document}\n",
+    )
+    .unwrap();
+    let said = |file: &str, system: &str| {
+        let out = crate::support::satex()
+            .args(["compile", "-f", file, "--format", "json", "--no-tui", "--system", system])
+            .args(["--set", "limits.seconds=0", "--set", "compile.explain=false"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let engine = said("m.tex", "engine");
+    assert!(engine.contains("satex: wrote: m.pdf (2 pages)"), "{engine}");
+    let failed = said("bad.tex", "engine");
+    assert!(!failed.contains("satex: wrote:"), "{failed}");
+    if satex::project::paths::which("latexmk").is_ok() {
+        let mk = said("m.tex", "latexmk");
+        assert!(mk.contains("satex: wrote: m.pdf"), "{mk}");
+    }
+}

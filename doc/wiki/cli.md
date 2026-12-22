@@ -46,7 +46,7 @@ Every command reads the same layers: built-in defaults, the global config, each 
 
 `satex compile` builds the PDF with the build system `compile.system` names. `--system NAME` picks another one: `latexmk`, `arara`, `tectonic`, `make`, `l3build`, `engine` or `satex`. `--incremental` (`-i`) is `--system satex`, which reruns the engine only while the auxiliary files change. `--view` opens the PDF in `compile.viewer` after the build.
 
-Off a terminal `compile` prints `satex: label: text` lines, which scripts read. On a capable terminal (stderr is one, `TERM` is not `dumb`, `CI` is unset, at least 60x16) it opens a full-screen view for the build and closes it with the build. `--tui` and `--watch` keep it until `q`. `--no-tui` gives labelled lines and one progress line per pass instead.
+Off a terminal `compile` prints `satex: label: text` lines, which scripts read. On a capable terminal (stderr is one, `TERM` is not `dumb`, `CI` is unset, at least 60x16) it opens a full-screen view for the build and closes it with the build. `--tui` and `--watch` keep it until `q`. `--no-tui` gives labelled lines and one progress line per pass instead. A build that wrote its PDF says `satex: wrote: m.pdf (3 pages)`, a failed one says no such line.
 
 The view has four panes. **Passes** shows a gauge per pass (time, files, pages, bytes against the last build of the same document) and the tools run. **Log** is the engine's output and follows its end. **Diagnostics** lists errors, then warnings, as `file:line code message`. **Files** lists what the engine wrote. A wide terminal shows all four, a tall one stacks them, a short one shows the focused pane.
 

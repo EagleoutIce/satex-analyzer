@@ -639,6 +639,13 @@ fn output_written(line: &str) -> Option<(String, u32, u64)> {
     Some((name.to_string(), n.next()? as u32, n.next().unwrap_or(0)))
 }
 
+/// The pages the engine reported for the output `name` (matched by file name), when it did.
+pub fn pages_of(name: &str) -> Option<u32> {
+    let live = live();
+    let same = |f: &str| std::path::Path::new(f).file_name().is_some_and(|n| n == name);
+    live.view.files.iter().find(|f| same(&f.0) && f.1 > 0).map(|f| f.1)
+}
+
 /// The pass ended: what it printed, for the next build's estimate, and it as a row (how and why set later).
 pub fn pass_ended(format: bool) -> Stats {
     let mut live = live();

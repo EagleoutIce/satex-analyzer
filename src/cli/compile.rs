@@ -776,6 +776,13 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     if failed.is_some() && Board::new().tty && QUIET.get() {
         super::board::last_output(5).iter().for_each(|l| Board::new().say("failed", l));
     }
+    if failed.is_none() {
+        let product = log_path.with_extension("pdf");
+        let name = product.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let pages = super::board::pages_of(&name).map(|n| format!(" ({})", crate::util::plural(n as usize, "page")));
+        let shown = product.strip_prefix(&dir).unwrap_or(&product).display().to_string();
+        Board::new().say("wrote", &format!("{shown}{}", pages.unwrap_or_default()));
+    }
     let head = head(&logged, &failed, &main, context);
     let keep = place.keep();
     let stored = stored(&keep, &job, &head).filter(|_| !logged.is_empty());
