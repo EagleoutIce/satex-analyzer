@@ -80,24 +80,52 @@ impl Kernel {
         }
     }
 
-    /// The kernel a source asks for. ConTeXt commands (`\starttext`, `\usemodule`, ConTeXt reference, "Document structure")
-    /// settle it when they open a line, unless `\documentclass` came first, which makes the document only show ConTeXt.
-    /// A Texinfo manual's `\input texinfo` runs on plain TeX (texi2dvi).
+    /// The kernel a source asks for, `None` where it names none. ConTeXt commands (`\starttext`, `\usemodule`, ConTeXt
+    /// reference, "Document structure") settle it when they open a line, unless `\documentclass` came first, which makes
+    /// the document only show ConTeXt. A Texinfo manual's `\input texinfo` runs on plain TeX (texi2dvi).
     pub fn detect(source: &str) -> Option<Kernel> {
         if Self::opening(source).is_some_and(|name| name != LATEX_OPENING) {
             return Some(Kernel::Context);
         }
         // `\bye` ends plain TeX (The TeXbook, chapter 23) and is no LaTeX2e command. `\input plain` loads the format.
-        // Only code counts, not comments.
+        // `\end` with no `{` is TeX's own end: LaTeX's `\end` takes an environment's name. Only code counts, not comments.
         let words = code_words(source);
-        let latex = words.iter().any(|(w, _)| matches!(*w, "documentclass" | "documentstyle"));
-        let loads = |rest: &str| {
-            let arg = rest.trim_start().trim_start_matches('{');
-            let stem = &arg[..arg.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(arg.len())];
-            matches!(stem, "plain" | "eplain" | "texinfo")
-        };
-        let plain = words.iter().any(|&(w, rest)| w == "bye" || w == "input" && loads(rest));
-        (plain && !latex).then_some(Kernel::Plain)
+        if words.iter().any(|(w, rest)| {
+            matches!(*w, "documentclass" | "documentstyle")
+                || *w == "begin" && rest.trim_start().starts_with("{document}")
+        }) {
+            return Some(Kernel::Latex);
+        }
+        let plain = words.iter().any(|&(w, rest)| match w {
+            "bye" => true,
+            "end" => !rest.trim_start().starts_with('{'),
+            "input" => matches!(input_name(rest).trim_end_matches(".tex"), "plain" | "eplain" | "texinfo"),
+            _ => false,
+        });
+        plain.then_some(Kernel::Plain)
+    }
+
+    /// The kernel the job asks for: `source`'s, else the first one named by the project files it `\input`s, read
+    /// in turn, each once. LaTeX's `\documentclass` may stand in an input of a wrapper, plain TeX's `\bye` in
+    /// a macro file the document inputs.
+    pub fn detect_job(source: &str, base: &std::path::Path) -> Option<Kernel> {
+        const FILES: usize = 32;
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![source.to_string()];
+        while let Some(text) = todo.pop() {
+            if let Some(kernel) = Self::detect(&text) {
+                return Some(kernel);
+            }
+            let named = code_words(&text).into_iter().filter(|(w, _)| *w == "input").map(|(_, rest)| input_name(rest));
+            for name in named.filter(|n| !n.is_empty()).collect::<Vec<_>>().into_iter().rev() {
+                let path = base.join(name);
+                let path = if path.is_file() { path } else { path.with_extension("tex") };
+                if seen.len() < FILES && path.is_file() && seen.insert(path.clone()) {
+                    todo.extend(crate::project::overlay::read_to_string(&path).ok());
+                }
+            }
+        }
+        None
     }
 
     /// The first command opening a line that only ConTeXt or LaTeX uses to open a file.
@@ -120,6 +148,12 @@ impl Kernel {
 }
 
 const LATEX_OPENING: &str = "documentclass";
+
+/// The file name `\input` reads from `rest`, the rest of its line: `\input{name}` or `\input name`.
+fn input_name(rest: &str) -> &str {
+    let arg = rest.trim_start().trim_start_matches('{');
+    &arg[..arg.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))).unwrap_or(arg.len())]
+}
 
 /// The control words of `source`'s code, each with the rest of its line: what follows a `%`
 /// is a comment, a `\\verb` body shows text, and `\\bye` is a control symbol and a word.
@@ -395,9 +429,9 @@ impl Plugins {
 
     /// Which format the source asks for: `% !TeX program = context`, `tex` or `pdftex` name it outright,
     /// and ConTeXt commands in the body or a `\bye` imply it. A configured kernel wins over both.
-    pub fn read_kernel(&mut self, cfg: &Config, source: &str) {
+    pub fn read_kernel(&mut self, cfg: &Config, source: &str, base: &std::path::Path) {
         if cfg.kernel.is_none() {
-            self.sniff_kernel(source);
+            self.sniff_kernel(source, base);
         }
         // `context` runs its own engine, whatever runs LaTeX here.
         if self.kernel == Kernel::Context && cfg.engine.is_none() {
@@ -407,7 +441,7 @@ impl Plugins {
         }
     }
 
-    fn sniff_kernel(&mut self, source: &str) {
+    fn sniff_kernel(&mut self, source: &str, base: &std::path::Path) {
         let named = self
             .magic
             .iter()
@@ -417,7 +451,7 @@ impl Plugins {
             Some("context" | "contextjit" | "luametatex" | "mtxrun") => (Kernel::Context, "magic comment"),
             // An engine started under its own name loads plain TeX's format, not LaTeX's.
             Some("tex" | "etex" | "pdftex" | "luatex" | "xetex") => (Kernel::Plain, "magic comment"),
-            _ => match Kernel::detect(source) {
+            _ => match Kernel::detect_job(source, base) {
                 Some(kernel) => (kernel, "read from the source"),
                 None => return,
             },
@@ -563,23 +597,32 @@ mod kernel_tests {
     /// Intuition: a file needs the format its code loads or ends with, never what a comment or a `\\` before a word says. Bug pinned: `\input plain`
     /// ... `\end` was read as LaTeX (false "Missing \begin{document}"), and a `\bye` in a
     /// LaTeX fragment's comment made it plain.
+    /// `\end` with no environment's name is TeX's own end (`\let\byebye=\end` too): `\input ifpdf.sty`
+    /// ... `\end` was read as LaTeX, whose `\end` then took an argument.
     #[test]
     fn the_kernel_is_read_from_code_alone() {
-        let plain =
-            ["\\input plain\nHello.\n\\end\n", "\\input eplain\nHi.\\end", "\\input{plain}\nX\\end", "Hello.\n\\bye\n"];
-        let latex = [
+        let plain = [
+            "\\input plain\nHello.\n\\end\n",
+            "\\input eplain\nHi.\\end",
+            "\\input{plain}\nX\\end",
+            "Hello.\n\\bye\n",
+            "\\input ifpdf.sty\nHello.\n\\end\n",
+            "\\global\\let\\byebye = \\end\n",
+            "\\input plain.tex\n",
+        ];
+        let latex = ["\\documentclass{article}\n\\begin{document}\\bye\\end{document}\n", "\\begin {document}\\end\n"];
+        let none = [
             "\\section{A}\n% end with \\bye\n",
             "Text \\\\bye and more.\n",
-            "\\documentclass{article}\n\\begin{document}\\bye\\end{document}\n",
             "% \\input plain\n\\section{B}\n",
             "\\byebye\n",
+            "\\begin{itemize}\\item A\\end {itemize}\n",
         ];
         for lead in ["", "% a comment\n", "\n\n", "Grüße.\n"] {
-            for s in plain {
-                assert_eq!(Kernel::detect(&format!("{lead}{s}")), Some(Kernel::Plain), "{lead:?}{s:?}");
-            }
-            for s in latex {
-                assert_eq!(Kernel::detect(&format!("{lead}{s}")), None, "{lead:?}{s:?}");
+            for (texts, kernel) in [(&plain[..], Some(Kernel::Plain)), (&latex, Some(Kernel::Latex)), (&none, None)] {
+                for s in texts {
+                    assert_eq!(Kernel::detect(&format!("{lead}{s}")), kernel, "{lead:?}{s:?}");
+                }
             }
         }
     }

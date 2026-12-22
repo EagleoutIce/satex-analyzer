@@ -974,7 +974,6 @@ impl<'a> Machine<'a> {
     /// marker goes back without the marker, since the read consumed it. So
     /// `\count1=1\noexpand\x` expands `\x` afterwards.
     pub fn unread(&mut self, token: Token) {
-        self.count_brace(&token, -1);
         if self.read_noexpanded(token) {
             self.noexpanded = None;
         }
@@ -982,6 +981,9 @@ impl<'a> Machine<'a> {
             self.note_given_back(token.span);
         }
         self.put_back(std::slice::from_ref(&token));
+        // § 325: `back_input` ends the used-up lists before it uncounts the brace, so a cell's `u`
+        // part ending there sets the cell's count (§ 324) with the brace still read.
+        self.count_brace(&token, -1);
     }
 
     /// [`Machine::end_used_up_lists`], then [`Machine::push_returned`], held. The put-back frame a
@@ -1045,15 +1047,15 @@ impl<'a> Machine<'a> {
         if tokens.is_empty() {
             return;
         }
-        for t in tokens {
-            self.count_brace(t, -1);
-        }
         // Put back by a keyword scan (tex.web § 407): still counts as the file's.
         let last_file = self.last_file;
         for t in tokens.iter().filter(|t| last_file == Some(t.span.file)) {
             self.note_given_back(t.span);
         }
         self.put_back(tokens);
+        for t in tokens {
+            self.count_brace(t, -1); // after the lists end, as in [`Machine::unread`]
+        }
     }
 
     /// The position of the file the next read takes from, when no token list

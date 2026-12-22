@@ -1412,6 +1412,7 @@ impl<'a> Machine<'a> {
         m.out.run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         m.out.started = Some(m.started);
         m.report_missing_end(source);
+        m.report_assumed_kernel(id);
         // tex.web § 1054: `\end` ships out what is left, deferred writes too.
         m.ship_pending();
         let mut written: Vec<(String, Option<String>)> = (m.outputs.iter().filter(|(n, _)| *n != ANY_OUTPUT))

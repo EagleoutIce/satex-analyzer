@@ -736,7 +736,8 @@ named_enum! {
 }
 
 /// Assumption rows about the run's surroundings, set in satex.yaml. Findings are stated under them.
-pub const PREMISES: [&str; 8] = [
+pub const PREMISES: [&str; 9] = [
+    "kernel-assumed",
     "clock-assumed",
     "stubbed",
     "forced-page-breaks",

@@ -50,7 +50,7 @@ fn a_context_document_gets_no_false_finding_and_is_never_complete() {
 #[test]
 fn a_latex_document_that_shows_context_code_stays_latex() {
     let shown = "\\documentclass{article}\n\\begin{document}\n\\begin{verbatim}\n\\starttext\n\\end{verbatim}\n";
-    assert_eq!(Kernel::detect(shown), None);
+    assert_eq!(Kernel::detect(shown), Some(Kernel::Latex));
     assert_eq!(Kernel::detect("The command \\starttext opens a text.\n"), None);
     assert_eq!(Kernel::detect("\\starttexts\n"), None);
     assert_eq!(Kernel::detect("% a comment\n  \\starttext\n\\documentclass\n\\stoptext\n"), Some(Kernel::Context));

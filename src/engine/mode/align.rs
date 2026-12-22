@@ -228,15 +228,8 @@ impl Machine<'_> {
                     self.open_list(Some(group::DISC), Modes::RESTRICTED_HORIZONTAL, 1, span);
                 }
             }
-            // tex.web § 774 `init_align`: the preamble and the rows are one
-            // group. satex runs the cells in the alignment's list.
-            Material::Align => {
-                if self.scan_keyword("to") || self.scan_keyword("spread") {
-                    self.scan_dimen();
-                }
-                let modes = Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL);
-                self.open_list(Some(group::ALIGN), modes, 0, span);
-            }
+            // An `\halign` begins in vertical mode, so here only a `\valign`.
+            Material::Align => self.begin_align(span, true),
             // A control space sets interword glue, a space on the page.
             Material::Space => {
                 self.note_text(' ', span);
@@ -289,16 +282,17 @@ impl Machine<'_> {
         }
     }
 
-    /// tex.web § 774 `init_align` for an `\halign`: its cells are
-    /// restricted horizontal lists (§ 785), its rows go onto the enclosing
-    /// vertical list (§ 799). The preamble is read (§ 777), then
-    /// `\everycr` and the first row follow (§ 785).
-    pub(super) fn begin_halign(&mut self, span: Span) {
+    /// tex.web § 774 `init_align`: an `\halign`'s cells are restricted horizontal lists (§ 785),
+    /// its rows go onto the enclosing vertical list (§ 799); a `\valign` (`vertical`) is the same
+    /// turned: vertical cells, columns. The preamble is read (§ 777), then `\everycr` and the
+    /// first row follow (§ 785).
+    pub(super) fn begin_align(&mut self, span: Span, vertical: bool) {
         let to = self.scan_spec();
-        self.open_list(Some(group::ALIGN), Modes::RESTRICTED_HORIZONTAL, 0, span);
+        let cells = if vertical { Modes::INTERNAL_VERTICAL } else { Modes::RESTRICTED_HORIZONTAL };
+        self.open_list(Some(group::ALIGN), cells, 0, span);
         let mut nest = self.env.nest().expect("the alignment's group is open");
         nest.to = to;
-        nest.align = Some(Align { tabskip: self.glue_natural("tabskip"), ..Align::default() });
+        nest.align = Some(Align { tabskip: self.glue_natural("tabskip"), vertical, ..Align::default() });
         self.env.set_nest(nest);
         if !self.capture_templates(span) {
             return;
@@ -831,6 +825,12 @@ impl Machine<'_> {
             n.emptied();
             (n.space_factor, n.ligature) = (Some(1000), None);
         }
+        // a `\valign`'s cell starts as a vertical box does
+        if self.list == Modes::INTERNAL_VERTICAL {
+            let sym = self.intern("prevdepth");
+            self.env.set_value(sym, Value::Dimen(crate::engine::builtins::IGNORE_DEPTH), false);
+            self.normal_paragraph(true);
+        }
     }
 
     pub(super) fn next_nonblank_x_token(&mut self) -> Option<Token> {
@@ -850,7 +850,15 @@ impl Machine<'_> {
     /// Between the rows of an `\halign`, where TeX only looks for what
     /// comes next (tex.web § 785 `align_peek`).
     pub(crate) fn between_rows(&self) -> bool {
-        self.mode == ALIGN_MODES && self.list == Modes::RESTRICTED_HORIZONTAL && self.halign().is_some()
+        self.mode == ALIGN_MODES && self.halign().is_some_and(|n| self.list == Self::cells(&n))
+    }
+
+    /// The mode of the cells of alignment `nest` (tex.web § 786 `init_row`).
+    pub(super) fn cells(nest: &Nest) -> Modes {
+        match nest.align.is_some_and(|a| a.vertical) {
+            true => Modes::INTERNAL_VERTICAL,
+            false => Modes::RESTRICTED_HORIZONTAL,
+        }
     }
 
     /// Whether the run may be at `align_peek` (tex.web § 785): between the
@@ -882,7 +890,7 @@ impl Machine<'_> {
     /// rows begins a row. `tab`: a `&` or `\span`, so the row has columns.
     pub(crate) fn align_cell(&mut self, tab: bool) {
         if self.between_rows() {
-            self.mode = Modes::RESTRICTED_HORIZONTAL;
+            self.mode = self.list;
         }
         if tab && let Some(mut nest) = self.halign() {
             nest.align = nest.align.map(|a| Align { columns: true, ..a });
@@ -915,6 +923,13 @@ impl Machine<'_> {
         crate::analysis::observe::align(self, crate::analysis::facts::Align::Row);
         let Some(mut align) = nest.align else { return };
         let size = self.natural.map_or([Dim::ANY; 3], |n| [n.along, n.height.at_least_zero(), n.depth.at_least_zero()]);
+        if align.vertical {
+            // A `\valign`'s columns go side by side: their sizes are not followed.
+            nest.natural = Some(Natural::any());
+            self.mode = ALIGN_MODES;
+            *self.natural = Some(Natural::started());
+            return;
+        }
         match self.templated() {
             true => {
                 // Each cell holds its template: the row is as high and deep
@@ -1020,7 +1035,7 @@ impl Machine<'_> {
     /// tex.web §§ 800-812 `fin_align`: every row is as wide as the
     /// alignment, its columns' widths and `\tabskip` glue or its `to` size.
     pub(super) fn align_width(nest: &Nest) -> Option<Dim> {
-        let align = nest.align?;
+        let align = nest.align.filter(|a| !a.vertical)?;
         let widest = align.widest?;
         let natural = match align.exact {
             Some(exact) => exact,

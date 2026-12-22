@@ -583,7 +583,7 @@ A plugin picks a default from the machine, the installation and the build files.
 | provider | `texlive`, `miktex`, `tectonic` | the locator on `PATH` (`kpsewhich`, `tectonic`), else well-known install paths. `texmf.kpsewhich: false` and `texmf.fallback: false` make the machine look TeX-less (`no-format`, `initex`). |
 | platform | `linux`, `macos`, `windows` | the build target |
 | engine | `tex`, `pdftex`, `luatex`, or `xetex` | `latexmkrc` (`$pdf_mode`), `% !TeX program` |
-| kernel | `latex2e`, `plain`, `context`, or `none` | `latex2e` default, ConTeXt from `% !TeX program = context`, or where a line starts with `\starttext`, `\usemodule` or a project file's `\startproduct`, `\startcomponent`, … before any `\documentclass` |
+| kernel | `latex2e`, `plain`, `context`, or `none` | ConTeXt from `% !TeX program = context`, or where a line starts with `\starttext`, `\usemodule` or a project file's `\startproduct`, `\startcomponent`, … before any `\documentclass`. Else `latex2e` where the code names `\documentclass`, `\documentstyle` or `\begin{document}`, `plain` where it ends with `\bye` or TeX's own `\end` (no environment's name) or inputs `plain`, `eplain` or `texinfo`: the main file first, then the project files it `\input`s. A job that names none is read with `latex2e`, the assumption `kernel-assumed` |
 | output | `pdf`, `dvi`, `ps`, or `html` | `$pdf_mode`, decides what `\includegraphics` resolves to |
 | build system | `latexmk`, `make`, `tectonic`, or `arara` | the build file beside the document |
 | tools | `biber`, `bibtex`, `makeindex`, `xindy`, `makeglossaries`, … | the commands the document uses (`plugins.tools`) |

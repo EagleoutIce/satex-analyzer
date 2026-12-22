@@ -183,7 +183,7 @@ impl PartialEq for Looks {
     }
 }
 
-/// What an `\halign` keeps while its rows go onto the enclosing list
+/// What an `\halign` or `\valign` keeps while its rows go onto the enclosing list
 /// (tex.web §§ 770, 799).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Align {
@@ -195,6 +195,9 @@ pub struct Align {
     pub columns: bool,
     /// The width, when every cell was set with its template (tex.web §§ 789-791) and is followed: its columns and the `\tabskip` glue between them, summed (§ 801).
     pub exact: Option<Dim>,
+    /// A `\valign` (§ 774): its cells are vertical lists and its rows columns, whose sizes are not followed.
+    #[serde(default)]
+    pub vertical: bool,
 }
 
 impl Align {
@@ -210,6 +213,7 @@ impl Align {
             widest: pair(self.widest, other.widest),
             columns: self.columns || other.columns,
             exact,
+            vertical: self.vertical || other.vertical,
         }
     }
 }

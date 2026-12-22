@@ -3045,7 +3045,7 @@ fn mode_verdict(m: ModeCmd) -> Judgment {
             at!(V::Approximated, "opens the insert's own list. Not told apart from the vertical list around it")
         }
         M::NoAlign => {
-            at!(V::Approximated, "cells run in the alignment's own list, not distinguished from the preamble")
+            at!(V::Approximated, "cells set by their templates (tex.web §§ 777-791), `\\valign` size unknown")
         }
         M::LocalBox => at!(V::Approximated, "the box is run. The paragraphs whose lines get it have no known height"),
         M::MathChoice => at!(V::Exact, "tex.web § 1172: opens all four styles in sequence"),
@@ -3082,7 +3082,7 @@ fn material_verdict(m: Material) -> Judgment {
                 "widens to Unknown. A rarely-taken tex.web path this pass does not distinguish further"
             )
         }
-        M::Align => at!(V::Approximated, "cells run in the alignment's own list, not distinguished from the preamble"),
+        M::Align => at!(V::Approximated, "cells set by their templates (tex.web §§ 777-791), `\\valign` size unknown"),
     }
 }
 

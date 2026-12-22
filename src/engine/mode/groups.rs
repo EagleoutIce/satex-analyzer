@@ -576,6 +576,9 @@ impl Machine<'_> {
                 if nest.mode.meets(Modes::ANY_VERTICAL) {
                     self.block_ended();
                 }
+                if nest.align.is_some_and(|a| a.vertical) {
+                    *self.natural = None;
+                }
             }
             // The rows, or the `\noalign` material, went onto the alignment's vertical list.
             if nest.code == Some(group::NO_ALIGN)
@@ -809,7 +812,7 @@ impl Machine<'_> {
             }
             ModeCmd::Vertical(Material::Align) => {
                 if !self.vertical_material(token) {
-                    self.begin_halign(span);
+                    self.begin_align(span, false);
                 }
             }
             ModeCmd::Vertical(material) => {
@@ -883,7 +886,9 @@ impl Machine<'_> {
                 // tex.web § 785: no list of its own, the material goes
                 // between the rows.
                 let rows = self.halign().and_then(|n| n.natural);
-                self.open_list(Some(group::NO_ALIGN), Modes::INTERNAL_VERTICAL, 0, span);
+                // the material goes where the rows go: a `\valign`'s between its columns
+                let modes = Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL).without(self.list);
+                self.open_list(Some(group::NO_ALIGN), modes, 0, span);
                 let mut nest = self.env.nest().expect("the group is open");
                 nest.align = Some(Align::default());
                 self.env.set_nest(nest);

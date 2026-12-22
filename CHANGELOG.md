@@ -80,6 +80,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Cache bound.** Stored runs piled up past `limits.cache_size`, and the index in use was pruned first.
 - `feat` **Cache for CI.** `satex cache verify` removes broken caches, `prune --size` trims once, and `cache.keep_versions` sets how many other builds' kernels stay.
 - `feat` **Profiles per file.** A `.sty` a document loads is styled as a package, and l3build tests get a `test` profile.
+- `fix` **Plain TeX jobs.** Alignment templates and `\valign` run as TeX sets them, and a job ending in `\bye` is read as plain TeX.
 
 ### Editors
 

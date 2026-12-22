@@ -113,6 +113,7 @@ mod package_cache;
 mod package_clones;
 mod packages;
 mod paths;
+mod plain_jobs;
 mod positions;
 mod primitives;
 mod produces;

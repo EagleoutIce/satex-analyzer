@@ -143,7 +143,8 @@ impl<'a> Machine<'a> {
             self.out.plugins.read_magic(source, &self.cfg.magic);
         }
         self.out.plugins.read_shell_escape(&self.cfg, &self.out.project);
-        self.out.plugins.read_kernel(&self.cfg, source);
+        let base = self.base.clone();
+        self.out.plugins.read_kernel(&self.cfg, source, &base);
     }
 
     pub fn run(&mut self) {
@@ -240,6 +241,22 @@ impl<'a> Machine<'a> {
             };
             facts.defs.iter().any(earlier)
         })
+    }
+
+    /// A document whose job names no format (no `\documentclass`, `\bye` or `\end`, nor in a project file it
+    /// inputs, and none configured) is read with LaTeX's: every finding stands under that, said once.
+    pub(super) fn report_assumed_kernel(&mut self, id: FileId) {
+        use crate::project::config::Profile;
+        let document = matches!(self.cfg.profile, None | Some(Profile::Document | Profile::Plain));
+        if !document || self.cfg.kernel.is_some() || self.out.plugins.source(crate::plugins::Kind::Kernel) != "default"
+        {
+            return;
+        }
+        let text = format!(
+            "the document names no format (no `\\documentclass`, `\\bye` or `\\end`): it is read with {}'s",
+            self.out.plugins.kernel.as_str()
+        );
+        self.diagnose(Severity::Assumption, "kernel-assumed", Span::new(id, 0, 0), text);
     }
 
     pub(super) fn report_missing_end(&mut self, source: &str) {

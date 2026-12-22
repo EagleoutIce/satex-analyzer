@@ -2496,7 +2496,7 @@ pub(crate) fn setup_key(cfg: &Config, source: &str, path: &Path) -> u64 {
         format!("{:?}", crate::plugins::discovery::scan_with(&base, cfg.limits.thread_count(), cfg)).hash(&mut hasher);
     }
     format!("{:?}", crate::plugins::magic::scan_with(source, &cfg.magic)).hash(&mut hasher);
-    format!("{:?}", crate::plugins::Kernel::detect(source)).hash(&mut hasher);
+    format!("{:?}", crate::plugins::Kernel::detect_job(source, &base)).hash(&mut hasher);
     format!("{:?}", crate::project::config::Profile::of_name(Some(path))).hash(&mut hasher);
     // What docstrip makes of a `.dtx` hangs on the literate files beside it and the project's batch files.
     if crate::project::literate::Literate::of(path) == Some(crate::project::literate::Literate::Dtx) {
