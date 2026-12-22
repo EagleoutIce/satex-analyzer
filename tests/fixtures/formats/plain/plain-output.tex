@@ -1,0 +1,12 @@
+% Plain TeX: a changed output routine with a running head and a small page.
+\hsize=200pt \vsize=100pt \parindent=10pt \baselineskip=12pt
+\font\sc=cmcsc10
+\def\head{\sc Running head}
+\output={\shipout\vbox{\hbox to\hsize{\head\hfil\folio}\vskip6pt\box255}\advancepageno}
+\pageno=7
+\def\para#1{#1 #1 #1 #1 #1 #1 #1 #1 #1 #1\par}
+\para{Lorem ipsum dolor sit amet.}
+\para{Consectetur adipiscing elit.}
+\para{Sed do eiusmod tempor.}
+\para{Ut labore et dolore.}
+\bye

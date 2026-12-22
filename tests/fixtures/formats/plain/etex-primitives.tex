@@ -1,0 +1,21 @@
+% e-TeX under plain: expression primitives, token primitives, tests, \scantokens.
+\catcode`\@=11
+\newcount\x \x=\numexpr 3*(4+5)/2\relax
+\newdimen\d \d=\dimexpr 1pt*3+2pt\relax
+\newskip\s \s=\glueexpr 1pt plus 2pt*2\relax
+\edef\a{\detokenize{\a #}}
+\def\b{bee}
+\edef\c{\unexpanded{\b}\b}
+\protected\def\p{prot}
+\edef\e{\p\b}
+\message{[\the\x][\the\d][\the\s][\meaning\c][\meaning\e]}
+\ifdefined\b \message{b defined}\fi
+\ifcsname nonexistent\endcsname\else\message{no such name}\fi
+\everyeof{\noexpand}
+\edef\f{\scantokens{abc}}
+\message{[\meaning\f]}
+\showgroups
+{\showgroups}
+\interactionmode=1
+Result: \the\x, \the\d, \the\s, \c.
+\bye

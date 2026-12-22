@@ -1,0 +1,26 @@
+% Plain TeX: alignments, footnotes, lists, section macros, a counted loop.
+\catcode`\@=11
+\newcount\rowno
+\def\row#1#2{\global\advance\rowno by 1 \the\rowno&#1&#2\cr}
+\beginsection Results and Tables
+
+\centerline{\bf A small table}
+\medskip
+\halign{\hfil#&\quad#\hfil&\quad\hfil#\cr
+\row{alpha}{10}
+\row{beta}{200}
+\row{gamma}{3000}}
+\bigskip
+Footnotes\footnote{$^1$}{First note.} are common, and so are lists:
+\medskip
+\item{a)} the first item
+\item{b)} the second item
+\medskip
+\newcount\n \n=0
+\def\stars{\loop\ifnum\n<3 *\advance\n by 1 \repeat}
+Stars: \stars.
+\medskip
+\uppercase{shout} and \lowercase{WHISPER}.
+\expandafter\def\csname name:x\endcsname{via csname}
+\csname name:x\endcsname.
+\bye

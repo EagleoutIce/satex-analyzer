@@ -1,0 +1,11 @@
+% pdfTeX primitives under plain: \pdfstrcmp, \pdfoutput, \pdfliteral, \pdfcompresslevel.
+\pdfoutput=1
+\pdfcompresslevel=0
+\newcount\r \r=\pdfstrcmp{abc}{abd}
+\message{[\the\r][\the\pdfoutput]}
+\ifnum\pdfstrcmp{x}{x}=0 \message{equal}\fi
+\pdfpagewidth=100pt \pdfpageheight=100pt
+\hbox{Hello\pdfliteral{0 0 1 rg}world\pdfliteral{0 g}}
+\pdfinfo{/Title (A test)}
+\message{\pdftexversion}
+\bye

@@ -1,0 +1,14 @@
+% Plain TeX: \write to a file, \read it back, \openin/\ifeof, \message.
+\newwrite\out \newread\inp
+\immediate\openout\out=plainrw.tmp
+\immediate\write\out{First line of data}
+\immediate\write\out{Second line of data}
+\immediate\closeout\out
+\openin\inp=plainrw.tmp
+\read\inp to \a
+\read\inp to \b
+\ifeof\inp \message{at end}\else \message{not at end}\fi
+\closein\inp
+\message{[\a|\b]}
+Read back: \a and \b.
+\bye
