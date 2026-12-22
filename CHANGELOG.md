@@ -70,6 +70,9 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **File end after approximation.** Only a run with nothing approximated stops with TeX's `File ended` error. [`38fc8c5`](https://github.com/EagleoutIce/satex-analyzer/commit/38fc8c5)
+- `fix` **Recursion in packages.** A recursion that never returns in package code warns of TeX's capacity again. [`d99209f`](https://github.com/EagleoutIce/satex-analyzer/commit/d99209f)
+- `fix` **File times.** Under LuaLaTeX a file's modification time is unknown, so a cache never serves an old one. [`7618aa1`](https://github.com/EagleoutIce/satex-analyzer/commit/7618aa1)
 - `fix` **Sharp s in messages.** A message quoting T1 text shows `ß` where it showed `ÿ`. [`1a0e896`](https://github.com/EagleoutIce/satex-analyzer/commit/1a0e896)
 - `fix` **Roman labels.** A list label from `cd` (400) up reads as TeX writes it, so `cccc` is no number. [`5f7cc36`](https://github.com/EagleoutIce/satex-analyzer/commit/5f7cc36)
 - `fix` **Parallel cache writes.** Two satex processes writing one cache no longer share a temporary file, and `satex cache` no longer counts `koma` caches as `koma-script` ones. [`dd041b7`](https://github.com/EagleoutIce/satex-analyzer/commit/dd041b7)
