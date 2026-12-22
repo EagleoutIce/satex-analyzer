@@ -24,25 +24,76 @@ const BLOCK: usize = 32 << 20;
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
-/// `raw` in blocks of [`BLOCK`], each packed on a thread of its own, behind their sizes.
-fn pack(raw: &[u8], out: &mut impl std::io::Write) -> Result<(), Failure> {
-    let one = |block: &[u8]| -> Result<Vec<u8>, Failure> {
-        let mut packed = zstd::Encoder::new(Vec::new(), 1)?;
-        packed.long_distance_matching(true)?;
-        packed.window_log(WINDOW_LOG)?;
-        std::io::Write::write_all(&mut packed, block)?;
-        Ok(packed.finish()?)
-    };
-    let packed: Vec<Vec<u8>> =
-        crate::util::spread(raw.chunks(BLOCK).collect(), one).into_iter().collect::<Result<_, _>>()?;
-    let sizes: Vec<(u64, u64)> =
-        raw.chunks(BLOCK).zip(&packed).map(|(r, p)| (r.len() as u64, p.len() as u64)).collect();
-    postcard::to_io(&sizes, &mut *out)?;
-    packed.iter().try_for_each(|block| out.write_all(block))?;
-    Ok(())
+/// What is written to it in blocks of [`BLOCK`], each packed on a thread of its own, behind
+/// their sizes ([`Packer::finish`]). A few blocks wait unpacked at a time, never the whole
+/// encoding: a thesis's took 2.3 GB, as much again while its buffer grew.
+struct Packer {
+    raw: Vec<Vec<u8>>,
+    sizes: Vec<(u64, u64)>,
+    packed: Vec<Vec<u8>>,
+    /// Bytes of a block, and blocks packed together.
+    block: usize,
+    batch: usize,
 }
 
-/// What [`pack`] wrote as `bytes`.
+impl Packer {
+    /// As many blocks at a time as threads, up to 8.
+    fn new(block: usize) -> Self {
+        let batch = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        Packer { raw: vec![Vec::with_capacity(block)], sizes: Vec::new(), packed: Vec::new(), block, batch }
+    }
+
+    /// Packs the waiting blocks.
+    fn flush_blocks(&mut self) -> Result<(), Failure> {
+        let one = |block: Vec<u8>| -> Result<(u64, Vec<u8>), Failure> {
+            let mut packed = zstd::Encoder::new(Vec::new(), 1)?;
+            packed.long_distance_matching(true)?;
+            packed.window_log(WINDOW_LOG)?;
+            std::io::Write::write_all(&mut packed, &block)?;
+            Ok((block.len() as u64, packed.finish()?))
+        };
+        let blocks: Vec<Vec<u8>> = std::mem::take(&mut self.raw).into_iter().filter(|b| !b.is_empty()).collect();
+        for done in crate::util::spread(blocks, one) {
+            let (size, packed) = done?;
+            self.sizes.push((size, packed.len() as u64));
+            self.packed.push(packed);
+        }
+        Ok(())
+    }
+
+    /// The sizes, then the packed blocks, to `out`.
+    fn finish(mut self, out: &mut impl std::io::Write) -> Result<(), Failure> {
+        self.flush_blocks()?;
+        postcard::to_io(&self.sizes, &mut *out)?;
+        self.packed.iter().try_for_each(|block| out.write_all(block))?;
+        Ok(())
+    }
+}
+
+impl std::io::Write for Packer {
+    fn write(&mut self, mut bytes: &[u8]) -> std::io::Result<usize> {
+        let all = bytes.len();
+        while !bytes.is_empty() {
+            let last = self.raw.last_mut().expect("a block to fill");
+            let (now, rest) = bytes.split_at((self.block - last.len()).min(bytes.len()));
+            last.extend_from_slice(now);
+            bytes = rest;
+            if last.len() == self.block {
+                if self.raw.len() >= self.batch {
+                    self.flush_blocks().map_err(std::io::Error::other)?;
+                }
+                self.raw.push(Vec::with_capacity(self.block));
+            }
+        }
+        Ok(all)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// What [`Packer`] wrote as `bytes`.
 fn unpack(bytes: &[u8]) -> Result<Vec<u8>, Failure> {
     let (sizes, mut rest): (Vec<(u64, u64)>, _) = postcard::take_from_bytes(bytes)?;
     let total = sizes.iter().try_fold(0usize, |sum, s| sum.checked_add(usize::try_from(s.0).ok()?));
@@ -296,7 +347,6 @@ impl<'a> Checkpoints<'a> {
                 return Err("another encoding".into());
             }
             let unpacked = unpack(rest)?;
-            checkpoints.unpacked = unpacked.len();
             let unpacking = clock.elapsed().as_secs_f64();
             let stored = crate::fixed::shared::with_states(|| postcard::from_bytes(&unpacked))?;
             if cfg.verbose >= 3 {
@@ -372,9 +422,9 @@ impl<'a> Checkpoints<'a> {
             std::fs::create_dir_all(&dir)?;
             let mut out = std::io::BufWriter::new(std::fs::File::create(&temporary)?);
             postcard::to_io(&label, &mut out)?;
-            let raw =
-                crate::fixed::shared::with_states(|| postcard::to_extend(&stored, Vec::with_capacity(self.unpacked)))?;
-            pack(&raw, &mut out)?;
+            let mut packer = std::io::BufWriter::with_capacity(1 << 20, Packer::new(BLOCK));
+            crate::fixed::shared::with_states(|| postcard::to_io(&stored, &mut packer))?;
+            packer.into_inner().map_err(|e| e.into_error())?.finish(&mut out)?;
             std::io::Write::flush(&mut out)?;
             std::fs::rename(&temporary, &file)?;
             Ok(())
@@ -428,5 +478,27 @@ fn unread(m: &mut Machine) {
         for b in written.iter_mut().flat_map(|(_, b)| b) {
             b.defs = Default::default();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The packer streams: blocks are packed a batch at a time while the state is still being
+    /// encoded, never the whole encoding at once (a thesis's 2.3 GB buffer, doubled while it
+    /// grew). Writes of any size across block and batch borders must read back as written,
+    /// in full blocks but the last, as the reader takes them.
+    #[test]
+    fn a_streamed_encoding_reads_back_whole() {
+        let data: Vec<u8> = (0..1000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let mut packer = super::Packer::new(64);
+        packer.batch = 3;
+        for piece in data.chunks(37).chain([&[][..]]) {
+            std::io::Write::write_all(&mut packer, piece).unwrap();
+        }
+        let mut out = Vec::new();
+        packer.finish(&mut out).unwrap();
+        let (sizes, _): (Vec<(u64, u64)>, _) = postcard::take_from_bytes(&out).unwrap();
+        assert_eq!(sizes.iter().map(|s| s.0).collect::<Vec<_>>(), [vec![64; 15], vec![40]].concat());
+        assert_eq!(super::unpack(&out).unwrap(), data);
     }
 }

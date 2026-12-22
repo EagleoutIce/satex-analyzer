@@ -1604,8 +1604,6 @@ pub struct Checkpoints<'a> {
     pub placed: u64,
     /// The last run's machine at its end, before concluding.
     end: Option<Box<Machine<'a>>>,
-    /// The bytes the checkpoints read from disk took unpacked: about what writing them takes.
-    unpacked: usize,
     /// When the build's first run started. `limits.seconds` counts from here for every run.
     pub build_started: Option<std::time::Instant>,
     /// The package caching of the build's finished runs ([`Analysis::caching`]). Each run starts with
@@ -1759,7 +1757,6 @@ impl<'a> Checkpoints<'a> {
             meet: true,
             least: 0,
             memo_carry: None,
-            unpacked: 0,
         }
     }
 
