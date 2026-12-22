@@ -28,7 +28,7 @@ CLASSES = [
 
 def lint(satex, folder, name, root):
     """The findings in `name`, from a run of `root` (the document that reads it)."""
-    out = subprocess.run([satex, "lint", "-f", root, "--format", "json", "--set", "cache.document=false"],
+    out = subprocess.run([satex, "lint", "--fail-on", "never", "-f", root, "--format", "json", "--set", "cache.document=false"],
                          cwd=folder, capture_output=True, text=True, timeout=600).stdout
     try:
         return [r for r in json.loads(out) if r.get("file", name) == name]

@@ -22,7 +22,7 @@ stage documents
 bin="$CARGO_TARGET_DIR/fast/satex"
 for doc in target/scratch/nb/nb.tex; do
     [ -f "$doc" ] || { echo "NOT RUN: $doc is missing"; continue; }
-    (cd "$(dirname "$doc")" && "${cap[@]}" "$OLDPWD/$bin" lint -f "$(basename "$doc")" --stats \
+    (cd "$(dirname "$doc")" && "${cap[@]}" "$OLDPWD/$bin" lint --fail-on never -f "$(basename "$doc")" --stats \
         --set limits.seconds=60 2>&1 >/dev/null | grep -ao '^[0-9.]*s *[0-9]* MiB peak' | sed "s|^|$doc: |")
 done
 

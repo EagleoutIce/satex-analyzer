@@ -14,7 +14,7 @@ cd "$ROOT"
 CARGO_TARGET_DIR=$PGO/gen RUSTFLAGS="-Cprofile-generate=$PGO/raw" cargo build --release --bin satex
 GEN=$PGO/gen/release/satex
 export SATEX_CACHE=$PGO/cache SATEX_NO_SETUP=1
-ARGS=(--no-config --set cache.document=false --set limits.build_runs=1 lint -f)
+ARGS=(--no-config --set cache.document=false --set limits.build_runs=1 lint --fail-on never -f)
 for doc in "$@"; do
   # first run fills the package cache; train on the warm run only
   LLVM_PROFILE_FILE=$PGO/junk/%p-%m.profraw "$GEN" "${ARGS[@]}" "$doc" >/dev/null 2>&1 || true

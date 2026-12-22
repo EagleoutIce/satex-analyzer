@@ -66,7 +66,8 @@ async function undo(p) {
 const text = (p) => p.drv.text();
 /** The text after a write from `t0`: a write is the server's round trip and waits behind a running analysis, so the wait
  * ends when the text changed, or when the server sat idle for `idle` ms without it (null). Then the written version's
- * own analysis is waited for. */
+ * own analysis is waited for, and the loads the write asked of the installation (a second edit, playground.js
+ * `pdfLater`): the text returned is the one after them. */
 async function written(p, t0, idle = 8000, ms = 180000) {
   const start = Date.now();
   let calm = start, t1 = null;
@@ -77,8 +78,10 @@ async function written(p, t0, idle = 8000, ms = 180000) {
     if (!h.idle) calm = Date.now(); else if (Date.now() - calm > idle) break;
     await sleep(250);
   }
-  if (t1) await p.drv.until({ shownCurrent: true }, ms);
-  return t1 || null;
+  if (!t1) return null;
+  await p.drv.until({ shownCurrent: true }, ms);
+  await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, ms);
+  return (await p.drv.health()).text ?? t1;
 }
 const toastNow = (p) => p.drv.run({ toast: true });
 

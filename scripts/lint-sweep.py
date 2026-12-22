@@ -84,7 +84,7 @@ PREAMBLE = r"""\documentclass{article}
 
 
 def lint(satex, folder, name):
-    out = subprocess.run([satex, "lint", "-f", name, "--format", "json", "--set", "cache.document=false"],
+    out = subprocess.run([satex, "lint", "--fail-on", "never", "-f", name, "--format", "json", "--set", "cache.document=false"],
                          cwd=folder, capture_output=True, text=True, timeout=600).stdout
     try:
         return [r for r in json.loads(out) if r.get("file", name) == name]

@@ -13,6 +13,7 @@ pub const TEMPLATES: &[(&str, &str)] = &[
     ("doc/src/wiki/vscode.md.in", "doc/wiki/vscode.md"),
     ("doc/src/wiki/how-satex-works.md.in", "doc/wiki/how-satex-works.md"),
     ("doc/src/wiki/tlver.md.in", "doc/wiki/tlver.md"),
+    ("doc/src/wiki/ci.md.in", "doc/wiki/ci.md"),
     ("doc/src/wiki/how/run.film", "doc/wiki/img/how-run.svg"),
     ("doc/src/wiki/how/codes.film", "doc/wiki/img/how-codes.svg"),
     ("doc/src/wiki/how/size.film", "doc/wiki/img/how-size.svg"),

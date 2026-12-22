@@ -108,6 +108,17 @@ fn a_tikz_arrow_tip_loads_its_library() {
     );
 }
 
+/// A library joins the document's own `\\usetikzlibrary` list in the list's separator, not a second call.
+#[test]
+fn a_tikz_arrow_tip_library_joins_the_list() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{tikz}\n\\usetikzlibrary{calc, positioning}\n\\begin{document}\n\\tikz\\draw[-Stealth] (0,0) -- (1,0);\n\\end{document}\n";
+    let fixed = fix("qf-tikzlib-join", source, "raised-error", false);
+    check(&fixed, &source.replace("{calc, positioning}", "{calc, positioning, arrows.meta}"));
+}
+
 /// A reference one typo away from a label is respelled to it; a key far from
 /// every label gets no edit, only the advice.
 #[test]

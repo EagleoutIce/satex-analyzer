@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
 use super::handlers::to_pos;
-use super::plugins::{call_at, ensure_package, item_cut, lines_of, span, unbraced};
+use super::plugins::{call_at, item_cut, lines_of, span, unbraced};
 use crate::analysis::machine::Analysis;
 use crate::text::Text;
 
@@ -768,7 +768,7 @@ fn printed_or_later(
             .iter()
             .any(|d| d == m)
     };
-    // libraries new nodes load (`\\usetikzlibrary{matrix}`) join the preamble's list (preamble_load)
+    // libraries new nodes load (`\\usetikzlibrary{matrix}`) join the preamble's list (Edits::load)
     let mut libs: Vec<(String, Vec<String>)> = Vec::new();
     for n in nodes {
         if let Some(list) = library_node(n) {
@@ -808,31 +808,10 @@ fn printed_or_later(
     if !defer {
         wanted.extend(resolve(analysis, &std::mem::take(&mut later), &mut notes));
     }
-    let mut loads = load_edits(analysis, doc, wanted, &[], &mut notes, &mut roots);
-    let run = crate::queries::preview::libraries(analysis);
+    let mut loads = load_edits(analysis, doc, file, wanted, &[], &mut notes, &mut roots);
     for (cmd, list) in &libs {
-        // loaded by the run under either command: `\\usetikzlibrary` reads pgf's libraries too
-        let new: Vec<&str> = (list.iter().map(String::as_str))
-            .filter(|l| !["usetikzlibrary", "usepgflibrary"].iter().any(|c| run.contains(&format!("\\{c}{{{l}}}"))))
-            .collect();
-        if new.is_empty() {
-            continue;
-        }
-        match crate::linter::shared::preamble_load(doc.body(), cmd, &new, "") {
-            Ok(Some((at, text))) => {
-                notes.push(format!("loads {} with \\{cmd}", new.join(", ")));
-                loads.push((at, at, text));
-            }
-            Ok(None) => {}
-            Err(why) => match root_load(analysis, cmd, &new, "") {
-                Ok(Some(load)) => {
-                    notes.push(format!("loads {} with \\{cmd} in {}", new.join(", "), load.file));
-                    roots.push(load);
-                }
-                Ok(None) => {}
-                Err(()) => notes.push(why),
-            },
-        }
+        let list: Vec<&str> = list.iter().map(String::as_str).collect();
+        plan_load(analysis, doc, file, cmd, &list, "", &mut notes, &mut loads, &mut roots);
     }
     // a load goes first where it shares a place
     loads.append(&mut edits);
@@ -874,7 +853,7 @@ pub fn loads_later(
 ) -> Result<Printed, String> {
     let (mut notes, mut roots) = (Vec::new(), Vec::new());
     let wanted = resolve(analysis, later, &mut notes);
-    let loads = load_edits(analysis, doc, wanted, &later.chosen, &mut notes, &mut roots);
+    let loads = load_edits(analysis, doc, file, wanted, &later.chosen, &mut notes, &mut roots);
     let (edits, more) = super::writing::clean(analysis, doc, file, merged(loads)?);
     notes.extend(more);
     Ok((edits, notes, roots))
@@ -884,6 +863,7 @@ pub fn loads_later(
 fn load_edits(
     analysis: &Analysis,
     doc: &Text,
+    file: Option<crate::engine::tex::FileId>,
     wanted: Vec<Package>,
     beside: &[String],
     notes: &mut Vec<String>,
@@ -899,26 +879,56 @@ fn load_edits(
             continue;
         }
         done.push(p.name.clone());
-        match ensure_package(analysis, doc, &p.name, &p.options) {
-            Ok(Some(e)) => {
-                let at = doc.offset(to_pos(doc, e.range.start)).unwrap_or_default();
-                notes.push(format!("adds \\usepackage{{{}}}", p.name));
-                loads.push((at, at, e.new_text));
-            }
-            Ok(None) => {}
-            // a file the root reads (`\\input{chapter}`) has no preamble: the load goes to the root's,
-            // where the run met `\\begin{document}` (else the build stops at an undefined name)
-            Err(why) => match root_load(analysis, "usepackage", &[p.name.as_str()], &p.options) {
-                Ok(Some(load)) => {
-                    notes.push(format!("adds \\usepackage{{{}}} to {}", p.name, load.file));
-                    roots.push(load);
-                }
-                Ok(None) => {}
-                Err(()) => notes.push(why),
-            },
-        }
+        plan_load(analysis, doc, file, "usepackage", &[&p.name], &p.options, notes, &mut loads, roots);
     }
     loads
+}
+
+/// The load of `items` by `\\cmd` ([`crate::linter::fix::Edits::load`], over `doc` and the open buffers of
+/// [`with_open`]): an edit in `doc` joins `loads`, one in another file (an `\\input` file has no preamble: the
+/// root's, where the run met `\\begin{document}`) goes to `roots`. A note says where it did not fit.
+#[allow(clippy::too_many_arguments)]
+fn plan_load(
+    analysis: &Analysis,
+    doc: &Text,
+    file: Option<crate::engine::tex::FileId>,
+    cmd: &str,
+    items: &[&str],
+    options: &str,
+    notes: &mut Vec<String>,
+    loads: &mut Vec<Edit>,
+    roots: &mut Vec<RootLoad>,
+) {
+    let path = analysis.file_name(file.unwrap_or(analysis.main_file)).to_string();
+    let sources = crate::linter::fix::Sources::default();
+    OPEN.with_borrow(|open| open.iter().for_each(|(p, t)| sources.open(p, t)));
+    sources.open(&path, doc.body());
+    let edits = crate::linter::fix::Edits { analysis, sources: &sources };
+    let Some(planned) = edits.load(cmd, items, options) else {
+        return notes.push(format!("needs \\{cmd}{{{}}} in the preamble", items.join(",")));
+    };
+    for e in planned {
+        let into = if e.path == path { String::new() } else { format!(" in {}", short_of(analysis, &e.path)) };
+        notes.push(format!("loads {} with \\{cmd}{into}", items.join(", ")));
+        match e.path == path {
+            true => {
+                let at = doc.offset(e.start).unwrap_or_default();
+                loads.push((at, at, e.replacement));
+            }
+            false => {
+                let text =
+                    sources.get(&e.path).map_or_else(|| Text::new(String::new()), |t| Text::new(t.body().to_string()));
+                let p = super::handlers::to_lsp(&text, e.start);
+                let file = short_of(analysis, &e.path);
+                roots.push(RootLoad { file, path: e.path, line: p.line, character: p.character, text: e.replacement });
+            }
+        }
+    }
+}
+
+/// The name the run gives the file at `path`.
+fn short_of(analysis: &Analysis, path: &str) -> String {
+    analysis.files.iter().find(|f| f.path == path).map_or_else(|| path.to_string(), |f| f.short.clone())
 }
 
 /// A load for the root's preamble: `text` at `line` and `character` (LSP units), joining a library list (`,calc`)
@@ -947,31 +957,6 @@ pub fn with_open<T>(open: Vec<(String, String)>, f: impl FnOnce() -> T) -> T {
     let out = f();
     OPEN.set(old);
     out
-}
-
-/// The load of `items` by `\\cmd` for the root's preamble, unless loaded or listed already
-/// ([`crate::linter::shared::preamble_load`] over its open buffer, else its file). `Err` where the run met no
-/// `\\begin{document}`. A root whose text is not at hand gets the call on a line before it.
-fn root_load(analysis: &Analysis, cmd: &str, items: &[&str], options: &str) -> Result<Option<RootLoad>, ()> {
-    if cmd == "usepackage" && items.iter().all(|p| crate::linter::shared::loaded(analysis, p)) {
-        return Ok(None);
-    }
-    let begin = crate::linter::shared::document_start(analysis).ok_or(())?;
-    let (file, path) = (analysis.short_name(begin.file).to_string(), analysis.file_name(begin.file).to_string());
-    let text = OPEN
-        .with_borrow(|o| o.iter().find(|(p, _)| *p == path).map(|(_, t)| t.clone()))
-        .or_else(|| std::fs::read_to_string(&path).ok());
-    if let Some(root) = text
-        && let Ok(load) = crate::linter::shared::preamble_load(&root, cmd, items, options)
-    {
-        let Some((at, text)) = load else { return Ok(None) };
-        let t = Text::new(root);
-        let p = super::handlers::to_lsp(&t, t.pos(at));
-        return Ok(Some(RootLoad { file, path, line: p.line, character: p.character, text }));
-    }
-    let options = if options.is_empty() { String::new() } else { format!("[{options}]") };
-    let text = format!("\\{cmd}{options}{{{}}}\n", items.join(","));
-    Ok(Some(RootLoad { file, path, line: begin.line.saturating_sub(1), character: 0, text }))
 }
 
 /// The libraries a new `\\usetikzlibrary` or `\\usepgflibrary` node loads, joined to the preamble's list.

@@ -4555,6 +4555,48 @@ fn snapshot_load_follows_the_call_shape() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// The playground's Insert ▸ Figure writes into a document whose preamble holds definitions only (the e2e
+/// scenario `ins-figure-toolbar`): the package goes on the line after `\\documentclass`, never nowhere.
+#[test]
+fn snapshot_load_in_a_preamble_of_definitions() {
+    let text = "\\documentclass{article}\n\\newcommand{\\greet}[1]{Hello, #1!}\n\\newcommand{\\section}{Oops}\n\\begin{document}\n\\greet{world}\n\n\\end{document}\n";
+    let (mut server, uri, dir) = open_set("provider-defs", text, &[]);
+    let views = at(&mut server, &uri, "satex/view", 4, 0);
+    assert!(views.is_array(), "{views}");
+    let out = snapshot_write_at(&mut server, &uri, text, "\\includegraphics[width=0.8\\linewidth]{example-image}\n", 5);
+    assert!(out.starts_with("\\documentclass{article}\n\\usepackage{graphicx}\n"), "{out}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// One planner places every package load ([`satex::linter::fix::Edits::load`]), from the run's loads: after
+/// the last `\\usepackage` or `\\RequirePackage` of the document whatever list form they use, after
+/// `\\documentclass[options]` when none, never twice. Pins the text planner's cases it replaced.
+#[test]
+fn snapshot_load_places_follow_the_runs_loads() {
+    let tail = "\\begin{document}\nHello.\n\n\\end{document}\n";
+    let write = |tag: &str, head: &str, files: &[(&str, &str)]| {
+        let text = format!("{head}{tail}");
+        let (mut server, uri, dir) = open_with(tag, &text, files, &[]);
+        let line = head.matches('\n').count() as u32 + 2;
+        assert!(at(&mut server, &uri, "satex/view", line, 0).is_array());
+        let out = snapshot_write_at(&mut server, &uri, &text, "\\includegraphics[width=1cm]{example-image}\n", line);
+        server.shutdown();
+        std::fs::remove_dir_all(dir).ok();
+        out
+    };
+    let lists = write(
+        "load-lists",
+        "\\documentclass[a4paper]{article}\n\\usepackage[T1]{fontenc}\n\\usepackage{amsmath, array} % math\n\\RequirePackage{xcolor}\n\\newcommand{\\a}{b}\n",
+        &[],
+    );
+    assert!(lists.contains("\\RequirePackage{xcolor}\n\\usepackage{graphicx}\n\\newcommand"), "{lists}");
+    let class = write("load-class", "\\documentclass[a4paper]{article}\n\\newcommand{\\a}{b}\n", &[]);
+    assert!(class.starts_with("\\documentclass[a4paper]{article}\n\\usepackage{graphicx}\n\\newcommand"), "{class}");
+    let loaded = write("load-twice", "\\documentclass{article}\n\\usepackage{amsmath,graphicx}\n", &[]);
+    assert_eq!(loaded.matches("graphicx").count(), 1, "{loaded}");
+}
+
 /// prepareRename answers from the name under the cursor alone (the editor asks it on every menu, the sites wait
 /// for the rename): the word's range and key, nothing for a word the project neither declares nor spells as a key.
 /// Pins the editor menu waiting a second on a thesis (sweep 2026-11-19).
@@ -4583,7 +4625,12 @@ fn prepare_rename_is_the_word_and_its_key() {
 
 /// Writes `body` as a snapshot at line 3 of `text` and returns the document after the edits.
 fn snapshot_write(server: &mut Server, uri: &str, text: &str, body: &str) -> String {
-    let range = json!({ "start": { "line": 3, "character": 0 }, "end": { "line": 3, "character": 0 } });
+    snapshot_write_at(server, uri, text, body, 3)
+}
+
+/// [`snapshot_write`] at `line`.
+fn snapshot_write_at(server: &mut Server, uri: &str, text: &str, body: &str, line: u32) -> String {
+    let range = json!({ "start": { "line": line, "character": 0 }, "end": { "line": line, "character": 0 } });
     let node = json!({ "kind": "text", "name": "", "star": false, "args": [], "range": range, "text": "", "body_at": [0, 0], "body": body });
     let id = server
         .request("satex/dialogApply", json!({ "textDocument": { "uri": uri }, "kind": "snapshot", "nodes": [node] }));

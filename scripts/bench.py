@@ -116,7 +116,7 @@ def counter():
 def run(slot, doc, args, timeout):
     """One `satex lint` of `doc` in its folder: time, counts and identity."""
     wait_background(slot.cache)
-    cmd = [str(slot.satex), "lint", "--stats-json", "--format", "json", "--color", "never", *args, *slot.extra, "-f", doc.name]
+    cmd = [str(slot.satex), "lint", "--fail-on", "never", "--stats-json", "--format", "json", "--color", "never", *args, *slot.extra, "-f", doc.name]
     env = {**os.environ, "SATEX_NO_SETUP": "1", "SATEX_CACHE": str(slot.cache), "LC_ALL": "C"}
     out, err = doc.with_suffix(".bench-out"), doc.with_suffix(".bench-err")
     count, started = counter(), time.perf_counter()

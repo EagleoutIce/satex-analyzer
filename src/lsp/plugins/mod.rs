@@ -451,23 +451,27 @@ pub(super) struct New {
     pub preamble: Option<TextEdit>,
 }
 
-/// The edit that loads `name` (with `options`) for code a widget writes: none when the run
-/// loaded it, or the text does (an edit the run has not seen), else `\usepackage[options]{name}`
-/// on its own line before `\begin{document}`. `Err` names the package when this file has none.
+/// The edit that loads `name` (with `options`) for code a widget writes: none when the run loaded it, else
+/// `\\usepackage[options]{name}` where [`crate::linter::fix::Edits::load`] puts it. `Err` names the load when it
+/// belongs to another file than `doc`'s (an `\\input` file has no preamble) or the run met no preamble.
 pub(super) fn ensure_package(
     analysis: &Analysis,
     doc: &Text,
+    path: &str,
     name: &str,
     options: &str,
 ) -> Result<Option<TextEdit>, String> {
-    if crate::linter::shared::loaded(analysis, name) {
-        return Ok(None);
+    let sources = crate::linter::fix::Sources::default();
+    sources.open(path, doc.body());
+    let edits = crate::linter::fix::Edits { analysis, sources: &sources };
+    let needs = || format!("needs \\usepackage{{{name}}} in the preamble");
+    let mut planned = edits.load("usepackage", &[name], options).ok_or_else(needs)?;
+    let Some(edit) = planned.pop() else { return Ok(None) };
+    if edit.path != path {
+        return Err(needs());
     }
-    let Some((at, new_text)) = crate::linter::shared::preamble_load(doc.body(), "usepackage", &[name], options)? else {
-        return Ok(None);
-    };
-    let p = super::handlers::to_lsp(doc, doc.pos(at));
-    Ok(Some(TextEdit { range: Range { start: p, end: p }, new_text }))
+    let p = super::handlers::to_lsp(doc, edit.start);
+    Ok(Some(TextEdit { range: Range { start: p, end: p }, new_text: edit.replacement }))
 }
 
 /// Whether the run read `file` in the document's body: an `\input` after `\begin{document}`,
@@ -505,7 +509,7 @@ pub(super) fn blank(cx: &Cx, env: &str, package: &str) -> Option<New> {
         Range { start: p, end: p }
     };
     let loaded = cx.analysis.defined(env);
-    let preamble = if loaded { None } else { ensure_package(cx.analysis, cx.doc, package, "").ok().flatten() };
+    let preamble = if loaded { None } else { ensure_package(cx.analysis, cx.doc, cx.path, package, "").ok().flatten() };
     let end =
         super::handlers::to_lsp(cx.doc, Pos::new(line, crate::engine::source::columns(cx.doc.line(line)) as u32 + 1));
     Some(New { at: Range { start: point(line).start, end }, preamble })

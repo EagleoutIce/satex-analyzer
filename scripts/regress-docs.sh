@@ -28,7 +28,7 @@ measure() {
   local stats; stats=$(mktemp -p "$root/target/scratch" regress.XXXXXX 2>/dev/null || mktemp)
   out=$(guard "$satex" query diagnostics -f "$doc" --stats --format json 2>"$stats")
   end=$(date +%s.%N)
-  lint=$(guard "$satex" lint -f "$doc" --format json 2>/dev/null)
+  lint=$(guard "$satex" lint --fail-on never -f "$doc" --format json 2>/dev/null)
   if ! jq -e . >/dev/null 2>&1 <<<"$out"; then out='[]'; complete=0; fi
   jq -e . >/dev/null 2>&1 <<<"$lint" || lint='[]'
   if jq -e --arg re "^($incomplete)\$" 'any(.[]; .code | test($re))' >/dev/null <<<"$out"; then complete=0; fi

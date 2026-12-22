@@ -1651,15 +1651,24 @@ pub fn workspace_symbols(analysis: &Analysis, query_text: &str) -> Vec<SymbolInf
 pub fn completion(analysis: &Analysis, doc: &Text, path: &str, position: Position) -> CompletionResponse {
     let mut out = completion_at(analysis, doc, path, position);
     // an item that loads a library (`data.load`, an arrow tip's): its load joins this file's list
-    // ([`crate::linter::shared::preamble_load`]); a file without a preamble gets none
+    // ([`crate::linter::fix::Edits::load`]); a file without a preamble gets none
     let (CompletionResponse::Array(items) | CompletionResponse::List(lsp_types::CompletionList { items, .. })) =
         &mut out;
+    let sources = crate::linter::fix::Sources::default();
+    sources.open(path, doc.body());
+    let edits = crate::linter::fix::Edits { analysis, sources: &sources };
     for it in items.iter_mut() {
         let Some(load) = it.data.as_ref().and_then(|d| d["load"].as_str()).map(str::to_string) else { continue };
         let Some((cmd, lib)) = crate::linter::shared::load_parts(&load) else { continue };
-        if let Ok(Some((at, new_text))) = crate::linter::shared::preamble_load(doc.body(), cmd, &[lib], "") {
-            let at = to_lsp(doc, doc.pos(at));
-            it.additional_text_edits = Some(vec![TextEdit { range: Range { start: at, end: at }, new_text }]);
+        let planned = edits.load(cmd, &[lib], "").unwrap_or_default();
+        let planned: Vec<TextEdit> = (planned.into_iter().filter(|e| e.path == path))
+            .map(|e| {
+                let at = to_lsp(doc, e.start);
+                TextEdit { range: Range { start: at, end: at }, new_text: e.replacement }
+            })
+            .collect();
+        if !planned.is_empty() {
+            it.additional_text_edits = Some(planned);
         }
     }
     out
@@ -1764,7 +1773,7 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
             let math = in_math(doc, pos, &analysis.settings.conventions.completion.math_environments);
             let (mut items, more) = command_items(analysis, file, pos, typed, math);
             // what a package not loaded yet would define, last (`\\tikz` before tikz is loaded)
-            let unloaded = unloaded_items(analysis, doc, typed, false);
+            let unloaded = unloaded_items(analysis, doc, path, typed, false);
             items.extend(unloaded.into_iter().map(|(i, _)| i));
             // In an argument TeX reads as a quantity, the names holding one
             // that fits come first.
@@ -1935,7 +1944,7 @@ fn typed_items(
                     it.filter_text.clone().unwrap_or_default()
                 })
             }
-            (Ty::Key(KeyKind::Environment), Some(arg)) => environment_items(analysis, doc, arg, after, pos),
+            (Ty::Key(KeyKind::Environment), Some(arg)) => environment_items(analysis, doc, path, arg, after, pos),
             (Ty::File(kind), _) if hit.file && !(hit.prefix.is_empty() && hit.suffix.is_empty()) => {
                 let ext = match kind {
                     crate::analysis::roles::FileKind::Sty
@@ -2085,7 +2094,14 @@ fn cite_items(analysis: &Analysis, typed: &str) -> Vec<CompletionItem> {
 
 /// The environments open at the `\begin`/`\end`, then every one defined at the cursor; after
 /// `\begin{` a snippet with its arguments and `\end`.
-fn environment_items(analysis: &Analysis, doc: &Text, arg: &Arg, after: &str, pos: Pos) -> Vec<CompletionItem> {
+fn environment_items(
+    analysis: &Analysis,
+    doc: &Text,
+    path: &str,
+    arg: &Arg,
+    after: &str,
+    pos: Pos,
+) -> Vec<CompletionItem> {
     let mut out = Vec::new();
     let open = open_environments(analysis, (pos.line, arg.col));
     let snippet = arg.cmd == "begin";
@@ -2130,7 +2146,7 @@ fn environment_items(analysis: &Analysis, doc: &Text, arg: &Arg, after: &str, po
         let before = &line[..crate::engine::source::byte_of_col(line, pos.col).min(line.len())];
         before.rsplit('{').next().unwrap_or_default().to_string()
     };
-    for (mut it, env) in unloaded_items(analysis, doc, &typed, true) {
+    for (mut it, env) in unloaded_items(analysis, doc, path, &typed, true) {
         if out.iter().any(|o| o.label == env) {
             continue;
         }
@@ -3277,7 +3293,13 @@ fn command_items(
 /// installation's index of what each package defines is the source, never a table. Under active tagging a
 /// package the tagging status calls incompatible is left out. `None` of them for fewer than
 /// `completion.unloaded_min` letters typed.
-fn unloaded_items(analysis: &Analysis, doc: &Text, typed: &str, env: bool) -> Vec<(CompletionItem, String)> {
+fn unloaded_items(
+    analysis: &Analysis,
+    doc: &Text,
+    path: &str,
+    typed: &str,
+    env: bool,
+) -> Vec<(CompletionItem, String)> {
     let cfg = &analysis.settings.conventions.completion;
     if typed.chars().count() < cfg.unloaded_min || cfg.unloaded == 0 {
         return Vec::new();
@@ -3334,7 +3356,7 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, typed: &str, env: bool) -> Ve
         .into_iter()
         .enumerate()
         .filter_map(|(i, (name, package))| {
-            let load = super::plugins::ensure_package(analysis, doc, &package, "").ok()??;
+            let load = super::plugins::ensure_package(analysis, doc, path, &package, "").ok()??;
             let kind = if env { CompletionItemKind::MODULE } else { CompletionItemKind::FUNCTION };
             let mut it = item(name.clone(), kind, Some(format!("(adds \\usepackage{{{package}}})")), 0);
             it.sort_text = Some(format!("~{i:04}{name}"));

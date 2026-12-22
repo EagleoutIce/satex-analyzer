@@ -940,7 +940,7 @@ fn raised_errors(report: &mut Report) {
             (Some(cause), _) => report.add_doubted(span, "", message, &cause),
             (None, Some(load)) => {
                 let begin = crate::linter::shared::document_start(analysis);
-                let edits = library_fix(&report.edits(), begin, &load)
+                let edits = library_fix(&report.edits(), &load)
                     .or_else(|| report.edits().insert_before(begin.unwrap_or(span), &load));
                 let fix = Fix::new(format!("add `{load}`, which declares it"), Applicability::Safe, edits);
                 report.add_fix(span, "", format!("{message} `{load}` declares it"), fix);
@@ -1947,19 +1947,8 @@ fn package_call_error(report: &mut Report) {
     }
 }
 
-/// The fix that loads `load` (`\\usetikzlibrary{calc}`) in the preamble of `begin`'s file: appended to its list, else a line
-/// before `\\begin{document}` ([`crate::linter::shared::preamble_load`]). None when it is listed already.
-fn library_fix(
-    edits: &super::fix::Edits,
-    begin: Option<crate::engine::tex::Span>,
-    load: &str,
-) -> Option<Vec<super::fix::Edit>> {
-    let (path, text) = edits.text(begin?.file)?;
+/// The fix that loads `load` (`\\usetikzlibrary{calc}`): [`super::fix::Edits::load`]. None where the run met no preamble.
+fn library_fix(edits: &super::fix::Edits, load: &str) -> Option<Vec<super::fix::Edit>> {
     let (cmd, lib) = crate::linter::shared::load_parts(load)?;
-    // loaded already: nothing to add, never a second load
-    let Some((at, replacement)) = crate::linter::shared::preamble_load(text.body(), cmd, &[lib], "").ok()? else {
-        return Some(Vec::new());
-    };
-    let start = text.pos(at);
-    Some(vec![super::fix::insert(path, start, replacement)])
+    edits.load(cmd, &[lib], "")
 }
