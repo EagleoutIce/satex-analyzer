@@ -257,18 +257,12 @@ fn every_format_places_a_finding_alike() {
             .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
-    // Windows paths come with either separator: compare both with `/`
-    // and a URI's path as `/C:/…`: compare both without the leading `/`
-    // and the folder as given or canonical: Windows' TEMP may be an 8.3 short name (`RUNNER~1`)
-    // where a format prints the long one
-    let form = |d: &std::path::Path| {
-        d.to_str().unwrap().replace('\\', "/").trim_start_matches("//?/").trim_start_matches('/').to_string()
-    };
-    let bases = [form(&dir), form(&dir.canonicalize().unwrap())];
+    // Every format names the file under the test's own folder, however it spells the path before it
+    // (`C:\\…`, `/C:/…`, an 8.3 short name, `\\?\\`): what follows that folder is the file.
+    let folder = format!("/{}/", dir.file_name().unwrap().to_str().unwrap());
     let rel = |p: &str| {
         let p = p.replace('\\', "/");
-        let p = p.strip_prefix("file://").unwrap_or(&p).trim_start_matches('/');
-        let p = bases.iter().find_map(|b| p.strip_prefix(b.as_str())).unwrap_or(p);
+        let p = p.rsplit_once(folder.as_str()).map_or(p.as_str(), |(_, rest)| rest);
         p.trim_start_matches(['/', '.']).trim_start_matches('/').to_string()
     };
     let text_of = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
@@ -609,4 +603,87 @@ fn a_file_ending_inside_an_argument_runs_none_of_it() {
             rows.iter().any(|r| r["message"].as_str().is_some_and(|m| m.contains("File ended while scanning use of")));
         assert!(said, "{tag}: {rows:?}");
     }
+}
+
+/// `satex lint` on `main.tex` in a fresh directory holding `files`, in `format`: the output text.
+fn lint_in(tag: &str, files: &[(&str, &str)], format: &str) -> String {
+    let dir = crate::support::tmp_root().join(format!("satex-place-{tag}-{format}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let out = crate::support::satex()
+        .args(["--no-config", "lint", "--format", format, "-f"])
+        .arg(dir.join("main.tex"))
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+const BIB_DOC: &str = "\\documentclass{article}\n\\begin{document}\n\\cite{good,bad}\n\\bibliographystyle{plain}\n\\bibliography{r}\n\\end{document}\n";
+const BIB: &str = "@article{good,\n  author = {A},\n  title = {T},\n  journal = {J},\n  year = {2020}\n}\n\
+                   @article{bad,\n  author = {B}\n  title = {X},\n  journal = {J},\n  year = {2021}\n}\n";
+
+/// Intuition: a finding about a database stands in the database, where the tool gives up, in every
+/// output format, and the citation that needs it is the related place. Pins the finding at the
+/// `\cite` line with the database's line only in the message (and two different numbers there).
+#[test]
+fn a_database_finding_stands_in_the_bib_file_in_every_format() {
+    if !crate::support::installed() {
+        return;
+    }
+    let files = [("main.tex", BIB_DOC), ("r.bib", BIB)];
+    // the title line: BibTeX expects the comma there, after the author's value
+    let gives_up = 9;
+    let json: Vec<serde_json::Value> = serde_json::from_str(&lint_in("bib", &files, "json")).unwrap();
+    let found = json.iter().find(|r| r["code"] == "malformed-bibliography-entry").expect("a finding");
+    assert_eq!((found["file"].as_str(), found["line"].as_u64()), (Some("r.bib"), Some(gives_up)), "{found}");
+    assert!(found["path"].as_str().unwrap().ends_with("r.bib"), "{found}");
+    let message = found["message"].as_str().unwrap();
+    assert!(!message.chars().any(|c| c.is_ascii_digit()), "no line number in the words: {message}");
+    let cite = &found["related"][0];
+    assert_eq!((cite["file"].as_str(), cite["line"].as_u64()), (Some("main.tex"), Some(3)), "{found}");
+    assert!(found["edits"][0]["path"].as_str().unwrap().ends_with("r.bib"), "{found}");
+
+    let sarif: serde_json::Value = serde_json::from_str(&lint_in("bib", &files, "sarif")).unwrap();
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    let result = results.iter().find(|r| r["ruleId"] == "C066").expect("a SARIF result");
+    let at = &result["locations"][0]["physicalLocation"];
+    assert!(at["artifactLocation"]["uri"].as_str().unwrap().ends_with("r.bib"), "{result}");
+    assert_eq!(at["region"]["startLine"], gives_up);
+    assert!(
+        result["relatedLocations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("main.tex")
+    );
+
+    let lsp: Vec<serde_json::Value> = serde_json::from_str(&lint_in("bib", &files, "lsp")).unwrap();
+    let file =
+        lsp.iter().find(|f| f["uri"].as_str().is_some_and(|u| u.ends_with("r.bib"))).expect("diagnostics of r.bib");
+    let diagnostic = &file["diagnostics"][0];
+    assert_eq!(diagnostic["range"]["start"]["line"], gives_up - 1, "{diagnostic}");
+    assert!(diagnostic["relatedInformation"][0]["location"]["uri"].as_str().unwrap().ends_with("main.tex"));
+
+    let text = lint_in("bib", &files, "text");
+    assert!(text.contains(&format!("r.bib:{gives_up}")), "{text}");
+}
+
+/// Intuition: an error raised by tokens stored earlier and run later stands where TeX stops, and the
+/// place the tokens were written is related, for every package error that quotes user text, with no
+/// package named. Pins the key's origin missing when `\PackageError` quotes a stored `\keys`.
+#[test]
+fn an_error_quoting_stored_text_names_where_it_was_written() {
+    if !crate::support::installed() {
+        return;
+    }
+    let main = "\\documentclass{article}\n\\begin{document}\n\\def\\keys{xlable}\n\\def\\run{\\PackageError{pkg}{\\keys}{}}\n\\run\n\\end{document}\n";
+    let json: Vec<serde_json::Value> = serde_json::from_str(&lint_in("stored", &[("main.tex", main)], "json")).unwrap();
+    let found = json.iter().find(|r| r["message"].as_str().is_some_and(|m| m.contains("xlable"))).expect("the error");
+    assert_eq!(found["line"], 5, "TeX stops at the call: {found}");
+    let lines: Vec<u64> = found["related"].as_array().unwrap().iter().map(|r| r["line"].as_u64().unwrap()).collect();
+    assert!(lines.contains(&3) && !lines.contains(&5), "{found}");
 }
