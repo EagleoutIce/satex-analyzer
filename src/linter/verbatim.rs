@@ -278,6 +278,9 @@ pub fn code(analysis: &Analysis, sources: &Sources) -> (Bodies, Bodies) {
             });
         }
     }
+    // An argument TeX scanned a number or length from is data, whatever it left over (`\cline{1-1,2-2}` sets `,2-2`).
+    let document = |file: FileId| crate::queries::query::origin(analysis, file) == "document";
+    out.inline.extend(crate::analysis::roles::scanned_arguments(analysis).iter().filter(|a| document(a.0)));
     (verbatim, Bodies::of(&out))
 }
 

@@ -2830,3 +2830,49 @@ fn a_word_the_document_ties_to_its_references_names_their_kind() {
     let english = run("english-tied", "See Section~\\ref{a}, Section \\ref{a}.").unwrap();
     assert!(english.is_empty(), "{english:?}");
 }
+
+/// The paragraphs `satex query typeset` shows for `source`, spaces collapsed.
+fn typeset_of(name: &str, source: &str) -> Vec<String> {
+    let doc = on_disk(name, source, true).expect("kernel");
+    let mut rows = Vec::new();
+    satex::queries::query::typeset_each(&doc.analysis, &mut |r| rows.push(r));
+    let text = |r: &satex::queries::query::Record| r["detail"].as_str().unwrap_or("").replace('·', "");
+    (rows.iter().filter(|r| r["kind"] == "paragraph"))
+        .map(|r| text(r).split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+/// Intuition: slot 39 of OT1 and T1 is `\textquoteright` (`\DeclareTextSymbol{\textquoteright}{OT1}{`\'}`), so an
+/// apostrophe is set as `’`, as pdflatex's text layer shows. The slot comes from the run's own declaration, which the
+/// old reading of the `.def` file could not parse (a `` `\' `` slot). Pins `It's` where pdflatex has `It’s`.
+#[test]
+fn an_apostrophe_is_set_as_the_closing_quote_in_every_encoding() {
+    for (name, preamble) in [("ot1", ""), ("t1", "\\usepackage[T1]{fontenc}\n")] {
+        let source =
+            format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\nIt's Peter's ok.\n\\end{{document}}\n");
+        assert_eq!(typeset_of(&format!("apostrophe-{name}"), &source), ["It’s Peter’s ok."], "{name}");
+    }
+}
+
+/// Intuition: a letter an encoding names (`ß`, `ä`) shows as that letter, however the document typed it: a command, an
+/// accent, or the UTF-8 character through inputenc. OT1 builds `ä` with `\accent`, T1 has the slot. Pins every spelling
+/// setting the same text under both encodings.
+#[test]
+fn sharp_s_and_umlauts_are_the_same_text_under_ot1_and_t1() {
+    for (name, preamble) in [("ot1", ""), ("t1", "\\usepackage[T1]{fontenc}\n")] {
+        for (i, typed) in ["Gr\\\"o\\ss e \\\"u", "Größe ü"].iter().enumerate() {
+            let source =
+                format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{typed}\n\\end{{document}}\n");
+            assert_eq!(typeset_of(&format!("umlaut-{name}{i}"), &source), ["Größe ü"], "{name}: {typed}");
+        }
+    }
+}
+
+/// Intuition: the argument of `\cline` is a column range `1-1,2-2`, a number to TeX, not prose. A hyphen between its
+/// numbers is no dash to correct. pdflatex sets the same text and says nothing. Pins a `wrong-dash` finding on `1-1`.
+#[test]
+fn a_typed_numeric_argument_is_code_to_the_prose_rules() {
+    let source = "\\documentclass{article}\n\\begin{document}\n\\begin{tabular}{|c|c|}\\hline a&b\\\\\\cline{1-1,2-2} c&d\\\\\\hline\\end{tabular}\n\\end{document}\n";
+    let doc = on_disk("cline", source, true).expect("kernel");
+    assert_eq!(findings(&doc.analysis, "wrong-dash"), Vec::<String>::new());
+}

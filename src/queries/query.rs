@@ -1387,37 +1387,25 @@ pub(crate) fn environments(analysis: &Analysis) -> Vec<(Span, Span, String)> {
 fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
     let text = &analysis.facts.text;
     let mut fonts = crate::plugins::typeset::Fonts::of(analysis);
-    let slots = encoding_slots(analysis);
-    // per font state: its encoding's slots, and whether the font sets OT1's dashes where cmr does
-    let layouts: Vec<_> = (analysis.font_states.iter())
-        .map(|s| (slots.get(&*s.encoding), &*s.encoding != "OT1" || sets_dashes(&mut fonts, s.font)))
-        .collect();
-    let shown = |c: char, spot: &crate::analysis::facts::Spot| {
-        // glue, no slot of the font
-        if c == ' ' {
-            return c;
-        }
-        let layout = layouts.get(usize::from(spot.font_state)).filter(|(_, dashes)| *dashes || c < ' ');
-        let Some(slots) = layout.and_then(|(slots, _)| slots.as_ref()) else { return c };
-        match c {
-            // slot 32 ([`Machine::note_char`]): where the encoding names no symbol, OT1's stroke of `ł`
-            '\u{2423}' => slots.symbols.get(&32).copied().unwrap_or(NOTE_OPEN),
-            c => slots.symbols.get(&(c as u32)).copied().unwrap_or(c),
-        }
-    };
+    let glyphs = Glyphs::with(analysis, &mut fonts);
+    let shown = |c: char, spot: &crate::analysis::facts::Spot| glyphs.char(spot.font_state, c);
     let mut out: Vec<String> = text.chars.chars().zip(&text.at).map(|(c, spot)| public(shown(c, spot))).collect();
     for &(at, accent) in &text.accents {
         let Some(spot) = text.at.get(at as usize) else { continue };
-        if let Some((slots, _)) = layouts.get(usize::from(spot.font_state))
-            && let Some(accented) = slots.as_ref().and_then(|s| s.accented(accent, &out[at as usize]))
-        {
+        if let Some(accented) = glyphs.slots(spot.font_state).and_then(|s| s.accented(accent, &out[at as usize])) {
             out[at as usize] = accented;
         }
     }
     for at in text.taken() {
         out[at as usize].clear();
     }
-    let mut seq: Vec<String> = out.clone();
+    // the characters as typed: ligatures join slots, not what they show
+    let mut seq: Vec<String> = text
+        .chars
+        .chars()
+        .zip(&out)
+        .map(|(c, shown)| if shown.is_empty() { String::new() } else { c.to_string() })
+        .collect();
     let mut held: Option<(usize, u32)> = None;
     // A native font's TECkit mapping (`tex-text`): its runs of characters and what replaces each.
     let base = crate::project::paths::dir_of(std::path::Path::new(analysis.file_name(analysis.main_file)));
@@ -1488,28 +1476,81 @@ fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
     (out, joined)
 }
 
-/// Whether a font joins `--` into slot 123: an OT1 font laid out as cmr, with `{`, `|` and `\\` a
-/// dash, a dash and a quote. cmtt has the characters themselves there (fntguide § 4.2).
+/// Whether a font lays its slots out as its encoding says: it joins `--` into a dash (cmr: slot 123), with `{`, `|` and `\\`
+/// a dash, a dash and a quote. cmtt has the characters themselves there (fntguide § 4.2). Without metrics the encoding
+/// is all there is to go by.
 fn sets_dashes(fonts: &mut crate::plugins::typeset::Fonts, font: u16) -> bool {
     use crate::engine::tfm::LigKern;
     let hyphen = u32::from('-');
-    (fonts.metrics(font))
-        .is_some_and(|(m, size)| matches!(m.lig_kern(hyphen, hyphen, size), Some(LigKern::Lig { char: 123, .. })))
+    (fonts.metrics(font)).is_none_or(|(m, size)| matches!(m.lig_kern(hyphen, hyphen, size), Some(LigKern::Lig { .. })))
 }
 
-/// What an 8-bit font encoding's slots stand for.
+/// What each character set in each font state of the run shows: the slot its font's encoding gives it.
+pub(crate) struct Glyphs {
+    encodings: HashMap<String, Slots>,
+    /// Per font state: its encoding, and whether its font lays the slots out as cmr does (it joins `--` into slot 123),
+    /// so that a printable ASCII slot holds the symbol the encoding names, not the character itself (cmtt).
+    states: Vec<(String, bool)>,
+}
+
+impl Glyphs {
+    pub(crate) fn of(analysis: &Analysis) -> Glyphs {
+        Glyphs::with(analysis, &mut crate::plugins::typeset::Fonts::of(analysis))
+    }
+
+    fn with(analysis: &Analysis, fonts: &mut crate::plugins::typeset::Fonts) -> Glyphs {
+        let states =
+            (analysis.font_states.iter()).map(|s| (s.encoding.to_string(), sets_dashes(fonts, s.font))).collect();
+        Glyphs { encodings: encoding_slots(analysis), states }
+    }
+
+    fn slots(&self, state: u16) -> Option<&Slots> {
+        self.encodings.get(&self.states.get(usize::from(state))?.0)
+    }
+
+    /// `base` under the accent in slot `accent` of the font state `state` ([`Slots::accented`]).
+    pub(crate) fn accented(&self, state: u16, accent: u16, base: &str) -> Option<String> {
+        self.slots(state)?.accented(accent, base)
+    }
+
+    /// What `c`, a slot of the font state `state`, shows. Glue is no slot, and slot 32 is `\u{2423}`
+    /// ([`Machine::note_char`]): where the encoding names no symbol, OT1's stroke of `ł`.
+    pub(crate) fn char(&self, state: u16, c: char) -> char {
+        let joins = self.states.get(usize::from(state)).is_some_and(|s| s.1);
+        match self.slots(state) {
+            _ if c == ' ' => c,
+            Some(slots) if joins || c < ' ' || !c.is_ascii() => match c {
+                '\u{2423}' => slots.symbols.get(&32).copied().unwrap_or(NOTE_OPEN),
+                c => slots.decode(c),
+            },
+            _ => c,
+        }
+    }
+}
+
+/// What an 8-bit font encoding's slots stand for, read from the run's own declarations: `\DeclareTextSymbol` made
+/// `\<enc>\<command>` a `\chardef` of the slot, `\DeclareTextAccent` an `\add@accent{slot}` macro, `\DeclareTextComposite`
+/// `\<enc>\<accent>-<base>` a one-character macro, and `\DeclareUnicodeCharacter` (inputenc) `\u8:<bytes>` an
+/// `\IeC{<command>}`, which says what Unicode character a command stands for. There is no second reading of the
+/// `.def` files.
 pub(crate) struct Slots {
+    /// What each slot sets, for the commands whose character the run declared.
     symbols: HashMap<u32, char>,
     /// The accent command whose accent a slot holds (`\"`).
     accents: HashMap<u32, String>,
-    unicode: std::rc::Rc<Unicode>,
+    /// Slots of accent-and-base composites, and the character each stands for.
+    composed: HashMap<u32, char>,
+    /// The character an accent command makes of a base (`\"` and `u` make `ü`).
+    unicode: std::rc::Rc<HashMap<(String, String), char>>,
+    /// The command each character is the symbol of (`ı` is `\\i`), for a composite over a command's base.
+    commands: std::rc::Rc<HashMap<char, String>>,
 }
 
 impl Slots {
-    /// What slot `c` of this encoding sets, from the run's own `\DeclareTextSymbol`s: its symbol, else the slot
-    /// itself where it is ASCII, else unknown (`U+FFFD`), never the Latin-1 character of the same number.
+    /// What slot `c` of this encoding sets: its symbol, else the slot itself where it is ASCII, else unknown
+    /// (`U+FFFD`), never the Latin-1 character of the same number.
     pub(crate) fn decode(&self, c: char) -> char {
-        match self.symbols.get(&(c as u32)) {
+        match self.symbols.get(&(c as u32)).or_else(|| self.composed.get(&(c as u32))) {
             Some(&shown) => shown,
             None if c.is_ascii() => c,
             None => '\u{FFFD}',
@@ -1519,98 +1560,104 @@ impl Slots {
     /// `base` under the accent in slot `accent`: the composed character, else the two in a row.
     pub(crate) fn accented(&self, accent: u16, base: &str) -> Option<String> {
         let command = self.accents.get(&u32::from(accent))?;
-        match self.unicode.composites.get(&(command.clone(), base.to_string())) {
-            Some(c) => Some(c.to_string()),
-            None => Some(format!("{base}{}", self.unicode.accents.get(command)?)),
-        }
+        let spelled = base.chars().next().and_then(|c| self.commands.get(&c)).map(|c| format!("\\{c}"));
+        let key = |base: String| self.unicode.get(&(command.clone(), base));
+        Some(key(base.to_string()).or_else(|| key(spelled?))?.to_string())
     }
 }
 
-/// What `tuenc.def` says each text command stands for in Unicode.
-struct Unicode {
-    symbols: HashMap<String, char>,
-    /// The combining character of each accent command.
-    accents: HashMap<String, char>,
-    /// The character an accent command makes of a base.
-    composites: HashMap<(String, String), char>,
-}
-
-impl Unicode {
-    /// `\DeclareUnicodeSymbol` and its kin, before 2020 `\DeclareTextSymbol` with `\UnicodeEncodingName`.
-    fn of(tuenc: &str) -> Unicode {
-        let point = |hex: &str| char::from_u32(u32::from_str_radix(hex, 16).ok()?);
-        let one = |kind: &str, name: &str| -> HashMap<String, char> {
-            let code = regex::Regex::new(&format!(
-                r#"\\Declare(?:Unicode|Text){kind}\{{\\({name})\}}\s*(?:\\UnicodeEncodingName\s*)?\{{"([0-9A-Fa-f]+)\}}"#
-            ));
-            let code = code.expect("tuenc regex");
-            code.captures_iter(tuenc).filter_map(|c| Some((c[1].to_string(), point(&c[2])?))).collect()
-        };
-        let symbols = one("Symbol", r"\w+");
-        let composite = regex::Regex::new(
-            r#"\\DeclareUnicodeComposite\{\\([^}]+)\}\s*(?:\{([^}]*)\}|(\\\w+)\s*)\{"([0-9A-Fa-f]+)\}"#,
-        )
-        .expect("composite regex");
-        let composites = composite
-            .captures_iter(tuenc)
-            .filter_map(|c| {
-                // `{i}` or `\i `
-                let of = c.get(2).or(c.get(3))?.as_str();
-                Some(((c[1].to_string(), base(&symbols, of)?), point(&c[4])?))
-            })
-            .collect();
-        Unicode { accents: one("Accent", "[^}]+"), composites, symbols }
-    }
-}
-
-/// The base character an encoding file names: itself, or a symbol's command (`\i`).
-fn base(symbols: &HashMap<String, char>, name: &str) -> Option<String> {
-    match name.strip_prefix('\\') {
-        Some(command) => symbols.get(command).map(char::to_string),
-        None => Some(name.to_string()),
-    }
-}
-
-/// Per font encoding of the run (`OMS`), what its slots stand for: `\DeclareTextSymbol`, `\DeclareTextAccent`
-/// and `\DeclareTextComposite` in the encoding's `.def` file name the commands, `tuenc.def` their characters.
-/// `\{` sets slot 102 of an OMS font, which is `{`, not `f`.
+/// Per font encoding of the run (`OMS`), what its slots stand for. `\{` sets slot 102 of an OMS font, which is `{`, not `f`.
 pub(crate) fn encoding_slots(analysis: &Analysis) -> HashMap<String, Slots> {
-    let roots = &analysis.distribution.roots;
-    let read =
-        |name: &str| crate::caches::distribution::tex_file(roots, name).and_then(|p| std::fs::read_to_string(p).ok());
+    use crate::engine::tex::{Meaning, Sym, Tok};
     let mut out = HashMap::default();
     let encodings: std::collections::BTreeSet<&str> =
         analysis.font_states.iter().map(|s| &*s.encoding).filter(|e| !e.is_empty() && *e != "TU").collect();
     if encodings.is_empty() {
         return out;
     }
-    let Some(unicode) = read("tuenc.def") else { return out };
-    let unicode = std::rc::Rc::new(Unicode::of(&unicode));
-    let slot = |n: &str| match n.as_bytes()[0] {
-        b'"' => u32::from_str_radix(&n[1..], 16).ok(),
-        b'\'' => u32::from_str_radix(&n[1..], 8).ok(),
-        _ => n.parse().ok(),
+    let names = analysis.interner.names();
+    let name = |s: Sym| analysis.interner.name(s);
+    let body = |i: usize| match analysis.env.meaning(Sym(i as u32)) {
+        Meaning::Macro(m) => Some(m),
+        _ => None,
     };
+    // `\u8:<bytes>`: the character, and the command or accent and base its `\IeC` makes it of
+    let mut unicode: HashMap<(String, String), char> = HashMap::default();
+    let mut command_char: HashMap<String, char> = HashMap::default();
+    for (i, n) in names.iter().enumerate().filter(|(_, n)| n.starts_with("u8:")) {
+        let bytes: Vec<u8> = n[3..].chars().filter_map(|c| u8::try_from(u32::from(c)).ok()).collect();
+        let Some(c) = std::str::from_utf8(&bytes).ok().and_then(|s| s.chars().next()) else { continue };
+        let Some(m) = body(i) else { continue };
+        let mut parts: Vec<String> = Vec::new();
+        // `\@tabacckludge'` is how the kernel spells `\'` where tabbing may redefine it
+        let mut kludge = false;
+        for t in m.replacement_text.iter() {
+            match t.tok {
+                Tok::Cs(s) if name(s) == "IeC" => {}
+                Tok::Cs(s) if name(s) == "@tabacckludge" => kludge = true,
+                Tok::Chr(c, _) if std::mem::take(&mut kludge) => parts.push(format!("\\{c}")),
+                Tok::Cs(s) => parts.push(format!("\\{}", name(s))),
+                Tok::Chr('{' | '}', _) => {}
+                Tok::Chr(c, _) => parts.push(c.to_string()),
+                Tok::Param(_) => parts.clear(),
+            }
+        }
+        match &parts[..] {
+            [command] => _ = command_char.entry(command[1..].to_string()).or_insert(c),
+            [accent, base] => _ = unicode.insert((accent[1..].to_string(), base.clone()), c),
+            _ => {}
+        }
+    }
+    let (unicode, commands) = (
+        std::rc::Rc::new(unicode),
+        std::rc::Rc::new(command_char.iter().map(|(command, c)| (*c, command.clone())).collect::<HashMap<_, _>>()),
+    );
     for encoding in encodings {
-        let Some(def) = read(&format!("{}enc.def", encoding.to_lowercase())) else { continue };
-        // the command, a composite's base and the slot
-        let rows = |kind: &str| -> Vec<(String, Option<String>, u32)> {
-            let row = regex::Regex::new(&format!(
-                r#"\\DeclareText{kind}\{{\\([^}}]+)\}}\s*\{{{}\}}\s*(?:\{{([^}}]*)\}})?\{{(\d+|"[0-9A-Fa-f]+|'[0-7]+)\}}"#,
-                regex::escape(encoding)
-            ))
-            .expect("slot regex");
-            row.captures_iter(&def)
-                .filter_map(|c| Some((c[1].to_string(), c.get(2).map(|b| b.as_str().to_string()), slot(&c[3])?)))
-                .collect()
-        };
-        let composed = |(command, of, slot): (String, Option<String>, u32)| {
-            Some((slot, *unicode.composites.get(&(command, base(&unicode.symbols, &of?)?))?))
-        };
-        let mut symbols: HashMap<u32, char> = rows("Composite").into_iter().filter_map(composed).collect();
-        symbols.extend(rows("Symbol").into_iter().filter_map(|(c, _, slot)| Some((slot, *unicode.symbols.get(&c)?))));
-        let accents = rows("Accent").into_iter().map(|(command, _, slot)| (slot, command)).collect();
-        out.insert(encoding.to_string(), Slots { symbols, accents, unicode: unicode.clone() });
+        let (prefix, composite) = (format!("{encoding}\\"), format!("\\{encoding}\\"));
+        let (mut symbols, mut accents, mut composed): (HashMap<u32, char>, HashMap<u32, String>, HashMap<u32, char>) =
+            Default::default();
+        for (i, n) in names.iter().enumerate() {
+            if let Some(command) = n.strip_prefix(&prefix) {
+                match analysis.env.meaning(Sym(i as u32)) {
+                    Meaning::Register(kind, slot) if kind.is_constant() => {
+                        if let Some(&c) = command_char.get(command) {
+                            symbols.insert(u32::from(slot), c);
+                        }
+                    }
+                    // `\add@accent{<slot>}` after the composite lookup
+                    Meaning::Macro(m) => {
+                        let toks: Vec<_> = m.replacement_text.iter().map(|t| t.tok).collect();
+                        let at = toks.iter().position(|t| matches!(t, Tok::Cs(s) if name(*s) == "add@accent"));
+                        let digits: String = (at.map(|a| &toks[a + 1..]).unwrap_or_default().iter())
+                            .skip(1)
+                            .map_while(|t| match t {
+                                Tok::Chr(d, _) if d.is_ascii_digit() => Some(*d),
+                                _ => None,
+                            })
+                            .collect();
+                        if let Ok(slot) = digits.parse() {
+                            accents.insert(slot, command.to_string());
+                        }
+                    }
+                    _ => {}
+                }
+            } else if let Some((accent, base)) = n.strip_prefix(&composite).and_then(|r| r.split_once('-')) {
+                // a one-character macro: the composite's slot
+                let base = base.to_string();
+                let letter =
+                    body(i).and_then(|m| match m.replacement_text.iter().map(|t| t.tok).collect::<Vec<_>>()[..] {
+                        [Tok::Chr(slot, _)] => Some(slot),
+                        _ => None,
+                    });
+                if let (Some(slot), Some(&c)) = (letter, unicode.get(&(accent.to_string(), base))) {
+                    composed.insert(slot as u32, c);
+                }
+            }
+        }
+        out.insert(
+            encoding.to_string(),
+            Slots { symbols, accents, composed, unicode: unicode.clone(), commands: commands.clone() },
+        );
     }
     out
 }
@@ -7689,20 +7736,6 @@ pub(crate) fn defined_at(analysis: &Analysis, sym: Sym) -> Span {
 
 #[cfg(test)]
 mod tests {
-    /// `tuenc.def` names a symbol's code point both ways: TeX Live 2019's
-    /// `\DeclareTextSymbol` with `\UnicodeEncodingName` and the later
-    /// `\DeclareUnicodeSymbol`. Pins `\{` read as OMS slot 102, `f`, where
-    /// only the later form was read.
-    #[test]
-    fn both_forms_of_a_unicode_symbol_give_its_code_point() {
-        let old = r#"\DeclareTextSymbol{\textbraceleft}       \UnicodeEncodingName{"007B}"#;
-        let new = r#"\DeclareUnicodeSymbol{\textbraceright}{"007D}"#;
-        let text = format!("{old}\n{new}");
-        let points = super::Unicode::of(&text).symbols;
-        assert_eq!(points.get("textbraceleft"), Some(&'{'));
-        assert_eq!(points.get("textbraceright"), Some(&'}'));
-    }
-
     /// A name is written with or without its backslash in a filter: `name=twice` and `name~^twi` find
     /// `\twice`, as the table shows it. Pins an empty answer for the spelling without the backslash.
     #[test]

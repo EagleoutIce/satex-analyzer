@@ -636,7 +636,7 @@ type Typed = Vec<(String, usize, Ty, bool)>;
 /// the braced argument of the command its source text stands in. A
 /// definition's body is no argument (`\def\x{…}`), and a name the run
 /// left a register or constant is no command (`\setlength\x{…}`).
-fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>) {
+fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
     // Each file's text and where its lines start.
     let mut texts: crate::fixed::HashMap<crate::engine::tex::FileId, Option<(String, Vec<usize>)>> = Default::default();
     // Asked once per file, not per definition: a path walk and a file test each.
@@ -673,6 +673,7 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>) {
         }
     }
     let mut values = Vec::new();
+    let mut scanned = Vec::new();
     // in span order: the table's own order is its hash's
     let mut typed: Vec<_> = analysis.facts.types.iter().collect();
     typed.sort_unstable_by_key(|(at, _)| **at);
@@ -688,6 +689,10 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>) {
             Some(env) if arg > 0 => (env, arg - 1),
             _ => (cmd, arg),
         };
+        if !optional && matches!(ty, Ty::Number | Ty::Dimen | Ty::Glue | Ty::MuGlue | Ty::Quantity) {
+            let (_, lines) = texts.get(&at.file).and_then(Option::as_ref).expect("read");
+            scanned.extend(group_columns(text, lines, at.file, open));
+        }
         let first = text.len() - text[open + 1..].trim_start().len();
         let Some(sym) = analysis.interner.lookup(cmd) else { continue };
         let meaning = analysis.env.meaning(sym);
@@ -697,8 +702,44 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>) {
             out.push((cmd.to_string(), arg, *ty, optional));
         }
     }
-    (out, values)
+    scanned.sort_unstable();
+    scanned.dedup();
+    (out, values, scanned)
 }
+
+/// Where an argument TeX scanned a number or length from stands: the brace group opening at byte `open` of `text`,
+/// per line, as file, line and the columns it covers. What the scan left over (`,2-2` of `\\cline{1-1,2-2}`) is data too.
+fn group_columns(text: &str, lines: &[usize], file: crate::engine::tex::FileId, open: usize) -> Vec<Scanned> {
+    let b = text.as_bytes();
+    let (mut depth, mut close) = (0, text.len());
+    for (i, c) in b.iter().enumerate().skip(open) {
+        match c {
+            b'{' if i == 0 || b[i - 1] != b'\\' => depth += 1,
+            b'}' if b[i - 1] != b'\\' => depth -= 1,
+            // an argument does not span a paragraph
+            b'\n' if b.get(i + 1) == Some(&b'\n') => return Vec::new(),
+            _ => {}
+        }
+        if depth == 0 {
+            close = i;
+            break;
+        }
+    }
+    let line_of = |byte: usize| lines.partition_point(|&start| start <= byte);
+    (line_of(open)..=line_of(close))
+        .map(|line| {
+            let start = lines[line - 1];
+            let text_line = text[start..].lines().next().unwrap_or("");
+            let from = if start <= open { open + 1 } else { start };
+            let to = close.min(start + text_line.len());
+            let col = |byte: usize| crate::engine::source::col_of_byte(text_line, byte - start);
+            (file, line as u32, col(from.min(to)), col(to))
+        })
+        .collect()
+}
+
+/// A column range of one line: file, line, first column, column after the last.
+pub type Scanned = (crate::engine::tex::FileId, u32, u32, u32);
 
 /// The environment a `\begin` at `cmd` (a slice of `text`) opens.
 fn environment<'a>(text: &'a str, cmd: &str) -> Option<&'a str> {
@@ -832,6 +873,8 @@ pub struct Sources {
     /// Each key whose value in a key list the run typed, with the type.
     values: Vec<(String, Ty)>,
     calls: Vec<Call>,
+    /// The arguments TeX scanned a number or length from ([`group_columns`]).
+    scanned: Vec<Scanned>,
 }
 
 /// An occurrence or a load: its key and kind, and the line from the `\` of
@@ -843,10 +886,15 @@ struct Call {
     kind: RoleKind,
 }
 
+/// The source columns of the arguments TeX scanned a number or length from, which hold data, not prose.
+pub fn scanned_arguments(analysis: &Analysis) -> &[Scanned] {
+    &sources(analysis).scanned
+}
+
 fn sources(analysis: &Analysis) -> &Sources {
     analysis.role_sources.get_or_init(|| {
-        let (typed, values) = typed(analysis);
-        Sources { typed, values, calls: calls(analysis) }
+        let (typed, values, scanned) = typed(analysis);
+        Sources { typed, values, scanned, calls: calls(analysis) }
     })
 }
 

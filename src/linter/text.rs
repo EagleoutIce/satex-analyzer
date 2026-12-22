@@ -43,8 +43,8 @@ pub struct View<'a> {
     /// The first character the run set at each source position. Built on first use.
     at_span: OnceCell<HashMap<Span, usize>>,
     analysis: &'a Analysis,
-    /// What each font encoding of the run makes of its slots. Built on first use.
-    slots: OnceCell<HashMap<String, crate::queries::query::Slots>>,
+    /// What each font state of the run makes of its slots. Built on first use.
+    glyphs: OnceCell<crate::queries::query::Glyphs>,
 }
 
 impl<'a> View<'a> {
@@ -84,7 +84,7 @@ impl<'a> View<'a> {
             expansions: &analysis.facts.expansions,
             at_span: OnceCell::new(),
             analysis,
-            slots: OnceCell::new(),
+            glyphs: OnceCell::new(),
         }
     }
 
@@ -358,21 +358,15 @@ impl<'a> View<'a> {
     /// The characters of `range` as the reader sees them: each slot of an 8-bit font read through the encoding the
     /// run loaded for it (T1 slot 255 is `ß`, not Latin-1 `ÿ`). For messages; matching works on [`View::chars`].
     pub fn shown(&self, range: std::ops::Range<usize>) -> String {
-        let slots = self.slots.get_or_init(|| crate::queries::query::encoding_slots(self.analysis));
+        let glyphs = self.glyphs.get_or_init(|| crate::queries::query::Glyphs::of(self.analysis));
         range
             .filter_map(|i| {
-                let c = self.char_at(i)?;
-                let encoding = self.font(i).map(|f| &*f.encoding);
-                let slots = encoding.and_then(|e| slots.get(e));
-                // OT1's slots stay as typed: its dashes and quotes sit where the font's ligatures read them
-                let c = match slots.filter(|_| encoding != Some("OT1")) {
-                    Some(slots) if c != ' ' => slots.decode(c),
-                    _ => c,
-                };
+                let (state, c) = (self.spot(i)?.font_state, self.char_at(i)?);
+                let c = glyphs.char(state, c);
                 // a letter `\accent` built (OT1's `ü`) reads as the one letter it shows
                 let accents = &self.text.accents;
                 let accent = accents.binary_search_by_key(&(i as u32), |a| a.0).ok().map(|k| accents[k].1);
-                Some(accent.zip(slots).and_then(|(a, s)| s.accented(a, &c.to_string())).unwrap_or(c.to_string()))
+                Some(accent.and_then(|a| glyphs.accented(state, a, &c.to_string())).unwrap_or(c.to_string()))
             })
             .collect()
     }
