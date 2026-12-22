@@ -4,6 +4,7 @@
 
 A document that runs on this machine's TeX Live may fail on an older or newer one. `\NewDocumentCommand` is in the kernel only since 2020. A package option may be new, or a package may be gone.
 SaTeX answers this for many TeX Live releases at once, without a TeX run per release. It asks a database built offline from real TeX Live trees.
+Two lint rules ask it. `texlive-compat` checks what a document or package uses. `texlive-name-clash` names, for a package or class analyzed alone, the other files that define the same names.
 
 ## What it holds
 

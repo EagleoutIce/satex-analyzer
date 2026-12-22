@@ -765,6 +765,8 @@ A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) list
 
 `texlive.private` (default `false`): Check internal names too (`\@…`, `\__…`).
 
+`texlive.clash_files` (default `3`): How many other definers a `texlive-name-clash` finding names, most loaded first.
+
 ## Search paths
 
 `TEXINPUTS` and `BIBINPUTS` (plus `BSTINPUTS`, `TFMFONTS`, `ENCFONTS`, passed on to `kpsewhich`) come from, first wins: the environment, the `latexmkrc` (`ensure_path`, `$ENV{…}`), the Makefile (`export`, inline), then `paths.*` in `satex.yaml`. kpathsea syntax applies (`:`, `//`, an empty component for the default). Relative entries resolve against the build's directory. `satex --version` shows each value and its source.

@@ -426,6 +426,11 @@ impl Exports {
         })
     }
 
+    /// How many files load the file named `file` (`x.sty`), directly or through others; 0 for one not indexed.
+    pub fn users_of(&self, file: &str) -> usize {
+        self.position().get(file).map_or(0, |&f| self.users(f))
+    }
+
     /// How many files load `file`, directly or through others.
     fn users(&self, file: u32) -> usize {
         let (loaded_by, mut seen, mut queue) = (self.loaded_by(), HashSet::default(), vec![file]);

@@ -350,3 +350,148 @@ fn compat_names_the_asked_years_the_database_lacks() {
     let full = (2019..=2026).fold(Mem::new(), |m, y| m.version(y, &format!("{y}-11-01"))).build();
     assert!(satex::queries::compat::absent(&analysis, &full).unwrap().is_empty());
 }
+
+/// A package analyzed alone, as `satex lint -f name` runs it: written to disk, so the run loads it
+/// from a document made for it, with the profile its extension gives.
+fn package(source: &str, name: &str) -> satex::analysis::machine::Analysis {
+    let dir = crate::support::scratch_dir(
+        crate::support::tmp_root().join(format!("texlive-alone-{name}-{:?}", std::thread::current().id())),
+    );
+    let path = dir.join(name);
+    std::fs::write(&path, source).unwrap();
+    let mut cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    cfg.apply_profile(satex::project::config::Profile::Package).unwrap();
+    let analysis = Machine::analyze(source, Some(&path), &cfg);
+    assert!(analysis.files.iter().any(|f| f.path.starts_with('<')), "no document made around {name}");
+    analysis
+}
+
+/// Every release of `db` settled in full: no unsettled file can hide another definer.
+fn settled(db: Mem) -> Mem {
+    [2019, 2022, 2025].into_iter().fold(db, |db, y| db.runs(y, satex::tlver::Runs { settled: 1, ..Default::default() }))
+}
+
+/// `(severity, message)` of each `texlive-name-clash` finding.
+fn clashes(analysis: &satex::analysis::machine::Analysis, db: Option<&Db>) -> Vec<(String, String)> {
+    satex::linter::texlive::clashes(analysis, db.map(|d| d as &dyn TlDb))
+        .into_iter()
+        .map(|c| (format!("{:?}", c.severity), c.message))
+        .collect()
+}
+
+const AUTHOR: &str = "\\ProvidesPackage{authorpkg}[2026/01/01]\n\
+    \\newcommand\\openbox{x}\n\
+    \\def\\SI#1#2{#1#2}\n\
+    \\providecommand\\rowcolor[1]{}\n\
+    \\newenvironment{comment}{}{}\n\
+    \\def\\authorpkgonly{}\n\
+    \\def\\maketitle{}\n";
+
+/// Intuition: an author linting a package alone must learn which TeX Live files define the same
+/// names, before a user co-loads them. A `\newcommand` here refuses a name another file made
+/// (error), a file whose definition tests the name refuses ours (error), two blind definitions
+/// silently keep the last (warning), and the database not knowing how the other defines it is said.
+/// A name the package redefines (the kernel's `\maketitle`), one no other file has, and the
+/// package's own file in the database are no clash. Pins: `satex lint -f pkg.sty` said "no findings".
+#[test]
+fn a_package_alone_names_the_other_definers_of_its_names() {
+    let test = satex::tlver::Flags::TEST;
+    let db = settled(releases())
+        .name("\\openbox", "tex/latex/alpha/alpha.sty", NameKind::Macro, &[2019, 2022, 2025])
+        .name("\\SI", "tex/latex/beta/beta.sty", NameKind::Macro, &[2019, 2022, 2025])
+        .flagged("\\rowcolor", "tex/latex/gamma/gamma.sty", NameKind::Macro, test, &[2019, 2022, 2025])
+        .flagged("\\comment", "tex/latex/delta/delta.sty", NameKind::Macro, satex::tlver::Flags::BLIND, &[2022, 2025])
+        .name("\\endcomment", "tex/latex/delta/delta.sty", NameKind::Macro, &[2022, 2025])
+        .name("\\authorpkgonly", "tex/latex/authorpkg/authorpkg.sty", NameKind::Macro, &[2025])
+        .name("\\maketitle", "tex/latex/epsilon/epsilon.sty", NameKind::Macro, &[2019, 2022, 2025])
+        .build();
+    let found = clashes(&package(AUTHOR, "authorpkg.sty"), Some(&db));
+    assert_eq!(
+        found,
+        [
+            (
+                "Error".into(),
+                "`\\openbox` is also defined by alpha.sty: loading one of them first stops `\\newcommand` here with \"already defined\" (how they define it is not recorded)".into()
+            ),
+            ("Warning".into(), "`\\SI` is also defined by beta.sty: the file loaded last wins (how they define it is not recorded)".into()),
+            (
+                "Error".into(),
+                "`\\rowcolor` is also defined by gamma.sty: their definition tests the name, so loaded after this package it raises \"already defined\" or keeps this one".into()
+            ),
+            (
+                "Error".into(),
+                "environment `comment` is also defined by delta.sty (TeX Live 2022, 2025): loading one of them first stops `\\newenvironment` here with \"already defined\"".into()
+            ),
+        ] as [(String, String); 4]
+    );
+}
+
+/// Intuition: a finding names a bounded list of other definers, so a name dozens of files share
+/// stays one readable line; the rest is counted, never dropped silently. Without an index of how
+/// often each file is loaded (these files are not installed) the order is by name.
+#[test]
+fn a_clash_names_a_bounded_list_of_definers() {
+    let mut db = settled(releases());
+    for f in ["e", "d", "c", "b", "a"] {
+        db = db.name("\\shared", &format!("tex/latex/{f}x/{f}x.sty"), NameKind::Macro, &[2025]);
+    }
+    let found = clashes(&package("\\def\\shared{}\n", "boundpkg.sty"), Some(&db.build()));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].1.starts_with("`\\shared` is also defined by ax.sty, bx.sty, cx.sty and 2 more (TeX Live 2025):"),
+        "{found:?}"
+    );
+}
+
+/// Intuition: no database, or one whose extraction did not settle a release, must never read as
+/// "no clash": the first is one info, the second names the releases a missing file may hide in.
+#[test]
+fn a_missing_or_partial_database_is_said() {
+    let analysis = package(AUTHOR, "authorpkg.sty");
+    assert_eq!(
+        clashes(&analysis, None),
+        [("Info".into(), "no TeX Live version database: 5 names unchecked for clashes".into())]
+    );
+    let partial = satex::tlver::Runs { settled: 1, failed: vec![(0, "stopped".into())], ..Default::default() };
+    let db = releases()
+        .runs(2019, partial)
+        .runs(2022, satex::tlver::Runs::default())
+        .runs(2025, satex::tlver::Runs::default())
+        .build();
+    assert_eq!(
+        clashes(&analysis, Some(&db)),
+        [(
+            "Info".into(),
+            "5 names checked against a partial database for TeX Live 2019: files it did not settle may define them too"
+                .into()
+        )]
+    );
+}
+
+/// Intuition: the rule is for package and class authors; a document defining a name a package
+/// also has is the document's own business (`already-defined` covers a real refusal).
+#[test]
+fn a_document_gets_no_clash_findings() {
+    let analysis = Machine::analyze(
+        "\\documentclass{article}\n\\newcommand\\openbox{x}\n\\begin{document}\n\\end{document}\n",
+        None,
+        &crate::support::config(),
+    );
+    assert!(satex::linter::lint(&analysis).iter().all(|r| r["code"] != "texlive-name-clash"));
+}
+
+/// Intuition: `satex compat -f pkg.sty` lists what the package uses. The document satex makes to
+/// load it alone is none of the author's: its `\usepackage{pkg}` showed as `?` at `<load.alone>:2`
+/// (the author's file is in no database) beside `\documentclass` and `\begin` rows. The package's
+/// own uses stay, at its file.
+#[test]
+fn compat_of_a_package_lists_only_the_packages_uses() {
+    let db = releases().name("\\NewDocumentCommand", KERNEL, NameKind::Macro, &[2022, 2025]).build();
+    let analysis = package("\\ProvidesPackage{usespkg}\n\\NewDocumentCommand\\usescmd{m}{#1}\n", "usespkg.sty");
+    let all = rows(&analysis, &db);
+    let places: Vec<String> = all.iter().map(|r| format!("{} {}", r.what, analysis.file_name(r.span.file))).collect();
+    assert!(all.iter().all(|r| analysis.file_name(r.span.file).ends_with("usespkg.sty")), "{places:?}");
+    let set = db.select(None, None, &[]);
+    let found: Vec<String> = all.iter().filter_map(|r| message(&db, r, set)).collect();
+    assert_eq!(found, ["`\\NewDocumentCommand` needs TeX Live 2022 (kernel 2022-11-01) or newer: not in 2019"]);
+}

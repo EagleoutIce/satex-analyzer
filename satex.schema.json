@@ -8923,6 +8923,11 @@
     },
     "texlive": {
       "properties": {
+        "clash_files": {
+          "default": 3,
+          "minimum": 0,
+          "type": "integer"
+        },
         "max": {},
         "min": {},
         "private": {

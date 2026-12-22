@@ -836,6 +836,36 @@ pub fn installed_package(analysis: &Analysis, name: &str) -> bool {
         || crate::caches::distribution::has_file(&analysis.distribution.roots, &file)
 }
 
+/// What a definer does to a name that already has a meaning.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Guard {
+    /// Raises `already defined` (`\newcommand`, `\NewDocumentCommand`, `\cs_new:Npn`).
+    Refuses,
+    /// Keeps the meaning (`\providecommand`).
+    Keeps,
+    /// Overwrites it (`\def`, `\DeclareRobustCommand`).
+    Blind,
+}
+
+/// How `definer` treats a defined name, from its spelling: a `new` word refuses, `provide` keeps.
+/// The seam for the footprint's record of the test a definition reads.
+pub fn guard(definer: &str) -> Guard {
+    let bare = definer.trim_start_matches('\\').to_lowercase();
+    let words = bare.split(':').next().unwrap_or_default();
+    if bare.starts_with("new") || words.split('_').any(|w| w == "new") {
+        Guard::Refuses
+    } else if bare.starts_with("provide") {
+        Guard::Keeps
+    } else {
+        Guard::Blind
+    }
+}
+
+/// How many installed files load the file named `file` (`x.sty`): 0 without an index.
+pub fn users_of(analysis: &Analysis, file: &str) -> usize {
+    exports(analysis).map_or(0, |e| e.users_of(file))
+}
+
 /// Whether installed package `a` loads package `b`, itself or through what it loads.
 pub fn package_loads(analysis: &Analysis, a: &str, b: &str) -> bool {
     exports(analysis).is_some_and(|e| e.reaches(&format!("{a}.sty"), &format!("{b}.sty")))

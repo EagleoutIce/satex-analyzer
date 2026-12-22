@@ -389,8 +389,7 @@ fn package_load_order(report: &mut Report) {
         };
         let mut message = format!("`{}` redefines `\\{name}`{more}, which `{}` made", b.name, a.name);
         // a checked definition (`\newcommand`) would refuse the name the later package made
-        let checked = interner.name(made.by).to_lowercase();
-        if checked.starts_with("new") || checked.starts_with("provide") {
+        if crate::linter::shared::guard(interner.name(made.by)) != crate::linter::shared::Guard::Blind {
             report.add(rb.span, &b.name, message, None);
             continue;
         }

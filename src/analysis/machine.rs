@@ -4803,7 +4803,7 @@ pub(crate) use crate::project::overlay::NO_FILE;
 /// The macros being expanded, outermost first, each with its call's vertex.
 type Calls = Rc<Vec<(Sym, NodeId)>>;
 /// The document made for a package or class analyzed alone (`load.alone`).
-const ALONE: &str = "<load.alone>";
+pub(crate) const ALONE: &str = "<load.alone>";
 /// A [`Scratch::cond_gaps`] record no state matches: the skip is unsure.
 pub(crate) const UNSURE: (u64, u64) = (u64::MAX, u64::MAX);
 /// The env's set bounds from the run's limits.

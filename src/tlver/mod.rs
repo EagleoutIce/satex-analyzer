@@ -240,6 +240,7 @@ pub mod testdb {
         versions: Vec<VersionInfo>,
         facts: Vec<Fact>,
         packages: Vec<PackageRow>,
+        runs: Vec<(Year, Runs)>,
     }
 
     impl Mem {
@@ -281,6 +282,11 @@ pub mod testdb {
             self.packages.push((file.into(), years.to_vec(), idents));
             self
         }
+        /// How far release `year` was extracted; without, a release records no runs.
+        pub fn runs(mut self, year: Year, runs: Runs) -> Self {
+            self.runs.push((year, runs));
+            self
+        }
         pub fn store(mut self) -> Store {
             self.versions.sort_by_key(|v| v.year);
             let all = VerSet(u64::MAX >> (64 - self.versions.len().max(1)));
@@ -288,6 +294,10 @@ pub mod testdb {
                 VerSet::of(self.versions.iter().enumerate().filter(|(_, v)| ys.contains(&v.year)).map(|(i, _)| i))
             };
             let mut store = Store::new(self.versions.clone());
+            if !self.runs.is_empty() {
+                let at = |v: &VersionInfo| self.runs.iter().find(|r| r.0 == v.year).map(|r| r.1.clone());
+                store.runs = self.versions.iter().map(|v| at(v).unwrap_or_default()).collect();
+            }
             for (key, file, row, years, unknown) in &self.facts {
                 let package = file.rsplit('/').nth(1).unwrap_or_default().to_string();
                 let present = set(years);

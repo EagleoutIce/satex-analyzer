@@ -1951,7 +1951,7 @@ impl Load {
 
 /// `texlive:` in `satex.yaml`: the installation to use instead of detecting
 /// one, and the TeX Live releases `texlive-compat` checks the document against.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Texlive {
     /// The folder that holds one folder per release (`/usr/local/texlive`). With `year`, its
@@ -1969,6 +1969,14 @@ pub struct Texlive {
     pub years: Vec<u16>,
     /// Check internal names too (`\@…`, `\__…`).
     pub private: bool,
+    /// How many other definers a `texlive-name-clash` finding names, most loaded first.
+    pub clash_files: usize,
+}
+
+impl Default for Texlive {
+    fn default() -> Self {
+        Self { root: None, year: None, min: None, max: None, years: Vec::new(), private: false, clash_files: 3 }
+    }
 }
 
 /// The releases asked for: (min, max, list).

@@ -9,17 +9,18 @@ use super::{Category, Ref, Report, Rule, Severity, Source};
 use crate::analysis::facts::MeaningKind;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::LoadKind;
-use crate::engine::tex::{CatcodeTable, FileId, Span};
+use crate::engine::tex::{CatcodeTable, FileId, Span, Sym};
 use crate::linter::fix::{Edits, Pos, Scan, Sources};
 use crate::tlver::{Avail, Presence, TlDb, VerSet};
 
-pub static RULES: &[Rule] = &[Rule {
-    code: "texlive-compat",
-    since: "0.2.11",
-    category: Category::Correctness,
-    severity: Severity::Warning,
-    summary: "not in every TeX Live release supported",
-    explanation: "\
+pub static RULES: &[Rule] = &[
+    Rule {
+        code: "texlive-compat",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "not in every TeX Live release supported",
+        explanation: "\
 The document uses a command, package, option or package date that a TeX Live
 release in the supported range does not have: `\\NewDocumentCommand` needs
 `xparse` before the LaTeX kernel of 2020-10-01, and `\\usepackage{p}[2022/01/01]`
@@ -38,11 +39,39 @@ files than this one is outside its view.
 
 Fix by loading the package that provides the command in the older releases,
 guarding the use with `\\IfFormatAtLeastTF`, or raising `texlive.min`.",
-    references: &[Ref { source: Source::LatexNews, at: "issues 31–42" }],
-    fixes: &[],
-    engines: &[],
-    run: compat,
-}];
+        references: &[Ref { source: Source::LatexNews, at: "issues 31–42" }],
+        fixes: &[],
+        engines: &[],
+        run: compat,
+    },
+    Rule {
+        code: "texlive-name-clash",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "a name other TeX Live packages define too",
+        explanation: "\
+The package or class under analysis defines a name that other files of TeX
+Live define as well, so a document loading both gets only one of the two
+meanings.  It is an error when one side refuses a defined name: the second
+`\\newcommand\\openbox` stops with `Command \\openbox already defined`.  It is a
+warning when both overwrite or keep (`\\def`, `\\providecommand`): the file
+loaded last wins, silently.  The finding names the files most often loaded
+first.  Only names the package makes on its own path, new to the run, count.
+
+The answers come from the TeX Live version database (`satex cache tlver`), over the
+releases `texlive` selects, else over all it holds.  Without a database the
+rule says so once.  A release whose extraction did not settle every file is
+named: a file the database lacks may define the name too.
+
+Fix by renaming the command with a prefix of the package, or by defining it
+only where the other package is absent.",
+        references: &[],
+        fixes: &[],
+        engines: &[],
+        run: clash,
+    },
+];
 
 /// One use the document makes, and each database release's answer for it.
 pub struct Row {
@@ -66,7 +95,9 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
     let mut rows = Vec::new();
     let sources = Sources::default();
     let edits = Edits { analysis, sources: &sources };
-    let own: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as FileId)).collect();
+    // the document made to load a package alone is none of the author's: its loads and calls are no uses
+    let made = |f: usize| analysis.files[f].path == crate::analysis::machine::ALONE;
+    let own: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as FileId) && !made(f)).collect();
     let own = |s: Span| own.get(usize::from(s.file)).copied().unwrap_or(false);
     // a load the kernel or a package makes (`epstopdf-base` from latex.ltx) is none of the document's
     for load in
@@ -308,5 +339,141 @@ pub fn run_with(report: &mut Report, db: &dyn TlDb) {
             years(db, &versions)
         );
         report.add_as(Severity::Info, first.span, "texlive", message, Some("`satex query compat` lists them".into()));
+    }
+}
+
+/// A finding of `texlive-name-clash`, for the rule and its tests.
+pub struct Clash {
+    pub span: Span,
+    pub name: String,
+    pub severity: Severity,
+    pub message: String,
+}
+
+/// The names the analyzed package or class introduces on its own path, first definition each:
+/// spelled in its main file, certain, new to the run, no option.
+// TODO(footprint): once `analysis::footprint` lands, take these from `Footprint::file(main).writes`
+// (certain, guard not `Later`, not read before) and the other side's guard from its `Test` flag.
+fn introduced(analysis: &Analysis) -> Vec<&crate::analysis::facts::Definition> {
+    let mut seen = HashSet::new();
+    let first = analysis
+        .facts
+        .defs
+        .iter()
+        .filter(|d| d.span.file == analysis.main_file && d.spelled && d.tag != "option" && seen.insert(d.name));
+    // what the format or another file of the run may have defined is no name of the package's own
+    let kernel = |s: Sym| analysis.kernel.as_ref().is_some_and(|k| k.is_defined(s));
+    let elsewhere: HashSet<Sym> =
+        analysis.facts.defs.iter().filter(|d| d.span.file != analysis.main_file).map(|d| d.name).collect();
+    let new = |d: &&crate::analysis::facts::Definition| !d.redefines && !kernel(d.name) && !elsewhere.contains(&d.name);
+    let names: Vec<_> = first.filter(|d| d.certain && d.stated).filter(new).collect();
+    // `\endX` beside `\X`: one environment
+    let ours: HashSet<Sym> = names.iter().map(|d| d.name).collect();
+    let half = |d: &&crate::analysis::facts::Definition| {
+        let cs = analysis.interner.name(d.name);
+        cs.strip_prefix("end").and_then(|x| analysis.interner.lookup(x)).is_some_and(|x| ours.contains(&x))
+    };
+    names.iter().filter(|d| !half(d)).copied().collect()
+}
+
+/// The clashes of the analyzed package or class with the files of `db`, `None` without a database.
+pub fn clashes(analysis: &Analysis, db: Option<&dyn TlDb>) -> Vec<Clash> {
+    use crate::linter::shared::{Guard as Definer, guard};
+    let names = introduced(analysis);
+    let Some(first) = names.first().map(|d| d.span) else { return Vec::new() };
+    let info = |message: String| Clash { span: first, name: "texlive".into(), severity: Severity::Info, message };
+    let Some(db) = db else {
+        let message = format!("no TeX Live version database: {} names unchecked for clashes", names.len());
+        return vec![info(message)];
+    };
+    let set = match selected(analysis, db) {
+        Ok(Some(set)) => set,
+        Ok(None) => VerSet::of(0..db.versions().len()),
+        Err(e) => return vec![Clash { severity: Severity::Error, ..info(e) }],
+    };
+    let stem = |p: &str| base(p).rsplit_once('.').map_or(base(p), |(s, _)| s).to_string();
+    let own = stem(analysis.file_name(analysis.main_file));
+    let mut out = Vec::new();
+    for def in &names {
+        let cs = analysis.interner.cs(def.name);
+        // per other file: its flags and the selected releases holding the name
+        let mut others: Vec<(String, u8, VerSet)> = Vec::new();
+        for f in db.name(&cs).iter().filter(|f| stem(&f.provider.file) != own) {
+            let present = f.presence.present.and(set);
+            match others.iter_mut().find(|o| o.0 == f.provider.file) {
+                Some(o) => (o.1, o.2) = (o.1 | f.flags.0, o.2.or(present)),
+                None if !present.is_empty() => others.push((f.provider.file.clone(), f.flags.0, present)),
+                None => {}
+            }
+        }
+        if others.is_empty() {
+            continue;
+        }
+        let mut rank: Vec<(std::cmp::Reverse<usize>, &str)> = others
+            .iter()
+            .map(|o| (std::cmp::Reverse(crate::linter::shared::users_of(analysis, base(&o.0))), base(&o.0)))
+            .collect();
+        rank.sort();
+        let shown = analysis.settings.texlive.clash_files.max(1);
+        let mut files = rank.iter().take(shown).map(|r| r.1).collect::<Vec<_>>().join(", ");
+        if rank.len() > shown {
+            files.push_str(&format!(" and {} more", rank.len() - shown));
+        }
+        let within = others.iter().fold(VerSet::default(), |s, o| s.or(o.2));
+        if within != set {
+            files.push_str(&format!(" (TeX Live {})", years(db, &within.iter().collect::<Vec<_>>())));
+        }
+        let what = match crate::queries::query::environment_name(analysis, def.name) {
+            Some(env) => format!("environment `{env}`"),
+            None => format!("`{cs}`"),
+        };
+        let theirs = others.iter().fold(0, |f, o| f | o.1);
+        let by = analysis.interner.cs(def.by);
+        let (severity, mut why) = match guard(&by) {
+            Definer::Refuses => (Severity::Error, format!("loading one of them first stops `{by}` here with \"already defined\"")),
+            _ if theirs & crate::tlver::Flags::TEST != 0 => (
+                Severity::Error,
+                "their definition tests the name, so loaded after this package it raises \"already defined\" or keeps this one".into(),
+            ),
+            Definer::Keeps => (Severity::Warning, format!("`{by}` here keeps theirs when they load first")),
+            Definer::Blind => (Severity::Warning, "the file loaded last wins".into()),
+        };
+        if theirs == 0 {
+            why.push_str(" (how they define it is not recorded)");
+        }
+        out.push(Clash {
+            span: def.span,
+            name: cs.to_string(),
+            severity,
+            message: format!("{what} is also defined by {files}: {why}"),
+        });
+    }
+    // a release with unsettled files may hold more definers than the database names
+    let open: Vec<usize> = set
+        .iter()
+        .filter(|&i| db.runs().get(i).is_none_or(|r| !r.partial.is_empty() || !r.failed.is_empty() || r.unrun > 0))
+        .collect();
+    if !open.is_empty() {
+        let message = format!(
+            "{} names checked against a partial database for TeX Live {}: files it did not settle may define them too",
+            names.len(),
+            years(db, &open)
+        );
+        out.push(info(message));
+    }
+    out
+}
+
+fn clash(report: &mut Report) {
+    use crate::project::config::Profile;
+    let analysis = report.analysis();
+    if !matches!(analysis.settings.profile, Some(Profile::Package | Profile::Class)) {
+        return;
+    }
+    let db = open(&analysis.settings);
+    for c in clashes(analysis, db.as_deref()) {
+        if report.wanted(c.span) {
+            report.add_as(c.severity, c.span, &c.name, c.message, None);
+        }
     }
 }
