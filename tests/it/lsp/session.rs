@@ -298,13 +298,24 @@ fn a_chapter_its_root_never_came_to_is_not_called_unreachable() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The findings of every open buffer once `server` is quiet: longer than its looks at the disk take.
+/// The findings of every open buffer once `server` is at rest: quiet for longer than its looks at the disk
+/// take, and its last status idle. A run says nothing while its rules look up packages for a fix (seconds on
+/// a cold cache), so quiet alone is no rest. Pins CI's fresh server reporting what the session had not yet.
 fn rest(server: &mut Server, dir: &Path, open: &[(String, String)], last: &mut BTreeMap<String, Vec<String>>) {
     let quiet = crate::support::under_load(Duration::from_millis(700));
-    while let Ok(Some(msg)) = server.messages.recv_timeout(quiet) {
+    let end = std::time::Instant::now() + crate::support::under_load(Duration::from_secs(60));
+    let mut busy = false;
+    loop {
+        let msg = match server.messages.recv_timeout(quiet) {
+            Ok(Some(msg)) => msg,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if busy && std::time::Instant::now() < end => continue,
+            _ => break,
+        };
         if msg["method"] == "textDocument/publishDiagnostics" {
             let uri = msg["params"]["uri"].as_str().unwrap().to_string();
             last.insert(uri, findings(&msg["params"]["diagnostics"]));
+        } else if msg["method"] == "satex/status" {
+            busy = !msg["params"]["text"].as_str().is_none_or(str::is_empty);
         }
     }
     last.retain(|uri, _| open.iter().any(|(name, _)| fixture_uri(&dir.join(name)) == *uri));

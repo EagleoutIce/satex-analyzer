@@ -731,13 +731,14 @@ pub fn tell(mut status: Status) {
         status.run = RUN.load(Ordering::Relaxed).into();
         status.runs = RUNS.load(Ordering::Relaxed).into();
     }
-    // The throttle holds per thread: a build elsewhere in the process never silences this one's.
+    // The throttle holds per thread: a build elsewhere in the process never silences this one's. It thins
+    // out busy texts only: idle and the step out of it always go out, so idle is never told of a busy thread.
     thread_local! {
         static LAST: std::cell::RefCell<(Status, u64)> = std::cell::RefCell::new((Status::default(), 0));
     }
     let now = now_ms();
     let heard = LAST.with_borrow_mut(|(last, at)| {
-        let due = status != *last && (status.text.is_empty() || now.saturating_sub(*at) >= 500);
+        let due = status != *last && (status.text.is_empty() || last.text.is_empty() || now.saturating_sub(*at) >= 500);
         if due {
             (*last, *at) = (status.clone(), now);
         }
@@ -1052,6 +1053,25 @@ pub fn compact(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Bars, Detail, Stage, Total};
+
+    /// Intuition: an editor and the tests take an idle status for "the findings are out". A run that starts
+    /// right after one must say so, though the throttle held its text back for 500 ms. Pins the server
+    /// telling idle through a lint seconds long, so a test took the session for done.
+    #[test]
+    fn idle_and_the_step_out_of_it_are_always_told() {
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = heard.clone();
+        let _listening = super::listen(Box::new(move |s: &super::Status| into.lock().unwrap().push(s.text.clone())));
+        let busy = |text: &str| super::tell(super::Status { text: text.into(), ..Default::default() });
+        super::idle();
+        busy("idle-step-test a");
+        super::idle();
+        busy("idle-step-test b");
+        busy("idle-step-test c");
+        let heard = heard.lock().unwrap();
+        let mine: Vec<&String> = heard.iter().filter(|t| t.starts_with("idle-step-test")).collect();
+        assert_eq!(mine, ["idle-step-test a", "idle-step-test b"], "c comes within 500 ms of b: thinned out");
+    }
 
     fn bars(rows: &[&str]) -> Bars {
         let me = std::thread::current().id();

@@ -601,10 +601,14 @@ pub fn providing_package(analysis: &Analysis, name: &str) -> Option<String> {
     let proposed = index.proposed(name, pick.as_deref());
     // and must load clean under the document's class: beamer's `beamerbasetheorems` defines `theorem`, which an
     // article cannot load.
-    proposed.into_iter().take(tries).chain(pick).find(|p| {
+    let defines = |p: &String| {
         let run = probe(analysis, &[], p, "");
-        run.clean && run.own.contains(name)
-    })
+        (run.clean && run.own.contains(name), run.timed)
+    };
+    // A proposal needs its run's word. The index's pick stands unless its run refutes it: one the clock stopped
+    // refutes nothing.
+    let found = proposed.into_iter().take(tries).find(|p| defines(p).0);
+    found.or_else(|| pick.filter(|p| matches!(defines(p), (true, _) | (_, true))))
 }
 
 /// The installed packages that define `name` and all that `package` defines ([`Exports::wider`]).
@@ -623,20 +627,17 @@ struct Probed {
     /// The package's file was not there to load (a bundle that fetches on demand), or the clock
     /// stopped the probe: the call untried.
     absent: bool,
+    /// The clock stopped the probe: its verdict is open. It refutes nothing, and no package after it
+    /// in an order of preference wins over it, so the machine's load never changes a pick. Never kept.
+    #[serde(skip)]
+    timed: bool,
     own: std::sync::Arc<HashSet<String>>,
     /// Every name the package's files defined during the run, in a group too.
     made: std::sync::Arc<HashSet<String>>,
     /// The limit that stopped the run: its verdict is no answer, and the rule says what it left unchecked.
     cut: Option<String>,
-    /// The cut was the clock's: another ask may get further. Never kept.
-    #[serde(skip)]
-    timed: bool,
 }
 
-/// A document of the run's class that loads `with`, then `package`, and makes `call`, run once per
-/// process for that text and the settings it runs under. It runs without wall-clock limit: what
-/// it says depends on the installation and the settings, never on the machine's load. Its step
-/// limits bound it.
 /// The file a LaTeX "File `⟨name⟩' not found" error names: a lookup that found nothing, not a
 /// fault of the code that made it.
 pub(crate) fn missing_file(message: &str) -> Option<&str> {
@@ -650,6 +651,9 @@ pub fn defined_by(analysis: &Analysis, chosen: &[String], name: &str, call: &str
     chosen.iter().any(|p| probe(analysis, &[], p, call).made.contains(name))
 }
 
+/// A document of the run's class that loads `with`, then `package`, and makes `call`, run once per
+/// process for that text and the settings it runs under. Its step limits decide; one the clock
+/// (`limits.probe_seconds`) stopped is [`Probed::timed`], kept by nobody.
 fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Probed {
     let probed = probe_run(analysis, with, package, call);
     if let Some(why) = &probed.cut {
@@ -772,29 +776,51 @@ pub fn provider_for(analysis: &Analysis, name: &str, call: &str, with: &[String]
     let others =
         exports(analysis)?.candidates(name).into_iter().filter_map(|f| f.strip_suffix(".sty").map(str::to_string));
     // The usual provider first: the others are tried only when the call fails under it.
-    let packages = first.clone().into_iter().chain(others.filter(|p| Some(p) != first.as_ref())).take(tries);
-    // The first the call runs clean under; else the first that could not be tried (not in a bundle
-    // yet) before one under which it failed: an untried package may take it, a failed one does not.
-    let mut untried: Vec<String> = Vec::new();
+    let packages: Vec<String> =
+        first.clone().into_iter().chain(others.filter(|p| Some(p) != first.as_ref())).take(tries).collect();
+    // alone too, when another name's provider beside it spoiled the call (the index names
+    // pgflibraryplotmarks for tikz's `\\node`; loaded first it broke the picture, and tcolorbox won)
+    let verdict = |p: &str| {
+        let run = probe(analysis, with, p, call);
+        match !run.clean && !with.is_empty() && probe(analysis, &[], p, call).clean {
+            true => Probed { clean: true, ..run },
+            false => run,
+        }
+    };
+    pick(&packages, verdict, |p, of| package_loads(analysis, p, of)).or(first)
+}
+
+/// Of `packages`, in order, the first the call runs clean under ([`Probed::clean`]); else the first that
+/// could not be tried (not in a bundle yet) before one under which it failed: an untried package may take
+/// it, a failed one does not. A probe the clock stopped ends the search: its package stays the pick, so a
+/// loaded machine never lets a later one win. Of the untried, one that `loads` the first takes more calls
+/// (graphicx for graphics' `\includegraphics[width=1cm]{x}`).
+fn pick(
+    packages: &[String],
+    mut verdict: impl FnMut(&str) -> Probed,
+    loads: impl Fn(&str, &str) -> bool,
+) -> Option<String> {
+    let mut untried: Vec<&String> = Vec::new();
     for p in packages {
-        let run = probe(analysis, with, &p, call);
-        // alone, when another name's provider beside it spoiled the call (the index names
-        // pgflibraryplotmarks for tikz's `\\node`; loaded first it broke the picture, and tcolorbox won)
-        if run.clean || !with.is_empty() && probe(analysis, &[], &p, call).clean {
-            return Some(p);
+        let run = verdict(p);
+        if run.clean {
+            return Some(p.clone());
         }
         if run.absent {
             untried.push(p);
         }
+        if run.timed {
+            break;
+        }
     }
-    // One that loads the other takes more calls: graphicx for graphics' `\includegraphics[width=1cm]{x}`.
-    let of = untried.first().or(first.as_ref())?;
-    untried.iter().find(|p| *p != of && package_loads(analysis, p, of)).or(Some(of)).cloned()
+    let of = *untried.first()?;
+    untried.iter().find(|p| **p != of && loads(p, of)).copied().or(Some(of)).cloned()
 }
 
-/// Whether `call` runs clean in a document that loads `package`.
+/// Whether `call` runs clean in a document that loads `package`, or the clock stopped its probe.
 pub fn takes(analysis: &Analysis, package: &str, call: &str) -> bool {
-    probe(analysis, &[], package, call).clean
+    let run = probe(analysis, &[], package, call);
+    run.clean || run.timed
 }
 
 /// Names the installed packages define that `keep` takes (`env`: environments only), the `n` best by `rank`
@@ -1001,6 +1027,33 @@ mod probe_tests {
         };
         std::thread::Builder::new().stack_size(STACK).spawn(run).expect("a thread");
         ended.recv_timeout(LIMIT).expect("the probes end in time, without a panic");
+    }
+
+    /// Intuition: which package a fix loads must not depend on how busy the machine was. Pins CI's
+    /// `\mathbb` fix loading amstex: the clock stopped the probes of amsfonts, which then counted as
+    /// untried, and the next candidate ran clean.
+    #[test]
+    fn a_probe_the_clock_stopped_keeps_its_package_the_pick() {
+        let probed = |clean, absent, timed| super::Probed {
+            clean,
+            absent,
+            timed,
+            own: Default::default(),
+            made: Default::default(),
+            cut: timed.then(|| "limits.probe_seconds = 20".into()),
+        };
+        let packages: Vec<String> = ["amsfonts", "amssymb", "amstex"].map(String::from).into();
+        let verdict = |p: &str| match p {
+            "amsfonts" => probed(false, true, true),
+            _ => probed(true, false, false),
+        };
+        assert_eq!(super::pick(&packages, verdict, |_, _| false).as_deref(), Some("amsfonts"));
+        // a file not there to load is no verdict either, but a later package that takes the call wins
+        let verdict = |p: &str| match p {
+            "amsfonts" => probed(false, true, false),
+            _ => probed(p == "amstex", false, false),
+        };
+        assert_eq!(super::pick(&packages, verdict, |_, _| false).as_deref(), Some("amstex"));
     }
 
     fn probes() {

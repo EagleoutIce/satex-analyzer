@@ -264,7 +264,8 @@ impl Exports {
             && let Ok(bytes) = postcard::to_allocvec(&exports)
         {
             let _ = std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
-            let _ = std::fs::write(file, bytes);
+            // whole or not at all: other processes read it while this one writes
+            let _ = crate::caches::format::write_atomic(&file, &bytes);
         }
         exports
     }
