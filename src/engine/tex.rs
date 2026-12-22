@@ -27,6 +27,15 @@ impl Span {
     pub fn tag(self) -> Option<u32> {
         (self.col & Self::TAG != 0).then_some(self.col & !Self::TAG)
     }
+
+    pub fn new(file: FileId, line: u32, col: u32) -> Self {
+        Self { file, line, col }
+    }
+
+    /// Source order within a document, used by positional filters.
+    pub fn before(&self, line: u32, col: u32) -> bool {
+        self.line < line || (self.line == line && self.col < col)
+    }
 }
 
 /// Serde for a [`Span`] and a [`Sym`]. Without a [`codec::Mode`] they are written as they are; a package
@@ -450,16 +459,6 @@ pub mod codec {
                 _ => Span { file: raw.file as FileId, line: raw.line, col: raw.col },
             }))
         }
-    }
-}
-
-impl Span {
-    pub fn new(file: FileId, line: u32, col: u32) -> Self {
-        Self { file, line, col }
-    }
-    /// Source order within a document, used by positional filters.
-    pub fn before(&self, line: u32, col: u32) -> bool {
-        self.line < line || (self.line == line && self.col < col)
     }
 }
 
@@ -3029,15 +3028,17 @@ impl Mouth {
             return None;
         }
         let from = (self.line, self.col);
-        while let Some(n) = self.peek_at(0) {
-            if n == '\n' || n == '\r' {
-                break;
-            }
-            self.bump();
-        }
+        self.rest_of_line();
         self.end_line();
         self.state = LineState::New;
         Some(from)
+    }
+
+    /// Drop the characters up to the line's end.
+    fn rest_of_line(&mut self) {
+        while self.peek_at(0).is_some_and(|n| !matches!(n, '\n' | '\r')) {
+            self.bump();
+        }
     }
 
     fn end_line(&mut self) {
@@ -3225,72 +3226,49 @@ impl Mouth {
                 Catcode::Comment => {
                     self.reading.comment = Some(span.col);
                     let start = self.pos;
-                    while let Some(n) = self.peek_at(0) {
-                        if n == '\n' || n == '\r' {
-                            break;
-                        }
-                        self.bump();
-                    }
+                    self.rest_of_line();
                     self.note_directive(span, start);
                     self.end_line();
                     self.state = LineState::New;
                     continue;
                 }
-                // tex.web § 348: the rest of the line goes; the state alone says what is left.
-                Catcode::Eol if !(written && matches!(c, '\n' | '\r')) => {
-                    while self.peek_at(0).is_some_and(|n| !matches!(n, '\n' | '\r')) {
-                        self.bump();
+                Catcode::Eol => {
+                    if written && matches!(c, '\n' | '\r') {
+                        if c == '\r' && self.peek_at(0) == Some('\n') {
+                            self.bump();
+                        }
+                        // The line's end is unknown, so what it adds is unknown text (tex.web § 240).
+                        if self.line_end.is_unknown() {
+                            self.state = LineState::New;
+                            return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
+                        }
+                        let Some(appended) = self.line_end.char() else {
+                            self.state = LineState::New;
+                            continue;
+                        };
+                        if cats.get(appended) != Catcode::Eol {
+                            let state = std::mem::replace(&mut self.state, LineState::New);
+                            match cats.get(appended) {
+                                Catcode::Ignored | Catcode::Comment | Catcode::Invalid => continue,
+                                // tex.web § 348: a category 10 character is a space token only in state M.
+                                Catcode::Space if state == LineState::Middle => {
+                                    return Some(Token::new(Tok::Chr(' ', Catcode::Space), span));
+                                }
+                                Catcode::Space => continue,
+                                // tex.web § 354: nothing follows, so the name is empty.
+                                Catcode::Escape => return Some(Token::new(Tok::Cs(it.intern("")), span)),
+                                cat => return Some(Token::new(Tok::Chr(appended, cat), span)),
+                            }
+                        }
+                    } else {
+                        // tex.web § 348: the rest of the line goes; the state alone says what is left.
+                        self.rest_of_line();
+                        self.end_line();
                     }
-                    self.end_line();
                     match std::mem::replace(&mut self.state, LineState::New) {
                         LineState::New => return Some(Token::new(Tok::Cs(it.intern("par")), span)),
                         LineState::Middle => return Some(Token::new(Tok::Chr(' ', Catcode::Space), span)),
                         LineState::Skipping => continue,
-                    }
-                }
-                Catcode::Eol => {
-                    if c == '\r' && self.peek_at(0) == Some('\n') {
-                        self.bump();
-                    }
-                    // The line's end is unknown, so what it adds is unknown text (tex.web § 240).
-                    if self.line_end.is_unknown() {
-                        self.state = LineState::New;
-                        return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
-                    }
-                    let appended = match self.line_end.char() {
-                        None => {
-                            self.state = LineState::New;
-                            continue;
-                        }
-                        Some(appended) => appended,
-                    };
-                    if cats.get(appended) != Catcode::Eol {
-                        let state = std::mem::replace(&mut self.state, LineState::New);
-                        match cats.get(appended) {
-                            Catcode::Ignored | Catcode::Comment | Catcode::Invalid => continue,
-                            // tex.web § 348: a category 10 character is a space token only in state M.
-                            Catcode::Space if state == LineState::Middle => {
-                                return Some(Token::new(Tok::Chr(' ', Catcode::Space), span));
-                            }
-                            Catcode::Space => continue,
-                            // tex.web § 354: nothing follows, so the name is empty.
-                            Catcode::Escape => return Some(Token::new(Tok::Cs(it.intern("")), span)),
-                            cat => return Some(Token::new(Tok::Chr(appended, cat), span)),
-                        }
-                    }
-                    match self.state {
-                        LineState::New => {
-                            self.state = LineState::New;
-                            return Some(Token::new(Tok::Cs(it.intern("par")), span));
-                        }
-                        LineState::Middle => {
-                            self.state = LineState::New;
-                            return Some(Token::new(Tok::Chr(' ', Catcode::Space), span));
-                        }
-                        LineState::Skipping => {
-                            self.state = LineState::New;
-                            continue;
-                        }
                     }
                 }
                 Catcode::Space => match self.state {
@@ -3494,13 +3472,11 @@ impl ArgSpec {
 /// The expl3 name signature gives the arity per letter; `p`, `w`, `D` are unpredictable (interface3).
 pub fn expl3_arity(name: &str) -> Option<u8> {
     const ARGUMENT_TYPES: &str = "NncVvoxefTF";
-    const UNPREDICTABLE: &str = "pwD";
     let (stem, signature) = name.split_once(':')?;
     if stem.is_empty() || !stem.contains('_') {
         return None;
     }
     if !signature.chars().all(|c| ARGUMENT_TYPES.contains(c)) {
-        let _ = UNPREDICTABLE;
         return None;
     }
     Some(signature.len() as u8)

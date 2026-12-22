@@ -253,6 +253,11 @@ impl Machine<'_> {
         }
     }
 
+    /// Forget the interval a scan left, with its exact members.
+    pub(crate) fn clear_abs(&mut self) {
+        (self.abs, self.abs_exact) = (None, None);
+    }
+
     /// The index a number scan read without pinning it: its exact members while a join left few, the parts
     /// of an expression ([`Machine::abs_parts`]), else its interval. `None`: any number. Leftovers are cleared.
     pub(crate) fn take_index(&mut self) -> Option<Vec<Num>> {
@@ -623,8 +628,7 @@ impl Machine<'_> {
         // An unpinned number names any register. The value is still read before
         // it is spread over them.
         let spread = index.is_none().then(|| self.take_index());
-        self.abs = None;
-        self.abs_exact = None;
+        self.clear_abs();
         self.abs_from = None;
         let target = index.map(|n| self.register_sym(kind, n));
         let spread = spread.flatten();
@@ -814,8 +818,7 @@ impl Machine<'_> {
             self.next_token();
             let index = self.scan_named(Names::Register, token.span);
             let spread = index.is_none().then(|| self.take_index()).flatten();
-            self.abs = None;
-            self.abs_exact = None;
+            self.clear_abs();
             self.abs_from = None;
             let target = index.map(|n| self.register_sym(kind, n));
             return Some((target, target, kind, spread));

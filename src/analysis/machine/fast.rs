@@ -2445,7 +2445,7 @@ impl Machine<'_> {
     ) -> Option<(String, Option<Span>, Vec<crate::engine::tex::FileId>, Option<usize>)> {
         let (mut name, mut files, mut at, mut at_written, mut written_from) =
             (String::with_capacity(NAME_ROOM), Vec::new(), None, false, None);
-        let depth = crate::engine::commands::enter_csname();
+        let depth = crate::engine::commands::enter(&crate::engine::commands::IN_CSNAME);
         let mut before: Option<(Mark, Rc<Vec<crate::analysis::machine::CondFrame>>, u64, usize, u64)> = None;
         let ended = loop {
             let top = lists.stack.len() - 1;
@@ -2479,7 +2479,7 @@ impl Machine<'_> {
                 _ => break false,
             }
         };
-        crate::engine::commands::leave_csname(depth);
+        crate::engine::commands::leave(&crate::engine::commands::IN_CSNAME, depth);
         // The full machine reads a name with unknown text once per spelling: it counts the calls as they stand.
         if !ended && let Some((mark, conds, read, len, again)) = before {
             lists.rewind(mark);

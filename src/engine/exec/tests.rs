@@ -490,8 +490,7 @@ impl Machine<'_> {
         if undecided {
             // What a register read under an undecided condition held is
             // not the only thing the value may be.
-            self.abs = None;
-            self.abs_exact = None;
+            self.clear_abs();
             if left {
                 self.unread_unknown(self.position_span());
             }
@@ -758,8 +757,7 @@ impl Machine<'_> {
             }
             Some(Primitive::Register(kind)) => {
                 let index = self.scan_named(Names::Register, span);
-                self.abs = None;
-                self.abs_exact = None;
+                self.clear_abs();
                 self.abs_from = None;
                 self.amb = None;
                 // An unpinned number names any register. It reads whatever any may hold.

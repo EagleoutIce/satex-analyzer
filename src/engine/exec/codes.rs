@@ -4,15 +4,13 @@ use super::*;
 
 impl Machine<'_> {
     pub(super) fn assign_char_code(&mut self, table: CodeTable, span: Span) {
-        self.abs = None;
-        self.abs_exact = None;
+        self.clear_abs();
         let code = self.scan_named(Names::Char, span);
         let parts = self.take_index();
         let abs = parts.as_deref().and_then(hull);
         let chars = self.scanned_chars(code, abs);
         self.read_equals();
-        self.abs = None;
-        self.abs_exact = None;
+        self.clear_abs();
         let value = self.scan_number().map_or_else(|| self.scanned_abs(false), Value::Int);
         // tex.web § 1232: an out-of-range code is "Invalid code" and the engine
         // goes on with 0.
@@ -36,8 +34,7 @@ impl Machine<'_> {
             }
             _ => value,
         };
-        self.abs = None;
-        self.abs_exact = None;
+        self.clear_abs();
         let global = self.take_global();
         let Some(chars) = chars else {
             // Any character in the intervals may be the one assigned. With no
@@ -215,16 +212,14 @@ impl Machine<'_> {
     }
 
     pub(super) fn assign_catcode(&mut self, span: Span) {
-        self.abs = None;
-        self.abs_exact = None;
+        self.clear_abs();
         let id = self.scan_begin();
         let code = self.scan_named(Names::Char, span);
         let parts = self.take_index();
         let abs = parts.as_deref().and_then(hull);
         let chars = self.scanned_chars(code, abs);
         self.read_equals();
-        self.abs = None;
-        self.abs_exact = None;
+        self.clear_abs();
         let cat = self.scan_number();
         let cat_abs = self.abs.take();
         // tex.web § 1232, as for the other codes ([`Machine::assign_char_code`])

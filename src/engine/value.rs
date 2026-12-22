@@ -609,10 +609,6 @@ impl Colors {
         Colors { hull: color }
     }
 
-    pub fn model(&self) -> Model {
-        self.hull.model
-    }
-
     /// Least upper bound. Two models have no common bound: xcolor's conversion rounds to scaled points,
     /// so a converted spec is not what the other model would store. `None` goes to [`Value::Unknown`].
     pub fn join(&self, other: &Colors) -> Option<Colors> {
@@ -738,11 +734,7 @@ impl Value {
     }
 
     pub fn as_dimen(&self) -> Option<Scaled> {
-        match self {
-            Value::Dimen(d) | Value::Int(d) => Some(*d),
-            Value::Glue(g) | Value::MuGlue(g) => Some(g.width),
-            _ => None,
-        }
+        self.as_int()
     }
 
     /// The token lists this may be: itself, or each member of a [`Value::OneOf`] of lists. `None` otherwise.
@@ -930,7 +922,7 @@ impl Value {
             Value::MuGlue(g) => render_glue(g, "mu"),
             Value::Toks(t) => format!("<{} tokens>", t.len()),
             Value::Chars(t) => format!("<{} characters>", t.chars().count()),
-            Value::Color(c) => format!("{} {}", c.model().as_str(), c.hull.spell()),
+            Value::Color(c) => format!("{} {}", c.hull.model.as_str(), c.hull.spell()),
             Value::Unknown
             | Value::Num { .. }
             | Value::GlueNum { .. }
@@ -1151,13 +1143,10 @@ fn expr(l: &mut ExprLexer, dimen: bool) -> Option<i64> {
     let mut acc = term(l, dimen)?;
     loop {
         match l.peek() {
-            Some(b'+') => {
+            Some(op @ (b'+' | b'-')) => {
                 l.i += 1;
-                acc = in_range(acc.checked_add(term(l, dimen)?)?, dimen)?;
-            }
-            Some(b'-') => {
-                l.i += 1;
-                acc = in_range(acc.checked_sub(term(l, dimen)?)?, dimen)?;
+                let t = term(l, dimen)?;
+                acc = in_range(if op == b'+' { acc.checked_add(t) } else { acc.checked_sub(t) }?, dimen)?;
             }
             _ => return Some(acc),
         }

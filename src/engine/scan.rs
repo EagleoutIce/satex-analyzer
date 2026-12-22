@@ -1447,13 +1447,7 @@ impl Machine<'_> {
     /// Whether every value of typed digits `t`, one known length, begins with
     /// the digits `prefix`. TeX's delimiter match is then decided (tex.web § 392).
     pub(crate) fn digits_all_begin(&self, t: Token, prefix: &[Tok]) -> bool {
-        let digits: Option<String> = (prefix.iter())
-            .map(|d| match d {
-                Tok::Chr(c, Catcode::Other) if c.is_ascii_digit() => Some(*c),
-                _ => None,
-            })
-            .collect();
-        let (Some(digits), Some(sym)) = (digits.filter(|d| !d.is_empty()), t.cs()) else { return false };
+        let (Some(digits), Some(sym)) = (prefix_digits(prefix).filter(|d| !d.is_empty()), t.cs()) else { return false };
         let Some(num) = self.typed_digits_of(sym).filter(|_| self.typed_slice(sym).is_none()) else { return false };
         let (k, d) = (digit_count(num.lo), digits.len() as u32);
         if num.lo < 0 || digit_count(num.hi) != k || k < d {
@@ -1469,13 +1463,7 @@ impl Machine<'_> {
     /// spelled with that prefix. `Some(None)`: no value begins so. `None`
     /// where `t` is no such number.
     pub(crate) fn digits_after(&mut self, t: Token, prefix: &[Tok]) -> Option<Option<Vec<Token>>> {
-        let digits: String = prefix
-            .iter()
-            .map(|d| match d {
-                Tok::Chr(c, Catcode::Other) if c.is_ascii_digit() => Some(*c),
-                _ => None,
-            })
-            .collect::<Option<_>>()?;
+        let digits = prefix_digits(prefix)?;
         let sym = t.cs()?;
         let num = self.typed_digits_of(sym)?;
         let d = digits.len() as u32;
@@ -2116,6 +2104,17 @@ fn settle((num, may): (Option<Num>, bool), err: &mut (bool, bool)) -> Num {
             num
         }
     }
+}
+
+/// The digits a delimiter's tokens spell, `None` unless all are category-12 digits.
+fn prefix_digits(prefix: &[Tok]) -> Option<String> {
+    prefix
+        .iter()
+        .map(|d| match d {
+            Tok::Chr(c, Catcode::Other) if c.is_ascii_digit() => Some(*c),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Symmetric, so an endpoint negates and takes `abs` without overflow.

@@ -272,9 +272,7 @@ impl Machine<'_> {
         // tex.web § 1275 only opens the file: its first `\read` takes the text
         // ([`Machine::load_stream`]), so `\ifeof` after `\openin` reads none.
         if let Some(path) = path.as_ref().filter(|_| self.written_text(&name).is_none()) {
-            if self.out.facts.found.len() < self.cfg.limits.facts {
-                self.out.facts.found.insert(path.display().to_string());
-            }
+            self.note_found(path);
             crate::project::overlay::probed(path);
             return self.set_stream(stream, Some(vec![crate::analysis::machine::deferred_line(path)]));
         }

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Deep enough for the `\@currname`-style indirections packages use.
+const MAX_VALUE_DEPTH: u16 = 16;
+
 impl<'a> Machine<'a> {
     /// Tokenize a string under the current catcodes, every token at `at`, so synthesized material keeps a real position.
     pub fn tokenize_at(&mut self, text: &str, at: Span) -> Vec<Token> {
@@ -193,8 +196,6 @@ impl<'a> Machine<'a> {
     ///
     /// Iterative, with one budget for the whole expansion: nesting multiplies, so a per-level cap would not bound it.
     pub fn expand_for_value(&self, toks: &[Token]) -> Vec<Token> {
-        /// Deep enough for the `\@currname`-style indirections packages use.
-        const MAX_VALUE_DEPTH: u16 = 16;
         let budget = self.cfg.limits.expansion_tokens;
         let mut out = Vec::with_capacity(toks.len());
         let mut stack: Vec<(Rc<[Token]>, usize, u16)> = vec![(Rc::from(toks), 0, 0)];
@@ -231,7 +232,6 @@ impl<'a> Machine<'a> {
     /// Make `node` depend on every name the expansion of `toks` meets, expanded or left in place:
     /// `\message{\thefoo}` reads `\thefoo` and the counter under it.
     pub fn reads_value(&mut self, node: NodeId, toks: &[Token]) {
-        const MAX_VALUE_DEPTH: u16 = 16;
         // In meeting order, with a set beside it: a long walk was quadratic.
         let (mut seen, mut met): (Vec<Sym>, crate::fixed::LookupSet<Sym>) = Default::default();
         // The names that mean `\csname`: met again, they form another name.

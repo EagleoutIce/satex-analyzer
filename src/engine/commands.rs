@@ -85,27 +85,19 @@ pub(crate) fn xetex_date_overreads() -> bool {
 
 thread_local! {
     /// pdfTeX's `\ifincsname` depth: open `\csname`/`\ifcsname` scans, exact as they nest.
-    static IN_CSNAME: Cell<usize> = const { Cell::new(0) };
+    pub static IN_CSNAME: Cell<usize> = const { Cell::new(0) };
     /// Conditionals reading their test, already on the condition stack (tex.web § 495).
-    static TESTING: Cell<usize> = const { Cell::new(0) };
+    /// See `Machine::eval_condition`.
+    pub static TESTING: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Starts a `\csname`/`\ifcsname` scan. [`leave_csname`] ends it.
-pub fn enter_csname() -> usize {
-    IN_CSNAME.with(|depth| depth.replace(depth.get() + 1))
+/// One more level of a nesting depth: [`IN_CSNAME`] or [`TESTING`]. [`leave`] restores the depth it returns.
+pub fn enter(depth: &'static std::thread::LocalKey<Cell<usize>>) -> usize {
+    depth.with(|d| d.replace(d.get() + 1))
 }
 
-pub fn leave_csname(depth: usize) {
-    IN_CSNAME.with(|d| d.set(depth));
-}
-
-/// A conditional's test is being read. See `Machine::eval_condition`.
-pub fn enter_test() -> usize {
-    TESTING.with(|depth| depth.replace(depth.get() + 1))
-}
-
-pub fn leave_test(depth: usize) {
-    TESTING.with(|d| d.set(depth));
+pub fn leave(depth: &'static std::thread::LocalKey<Cell<usize>>, to: usize) {
+    depth.with(|d| d.set(to));
 }
 
 /// The engine keys `\pdfmatch` leaves for `\pdflastmatch`: the groups
@@ -3494,9 +3486,7 @@ impl Machine<'_> {
         let facts = self.cfg.limits.facts;
         match self.locate_input(name) {
             Some(path) => {
-                if self.out.facts.found.len() < facts {
-                    self.out.facts.found.insert(path.display().to_string());
-                }
+                self.note_found(&path);
                 Some(Some(path))
             }
             None if self.written_text(name).is_some() => None,
@@ -3507,6 +3497,13 @@ impl Machine<'_> {
                 }
                 Some(None)
             }
+        }
+    }
+
+    /// Notes a file the engine found, while the facts are below `limits.facts`.
+    pub(crate) fn note_found(&mut self, path: &std::path::Path) {
+        if self.out.facts.found.len() < self.cfg.limits.facts {
+            self.out.facts.found.insert(path.display().to_string());
         }
     }
 
@@ -3541,9 +3538,7 @@ impl Machine<'_> {
         if !own || self.outputs.keys().any(|written| path.ends_with(written)) {
             return None;
         }
-        if self.out.facts.found.len() < self.cfg.limits.facts {
-            self.out.facts.found.insert(path.display().to_string());
-        }
+        self.note_found(&path);
         self.note_sized(&path.display().to_string());
         Some(crate::project::overlay::sized(&path)).filter(|&class| class > 0).map(|class| (class, path))
     }

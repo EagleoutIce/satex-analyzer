@@ -287,33 +287,23 @@ impl Machine<'_> {
                         };
                         // Printing a meaning reads the definition (`\@onelevel@sanitize`).
                         self.reference(sym, token.span);
-                        // Unknown text in a body prints as typed text, not as the name standing for it (tex.web § 294).
-                        if let Meaning::Macro(m) = self.env.meaning(sym)
-                            && self.has_unknown(&m.replacement_text)
-                        {
-                            let escape = self.escape_char();
-                            let head = self.macro_head(&m, escape);
-                            let mut tokens = self.text_tokens(&head, at);
-                            tokens.extend(self.detokenize_known_runs(&m.replacement_text));
-                            return self.unread_all(&tokens);
-                        }
-                        if let Meaning::Macro(m) = self.env.meaning(sym)
-                            && let Some(body) = own_marks(&m)
-                        {
-                            let escape = self.escape_char();
-                            let mut tokens = self.text_tokens(&self.macro_head(&m, escape), at);
-                            tokens.extend(self.detokenize_known_runs(&body));
-                            return self.unread_all(&tokens);
-                        }
-                        // the body's characters stand where the body was written
-                        if let Meaning::Macro(m) = self.env.meaning(sym)
-                            && let Some(body) = self.text_known(&m.replacement_text)
-                        {
-                            let escape = self.escape_char();
-                            let head = self.macro_head(&m, escape);
-                            let mut tokens = self.text_tokens(&head, at);
-                            tokens.extend(self.spelled(&m.replacement_text, &body, at));
-                            return self.unread_all(&tokens);
+                        // Unknown text in a body prints as typed text, not as the name standing for it (tex.web § 294);
+                        // a known body's characters stand where the body was written.
+                        if let Meaning::Macro(m) = self.env.meaning(sym) {
+                            let unknown = self.has_unknown(&m.replacement_text);
+                            let marks = if unknown { None } else { own_marks(&m) };
+                            let known =
+                                if unknown || marks.is_some() { None } else { self.text_known(&m.replacement_text) };
+                            if unknown || marks.is_some() || known.is_some() {
+                                let escape = self.escape_char();
+                                let mut tokens = self.text_tokens(&self.macro_head(&m, escape), at);
+                                tokens.extend(match (marks, known) {
+                                    (Some(body), _) => self.detokenize_known_runs(&body),
+                                    (_, Some(body)) => self.spelled(&m.replacement_text, &body, at),
+                                    _ => self.detokenize_known_runs(&m.replacement_text),
+                                });
+                                return self.unread_all(&tokens);
+                            }
                         }
                         self.meaning_text(sym)
                     }
@@ -957,9 +947,9 @@ impl Machine<'_> {
     /// leaves only the text around it. `keep_spelled` (`\ifcsname`): names all
     /// spelled in full that it answers alike stay one of them, on one path.
     pub(super) fn scan_csname_at(&mut self, span: Span, keep_spelled: bool) -> CsnameScan {
-        let depth = crate::engine::commands::enter_csname();
+        let depth = crate::engine::commands::enter(&crate::engine::commands::IN_CSNAME);
         let found = self.scan_csname_chars(span, keep_spelled);
-        crate::engine::commands::leave_csname(depth);
+        crate::engine::commands::leave(&crate::engine::commands::IN_CSNAME, depth);
         found
     }
 
