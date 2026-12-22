@@ -152,6 +152,31 @@ fn products_are_linted_apart_and_the_driver_ends() {
     assert_eq!(products(&directory, "rivals.dtx", RIVALS), ["alpha.sty", "beta.sty"]);
 }
 
+/// Intuition: a file docstrip makes that no run reads and that is no program of its own (a dvips header) is not
+/// checked, and the lint says so once; one a product reads (a `.def` the package inputs) is checked there.
+/// Pinned: such products were skipped in silence.
+#[test]
+fn a_product_nothing_reads_is_named_as_unchecked() {
+    if !installed() {
+        return;
+    }
+    let ins = "\\input docstrip\n\\generate{\\file{hdr.sty}{\\from{hdr.dtx}{package}}\n\
+               \\file{hdr.def}{\\from{hdr.dtx}{def}}\n\\file{hdr.pro}{\\from{hdr.dtx}{header}}}\n\\endbatchfile\n";
+    let directory = project("unread-products", &[("hdr.ins", ins)]);
+    let dtx = "% \\iffalse meta-comment\n%<*driver>\n\\documentclass{ltxdoc}\n\\begin{document}\\DocInput{hdr.dtx}\
+               \\end{document}\n%</driver>\n% \\fi\n%    \\begin{macrocode}\n%<package>\\ProvidesPackage{hdr}\n\
+               %<package>\\input{hdr.def}\n%<def>\\def\\hdrdef{}\n%<header>/hdr { } def\n%    \\end{macrocode}\n\
+               % \\endinput\n";
+    let found = lint_dtx(&directory, "hdr.dtx", dtx);
+    let notes: Vec<&str> = found
+        .iter()
+        .filter_map(|r| r["message"].as_str())
+        .filter(|m| m.contains("hdr.pro") || m.contains("hdr.def"))
+        .collect();
+    assert_eq!(notes.len(), 1, "one note: {found:?}");
+    assert!(notes[0].contains("`hdr.pro`") && !notes[0].contains("hdr.def"), "{notes:?}");
+}
+
 /// docstrip runs what `\generate` holds, so a macro may spell `\file`, and a batch file may read
 /// back one it generated (`\batchinput`). That one is the batch program's, no product.
 #[test]
@@ -347,7 +372,8 @@ fn a_preamble_that_never_ends_is_an_error() {
 }
 
 /// Intuition: a batch file another one runs by `\batchinput` ends only itself (docstrip's
-/// `\iftopbatchfile`), so what the outer one generates after it still counts.
+/// `\iftopbatchfile`), so what the outer one generates after it still counts. docstrip runs for real, so each
+/// file it makes needs its source: a `generate` names a file made of lines it read.
 #[test]
 fn a_nested_batch_file_ends_only_itself() {
     if !installed() {
@@ -669,6 +695,25 @@ fn a_product_of_two_sources_is_not_judged_by_its_first() {
 /// The batch file that makes `two.sty` of two sources, one after the other.
 const TWO_FROM: &str = "\\input docstrip\n\\generate{\\file{two.sty}{\\from{two.dtx}{package}\\from{twob.dtx}{package}}}\n\
                         \\endbatchfile\n";
+
+/// Intuition: a batch run stands on every file it read and every file it looked for and missed, as a stored
+/// document run does. Pinned: the process kept a run by the texts of the files it read, so a source a `\from`
+/// names that appeared later (an editor creating it beside the batch file) left the product without it.
+#[test]
+fn a_batch_run_is_run_again_once_a_source_it_missed_appears() {
+    if !installed() {
+        return;
+    }
+    let first = part("two.dtx", "\\ProvidesPackage{two}");
+    let directory = project("source-appears", &[("two.ins", TWO_FROM), ("two.dtx", &first)]);
+    let second = || {
+        let made = unpack(&directory.join("two.ins"), None, &crate::support::config());
+        made.get("two.sty").expect("two.sty is made").sources.iter().any(|s| s.ends_with("twob.dtx"))
+    };
+    assert!(!second(), "no second source yet");
+    std::fs::write(directory.join("twob.dtx"), part("twob.dtx", "\\def\\twosecond{}")).expect("the second source");
+    assert!(second(), "the product holds the second source once it is there");
+}
 
 /// Intuition: the source the run starts from need not be the first. Run from the second source, the
 /// first one is still read, so what it defines is not missing.

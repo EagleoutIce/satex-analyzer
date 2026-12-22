@@ -1692,7 +1692,7 @@ impl Engine {
         Box::new(move |analysis| {
             let all = wanted && since.get().elapsed() >= after;
             let records = if all {
-                let mut records = handlers::findings(analysis);
+                let mut records = handlers::run_findings(analysis);
                 for r in records.iter_mut() {
                     if !r.get("code").and_then(Json::as_str).is_some_and(crate::linter::settled) {
                         r.insert("provisional".into(), Json::Bool(true));

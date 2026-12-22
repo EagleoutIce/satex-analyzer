@@ -84,6 +84,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Primitive precision.** `\-`, `\vsplit` and math parameters set after a formula give the sizes TeX gives.
 - `fix` **Plain TeX packages.** Undefined commands in package code are errors, and miniltx, texinfo and webmac run as TeX runs them.
 - `feat` **Open at the end.** The new `open-at-end` rule notes groups and conditionals that `\end` finds still open.
+- `fix` **Docstrip products.** The editor checks the files a `.dtx` makes as `satex lint` does, and names the ones no run reads.
 
 ### Editors
 

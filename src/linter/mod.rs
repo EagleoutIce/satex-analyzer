@@ -867,23 +867,36 @@ pub fn lint(analysis: &Analysis) -> Vec<Record> {
     records
 }
 
-/// [`lint`], and for a `.dtx` read as written each file docstrip makes of it too
-/// ([`crate::analysis::machine::Machine::products`]) that is a program of its own: a package or
-/// class, which a document loads, or a document. A file only these read (a `.def`, a dvips
-/// header) is checked where they read it. A finding two runs share is listed once.
+/// [`lint`] with [`with_products`]: what `satex lint` reports.
 pub fn lint_products(analysis: &Analysis, source: &str) -> Vec<Record> {
+    with_products(analysis, source, lint(analysis), lint)
+}
+
+/// `found`, the findings of `analysis`, and for a `.dtx` read as written what `lint` finds in each file
+/// docstrip makes of it ([`crate::analysis::machine::Machine::products`]) that is a program of its own: a
+/// package or class, which a document loads, or a document. A file only these read (a `.def`, a dvips header)
+/// is checked where they read it. A finding two runs share is listed once. The command line and the editor
+/// both report through it.
+pub fn with_products(
+    analysis: &Analysis,
+    source: &str,
+    mut found: Vec<Record>,
+    lint: impl Fn(&Analysis) -> Vec<Record>,
+) -> Vec<Record> {
     use crate::project::config::Profile;
-    let mut found = lint(analysis);
     let main = std::path::Path::new(analysis.file_name(analysis.main_file));
     let dtx = analysis.literate == Some(crate::project::literate::Literate::Dtx);
     if !dtx || !analysis.settings.load.product.is_empty() {
         return found;
     }
+    let mut others = vec![];
+    let mut loaded: Vec<String> = analysis.facts.loads.iter().map(|l| l.name.clone()).collect();
     for (name, product) in crate::analysis::machine::Machine::products(main, source, &analysis.settings) {
         let profile = Profile::of_name(Some(std::path::Path::new(&name)));
         if !matches!(profile, Some(Profile::Package | Profile::Class))
             && !crate::plugins::discovery::is_document(&product.text)
         {
+            others.push(name);
             continue;
         }
         let mut cfg = analysis.settings.clone();
@@ -897,8 +910,36 @@ pub fn lint_products(analysis: &Analysis, source: &str) -> Vec<Record> {
                 found.push(record);
             }
         }
+        loaded.extend(run.facts.loads.iter().map(|l| l.name.clone()));
     }
+    // A product a run reads is checked there.
+    let read = |name: &String| loaded.iter().any(|load| crate::project::literate::loads(load, name));
+    others.retain(|name| !read(name));
+    found.extend(unchecked_products(analysis, others));
     found
+}
+
+/// A note naming the files of a `.dtx` no run checks: no product reads them, and none is a program of its own.
+fn unchecked_products(analysis: &Analysis, names: Vec<String>) -> Vec<Record> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let why = "no file made of the source reads them, and none is a package, class or document".to_string();
+    let what = |name| crate::analysis::probe::Unchecked {
+        at: None,
+        what: format!("`{name}`"),
+        why: why.clone(),
+        cut: false,
+        clock: false,
+    };
+    let mut said = Vec::new();
+    said_unchecked(&mut said, "the lint", names.into_iter().map(what).collect());
+    let (sources, index) = (fix::Sources::default(), Index::of(analysis));
+    let text = text::View::of(analysis, &sources);
+    let gap = explanation("unread-document").expect("the gap rule");
+    let mut report = Report::new(analysis, (&sources, &text, &index), gap, false);
+    report.add_gaps(said);
+    report.out
 }
 
 /// The facts a [`Rule`] reads, cheapest first. A rule below `Run` runs early, on a sketch of the document

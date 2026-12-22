@@ -3713,6 +3713,11 @@ pub fn document_symbols(analysis: &Analysis, path: &str, doc: &Text) -> Option<V
 /// `lint`'s findings in the document's own files. Precision notes are the
 /// analysis's, not the document's: an editor hides them.
 pub fn findings(analysis: &Analysis) -> Vec<Record> {
+    shown(analysis, with_products(analysis, crate::linter::lint_document(analysis)))
+}
+
+/// [`findings`] of this run alone, between the runs of a build: the files made of a `.dtx` wait for its end.
+pub fn run_findings(analysis: &Analysis) -> Vec<Record> {
     shown(analysis, crate::linter::lint_document(analysis))
 }
 
@@ -3723,7 +3728,17 @@ pub fn findings_keeping(
     prior: Option<(&Analysis, &crate::linter::Kept)>,
 ) -> (Vec<Record>, crate::linter::Kept) {
     let (records, kept) = crate::linter::lint_document_keeping(analysis, prior);
-    (shown(analysis, records), kept)
+    (shown(analysis, with_products(analysis, records)), kept)
+}
+
+/// `records` and the findings in the files docstrip makes of a `.dtx`, as `satex lint` reports them
+/// ([`crate::linter::with_products`]).
+fn with_products(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
+    let main = std::path::Path::new(analysis.file_name(analysis.main_file));
+    let Some(source) = analysis.literate.and_then(|_| crate::project::overlay::read_to_string(main).ok()) else {
+        return records;
+    };
+    crate::linter::with_products(analysis, &source, records, crate::linter::lint_document)
 }
 
 /// [`findings`] of a run's prefix, on the lines it read ([`crate::linter::lint_prefix`]), and

@@ -1228,17 +1228,12 @@ impl<'a> Machine<'a> {
         m.conclude(id, source)
     }
 
-    /// Runs the batch program `source` (a docstrip `.ins`, or a `.dtx` that unpacks itself) as `tex` runs it at a
-    /// terminal, under plain TeX: what it writes is kept with the place each line came from
-    /// ([`Analysis::origins`]), and a prompt is answered `y`, as l3build answers docstrip's "overwrite?".
+    /// Runs the batch program `source` (a docstrip `.ins`, or a `.dtx` that unpacks itself) under `cfg`
+    /// ([`crate::project::literate::unpack`]): what it writes is kept with the place each line came from
+    /// ([`Analysis::origins`]).
     pub fn unpack(source: &str, batch: &Path, cfg: &Config) -> Analysis {
-        let mut cfg = cfg.clone();
-        cfg.load.product.clear();
-        cfg.kernel = Some(crate::plugins::Kernel::Plain);
-        cfg.interaction = crate::project::config::Interaction::Errorstopmode;
-        cfg.answer = "y".into();
         let (_run, _entered) = crate::analysis::budget::Run::start();
-        let (mut m, id) = crate::project::literate::unpacking(|| Machine::begin(source, Some(batch), &cfg));
+        let (mut m, id) = crate::project::literate::unpacking(|| Machine::begin(source, Some(batch), cfg));
         m.out.origins = Some(Default::default());
         m.run_guarded();
         m.conclude(id, source)

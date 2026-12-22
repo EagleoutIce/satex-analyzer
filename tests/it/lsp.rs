@@ -10060,3 +10060,26 @@ fn environment_hover_heads_as_begin() {
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Intuition: a `.dtx` open in the editor is its documentation and the package docstrip makes of it, and the
+/// editor reports both, as `satex lint` does. Pinned: the server linted the documentation alone, where the
+/// package code is verbatim, so an error in the package showed only on the command line.
+#[test]
+fn an_open_documented_source_shows_the_findings_of_its_package() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-dtx-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dtx = "% \\iffalse meta-comment\n%<*driver>\n\\documentclass{ltxdoc}\n\\begin{document}\\DocInput{pkg.dtx}\
+               \\end{document}\n%</driver>\n% \\fi\n%    \\begin{macrocode}\n%<*package>\n\\ProvidesPackage{pkg}\n\
+               \\pkgnowheredefined\n%</package>\n%    \\end{macrocode}\n% \\endinput\n";
+    std::fs::write(dir.join("pkg.dtx"), dtx).unwrap();
+    let ins = "\\input docstrip\n\\generate{\\file{pkg.sty}{\\from{pkg.dtx}{package}}}\n\\endbatchfile\n";
+    std::fs::write(dir.join("pkg.ins"), ins).unwrap();
+    let mut server = serve(&dir, true);
+    let (_, published) = open_file(&mut server, &dir, "pkg.dtx");
+    assert!(published["params"]["diagnostics"].to_string().contains("pkgnowheredefined"), "{published}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}

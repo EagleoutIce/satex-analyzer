@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::analysis::machine::{Analysis, Machine};
 use crate::project::config::Config;
+use crate::project::overlay::Read;
 
 named_enum! {
     #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -83,12 +84,10 @@ fn same(a: &Path, b: &Path) -> bool {
 /// generated, an `.aux`): they are part of the program that ran, not what it made.
 pub fn written(run: &Analysis) -> Products {
     let Some(origins) = &run.origins else { return Products::new() };
-    let read =
-        |name: &str| run.facts.loads.iter().any(|load| load.name == name || format!("{}.tex", load.name) == name);
     let mut out = Products::new();
     for (name, text) in &run.written {
         let (Some(text), Some(lines)) = (text, origins.get(name)) else { continue };
-        if read(name) || text.lines().count() != lines.len() || text.contains(crate::engine::tex::TEXT_OR) {
+        if reads(run, name) || text.lines().count() != lines.len() || text.contains(crate::engine::tex::TEXT_OR) {
             continue;
         }
         let mut sources: Vec<PathBuf> = Vec::new();
@@ -108,6 +107,16 @@ pub fn written(run: &Analysis) -> Products {
     out
 }
 
+/// Whether `run` read the file `name`.
+fn reads(run: &Analysis, name: &str) -> bool {
+    run.facts.loads.iter().any(|load| loads(&load.name, name))
+}
+
+/// Whether a load of `load` reads the file `name`, as `\input` finds it.
+pub fn loads(load: &str, name: &str) -> bool {
+    load == name || format!("{load}.tex") == name
+}
+
 /// The batch files beside `dtx`.
 pub fn batches(dtx: &Path) -> Vec<PathBuf> {
     beside(dtx).into_iter().filter(|p| Literate::of(p) == Some(Literate::Ins)).collect()
@@ -123,51 +132,69 @@ pub fn beside(dtx: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// What each batch run made, with the project files it read and their texts then: an edit of one runs it again.
-type Memo = Vec<(PathBuf, Vec<(PathBuf, Option<String>)>, Arc<Products>)>;
-static MEMO: Mutex<Memo> = Mutex::new(Vec::new());
-
-fn text_of(path: &Path) -> Option<String> {
-    crate::project::overlay::read_to_string(path).ok()
+/// A batch run kept in the process: what it made, served while its key (its text and settings) is the same
+/// and the trees and every file it read or looked for are as it found them, as the document cache serves a run.
+struct Kept {
+    batch: PathBuf,
+    key: u64,
+    trees: Vec<crate::caches::distribution::TreeStamp>,
+    reads: Vec<Read>,
+    products: Arc<Products>,
 }
 
-/// Keeps what the run of `batch` (text `source`) made ([`written`]) for [`unpack`].
-fn remember(batch: &Path, source: &str, run: &Analysis) -> Arc<Products> {
-    let products = Arc::new(written(run));
-    let own = |id: &usize| *id != usize::from(run.main_file) && run.project_file(*id as crate::engine::tex::FileId);
-    let read: Vec<_> = (0..run.files.len())
-        .filter(own)
-        .map(|id| PathBuf::from(&run.files[id].path))
-        .map(|path| (text_of(&path), path))
-        .map(|(text, path)| (path, text))
-        .chain([(batch.to_path_buf(), Some(source.to_string()))])
-        .collect();
-    let mut memo = MEMO.lock().unwrap_or_else(|e| e.into_inner());
-    memo.retain(|(path, ..)| path != batch);
-    memo.push((batch.to_path_buf(), read, products.clone()));
-    products
+static MEMO: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+
+/// The settings of a batch run: plain TeX at a terminal, a prompt answered `y`, as l3build answers
+/// docstrip's "overwrite?".
+fn batch_config(cfg: &Config) -> Config {
+    let mut cfg = cfg.clone();
+    cfg.load.product.clear();
+    cfg.kernel = Some(crate::plugins::Kernel::Plain);
+    cfg.interaction = crate::project::config::Interaction::Errorstopmode;
+    cfg.answer = "y".into();
+    cfg
 }
 
 /// What running the batch program `batch` makes: `source` is its text where it is no file (or an edited one).
-/// One run per process and state of the files it read.
+/// One run per process and state of what it read ([`Kept`]).
 pub fn unpack(batch: &Path, source: Option<&str>, cfg: &Config) -> Arc<Products> {
-    let known = {
-        let memo = MEMO.lock().unwrap_or_else(|e| e.into_inner());
-        memo.iter()
-            .find(|(path, read, _)| {
-                path == batch
-                    && read.iter().all(|(file, text)| match source.filter(|_| file == batch) {
-                        Some(source) => text.as_deref() == Some(source),
-                        None => *text == text_of(file),
-                    })
-            })
-            .map(|(.., products)| products.clone())
+    use crate::project::overlay;
+    let Some(source) = source.map(str::to_string).or_else(|| overlay::read_to_string(batch).ok()) else {
+        return Arc::default();
     };
-    if let Some(products) = known {
-        return products;
+    let cfg = batch_config(cfg);
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        (&source, cfg.analysis_key()).hash(&mut hasher);
+        hasher.finish()
+    };
+    let memo = MEMO.lock().unwrap_or_else(|e| e.into_inner());
+    let holds = |kept: &&Kept| {
+        kept.batch == batch
+            && kept.key == key
+            && kept.trees.iter().all(|t| t.stands())
+            && kept.reads.iter().all(Read::holds)
+    };
+    if let Some(kept) = memo.iter().find(holds) {
+        // a log around it holds on what the products stand on
+        overlay::served(&kept.reads);
+        return kept.products.clone();
     }
-    let Some(source) = source.map(str::to_string).or_else(|| text_of(batch)) else { return Arc::default() };
-    remember(batch, &source, &Machine::unpack(&source, batch, cfg))
+    drop(memo);
+    let recorder = overlay::Recorder::start();
+    let run = Machine::unpack(&source, batch, &cfg);
+    // The log leaves out files the overlay holds (an editor's buffers): those the run opened count too.
+    let held = run.files.iter().map(|f| Path::new(&f.path)).filter(|p| overlay::holds(p)).map(Read::of);
+    let mut reads = crate::caches::document::reads_of(&run, recorder.reads());
+    reads.extend(held);
+    overlay::served(&reads);
+    let trees = crate::caches::distribution::stamps_for(&run.distribution.roots, None);
+    let products = Arc::new(written(&run));
+    let mut memo = MEMO.lock().unwrap_or_else(|e| e.into_inner());
+    memo.retain(|kept| kept.batch != batch);
+    memo.push(Kept { batch: batch.to_path_buf(), key, trees, reads, products: products.clone() });
+    products
 }
 
 /// The named assumption *all but driver*, as a batch file: no batch program makes anything of `dtx`, so its
