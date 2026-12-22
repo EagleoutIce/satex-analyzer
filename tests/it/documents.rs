@@ -1109,6 +1109,33 @@ fn rounding_corners_at_unknown_points_raises_nothing() {
     check("round_unknown_dimension", "round_unknown.tex", &[]);
 }
 
+/// `\pgfmathatantwo` over widths of unknown size, in the preamble, typesets nothing and
+/// divides by nothing that may be zero: pdflatex runs it clean. Bug pinned (2026-12-22): on
+/// some path pgfmath's operand parse over the printed number (`\pgfmath@parse@number@`
+/// reading digits of unknown count before `pt`) leaves one unknown digit to the main loop,
+/// which typesets it ("Missing \begin{document}"), and the guards before `1/x` (`\ifdim
+/// x>1pt`) and atan2's division lose their narrowing. No call cut is involved: the same
+/// errors stay with `limits.widen_after` raised past every cut.
+#[test]
+fn pgfmath_atan2_of_unknown_widths_raises_nothing() {
+    let Some(a) = check("pgfmath_unknown_dims", "atan2.tex", &[]) else { return };
+    assert!(raised(&a).is_empty(), "{:?}", raised(&a));
+}
+
+/// A `fit` node with rounded corners around a node of unknown size raises nothing, and
+/// rounding its one closed path forks at most as often again as the fit without corners:
+/// the corners read the coordinates the fit computed. Bug pinned (2026-12-22): 3.7k forks
+/// against 671, false pgfmath divisions by zero in atan2 and `\pgfmathreciprocal`, the
+/// group of `\pgfmathparse` open on some paths only; in a thesis with such a frame before
+/// eight appendices this ran into `limits.line_steps`.
+#[test]
+fn rounded_fit_around_an_unknown_size_node_raises_nothing() {
+    let Some(control) = check("pgfmath_unknown_dims", "fit_plain.tex", &[]) else { return };
+    let Some(a) = check("pgfmath_unknown_dims", "fit_rounded.tex", &[]) else { return };
+    assert!(raised(&a).is_empty(), "{:?}", raised(&a));
+    assert!(a.forks <= 2 * control.forks, "{} forks, the fit alone {}", a.forks, control.forks);
+}
+
 /// Forks an arrow to a node of unknown width may take: on 2026-11-10 it took 2.7k
 /// (`\draw`) and 10.2k (`\graph`). Letting a running arm join once no arm of its split
 /// waits elsewhere gave 1.4k and 1.6k.

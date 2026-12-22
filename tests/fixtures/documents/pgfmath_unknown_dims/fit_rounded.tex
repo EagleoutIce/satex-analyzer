@@ -1,0 +1,10 @@
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{fit}
+\begin{document}
+\begin{tikzpicture}
+	\node (1) {\rule{\pdfuniformdeviate 100pt}{\pdfuniformdeviate 20pt}};
+	\node[draw,rounded corners=1mm,fit=(1)] (F) {};
+\end{tikzpicture}\gdef\AfterFit{}
+\gdef\SatexReachedEnd{}
+\end{document}

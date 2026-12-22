@@ -21,6 +21,10 @@ semantics::a_name_over_a_digit_of_few_values_parts_no_more_paths_than_one_of_ten
 # owner pgf (Root L/W2): rounding a path at an unknown or interval dimension never ends bounded (unmerged again: one test per bug)
 documents::rounding_a_path_at_an_unknown_dimension_ends_bounded
 documents::rounding_a_path_at_an_interval_dimension_ends_bounded
+# owner pgf (pg 2026-12-22): not the widen_after cut (gone with widen_after=12, errors stay). On a path of pgfmath's operand parse over
+# `\unknown more digits` + `pt` one unknown digit is left to the main loop and typeset; atan2/reciprocal guards lose narrowing. S/gen1222/pg/NOTES.txt.
+documents::pgfmath_atan2_of_unknown_widths_raises_nothing
+documents::rounded_fit_around_an_unknown_size_node_raises_nothing
 # owner pgf (Root D/L): pgfmath divisions of intervals fork per pass of the long division's loop (488 / 718 forks, 2026-11-29)
 documents::one_pgfmath_divide_of_two_intervals_stays_on_few_forks
 documents::four_pgfmath_divides_of_two_intervals_stay_on_few_forks

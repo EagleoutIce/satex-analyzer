@@ -1,0 +1,13 @@
+\documentclass{article}
+\usepackage{tikz}
+\makeatletter
+% Two widths of unknown size, and their difference: any sign.
+\setbox0\hbox{\rule{\pdfuniformdeviate 100pt}{1pt}}
+\setbox2\hbox{\rule{\pdfuniformdeviate 100pt}{1pt}}
+\dimen0=\wd0 \advance\dimen0 by -\wd2
+\pgfmathatantwo{\the\dimen0}{\the\wd2}\gdef\AfterAtan{}
+\makeatother
+\begin{document}
+x
+\gdef\SatexReachedEnd{}
+\end{document}
