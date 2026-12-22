@@ -3145,6 +3145,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // the test builds its tree with symlinks
     fn context_is_called_in_its_own_folder() {
         let dir = std::env::temp_dir().join(format!("satex-at-home-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("live")).unwrap();
