@@ -209,6 +209,20 @@ export async function stalestatus(p, sc) {
   return res;
 }
 
+/** `helpname`: a console command's `--help` names the program satex, not the wasm's placeholder `this.program`. */
+export async function helpname(p, sc) {
+  const res = { name: sc.name, fails: [], perf: [], info: {} };
+  await started(p);
+  await example(p, 'hello.tex');
+  await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 240000);
+  await p.eval(`(() => { const i = document.getElementById('play-args'); i.value = ${J(sc.args)}; i.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('play-run').click(); })()`);
+  const out = await p.until(`(() => { const t = document.getElementById('play-output').textContent; return /Usage/.test(t) && t; })()`, 40000);
+  res.info = { out: String(out).slice(0, 80) };
+  if (!out) res.fails.push(`no usage text: ${J(await p.eval(`document.getElementById('play-output').textContent.slice(0, 200) + '|' + document.getElementById('play-status').textContent`))}`);
+  else if (/this\.program/.test(out) || !/Usage: satex /.test(out)) res.fails.push(`usage line: ${J(String(out).slice(0, 80))}`);
+  return res;
+}
+
 /** `fixfile`: in example `example`, the Findings panel's Fix of the finding that reads `finding` edits only another
  * file: that file is shown with the caret on the edited line (`line` in it), the note names the file. */
 export async function fixfile(p, sc) {

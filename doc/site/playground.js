@@ -471,9 +471,11 @@
     return html + (classes.size ? '</span>' : '');
   }
   const plain = (text) => text.replace(/\x1b\[[0-?]*[ -\/]*[@-~]|\x1b\]8;[^\x1b\x07]*(\x1b\\|\x07)/g, '');
-  /** stderr without the progress bars, which redraw themselves in place; the wasm's program name is satex. */
-  const quiet = (text) => text.replace(/\x1b\[1A/g, '').split('\x1b[J')
-    .filter((piece) => !/\[[#-]{20}\]/.test(plain(piece))).join('').replace(/\bthis\.program\b/g, 'satex').trim();
+  /** The wasm's program name (clap's `--help` usage line, on stdout) is satex. */
+  const progName = (text) => text.replace(/\bthis\.program\b/g, 'satex');
+  /** stderr without the progress bars, which redraw themselves in place. */
+  const quiet = (text) => progName(text.replace(/\x1b\[1A/g, '').split('\x1b[J')
+    .filter((piece) => !/\[[#-]{20}\]/.test(plain(piece))).join('')).trim();
   const words = (line) => (line.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^(["'])(.*)\1$/, '$2'));
 
   /** The Markdown satex writes, for hovers and rule explanations: headings, paragraphs, lists,
@@ -3425,6 +3427,7 @@
     if (force !== true && viewGuards.some((dirty) => dirty()) && !(await self.satexDialogs.discard(dialog))) return;
     viewGuards = [];
     dialog.close();
+    force === true ? freshInsert = null : await dropInsert(viewPlugin);
     editor?.refocus?.();
   }
   // Escape: back one level (an open question goes first), never a discard unasked
@@ -5792,7 +5795,7 @@
       if (lacking.length && await land(lacking)) return start();
       let stats = '', summary = '';
       const raw = data.lines.map(([kind, text]) => {
-        if (kind === 'out') { if (/\d+ errors?, \d+ warnings?/.test(plain(text))) summary = plain(text).trim(); return ansi(text); }
+        if (kind === 'out') { if (/\d+ errors?, \d+ warnings?/.test(plain(text))) summary = plain(text).trim(); return ansi(progName(text)); }
         if (/^\s*[\d.]+s\s.*\|.* tokens/.test(plain(text))) { stats = plain(text).trim(); return null; }
         if (/^ {2}hot /.test(plain(text))) return null;
         return (text = quiet(text)) ? `<span class="err">${ansi(text)}</span>` : null;
@@ -11043,10 +11046,23 @@
   /** previews.json's pictures (`arrow:-Stealth`: TeX's drawing of the tip), read once; none when the worker has no such file. */
   let paSheet = null;
   const paPreviews = () => (paSheet ??= ask({ type: 'read', path: '/cache/previews.json' }).then((got) => JSON.parse(new TextDecoder().decode(got?.data))).catch(() => { paSheet = null; return null; }));
+  /** The text before and after an Insert whose widget is open: closing the widget without writing (Cancel, Esc, the X) takes the template back. */
+  let freshInsert = null;
+  async function dropInsert(widget) {
+    const f = freshInsert, now = editor.text();
+    freshInsert = null;
+    // the widget is modal: all that moved the text since is the insert and what the widget itself loaded (a package)
+    if (f?.widget !== widget || now === f.before) return;
+    let a = 0, e = now.length, z = f.before.length;
+    while (a < z && a < e && now[a] === f.before[a]) a++;
+    while (z > a && e > a && now[e - 1] === f.before[z - 1]) { z--; e--; }
+    await paWrite(now, [{ from: a, to: e, now: f.before.slice(a, z) }]);
+  }
   /** Insert's `kind` (refactor.ts `inserts`) written at target `t`'s place: the caret's (`caret`), a blank place
    * between paragraphs (`place`), after the block clicked (`block`); its file shown first. One write through the
    * snapshot printer, which loads the package a new name needs; then the caret in the caption or the new text, its widget opened. */
   async function insertAt(kind, t) {
+    freshInsert = null;
     const file = t.file ?? t.block?.file ?? state.file;
     if (!await showFile(file, { line: (t.line ?? t.block?.to ?? 1) - 1, character: 0 })) return;
     const R = self.satexRefactor, it = R.inserts.find((k) => k.kind === kind), text = editor.text();
@@ -11063,6 +11079,7 @@
     plan = { ...plan, caret: by(plan.caret), open: by(plan.open) };
     editor.select([plan.caret, plan.caret]);
     editor.refocus?.();
+    freshInsert = plan.widget ? { widget: plan.widget, before: text } : null;
     if (!plan.widget) return;
     // a dialog leaves the caret where it is (the caption); a view's widget opens at its picture
     const p = pos(plan.open);
@@ -15390,13 +15407,14 @@
       commit: (edits) => target !== uri() ? toast('The file changed meanwhile: not written')
         : textIn(editor.text(), v.range) !== was ? toast('The text changed meanwhile: not written. Open the widget again')
         : (() => {
+          freshInsert = null;
           // a table written: the build after it says at the table when it fails (pdfWroteNote); a load above moves it down
           const n0 = editor.text().split('\n').length, r = editor.apply(edits), dn = editor.text().split('\n').length - n0;
           rootLoads(lastRoots);
           if (v.kind === 'table') pdfWrote = { file: state.file, table: { lines: [v.range.start.line + 1, v.range.end.line + 1 + dn] }, before: pdfShownRecords };
           return r;
         })(),
-      closed: () => editor.refocus?.(),
+      closed: () => { editor.refocus?.(); dropInsert(v.kind); },
       image: async (path) => {
         const b = await binaryOf(path);
         if (b?.kind !== 'pdf') return b;

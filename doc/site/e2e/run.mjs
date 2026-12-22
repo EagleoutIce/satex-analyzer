@@ -18,7 +18,7 @@ import { refactor } from './kinds/refactor.mjs';
 import { move } from './kinds/move.mjs';
 import { menus } from './kinds/menus.mjs';
 import { crash } from './kinds/crash.mjs';
-import { gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken } from './kinds/editor.mjs';
+import { gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken } from './kinds/editor.mjs';
 import { scratch } from './kinds/scratch.mjs';
 import { landing } from './kinds/landing.mjs';
 import { insert } from './kinds/insert.mjs';
@@ -52,7 +52,7 @@ const LIMIT = 1000 * +(process.env.E2E_LIMIT_S ?? (tier === 'quick' ? 300 : 1800
 const KNOWN = JSON.parse(readFileSync(new URL('known-red.json', import.meta.url), 'utf8'));
 // the kinds tests/known-red.txt explains
 for (const [id, k] of Object.entries(KNOWN)) if (!/^(soundness|ux|precision|speed|flaky)$/.test(k.kind)) throw new Error(`known-red.json: ${id} has no kind`);
-const RUN = { ...KINDS, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, scratch, insert, robust, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline };
+const RUN = { ...KINDS, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, scratch, insert, robust, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline };
 
 // The kinds whose scenarios run beside others. The rest (timing, heavy documents, a stopped server) runs alone.
 const SIDE_BY_SIDE = new Set(['type', 'click', 'tint', 'select', 'col', 'forest', 'complete', 'dbl', 'foot', 'echo', 'gutter', 'close']);

@@ -54,6 +54,8 @@ export default [
   // sweep 2026-12-15: the status bar kept a console command's result after another example opened
   { kind: 'stalestatus', name: 'status-after-example-switch',
     steps: 'macros.tex (runs explain, status "explain · exit 0"), then spacing.tex: the bar no longer names that command' },
+  // user 2026-12-21: `satex lint --help` in the console printed "Usage: this.program lint"
+  { kind: 'helpname', name: 'console-help-name', args: 'lint --help', steps: 'hello.tex; run `lint --help` in the console: its usage line says "satex lint"' },
   // user 2026-11-24: the finding card under a resting pointer flickered as runs came and went (each rewrote it)
   { kind: 'hoversteady', name: 'hover-finding-steady', line: 3, word: 'section',
     steps: 'hello.tex; rest the pointer on \\section of line 3 (already-defined) while three runs come and go: the card never hides or redraws its text; it offers Ignore here and Ignore rule' },

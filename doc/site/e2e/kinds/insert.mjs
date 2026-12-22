@@ -57,6 +57,25 @@ export async function insert(p, sc) {
     if (await text(p) !== t0) r.fails.push('one Ctrl+Z did not give the text back');
   } catch (e) { r.fails.push(String(e.message ?? e).slice(0, 300)); await p.shot('ins-figure-toolbar-fail.png').catch(() => {}); }
   results.push(r);
+  // Cancel, Esc and the X of a fresh insert's widget take the template back (user 2026-12-21: Cancel left the table in the text)
+  const t00 = await text(p), at0 = t00.indexOf('\\greet{world}') + 13;
+  for (const [row, how] of [['Table', 'Escape'], ['Table', 'Cancel'], ['TikZ picture', 'Escape'], ['TikZ picture', 'Close']]) {
+    const r = { name: `ins-cancel-${row.split(' ')[0].toLowerCase()}-${how.toLowerCase()}`, fails: [], info: {} };
+    try {
+      await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);
+      await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: ${at0} } }); v.focus(); })()`);
+      await sleep(200);
+      if (!await insertRow(p, '#play-pdf', row)) throw new Error(`the Insert menu has no ${row} row`);
+      if (!await written(p, t00)) throw new Error('nothing written');
+      if (!await p.until(`[...document.querySelectorAll('dialog[open]')].some((d) => d.querySelector('#view-close, header [aria-label=close]'))`, 60000)) throw new Error(`no widget: ${await p.eval(`document.getElementById('play-toast')?.textContent ?? ''`)}`);
+      await sleep(500);
+      if (how === 'Escape') await p.key('Escape');
+      else await p.eval(`(() => { const d = [...document.querySelectorAll('dialog[open]')].pop(); (how => how === 'Cancel' ? [...d.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Cancel') : d.querySelector('#view-close, header [aria-label=close]'))(${J(how)}).click(); })()`);
+      await p.until(`!document.querySelector('dialog[open]')`, 10000);
+      if (!await p.until(`${view}.state.doc.toString() === ${J(t00)}`, 10000)) r.fails.push(`the template stayed: ${J((await text(p)).slice(at0, at0 + 80))}`);
+    } catch (e) { r.fails.push(String(e.message ?? e).slice(0, 300)); await shut(p); }
+    results.push(r);
+  }
   for (const x of results) console.log(`${x.fails.length ? 'FAIL' : 'pass'} ${x.name} ${x.fails.join(' / ').slice(0, 300)}`);
   const fails = results.flatMap((x) => x.fails.map((f) => `${x.name}: ${f}`));
   return { name: sc.name, fails, perf: [], info: { actions: results.length, failed: results.filter((x) => x.fails.length).map((x) => x.name), ...r.info } };
