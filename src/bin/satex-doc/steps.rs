@@ -209,13 +209,13 @@ pub fn film(file: &str) -> Result<String, String> {
             let _ = writeln!(out, "to {to}");
         }
         let mut now: BTreeMap<(char, String), (String, bool)> =
-            state.iter().filter(|((part, _), _)| *part == 'E').map(|(k, v)| (k.clone(), v.clone())).collect();
+            state.iter().filter(|((part, _), _)| *part == 'S').map(|(k, v)| (k.clone(), v.clone())).collect();
         for d in step.iter().filter(|r| r.text("step") == "define") {
-            now.insert(('E', flat(d.text("name"))), meaning(d.text("detail")));
+            now.insert(('S', flat(d.text("name"))), meaning(d.text("detail")));
         }
         for d in step.iter().filter(|r| r.text("step") == "assign") {
             let value = d.text("detail").rsplit("→ ").next().unwrap_or("").to_string();
-            now.insert(('E', flat(d.text("name"))), (flat(&value), false));
+            now.insert(('S', flat(d.text("name"))), (flat(&value), false));
         }
         for d in step.iter().filter(|r| matches!(r.text("step"), "define" | "assign")) {
             let name = flat(d.text("name"));
@@ -224,13 +224,13 @@ pub fn film(file: &str) -> Result<String, String> {
         }
         let old = latest.len().saturating_sub(NAMES);
         latest.drain(..old);
-        now.retain(|(part, name), _| *part != 'E' || latest.contains(name));
+        now.retain(|(part, name), _| *part != 'S' || latest.contains(name));
         let (file, s) = (last.text("file"), &last["state"]);
         let place = |r: &Value| r.text("at").strip_prefix(&format!("{file}:")).map(str::to_string);
         let line_of = |at: &str| format!("line {}", at.split(':').next().unwrap_or(at));
         for g in s["groups"].as_array().into_iter().flatten() {
             if let Some(at) = place(g) {
-                now.insert(('S', format!("opened in {}", line_of(&at))), (String::new(), false));
+                now.insert(('G', format!("opened in {}", line_of(&at))), (String::new(), false));
             }
         }
         for c in s["choices"].as_array().into_iter().flatten() {

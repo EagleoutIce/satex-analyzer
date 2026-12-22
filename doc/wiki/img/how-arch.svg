@@ -1,70 +1,59 @@
 <!-- generated from doc/src/wiki/how/arch.map by satex-doc; do not edit -->
 
-<svg class="map" viewBox="0 0 900 502" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The architecture of SaTeX as dataflow. The files of the project become characters, tokens, expanded tokens, executed commands and typeset pages. Each stage reads and writes the state of the path: input, store, groups, conditionals and mode. The machine copies and joins states, every step adds to the graph and the facts, and lints, queries and the editor read those.">
+<svg class="map" data-side="" width="440" height="684" style="--w:440" viewBox="0 0 440 684" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The architecture of SaTeX. The files on disk feed the stages of one step: characters, tokens, expansion, execution, typesetting. Each step reads and changes the state of the path: input, store, groups, conditionals and mode. Undecided tests, unknown values and loops copy and join states. The files a round writes and the effects kept between runs come next. Every step adds to the record, the uses and the facts, and lints, queries, the editor and the PDF side read that record.">
 <style>
 .map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}
 @media(prefers-color-scheme:dark){.map{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-data:#2dd4bf}}
 .map text{fill:var(--f-fg);font:13px system-ui,sans-serif}.map .mp-t,.map .mp-u{text-anchor:middle}.map .mp-t{font-weight:600}.map .mp-u,.map .mp-h,.map .mp-l{fill:var(--f-soft);font-size:11px}
-.map .mp-back{fill:var(--f-bg)}.map .mp-zone{fill:none;stroke:var(--f-line)}.map path{fill:none;stroke:var(--f-soft);stroke-width:1.4}.map marker path{fill:var(--f-soft);stroke:none}.map #mp-new path{fill:var(--f-new)}
+.map .mp-back{fill:var(--f-bg)}.map .mp-zone{fill:none;stroke:var(--f-line)}.map path{fill:none;stroke:var(--f-soft);stroke-width:1.4}.map marker path{fill:var(--f-soft);stroke:none}
 .map .mp-box rect{--k:var(--f-soft);fill:var(--k);fill-opacity:.1;stroke:var(--f-line)}.map .mp-data rect{--k:var(--f-data);stroke:var(--k);stroke-opacity:.7}
-.map .mp-chip .mp-t{font-weight:400;font-size:11px}.map .mp-step{display:none}.map rect.mp-lit,.map rect.mp-write{fill:var(--f-new);fill-opacity:.25;stroke:var(--f-new)}.map path.mp-write{stroke:var(--f-new);stroke-width:2}
-
+.map .mp-chip .mp-t{font-weight:400;font-size:11px}.map .on .mp-box rect{fill:var(--f-new);fill-opacity:.25;stroke:var(--f-new);stroke-width:2}
 </style>
+<defs><marker id="mp-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker></defs>
+<g><rect class="mp-back" width="440" height="684" rx="8"/>
 
-<defs><marker id="mp-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker><marker id="mp-new" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker></defs>
-<g><rect class="mp-back" width="900" height="502" rx="8"/>
 
 
-<rect class="mp-zone" x="8" y="8" width="884" height="62" rx="8"/><text class="mp-h" x="18" y="24">on disk</text>
-<g class="mp-box mp-data"><rect x="30" y="26" width="150" height="32" rx="4"/><text class="mp-t" x="105" y="46.5">project</text></g>
-<g class="mp-box mp-data"><rect x="320" y="26" width="270" height="32" rx="4"/><text class="mp-t" x="455" y="46.5">LaTeX kernel, classes, packages</text></g>
-<g class="mp-box mp-data"><rect x="750" y="26" width="130" height="32" rx="4"/><text class="mp-t" x="815" y="46.5">fonts</text></g>
-<path class="mp-arrow" d="M95 60L95 106" marker-end="url(#mp-tip)"/><text class="mp-l" x="101" y="87">text</text>
-<path class="mp-arrow" d="M455 60L455 106" marker-end="url(#mp-tip)"/><text class="mp-l" x="461" y="87">their code</text>
-<path class="mp-arrow" d="M815 60L815 106" marker-end="url(#mp-tip)"/><text class="mp-l" x="821" y="87">sizes</text>
-<rect class="mp-zone" x="8" y="88" width="884" height="66" rx="8"/><text class="mp-h" x="18" y="104">one step</text>
-<a href="#1-characters-and-category-codes"><g class="mp-box mp-work"><rect x="30" y="108" width="130" height="36" rx="18"/><text class="mp-t" x="95" y="130.5">1 characters</text></g></a>
-<a href="#2-tokens"><g class="mp-box mp-work"><rect x="210" y="108" width="130" height="36" rx="18"/><text class="mp-t" x="275" y="130.5">2 tokens</text></g></a>
-<a href="#3-macro-expansion"><g class="mp-box mp-work"><rect x="390" y="108" width="130" height="36" rx="18"/><text class="mp-t" x="455" y="130.5">3 expansion</text></g></a>
-<a href="#4-commands-that-change-state"><g class="mp-box mp-work"><rect x="570" y="108" width="130" height="36" rx="18"/><text class="mp-t" x="635" y="130.5">4 execution</text></g></a>
-<a href="#8-typesetting"><g class="mp-box mp-work"><rect x="750" y="108" width="130" height="36" rx="18"/><text class="mp-t" x="815" y="130.5">8 typesetting</text></g></a>
-<path class="mp-arrow" d="M160 126L208 126" marker-end="url(#mp-tip)"/>
-<path class="mp-arrow" d="M340 126L388 126" marker-end="url(#mp-tip)"/>
-<path class="mp-arrow" d="M520 126L568 126" marker-end="url(#mp-tip)"/>
-<path class="mp-arrow" d="M700 126L748 126" marker-end="url(#mp-tip)"/>
-<rect class="mp-zone" x="8" y="218" width="884" height="62" rx="8"/><text class="mp-h" x="18" y="234">the state of the path</text>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="30" y="238" width="220" height="32" rx="4"/><text class="mp-t" x="140" y="258.5">I input</text></g></a>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="270" y="238" width="200" height="32" rx="4"/><text class="mp-t" x="370" y="258.5">E store</text></g></a>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="485" y="238" width="80" height="32" rx="4"/><text class="mp-t" x="525" y="258.5">S groups</text></g></a>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="580" y="238" width="140" height="32" rx="4"/><text class="mp-t" x="650" y="258.5">C conditionals</text></g></a>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="750" y="238" width="130" height="32" rx="4"/><text class="mp-t" x="815" y="258.5">M mode</text></g></a>
-<path class="mp-arrow" d="M95 236L95 146" marker-end="url(#mp-tip)"/><text class="mp-l" x="101" y="195">next characters</text>
-<path class="mp-arrow" d="M420 146C420 191,230 191,230 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="197" y="181">the body, put in front</text>
-<path class="mp-arrow" d="M440 236L440 146" marker-end="url(#mp-tip)"/><text class="mp-l" x="386" y="203">the body</text>
-<path class="mp-arrow" d="M595 146C595 191,462 191,462 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="454.5" y="185">new values</text>
-<path class="mp-arrow" d="M625 146C625 191,525 191,525 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="575" y="215">groups</text>
-<path class="mp-arrow" d="M660 146C660 191,650 191,650 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="669" y="195">tests</text>
-<path class="mp-arrow" d="M815 146L815 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="821" y="195">boxes, lines</text>
-<rect class="mp-zone" x="8" y="344" width="430" height="62" rx="8"/><text class="mp-h" x="18" y="360">which paths and passes there are</text>
-<a href="#5-both-arms-of-an-undecided-conditional"><g class="mp-box mp-work"><rect x="30" y="364" width="125" height="32" rx="16"/><text class="mp-t" x="92.5" y="384.5">5 both arms</text></g></a>
-<a href="#6-unknown-values"><g class="mp-box mp-work"><rect x="165" y="364" width="125" height="32" rx="16"/><text class="mp-t" x="227.5" y="384.5">6 unknowns</text></g></a>
-<a href="#7-loops-and-recursion"><g class="mp-box mp-work"><rect x="300" y="364" width="125" height="32" rx="16"/><text class="mp-t" x="362.5" y="384.5">7 loops</text></g></a>
-<rect class="mp-zone" x="478" y="344" width="414" height="62" rx="8"/><text class="mp-h" x="488" y="360">between rounds</text>
-<a href="#9-files-and-repeated-runs"><g class="mp-box mp-work"><rect x="498" y="364" width="180" height="32" rx="16"/><text class="mp-t" x="588" y="384.5">9 files it writes</text></g></a>
-<a href="#12-caches-and-the-run-after-an-edit"><g class="mp-box mp-work"><rect x="696" y="364" width="184" height="32" rx="16"/><text class="mp-t" x="788" y="384.5">12 kept effects</text></g></a>
-<path class="mp-arrow" d="M95 282L95 342" marker-end="url(#mp-tip)"/><text class="mp-l" x="101" y="316">copied for each arm</text>
-<path class="mp-arrow" d="M300 342L300 282" marker-end="url(#mp-tip)"/><text class="mp-l" x="306" y="316">joined, widened</text>
-<path class="mp-arrow" d="M588 342L588 282" marker-end="url(#mp-tip)"/><text class="mp-l" x="594" y="316">read by the next round</text>
-<path class="mp-arrow" d="M788 282L788 342" marker-end="url(#mp-tip)"/><text class="mp-l" x="794" y="316">saved, loaded</text>
-<path class="mp-arrow" d="M458 282L458 432" marker-end="url(#mp-tip)"/><text class="mp-l" x="464" y="423">every step</text>
-<rect class="mp-zone" x="8" y="434" width="462" height="60" rx="8"/><text class="mp-h" x="18" y="450">the record of the run</text>
-<a href="#10-the-graph-of-definitions-and-uses"><g class="mp-box mp-data"><rect x="30" y="454" width="205" height="30" rx="4"/><text class="mp-t" x="132.5" y="473.5">G graph</text></g></a>
-<a href="#what-satex-knows-at-a-point"><g class="mp-box mp-data"><rect x="250" y="454" width="205" height="30" rx="4"/><text class="mp-t" x="352.5" y="473.5">F facts</text></g></a>
-<path class="mp-arrow" d="M470 469L504 469" marker-end="url(#mp-tip)"/>
-<rect class="mp-zone" x="506" y="434" width="386" height="60" rx="8"/><text class="mp-h" x="516" y="450">what reads it</text>
-<a href="#11-results-read-off-the-run"><g class="mp-box mp-work"><rect x="520" y="454" width="82" height="30" rx="15"/><text class="mp-t" x="561" y="473.5">11 lints</text></g></a>
-<a href="#11-results-read-off-the-run"><g class="mp-box mp-work"><rect x="611" y="454" width="82" height="30" rx="15"/><text class="mp-t" x="652" y="473.5">queries</text></g></a>
-<a href="#11-results-read-off-the-run"><g class="mp-box mp-work"><rect x="702" y="454" width="82" height="30" rx="15"/><text class="mp-t" x="743" y="473.5">editor</text></g></a>
-<a href="#11-results-read-off-the-run"><g class="mp-box mp-work"><rect x="793" y="454" width="82" height="30" rx="15"/><text class="mp-t" x="834" y="473.5">PDF side</text></g></a>
+<rect class="mp-zone" x="8" y="8" width="424" height="58" rx="8"/><text class="mp-h" x="18" y="24">on disk</text>
+<g class="mp-box mp-data"><rect x="20" y="28" width="110" height="28" rx="4"/><text class="mp-t" x="75" y="46.5">project</text></g>
+<g class="mp-box mp-data"><rect x="140" y="28" width="180" height="28" rx="4"/><text class="mp-t" x="230" y="46.5">kernel, classes, packages</text></g>
+<g class="mp-box mp-data"><rect x="330" y="28" width="90" height="28" rx="4"/><text class="mp-t" x="375" y="46.5">fonts</text></g>
+<path class="mp-arrow" d="M114 66L114 94" marker-end="url(#mp-tip)"/><text class="mp-l" x="120" y="84">text, code, sizes</text>
+<rect class="mp-zone" x="8" y="96" width="206" height="236" rx="8"/><text class="mp-h" x="18" y="112">one step</text>
+<a href="#1-characters-and-category-codes"><g class="mp-box mp-work"><rect x="22" y="120" width="178" height="30" rx="15"/><text class="mp-t" x="111" y="139.5">1 characters</text></g></a>
+<a href="#2-tokens"><g class="mp-box mp-work"><rect x="22" y="160" width="178" height="30" rx="15"/><text class="mp-t" x="111" y="179.5">2 tokens</text></g></a>
+<a href="#3-macro-expansion"><g class="mp-box mp-work"><rect x="22" y="200" width="178" height="30" rx="15"/><text class="mp-t" x="111" y="219.5">3 expansion</text></g></a>
+<a href="#4-commands-that-change-state"><g class="mp-box mp-work"><rect x="22" y="240" width="178" height="30" rx="15"/><text class="mp-t" x="111" y="259.5">4 execution</text></g></a>
+<a href="#8-typesetting"><g class="mp-box mp-work"><rect x="22" y="280" width="178" height="30" rx="15"/><text class="mp-t" x="111" y="299.5">8 typesetting</text></g></a>
+<path class="mp-arrow" d="M111 150L111 158" marker-end="url(#mp-tip)"/>
+<path class="mp-arrow" d="M111 190L111 198" marker-end="url(#mp-tip)"/>
+<path class="mp-arrow" d="M111 230L111 238" marker-end="url(#mp-tip)"/>
+<path class="mp-arrow" d="M111 270L111 278" marker-end="url(#mp-tip)"/>
+<rect class="mp-zone" x="226" y="96" width="206" height="236" rx="8"/><text class="mp-h" x="236" y="112">the state of the path</text>
+<a href="#1-characters-and-category-codes"><g class="mp-box mp-data"><rect x="240" y="120" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="139.5">I input</text></g></a>
+<a href="#4-commands-that-change-state"><g class="mp-box mp-data"><rect x="240" y="160" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="179.5">S store</text></g></a>
+<a href="#groups"><g class="mp-box mp-data"><rect x="240" y="200" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="219.5">G groups</text></g></a>
+<a href="#5-both-arms-of-an-undecided-conditional"><g class="mp-box mp-data"><rect x="240" y="240" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="259.5">C conditionals</text></g></a>
+<a href="#8-typesetting"><g class="mp-box mp-data"><rect x="240" y="280" width="178" height="30" rx="4"/><text class="mp-t" x="329" y="299.5">M mode</text></g></a>
+<path class="mp-arrow" d="M202 175L238 175" marker-end="url(#mp-tip)"/>
+<path class="mp-arrow" d="M238 255L202 255" marker-end="url(#mp-tip)"/>
+<path class="mp-arrow" d="M300 332L300 360" marker-end="url(#mp-tip)"/><text class="mp-l" x="306" y="350">copied per arm</text>
+<path class="mp-arrow" d="M140 360L140 332" marker-end="url(#mp-tip)"/><text class="mp-l" x="76" y="350">joined</text>
+<rect class="mp-zone" x="8" y="362" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="378">paths and passes</text>
+<a href="#5-both-arms-of-an-undecided-conditional"><g class="mp-box mp-work"><rect x="20" y="384" width="126" height="28" rx="14"/><text class="mp-t" x="83" y="402.5">5 both arms</text></g></a>
+<a href="#6-unknown-values"><g class="mp-box mp-work"><rect x="157" y="384" width="126" height="28" rx="14"/><text class="mp-t" x="220" y="402.5">6 unknowns</text></g></a>
+<a href="#7-loops-and-recursion"><g class="mp-box mp-work"><rect x="294" y="384" width="126" height="28" rx="14"/><text class="mp-t" x="357" y="402.5">7 loops</text></g></a>
+<rect class="mp-zone" x="8" y="446" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="462">between rounds</text>
+<a href="#9-files-and-repeated-runs"><g class="mp-box mp-work"><rect x="20" y="468" width="195" height="28" rx="14"/><text class="mp-t" x="117.5" y="486.5">9 files it writes</text></g></a>
+<a href="#12-caches-and-the-run-after-an-edit"><g class="mp-box mp-work"><rect x="225" y="468" width="195" height="28" rx="14"/><text class="mp-t" x="322.5" y="486.5">12 kept effects</text></g></a>
+<rect class="mp-zone" x="8" y="530" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="546">the record of the run</text>
+<a href="#10-the-graph-of-definitions-and-uses"><g class="mp-box mp-data"><rect x="20" y="552" width="195" height="28" rx="4"/><text class="mp-t" x="117.5" y="570.5">U uses</text></g></a>
+<a href="#11-results-read-off-the-run"><g class="mp-box mp-data"><rect x="225" y="552" width="195" height="28" rx="4"/><text class="mp-t" x="322.5" y="570.5">F facts</text></g></a>
+<path class="mp-arrow" d="M220 592L220 612" marker-end="url(#mp-tip)"/>
+<rect class="mp-zone" x="8" y="614" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="630">what reads it</text>
+<a href="#11-results-read-off-the-run"><g class="mp-box mp-work"><rect x="20" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="66" y="654.5">lints</text></g></a>
+<a href="#11-results-read-off-the-run"><g class="mp-box mp-work"><rect x="118" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="164" y="654.5">queries</text></g></a>
+<a href="#11-results-read-off-the-run"><g class="mp-box mp-work"><rect x="216" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="262" y="654.5">editor</text></g></a>
+<a href="#11-results-read-off-the-run"><g class="mp-box mp-work"><rect x="314" y="636" width="106" height="28" rx="14"/><text class="mp-t" x="367" y="654.5">PDF side</text></g></a>
 </g>
 </svg>

@@ -233,6 +233,6 @@ An analysis that stops at the first error sees nothing of the rest, and one that
 
 {{example: doc/src/wiki/challenges/14-recovery.tex}}
 
-**What SaTeX does.** It repairs as tex.web does and goes on, and reports the error with the line that caused it.
+**What SaTeX does.** It repairs as tex.web does and goes on, and reports the error with the line that caused it. Here the number is missing, so both read it as 0 and print `0.0pt`.
 
 {{still-wrong}}

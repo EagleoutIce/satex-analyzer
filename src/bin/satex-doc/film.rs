@@ -1,6 +1,6 @@
 //! A film: a source's run step by step as one SVG that moves by CSS alone, so GitHub shows it as an image
 //! and the site, which inlines it, can stop and step it (site.ts, `films`). It shows the architecture's parts
-//! (map.rs) at their places: stages, the path's state (I, E, S, C, M) and the graph.
+//! (map.rs) at their places: stages, the path's state (I, S, G, C, M) and the uses U.
 //!
 //! A `.film` template, after its `{{pick: …}}` are filled in from satex's output:
 //!
@@ -8,6 +8,7 @@
 //! source FILE             the text above the frames
 //! alt TEXT                what a reader who sees no picture is told
 //! show 4 10-11            only these lines, each gap one row
+//! play                    the site plays it when it comes into view
 //! key N                   the frame (counted from 1, inner ones not) the still film shows, the last one without this line
 //! frame LINE[:FROM-TO] STAGE[,STAGE]   the next step: the line or columns it reads, the stages at work
 //! inner LINE[:FROM-TO] STAGE[,STAGE]   a step inside the one before, in the code of the kernel or a class: passed over
@@ -16,7 +17,7 @@
 //! from FILE:LINE          where the code it runs stands
 //! in TEXT                 the input it finds
 //! to TEXT                 what that becomes; several follow each other
-//! set PART NAME | VALUE [| open]       a row of E, S, C, M or K from here on; M holds one
+//! set PART NAME | VALUE [| open]       a row of S, G, C, M or K from here on; M holds one
 //! drop PART NAME          takes the row away
 //! def ID TEXT             a definition in the graph from here on
 //! use ID TEXT [| open]    a use or a test, the row below
@@ -65,21 +66,32 @@ const STAGES: [(&str, &str, &str); 12] = [
     ("results", "11-results-read-off-the-run", "Reads lints, queries and editor answers off the record."),
     ("effects", "12-caches-and-the-run-after-an-edit", "Uses kept effects again instead of running the code."),
 ];
-/// The parts of a path's state in the right column, what the last run left, then input and graph: the title, what it is.
-const PARTS: [(&str, &str, &str); 7] = [
-    ("E", "store", "What each name, register and character code stands for."),
-    ("S", "open groups", "Each end of a group puts the values from before it back."),
-    ("C", "conditionals", "The tests SaTeX cannot decide, and the arm this path took."),
-    ("M", "mode", "The mode, and the text built so far."),
-    ("K", "kept", "What the run after an edit takes over from the last run."),
-    ("I", "input", "What is read next. An expansion puts the body in front of it."),
+/// The parts of a path's state in the right column, what the last run left, then input and uses: the letter, the
+/// title, what it is, the heading that tells more.
+const PARTS: [(&str, &str, &str, &str); 7] = [
+    ("S", "store", "What each name, register and character code stands for.", "4-commands-that-change-state"),
+    ("G", "groups", "Each end of a group puts the values from before it back.", "groups"),
     (
-        "G",
-        "graph",
+        "C",
+        "conditionals",
+        "The tests SaTeX cannot decide, and the arm this path took.",
+        "5-both-arms-of-an-undecided-conditional",
+    ),
+    ("M", "mode", "The mode, and the text built so far.", "8-typesetting"),
+    ("K", "kept", "What the run after an edit takes over from the last run.", "12-caches-and-the-run-after-an-edit"),
+    (
+        "I",
+        "input",
+        "What is read next, and where. An expansion puts the body in front of it.",
+        "1-characters-and-category-codes",
+    ),
+    (
+        "U",
+        "uses",
         "Square: a definition. Round: what reads it. Dashed: runs only if the test says so. Orange: undecided.",
+        "10-the-graph-of-definitions-and-uses",
     ),
 ];
-const STATE: &str = "what-satex-knows-at-a-point";
 /// The category codes (The TeXbook, chapter 7).
 const CODES: [&str; 16] = [
     "escape character",
@@ -151,7 +163,10 @@ struct Token {
 }
 
 struct Film {
+    /// The source's file name, which each step shows with its line.
+    file: String,
     source: Vec<String>,
+    play: bool,
     alt: String,
     /// The lines shown, none for all.
     show: Vec<usize>,
@@ -194,7 +209,7 @@ fn parse(template: &str) -> Result<Film, String> {
     let coded = regex::Regex::new(r"#(\d+);").expect("valid regex");
     let token = regex::Regex::new(r"^(?:cs|char)  ?(.*?)(?: cat (\d+) *)?@ (\d+):(\d+)$").expect("valid regex");
     let (mut source, mut alt, mut show, mut frames) = (Vec::new(), String::new(), Vec::new(), Vec::<Frame>::new());
-    let mut key = None;
+    let (mut key, mut file, mut play) = (None, String::new(), false);
     let mut tokens: Vec<Token> = Vec::new();
     let range = |t: &str| t.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
     for line in template.lines().filter(|l| !l.trim().is_empty()) {
@@ -230,6 +245,11 @@ fn parse(template: &str) -> Result<Film, String> {
             "source" => {
                 let text = fs::read_to_string(rest).map_err(|e| format!("{rest}: {e}"))?;
                 source = text.lines().map(str::to_string).collect();
+                file = rest.rsplit('/').next().unwrap_or(rest).to_string();
+                continue;
+            }
+            "play" => {
+                play = true;
                 continue;
             }
             "alt" => {
@@ -331,7 +351,7 @@ fn parse(template: &str) -> Result<Film, String> {
         if key.is_some_and(|k| k >= frames.iter().filter(|f| !f.inner).count()) {
             return Err("film: key past the last frame".into());
         }
-        Ok(Film { source, alt, show, key, frames, tokens })
+        Ok(Film { file, source, play, alt, show, key, frames, tokens })
     }
 }
 
@@ -477,7 +497,7 @@ fn tint(new: bool, open: bool) -> &'static str {
 
 /// The film of a template as SVG, named `name`: its keyframes share the page with those of other films.
 pub fn svg(template: &str, name: &str) -> Result<String, String> {
-    let Film { source, alt, show, key, frames, tokens } = parse(template)?;
+    let Film { file, source, play, alt, show, key, frames, tokens } = parse(template)?;
     let n = frames.len();
     let key = key.and_then(|k| (0..n).filter(|&i| !frames[i].inner).nth(k)).unwrap_or(n - 1);
     // the steps inside another wait for the reader
@@ -537,12 +557,12 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
         )
     };
     let mut out = format!(
-        "<svg class=\"film\" id=\"film-{name}\" data-hold=\"{HOLD}\" data-key=\"{key}\" width=\"{width}\" height=\"{height}\" style=\"--w:{width}\" viewBox=\"0 0 {width} {height}\" \
+        "<svg class=\"film\" id=\"film-{name}\"{play} data-hold=\"{HOLD}\" data-key=\"{key}\" width=\"{width}\" height=\"{height}\" style=\"--w:{width}\" viewBox=\"0 0 {width} {height}\" \
          xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"{alt}\">\n<style>\n\
          .film{{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#6e7781;--f-line:#d0d7de;--f-cs:#0550ae;--f-data:#0f766e;--f-new:#3b82f6;--f-open:#7c3aed}}\n\
          @media(prefers-color-scheme:dark){{.film{{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#8b949e;--f-line:#30363d;--f-cs:#79c0ff;--f-data:#2dd4bf}}}}\n\
          .film .fm-bg{{fill:var(--f-bg);stroke:var(--f-line)}}.film .fm-rule{{stroke:var(--f-line)}}.film text{{fill:var(--f-fg);font:13px system-ui,sans-serif}}.film .fm-m{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}}\n\
-         .film .fm-cs{{fill:var(--f-cs)}}.film .fm-no,.film .fm-h,.film .fm-st{{fill:var(--f-soft);font-size:11px}}.film .fm-st{{text-anchor:middle}}.film .fm-b{{fill:var(--f-data);font-weight:700}}.film .fm-alt{{fill:var(--f-open)}}.film .fm-dim{{fill:var(--f-bg);opacity:.5}}\n\
+         .film .fm-cs{{fill:var(--f-cs)}}.film .fm-where{{font:600 12.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:var(--f-cs)}}.film .fm-no,.film .fm-h,.film .fm-st{{fill:var(--f-soft);font-size:11px}}.film .fm-st{{text-anchor:middle}}.film .fm-b{{fill:var(--f-data);font-weight:700}}.film .fm-alt{{fill:var(--f-open)}}.film .fm-dim{{fill:var(--f-bg);opacity:.5}}\n\
          .film :is(.fm-row,.fm-node,.fm-chip){{--k:var(--f-soft);fill:var(--k);fill-opacity:.1}}.film .fm-node,.film .fm-chip{{stroke:var(--f-line)}}.film .fm-new{{--k:var(--f-new);fill-opacity:.28}}.film .fm-open{{--k:var(--f-open);fill-opacity:.18}}.film .fm-open.fm-new{{fill-opacity:.36}}.film :is(.fm-node,.fm-chip):is(.fm-new,.fm-open){{stroke:var(--k)}}.film .fm-on{{fill:var(--f-fg)}}.film .fm-lid{{fill:var(--f-bg)}}\n\
          .film .fm-bar{{fill:var(--f-soft)}}.film .fm-bar.fm-new,.film .fm-run{{fill:var(--f-new);fill-opacity:1}}.film .fm-bar.fm-open{{fill:var(--f-open);fill-opacity:1}}.film .fm-at{{fill:var(--f-new);fill-opacity:.2;stroke:var(--f-new)}}\n\
          .film .fm-edge{{fill:none;stroke:var(--f-soft);stroke-width:1.2}}.film .fm-fresh{{stroke:var(--f-new);stroke-width:2}}.film .fm-if{{stroke-dasharray:4 3}}.film marker path{{fill:var(--f-soft)}}.film .fm-tip path{{fill:var(--f-new)}}.film .fm-hit{{fill:transparent}}.film .fm-code{{text-anchor:middle;font-size:10px;fill:var(--f-soft)}}\n\
@@ -554,6 +574,7 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
          </style>\n<defs>{tip}{fresh}</defs>\n\
          <rect class=\"fm-bg\" x=\".5\" y=\".5\" width=\"{w}\" height=\"{h}\" rx=\"8\"/>\n",
         alt = esc(&alt),
+        play = if play { " data-play=\"\"" } else { "" },
         w = width - 1.0,
         h = height - 1,
         tip = marker("tip", "fm-old"),
@@ -561,10 +582,10 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
         fresh = marker("new", "fm-tip"),
     );
     let title = |y: usize, x: f32, part: usize| {
-        let (letter, text, what) = PARTS[part];
+        let (letter, text, what, to) = PARTS[part];
         format!(
             "<g {}><rect class=\"fm-hit\" x=\"{x}\" y=\"{}\" width=\"110\" height=\"16\"/><text class=\"fm-h\" x=\"{x}\" y=\"{y}\"><tspan class=\"fm-b\">{letter}</tspan> {text}</text></g>\n",
-            card(&format!("{letter} {text}"), what, "", if letter == "G" { STAGES[9].1 } else { STATE }),
+            card(&format!("{letter} {text}"), what, "", to),
             y - 12
         )
     };
@@ -637,17 +658,20 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
         ); // not prose
     }
     for (i, f) in frames.iter().enumerate() {
-        let at: Vec<String> = f.stages.iter().map(usize::to_string).collect();
+        let stages: Vec<String> = f.stages.iter().map(usize::to_string).collect();
         let nth = frames[..i].iter().filter(|f| !f.inner).count();
         // how many steps of the kernel and the packages lie between this step and the next one shown
         let number = |f: &Frame| f.step.parse::<usize>().ok();
         let next = frames[i + 1..].iter().filter(|f| !f.inner).find_map(number);
         let inside = number(f).zip(next).map_or(0, |(a, b)| b.saturating_sub(a + 1));
         let (class, line) = (if f.inner { "fm-f fm-in" } else { "fm-f" }, f.line);
+        // where the step reads: the file and line, and inside a command the file of the code it runs
+        let at = if f.from.is_empty() { format!("{file}:{line}") } else { format!("{file}:{line} › {}", f.from) };
         let _ = write!(
             out,
-            "<g class=\"{class}\" style=\"--i:{nth}\" data-line=\"{line}\" data-inside=\"{inside}\" data-stages=\"{}\"{}>",
-            at.join(" "),
+            "<g class=\"{class}\" style=\"--i:{nth}\" data-line=\"{line}\" data-where=\"{}\" data-inside=\"{inside}\" data-stages=\"{}\"{}>",
+            esc(&at),
+            stages.join(" "),
             if i == key { " data-key=\"\"" } else { "" }
         ); // not prose
         let lit = f.stages.iter().filter(|s| n > 1 && (1..=STAGES.len()).contains(*s));
@@ -674,15 +698,12 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
                     r.line,
                     if r.open { " Not decided, so SaTeX keeps all it can be." } else { "" }
                 );
-                let (head, what) = if r.value.is_empty() {
-                    (PARTS[parts.iter().find(|p| p.0 == *part).map_or(0, |p| p.1)].1, &r.name)
-                } else {
-                    (r.name.as_str(), &r.value)
-                };
+                let of = PARTS[parts.iter().find(|p| p.0 == *part).map_or(0, |p| p.1)];
+                let (head, what) = if r.value.is_empty() { (of.1, &r.name) } else { (r.name.as_str(), &r.value) };
                 let _ = write!(
                     out,
                     "<rect {} class=\"fm-row{}\" x=\"{}\" y=\"{y}\" width=\"{}\" height=\"{}\" rx=\"4\"/>",
-                    card(head, what, &when, STATE),
+                    card(head, what, &when, of.3),
                     tint(r.new, r.open),
                     side + 8.0,
                     SIDE - 24,
@@ -699,8 +720,15 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
             _ => String::new(),
         };
         let step = if f.step.is_empty() { String::new() } else { format!("step {}", f.step) };
-        let place = [step, f.from.clone(), many].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
-        let _ = write!(out, "<text class=\"fm-no\" x=\"64\" y=\"{}\">{}</text>", input_top + 14, esc(&place)); // not prose
+        let place = [step, many].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
+        let _ = write!(
+            out,
+            "<text class=\"fm-where\" x=\"72\" y=\"{y}\">{}</text><text class=\"fm-no\" x=\"{}\" y=\"{y}\" text-anchor=\"end\">{}</text>",
+            esc(&at),
+            width - 16.0,
+            esc(&place),
+            y = input_top + 14
+        ); // not prose
         for (k, text) in f.input.iter().enumerate() {
             let y = input_top + 20 + k * ROW;
             if k + 1 == f.input.len() {
@@ -756,8 +784,8 @@ mod tests {
     /// belong to one frame alone. A pick's escapes are undone, else `\x` would stand there as `#92;x`.
     #[test]
     fn a_frame_keeps_the_state_and_drops_the_input() {
-        let film = "source doc/src/wiki/how/size.tex\nalt a\nframe 1:1-4 3\nstep 7\nset E #92;x | 1\nset M a | b\nin a\nto b\n\
-                    frame 2 4,6\nset E y | 2 | open\nset M c | d\nframe 3 8\ndrop E y\n";
+        let film = "source doc/src/wiki/how/size.tex\nalt a\nframe 1:1-4 3\nstep 7\nset S #92;x | 1\nset M a | b\nin a\nto b\n\
+                    frame 2 4,6\nset S y | 2 | open\nset M c | d\nframe 3 8\ndrop S y\n";
         let frames = super::parse(film).expect("a film").frames;
         let rows = |i: usize| frames[i].rows.iter().map(|r| (r.name.as_str(), r.new)).collect::<Vec<_>>();
         assert_eq!(
@@ -771,16 +799,20 @@ mod tests {
         assert_eq!(svg.matches("<g class=\"fm-f\"").count(), 3);
         assert!(svg.contains("prefers-reduced-motion"));
         assert_eq!(svg.matches("data-key=\"\">").count(), 1, "without motion the key frame alone shows");
+        assert!(svg.contains(">size.tex:2</text>"), "each step names the file and line it reads");
         assert!(super::parse("source doc/src/wiki/how/size.tex\nstep 1\n").is_err(), "no frame yet");
-        assert!(super::parse(&film.replace("set E y", "set Q y")).is_err(), "no such part");
+        assert!(super::parse(&film.replace("set S y", "set Q y")).is_err(), "no such part");
     }
 
     /// `key` counts the steps a reader sees, not those inside another: else the kernel's steps inside
-    /// `\documentclass` shifted the still film of the running example off the join its author chose.
+    /// `\documentclass` shifted the still film of the running example off the join its author chose. A step inside
+    /// names the document's line and the file of the code it runs, else a reader cannot tell where it stands.
     #[test]
     fn the_key_frame_counts_outer_steps() {
-        let film = "source doc/src/wiki/how/size.tex\nalt a\nkey 2\nframe 1 3\ninner 1 3\nframe 2 4\n";
+        let film =
+            "source doc/src/wiki/how/size.tex\nalt a\nkey 2\nframe 1 3\ninner 1 3\nfrom article.cls:9\nframe 2 4\n";
         let svg = super::svg(film, "t").expect("a picture");
+        assert!(svg.contains(">size.tex:1 › article.cls:9</text>"), "a step inside a command names both places");
         assert!(svg.contains("data-key=\"2\""));
         assert_eq!(svg.split("<g class=\"fm-f").position(|g| g.contains("data-key=\"\">")), Some(3));
         assert!(super::parse(&film.replace("key 2", "key 3")).is_err(), "only two outer steps");
@@ -825,7 +857,7 @@ mod tests {
     #[test]
     fn a_film_takes_no_class_of_the_page() {
         let film = "source doc/src/wiki/how/size.tex\nalt a\nshow 1 4-5\nframe 4 3,5\nmark 1-5 old\n\
-                    set E \\x | 1 | open\nin t\ndef a 4 \\x\nuse b 5 \\x | open\nedge b a if\nedge a b\n";
+                    set S \\x | 1 | open\nin t\ndef a 4 \\x\nuse b 5 \\x | open\nedge b a if\nedge a b\n";
         let svg = super::svg(film, "t").expect("a picture");
         let classes = regex::Regex::new(r#" class="([^"]*)""#).expect("valid regex");
         for c in classes.captures_iter(&svg).flat_map(|c| c.get(1).expect("a group").as_str().split(' ')) {

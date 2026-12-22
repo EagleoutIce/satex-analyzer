@@ -1,17 +1,15 @@
 <!-- generated from doc/src/wiki/how/caches.map by satex-doc; do not edit -->
 
-<svg class="map" viewBox="0 0 900 508" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The caches of SaTeX. Every cache file is keyed on the SaTeX build, the analysis settings and the ambient environment. The kernel format, the exports index, the package segments, the saved states and the document run each hold something else, are stale for another reason, and answer a run in another way: replayed, resumed or served.">
+<svg class="map" width="900" height="508" style="--w:900" viewBox="0 0 900 508" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The caches of SaTeX. Every cache file is keyed on the SaTeX build, the analysis settings and the ambient environment. The kernel format, the exports index, the package segments, the saved states and the document run each hold something else, are stale for another reason, and answer a run in another way: replayed, resumed or served.">
 <style>
 .map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}
 @media(prefers-color-scheme:dark){.map{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-data:#2dd4bf}}
 .map text{fill:var(--f-fg);font:13px system-ui,sans-serif}.map .mp-t,.map .mp-u{text-anchor:middle}.map .mp-t{font-weight:600}.map .mp-u,.map .mp-h,.map .mp-l{fill:var(--f-soft);font-size:11px}
-.map .mp-back{fill:var(--f-bg)}.map .mp-zone{fill:none;stroke:var(--f-line)}.map path{fill:none;stroke:var(--f-soft);stroke-width:1.4}.map marker path{fill:var(--f-soft);stroke:none}.map #mp-new path{fill:var(--f-new)}
+.map .mp-back{fill:var(--f-bg)}.map .mp-zone{fill:none;stroke:var(--f-line)}.map path{fill:none;stroke:var(--f-soft);stroke-width:1.4}.map marker path{fill:var(--f-soft);stroke:none}
 .map .mp-box rect{--k:var(--f-soft);fill:var(--k);fill-opacity:.1;stroke:var(--f-line)}.map .mp-data rect{--k:var(--f-data);stroke:var(--k);stroke-opacity:.7}
-.map .mp-chip .mp-t{font-weight:400;font-size:11px}.map .mp-step{display:none}.map rect.mp-lit,.map rect.mp-write{fill:var(--f-new);fill-opacity:.25;stroke:var(--f-new)}.map path.mp-write{stroke:var(--f-new);stroke-width:2}
-
+.map .mp-chip .mp-t{font-weight:400;font-size:11px}.map .on .mp-box rect{fill:var(--f-new);fill-opacity:.25;stroke:var(--f-new);stroke-width:2}
 </style>
-
-<defs><marker id="mp-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker><marker id="mp-new" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker></defs>
+<defs><marker id="mp-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker></defs>
 <g><rect class="mp-back" width="900" height="508" rx="8"/>
 
 

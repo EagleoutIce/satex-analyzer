@@ -1,1 +1,2 @@
-Width 3.0pt.
+Width 0.0pt.
+! l.3 Missing number, treated as zero.

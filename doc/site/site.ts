@@ -2454,10 +2454,11 @@ interface Stream {
     }
   }
 
-  // The films of the docs (satex-doc's film.rs). A film never plays by itself: it stands at its key frame, the controls show on hover,
+  // The films of the docs (satex-doc's film.rs). A film stands at its key frame unless it is marked to play (`data-play`), the controls show on hover,
   // and a click plays it. Here the bar is the only clock: a step is over when its part is full.
   // Each part of the picture has a card: what it is and what it does in the step shown. A press keeps the card and the step.
   const told = (text: string) => esc(text).replace(/\\[A-Za-z@]+/g, '<code>$&</code>');
+  const framed = new Map<string, (n: number) => void>();
   for (const film of document.querySelectorAll<SVGSVGElement>('svg.film')) {
     const steps = [...film.querySelectorAll<SVGElement>('.fm-f')], note = self.satexTip!.note;
     // the steps of the kernel and the packages inside a command: passed over until the reader steps inside
@@ -2469,7 +2470,7 @@ interface Stream {
     const keys = Object.assign(document.createElement('div'), { className: 'film-keys', innerHTML:
       '<button class="ghost" type="button" data-go="back">◀</button><button class="ghost" type="button"></button>' +
       '<button class="ghost" type="button" data-go="on">▶</button><div class="film-bar">' +
-      steps.map((_, i) => `<button type="button" aria-label="step ${i + 1} of ${steps.length}" title="${esc(`${within[i] ? 'Inside line' : 'Line'} ${steps[i]!.dataset.line}: ${names(steps[i]!)}`)}"><i></i></button>`).join('') + '</div><span></span><button class="ghost film-in" type="button"></button>' });
+      steps.map((_, i) => `<button type="button" aria-label="step ${i + 1} of ${steps.length}" title="${esc(`${steps[i]!.dataset.where}: ${names(steps[i]!)}`)}"><i></i></button>`).join('') + '</div><span></span><button class="ghost film-in" type="button"></button>' });
     box.style.setProperty('--hold', `${film.dataset.hold}s`);
     film.classList.add('still');
     film.before(box);
@@ -2557,17 +2558,28 @@ interface Stream {
     };
     film.addEventListener('click', (e) => { if (partOf(e)) press(e); else if (!playing && steps.length > 1) start(); });
     // leaving a film that only played puts it back at its key frame, a film the reader stepped keeps its place
-    const rest = () => { if (playing) { play(false); show(key); } };
+    const auto = film.dataset.play !== undefined && !calm;
+    const rest = () => { if (playing && !auto) { play(false); show(key); } };
     box.addEventListener('pointerleave', () => { if (!box.contains(document.activeElement)) rest(); });
     box.addEventListener('focusout', (e) => { if (!box.contains(e.relatedTarget as Node) && !box.matches(':hover')) rest(); });
     film.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') press(e); });
     film.setAttribute('role', 'group');
     for (const el of film.querySelectorAll('.fm-stage, .fm-vertex')) { el.setAttribute('tabindex', '0'); el.setAttribute('role', 'button'); el.setAttribute('aria-label', `${(el as SVGElement).dataset.say}. ${(el as SVGElement).dataset.what}`); }
     // out of sight it waits, so a reader who arrives has not missed the start
-    new IntersectionObserver(([e]) => box.classList.toggle('away', !e!.isIntersecting), { threshold: .4 }).observe(film);
+    // a film marked to play starts the first time it comes into view
+    let started = false;
+    new IntersectionObserver(([e]) => {
+      box.classList.toggle('away', !e!.isIntersecting);
+      if (auto && e!.isIntersecting && !started) { started = true; start(); }
+    }, { threshold: .4 }).observe(film);
     play(false);
     show(key);
+    // `#run-7` on the page goes to the 7th step of the film `run`, as its counter numbers them
+    framed.set(film.id.replace(/^film-/, ''), (n: number) => { step(within.map((w, i) => w ? -1 : i).filter((i) => i >= 0)[n - 1] ?? 0); box.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' }); });
   }
+  const toFrame = (hash: string) => { const m = /^#([\w-]+)-(\d+)$/.exec(hash), go = m && framed.get(m[1]!); if (go) go(+m[2]!); return !!go; };
+  document.addEventListener('click', (e) => { const a = (e.target as Element).closest?.<HTMLAnchorElement>('a[href^="#"]'); if (a && toFrame(a.getAttribute('href')!)) e.preventDefault(); });
+  toFrame(location.hash);
 
   // The search through every page of the docs (build.py `search_sections`): a dialog, its index fetched once.
   const searchUrl = document.querySelector<HTMLMetaElement>('meta[name="satex-docs"]')?.content;
@@ -2703,6 +2715,9 @@ interface Stream {
     const grp = (e.target as Element).closest('a.grp');
     document.querySelector('main table.long')?.satexFilter?.('cat', grp?.dataset.cat ?? '');
   });
+  // a map marked `side` (satex-doc's map.rs) stays beside the page, the boxes of the section in view lit
+  const map = document.querySelector<SVGSVGElement>('body.doc main svg.map[data-side]')?.cloneNode(true) as SVGSVGElement | undefined;
+  if (map) { map.classList.add('side-map'); toc.prepend(map); document.body.classList.add('has-side-map'); }
   const links = new Map([...toc.querySelectorAll<HTMLElement>('a.h2, a.h3')].map((a, i) => [heads[i], a]));
   const seen = new Set<Element>();
   const observer = new IntersectionObserver((entries) => {
@@ -2712,6 +2727,7 @@ interface Stream {
     for (const a of links.values()) a.classList.remove('on');
     links.get(first)!.classList.add('on');
     const top = first.localName === 'h2' ? first : heads.slice(0, heads.indexOf(first)).findLast((h) => h.localName === 'h2');
+    for (const a of map?.querySelectorAll('a') ?? []) a.classList.toggle('on', [`#${first.id}`, `#${top?.id}`].includes(a.getAttribute('href')!));
     let open = false;
     for (const h of heads) {
       if (h.localName === 'h2') open = h === top;

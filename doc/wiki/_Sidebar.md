@@ -2,13 +2,13 @@
 
 **🚀 Use SaTeX**
 - [Command line](Cli)
-  - [In CI (GitHub Action)](Ci)
+- [In CI (GitHub Action)](Ci)
 - [In your editor](Lsp)
   - [VS Code](Vscode)
   - [IntelliJ](Intellij)
   - [Neovim, TeXstudio, others](Lsp#editor-setup)
 - [Lint rules](Lints)
-  - [chktex warnings](Chktex-Coverage)
+- [chktex warnings](Chktex-Coverage)
 - [Queries](Queries)
 - [Debugging](Debugging)
 - [Types](Types)

@@ -793,6 +793,11 @@ fn dead_anchors(page: &str) -> Vec<String> {
         .match_indices("](#")
         .filter_map(|(i, _)| page[i + 3..].split(')').next())
         .filter(|a| !headings.contains(*a) && !explicit.contains(a))
+        // `#run-7` is the 7th step of the film `run` the page shows (site.ts)
+        .filter(|a| {
+            !a.rsplit_once('-')
+                .is_some_and(|(film, n)| n.parse::<usize>().is_ok() && page.contains(&format!("-{film}.svg)")))
+        })
         .map(str::to_string)
         .collect();
     dead.sort();
@@ -1254,10 +1259,7 @@ fn page_picture(name: &str, dir: &Path, aux: Option<&str>, turn: usize) -> Optio
     if let Some(text) = drawn.then(|| fs::read_to_string(dir.join(&svg)).ok()).flatten()
         && let Some((head, rest)) = text.split_once("viewBox=").and_then(|(a, b)| Some((a, b.split_once('>')?)))
     {
-        let _ = fs::write(
-            &kept,
-            format!("{head}viewBox={}>\n<rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>{}", rest.0, rest.1),
-        ); // not prose
+        let _ = fs::write(&kept, format!("{head}viewBox={}>{}", rest.0, rest.1)); // not prose
     }
     let text = fs::read_to_string(&kept).ok()?;
     let width = text.split_once("width=\"")?.1.split("pt").next()?.parse().ok()?;
@@ -1280,7 +1282,8 @@ fn example(path: &str) -> Result<String, String> {
     aux();
     // The build's runs from the kept `.aux` on: the text is the first that repeats, the pictures are theirs.
     let turns = turns(path, name, dir);
-    let shipped = turns[0].0.clone();
+    let error = |l: &String| l.starts_with("! ");
+    let (errors, shipped): (Vec<String>, Vec<String>) = turns[0].0.iter().cloned().partition(error);
     aux();
     let file = format!("{name}.tex");
     let json = |args: &[&str]| -> Vec<serde_json::Value> {
@@ -1310,7 +1313,8 @@ fn example(path: &str) -> Result<String, String> {
         .map(|(e, range)| (e, &paragraphs[range]))
         .collect();
     // What the paragraph is in other runs, and whether satex lists exactly those texts.
-    let runs = outcomes(path, name, dir, &turns);
+    let runs: Vec<Vec<String>> =
+        outcomes(path, name, dir, &turns).into_iter().map(|r| r.into_iter().filter(|l| !error(l)).collect()).collect();
     let start = |c: &[&serde_json::Value]| c.first().map(|r| std::ptr::from_ref(*r));
     let seen = |e: &str, c: &[&serde_json::Value]| {
         let mut all = vec![e.to_string()];
@@ -1361,7 +1365,6 @@ fn example(path: &str) -> Result<String, String> {
     pairs.retain(|(e, c)| (!e.is_empty() || !joined(c).is_empty()) && !(e.is_empty() && boxed_only(&joined(c))));
     let mut table = String::new();
     let mut worst = "✓";
-    let mut wrong = None;
     let mut why: Vec<String> = Vec::new();
     for (e, c) in &pairs {
         let text = joined(c);
@@ -1372,12 +1375,9 @@ fn example(path: &str) -> Result<String, String> {
         if rank(m) > rank(worst) {
             worst = m;
         }
-        if m == "✗" && wrong.is_none() {
-            wrong = Some((e.clone(), text.clone()));
-        }
         if m != "✓" {
             for cause in c.iter().flat_map(|r| r["causes"].as_array()).flatten() {
-                let (mark, line) = (cause["mark"].as_str().unwrap_or(""), &cause["line"]);
+                let line = &cause["line"];
                 let test = cause["test"].as_str().unwrap_or("");
                 let reads: Vec<String> = cause["reads"]
                     .as_array()
@@ -1388,29 +1388,26 @@ fn example(path: &str) -> Result<String, String> {
                     .collect();
                 let (parted, cycle) = (cause["parted"].as_str().unwrap_or(""), cause["cycle"].as_str().unwrap_or(""));
                 why.push(match (test.is_empty(), reads.is_empty()) {
-                    _ if !cycle.is_empty() => format!("- `{mark}`: l.{line}, {cycle}."),
-                    _ if !parted.is_empty() => format!("- `{mark}`: l.{line} is set on paths parted at {parted}."),
-                    (true, _) => format!("- `{mark}`: l.{line} sets a character the run could not compute."),
-                    (false, true) => format!("- `{mark}`: l.{line} `{test}` is undecided."),
-                    (false, false) => {
-                        format!("- `{mark}`: l.{line} `{test}` is undecided, it reads {}.", reads.join(", "))
-                    }
+                    _ if !cycle.is_empty() => format!("- l.{line}: {cycle}"),
+                    _ if !parted.is_empty() => format!("- l.{line}: set on each path from {parted}"),
+                    (true, _) => format!("- l.{line}: a character not known"),
+                    (false, true) => format!("- l.{line}: `{test}`"),
+                    (false, false) => format!("- l.{line}: `{test}`, reads {}", reads.join(", ")),
                 });
             }
         }
-        let _ = writeln!(
-            table,
-            "<tr><td>{m}</td><td><code>{}</code></td><td><code>{}</code></td></tr>",
-            match all.len() {
-                1 => esc_text(e),
-                n => {
-                    let more = if n > 6 { format!("</code> and {} more<code>", n - 6) } else { String::new() };
-                    let some = all.iter().take(6).map(|t| if t.is_empty() { "(nothing)".into() } else { esc_text(t) });
-                    some.collect::<Vec<_>>().join("</code> or <code>") + &more
-                }
-            },
-            styled(c)
-        );
+        // both columns list the texts alike, sorted; SaTeX's notation stays only where its texts cannot be listed
+        let listed = |mut all: Vec<String>| {
+            all.sort();
+            let n = all.len();
+            let more = if n > 6 { format!(" and {} more", n - 6) } else { String::new() };
+            let some = all.iter().take(6).map(|t| if t.is_empty() { "(nothing)".into() } else { esc_text(t) });
+            format!("<code>{}</code>{more}", some.collect::<Vec<_>>().join("</code> or <code>"))
+        };
+        let marked = c.iter().map(|r| r["marked"].as_str().unwrap_or("")).collect::<Vec<_>>().join(" ");
+        let ours =
+            texts_of(&marked).filter(|t| t.len() <= 6).map_or_else(|| format!("<code>{}</code>", styled(c)), listed);
+        let _ = writeln!(table, "<tr><td>{m}</td><td>{}</td><td>{ours}</td></tr>", listed(all));
     }
     // Equal text appears once: two equal columns say nothing more.
     let (kind, verdict) = match worst {
@@ -1421,42 +1418,59 @@ fn example(path: &str) -> Result<String, String> {
                 .filter(|t| t != "<code></code>")
                 .collect();
             let text = if text.is_empty() { "no text".to_string() } else { text.join(" ¶ ") };
-            ("equal", format!("<p>✓ pdflatex and SaTeX agree: {text}</p>\n"))
+            ("equal", format!("<p>✓ Both print {text}</p>\n"))
         }
         m => {
             let (kind, says) = match m {
-                "=" => ("equal", "SaTeX lists exactly the texts pdflatex typesets in runs with other random numbers"),
-                "⊇" => ("covers", "SaTeX's result covers what pdflatex typesets, and more"),
-                _ => ("wrong", "SaTeX's result differs, a bug"),
+                "=" => ("equal", "Same texts"),
+                "⊇" => ("covers", "SaTeX allows more"),
+                _ => ("wrong", "Different, a bug"),
             };
-            let head = "<tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>";
-            (kind, format!("<p>{m} {says}:</p>\n<table>{head}\n{table}</table>\n"))
+            let runs = if runs.len() > 1 { format!(", {DRAWS} seeds") } else { String::new() };
+            let head = format!("<tr><th></th><th>pdflatex prints{runs}</th><th>SaTeX: it may print</th></tr>");
+            (kind, format!("<p>{m} {says}</p>\n<table>{head}\n{table}</table>\n"))
+        }
+    };
+    // the errors of both, by line
+    let ours: Vec<String> = json(&["query", "diagnostics"])
+        .iter()
+        .filter(|r| r["file"] == file.as_str() && matches!(r["severity"].as_str(), Some("error" | "warning")))
+        .map(|r| format!("l.{} {}", r["line"], r["message"].as_str().unwrap_or("")))
+        .collect();
+    let errors = match (errors.is_empty(), ours.is_empty()) {
+        (true, true) => String::new(),
+        _ => {
+            let cell = |all: Vec<String>| match all.is_empty() {
+                true => "none".to_string(),
+                false => all.iter().map(|e| format!("<code>{}</code>", esc_text(e))).collect::<Vec<_>>().join(", "),
+            };
+            let theirs = cell(errors.iter().map(|e| e[2..].to_string()).collect());
+            format!("<p>Errors:</p>\n<ul><li>pdflatex: {theirs}</li><li>SaTeX: {}</li></ul>\n", cell(ours))
         }
     };
     let assumes = match assumed.is_empty() {
         true => String::new(),
-        false => format!("<p>It assumes {}.</p>\n", esc_text(&assumed.join(", "))),
+        false => format!("<p>Assumes {}.</p>\n", esc_text(&assumed.join(", "))),
     };
     why.truncate(5);
     // A build that never settles shows each page it takes in turn.
     let auxes: Vec<Option<&str>> = turns.iter().map(|(_, a)| Some(a.as_str()).filter(|a| !a.is_empty())).collect();
     let page: String = (auxes.iter().enumerate())
-        .filter_map(|(k, a)| page_picture(name, dir, *a, k))
-        .map(|(shown, w)| {
+        .filter_map(|(k, a)| page_picture(name, dir, *a, k).map(|p| (k, p)))
+        .map(|(k, (shown, w))| {
             let width = (w * 1.6).round();
-            format!("<p><img class=\"page\" src=\"img/page-{shown}.svg\" width=\"{width}\" alt=\"The page pdflatex makes\"></p>\n") // not prose
+            let run = if auxes.len() > 1 { format!(" run {}", k + 1) } else { String::new() };
+            format!(
+                "<figure class=\"page\"><img class=\"ink\" src=\"img/page-{shown}.svg\" width=\"{width}\" alt=\"The page pdflatex makes\"><figcaption>pdflatex{run}, page 1</figcaption></figure>\n"
+            ) // not prose
         })
         .collect();
-    let mut out = format!("<div class=\"ran-both agree-{kind}\">\n\n{source}\n{verdict}{page}{assumes}\n");
-    if wrong.is_some() {
+    let mut out = format!("<div class=\"ran-both agree-{kind}\">\n\n{source}\n{verdict}{errors}{page}{assumes}\n");
+    if worst == "✗" {
         out.insert_str(0, WRONG);
     }
-    if let Some((e, c)) = wrong {
-        let _ = writeln!(out, "pdflatex ships `{e}` where satex computes `{c}`.\n");
-    }
     if !why.is_empty() {
-        let _ =
-            writeln!(out, "{}\n\n{}\n", if worst == "=" { "What the run decides:" } else { "Why:" }, why.join("\n"));
+        let _ = writeln!(out, "Undecided:\n\n{}\n", why.join("\n"));
     }
     // The commands a reader can run, with their text output verbatim.
     let text = |args: &[&str]| -> (String, String) {
@@ -1472,7 +1486,7 @@ fn example(path: &str) -> Result<String, String> {
         out,
         "<details><summary>Step through the run</summary>\n\n<img src=\"img/steps-{name}.svg\" alt=\"The run step by step\">\n\n</details>\n"
     ); // not prose
-    out.push_str("<details><summary>What ran, and what SaTeX computed</summary>\n\n```sh\n");
+    out.push_str("<details><summary>Commands and output</summary>\n\n```sh\n");
     for args in [&["trace", "--format", "compact"][..], &["query", "typeset"]] {
         let (command, shown) = text(args);
         let shown = if shown.trim().is_empty() { "(no output)" } else { &shown };
@@ -1499,6 +1513,12 @@ fn pdflatex(name: &str, dir: &Path, seed: u32) -> Option<Vec<String>> {
         shipped(&log).into_iter().filter(|l| !l.is_empty() && !l.chars().all(|c| c.is_ascii_digit())).collect();
     if lines.is_empty() {
         lines.push("(no text)".into());
+    }
+    // each error as `! l.N message`, the line from the `l.N` TeX prints after it
+    let all: Vec<&str> = log.lines().collect();
+    for (i, e) in all.iter().enumerate().filter(|(_, l)| l.starts_with("! ")) {
+        let at = all[i..].iter().find_map(|l| l.strip_prefix("l.")?.split(' ').next());
+        lines.push(format!("! l.{} {}", at.unwrap_or("?"), &e[2..]));
     }
     Some(lines)
 }
@@ -2279,7 +2299,7 @@ mod tests {
     fn a_picked_label_is_literal_text_in_mermaid() {
         assert_eq!(label(r#"\newcount #1 "a" <b>"#), "#92;newcount #35;1 #34;a#34; #60;b#62;");
         let example = "file doc/src/wiki/how/example.tex";
-        assert_eq!(pick(r"^(\\def\\greet.*)$", example, true).as_deref(), Ok("#92;def#92;greet#35;1{Hello, #35;1!}"));
+        assert_eq!(pick(r"^(\\newcount.*)$", example, true).as_deref(), Ok("#92;newcount#92;stars"));
         assert!(pick("^(absent)$", example, true).is_err());
     }
 

@@ -479,17 +479,8 @@ def markdown(text):
     def drawn(m):
         svg = ROOT / "doc/wiki/img" / m[1]
         text = svg.read_text() if svg.is_file() else ""
-        if 'class="film"' in text:
-            return text
-        if 'class="map' not in text:
-            return m[0]
-        if not m[2]:
-            return text
-        # only its own step, drawn without `:target`, in the first picture's styles: no id and no rule twice
-        text = re.sub(r"<style>.*?</style>|<view [^>]*>|<defs>.*?</defs>", "", text, flags=re.S)
-        text = re.sub(r'<g class="mp-step mp-(\w+)">(.*?)</g>\n?', lambda s: f"<g>{s[2]}</g>" if s[1] == m[2] else "", text, flags=re.S)
-        return text.replace('class="map"', f'class="map mp-at-{m[2]}"', 1)
-    body = re.sub(r'<img src="img/([\w-]+\.svg)(?:#(\w+))?"[^>]*>', drawn, body)
+        return text if re.search(r'class="(film|map)"', text) else m[0]
+    body = re.sub(r'<img src="img/([\w-]+\.svg)"[^>]*>', drawn, body)
     return body + MERMAID if charts else body
 
 

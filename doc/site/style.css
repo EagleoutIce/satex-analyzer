@@ -129,6 +129,9 @@ main img[src$=".gif"] { display: block; width: min(100%, 44rem); height: auto; m
 .toc a { display: block; padding: .1rem 0 .1rem .6rem; border-left: 2px solid var(--border); line-height: 1.35; }
 .toc a.h3 { padding-left: 1.3rem; font-size: .85rem; display: none; } .toc a.h3.open { display: block; }
 .toc a.on { color: var(--accent); border-left-color: var(--accent); }
+/* a map beside the page (site.ts): the column widens for it, and the copy in the text goes while it shows */
+.toc svg.side-map { margin: 0 0 1rem; max-width: 100%; } .toc svg.side-map a { display: inline; padding: 0; border: 0; }
+@media (min-width: 72.01rem) { body.has-side-map .layout { grid-template-columns: 12.5rem minmax(0, 1fr) 20rem; } body.has-side-map main svg.map[data-side] { display: none; } }
 main { min-width: 0; padding: 1rem 0; }
 /* documentation text: tight headings, blocks and tables */
 body.doc main { line-height: 1.55; padding-top: .4rem; }
@@ -165,8 +168,8 @@ pre.mermaid .src { --kind: #8a8f98; } pre.mermaid .open { --kind: #ea7a1a; } pre
 pre.mermaid .ty-top { --kind: #8a8f98; } pre.mermaid .ty-quantity { --kind: #3b82f6; } pre.mermaid .ty-register { --kind: #ea7a1a; } pre.mermaid .ty-key { --kind: #8b5cf6; } pre.mermaid .ty-file { --kind: #14b8a6; } pre.mermaid .ty-cs { --kind: #ef4444; } pre.mermaid .ty-expl3 { --kind: #ca8a04; } pre.mermaid .ty-text { --kind: #22a35a; }
 /* the films of how-satex-works (satex-doc's film.rs): the theme's colours, and buttons under them (site.ts) */
 body svg.film { display: block; width: 100%; max-width: calc(var(--w) * 1.15px); height: auto; border: 1px solid var(--border); border-radius: var(--r-card); --f-bg: var(--bg); --f-fg: var(--fg); --f-soft: var(--muted); --f-line: var(--border); --f-cs: var(--accent); --f-data: light-dark(#0f766e, #2dd4bf); --f-new: light-dark(#2563eb, #60a5fa); --f-open: light-dark(#7c3aed, #a78bfa); }
-body svg.map { display: block; width: 100%; max-width: 56rem; height: auto; margin: 1rem 0; --f-bg: var(--bg); --f-fg: var(--fg); --f-soft: var(--muted); --f-line: var(--border); --f-data: light-dark(#0f766e, #2dd4bf); }
-body svg.map[class*="mp-at-"] { border: 1px solid var(--border); border-radius: var(--r-card); } svg.map a:hover .mp-box rect, svg.map a:focus-visible .mp-box rect { fill-opacity: .34; }
+body svg.map { display: block; width: 100%; max-width: min(56rem, calc(var(--w) * 1.15px)); height: auto; margin: 1rem 0; --f-bg: var(--bg); --f-fg: var(--fg); --f-soft: var(--muted); --f-line: var(--border); --f-data: light-dark(#0f766e, #2dd4bf); }
+svg.map a:hover .mp-box rect, svg.map a:focus-visible .mp-box rect { fill-opacity: .34; }
 body .film .fm-bg { stroke: none; } .film.still .fm-f { animation: none !important; } .film.still .fm-f.on { opacity: 1; } .film.still .fm-f:not(.on) { visibility: hidden; } .film.still .fm-prog { display: none; }
 .film.still :is(text, .fm-dim, .fm-at, .fm-bar, .fm-edge) { pointer-events: none; } .film.still [data-say] { cursor: help; } .film.still :is(.fm-stage, .fm-vertex) { cursor: pointer; outline: 0; }
 .film.still rect.fm-hit:hover { fill: var(--f-new); fill-opacity: .16; } .film.still :is(.fm-stage, .fm-vertex):is(:hover, :focus-visible) :is(.fm-chip, .fm-node) { stroke: var(--f-new); stroke-width: 2; } .film.still .fm-row:hover { stroke: var(--f-new); }
@@ -192,7 +195,7 @@ figure.snip figcaption { border: 1px solid var(--border); border-top: 0; border-
 .ran-both { --k: var(--safe); margin: 1rem 0; border: 1px solid var(--border); border-left: 3px solid var(--k); border-radius: var(--r-card); display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-content: start; overflow: hidden; }
 .ran-both.agree-covers { --k: var(--unsafe); } .ran-both.agree-wrong { --k: var(--error); }
 .ran-both > :is(pre, figure.snip) { grid-column: 1; grid-row: 1 / span 12; } body.doc main .ran-both :is(pre, figure.snip) { margin: 0; border: 0; border-radius: 0; } body.doc main .ran-both > figure.snip { background: var(--sunk); } .ran-both > figure.snip figcaption { display: none; }
-.ran-both > :not(pre, figure.snip) { grid-column: 2; margin: .5rem .85rem; } .ran-both > details ~ details { grid-row: 14 !important; } .ran-both img.page { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 4px; }
+.ran-both > :not(pre, figure.snip) { grid-column: 2; margin: .5rem .85rem; } .ran-both > details ~ details { grid-row: 14 !important; } .ran-both figure.page img { display: block; max-width: 100%; height: auto; } .ran-both figure.page figcaption { margin-top: .2rem; font-size: .8rem; color: var(--muted); }
 .ran-both > details { grid-column: 1 / -1 !important; grid-row: 13; border-top: 1px solid var(--border); margin: 0 !important; padding: .4rem .85rem; }
 @media (max-width: 52rem) { .ran-both { display: block; } }
 figure.snip samp { font-family: inherit; color: var(--fg); background: var(--sunk); border-radius: 4px; padding: 0 .3em; } pre.tex [data-cs]:hover { text-decoration: underline dotted; }

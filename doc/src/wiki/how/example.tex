@@ -1,13 +1,10 @@
-\def\greet#1{Hello, #1!}
 \documentclass{article}
 \newcount\stars
 \def\rate{\ifnum\stars>0 *\advance\stars-1 \expandafter\rate\fi}
 \begin{document}
 \section{Intro}\label{sec:intro}
-\greet{World}
 \ifodd\pdfuniformdeviate 2 \def\parity{odd}\else \def\parity{even}\fi
-The draw is \parity.
 \stars=\pdfuniformdeviate 4\relax
-\rate
+The draw is \parity: \rate
 See \ref{sec:intro} and \ref{sec:outro}.
 \end{document}
