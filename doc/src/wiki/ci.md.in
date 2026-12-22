@@ -39,7 +39,7 @@ The output `version` names the release in use. The output `sarif-dir` names the 
 
 ## TeX Live
 
-SaTeX reads the packages and classes a document loads from a TeX tree. Without one it still analyzes the document and the kernel, but each package it cannot find degrades what it knows. The Ubuntu runners have no TeX. With `texlive: auto` the action installs one through [setup-texlive-action](https://github.com/teatimeguest/setup-texlive-action). To skip the installation, run the job in a TeX Live container or install the distribution yourself and leave `auto` in place.
+SaTeX reads the packages and classes a document loads from a TeX tree. Without one it still analyzes the document and the kernel, but each package it cannot find degrades what it knows. The Ubuntu runners have no TeX. With `texlive: auto` the action installs one through [setup-texlive-action](https://github.com/TeX-Live/setup-texlive-action). To skip the installation, run the job in a TeX Live container or install the distribution yourself and leave `auto` in place.
 
 ## Caching
 
