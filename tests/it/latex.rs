@@ -6876,6 +6876,32 @@ fn a_recursion_erring_every_round_stops_at_the_hundredth_error() {
     assert!(!found.iter().any(|e| e.contains("capacity exceeded") || e.contains("undefinedafter")), "{found:?}");
 }
 
+/// Intuition: after a gap the state the run reads may be satex's, not TeX's: a line cut by its step
+/// limit leaves its macros half built, and the next call can trip over them. The errors that follow
+/// are possible errors, so their hundredth ends no run: satex keeps the path that reads on, beside
+/// the stop TeX may make. The cut sits in a closed group, so the path after it is exact again.
+/// Bug pinned: a fancyqr test cut by `limits.line_steps` raised "Use of \\x doesn't match its
+/// definition" and "Missing number" a hundred times on the next run, and satex reported "TeX's
+/// fatal stop" where pdflatex compiles the file.
+#[test]
+fn errors_after_a_gap_never_end_the_run_at_the_hundredth() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\
+                  {\\count1=0 \\loop\\advance\\count1 1 \\ifnum\\count1<1000000 \\repeat}\n\n\
+                  \\def\\a{\\undefinedcs\\a x}\\a\n\\undefinedafter\n\\end{document}\n";
+    let mut cfg = crate::support::config();
+    cfg.limits.line_steps = 200_000;
+    let analysis = Machine::analyze(source, None, &cfg);
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "limit-reached"), "the loop line is cut");
+    let found: Vec<String> =
+        satex::linter::lint(&analysis).into_iter().filter_map(|f| f["message"].as_str().map(str::to_string)).collect();
+    assert!(found.iter().any(|e| e.contains("undefinedafter")), "the run reads on: {found:?}");
+    let stop = found.iter().find(|e| e.starts_with("That makes 100 errors"));
+    assert!(stop.is_none_or(|e| e.contains("gap")), "the hundredth is doubted: {stop:?}");
+}
+
 /// Another rule's finding at the place of a raised TeX error stands for one
 /// TeX error, never for all of them: `\[ \frac{a}{b} = \sqrt` before
 /// `\end{document}` gives pdflatex's "Missing { inserted" beside the

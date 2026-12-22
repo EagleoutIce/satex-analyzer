@@ -39,7 +39,7 @@ struct Cli {
     no_config: bool,
 
     /// Which defaults to apply (usually auto-detected): document, package, class,
-    /// literate or plain.
+    /// literate, test or plain.
     #[arg(long, global = true, value_name = "NAME", help_heading = "Input")]
     profile: Option<String>,
 
@@ -1203,7 +1203,7 @@ fn resolve_profile(
     use satex::project::config::Profile;
     if let Some(name) = &cli.profile {
         return Profile::parse(name)
-            .ok_or_else(|| format!("unknown profile `{name}`. Try document, package, class, literate or plain"));
+            .ok_or_else(|| format!("unknown profile `{name}`. Try document, package, class, literate, test or plain"));
     }
     if let Some(profile) = cfg.profile {
         return Ok(profile);

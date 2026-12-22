@@ -114,10 +114,13 @@ A profile is a partial config chosen by the input's kind. A `.sty` is read as it
 | `package` | `.sty`, or a file starting with `\ProvidesPackage` |
 | `class` | `.cls` |
 | `literate` | `.ins` |
-| `document` | `\documentclass` anywhere |
+| `test` | `.lvt`, `.pvt` (an l3build test) |
+| `document` | `\documentclass` or `\begin{document}` anywhere in the code |
 | `plain` | none of the above |
 
-The first match in the table wins. A `.dtx` is read as written, as `latex` typesets its documentation, so its driver's `\documentclass` makes it a `document`. `satex lint` also checks each file docstrip makes of it (`load.product`), under that file's profile. `--profile NAME` or `profile:` in a `satex.yaml` forces one instead (`--profile` wins, and a `profile:` in a `--config` file is too late to count). The chosen profile's `profiles.NAME` block merges as layer 4 above: after the `satex.yaml` files, so it wins over their top-level keys, and before `--config` and `--set`. A kind without a block changes nothing. The built-in defaults already hold blocks for `package`, `class`, `literate` (the same as `package`) and `plain`, and an empty one for `document`. Copy them from the commented [`satex.yaml`](../../satex.yaml) to change them.
+The first match in the table wins. A `.dtx` is read as written, as `latex` typesets its documentation, so its driver's `\documentclass` makes it a `document`. `satex lint` also checks each file docstrip makes of it (`load.product`), under that file's profile. Comments are no code: a note that names `\documentclass` makes no file a document. No profile stops the run from loading what the document loads: a main file taken for plain TeX that `\input`s a LaTeX document still loads its class and packages.
+
+A file the run reaches is styled by its own kind as well: the style rules its kind's block turns off (`lint_off`, `lints.<rule>.enabled: false`) report nothing on its lines. A `.sty` a document loads gets no `comment-marker` or `primitive-tex-command` findings, as `satex lint -f` on the `.sty` gives none. What the file uses (`unused-package`) stays the run's to judge: the run knows the users a lone package lacks. `--profile NAME` or `profile:` in a `satex.yaml` forces one instead (`--profile` wins, and a `profile:` in a `--config` file is too late to count). The chosen profile's `profiles.NAME` block merges as layer 4 above: after the `satex.yaml` files, so it wins over their top-level keys, and before `--config` and `--set`. A kind without a block changes nothing. The built-in defaults already hold blocks for `package`, `class`, `literate` (the same as `package`), `test` and `plain`, and an empty one for `document`. Copy them from the commented [`satex.yaml`](../../satex.yaml) to change them.
 
 ```yaml
 profile: package            # forces one. --profile wins

@@ -965,15 +965,18 @@ impl<'a> Machine<'a> {
     /// on TeX's own path; elsewhere it ends only the current expansion, like a
     /// stalled loop, and continues from the file: errors caused by its own
     /// approximations must not end the analysis of a document TeX compiles,
-    /// and a loop of real errors still ends.
+    /// and a loop of real errors still ends. After a gap the state the errors
+    /// read may be satex's, not TeX's (a run cut by a limit leaves macros half
+    /// built), so they are possible errors and end no run either: the linter
+    /// doubts them the same way ([`crate::linter::shared::doubt`]).
     pub(crate) fn count_error(&mut self, at: Span) {
         if self.probe.is_some() || self.halted {
             return;
         }
         self.tex_errors += 1;
         if self.tex_errors == MAX_ERRORS {
-            // on TeX's own path, with no approximation behind it, the run ends as TeX's does
-            let certain = self.surely_run();
+            // on TeX's own path, with no approximation or gap behind it, the run ends as TeX's does
+            let certain = self.surely_run() && !self.out.facts.diagnostics.iter().any(|d| d.rest().is_some());
             let then = if certain { ", and so does satex" } else { ". The run gives up the expansion and reads on" };
             self.hundredth_error(at, then);
             self.halted |= certain;

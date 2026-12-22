@@ -54,7 +54,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `platform` | `null` | the operating system the build runs on: linux, macos or windows |
 | `preload` | `null` | a preamble the build dumps as its own format, as mylatexformat does. A %& line or -fmt= in the build files names it otherwise |
 | `pretex` | `""` | TeX code read before the document, as latexmk -usepretex passes it |
-| `profile` | `null` | the kind of input whose defaults apply: document, package, class, literate or plain. Detected when unset. `document`: an ordinary LaTeX document, a .tex file with a body. `package`: a style file (.sty), analyzed as a package. `class`: a document class (.cls). `literate`: a documented source (.dtx or .ins), read with its driver. `plain`: plain TeX, no LaTeX |
+| `profile` | `null` | the kind of input whose defaults apply: document, package, class, literate, test or plain. Detected when unset. `document`: an ordinary LaTeX document, a .tex file with a body. `package`: a style file (.sty), analyzed as a package. `class`: a document class (.cls). `literate`: a documented source (.dtx or .ins), read with its driver. `test`: an l3build test (.lvt), a document built by l3build. `plain`: plain TeX, no LaTeX |
 | `provider` | `null` | the TeX distribution: texlive, miktex or tectonic |
 | `record_arguments` | `false` | keep the argument text of every call, for the options query |
 | `search_paths` | `[]` | folders searched for files before the installation |
@@ -483,7 +483,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 </details>
 
-<details><summary><code>profiles</code> the settings each kind of input (document, package, class, literate, plain) changes</summary>
+<details><summary><code>profiles</code> the settings each kind of input (document, package, class, literate, test, plain) changes</summary>
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -493,6 +493,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `profiles.package.at_letter` | `true` | @ is a letter, as in every .sty |
 | `profiles.package.lint_off` | `["analysis-imprecision", "unused-label", "mi…` |  rules that do not fit a library: it has no document of its own to build or typeset, it programs in primitives, loads each package its users' macros need, and defines colors for them |
 | `profiles.plain.lint_off` | `["analysis-imprecision", "unused-label", "mi…` | rules that do not fit plain TeX |
+| `profiles.test.lint_off` | `["analysis-imprecision", "preamble-cost", "p…` |  rules that read a test as a hand-built document: it sets sentinels it overwrites before reading, programs in primitives, and l3build, not its preamble, decides how it is built |
 
 </details>
 
@@ -650,10 +651,13 @@ A profile is a partial config chosen by the input's kind. A `.sty` is read as it
 | `package` | `.sty`, or a file starting with `\ProvidesPackage` |
 | `class` | `.cls` |
 | `literate` | `.ins` |
-| `document` | `\documentclass` anywhere |
+| `test` | `.lvt`, `.pvt` (an l3build test) |
+| `document` | `\documentclass` or `\begin{document}` anywhere in the code |
 | `plain` | none of the above |
 
-The first match in the table wins. A `.dtx` is read as written, as `latex` typesets its documentation, so its driver's `\documentclass` makes it a `document`. `satex lint` also checks each file docstrip makes of it (`load.product`), under that file's profile. `--profile NAME` or `profile:` in a `satex.yaml` forces one instead (`--profile` wins, and a `profile:` in a `--config` file is too late to count). The chosen profile's `profiles.NAME` block merges as layer 4 above: after the `satex.yaml` files, so it wins over their top-level keys, and before `--config` and `--set`. A kind without a block changes nothing. The built-in defaults already hold blocks for `package`, `class`, `literate` (the same as `package`) and `plain`, and an empty one for `document`. Copy them from the commented [`satex.yaml`](../../satex.yaml) to change them.
+The first match in the table wins. A `.dtx` is read as written, as `latex` typesets its documentation, so its driver's `\documentclass` makes it a `document`. `satex lint` also checks each file docstrip makes of it (`load.product`), under that file's profile. Comments are no code: a note that names `\documentclass` makes no file a document. No profile stops the run from loading what the document loads: a main file taken for plain TeX that `\input`s a LaTeX document still loads its class and packages.
+
+A file the run reaches is styled by its own kind as well: the style rules its kind's block turns off (`lint_off`, `lints.<rule>.enabled: false`) report nothing on its lines. A `.sty` a document loads gets no `comment-marker` or `primitive-tex-command` findings, as `satex lint -f` on the `.sty` gives none. What the file uses (`unused-package`) stays the run's to judge: the run knows the users a lone package lacks. `--profile NAME` or `profile:` in a `satex.yaml` forces one instead (`--profile` wins, and a `profile:` in a `--config` file is too late to count). The chosen profile's `profiles.NAME` block merges as layer 4 above: after the `satex.yaml` files, so it wins over their top-level keys, and before `--config` and `--set`. A kind without a block changes nothing. The built-in defaults already hold blocks for `package`, `class`, `literate` (the same as `package`), `test` and `plain`, and an empty one for `document`. Copy them from the commented [`satex.yaml`](../../satex.yaml) to change them.
 
 ```yaml
 profile: package            # forces one. --profile wins

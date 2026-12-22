@@ -8368,12 +8368,13 @@
       "x-example": "`pretex: '\\def\\draft{}'`\n`\\ifdefined\\draft` is true in the document"
     },
     "profile": {
-      "description": "the kind of input whose defaults apply: document, package, class, literate or plain. Detected when unset",
+      "description": "the kind of input whose defaults apply: document, package, class, literate, test or plain. Detected when unset",
       "enum": [
         "document",
         "package",
         "class",
         "literate",
+        "test",
         "plain"
       ],
       "enumDescriptions": [
@@ -8381,6 +8382,7 @@
         "a style file (.sty), analyzed as a package",
         "a document class (.cls)",
         "a documented source (.dtx or .ins), read with its driver",
+        "an l3build test (.lvt), a document built by l3build",
         "plain TeX, no LaTeX"
       ],
       "type": "string",
@@ -8391,7 +8393,7 @@
       "x-example": "`profile: package`\nan unused public macro of your `.sty` is no longer reported"
     },
     "profiles": {
-      "description": "the settings each kind of input (document, package, class, literate, plain) changes",
+      "description": "the settings each kind of input (document, package, class, literate, test, plain) changes",
       "properties": {
         "class": {
           "description": "a .cls, the same defaults as a package",
@@ -8597,7 +8599,7 @@
           "type": "object"
         },
         "plain": {
-          "description": "plain TeX: no LaTeX packages, classes or labels",
+          "description": "plain TeX: no LaTeX labels or microtype. It loads what it inputs: the guess may be wrong",
           "properties": {
             "lint_off": {
               "default": [
@@ -8611,16 +8613,40 @@
                 "type": "string"
               },
               "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "test": {
+          "description": "an l3build test: primitives, sentinels and repeated test code on purpose, built by l3build",
+          "properties": {
+            "lint_off": {
+              "default": [
+                "analysis-imprecision",
+                "preamble-cost",
+                "primitive-tex-command",
+                "dead-definition",
+                "build-engine-mismatch",
+                "build-engine-options",
+                "build-bibliography-unneeded"
+              ],
+              "description": "rules that read a test as a hand-built document: it sets sentinels it overwrites before reading, programs in primitives, and l3build, not its preamble, decides how it is built",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
-            "load": {
+            "lints": {
               "properties": {
-                "classes": {
-                  "default": false,
-                  "type": "boolean"
-                },
-                "packages": {
-                  "default": false,
-                  "type": "boolean"
+                "clones": {
+                  "description": "a test repeats its checks on purpose, each standing alone",
+                  "properties": {
+                    "enabled": {
+                      "default": false,
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
                 }
               },
               "type": "object"

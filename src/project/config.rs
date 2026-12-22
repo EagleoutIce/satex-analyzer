@@ -2584,9 +2584,11 @@ pub use crate::text::Encoding;
 named_enum! {
     /// Which kind of input a run analyzes, and so which `profiles.*` block in `satex.yaml` its
     /// defaults come from: `document` (the default), `package` (`.sty`, and a `.dtx`/`.fdd` without
-    /// `\ProvidesClass`), `class` (`.cls`, or a `.dtx`/`.fdd` with it), `literate` (`.ins`) or `plain`
-    /// (plain TeX, no LaTeX). Chosen from the input's extension and, where that says nothing, what it
-    /// starts with ([`Profile::detect`]). `--profile NAME` and `profile:` in `satex.yaml` override the choice.
+    /// `\ProvidesClass`), `class` (`.cls`, or a `.dtx`/`.fdd` with it), `literate` (`.ins`), `test` (an
+    /// l3build test, `.lvt`/`.pvt`) or `plain` (plain TeX, no LaTeX). Chosen from the input's extension and,
+    /// where that says nothing, what its code starts with ([`Profile::detect`]). `--profile NAME` and
+    /// `profile:` in `satex.yaml` override the choice. A file the run reaches gets the rules of its own
+    /// kind too ([`Config::off_in_file`]).
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
     #[serde(rename_all = "lowercase")]
     pub enum Profile {
@@ -2594,6 +2596,7 @@ named_enum! {
         Package => "package",
         Class => "class",
         Literate => "literate",
+        Test => "test",
         Plain => "plain",
     }
 }
@@ -2607,24 +2610,23 @@ impl Profile {
             "sty" => Some(Profile::Package),
             "cls" => Some(Profile::Class),
             "ins" => Some(Profile::Literate),
+            "lvt" | "pvt" => Some(Profile::Test),
             _ => None,
         }
     }
 
-    /// The profile `path`/`source` implies: by [`Self::of_name`], else by what the source starts
-    /// with (`\ProvidesClass`/`\ProvidesPackage` or `\documentclass`/`\documentstyle` at the
-    /// first substantial line), else `document` if `\documentclass` or `\begin{document}`
-    /// appears anywhere, else `plain`. `\begin` counts because plain TeX has no environments, so
-    /// a file that opens one is LaTeX even when an `\input` file holds its `\documentclass`.
+    /// The profile `path`/`source` implies: by [`Self::of_name`], else by what the code starts with
+    /// (`\ProvidesClass`/`\ProvidesPackage` or `\documentclass`/`\documentstyle` at the first
+    /// substantial line), else `document` if `\documentclass` or `\begin{document}` appears anywhere
+    /// in the code, else `plain`. Comments are no code: a note naming `\documentclass` makes nothing a
+    /// document. `\begin` counts because plain TeX has no environments, so a file that opens one is
+    /// LaTeX even when an `\input` file holds its `\documentclass`.
     pub fn detect(path: Option<&Path>, source: &str) -> Profile {
         if let Some(profile) = Self::of_name(path) {
             return profile;
         }
-        for raw in source.lines().take(200) {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('%') {
-                continue;
-            }
+        let lines = || source.lines().map(uncommented);
+        for line in lines().take(200).map(str::trim).filter(|l| !l.is_empty()) {
             if line.contains("\\ProvidesClass") {
                 return Profile::Class;
             }
@@ -2635,12 +2637,26 @@ impl Profile {
                 return Profile::Document;
             }
         }
-        if source.contains("\\documentclass") || source.contains("\\begin{document}") {
+        if lines().any(|l| l.contains("\\documentclass") || l.contains("\\begin{document}")) {
             Profile::Document
         } else {
             Profile::Plain
         }
     }
+}
+
+/// `line` up to its first `%` that is not escaped as `\%`.
+fn uncommented(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut escaped = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'%' if !escaped => return &line[..i],
+            b'\\' => escaped = !escaped,
+            _ => escaped = false,
+        }
+    }
+    line
 }
 
 /// `profiles:` in `satex.yaml`: the partial config each [`Profile`] merges
@@ -2653,6 +2669,7 @@ pub struct Profiles {
     pub package: serde_yaml_ng::Value,
     pub class: serde_yaml_ng::Value,
     pub literate: serde_yaml_ng::Value,
+    pub test: serde_yaml_ng::Value,
     pub plain: serde_yaml_ng::Value,
 }
 
@@ -2663,6 +2680,7 @@ impl Profiles {
             Profile::Package => &self.package,
             Profile::Class => &self.class,
             Profile::Literate => &self.literate,
+            Profile::Test => &self.test,
             Profile::Plain => &self.plain,
         }
     }
@@ -2675,8 +2693,12 @@ impl Default for Profiles {
     /// off. So are those that read a library as a document: it programs in TeX's primitives,
     /// states each package it needs itself, loads them for the macros its users call, defines
     /// colors for them, and repeats code where a macro would change when it expands. A
-    /// `.dtx`/`.ins` unpacks to one of those and gets the same defaults. Plain TeX has no LaTeX
-    /// packages or classes to follow, and none of its own labels or microtype to suggest.
+    /// `.dtx`/`.ins` unpacks to one of those and gets the same defaults. An l3build test is a
+    /// document that programs in primitives, sets sentinels it overwrites before reading, repeats
+    /// test code on purpose and is built by l3build, not by its own preamble. Plain TeX has none of
+    /// LaTeX's labels or microtype to suggest. No profile stops what the run loads: the guess that
+    /// a file is plain TeX is wrong when it `\input`s a LaTeX document, and the classes and packages
+    /// that document loads must still run.
     fn default() -> Profiles {
         fn parse(yaml: &str) -> serde_yaml_ng::Value {
             serde_yaml_ng::from_str(yaml).expect("built-in profile default is valid YAML")
@@ -2703,9 +2725,12 @@ impl Default for Profiles {
             package: package.clone(),
             class: package,
             literate,
-            plain: parse(
-                "load: {packages: false, classes: false}\nlint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity]\n",
+            test: parse(
+                "lints: {clones: {enabled: false}}\n\
+                 lint_off: [analysis-imprecision, preamble-cost, primitive-tex-command, dead-definition, \
+                   build-engine-mismatch, build-engine-options, build-bibliography-unneeded]\n",
             ),
+            plain: parse("lint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity]\n"),
         }
     }
 }
@@ -3816,6 +3841,24 @@ impl Config {
         self.source = source;
         self.profile = Some(profile);
         Ok(())
+    }
+
+    /// Whether rule `code` (number `number`) is off for the lines of `path`, a file the run reached: its
+    /// own kind ([`Profile::of_name`]) differs from the run's profile and that kind's `profiles.*` block
+    /// lists the rule in `lint_off` or sets `lints.<code>.enabled: false`. The linter asks it for style
+    /// rules, which judge how a file's own text is written: a `.sty` a document loads is styled as a
+    /// package, the document as a document. What a file uses stays the run's to judge, which knows the
+    /// users a lone package lacks. A file's kind only turns rules off: a rule the run leaves off never runs.
+    pub fn off_in_file(&self, path: &Path, code: &str, number: &str) -> bool {
+        let Some(kind) = Profile::of_name(Some(path)).filter(|kind| Some(*kind) != self.profile) else {
+            return false;
+        };
+        let block = self.profiles.get(kind);
+        let listed = block
+            .get("lint_off")
+            .and_then(|v| v.as_sequence())
+            .is_some_and(|off| off.iter().filter_map(|v| v.as_str()).any(|c| c == code || c == number));
+        listed || block.get("lints").and_then(|l| l.get(code)).and_then(|r| r.get("enabled")) == Some(&false.into())
     }
 
     /// Merges `path` on top of this config, the same rule

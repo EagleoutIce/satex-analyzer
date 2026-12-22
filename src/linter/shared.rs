@@ -32,12 +32,17 @@ pub fn readable(text: &str) -> String {
             .into_iter()
             .find(|k| body.starts_with(k));
         let body = &body[kind.map_or(0, str::len)..];
-        let end = body.find(|c: char| c.is_whitespace() || matches!(c, '`' | '\'' | '"')).unwrap_or(body.len());
+        // a set of names (`one of:[a, b]`) holds spaces: the name ends after its `]`
+        let from = if body.starts_with('[') { body.find(']').map_or(0, |i| i + 1) } else { 0 };
+        let end = body[from..]
+            .find(|c: char| c.is_whitespace() || matches!(c, '`' | '\'' | '"'))
+            .map_or(body.len(), |i| from + i);
         let head: String = match kind {
             None => body[..end].chars().take_while(|c| !c.is_control() && *c != '^').collect(),
             Some(_) => String::new(),
         };
-        if kind.is_some() && out.ends_with('\\') {
+        // the escape TeX printed before a name with no known head belongs to the unknown
+        if head.is_empty() && out.ends_with('\\') {
             out.pop();
         }
         out.push_str(&head);
@@ -971,6 +976,11 @@ mod readable_tests {
         assert_eq!(readable(hashed), "Undefined color model `…'");
         assert_eq!(readable("operator `\u{10fffc}'"), "operator `…'");
         assert_eq!(readable("width 3.5pt, 42 items"), "width 3.5pt, 42 items");
+        // Pins a package's l3build tests: "divide `…]\u{8}ds+ '" and "calculate `1/0.\… '" printed satex's bytes.
+        let one_of = "divide `\\\u{2}unknown name:one of:[245f27822acc4a9e63a20e052daa6e22, \
+                      bacbdd01d8bbacd1e2180721dad61bf7]\u{8}ds+ ' by zero";
+        assert_eq!(readable(one_of), "divide `… ' by zero");
+        assert_eq!(readable("calculate `1/0.\\\u{2}unknown digits:\u{4}23\u{5}5 '"), "calculate `1/0.… '");
     }
 }
 

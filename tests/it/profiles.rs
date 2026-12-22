@@ -257,3 +257,86 @@ fn a_package_command_the_check_cannot_call_is_said_unchecked() {
     assert!(said.iter().any(|m| m.contains("\\upto")), "{findings:?}");
     assert!(!said.iter().any(|m| m.contains("\\good")), "{said:?}");
 }
+
+/// Intuition: a comment is no code. A main file whose only class line sits in a comment is not a
+/// LaTeX document by that comment, and an l3build test is known by its extension. Pins: a note
+/// naming the class command in a wrapper made the profile `document` and hid the wrapper bug below.
+#[test]
+fn comments_choose_no_profile_and_a_lvt_is_a_test() {
+    let wrapper = "% inputs a file with its own class line\n\\def\\flag{}\n\\input{sub}\n";
+    assert_eq!(Profile::detect(Some(Path::new("main.tex")), wrapper), Profile::Plain);
+    let noted = "% \\documentclass{article} is in sub.tex\n\\def\\flag{}\n\\input{sub}\n";
+    assert_eq!(Profile::detect(Some(Path::new("main.tex")), noted), Profile::Plain);
+    assert_eq!(Profile::detect(Some(Path::new("main.tex")), "50\\% \\documentclass{article}\n"), Profile::Document);
+    assert_eq!(Profile::detect(Some(Path::new("t.lvt")), DOCUMENT), Profile::Test);
+}
+
+/// Intuition: an l3build test sets sentinels, programs in primitives and is built by l3build, so the
+/// rules that read it as a hand-built document are off; what a test can get wrong stays on.
+#[test]
+fn the_test_profile_turns_off_what_reads_a_test_as_a_document() {
+    let mut cfg = Config::default();
+    cfg.apply_profile(Profile::Test).unwrap();
+    for code in ["preamble-cost", "primitive-tex-command", "dead-definition"] {
+        assert!(cfg.lint_off.iter().any(|c| c == code), "{code}");
+    }
+    assert!(!cfg.lints.clones.enabled);
+    for code in ["raised-error", "undefined-control-sequence", "unused-definition"] {
+        assert!(!cfg.lint_off.iter().any(|c| c == code), "{code}");
+    }
+}
+
+/// Intuition: what a file is decides how its lines are linted, not which file the run started from.
+/// A document's `% TODO` is reported, the same note in a package it loads is not: the package
+/// profile turns `comment-marker` off. Pins: a document run linted the package's lines by the
+/// document rules (9 TODO notes in a loaded .sty that `satex lint -f the.sty` leaves alone).
+#[test]
+fn a_package_a_document_loads_is_linted_by_the_package_rules() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("profiles-per-file"));
+    std::fs::write(dir.join("localpkg.sty"), "\\ProvidesPackage{localpkg}\n% TODO: in the package\n\\def\\pkgcmd{x}\n")
+        .unwrap();
+    let main = "\\documentclass{article}\n\\usepackage{localpkg}\n% TODO: in the document\n\\begin{document}\n\\pkgcmd\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), main).unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "--format", "json", "-f", "main.tex"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let markers: Vec<String> = (rows.as_array().into_iter().flatten())
+        .filter(|r| r["code"] == "comment-marker")
+        .map(|r| r["path"].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert!(markers.iter().any(|p| p.ends_with("main.tex")), "{rows}");
+    assert!(!markers.iter().any(|p| p.ends_with("localpkg.sty")), "{markers:?}");
+}
+
+/// Intuition: a main file that sets a flag and `\input`s a whole document is a LaTeX run, whatever its
+/// own text looks like: pdflatex loads the class and packages the input names. Pins: the file was
+/// taken for plain TeX, whose profile stopped class and package loading, and the run reported
+/// "Unknown option `T1' for package `fontenc'" and "\normalsize is not defined" (67 errors on a
+/// real wrapper) where pdflatex reports none.
+#[test]
+fn a_wrapper_that_inputs_a_document_loads_its_class_and_packages() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("profiles-wrapper"));
+    std::fs::write(dir.join("main.tex"), "\\def\\WrapFlag{}\n\\input{sub}\n").unwrap();
+    let sub = "\\documentclass{article}\n\\usepackage[T1]{fontenc}\n\
+               \\ifdefined\\WrapFlag\\newcommand\\flagtext{set}\\else\\newcommand\\flagtext{unset}\\fi\n\
+               \\begin{document}\n\\flagtext\n\\end{document}\n";
+    std::fs::write(dir.join("sub.tex"), sub).unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "--format", "json", "-f", "main.tex"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let raised: Vec<&serde_json::Value> =
+        (rows.as_array().into_iter().flatten()).filter(|r| r["code"] == "raised-error").collect();
+    assert!(raised.is_empty(), "{raised:?}");
+}

@@ -1138,6 +1138,15 @@ fn lint_kept(
             kept.rules.insert(rule.code, found.clone());
             kept.stood.push(rule.code);
         }
+        // How a file's own text is written is judged by its kind: a package's lines by the package's style
+        // rules. What it uses (a package no one calls) is judged by the run, which knows the users.
+        if rule.category == Category::Style {
+            report.out.retain(|r| {
+                !r.get("path").and_then(|v| v.as_str()).is_some_and(|path| {
+                    analysis.settings.off_in_file(std::path::Path::new(path), rule.code, rule.number())
+                })
+            });
+        }
         let start = out.len();
         out.append(&mut report.out);
         if rule.code == "raised-error" {

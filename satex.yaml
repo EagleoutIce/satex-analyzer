@@ -503,23 +503,27 @@ lints:  # what a single rule reads, under its code
     keep: []  # rules the project keeps and is never asked about again
       #! affects: output
       #! example: `keep: [primitive-tex-command]`
-# profile: package          # the kind of input whose defaults apply: document, package, class, literate or plain. Detected when unset
+# profile: package          # the kind of input whose defaults apply: document, package, class, literate, test or plain. Detected when unset
 #! affects: output, precision
 #! option: document: an ordinary LaTeX document, a .tex file with a body
 #! option: package: a style file (.sty), analyzed as a package
 #! option: class: a document class (.cls)
 #! option: literate: a documented source (.dtx or .ins), read with its driver
+#! option: test: an l3build test (.lvt), a document built by l3build
 #! option: plain: plain TeX, no LaTeX
 #! example: `profile: package`
 #! example: an unused public macro of your `.sty` is no longer reported
 
 # Sensible defaults per kind of input, chosen automatically by the input's
-# extension and, failing that, what it starts with (\ProvidesPackage,
-# \documentclass, ...). --profile NAME or profile: above overrides the
-# choice.  Each block is a partial config, merged over everything above.
+# extension and, failing that, what its code starts with (\ProvidesPackage,
+# \documentclass, ...; comments do not count). --profile NAME or profile:
+# above overrides the choice.  Each block is a partial config, merged over
+# everything above. A file the run reaches also gets the style rules its
+# own kind turns off (lint_off, lints.*.enabled) for its own lines: a .sty
+# read by a document is styled as a package.
 # A profile can reuse another with a YAML anchor and `<<:` merge key
 # instead of repeating its keys (`profiles.class: {<<: *library, ...}`).
-profiles:  # the settings each kind of input (document, package, class, literate, plain) changes
+profiles:  # the settings each kind of input (document, package, class, literate, test, plain) changes
   document: {}  # a LaTeX document: every default above already fits it
   package: &library  # a .sty, read as its own author sees it
     at_letter: true  # @ is a letter, as in every .sty
@@ -542,8 +546,14 @@ profiles:  # the settings each kind of input (document, package, class, literate
     <<: *library
     interaction: errorstopmode  # a batch file is run at a terminal
     answer: y  # docstrip's "Overwrite it? [y/n]"
-  plain:  # plain TeX: no LaTeX packages, classes or labels
-    load: {packages: false, classes: false}
+  test:  # an l3build test: primitives, sentinels and repeated test code on purpose, built by l3build
+    lints:
+      clones: {enabled: false}  # a test repeats its checks on purpose, each standing alone
+    lint_off: [analysis-imprecision, preamble-cost, primitive-tex-command, dead-definition,
+               build-engine-mismatch, build-engine-options, build-bibliography-unneeded]
+    # rules that read a test as a hand-built document: it sets sentinels it overwrites before reading,
+    # programs in primitives, and l3build, not its preamble, decides how it is built
+  plain:  # plain TeX: no LaTeX labels or microtype. It loads what it inputs: the guess may be wrong
     lint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity]  # rules that do not fit plain TeX
 
 # Detected when left out.
