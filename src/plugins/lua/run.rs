@@ -1645,14 +1645,15 @@ fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     ret(lua, path.map(|p| p.strip_prefix(&base).unwrap_or(&p).display().to_string()))
 }
 
-/// `lfs.attributes(path [, name])`: size, modification time and mode.
+/// `lfs.attributes(path [, name])`: size, modification time and mode. A time is ambient, as the clock: caches key on
+/// content only, so it stays unknown.
 fn attributes<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     let written = run.borrow().m.written_entry(&name);
-    let (size, modified, mode) = match written {
+    let (size, mode) = match written {
         // a file this run wrote, as `whole` names it: satex writes none to the disk
         Some((whole, text)) if whole == name.strip_prefix("./").unwrap_or(&name) => {
-            (text.and_then(|t| i64::try_from(crate::engine::source::as_written(&t).len()).ok()), None, "file")
+            (text.and_then(|t| i64::try_from(crate::engine::source::as_written(&t).len()).ok()), "file")
         }
         _ => {
             let path = run.borrow().m.base().join(&name);
@@ -1663,24 +1664,21 @@ fn attributes<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
                 return ret(lua, LV::Nil);
             }
             run.borrow_mut().m.note_opened(&path.display().to_string());
-            let modified = (meta.as_ref().and_then(|m| m.modified().ok()))
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .and_then(|d| i64::try_from(d.as_secs()).ok());
             let size = held.or(meta.as_ref().map(std::fs::Metadata::len)).and_then(|n| i64::try_from(n).ok());
-            (size, modified, if held.is_some() { "file" } else { "directory" })
+            (size, if held.is_some() { "file" } else { "directory" })
         }
     };
     match arg(&args, 1) {
         LV::Nil => {
             let t = lua.create_table()?;
             t.set("size", known(lua, size)?)?;
-            t.set("modification", known(lua, modified)?)?;
+            t.set("modification", unknown::<i64>(lua)?)?;
             t.set("mode", mode)?;
             ret(lua, t)
         }
         v => match text(lua, &v)?.as_str() {
             "size" => ret(lua, known(lua, size)?),
-            "modification" => ret(lua, known(lua, modified)?),
+            "modification" => ret(lua, unknown::<i64>(lua)?),
             "mode" => ret(lua, mode),
             _ => unknown(lua),
         },
