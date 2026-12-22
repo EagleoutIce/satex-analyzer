@@ -703,7 +703,7 @@ fn is_zero(n: &u64) -> bool {
 /// Hears the bar status where none is drawn (the language server, for the editor), each with what it heard last
 /// and when.
 type Listener = Box<dyn Fn(&Status) + Send>;
-static LISTENERS: Mutex<Vec<(u64, Listener, Status, u64)>> = Mutex::new(Vec::new());
+static LISTENERS: Mutex<Vec<(u64, Listener)>> = Mutex::new(Vec::new());
 
 /// Hears for as long as it lives ([`listen`]).
 #[must_use = "the listener stops when this is dropped"]
@@ -721,7 +721,7 @@ impl Drop for Listening {
 pub fn listen(listener: Listener) -> Listening {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    lock(&LISTENERS).push((id, listener, Status::default(), 0));
+    lock(&LISTENERS).push((id, listener));
     Listening(id)
 }
 
@@ -731,11 +731,21 @@ pub fn tell(mut status: Status) {
         status.run = RUN.load(Ordering::Relaxed).into();
         status.runs = RUNS.load(Ordering::Relaxed).into();
     }
+    // The throttle holds per thread: a build elsewhere in the process never silences this one's.
+    thread_local! {
+        static LAST: std::cell::RefCell<(Status, u64)> = std::cell::RefCell::new((Status::default(), 0));
+    }
     let now = now_ms();
-    for (_, hear, last, at) in lock(&LISTENERS).iter_mut() {
-        if status != *last && (status.text.is_empty() || now.saturating_sub(*at) >= 500) {
-            hear(&status);
+    let heard = LAST.with_borrow_mut(|(last, at)| {
+        let due = status != *last && (status.text.is_empty() || now.saturating_sub(*at) >= 500);
+        if due {
             (*last, *at) = (status.clone(), now);
+        }
+        due
+    });
+    if heard {
+        for (_, hear) in lock(&LISTENERS).iter_mut() {
+            hear(&status);
         }
     }
 }
