@@ -123,7 +123,7 @@ test('a card may run every command the server links in a hover', () => {
 test('every manager of the server is offered', () => {
     const at = '../../src/lsp/plugins/';
     const managed = readdirSync(at).filter(f => f !== 'mod.rs').map(f => readFileSync(at + f, 'utf8')).filter(t => t.includes('fn manage('))
-        .map(t => /fn name\(&self\)[^"]*"(\w+)"/.exec(t)![1]);
+        .map(t => { const m = /fn name\(&self\)[^"]*"(\w+)"|meta!\(\s*(\w+),/.exec(t)!; return m[1] ?? m[2]; });
     assert.deepEqual(Object.keys(MANAGERS).sort(), managed.sort());
 });
 
