@@ -1519,7 +1519,7 @@ impl Glyphs {
         let joins = self.states.get(usize::from(state)).is_some_and(|s| s.1);
         match self.slots(state) {
             _ if c == ' ' => c,
-            Some(slots) if joins || c < ' ' || !c.is_ascii() => match c {
+            Some(slots) if joins || slots.symbolic() || c < ' ' || !c.is_ascii() => match c {
                 '\u{2423}' => slots.symbols.get(&32).copied().unwrap_or(NOTE_OPEN),
                 c => slots.decode(c),
             },
@@ -1553,8 +1553,14 @@ impl Slots {
         match self.symbols.get(&(c as u32)).or_else(|| self.composed.get(&(c as u32))) {
             Some(&shown) => shown,
             None if c.is_ascii() => c,
-            None => '\u{FFFD}',
+            None => UNKNOWN,
         }
+    }
+
+    /// Whether the encoding sets symbols at the slots of ASCII letters or digits (OMS: `\{` is slot 102), so that
+    /// no font of it holds the characters themselves, as cmtt does of a text encoding.
+    fn symbolic(&self) -> bool {
+        self.symbols.keys().any(|&slot| char::from_u32(slot).is_some_and(|c| c.is_ascii_alphanumeric()))
     }
 
     /// `base` under the accent in slot `accent`: the composed character, else the two in a row.
@@ -1565,6 +1571,9 @@ impl Slots {
         Some(key(base.to_string()).or_else(|| key(spelled?))?.to_string())
     }
 }
+
+/// A slot whose character the run does not determine.
+const UNKNOWN: char = '\u{FFFD}';
 
 /// Per font encoding of the run (`OMS`), what its slots stand for. `\{` sets slot 102 of an OMS font, which is `{`, not `f`.
 pub(crate) fn encoding_slots(analysis: &Analysis) -> HashMap<String, Slots> {
@@ -1602,16 +1611,16 @@ pub(crate) fn encoding_slots(analysis: &Analysis) -> HashMap<String, Slots> {
                 Tok::Param(_) => parts.clear(),
             }
         }
+        let control = |p: &str| p.strip_prefix('\\').map(str::to_string);
         match &parts[..] {
-            [command] => _ = command_char.entry(command[1..].to_string()).or_insert(c),
-            [accent, base] => _ = unicode.insert((accent[1..].to_string(), base.clone()), c),
+            [command] => _ = control(command).map(|command| command_char.entry(command).or_insert(c)),
+            [accent, base] => _ = control(accent).map(|accent| unicode.insert((accent, base.clone()), c)),
             _ => {}
         }
     }
-    let (unicode, commands) = (
-        std::rc::Rc::new(unicode),
-        std::rc::Rc::new(command_char.iter().map(|(command, c)| (*c, command.clone())).collect::<HashMap<_, _>>()),
-    );
+    let commands =
+        std::rc::Rc::new(command_char.iter().map(|(command, c)| (*c, command.clone())).collect::<HashMap<_, _>>());
+    let unicode = std::rc::Rc::new(unicode);
     for encoding in encodings {
         let (prefix, composite) = (format!("{encoding}\\"), format!("\\{encoding}\\"));
         let (mut symbols, mut accents, mut composed): (HashMap<u32, char>, HashMap<u32, String>, HashMap<u32, char>) =
@@ -1620,9 +1629,8 @@ pub(crate) fn encoding_slots(analysis: &Analysis) -> HashMap<String, Slots> {
             if let Some(command) = n.strip_prefix(&prefix) {
                 match analysis.env.meaning(Sym(i as u32)) {
                     Meaning::Register(kind, slot) if kind.is_constant() => {
-                        if let Some(&c) = command_char.get(command) {
-                            symbols.insert(u32::from(slot), c);
-                        }
+                        let shown = command_char.get(command).copied().unwrap_or(UNKNOWN);
+                        symbols.insert(u32::from(slot), shown);
                     }
                     // `\add@accent{<slot>}` after the composite lookup
                     Meaning::Macro(m) => {

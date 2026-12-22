@@ -1,0 +1,74 @@
+//! Audit 2026-12-22 of sv.patch (glyph decoder read from the run's own `\u8:` macros and
+//! `\<enc>\<command>` slots). Red on HEAD+sv, green on HEAD.
+//! Add as `mod audit_sv_glyphs;` in tests/it/main.rs (or move the tests into chktex.rs).
+
+use satex::analysis::machine::Machine;
+use satex::project::config::{Config, Load};
+
+/// The paragraphs satex says the document typesets, spaces collapsed.
+fn typeset_of(name: &str, source: &str) -> Vec<String> {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-audit-sv-{name}")));
+    let path = dir.join("doc.tex");
+    std::fs::write(&path, source).expect("the source");
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(source, Some(&path), &cfg);
+    let mut rows = Vec::new();
+    satex::queries::query::typeset_each(&analysis, &mut |r| rows.push(r));
+    let text = |r: &satex::queries::query::Record| r["detail"].as_str().unwrap_or("").replace('·', "");
+    (rows.iter().filter(|r| r["kind"] == "paragraph"))
+        .map(|r| text(r).split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+fn document(preamble: &str, body: &str) -> String {
+    format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n")
+}
+
+/// Intuition: a symbol command whose character is ASCII has no `\u8:` macro (inputenc declares none
+/// for U+0000..U+007F), so a decoder that learns "command to character" from those macros alone knows
+/// nothing about `\textbraceleft`, `\textbar` or `\textbackslash`. OT1 takes them from the OMS font,
+/// where they sit in the slots of `f`, `j` and `n`. Pinned: the default article set `\{w\}` as `fwg`
+/// and `\textbar v` as `jv` (pdftotext: `{w}`, `|v`); every rule and hover that reads the typeset text
+/// read a wrong word.
+#[test]
+fn ascii_symbols_taken_from_the_oms_font_read_as_themselves() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = document("", "\\texttt{\\{w\\}} and \\textbar v and \\textbackslash n.");
+    assert_eq!(typeset_of("oms", &source), ["{w} and |v and \\n."]);
+}
+
+/// Intuition: several characters may name one text command. inputenc maps U+02DC (small tilde) to
+/// `\textasciitilde` and U+02C6 to `\textasciicircum`, the ASCII characters themselves have no
+/// `\u8:` macro, so "the character whose macro names the command" is the modifier letter. T1 slot 126
+/// is the ASCII tilde. Pinned: `a\textasciitilde b`, `\char126` and a tilde in `\texttt` were shown
+/// as `˜` (U+02DC), a circumflex as `ˆ` (U+02C6); pdftotext gives `~` and `^`.
+#[test]
+fn a_t1_tilde_and_circumflex_are_the_ascii_characters() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = document(
+        "\\usepackage[T1]{fontenc}\n",
+        "a\\textasciitilde b\\textasciicircum c \\char126 d\\char94 e \\texttt{f\\char126 g}",
+    );
+    assert_eq!(typeset_of("t1-tilde", &source), ["a~b^c ~d^e f~g"]);
+}
+
+/// Intuition: a document may declare a Unicode character as text of its own, also as a non-ASCII
+/// letter (`\DeclareUnicodeCharacter{2603}{ö}`, or `\newunicodechar`). The decoder reads the parts
+/// of every `\u8:` macro as "accent command, base" and cuts the first byte off each part, which is
+/// inside a multi-byte character. Pinned: `satex query typeset` panicked (exit 101, "start byte index 1 is
+/// not a char boundary") on a document pdflatex sets without error.
+#[test]
+fn a_unicode_character_declared_as_a_non_ascii_letter_does_not_crash_the_decoder() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = document(
+        "\\usepackage[T1]{fontenc}\n\\DeclareUnicodeCharacter{2603}{ö}\n",
+        "Schnee ☃ und Gr\\\"o\\ss e, a -- b.",
+    );
+    assert_eq!(typeset_of("declared-letter", &source), ["Schnee ö und Größe, a – b."]);
+}

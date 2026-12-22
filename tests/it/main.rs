@@ -140,6 +140,7 @@ mod tex_semantics;
 mod texlive_compat;
 mod trace_range;
 mod typed_mistakes;
+mod typeset_glyphs;
 mod umath;
 mod units;
 mod updates;
