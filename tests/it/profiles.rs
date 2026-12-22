@@ -239,3 +239,21 @@ fn a_call_left_open_by_one_probe_ends_in_the_next() {
     let findings = satex::linter::lint(&analysis);
     assert!(findings.iter().any(|r| r["code"] == "package-call-error"), "{findings:?}");
 }
+
+/// Intuition: the package check calls every command a package defines on unknown arguments. One whose argument
+/// has no unknown spelling (delimited by `\relax`) is not called, so its certain error goes unseen: it must not
+/// pass as a command that raised nothing, and the gap rule names it. A command it called stays out of that list.
+/// Bug pinned: such commands were skipped without a word.
+#[test]
+fn a_package_command_the_check_cannot_call_is_said_unchecked() {
+    let source = "\\def\\good#1{#1}\n\\def\\upto#1\\relax{\\undefinedthing #1}\n";
+    let analysis = analyze_as(Profile::Package, source, "upto.sty");
+    let findings = satex::linter::lint(&analysis);
+    let said: Vec<String> = (findings.iter())
+        .filter(|r| r["code"] == "unread-document")
+        .filter_map(|r| r["message"].as_str().map(str::to_string))
+        .filter(|m| m.contains("package-call-error"))
+        .collect();
+    assert!(said.iter().any(|m| m.contains("\\upto")), "{findings:?}");
+    assert!(!said.iter().any(|m| m.contains("\\good")), "{said:?}");
+}

@@ -818,23 +818,6 @@ fn a_provider_probe_a_limit_stops_is_said_unchecked_in_every_format() {
     assert!(!text.contains("unchecked"), "{text}");
 }
 
-/// Intuition: the package check calls every command a package defines. One it cannot call (here it never
-/// ends, so no probe can say what it takes) is not checked, and must not pass as a command that raised nothing.
-/// A command it called stays out of that list. Bug pinned: such commands were skipped without a word.
-#[test]
-fn a_package_command_the_check_cannot_call_is_said_unchecked() {
-    if !crate::support::installed() {
-        return;
-    }
-    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-uncalled"));
-    std::fs::write(dir.join("spin.sty"), "\\def\\good#1{#1}\n\\def\\spin#1{\\loop\\iftrue\\repeat}\n").unwrap();
-    let (json, stderr) = lint_in(&dir, "spin.sty", &["--format", "json"]);
-    let said: Vec<String> = gaps(&json).iter().filter_map(|r| r["message"].as_str().map(str::to_string)).collect();
-    let calls: Vec<&String> = said.iter().filter(|m| m.contains("package-call-error")).collect();
-    assert!(calls.iter().any(|m| m.contains("\\spin")), "{said:?} {stderr}");
-    assert!(!calls.iter().any(|m| m.contains("\\good")), "{said:?}");
-}
-
 /// Intuition: a lint of a run the document cache serves reads the same facts, so its findings are kept beside
 /// that run and served with it (a package's check took half a minute on every warm run). They stand only while
 /// every file the lint read holds: an edit, even inside a comment, lints again. Bug pinned: warm runs replayed the
