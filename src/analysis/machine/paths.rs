@@ -146,8 +146,7 @@ impl<'a> Machine<'a> {
         (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) = state.dropping;
         self.cut_taint = state.cut_taint;
         *self.call_recs = state.call_recs;
-        let floor = self.call_recs.iter().rev().find_map(|r| r.memo_mark());
-        self.set_memo_floor(floor);
+        self.refloor();
         self.learn_forks = state.learn_forks;
         self.guard_seen = state.guard_seen;
         self.job_ended = state.job_ended;

@@ -401,6 +401,8 @@ const RUN_DEPTH: usize = 2048;
 /// Input frames past which a run outside the kernel's build is the full machine's: its recursion
 /// checks see what expands in each frame.
 const FULL_DEPTH: usize = 64;
+/// The largest ⟨number⟩ TeX takes (tex.web § 445).
+const WORD: i64 = (1 << 31) - 1;
 /// The bytes a name is given at once: most names of expl3 fit.
 const NAME_ROOM: usize = 48;
 /// Input frames a run reads through at most.
@@ -1345,7 +1347,13 @@ impl Machine<'_> {
             // It changes the open conditionals at once, which a scan around it could not take back.
             Kind::Cond(_) if lists.lone && lists.nested > level + 1 => false,
             Kind::Cond(p) => self.fast_conditional(lists, *p, t, cur, pre, steps),
-            Kind::Macro(m) => self.fast_macro(lists, m, t, cur, pre, steps),
+            Kind::Macro(m) => {
+                let mut flat = std::mem::take(&mut lists.flat);
+                flat.clear();
+                let done = self.fast_call(lists, m, t, cur, pre, steps, &mut flat);
+                lists.flat = flat;
+                done
+            }
             Kind::Plain | Kind::Stores(_) | Kind::No => false,
         }
     }
@@ -1492,22 +1500,6 @@ impl Machine<'_> {
         }
     }
 
-    fn fast_macro(
-        &mut self,
-        lists: &mut Lists,
-        m: &Rc<MacroDef>,
-        t: Token,
-        cur: Cur,
-        pre: &[Token],
-        steps: &mut u64,
-    ) -> bool {
-        let mut flat = std::mem::take(&mut lists.flat);
-        flat.clear();
-        let done = self.fast_call(lists, m, t, cur, pre, steps, &mut flat);
-        lists.flat = flat;
-        done
-    }
-
     /// Appends to `flat` the tokens from `(f, i)` on, down the lists, until it holds `room`:
     /// where the copy stopped, and whether nothing is left.
     fn fast_flatten(
@@ -1528,7 +1520,6 @@ impl Machine<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     /// A call the full machine's recursion and loop checks ([`Machine::expand_macro`]) must see: one open here or in this run, or its site met again while source and assignments stand. Otherwise only one open deeper than any is left unwatched.
     fn fast_recursion(&self, lists: &Lists, sym: crate::engine::tex::Sym, span: Span) -> bool {
         let open = self.expanding.get(sym.0 as usize).map_or(0, |&n| usize::from(n))
@@ -1977,12 +1968,9 @@ impl Machine<'_> {
                 return Some(a % 2 != 0);
             }
             // tex.web § 503: the relation after spaces.
-            let rel = loop {
-                match self.fast_read(lists, steps, &mut taken)? {
-                    x if self.fast_space(x) => continue,
-                    Token { tok: Tok::Chr(c @ ('<' | '=' | '>'), Catcode::Other), .. } => break c,
-                    _ => return None,
-                }
+            let rel = match self.fast_nonspace(lists, steps, &mut taken)?.tok {
+                Tok::Chr(c @ ('<' | '=' | '>'), Catcode::Other) => c,
+                _ => return None,
             };
             let b = self.fast_int(lists, steps, &mut taken)?;
             Some(match rel {
@@ -2044,6 +2032,16 @@ impl Machine<'_> {
 
     fn fast_space(&self, t: Token) -> bool {
         self.is_spacer(t)
+    }
+
+    /// The next token [`Machine::fast_read`] gives that is no space.
+    fn fast_nonspace(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Taken) -> Option<Token> {
+        loop {
+            match self.fast_read(lists, steps, taken)? {
+                t if self.fast_space(t) => continue,
+                t => return Some(t),
+            }
+        }
     }
 
     /// The next token as `get_x_token` reads it: the tier expands what it handles, and gives up
@@ -2128,7 +2126,6 @@ impl Machine<'_> {
     /// ⟨number⟩ (tex.web §§ 440-445): signs, then decimal digits, a `` ` `` character code, a count
     /// register, a `\chardef` constant or `\numexpr`. `None` where any part is something else.
     fn fast_int(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Taken) -> Option<i64> {
-        const WORD: i64 = (1 << 31) - 1;
         let mut negative = false;
         let t = loop {
             match self.fast_read(lists, steps, taken)? {
@@ -2237,12 +2234,7 @@ impl Machine<'_> {
                 // `\fontdimen`, a ⟨number⟩ and a font's identifier (§ 578), where it was assigned.
                 Meaning::Primitive(P::FontParam(FontParam::Dimen)) if !self.building_kernel => {
                     let k = self.fast_int(lists, steps, taken)?;
-                    let font = loop {
-                        match self.fast_read(lists, steps, taken)? {
-                            t if self.fast_space(t) => continue,
-                            t => break t,
-                        }
-                    };
+                    let font = self.fast_nonspace(lists, steps, taken)?;
                     let &Meaning::Primitive(P::FontIdent(font)) = self.fast_meaning(font)? else { return None };
                     self.assigned_font_dimen(font, u32::try_from(k).ok()?)?.as_int()?
                 }
@@ -2294,7 +2286,6 @@ impl Machine<'_> {
 
     /// An expression and the token that ends it, read once as e-TeX reads it.
     fn fast_expr(&mut self, lists: &mut Lists, steps: &mut u64, taken: &mut Taken, depth: u32) -> Option<(i64, Token)> {
-        const WORD: i128 = (1 << 31) - 1;
         if depth > 64 {
             return None;
         }
@@ -2304,12 +2295,7 @@ impl Machine<'_> {
             // A term: factors joined by `*` and `/`, each step within a word.
             let mut term = i128::from(self.fast_factor(lists, steps, taken, depth)?);
             let op = loop {
-                let op = loop {
-                    match self.fast_read(lists, steps, taken)? {
-                        x if self.fast_space(x) => continue,
-                        x => break x,
-                    }
-                };
+                let op = self.fast_nonspace(lists, steps, taken)?;
                 match op.tok {
                     Tok::Chr('*', Catcode::Other) => term *= i128::from(self.fast_factor(lists, steps, taken, depth)?),
                     Tok::Chr('/', Catcode::Other) => {
@@ -2323,12 +2309,12 @@ impl Machine<'_> {
                     }
                     _ => break op,
                 }
-                if term.abs() > WORD {
+                if term.abs() > i128::from(WORD) {
                     return None;
                 }
             };
             sum += add * term;
-            if sum.abs() > WORD {
+            if sum.abs() > i128::from(WORD) {
                 return None;
             }
             match op.tok {

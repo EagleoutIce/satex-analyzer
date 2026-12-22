@@ -1452,6 +1452,7 @@ impl<'a> Machine<'a> {
     /// (a bare number is `pt`).
     pub(super) fn stub_bound(&mut self, text: &str, low: bool) -> i64 {
         let max = crate::engine::value::MAX_DIMEN;
+        let unbounded = if low { -max } else { max };
         let text = text.trim();
         if let Some(name) = text.strip_prefix('\\') {
             let sym = self.intern(name);
@@ -1459,22 +1460,7 @@ impl<'a> Machine<'a> {
                 Meaning::Register(kind, n) => self.register_sym(kind, i64::from(n)),
                 _ => sym,
             };
-            return match self.env.num(cell) {
-                Some((_, num)) => {
-                    if low {
-                        num.lo
-                    } else {
-                        num.hi
-                    }
-                }
-                None => {
-                    if low {
-                        -max
-                    } else {
-                        max
-                    }
-                }
-            };
+            return self.env.num(cell).map_or(unbounded, |(_, num)| if low { num.lo } else { num.hi });
         }
         let split = text.find(|c: char| c.is_alphabetic()).unwrap_or(text.len());
         let (number, unit) = text.split_at(split);
@@ -1482,24 +1468,16 @@ impl<'a> Machine<'a> {
         let per_pt = match (unit.trim(), ratio) {
             ("", _) => 65536.0,
             (_, Some(&(_, n, d))) => 65536.0 * n as f64 / d as f64,
-            _ => return if low { -max } else { max },
+            _ => return unbounded,
         };
         match number.trim().parse::<f64>() {
             Ok(n) if low => (n * per_pt).floor() as i64,
             Ok(n) => (n * per_pt).ceil() as i64,
-            Err(_) => {
-                if low {
-                    -max
-                } else {
-                    max
-                }
-            }
+            Err(_) => unbounded,
         }
     }
 }
 
-/// The topmost input level that holds anything (with [`input_at`]'s mark): what a call's arguments
-/// were read from.
 /// Whether `frame` is a level of the input: a list with tokens left, a file or a boundary.
 fn shape_level(frame: &Frame) -> bool {
     match frame {
@@ -1509,12 +1487,10 @@ fn shape_level(frame: &Frame) -> bool {
     }
 }
 
+/// The topmost input level that holds anything (with [`input_at`]'s mark): what a call's arguments
+/// were read from.
 fn input_mark(input: &Input) -> (u32, u64) {
-    let at = input.iter().rposition(|f| match f {
-        Frame::Tokens { toks, pos, .. } => *pos < toks.len(),
-        Frame::Returned(t) => !t.is_empty(),
-        _ => true,
-    });
+    let at = input.iter().rposition(shape_level);
     at.map_or((u32::MAX, 0), |i| (u32::try_from(i).unwrap_or(u32::MAX), input_at(input, i)))
 }
 

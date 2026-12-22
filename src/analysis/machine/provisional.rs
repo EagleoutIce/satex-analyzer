@@ -266,47 +266,34 @@ trait Rows<T> {
     fn differing(&self, at: &Self) -> Vec<usize>;
 }
 
-impl<T: PartialEq> Rows<T> for Vec<T> {
-    fn row(&self, i: usize) -> Option<&T> {
-        self.get(i)
-    }
-    fn count(&self) -> usize {
-        self.len()
-    }
-    fn put(&mut self, i: usize, row: T) {
-        self[i] = row;
-    }
-    fn cut(&mut self, n: usize) {
-        self.truncate(n);
-    }
-    fn add(&mut self, rows: impl Iterator<Item = T>) {
-        self.extend(rows);
-    }
-    fn differing(&self, at: &Self) -> Vec<usize> {
-        (0..self.len().max(at.len())).filter(|&i| self.get(i) != at.get(i)).collect()
-    }
+/// The [`Rows`] of a list type with `len`, `get`, `truncate`, `extend` and indexing; `differing` as given.
+macro_rules! rows {
+    ($ty:ty, [$($bound:tt)*], |$s:ident, $at:ident| $differing:expr) => {
+        impl<T: $($bound)*> Rows<T> for $ty {
+            fn row(&self, i: usize) -> Option<&T> {
+                self.get(i)
+            }
+            fn count(&self) -> usize {
+                self.len()
+            }
+            fn put(&mut self, i: usize, row: T) {
+                self[i] = row;
+            }
+            fn cut(&mut self, n: usize) {
+                self.truncate(n);
+            }
+            fn add(&mut self, rows: impl Iterator<Item = T>) {
+                self.extend(rows);
+            }
+            fn differing(&self, at: &Self) -> Vec<usize> {
+                let ($s, $at) = (self, at);
+                $differing
+            }
+        }
+    };
 }
-
-impl<T: Clone + PartialEq> Rows<T> for crate::fixed::Chunked<T> {
-    fn row(&self, i: usize) -> Option<&T> {
-        self.get(i)
-    }
-    fn count(&self) -> usize {
-        self.len()
-    }
-    fn put(&mut self, i: usize, row: T) {
-        self[i] = row;
-    }
-    fn cut(&mut self, n: usize) {
-        self.truncate(n);
-    }
-    fn add(&mut self, rows: impl Iterator<Item = T>) {
-        self.extend(rows);
-    }
-    fn differing(&self, at: &Self) -> Vec<usize> {
-        crate::fixed::Chunked::differing(self, at, |a, b| a == b)
-    }
-}
+rows!(Vec<T>, [PartialEq], |s, at| (0..s.len().max(at.len())).filter(|&i| s.get(i) != at.get(i)).collect());
+rows!(crate::fixed::Chunked<T>, [Clone + PartialEq], |s, at| crate::fixed::Chunked::differing(s, at, |a, b| a == b));
 
 /// `end` becomes `new` with the entries the last run changed after `at`. An entry this run holds
 /// differently must be one the rest cannot touch: on an edited line (`window`) with no token left,

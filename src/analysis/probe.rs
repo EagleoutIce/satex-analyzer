@@ -374,26 +374,18 @@ pub fn probe(analysis: &Analysis, sym: Sym, at: State) -> Option<Probed> {
         return found;
     }
     let cfg = sandbox_config(&analysis.settings);
-    let found = crate::util::progress::because("its arguments", || {
-        Prober {
-            cfg: &cfg,
-            analysis,
-            sym,
-            at,
-            context: None,
-            seen: Default::default(),
-            spent: Spent::of(&cfg),
-            body: Default::default(),
-        }
-        .derive()
-    });
-    // One cut by a lint's deadline is no answer for a later hover.
-    if whole(&cfg)
+    let found = crate::util::progress::because("its arguments", || Prober::derive_in(&cfg, analysis, sym, at, None));
+    remember(analysis, &cfg, (sym, at), found.clone());
+    found
+}
+
+/// Keeps `found` as the probe of `key`. One cut by a lint's deadline is no answer for a later hover.
+fn remember(analysis: &Analysis, cfg: &Config, key: (Sym, State), found: Option<Probed>) {
+    if whole(cfg)
         && let Ok(mut probes) = analysis.probes.lock()
     {
-        probes.insert((sym, at), found.clone());
+        probes.insert(key, found);
     }
-    found
 }
 
 /// [`probe`] at the run's end. For a command that raises an error alone before reading its arguments
@@ -405,28 +397,11 @@ pub fn probe_inside(analysis: &Analysis, sym: Sym) -> Option<Probed> {
         return bare;
     }
     let cfg = sandbox_config(&analysis.settings);
-    let inside = |env: Sym| {
-        Prober {
-            cfg: &cfg,
-            analysis,
-            sym,
-            at: State::End,
-            context: Some(env),
-            seen: Default::default(),
-            spent: Spent::of(&cfg),
-            body: Default::default(),
-        }
-        .derive()
-        .filter(|p| p.complete)
-    };
+    let inside = |env| Prober::derive_in(&cfg, analysis, sym, State::End, Some(env)).filter(|p| p.complete);
     // where the document calls it first, then the closest by code
     let tried = called_in(analysis, sym).into_iter().chain(rare_environments(analysis, sym));
     let found = tried.take(analysis.settings.limits.probe_contexts).find_map(inside)?;
-    if whole(&cfg)
-        && let Ok(mut probes) = analysis.probes.lock()
-    {
-        probes.insert((sym, State::End), Some(found.clone()));
-    }
+    remember(analysis, &cfg, (sym, State::End), Some(found.clone()));
     Some(found)
 }
 
@@ -767,7 +742,13 @@ struct Prober<'c, 'a> {
     body: std::cell::Cell<bool>,
 }
 
-impl Prober<'_, '_> {
+impl<'c, 'a> Prober<'c, 'a> {
+    /// What `sym` takes at `at`, inside `context` if given.
+    fn derive_in(cfg: &'c Config, analysis: &'a Analysis, sym: Sym, at: State, context: Option<Sym>) -> Option<Probed> {
+        let spent = Spent::of(cfg);
+        Prober { cfg, analysis, sym, at, context, seen: Default::default(), spent, body: Default::default() }.derive()
+    }
+
     /// Characters of `prefix` + `extra` + the `X`s the command consumed beyond `prefix`, and what the run bound; `None` if it could not say.
     fn run(&self, prefix: &str, extra: &str) -> Option<(usize, Rc<Watch>)> {
         self.run_on(prefix, format!("{prefix}{extra}{}{}", ARG.repeat(TAIL), self.closer().unwrap_or_default()))

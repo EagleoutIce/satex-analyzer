@@ -356,9 +356,7 @@ impl CallEdges {
         let here = |v: NodeId| graph.vertex(v).is_some_and(|v| v.span == self.edges.0.place);
         self.links.borrow().iter().any(|l| here(l.0)) || self.makers.borrow().iter().any(|m| here(m.0))
     }
-}
 
-impl CallEdges {
     /// Its own: what it shares counts where it was kept.
     pub(crate) fn bytes(&self) -> usize {
         let edges = &self.edges.0;

@@ -308,7 +308,7 @@ impl Machine<'_> {
         nest.align = nest.align.map(|a| Align { columns: self.tpl_int("n") > 1, ..a });
         self.env.set_nest(nest);
         self.mode = ALIGN_MODES;
-        *self.natural = Some(Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], ..Natural::default() });
+        *self.natural = Some(Natural::started());
         self.open_entry(span);
         self.insert_every("everycr", span);
         self.template_row_start();
@@ -634,8 +634,9 @@ impl Machine<'_> {
         if j < n || p < 0 { j } else { p + (j - p) % (n - p) }
     }
 
-    /// The cells' templates are no longer followed.
-    pub(super) fn tpl_fail(&mut self) {
+    /// The cells' templates are no longer followed: also at a cell boundary satex does not follow
+    /// (`\span`, an `&` it does not read as one).
+    pub(crate) fn tpl_fail(&mut self) {
         self.cell_base = None;
         self.tpl_set("ok", Value::Int(0));
     }
@@ -695,12 +696,6 @@ impl Machine<'_> {
             },
             _ => false,
         }
-    }
-
-    /// A cell boundary satex does not follow (`\span`, an `&` it does not
-    /// read as one): the cells' templates are no longer followed.
-    pub(crate) fn template_lost(&mut self) {
-        self.tpl_fail();
     }
 
     /// After an `&` or a `\span`: the next cell begins, or with `spans`
@@ -969,7 +964,7 @@ impl Machine<'_> {
         }
         nest.align = Some(align);
         self.mode = ALIGN_MODES;
-        *self.natural = Some(Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], ..Natural::default() });
+        *self.natural = Some(Natural::started());
     }
 
     /// tex.web §§ 800-812 `fin_align`: every row is as wide as the

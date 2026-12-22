@@ -127,10 +127,7 @@ impl Machine<'_> {
         let Some((font, c)) = self.natural.peek().as_ref().and_then(|n| n.pending) else { return };
         // The font is read once for the settling and the boundary.
         let (metrics, size, hyph) = self.char_font(font);
-        match metrics.as_ref().zip(size) {
-            Some((m, z)) => self.settle_char_with(Some((font, m, z, Some(&hyph)))),
-            None => self.settle_char(),
-        }
+        self.settle_char(metrics.as_ref().zip(size).map(|(m, z)| (font, m, z, Some(&hyph))));
         let Some(n) = self.natural.as_mut() else { return };
         if std::mem::take(&mut n.no_boundary) {
             return;
@@ -166,14 +163,9 @@ impl Machine<'_> {
     }
 
     /// The character not yet counted goes onto the list: its box is added
-    /// and `\/` can read its italic correction.
-    pub(super) fn settle_char(&mut self) {
-        self.settle_char_with(None)
-    }
-
-    /// [`Machine::settle_char`] with what the caller just read of a font (its metrics, size
-    /// and `\hyphenchar`): a character in it reads none of that again.
-    pub(super) fn settle_char_with(
+    /// and `\/` can read its italic correction. `known`: what the caller just read of a font (its
+    /// metrics, size and `\hyphenchar`): a character in it reads none of that again.
+    pub(super) fn settle_char(
         &mut self,
         known: Option<(u32, &Rc<crate::engine::tfm::Metrics>, Scaled, Option<&Value>)>,
     ) {

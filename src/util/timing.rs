@@ -90,11 +90,16 @@ impl Timings {
         if let Some(parent) = self.stack.last_mut() {
             parent.2 += total;
         }
+        self.file_slot(file).0 += total.saturating_sub(children);
+    }
+
+    /// `file`'s (time, tokens), made where missing.
+    fn file_slot(&mut self, file: FileId) -> &mut (Duration, u64) {
         let slot = file as usize;
         if self.files.len() <= slot {
             self.files.resize(slot + 1, (Duration::ZERO, 0));
         }
-        self.files[slot].0 += total.saturating_sub(children);
+        &mut self.files[slot]
     }
 
     pub fn count_call(&mut self, sym: Sym) {
@@ -111,16 +116,12 @@ impl Timings {
 
     /// The project file's line read last: the tokens read next are its cost.
     pub fn at_site(&mut self, file: FileId, line: u32) {
-        self.flush_site();
-        self.site = Some((file, line));
-    }
-
-    fn flush_site(&mut self) {
         if let Some(site) = self.site
             && self.site_tokens > 0
         {
             *self.sites.entry(site).or_default() += std::mem::take(&mut self.site_tokens);
         }
+        self.site = Some((file, line));
     }
 
     /// The `n` costliest project lines, most first.
@@ -198,12 +199,8 @@ impl Timings {
         if self.site.is_some() {
             self.site_tokens += 1;
         }
-        if let Some((file, _, _)) = self.stack.last() {
-            let slot = *file as usize;
-            if self.files.len() <= slot {
-                self.files.resize(slot + 1, (Duration::ZERO, 0));
-            }
-            self.files[slot].1 += 1;
+        if let Some(&(file, _, _)) = self.stack.last() {
+            self.file_slot(file).1 += 1;
         }
     }
 
@@ -213,11 +210,7 @@ impl Timings {
         if !self.enabled || tokens == 0 {
             return;
         }
-        let slot = file as usize;
-        if self.files.len() <= slot {
-            self.files.resize(slot + 1, (Duration::ZERO, 0));
-        }
-        self.files[slot].1 += tokens;
+        self.file_slot(file).1 += tokens;
     }
 
     /// Time a phase that runs after the analysis: the linter, the fixes.

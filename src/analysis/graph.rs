@@ -422,8 +422,7 @@ impl DependencyGraph {
     /// held otherwise, or ends a read before `c`'s last vertex.
     pub(crate) fn rejoined(&self, c: &Self, t: &Self, map: &[u32]) -> Option<Self> {
         let n = c.vertices.len();
-        let quiet = |g: &Self| g.touched.is_none() && g.log.is_none() && !g.vertices_only && g.cap == self.cap;
-        if ![c, t].iter().all(|g| quiet(g)) || !quiet(self) {
+        if !self.quiet(c, t) {
             return None;
         }
         let get = |b: NodeId| map.get(b.index()).copied().filter(|&a| a != u32::MAX).map(NodeId);
@@ -448,30 +447,12 @@ impl DependencyGraph {
             }
             end.vertices[a] = vertex(&t.vertices[b])?;
         }
-        // An edge only ever gains kinds.
-        let (te, ce) = (t.edges.table(), c.edges.table());
-        let mut added = Vec::new();
-        for b in te.differing(ce, |x, y| x == y) {
-            let (Some(slot), was) = (te.get(b), ce.get(b)) else { continue };
-            let from = get(NodeId::at(b))?;
-            for &(to, kind) in slot {
-                let had = was.and_then(|w| w.iter().find(|(x, _)| *x == to)).map_or(0, |(_, k)| k.0);
-                if kind.0 & !had != 0 {
-                    added.push((from, get(to)?, EdgeKind(kind.0 & !had)));
-                }
-            }
+        for (from, to, kind) in Self::gained(c, t) {
+            end.edges.add(get(from)?, get(to)?, kind);
         }
-        for (from, to, kind) in added {
-            end.edges.add(from, to, kind);
-        }
-        for (k, v) in t.extents.iter().filter(|(k, v)| c.extents.get(*k) != Some(*v)) {
-            end.extents.insert(*k, *v);
-        }
+        end.add_counts(c, t);
         for (k, v) in t.made_by.iter().filter(|&(k, v)| c.made_by.get(k) != Some(v)) {
             end.made_by.set(get(k)?, get(v)?);
-        }
-        for (s, k) in t.defs_of.iter() {
-            end.defs_of.add(s, k.saturating_sub(c.defs_of.get(s).unwrap_or(0)));
         }
         // Ends count made vertices: one past `c`'s last is one past this graph's.
         let count = |v: NodeId| (v.index() >= n).then(|| NodeId::at(self.vertices.len() + v.index() - n));
@@ -490,8 +471,7 @@ impl DependencyGraph {
     /// vertex `t` made that this graph lacks is made here as `t` holds it, in `t`'s making order.
     /// `None` where the stretch changed a vertex held otherwise, or ends a read before `c`'s last.
     pub(crate) fn rejoined_alike(&self, c: &Self, t: &Self) -> Option<Self> {
-        let quiet = |g: &Self| g.touched.is_none() && g.log.is_none() && !g.vertices_only && g.cap == self.cap;
-        if ![c, t].iter().all(|g| quiet(g)) || !quiet(self) || !self.holds(t) {
+        if !self.quiet(c, t) || !self.holds(t) {
             return None;
         }
         let made_at = |g: &Self, i: usize| g.is_made(NodeId::at(i));
@@ -522,14 +502,44 @@ impl DependencyGraph {
             }
             end.make(NodeId::at(i), v.clone());
         }
-        let ours = |g: &Self, id: NodeId| g.is_made(id);
         for &(_, i) in &fresh {
             let v = &end.vertices[i];
-            if !v.within.is_none_or(|w| ours(&end, w)) || !v.cds.iter().all(|d| ours(&end, d.on)) {
+            if !v.within.is_none_or(|w| end.is_made(w)) || !v.cds.iter().all(|d| end.is_made(d.on)) {
                 return None;
             }
         }
-        // An edge only ever gains kinds ([`edges::Edges::splice`]).
+        for (from, to, kind) in Self::gained(c, t) {
+            if !end.is_made(from) || !end.is_made(to) {
+                return None;
+            }
+            end.edges.add(from, to, kind);
+        }
+        end.add_counts(c, t);
+        for (k, v) in t.made_by.iter().filter(|&(k, v)| c.made_by.get(k) != Some(v)) {
+            if !end.is_made(k) || !end.is_made(v) {
+                return None;
+            }
+            end.made_by.set(k, v);
+        }
+        // Ends count made vertices: `c`'s last maps past `base`. A stretch vertex already made here leaves a gap.
+        for (k, v) in t.ends.iter().filter(|(k, v)| c.ends.get(*k) != Some(*v)) {
+            end.ends.insert(*k, NodeId(base + v.0.checked_sub(made)?));
+        }
+        if t.reader.is_some_and(|r| !end.is_made(r)) {
+            return None;
+        }
+        end.reader = t.reader;
+        Some(end)
+    }
+
+    /// Whether this graph, `c` and `t` all keep no log and share one cap, as a rejoin needs.
+    fn quiet(&self, c: &Self, t: &Self) -> bool {
+        [self, c, t].iter().all(|g| g.touched.is_none() && g.log.is_none() && !g.vertices_only && g.cap == self.cap)
+    }
+
+    /// The kinds `t`'s edges gained over `c`'s, in `t`'s numbers: an edge only ever gains kinds
+    /// ([`edges::Edges::splice`]).
+    fn gained(c: &Self, t: &Self) -> Vec<(NodeId, NodeId, EdgeKind)> {
         let (te, ce) = (t.edges.table(), c.edges.table());
         let mut added = Vec::new();
         for b in te.differing(ce, |x, y| x == y) {
@@ -541,33 +551,17 @@ impl DependencyGraph {
                 }
             }
         }
-        for (from, to, kind) in added {
-            if !ours(&end, from) || !ours(&end, to) {
-                return None;
-            }
-            end.edges.add(from, to, kind);
-        }
+        added
+    }
+
+    /// Adds the extents and definition counts the stretch from `c` to `t` changed.
+    fn add_counts(&mut self, c: &Self, t: &Self) {
         for (k, v) in t.extents.iter().filter(|(k, v)| c.extents.get(*k) != Some(*v)) {
-            end.extents.insert(*k, *v);
-        }
-        for (k, v) in t.made_by.iter().filter(|&(k, v)| c.made_by.get(k) != Some(v)) {
-            if !ours(&end, k) || !ours(&end, v) {
-                return None;
-            }
-            end.made_by.set(k, v);
+            self.extents.insert(*k, *v);
         }
         for (s, k) in t.defs_of.iter() {
-            end.defs_of.add(s, k.saturating_sub(c.defs_of.get(s).unwrap_or(0)));
+            self.defs_of.add(s, k.saturating_sub(c.defs_of.get(s).unwrap_or(0)));
         }
-        // Ends count made vertices: `c`'s last maps past `base`. A stretch vertex already made here leaves a gap.
-        for (k, v) in t.ends.iter().filter(|(k, v)| c.ends.get(*k) != Some(*v)) {
-            end.ends.insert(*k, NodeId(base + v.0.checked_sub(made)?));
-        }
-        end.reader = t.reader.filter(|&r| ours(&end, r)).or(t.reader.is_none().then_some(()).and(None));
-        if t.reader.is_some() && end.reader.is_none() {
-            return None;
-        }
-        Some(end)
     }
 
     /// For a seeded graph: each vertex's stamp, its number among the made ones in making order;

@@ -77,8 +77,7 @@ impl Machine<'_> {
         // tex.web § 1083: a box's horizontal list starts at 1000. A
         // vertical list's items are recorded for `\vsplit`.
         let para = Para { items: (modes == Modes::INTERNAL_VERTICAL).then_some(0), ..Para::default() };
-        *self.natural =
-            Some(Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], para, ..Natural::default() });
+        *self.natural = Some(Natural { para, ..Natural::started() });
         self.mode = modes;
         self.list = modes;
         // tex.web § 1083: a box's vertical list starts with `\prevdepth` at
@@ -436,9 +435,8 @@ impl Machine<'_> {
             } else if kind == BoxState::HBox {
                 self.set_box_first(register, n.along);
             }
-            // An hbox of boxes and rules alone: its natural width (§ 649).
+            // An hbox of boxes and rules alone: its natural width (§ 649), set as `first` above.
             if kind == BoxState::HBox && nest.to == Packing::Natural && n.rigid() {
-                self.set_box_first(register, n.along);
                 self.set_box_slot(register, "solid", Value::Int(i64::from(n.solid)));
             }
             // What `\unskip` after `\unhbox` of it, or `\lastskip` after `\unvbox`, sees (§§ 1105, 1110).
@@ -875,7 +873,7 @@ impl Machine<'_> {
                     n.para.lost = true;
                 }
                 if vadjust && self.mode.meets(Modes::RESTRICTED_HORIZONTAL) {
-                    self.template_lost();
+                    self.tpl_fail();
                 }
                 self.open_list(Some(group::INSERT), Modes::INTERNAL_VERTICAL, u8::from(vadjust), span);
                 self.normal_paragraph(true);

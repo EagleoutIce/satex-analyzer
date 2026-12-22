@@ -1541,15 +1541,28 @@ impl Machine<'_> {
         let (now, longest) = (self.out.tex_steps(), self.limits.call_memo_longest);
         let (end, most) = (self.memo_uses_count.0, self.limits.call_memo_uses as usize);
         let over = |m: &MemoStart| now - m.steps > longest || end - m.count > most;
-        if self.call_recs.iter().any(|r| r.memo.as_deref().is_some_and(over)) {
+        if self.forget_memos(|r| r.memo.as_deref().is_some_and(over)) {
+            self.refloor();
+        }
+    }
+
+    /// Every open recording `pick` picks keeps nothing; whether there was one.
+    fn forget_memos(&mut self, pick: impl Fn(&CallRec) -> bool) -> bool {
+        let any = self.call_recs.iter().any(|r| pick(r));
+        if any {
             for rec in Rc::make_mut(&mut self.call_recs) {
-                if rec.memo.as_deref().is_some_and(over) {
+                if pick(rec) {
                     Rc::make_mut(rec).memo = None;
                 }
             }
-            let floor = self.call_recs.iter().rev().find_map(|r| r.memo_mark());
-            self.set_memo_floor(floor);
         }
+        any
+    }
+
+    /// [`Self::set_memo_floor`] at the innermost open recording's mark.
+    pub(super) fn refloor(&mut self) {
+        let floor = self.call_recs.iter().rev().find_map(|r| r.memo_mark());
+        self.set_memo_floor(floor);
     }
 
     /// Called when a call's body is pushed. Records the run while the site has
@@ -1938,8 +1951,7 @@ impl Machine<'_> {
                     && self.env.logged_since(rec.assigned)
                     && self.learn_forks == rec.forks_at;
                 self.end_memo_run(&rec, start, clean);
-                let floor = self.call_recs.iter().rev().find_map(|r| r.memo_mark());
-                self.set_memo_floor(floor);
+                self.refloor();
             }
             self.learn_run(&rec, ended && (listed || rec.soft) && (balanced || closes), closes, peeks, typeset);
             if !rec.site {
@@ -2341,9 +2353,7 @@ impl Machine<'_> {
 
     /// Every open recording keeps nothing, and its logs go.
     pub(crate) fn drop_memos(&mut self) {
-        for rec in Rc::make_mut(&mut self.call_recs) {
-            Rc::make_mut(rec).memo = None;
-        }
+        self.forget_memos(|r| r.memo.is_some());
         self.set_memo_floor(None);
     }
 
@@ -2354,13 +2364,7 @@ impl Machine<'_> {
     pub(crate) fn set_memo_floor(&mut self, floor: Option<crate::engine::env::MemoMark>) {
         // A recording a resumed path holds whose uses were dropped keeps nothing.
         let base = self.memo_uses_base;
-        if self.call_recs.iter().any(|r| r.memo.as_ref().is_some_and(|m| m.uses < base)) {
-            for rec in Rc::make_mut(&mut self.call_recs) {
-                if rec.memo.as_ref().is_some_and(|m| m.uses < base) {
-                    Rc::make_mut(rec).memo = None;
-                }
-            }
-        }
+        self.forget_memos(|r| r.memo.as_ref().is_some_and(|m| m.uses < base));
         let inner = floor.and_then(|_| self.call_recs.iter().rev().find_map(|r| r.memo.as_ref()));
         if let Some(inner) = inner {
             self.out.graph.calls.back_to(inner.edges);
@@ -2487,8 +2491,7 @@ impl Machine<'_> {
                 let rec = Rc::make_mut(rec);
                 (rec.leaky, rec.memo) = (true, None);
             }
-            let floor = end.call_recs.iter().rev().find_map(|r| r.memo_mark());
-            end.set_memo_floor(floor);
+            end.refloor();
         }
         let ended: Vec<CallKey> =
             at.call_recs[open..].iter().flat_map(|r| [r.key, learned_key(&r.code, &self.out.files)]).collect();
@@ -2645,13 +2648,8 @@ impl Machine<'_> {
             return;
         }
         picked.into_iter().any(|at| self.end_early_at(at, closer, hop, plain));
-        for rec in Rc::make_mut(&mut self.call_recs) {
-            if ends(rec) && rec.memo.is_some() {
-                Rc::make_mut(rec).memo = None;
-            }
-        }
-        let floor = self.call_recs.iter().rev().find_map(|r| r.memo_mark());
-        self.set_memo_floor(floor);
+        self.forget_memos(|r| r.memo.is_some() && ends(r));
+        self.refloor();
     }
 
     /// Whether the run recorded at `at` is kept, ended here ([`Self::end_early`]).

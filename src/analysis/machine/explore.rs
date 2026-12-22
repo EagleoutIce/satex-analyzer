@@ -4753,6 +4753,11 @@ impl Machine<'_> {
         self.env.peek(sym.0).filter(|b| b.certain && b.may.is_none()).map(|b| &b.meaning)
     }
 
+    /// Whether `s` certainly means an unexpandable primitive.
+    fn unexpandable(&self, s: Sym) -> bool {
+        matches!(self.certain_meaning(s), Some(Meaning::Primitive(p)) if !crate::engine::builtins::expandable(*p))
+    }
+
     /// Whether `t` is a token whose read decides nothing: no unknown character or name, no active character.
     fn concrete(&self, t: &Token) -> bool {
         match t.tok {
@@ -4776,9 +4781,7 @@ impl Machine<'_> {
             && self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL)
             && rest.iter().find(|t| !text(t)).is_some_and(|t| match t.tok {
                 Tok::Chr(_, cat) => matches!(cat, Catcode::Begin | Catcode::End),
-                Tok::Cs(s) => {
-                    matches!(self.certain_meaning(s), Some(Meaning::Primitive(p)) if !crate::engine::builtins::expandable(*p))
-                }
+                Tok::Cs(s) => self.unexpandable(s),
                 Tok::Param(_) => false,
             })
     }
@@ -4912,11 +4915,9 @@ impl Machine<'_> {
             rest = &rest[2..];
         }
         rest.first().is_some_and(|t| match t.tok {
-                Tok::Chr(c, cat) => cat != Catcode::Active && !crate::engine::tex::is_unknown_char(c),
-                Tok::Cs(s) => {
-                    matches!(self.certain_meaning(s), Some(Meaning::Primitive(p)) if !crate::engine::builtins::expandable(*p))
-                }
-                Tok::Param(_) => false,
-            })
+            Tok::Chr(c, cat) => cat != Catcode::Active && !crate::engine::tex::is_unknown_char(c),
+            Tok::Cs(s) => self.unexpandable(s),
+            Tok::Param(_) => false,
+        })
     }
 }

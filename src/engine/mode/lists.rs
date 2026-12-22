@@ -707,7 +707,7 @@ impl Machine<'_> {
         let mut items = None;
         if settles {
             // Nothing written since this character read its font: the one before settles with it.
-            self.settle_char_with(Some((font, &metrics, size, Some(&hyph))));
+            self.settle_char(Some((font, &metrics, size, Some(&hyph))));
             items = self.natural.as_ref().map(|n| n.para.items);
             if let (Some(k), Some(items)) = (kern, items.as_mut()) {
                 self.kp_push(items, crate::engine::linebreak::Kp::Kern { w: k, explicit: false });

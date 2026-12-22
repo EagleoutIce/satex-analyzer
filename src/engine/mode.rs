@@ -808,6 +808,11 @@ const RADICAL: u32 = 1 << 24;
 const UNKNOWN_CODE: u32 = u32::MAX;
 
 impl Natural {
+    /// A new list's: nothing on it, space factor 1000 (tex.web §§ 775, 1083).
+    pub(crate) fn started() -> Self {
+        Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], ..Natural::default() }
+    }
+
     /// The formula's pieces are not followed: its size is the whole's again.
     pub(crate) fn math_lost(&mut self) {
         if let Some(seg) = self.math_seg.take() {
@@ -1588,10 +1593,7 @@ impl Item {
 /// Two paths' natural sizes: each length joined, so a size that differs
 /// widens rather than being dropped.
 pub fn join_natural(a: Option<Natural>, b: Option<Natural>) -> Option<Natural> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(a.join(b)),
-        _ => None,
-    }
+    a.zip(b).map(|(a, b)| a.join(b))
 }
 
 /// The runs of forced breaks one paragraph's `\vadjust` material keeps
