@@ -70,6 +70,8 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Two crashes.** `l3doc.dtx` and a package that clears `\title` during a cached load both reach their end now. [`f18063c`](https://github.com/EagleoutIce/satex-analyzer/commit/f18063c) [`cb8e82c`](https://github.com/EagleoutIce/satex-analyzer/commit/cb8e82c)
+- `fix` **Compile exit code.** The docs say a failed `compile` exits 1, as it does. [`258c211`](https://github.com/EagleoutIce/satex-analyzer/commit/258c211)
 - `fix` **File end after approximation.** Only a run with nothing approximated stops with TeX's `File ended` error. [`38fc8c5`](https://github.com/EagleoutIce/satex-analyzer/commit/38fc8c5)
 - `fix` **Recursion in packages.** A recursion that never returns in package code warns of TeX's capacity again. [`d99209f`](https://github.com/EagleoutIce/satex-analyzer/commit/d99209f)
 - `fix` **File times.** Under LuaLaTeX a file's modification time is unknown, so a cache never serves an old one. [`7618aa1`](https://github.com/EagleoutIce/satex-analyzer/commit/7618aa1)
