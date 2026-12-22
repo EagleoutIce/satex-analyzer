@@ -123,13 +123,8 @@ pub fn import(cfg: &Config, source: &std::path::Path, json: bool, out: &mut impl
 pub fn clear(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String> {
     let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
     // What the directory held before, so the report can say what was freed.
-    let size = |dir: &std::path::Path| -> u64 {
-        std::fs::read_dir(dir)
-            .map(|entries| {
-                entries.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
-            })
-            .unwrap_or(0)
-    };
+    let size =
+        |dir| crate::caches::format::tally(crate::caches::format::cache_entries(dir).filter(|(.., m)| m.is_file())).1;
     let before = size(&directory);
     let removed = crate::caches::format::clear(&directory).map_err(|e| e.to_string())?;
     let freed = before.saturating_sub(size(&directory));

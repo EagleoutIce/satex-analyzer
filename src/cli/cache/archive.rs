@@ -99,14 +99,7 @@ pub fn import(directory: &Path, source: &Path, json: bool, out: &mut impl Write)
                 } else if name == HASHES_FILE && target.exists() {
                     Some("this directory has its own".to_string())
                 } else {
-                    let temporary = crate::caches::format::temporary_for(&target);
-                    match std::fs::write(&temporary, data).and_then(|()| std::fs::rename(&temporary, &target)) {
-                        Ok(()) => None,
-                        Err(e) => {
-                            let _ = std::fs::remove_file(&temporary);
-                            Some(e.to_string())
-                        }
-                    }
+                    crate::caches::format::write_atomic(&target, &data).err().map(|e| e.to_string())
                 };
                 match reason {
                     Some(reason) => skipped.push(format!("skipped {name}: {reason}")),

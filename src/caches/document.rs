@@ -39,14 +39,13 @@ pub type Stored = (Option<PathBuf>, PathBuf, u64, Option<std::time::SystemTime>)
 /// The documents `dir` holds an analysis of, the latest first.
 pub fn stored(dir: &Path) -> Vec<Stored> {
     use std::io::Read as _;
-    let mut found: Vec<Stored> = (std::fs::read_dir(dir).into_iter().flatten().flatten())
-        .filter(|e| own_name(&e.file_name().to_string_lossy()))
-        .filter_map(|e| {
+    let mut found: Vec<Stored> = format::cache_entries(dir)
+        .filter(|(name, ..)| own_name(name))
+        .filter_map(|(_, path, meta)| {
             let mut start = Vec::new();
-            std::fs::File::open(e.path()).ok()?.take(1 << 16).read_to_end(&mut start).ok()?;
+            std::fs::File::open(&path).ok()?.take(1 << 16).read_to_end(&mut start).ok()?;
             let (label, _): (Label, _) = postcard::take_from_bytes(&start).ok()?;
-            let meta = e.metadata().ok()?;
-            (label.version == VERSION).then(|| (label.document, e.path(), meta.len(), meta.modified().ok()))
+            (label.version == VERSION).then(|| (label.document, path, meta.len(), meta.modified().ok()))
         })
         .collect();
     found.sort_by(|a, b| (b.3, &a.1).cmp(&(a.3, &b.1)));
@@ -174,10 +173,7 @@ impl Kept {
     pub(crate) fn keep<T: serde::Serialize>(self, run: &Analysis, value: &T) {
         let trees = crate::caches::distribution::stamps_for(&run.distribution.roots, None);
         let Ok(bytes) = postcard::to_allocvec(&(trees, reads_of(run, self.recorder.reads()), value)) else { return };
-        let temporary = format::temporary_for(&self.file);
-        if std::fs::write(&temporary, bytes).is_ok() && std::fs::rename(&temporary, &self.file).is_err() {
-            let _ = std::fs::remove_file(&temporary);
-        }
+        let _ = format::write_atomic(&self.file, &bytes);
     }
 }
 
@@ -360,10 +356,7 @@ fn renew(file: &Path, label: Label, mut head: Head, text: u64, edits: Vec<(Strin
     let (Ok(mut bytes), Ok(head)) = (postcard::to_allocvec(&label), postcard::to_allocvec(&head)) else { return };
     bytes.extend_from_slice(&head);
     bytes.extend_from_slice(rest);
-    let temporary = format::temporary_for(file);
-    if std::fs::write(&temporary, &bytes).is_ok() && std::fs::rename(&temporary, file).is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
+    let _ = format::write_atomic(file, &bytes);
 }
 
 /// The project's files the run read, with their texts: what a later edit is told from. A file
@@ -472,17 +465,14 @@ impl Recording {
                 return;
             }
         };
-        let temporary = format::temporary_for(&self.file);
-        if self.file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
-            && std::fs::write(&temporary, &bytes).is_ok()
-            && std::fs::rename(&temporary, &self.file).is_ok()
+        if let Some(dir) = self.file.parent()
+            && std::fs::create_dir_all(dir).is_ok()
+            && format::write_atomic(&self.file, &bytes).is_ok()
         {
             // Files named by the settings too (before one file per document) are never read again.
             let legacy = |name: &str| own_name(name) && name.len() == "document-.postcard".len() + 16;
-            for old in self.file.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten() {
-                if legacy(&old.file_name().to_string_lossy()) {
-                    let _ = std::fs::remove_file(old.path());
-                }
+            for (.., old, _) in format::cache_entries(dir).filter(|(name, ..)| legacy(name)) {
+                let _ = std::fs::remove_file(old);
             }
             // What the encoding leaves out is this run's own.
             copy.timings = std::mem::take(&mut analysis.timings);

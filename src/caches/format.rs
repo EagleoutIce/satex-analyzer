@@ -282,11 +282,7 @@ pub(crate) fn save_hashes(dir: &Path) {
         all
     };
     let Ok(bytes) = postcard::to_allocvec(&stored) else { return };
-    let target = dir.join(HASHES_FILE);
-    let temporary = temporary_for(&target);
-    if std::fs::write(&temporary, bytes).is_ok() && std::fs::rename(&temporary, &target).is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
+    let _ = write_atomic(&dir.join(HASHES_FILE), &bytes);
 }
 
 /// The folders this process stored package caches in since [`tidy`] last saw them.
@@ -431,11 +427,8 @@ fn miss_reason(dir: &Path, wanted: &Path) -> String {
         return none();
     };
     let (mut others, mut mine) = (0usize, 0usize);
-    let Ok(entries) = std::fs::read_dir(dir) else { return none() };
-    for entry in entries.flatten() {
-        let found = entry.file_name();
-        let Some(found) = found.to_str().filter(|f| f.starts_with("format-")) else { continue };
-        match split_cache_name(found) {
+    for (found, ..) in cache_entries(dir).filter(|(f, ..)| f.starts_with("format-")) {
+        match split_cache_name(&found) {
             Some((f, key, h)) if f == family && key == cache_key() => mine += usize::from(h != hash),
             Some(_) => others += 1,
             None => {}
@@ -503,17 +496,9 @@ fn remove_with_lock(path: &Path) -> bool {
 
 /// Keep this interpreter's caches of `family`, the [`KEEP_OTHER_VERSIONS`] newest others, and older ones within `bound` bytes (0: no bound).
 pub(crate) fn prune_family(dir: &Path, family: &str, interpreter: &str, bound: u64) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut others: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
-        .flatten()
-        .filter(|entry| {
-            let name = entry.file_name();
-            split_cache_name(&name.to_string_lossy()).is_some_and(|(f, key, _)| f == family && key != interpreter)
-        })
-        .filter_map(|entry| {
-            let meta = entry.metadata().ok()?;
-            Some((meta.modified().ok()?, meta.len(), entry.path()))
-        })
+    let mut others: Vec<(std::time::SystemTime, u64, PathBuf)> = cache_entries(dir)
+        .filter(|(name, ..)| split_cache_name(name).is_some_and(|(f, key, _)| f == family && key != interpreter))
+        .filter_map(|(_, path, meta)| Some((meta.modified().ok()?, meta.len(), path)))
         .collect();
     others.sort_by_key(|(modified, ..)| std::cmp::Reverse(*modified));
     let mut total = 0u64;
@@ -537,37 +522,34 @@ pub struct Pruned {
 /// This build's kernel is never dropped for size.
 pub fn prune_caches(dir: &Path, bound: u64) -> Pruned {
     let mut pruned = Pruned::default();
-    let Ok(entries) = std::fs::read_dir(dir) else { return pruned };
     let mut kernels = Vec::new();
     let mut packages = Vec::new();
     let mut locks = Vec::new();
     let mut others = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(meta) = entry.metadata().ok() else { continue };
+    for (name, path, meta) in cache_entries(dir) {
         let stamp = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
         if name.ends_with(".lock") {
-            locks.push((stamp, entry.path()));
+            locks.push((stamp, path));
             continue;
         }
         // A run killed between write and rename leaves its temporary behind.
         if name.ends_with(".tmp") && stamp.elapsed().is_ok_and(|age| age.as_secs() > 3600) {
-            let _ = std::fs::remove_file(entry.path());
+            let _ = std::fs::remove_file(path);
             continue;
         }
         let Some((family, interpreter, _)) = split_cache_name(&name) else {
             if name.ends_with(".postcard") {
-                others.push((stamp, meta.len(), entry.path()));
+                others.push((stamp, meta.len(), path));
             }
             continue;
         };
-        let item = (stamp, meta.len(), entry.path(), interpreter.to_string());
+        let item = (stamp, meta.len(), path, interpreter.to_string());
         if family.starts_with("format-") {
             kernels.push(item);
         } else if family.starts_with("package-") {
             packages.push(item);
         } else {
-            others.push((stamp, meta.len(), entry.path()));
+            others.push((stamp, item.1, item.2));
         }
     }
     let mut remove = |path: &Path, bytes: u64| {
@@ -636,24 +618,13 @@ impl StoreLock {
 
     /// Takes the lock, waiting up to `wait`. A package store must add its variant, so it cannot skip a busy file.
     pub(crate) fn take(target: &Path, wait: std::time::Duration) -> Option<StoreLock> {
-        // Read and write, not append: Windows locks only a handle opened so.
-        let file =
-            std::fs::File::options().read(true).write(true).create(true).truncate(false).open(lock_for(target)).ok()?;
-        let since = std::time::Instant::now();
-        loop {
-            match file.try_lock() {
-                Ok(()) => break,
-                // The browser's file system has no locks and no other writer.
-                Err(std::fs::TryLockError::Error(e))
-                    if cfg!(target_os = "emscripten") && e.kind() == std::io::ErrorKind::Unsupported =>
-                {
-                    break;
-                }
-                Err(std::fs::TryLockError::WouldBlock) if since.elapsed() < wait => {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                Err(_) => return None,
-            }
+        let file = open_rw(&lock_for(target), true).ok()?;
+        match wait_lock(&file, wait, std::time::Duration::from_millis(20)) {
+            Ok(()) => {}
+            // The browser's file system has no locks and no other writer.
+            Err(std::fs::TryLockError::Error(e))
+                if cfg!(target_os = "emscripten") && e.kind() == std::io::ErrorKind::Unsupported => {}
+            Err(_) => return None,
         }
         Some(StoreLock(file))
     }
@@ -681,20 +652,30 @@ pub(crate) fn build_lock(target: &Path, wait: std::time::Duration) -> Option<Bui
     if !HELD.lock().unwrap_or_else(|e| e.into_inner()).insert(path.clone()) {
         return None;
     }
-    let opened = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(&path);
-    let Ok(file) = opened else {
+    let Ok(file) = open_rw(&path, true) else {
         HELD.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
         return None;
     };
     let lock = BuildLock(file, path);
+    wait_lock(&lock.0, wait, std::time::Duration::from_millis(100)).ok().map(|()| lock)
+}
+
+/// `path` to read and write, never truncated: Windows locks only a handle opened so, not one to append.
+pub(crate) fn open_rw(path: &Path, create: bool) -> std::io::Result<std::fs::File> {
+    std::fs::File::options().read(true).write(true).create(create).truncate(false).open(path)
+}
+
+/// Locks `file`, trying every `poll` while another holds it, for at most `wait`.
+fn wait_lock(
+    file: &std::fs::File,
+    wait: std::time::Duration,
+    poll: std::time::Duration,
+) -> Result<(), std::fs::TryLockError> {
     let until = std::time::Instant::now() + wait;
     loop {
-        match lock.0.try_lock() {
-            Ok(()) => return Some(lock),
-            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
-                std::thread::sleep(std::time::Duration::from_millis(100))
-            }
-            Err(_) => return None,
+        match file.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => std::thread::sleep(poll),
+            done => return done,
         }
     }
 }
@@ -747,8 +728,7 @@ fn in_use_mark(path: &Path, create: bool, cache: std::fs::File) -> Option<std::f
     if !cfg!(windows) {
         return Some(cache);
     }
-    let beside = path.with_extension("used.lock");
-    std::fs::File::options().read(true).write(true).create(create).truncate(false).open(beside).ok()
+    open_rw(&path.with_extension("used.lock"), create).ok()
 }
 
 /// The release a kernel belongs to: the year of its `\fmtversion`, so a tree at any path (a bundle) is named as its distribution names it.
@@ -789,16 +769,35 @@ pub(crate) fn temporary_for(target: &Path) -> PathBuf {
     target.with_extension(format!("{}-{n}.tmp", std::process::id()))
 }
 
+/// Writes `bytes` to `target` through a [`temporary_for`] it; a failed write leaves no temporary behind.
+pub(crate) fn write_atomic(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temporary = temporary_for(target);
+    std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, target)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temporary);
+    })
+}
+
+/// How many `entries` there are, and their total size.
+pub(crate) fn tally(entries: impl Iterator<Item = (String, PathBuf, std::fs::Metadata)>) -> (usize, u64) {
+    entries.fold((0, 0), |(n, bytes), (.., meta)| (n + 1, bytes + meta.len()))
+}
+
+/// The entries of `dir` as (UTF-8 name, path, metadata); none if it cannot be read.
+pub(crate) fn cache_entries(dir: &Path) -> impl Iterator<Item = (String, PathBuf, std::fs::Metadata)> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path(), e.metadata().ok()?)))
+}
+
 /// This build's kernel caches in `directory` as (engine and release, bytes), from file names alone.
 pub fn kernel_caches(directory: &Path) -> Vec<(String, u64)> {
-    let Ok(entries) = std::fs::read_dir(directory) else { return Vec::new() };
-    let mut found: Vec<(String, u64)> = entries
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().into_string().ok()?;
+    let mut found: Vec<(String, u64)> = cache_entries(directory)
+        .filter_map(|(name, _, meta)| {
             let (family, key, _) = split_cache_name(&name)?;
             let family = family.strip_prefix("format-").filter(|_| key == cache_key())?;
-            Some((family.to_string(), e.metadata().ok()?.len()))
+            Some((family.to_string(), meta.len()))
         })
         .collect();
     found.sort();
@@ -807,24 +806,15 @@ pub fn kernel_caches(directory: &Path) -> Vec<(String, u64)> {
 
 /// How many package caches the directory holds, and their total size.
 pub fn package_caches(directory: &Path) -> (usize, u64) {
-    let Ok(entries) = std::fs::read_dir(directory) else { return (0, 0) };
-    entries
-        .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("package-") && n.ends_with(".postcard")))
-        .filter_map(|e| e.metadata().ok())
-        .fold((0, 0), |(n, bytes), meta| (n + 1, bytes + meta.len()))
+    tally(cache_entries(directory).filter(|(n, ..)| n.starts_with("package-") && n.ends_with(".postcard")))
 }
 
 /// Clear satex caches to re-index on next run.
 pub fn clear(directory: &Path) -> std::io::Result<usize> {
-    let Ok(entries) = std::fs::read_dir(directory) else { return Ok(0) };
     let mut removed = 0;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|e| e == "postcard") {
-            std::fs::remove_file(&path)?;
-            removed += 1;
-        }
+    for (.., path, _) in cache_entries(directory).filter(|(n, ..)| n.ends_with(".postcard")) {
+        std::fs::remove_file(&path)?;
+        removed += 1;
     }
     Ok(removed)
 }
@@ -956,11 +946,7 @@ impl Format {
         save_hashes(dir);
         let target = cache_file(dir, source, engine, preload, roots);
         let Some(_lock) = StoreLock::try_take(&target) else { return Ok(()) };
-        let temporary = temporary_for(&target);
-        if let Err(e) = std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, target)) {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(e);
-        }
+        write_atomic(&target, &bytes)?;
         prune(dir, source, engine, bound);
         Ok(())
     }
@@ -1229,13 +1215,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("k.cache");
         // another open file description stands for another process
-        let other = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(target.with_extension("building.lock"))
-            .unwrap();
+        let other = open_rw(&target.with_extension("building.lock"), true).unwrap();
         other.lock().unwrap();
         let wait = std::time::Duration::from_millis(300);
         let start = std::time::Instant::now();

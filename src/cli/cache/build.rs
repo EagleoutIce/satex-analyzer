@@ -30,13 +30,8 @@ fn preamble_of(class: &str, package: &str) -> String {
 
 /// The package caches a directory holds for `package`, and their size.
 fn stored(directory: &Path, package: &str) -> (usize, u64) {
-    let prefix = format!("package-{package}-");
-    let Ok(entries) = std::fs::read_dir(directory) else { return (0, 0) };
-    entries
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
-        .filter_map(|e| e.metadata().ok())
-        .fold((0, 0), |(n, bytes), meta| (n + 1, bytes + meta.len()))
+    use crate::caches::format::{cache_entries, cache_holds, is_current_cache, tally};
+    tally(cache_entries(directory).filter(|(n, ..)| cache_holds(n) == Some(package) && is_current_cache(n)))
 }
 
 /// What a run's reports for `package` say happened to its cache.
@@ -97,13 +92,10 @@ const COMMON: usize = 24;
 
 pub(crate) fn discover_expensive(dir: &Path, threshold: u64) -> Vec<(String, u64)> {
     let mut totals: crate::fixed::HashMap<String, u64> = crate::fixed::HashMap::default();
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let Some(file_name) = file_name.to_str() else { continue };
-        let Some(package) = crate::caches::format::cache_holds(file_name) else { continue };
-        let Ok(meta) = entry.metadata() else { continue };
-        *totals.entry(package.to_string()).or_default() += meta.len();
+    for (name, _, meta) in crate::caches::format::cache_entries(dir) {
+        if let Some(package) = crate::caches::format::cache_holds(&name) {
+            *totals.entry(package.to_string()).or_default() += meta.len();
+        }
     }
     let mut found: Vec<(String, u64)> = totals.into_iter().filter(|(_, bytes)| *bytes >= threshold).collect();
     found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -112,13 +104,8 @@ pub(crate) fn discover_expensive(dir: &Path, threshold: u64) -> Vec<(String, u64
 
 /// The engines whose kernel caches `dir` holds (`format-<engine>-…`).
 fn engines_used(dir: &Path) -> Vec<Engine> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut used: Vec<Engine> = entries
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            Engine::from_program(name.strip_prefix("format-")?.split('-').next()?)
-        })
+    let mut used: Vec<Engine> = crate::caches::format::cache_entries(dir)
+        .filter_map(|(name, ..)| Engine::from_program(name.strip_prefix("format-")?.split('-').next()?))
         .collect();
     used.sort_by_key(|e| e.as_str());
     used.dedup();
@@ -464,6 +451,24 @@ mod tests {
         assert_eq!(holds("package-koma-script-dabcd1234-1234abcd.postcard"), Some("koma-script"));
         assert_eq!(holds("format-pdftex-2026-dabcd-0123.postcard"), None, "not a package cache");
         assert_eq!(holds("package-xcolor-dabcd-0123.lock"), None, "a lock file, not a cache");
+    }
+
+    /// `cache build` reports a package as cached by the files `stored` counts: `koma` must not count
+    /// `koma-script`'s caches (a shared name prefix), nor locks or caches of another satex build.
+    #[test]
+    fn stored_counts_only_this_builds_caches_of_exactly_that_package() {
+        let dir = std::env::temp_dir().join(format!("satex-cache-stored-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let key = crate::caches::format::cache_key();
+        std::fs::write(dir.join(format!("package-koma-script-{key}-1.postcard")), [0u8; 100]).unwrap();
+        std::fs::write(dir.join(format!("package-koma-{key}-1.lock")), []).unwrap();
+        std::fs::write(dir.join("package-koma-d00-1.postcard"), [0u8; 50]).unwrap();
+        assert_eq!(stored(&dir, "koma"), (0, 0), "nothing of koma's own");
+        std::fs::write(dir.join(format!("package-koma-{key}-2.postcard")), [0u8; 7]).unwrap();
+        assert_eq!(stored(&dir, "koma"), (1, 7));
+        assert_eq!(stored(&dir, "koma-script"), (1, 100));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

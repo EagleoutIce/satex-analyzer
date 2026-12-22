@@ -429,25 +429,32 @@ pub(crate) fn stamps_for(roots: &[PathBuf], cache: Option<&Path>) -> Vec<TreeSta
     index_for(roots, cache).0.stamps.clone()
 }
 
+/// The value stored at `file`, if it decodes and `ok` accepts it.
+fn read_versioned<T: serde::de::DeserializeOwned>(file: &Path, ok: impl FnOnce(&T) -> bool) -> Option<T> {
+    postcard::from_bytes(&std::fs::read(file).ok()?).ok().filter(ok)
+}
+
+/// Stores `value` at `file`, best effort.
+fn write_versioned<T: Serialize>(file: &Path, value: &T) {
+    if let Ok(bytes) = postcard::to_allocvec(value)
+        && std::fs::create_dir_all(file.parent().unwrap_or(Path::new("."))).is_ok()
+    {
+        let _ = crate::caches::format::write_atomic(file, &bytes);
+    }
+}
+
 fn read_cached_index(dir: &Path, roots: &[PathBuf]) -> Option<Files> {
-    let bytes = std::fs::read(index_cache_file(dir, roots)).ok()?;
-    let cached: CachedIndex = postcard::from_bytes(&bytes).ok()?;
-    let stamps = &cached.files.stamps;
-    let same = stamps.iter().map(|s| Path::new(&s.root)).eq(roots.iter().map(PathBuf::as_path));
-    (cached.version == INDEX_VERSION && same && stamps.iter().all(TreeStamp::stands)).then_some(cached.files)
+    let cached = read_versioned(&index_cache_file(dir, roots), |c: &CachedIndex| {
+        let stamps = &c.files.stamps;
+        let same = stamps.iter().map(|s| Path::new(&s.root)).eq(roots.iter().map(PathBuf::as_path));
+        c.version == INDEX_VERSION && same && stamps.iter().all(TreeStamp::stands)
+    });
+    cached.map(|c| c.files)
 }
 
 fn write_cached_index(dir: &Path, roots: &[PathBuf], files: Files) -> Files {
     let cached = CachedIndex { version: INDEX_VERSION, files };
-    if let Ok(bytes) = postcard::to_allocvec(&cached)
-        && std::fs::create_dir_all(dir).is_ok()
-    {
-        let path = index_cache_file(dir, roots);
-        let temporary = path.with_extension("tmp");
-        if std::fs::write(&temporary, &bytes).is_ok() {
-            let _ = std::fs::rename(&temporary, &path);
-        }
-    }
+    write_versioned(&index_cache_file(dir, roots), &cached);
     cached.files
 }
 
@@ -681,12 +688,11 @@ pub(crate) fn probed(
         _ => None,
     };
     if let (Some(file), Some((path, (size, modified)))) = (&file, &stamped)
-        && let Ok(bytes) = std::fs::read(file)
-        && let Ok(probe) = postcard::from_bytes::<CachedProbe>(&bytes)
-        && probe.version == PROBE_VERSION
-        && probe.program == path.display().to_string()
-        && probe.size == *size
-        && probe.modified == *modified
+        && let Some(probe) = read_versioned(file, |p: &CachedProbe| {
+            p.version == PROBE_VERSION
+                && p.program == path.display().to_string()
+                && (p.size, p.modified) == (*size, *modified)
+        })
     {
         return probe.answer;
     }
@@ -699,13 +705,7 @@ pub(crate) fn probed(
             modified: *modified,
             answer: answer.clone(),
         };
-        if let Ok(bytes) = postcard::to_allocvec(&probe) {
-            let _ = std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
-            let temporary = file.with_extension("tmp");
-            if std::fs::write(&temporary, &bytes).is_ok() {
-                let _ = std::fs::rename(&temporary, file);
-            }
-        }
+        write_versioned(file, &probe);
     }
     answer
 }

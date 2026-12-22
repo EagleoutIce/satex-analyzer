@@ -156,7 +156,7 @@ fn file(dir: &Path, ext: &str) -> PathBuf {
 /// An exclusive lock on `path`, held while the file lives. `Ok(None)` when another process
 /// holds it; `Err` when it cannot be opened.
 pub(crate) fn try_lock(path: &Path) -> std::io::Result<Option<std::fs::File>> {
-    let file = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(path)?;
+    let file = crate::caches::format::open_rw(path, true)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
@@ -182,7 +182,7 @@ pub(crate) fn machine_lock() -> PathBuf {
 /// the file lives: concurrent documents explain one after another. `None` where the lock cannot be had.
 pub fn aside_turn() -> Option<std::fs::File> {
     let path = machine_lock().with_extension("aside");
-    let file = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(path).ok()?;
+    let file = crate::caches::format::open_rw(&path, true).ok()?;
     file.lock().ok().map(|()| file)
 }
 
