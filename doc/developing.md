@@ -208,28 +208,7 @@ empty one to measure a cold start.
 
 ## Debugging an analysis
 
-Collect evidence before changing code: which construct, path, and limit.
-
-| question | command |
-| --- | --- |
-| Which gaps and limits did a run hit? | `satex query gaps -f doc.tex --stats` |
-| Every diagnostic, machine-readable | `satex query diagnostics -f doc.tex --format json` |
-| What happens step by step? | `satex -f doc.tex --format csv trace --include-internal` |
-| Only some lines or steps | `satex trace --lines 10:20` or `--steps 1000:2000` |
-| Why are paths kept apart, which loops keep growing? | `satex -vvvv query gaps -f doc.tex` |
-| What does a macro look like to satex? | `satex explain <name> -f doc.tex` |
-| Does a larger limit help? | `--set limits.<name>=<value>` |
-
-`-v` flags stack, and each level adds to the one before. They print to stderr and never change the result.
-
-| flag | adds |
-| --- | --- |
-| `-v` | files read, why a cache was or was not used, the build rounds |
-| `-vv` | a progress line every 100000 tokens with the file, line and open macros, and the time of each phase |
-| `-vvv` | a progress line every 1000 tokens, and why two runs or two states did not meet (checkpoints, caches) |
-| `-vvvv` | the most detailed: cut and summarized calls, widenings, how many paths are live and where, the lines that take the most steps, and with `--stats` every line's cost |
-
-`SATEX_WHY_APART=1` prints, each time the number of waiting paths reaches a new peak, what keeps those paths from joining. `--state` gives the same reasons per step.
+Collect evidence before changing code: which construct, path, and limit. [Debugging a document](wiki/debugging.md) lists the commands and the `-v` levels. For a run that hits a limit, start with `satex query gaps -f doc.tex --stats`, and check whether a larger limit helps with `--set limits.<name>=<value>`.
 
 A step in a trace carries a depth, so `satex trace --format json` and `jq` answer most questions without the stepper. The [stepper](wiki/queries.md#the-stepper) is the same data on a terminal.
 

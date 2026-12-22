@@ -210,14 +210,7 @@ Instead SaTeX follows the expansion, using TeX's machine (mouth, gullet, stomach
 
 [How SaTeX works](doc/wiki/how-satex-works.md) follows one small document through every stage, with pictures, and compares the approach with other kinds of tools.
 
-Concretely:
-
-- **State.** Meanings of control sequences, category codes, register values
-  and the save stack, are tracked during the analysis. A value SaTeX cannot decide while running is `unknown`, and that spreads to everything computed from it.
-- **Transfer.** Every primitive has the effect associated with the [concrete TeX/eTeX semantics][concrete semantics]. 
-- **Branching.** SaTeX analyzes every branch of a conditional whose test is not deterministic. This also applies to branches reached through macro expansion.
-- **Soundness.** A construct is followed exactly, or its result is over-approximated with a diagnostic. SaTeX never picks one outcome to move on.
-- **Termination.** Loops on unknown values are widened or summarized after a few passes. Every step is charged to the source line being read: past a line's budget in [`limits`][config] the expansion is cut and widened, and the run reads on. Every run therefore ends.
+In short, SaTeX tracks the meanings, category codes and registers of the run, forks at a test it cannot decide and joins at the `\fi`, and over-approximates with a diagnostic where it cannot follow. Loops are widened and every source line has a step budget (`limits`), so every run ends. The details are in the page above and in the [concrete semantics][concrete semantics].
 
 The [comparison with other tools](doc/wiki/other-tools.md) says where SaTeX is weaker, speed first.
 

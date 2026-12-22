@@ -19,6 +19,8 @@ Pick the tool by the question you have.
 | What did each top-level command do, in a few lines? | `satex trace --format compact` |
 | Why did SaTeX lose track of a value? | `satex trace --state --format json --lines 12:12` |
 | Where does the run spend its time? | `satex lint -vvvv` |
+| Which gaps and limits did a run hit? | `satex query gaps -f doc.tex --stats` |
+| Does a larger limit help? | `--set limits.<name>=<value>` |
 
 `explain`, `scope` and `slice` answer from the finished run, so they cost no extra work. `trace` records each step while the run goes, so it reads the document again with recording on.
 
@@ -70,7 +72,7 @@ When the keys come from a pipe, as in a script, the stepper prints the steps one
 - `-vvv` adds every expansion, and the checkpoints a build resumes from.
 - `-vvvv` adds the hotspots, the source lines that cost the most steps. It also names each call SaTeX summarized or cut, why waiting paths stay apart, and why the run ended. Start here when a document runs slowly.
 
-`--stats` prints one line of resource use, and `--timings` the time of each phase.
+`--stats` prints one line of resource use, and `--timings` the time of each phase. `SATEX_WHY_APART=1` prints, each time the number of waiting paths reaches a new peak, what keeps those paths from joining.
 
 ## In the editor and the playground
 

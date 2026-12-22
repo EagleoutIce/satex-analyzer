@@ -446,3 +446,53 @@ fn pages_name_no_source_line_numbers() {
     }
     assert!(faults.is_empty(), "name the symbol, not its line:\n{}", faults.join("\n"));
 }
+
+/// Prose that stands on two pages drifts apart on the first edit, and readers see the same words twice. A
+/// long paragraph belongs to one page, the others link to it. Pages that must repeat a paragraph go in
+/// `ALLOWED`, which should stay empty.
+#[test]
+fn no_long_paragraph_stands_on_two_pages() {
+    const MIN_CHARS: usize = 200;
+    const ALLOWED: &[&str] = &[];
+    let mut seen: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut faults = Vec::new();
+    for page in all_pages() {
+        let text = fs::read_to_string(&page).unwrap_or_else(|e| panic!("{page}: {e}"));
+        let mut fenced = false;
+        let mut block = String::new();
+        let mut start = 0;
+        let mut flush = |block: &mut String, start: usize, fenced: bool| {
+            let norm = block.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+            block.clear();
+            let prose = !fenced && !norm.starts_with(['|', '#', '<', '!']) && norm.len() >= MIN_CHARS;
+            if prose && !ALLOWED.iter().any(|a| norm.contains(a)) {
+                match seen.get(&norm) {
+                    Some(first) if *first != page => {
+                        faults.push(format!("{page}:{start} repeats {first}: {}", &norm[..60.min(norm.len())]))
+                    }
+                    _ => {
+                        seen.insert(norm, page.clone());
+                    }
+                }
+            }
+        };
+        for (i, line) in text.lines().enumerate() {
+            if line.trim_start().starts_with("```") {
+                flush(&mut block, start, true);
+                fenced = !fenced;
+            } else if fenced {
+                continue;
+            } else if line.trim().is_empty() {
+                flush(&mut block, start, false);
+            } else {
+                if block.is_empty() {
+                    start = i + 1;
+                }
+                block.push_str(line);
+                block.push(' ');
+            }
+        }
+        flush(&mut block, start, false);
+    }
+    assert!(faults.is_empty(), "one home page per paragraph, link from the others:\n{}", faults.join("\n"));
+}
