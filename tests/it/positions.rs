@@ -258,11 +258,13 @@ fn every_format_places_a_finding_alike() {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     // Windows paths come with either separator: compare both with `/`
+    // and a URI's path as `/C:/…`: compare both without the leading `/`
     let base = dir.to_str().unwrap().replace('\\', "/");
+    let base = base.trim_start_matches('/');
     let rel = |p: &str| {
         let p = p.replace('\\', "/");
-        let p = p.strip_prefix("file://").unwrap_or(&p);
-        let p = p.strip_prefix(base.as_str()).unwrap_or(p);
+        let p = p.strip_prefix("file://").unwrap_or(&p).trim_start_matches('/');
+        let p = p.strip_prefix(base).unwrap_or(p);
         p.trim_start_matches(['/', '.']).trim_start_matches('/').to_string()
     };
     let text_of = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
