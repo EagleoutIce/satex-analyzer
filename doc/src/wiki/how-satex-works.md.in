@@ -28,6 +28,12 @@ The film below runs `example.tex`, listed under it. Each frame is one step. The 
 
 The playground is the same program compiled to WebAssembly. Nothing you type there leaves the browser.
 
+### The layers of the code
+
+![The layers of the code, each using only itself and those below](img/how-layers.svg)
+
+Each box is a layer. A module may use modules of its own layer or below, never above. So the analysis never knows a lint rule, and a lint rule never knows the editor. Whatever the run decides is decided in `analysis` on top of `engine`. Conventions and assumptions are named and reported there, so a rule or an editor feature can say where SaTeX had to choose. The test [`tests/it/layering.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/it/layering.rs) enforces the order. A new upward use fails it, and a violation it lists must leave the list when fixed ([configuration](configuration.md), [domains](domains.md)).
+
 ## What SaTeX knows at a point
 
 Where a test cannot be decided, SaTeX follows both arms ([stage 5](#5-both-arms-of-an-undecided-conditional)). Each way through the run is a **path**. At each point a path has a state $`D = \langle I, E, S, C, M \rangle`$, and all paths share one record $`\langle G, F \rangle`$ that only grows.
@@ -100,6 +106,14 @@ SaTeX has no list of what LaTeX commands do. It knows TeX's primitives, and ever
 | the `.bib` files of the project | keys and fields | citation lints and completion |
 
 The packages' text, the manuals and the `.bib` files never decide which path the run takes. They explain or suggest. The file database decides which file `\input` reads.
+
+### Documented sources
+
+A `.dtx` holds the package and its manual in one file. SaTeX reads it twice.
+
+![A .dtx read as written, and the files docstrip makes of it](img/how-products.svg)
+
+The **documentation run** reads the `.dtx` as written, as `latex` typesets its manual. The **batch run** runs the real `docstrip.tex` on the same machine, with the `.ins` files beside it as batch programs. Each file it writes is a **product**. Every line of a product keeps the `.dtx` line it came from, so a finding in `my.sty` appears on a line of `my.dtx`. A product that is a package, a class or a document is run and linted apart ([`src/project/literate.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/project/literate.rs), [`lint_products`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/linter/mod.rs), [docstrip in the domains page](domains.md)).
 
 ## 1. Characters and category codes
 
@@ -380,6 +394,22 @@ Nothing below runs the document again. Each is a view of the facts and the graph
 <img src="img/how-stages.svg#s12" width="900" height="118" alt="Stage 12: kept effects">
 
 Running the kernel and the packages costs time, and an editor asks again after every key. So SaTeX keeps what a run did in a **cache** on disk and runs again only what an edit can change. The answer is always the one a full run gives.
+
+### The caches at a glance
+
+![The caches, what each one is keyed on, when it is stale and how a run uses it](img/how-caches.svg)
+
+Think of a cache as a note that says "when you see this, the answer is that". The **key** is the "this". A cache file is keyed on the SaTeX build, the analysis settings and the ambient environment, which is the installation, the clock and the job name. Inside it, each cache adds what its own answer depends on.
+
+| Cache | Holds | Used as |
+|---|---|---|
+| kernel format | the state after `latex.ltx` | the start of every run |
+| exports index | what installed packages define and load | a proposal for `load.expect`, which the run confirms and never trusts |
+| package segments | the effect of a stretch of a package, with every value it read | **replayed** where all of it still holds |
+| saved states | the state at a line of the document | the run after an edit is **resumed** from one, if the text before the line, the settings, the setup (project files, magic comments, kernel, format line) and the files read all match |
+| document run | the whole analysis | **served** without executing anything |
+
+A cache never decides alone. A package segment replays only if each value it read is still the same. A saved state is used only if the text before it is the same. A document run is served only if the text, the settings, the trees and every file it read or looked for are the same. Where a key does not match, the file is read again and the new result is stored, so the answer is the one a full run gives. [Configuration](configuration.md#format-and-package-caches) lists the settings.
 
 ### The first run
 

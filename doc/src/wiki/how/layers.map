@@ -1,0 +1,17 @@
+size 900 500
+alt The layers of the code, from the helpers at the bottom to the command line and the playground on top. A module may use only modules of its own layer or below, and a test enforces it.
+box l0 data 30 12 840 44 - cli, bin, oracle | the commands and the playground. May use: everything below.
+box l1 data 30 72 840 44 - lsp | the language server: completion, hover, code actions. May use: linter, queries and below.
+box l2 data 30 132 840 44 - linter, queries | the lint rules and satex query, read the facts of a run. May use: knowledge and below.
+box l3 data 30 192 840 44 - knowledge | facts about TeX itself, kept apart from any frontend. May use: caches and below.
+box l4 data 30 252 840 44 - caches, project, plugins, tlver | cache files, satex.yaml with its conventions, file kinds, TeX Live versions. May use: analysis and below.
+box l5 data 30 312 840 44 - analysis | the abstract machine: paths, joins, the graph, facts, assumptions. May use: engine and below.
+box l6 data 30 372 840 44 - engine | what TeX's primitives do: expansion, registers, boxes, line breaking. May use: util and below.
+box l7 data 30 432 840 44 - util, text, fixed | numbers, text, helpers. May use: nothing.
+arrow 450 56 450 72 | may use | 8 4
+arrow 450 116 450 132 | may use | 8 4
+arrow 450 176 450 192 | may use | 8 4
+arrow 450 236 450 252 | may use | 8 4
+arrow 450 296 450 312 | may use | 8 4
+arrow 450 356 450 372 | may use | 8 4
+arrow 450 416 450 432 | may use | 8 4

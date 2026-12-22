@@ -1,0 +1,38 @@
+<!-- generated from doc/src/wiki/how/products.map by satex-doc; do not edit -->
+
+<svg class="map" viewBox="0 0 900 312" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="How a .dtx is read. The documentation run reads it as written. The batch run runs docstrip.tex and makes products, each line of which keeps the .dtx line it came from. Each product that is a program is run and linted apart, and its findings are placed on the .dtx lines.">
+<style>
+.map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}
+@media(prefers-color-scheme:dark){.map{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-data:#2dd4bf}}
+.map text{fill:var(--f-fg);font:13px system-ui,sans-serif}.map .mp-t,.map .mp-u{text-anchor:middle}.map .mp-t{font-weight:600}.map .mp-u,.map .mp-h,.map .mp-l{fill:var(--f-soft);font-size:11px}
+.map .mp-back{fill:var(--f-bg)}.map .mp-zone{fill:none;stroke:var(--f-line)}.map path{fill:none;stroke:var(--f-soft);stroke-width:1.4}.map marker path{fill:var(--f-soft);stroke:none}.map #mp-new path{fill:var(--f-new)}
+.map .mp-box rect{--k:var(--f-soft);fill:var(--k);fill-opacity:.1;stroke:var(--f-line)}.map .mp-data rect{--k:var(--f-data);stroke:var(--k);stroke-opacity:.7}
+.map .mp-chip .mp-t{font-weight:400;font-size:11px}.map .mp-step{display:none}.map rect.mp-lit,.map rect.mp-write{fill:var(--f-new);fill-opacity:.25;stroke:var(--f-new)}.map path.mp-write{stroke:var(--f-new);stroke-width:2}
+
+</style>
+
+<defs><marker id="mp-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker><marker id="mp-new" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker></defs>
+<g><rect class="mp-back" width="900" height="312" rx="8"/>
+
+
+<rect class="mp-zone" x="8" y="8" width="884" height="92" rx="8"/><text class="mp-h" x="18" y="24">the documentation run, the driver</text>
+<g class="mp-box mp-data"><rect x="30" y="36" width="150" height="46" rx="4"/><text class="mp-t" x="105" y="56">my.dtx</text><text class="mp-u" x="105" y="71">read as written</text></g>
+<g class="mp-box mp-work"><rect x="215" y="36" width="250" height="46" rx="23"/><text class="mp-t" x="340" y="48.5">the run</text><text class="mp-u" x="340" y="63.5">its driver's \documentclass</text><text class="mp-u" x="340" y="78.5">makes it a document</text></g>
+<g class="mp-box mp-data"><rect x="500" y="36" width="150" height="46" rx="4"/><text class="mp-t" x="575" y="56">facts and graph</text><text class="mp-u" x="575" y="71">of the documentation</text></g>
+<g class="mp-box mp-data"><rect x="685" y="36" width="185" height="46" rx="4"/><text class="mp-t" x="777.5" y="56">findings</text><text class="mp-u" x="777.5" y="71">on the .dtx lines</text></g>
+<path class="mp-arrow" d="M180 59L213 59" marker-end="url(#mp-tip)"/>
+<path class="mp-arrow" d="M465 59L498 59" marker-end="url(#mp-tip)"/>
+<path class="mp-arrow" d="M650 59L683 59" marker-end="url(#mp-tip)"/>
+<rect class="mp-zone" x="8" y="112" width="884" height="192" rx="8"/><text class="mp-h" x="18" y="128">the batch run, what docstrip writes</text>
+<g class="mp-box mp-data"><rect x="30" y="140" width="150" height="56" rx="4"/><text class="mp-t" x="105" y="165">my.ins, my.dtx</text><text class="mp-u" x="105" y="180">the batch programs</text></g>
+<g class="mp-box mp-work"><rect x="215" y="140" width="200" height="56" rx="28"/><text class="mp-t" x="315" y="157.5">docstrip.tex</text><text class="mp-u" x="315" y="172.5">runs on the machine:</text><text class="mp-u" x="315" y="187.5">\read in, \write out</text></g>
+<g class="mp-box mp-data"><rect x="450" y="140" width="190" height="56" rx="4"/><text class="mp-t" x="545" y="157.5">my.sty</text><text class="mp-u" x="545" y="172.5">a product: its text and</text><text class="mp-u" x="545" y="187.5">the .dtx line of each line</text></g>
+<g class="mp-box mp-work"><rect x="675" y="140" width="195" height="56" rx="28"/><text class="mp-t" x="772.5" y="157.5">one run per product</text><text class="mp-u" x="772.5" y="172.5">a package, class or</text><text class="mp-u" x="772.5" y="187.5">document, linted apart</text></g>
+<g class="mp-box mp-data"><rect x="450" y="238" width="420" height="46" rx="4"/><text class="mp-t" x="660" y="258">findings</text><text class="mp-u" x="660" y="273">placed back on the .dtx lines by the origins</text></g>
+<path class="mp-arrow" d="M180 168L213 168" marker-end="url(#mp-tip)"/>
+<path class="mp-arrow" d="M415 168L448 168" marker-end="url(#mp-tip)"/>
+<path class="mp-arrow" d="M640 168L673 168" marker-end="url(#mp-tip)"/>
+<path class="mp-arrow" d="M545 196L545 236" marker-end="url(#mp-tip)"/><text class="mp-l" x="553" y="216">origins</text>
+<path class="mp-arrow" d="M772 196L772 236" marker-end="url(#mp-tip)"/>
+</g>
+</svg>
