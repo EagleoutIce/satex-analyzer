@@ -64,7 +64,7 @@ declare global {
     /** The text of the file the view edits, as the editor holds it. */
     text?(): string;
     /** What a view shows first: the page numbering in force at a line (1-based) of the root file, a header or footer field. */
-    focus?: { numbers?: number; part?: 'head' | 'foot'; spot?: 0 | 1 | 2 } | null;
+    focus?: { tool?: 'draw'; numbers?: number; part?: 'head' | 'foot'; spot?: 0 | 1 | 2 } | null;
   }
   interface Window { satexViews: typeof satexViews }
 }
@@ -1528,7 +1528,7 @@ const satexViews = (() => {
     const order = R.layers?.order?.length ? R.layers.order : ['main'];
     const layers = [...new Set([...order, ...(R.layers?.declared ?? []), ...state.items.map((i) => i.layer).filter(Boolean)])];
     const hidden = new Set<string>();
-    let tool = 'select', arrow = '->', tipChosen = false, sel: Item | null = null, pending: string | null = null, box: number[] | null = null, hint = '', anchorsOf: Item | null = null;
+    let tool = ctx.focus?.tool ?? 'select', arrow = '->', tipChosen = false, sel: Item | null = null, pending: string | null = null, box: number[] | null = null, hint = '', anchorsOf: Item | null = null;
     const live = () => state.items.filter((i) => !i.deleted);
     const own = () => live().flatMap((i) => (i.type === 'node' ? [i] : i.type === 'matrix' ? i.cells!.filter((c) => !c.deleted) : []));
     const said = new Map<string, string>(state.items.flatMap((i) => i.cells ?? [i]).filter((i) => i.name).map((i): [string, string] => [i.name, i.label]));

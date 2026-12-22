@@ -57,6 +57,24 @@ export async function insert(p, sc) {
     if (await text(p) !== t0) r.fails.push('one Ctrl+Z did not give the text back');
   } catch (e) { r.fails.push(String(e.message ?? e).slice(0, 300)); await p.shot('ins-figure-toolbar-fail.png').catch(() => {}); }
   results.push(r);
+  // Insert ▸ Pictures ▸ Draw a figure: a picture at the caret and the figure editor open with the pen (D), one undo step
+  const d = { name: 'ins-draw-figure', fails: [], info: {} };
+  try {
+    await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);
+    const t0 = await text(p), at = t0.indexOf('\\greet{world}') + 13;
+    await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: ${at} } }); v.focus(); })()`);
+    await sleep(200);
+    if (!await insertRow(p, '#play-pdf', 'Draw a figure')) throw new Error('the Insert menu has no Draw a figure row');
+    const t1 = await written(p, t0);
+    if (!t1 || !t1.includes('\\begin{tikzpicture}')) throw new Error(`no picture at the caret: ${J((t1 ?? '').slice(at, at + 80))}`);
+    if (!await p.until(`document.querySelector('dialog[open] .tv-canvas')?.dataset.tool === 'draw'`, 60000)) d.fails.push('the figure editor is not open with the pen');
+    await p.eval(`document.querySelectorAll('dialog[open]').forEach((x) => x.close())`);
+    await sleep(300);
+    // closing a fresh insert's editor may take the template back itself; else one Ctrl+Z does
+    if (await text(p) !== t0) await undo(p);
+    if (await text(p) !== t0) d.fails.push('one Ctrl+Z did not give the text back');
+  } catch (e) { d.fails.push(String(e.message ?? e).slice(0, 300)); await shut(p); await p.shot('ins-draw-figure-fail.png').catch(() => {}); }
+  results.push(d);
   // Cancel, Esc and the X of a fresh insert's widget take the template back (user 2026-12-21: Cancel left the table in the text)
   const t00 = await text(p), at0 = t00.indexOf('\\greet{world}') + 13;
   for (const [row, how] of [['Table', 'Escape'], ['Table', 'Cancel'], ['TikZ picture', 'Escape'], ['TikZ picture', 'Close']]) {

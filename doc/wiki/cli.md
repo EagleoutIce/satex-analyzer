@@ -120,6 +120,8 @@ A build runs what the project's files say (a `latexmkrc` is a program). So the f
 The server listens on 127.0.0.1 only. The address carries a random token, and the server answers only a browser that has it. Other users and other web sites cannot reach the project.
 A file that is not UTF-8 is never overwritten, and a file with `\r\n` line ends keeps them.
 
+In both playgrounds, Draw finds a symbol from your sketch, and Insert > Pictures > Draw a figure (also Figure in the Draw dialog) opens the figure editor with the pen: sketch boxes, circles, lines and arrows by hand, key `D`.
+
 A release has the pages built in, also from `cargo install`. Links to the documentation open the web site. `--site DIR` serves another built site.
 
 ## New projects

@@ -18,7 +18,7 @@ declare global {
   type KeyLike = { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean };
   /** A thing Insert writes: its text (`\x01` the caret), the float it goes into, the widget opened on it; `flow` a mark in the running text, `tight` a display that may stand inside a paragraph, `before` a mark
    * set before the sentence's end. */
-  type InsItem = { kind: string; label: string; group: string; hint?: string; body: string | ((text: string, at: number) => string); wrap?: boolean; widget?: string; flow?: boolean; tight?: boolean; before?: boolean };
+  type InsItem = { kind: string; label: string; group: string; hint?: string; body: string | ((text: string, at: number) => string); wrap?: boolean; widget?: string; tool?: 'draw'; flow?: boolean; tight?: boolean; before?: boolean };
   /** Where Insert goes: the caret (`caret`), a blank place between paragraphs (`place`, PE.blankPlace), the block clicked (its last line `to`). */
   type InsTarget = { caret?: number | null; place?: number | null; block?: { to: number; what: string } | null };
   /** `caret` at the caret; `after` a block of its own after the line ending at `at`; `end` a mark at a paragraph's end. */
@@ -35,7 +35,7 @@ declare global {
   /** Edits of several files as one refactoring: per file, new files, files removed; `open` where the caret goes after. */
   type RfPlan = { edits: Record<string, PaEdit[]>; add?: Record<string, string>; remove?: string[]; open?: { file: string; at: number } };
   /** One undo step's edit; `caret` and `open` (the widget's place) are offsets in the text after it. */
-  type InsPlan = { edits: PaEdit[]; caret: number; open: number; widget: string | null };
+  type InsPlan = { edits: PaEdit[]; caret: number; open: number; widget: string | null; tool?: 'draw' };
   interface Window {
     satexRefactor: {
       blank(text: string): string; envs(text: string): RfSpan[]; group(text: string, at: number): number;
@@ -600,6 +600,7 @@ declare global {
     { kind: 'footnote', label: 'Footnote', group: 'Structure', hint: '\\footnote{…}', body: '\\footnote{\x01}', flow: true },
     { kind: 'cite', label: 'Citation', group: 'References', hint: '~\\cite{…}', body: '~\\cite{\x01}', flow: true, before: true },
     { kind: 'ref', label: 'Reference', group: 'References', hint: '~\\ref{…}', body: '~\\ref{\x01}', flow: true, before: true },
+    { kind: 'figure-pen', label: 'Draw a figure', group: 'Pictures', hint: 'pen, then tikzpicture', body: '\\begin{tikzpicture}\n  \\node[draw] (a) at (0,0) {A};\n\\end{tikzpicture}', widget: 'tikz', tool: 'draw' },
     { kind: 'tikz', label: 'TikZ picture', group: 'Pictures', hint: '\\begin{tikzpicture}', body: TIKZ, widget: 'tikz' },
     { kind: 'forest', label: 'Forest tree', group: 'Pictures', hint: '\\begin{forest}', body: '\\begin{forest}\n  [Root\n    [Child]\n    [Child]\n  ]\n\\end{forest}', widget: 'forest' },
   ];
@@ -672,7 +673,7 @@ declare global {
     while (p < text.length && text[p] === now[p]) p++;
     while (s < text.length - p && text[text.length - 1 - s] === now[now.length - 1 - s]) s++;
     const edits: PaEdit[] = [{ from: p, to: text.length - s, now: now.slice(p, now.length - s) }];
-    return { edits, caret, open, widget: it.widget ?? null };
+    return { edits, caret, open, widget: it.widget ?? null, tool: it.tool };
   }
   /** The URL arguments of `\\href{url}{text}` and `\\url{url}` in `text` (comments blanked): each call's span and its URL's. */
   function links(text: string): { from: number; to: number; url: [number, number] }[] {

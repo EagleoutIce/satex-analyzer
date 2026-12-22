@@ -5068,6 +5068,8 @@
     return adds;
   }
   $('draw-open').onclick = () => { $('play-draw').showModal(); drawPicker.load(); };
+  // the pen of the figure editor, from the symbol pad: a new picture at the caret
+  $('draw-figure').onclick = () => { $('play-draw').close(); insertAt('figure-pen', { kind: 'caret', caret: editor.cursor()[1], file: state.file }); };
 
   // ---------------------------------------------------------------- trace: how one call expands
 
@@ -9252,7 +9254,7 @@
     await typedTools(p);
     if (wait) toast.off(note);
     const i = tools.findIndex((t) => t.view?.plugin === site.kind);
-    if (i >= 0) return runTool(i);
+    if (i >= 0) { viewFocus = site.tool ? { tool: site.tool } : null; return runTool(i); }
     // no view yet (a file just shown, its run stopped for it): once the next run is in
     if (!tries) return toast(`No ${site.key} widget here: the analysis found none at this place`);
     whenRun(note, () => siteOpen(site, tries - 1));
@@ -11083,7 +11085,7 @@
     // a dialog leaves the caret where it is (the caption); a view's widget opens at its picture
     const p = pos(plan.open);
     if (['table', 'image'].includes(plan.widget)) openDialog(p);
-    else siteOpen({ kind: plan.widget, file: state.file, line: p.line + 1, col: p.character + 1, key: plan.widget });
+    else siteOpen({ kind: plan.widget, file: state.file, line: p.line + 1, col: p.character + 1, key: plan.widget, tool: plan.tool });
   }
   /** The title of a target's menu. */
   const paTitle = (t) => t.kind === 'source' ? `Selection at ${String(t.file ?? state.file).split('/').pop()}` : t.kind === 'place' ? `Between paragraphs at ${t.file.split('/').pop()}:${t.line}` : t.kind === 'block' ? `${t.block.what[0].toUpperCase()}${t.block.what.slice(1)} at ${t.block.file.split('/').pop()}:${t.block.from}` : t.kind === 'tikz-edge' ? `Path ${t.e.segs[t.k].a} → ${t.e.segs[t.k].b}` : t.kind === 'tikz-bend' ? `Bend point (${t.e.segs[t.k].b})` : t.kind === 'tikz-label' ? `Label ${t.n.text}`.trim()

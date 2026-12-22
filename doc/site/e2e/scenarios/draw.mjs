@@ -20,6 +20,10 @@ export default [
     steps: 'a document with its own \\al for α; Draw a symbol, F; x² + 1/2 drawn and read, another reading and back, Ctrl+Z, put in; + √α after it, as \\sqrt{\\al}; Escape leaves the formula, its ink stays; Insert: one inline formula in the text' },
   { kind: 'draw', name: 'draw-formula-ink-dark', check: 'ink', text: OWN, theme: 'dark', size: [390, 800],
     steps: 'as draw-formula-ink at phone width, dark' },
+  { kind: 'draw', name: 'draw-figure', check: 'figure', text: OWN,
+    steps: 'a document with the caret in its text; Draw a symbol, Figure: the dialog closes, a tikzpicture stands at the caret and the figure editor opens with the pen on (D)' },
+  { kind: 'draw', name: 'draw-figure-phone', check: 'figure', text: OWN, size: [360, 740],
+    steps: 'as draw-figure at phone width: the Figure button fits the dialog, no sideways scroll' },
   { kind: 'draw', name: 'draw-rank', check: 'rank', top: 3,
     steps: 'hello.tex; Draw a symbol, draw α (in one stroke and in two), β, ∑, ∫, →, ∞, ∈, ⊂ plainly, one after another: each one\'s command is among the first three rows (was: α came after \faAndroid and \propto, β beyond 19)' },
 ];

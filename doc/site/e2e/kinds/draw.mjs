@@ -170,6 +170,17 @@ export async function draw(p, sc) {
     if (await p.eval(`document.getElementById('play-draw').open`)) fail('the dialog stayed open');
     return r;
   }
+  if (sc.check === 'figure') {
+    // the symbol pad's Figure button: a new picture at the caret, the figure editor open with the pen
+    r.shot = await p.shot(`${sc.name}-pad.png`);
+    await p.click('#draw-figure');
+    if (!await p.until(`document.querySelector('dialog[open] .tv-canvas')?.dataset.tool === 'draw'`, 60000)) { fail('Figure does not open the figure editor with the pen'); return r; }
+    if (await p.eval(`document.getElementById('play-draw').open`)) fail('the symbol dialog stayed open');
+    if (!(await p.eval('satexHealth().text')).includes('\\begin{tikzpicture}')) fail('no picture at the caret');
+    if (await p.eval(`document.documentElement.scrollWidth > innerWidth`)) fail('the page scrolls sideways');
+    r.shot = await p.shot(`${sc.name}-editor.png`);
+    return r;
+  }
   // nothing drawn reaches the document: the editor's text stays as it was
   if (await p.eval('satexHealth().text') !== text0) fail('the editor text changed');
   r.shot = await p.shot(`${sc.name}.png`);
