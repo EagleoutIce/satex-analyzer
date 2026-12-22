@@ -4387,6 +4387,13 @@ impl Machine<'_> {
             meaning: meaning(&b.meaning),
             value: match &b.value {
                 crate::engine::value::Value::Toks(t) => crate::engine::value::Value::Toks(swap(t)),
+                // A form names typed numbers too. One it cannot rename is dropped: the interval stays.
+                &crate::engine::value::Value::Num { quantity, num, form: Some(f) } => {
+                    let to = |x: Sym| map.iter().find(|m| m.0 == x).map_or(x, |m| m.1);
+                    let cut = |x: Sym| self.typed_slice(x).is_some_and(|c| map.iter().any(|m| m.0 == c.0));
+                    let form = f.rename(to).filter(|_| !f.terms().any(|(x, _)| cut(x)));
+                    crate::engine::value::Value::Num { quantity, num, form }
+                }
                 v => v.clone(),
             },
             may: b.may.as_ref().map(|may| may.iter().map(meaning).collect()),

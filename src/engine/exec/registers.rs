@@ -34,7 +34,7 @@ impl Machine<'_> {
         self.env.set_value(written, joined, global);
         // Bound on every path to the empty hull, so a path that never reached the family joins as nothing.
         if self.env.slot(any).is_none() {
-            let empty = Value::Num { quantity: Quantity::Int, num: Num { lo: i64::MAX, hi: i64::MIN, nz: false } };
+            let empty = Value::interval(Quantity::Int, Num { lo: i64::MAX, hi: i64::MIN, nz: false });
             self.env.constant(
                 any,
                 crate::engine::env::Binding {
@@ -48,7 +48,7 @@ impl Machine<'_> {
             (Some(Some((_, num))), Some(n)) => Some(num.join(n)),
             _ => None,
         };
-        let value = hull.map_or(Value::Unknown, |num| Value::Num { quantity: Quantity::Int, num });
+        let value = hull.map_or(Value::Unknown, |num| Value::interval(Quantity::Int, num));
         self.env.set_value(any, value, global);
     }
 
@@ -223,9 +223,12 @@ impl Machine<'_> {
             (self.abs, self.abs_exact, self.abs_from) = (None, None, None);
             return set.clone();
         }
+        let form = raw.and_then(Value::form);
         let value = self.env.value(sym);
+        self.abs_lin = None;
         (self.abs, self.abs_exact, self.abs_from) = match (&value, self.env.num(sym), kind) {
             (Value::Unknown, Some((quantity, num)), _) => {
+                self.abs_lin = form.map(|f| (num, f));
                 (Some(num), raw.and_then(Value::exact_ints), Some((sym, quantity, 0)))
             }
             (Value::Unknown, None, RegKind::Count | RegKind::Dimen | RegKind::Attribute) => {
@@ -243,14 +246,30 @@ impl Machine<'_> {
         self.abs_from = None;
         let quantity = if dimen { Quantity::Dimen } else { Quantity::Int };
         let exact = self.abs_exact.take();
-        match (self.abs.take(), exact) {
+        let abs = self.abs.take();
+        let form = self.scanned_form(None, abs);
+        match (abs, exact) {
             (_, Some(members)) if !members.is_empty() => match members[..] {
                 [n] => Value::from_num(quantity, Num::exact(n)),
                 _ => Value::OneOf(members.into_iter().map(|n| Value::from_num(quantity, Num::exact(n))).collect()),
             },
-            (Some(num), _) => Value::from_num(quantity, num),
+            (Some(num), _) => Value::with_form(quantity, num, form),
             (None, _) => Value::Unknown,
         }
+    }
+
+    /// The form of the number a scan read: `exact` itself, else what [`Machine::abs_lin`] gives the interval `abs`.
+    pub(crate) fn scanned_form(&mut self, exact: Option<i64>, abs: Option<Num>) -> Option<value::Lin> {
+        let lin = self.abs_lin.take();
+        match exact {
+            Some(n) => Some(value::Lin::constant(n)),
+            None => lin.filter(|(at, _)| Some(*at) == abs).map(|(_, l)| l),
+        }
+    }
+
+    /// A sign before the number: its form negated.
+    pub(crate) fn negate_lin(&mut self) {
+        self.abs_lin = self.abs_lin.and_then(|(at, l)| Some((at.neg(), l.scale(-1)?)));
     }
 
     /// Forget the interval a scan left, with its exact members.
@@ -357,7 +376,7 @@ impl Machine<'_> {
             if constant {
                 let most = Num::range(0, what.last(self.out.plugins.engine).map_or(value::MAX_INT, |(most, _)| most));
                 let num = range.and_then(|n| n.meet(&most)).unwrap_or(most);
-                self.env.set_value_in_place(name, Value::Num { quantity: crate::engine::value::Quantity::Int, num });
+                self.env.set_value_in_place(name, Value::interval(crate::engine::value::Quantity::Int, num));
             }
             // The register holds what the registers it may name hold; `define` saved the binding.
             if !matches!(kind, RegKind::Char | RegKind::MathChar | RegKind::UMathChar)
@@ -368,8 +387,7 @@ impl Machine<'_> {
             }
             // the interval the number lies in, for `\meaning` (tex.web § 1224 prints it)
             let at = self.register_number_sym(name);
-            let value =
-                range.map_or(Value::Unknown, |num| Value::Num { quantity: crate::engine::value::Quantity::Int, num });
+            let value = range.map_or(Value::Unknown, |num| Value::interval(crate::engine::value::Quantity::Int, num));
             self.env.set_value(at, value, self.prefixes.global);
             return;
         };
@@ -689,6 +707,7 @@ impl Machine<'_> {
             None => self.unseen_register(kind, target),
         };
         let mut kept = None;
+        let cur_form = self.env.get(target).map_or(current.form(), |b| b.value.form());
         let value = match kind {
             // tex.web § 1240: `\advance` on glue takes a ⟨glue⟩. `\multiply` and
             // `\divide` take an integer and scale all three components.
@@ -730,7 +749,9 @@ impl Machine<'_> {
                     _ => self.scan_number(),
                 };
                 let (operand, operand_x) = self.scanned_abs_num(n);
-                self.abs_arith(Quantity::Dimen, cur, cur_x, operand, operand_x, op, span)
+                let form = self.scanned_form(n, operand);
+                let value = self.abs_arith(Quantity::Dimen, cur, cur_x, operand, operand_x, op, span);
+                arith_form(value, (cur, cur_form), (operand, form), op)
             }
             _ => {
                 let (cur, cur_x) = self.current_abs(target, &current);
@@ -738,7 +759,9 @@ impl Machine<'_> {
                 let n = self.scan_number();
                 let by = n.and_then(|n| self.scanned_kept(kind, &Value::Int(n)));
                 let (operand, operand_x) = self.scanned_abs_num(n);
+                let form = self.scanned_form(n, operand);
                 let value = self.abs_arith(Quantity::Int, cur, cur_x, operand, operand_x, op, span);
+                let value = arith_form(value, (cur, cur_form), (operand, form), op);
                 // The result as an expression, where either side is one and all is known.
                 if old.is_some() || by.is_some() {
                     use crate::engine::env::Expr;
@@ -867,11 +890,7 @@ impl Machine<'_> {
             };
             let (lo, hi) = limit.reach();
             let num = old.join(&Num::range(lo, hi));
-            return Some(if num.lo == num.hi {
-                Value::Int(num.lo)
-            } else {
-                Value::Num { quantity: Quantity::Int, num }
-            });
+            return Some(if num.lo == num.hi { Value::Int(num.lo) } else { Value::interval(Quantity::Int, num) });
         };
         let taken = limit.take(value);
         match taken {

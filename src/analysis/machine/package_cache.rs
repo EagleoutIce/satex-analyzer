@@ -2294,6 +2294,7 @@ impl Machine<'_> {
             graph_full_noted: _,
             abs_parts: _,
             abs_from: _,
+            abs_lin: _,
             amb: _,
             amb_base: _,
             compared: _,

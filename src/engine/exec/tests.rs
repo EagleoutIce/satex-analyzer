@@ -37,16 +37,19 @@ impl Machine<'_> {
                 self.abs_from = None;
                 let a = self.scan_dimen();
                 let xs = a.map(Num::exact).or_else(|| self.abs.take());
+                let form = self.scanned_form(a, xs);
                 self.abs_exact = None;
                 let from = self.abs_from.take();
                 let relation = self.scan_relation(operands[0], a.is_some());
                 let b = self.scan_dimen();
                 let ys = b.map(Num::exact).or_else(|| self.abs.take());
+                let forms = (form, self.scanned_form(b, ys));
+                let forms = if cond == Cond::AbsDim { (None, None) } else { forms };
                 self.abs_exact = None;
                 let from_b = self.abs_from.take();
                 let ((xs, _, a, from), (ys, _, b, from_b)) =
                     absolute(cond == Cond::AbsDim, [(xs, None, a, from), (ys, None, b, from_b)]);
-                self.decide_numbers(xs, None, relation, ys, None, (a, b), (from, from_b))
+                self.decide_numbers(xs, None, relation, ys, None, (a, b), (from, from_b), forms)
             }
             // A register a join left one of a few values: compared member by member, decided when all agree.
             Cond::Num | Cond::Odd | Cond::AbsNum => {
@@ -61,6 +64,7 @@ impl Machine<'_> {
                 let kept_a = scanned(self, a);
                 let odd = self.abs_odd.take();
                 let xs = a.map(Num::exact).or_else(|| self.abs.take());
+                let form = self.scanned_form(a, xs);
                 let from = self.abs_from.take();
                 // A register (or sub-expression) a join left one of a few exact values keeps them (the set lift).
                 let xs_exact = a.map(|n| smallvec::smallvec![n]).or_else(|| self.abs_exact.take());
@@ -75,6 +79,8 @@ impl Machine<'_> {
                 let relation = self.scan_relation(operands[0], a.is_some());
                 let b = self.scan_number();
                 let ys = b.map(Num::exact).or_else(|| self.abs.take());
+                let forms = (form, self.scanned_form(b, ys));
+                let forms = if cond == Cond::AbsNum { (None, None) } else { forms };
                 let from_b = self.abs_from.take();
                 let ys_exact = b.map(|n| smallvec::smallvec![n]).or_else(|| self.abs_exact.take());
                 if self.cfg.trace {
@@ -86,7 +92,7 @@ impl Machine<'_> {
                 let kept_b = scanned(self, b);
                 let ((xs, xs_exact, a, from), (ys, ys_exact, b, from_b)) =
                     absolute(cond == Cond::AbsNum, [(xs, xs_exact, a, from), (ys, ys_exact, b, from_b)]);
-                let decided = self.decide_numbers(xs, xs_exact, relation, ys, ys_exact, (a, b), (from, from_b));
+                let decided = self.decide_numbers(xs, xs_exact, relation, ys, ys_exact, (a, b), (from, from_b), forms);
                 if kept_a.is_some() || kept_b.is_some() {
                     use crate::engine::env::Expr;
                     let side = |kept: Option<crate::engine::env::Scanned>, n: Option<i64>| {
@@ -643,6 +649,7 @@ impl Machine<'_> {
         self.abs_exact = value.exact_ints();
         self.abs_parts = value.member_nums().filter(|_| self.abs_exact.is_none());
         self.abs_from = None;
+        self.abs_lin = value.form().zip(self.abs).map(|(l, n)| (n, l));
         Some(Value::Unknown)
     }
 

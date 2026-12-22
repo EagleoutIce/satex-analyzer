@@ -231,6 +231,7 @@ impl<'a> Machine<'a> {
             graph_full_noted: false,
             abs_parts: None,
             abs_from: None,
+            abs_lin: None,
             amb: None,
             amb_base: None,
             compared: None,

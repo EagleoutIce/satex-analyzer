@@ -1379,10 +1379,10 @@ impl<'a> Machine<'a> {
                 (Meaning::Register(kind, n), _) => {
                     let cell = self.register_sym(kind, i64::from(n));
                     let value = match typed {
-                        Some(StubResult::Number { number: [lo, hi] }) => crate::engine::value::Value::Num {
-                            quantity: crate::engine::value::Quantity::Int,
-                            num: crate::engine::value::Num::range(lo, hi),
-                        },
+                        Some(StubResult::Number { number: [lo, hi] }) => crate::engine::value::Value::interval(
+                            crate::engine::value::Quantity::Int,
+                            crate::engine::value::Num::range(lo, hi),
+                        ),
                         _ => crate::engine::value::Value::Unknown,
                     };
                     self.env.set_value(cell, value, true);

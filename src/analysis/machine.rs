@@ -2708,6 +2708,8 @@ pub struct Machine<'a> {
     /// The register that interval was read from, what quantity it is, and
     /// what was added to it (`\numexpr x-10`).
     pub(crate) abs_from: Option<crate::engine::exec::From>,
+    /// What that interval is exactly, a linear form over atoms, valid while the interval is the one given.
+    pub(crate) abs_lin: Option<(crate::engine::value::Num, crate::engine::value::Lin)>,
     /// The last number scan read exactly one integer quantity, known as an expression over
     /// the leaves of the load being recorded ([`crate::engine::env::Scanned`]). Its
     /// consumer keeps the expression or leaves the exact read the scan logged.
@@ -4844,10 +4846,7 @@ const CLOCK: [(&str, fn(&time::OffsetDateTime) -> i64, i64, i64); 4] = [
 
 /// A clock parameter's value when the date is not known: a number in its range.
 fn clock_unknown(lo: i64, hi: i64) -> crate::engine::value::Value {
-    crate::engine::value::Value::Num {
-        quantity: crate::engine::value::Quantity::Int,
-        num: crate::engine::value::Num::range(lo, hi),
-    }
+    crate::engine::value::Value::interval(crate::engine::value::Quantity::Int, crate::engine::value::Num::range(lo, hi))
 }
 
 pub(crate) const UNKNOWN_NAME: &str = "\u{2}unknown name:";
@@ -6060,8 +6059,8 @@ impl Machine<'_> {
             use crate::engine::value::{Num, Quantity, Value, WORD_MAX, WORD_MIN};
             let num = Num::range(WORD_MIN, WORD_MAX);
             match kind {
-                RegKind::Count => Value::Num { quantity: Quantity::Int, num },
-                RegKind::Dimen => Value::Num { quantity: Quantity::Dimen, num },
+                RegKind::Count => Value::interval(Quantity::Int, num),
+                RegKind::Dimen => Value::interval(Quantity::Dimen, num),
                 _ => Value::Unknown,
             }
         };

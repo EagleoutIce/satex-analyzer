@@ -4247,11 +4247,7 @@ pub fn widen_number(old: Option<&Binding>, now: Option<&Binding>) -> Option<Bind
     let (x, y) = (old?, now?);
     let ((p, m), (q, n)) = (x.value.num()?, y.value.num()?);
     let num = m.widen(&m.join(&n));
-    (p == q && same_meaning(x, y)).then(|| Binding {
-        value: Value::Num { quantity: p, num },
-        certain: false,
-        ..y.clone()
-    })
+    (p == q && same_meaning(x, y)).then(|| Binding { value: Value::interval(p, num), certain: false, ..y.clone() })
 }
 
 fn same_meaning(x: &Binding, y: &Binding) -> bool {
@@ -4341,8 +4337,8 @@ pub fn widen_slot(
         joined.value = match (xv, yv) {
             _ if facts.is_some() => facts.expect("checked"),
             // An empty hull (a family no write reached yet) grows by joining.
-            (Some((a, p)), Some((b, q))) if a == b && p.lo > p.hi => Value::Num { quantity: a, num: p.join(&q) },
-            (Some((a, p)), Some((b, q))) if a == b => Value::Num { quantity: a, num: p.widen(&p.join(&q)) },
+            (Some((a, p)), Some((b, q))) if a == b && p.lo > p.hi => Value::interval(a, p.join(&q)),
+            (Some((a, p)), Some((b, q))) if a == b => Value::interval(a, p.widen(&p.join(&q))),
             // Token lists keep their common ends around typed text: a pgfmath stack keeps its braces.
             // A few stay a set.
             _ => match toks {

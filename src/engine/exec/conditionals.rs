@@ -235,10 +235,11 @@ impl Machine<'_> {
     /// `false` where the path already excludes `value` (⊥): it is dead.
     pub(crate) fn refine_value(&mut self, sym: Sym, value: Value) -> bool {
         // An interval meets the one the path holds, which may exclude 0.
-        let now = self.env.slot(sym).and_then(|b| b.value.num());
+        let now = self.env.slot(sym).and_then(|b| Some((b.value.num()?, b.value.form())));
         let value = match (&value, now) {
-            (Value::Num { quantity, num }, Some((q, n))) if q == *quantity => match num.meet(&n) {
-                Some(m) => Value::from_num(*quantity, m),
+            // It stays what it was: its form holds on.
+            (Value::Num { quantity, num, .. }, Some(((q, n), form))) if q == *quantity => match num.meet(&n) {
+                Some(m) => Value::with_form(*quantity, m, form),
                 None => return false,
             },
             _ => value,

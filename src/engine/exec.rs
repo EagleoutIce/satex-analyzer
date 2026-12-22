@@ -129,6 +129,44 @@ pub(crate) fn int_arith(a: i64, b: i64, op: Arith, dimen: bool) -> Option<i64> {
     }
 }
 
+/// `value`, what `op` gave on `x` and `y`, with the form of the result where TeX's is exact for
+/// every value: no wrap or overflow (tex.web §§ 1238-1240), a division without rest.
+pub(crate) fn arith_form(
+    value: Value,
+    (x, a): (Option<Num>, Option<value::Lin>),
+    (y, b): (Option<Num>, Option<value::Lin>),
+    op: Arith,
+) -> Value {
+    let Some((quantity, num)) = value.num() else { return value };
+    let form = (|| {
+        let (x, a, y, b) = (x?, a?, y?, b?);
+        let fits = |lo: i64, hi: i64, max: i64| -max <= lo && hi <= max;
+        match op {
+            Arith::Advance => {
+                fits(x.lo.checked_add(y.lo)?, x.hi.checked_add(y.hi)?, value::WORD_MAX).then(|| a.add(&b, 1))?
+            }
+            Arith::Multiply => {
+                let (k, f, n) = match (b.value(), a.value()) {
+                    (Some(k), _) => (k, a, x),
+                    (_, Some(k)) => (k, b, y),
+                    _ => return None,
+                };
+                let (p, q) = (n.lo.checked_mul(k)?, n.hi.checked_mul(k)?);
+                let max = if quantity == Quantity::Dimen { value::MAX_DIMEN } else { value::MAX_INT };
+                fits(p.min(q), p.max(q), max).then(|| f.scale(k))?
+            }
+            // `x_over_n` of -2^31 by -1 wraps.
+            Arith::Divide => (x.lo > value::WORD_MIN).then(|| a.divide(b.value()?))?,
+        }
+    })();
+    match form {
+        Some(f) if f.value().is_some() || matches!(value, Value::Num { .. }) => {
+            Value::with_form(quantity, num, Some(f))
+        }
+        _ => value,
+    }
+}
+
 /// [`int_arith`] on unbounded integers, for interval corners ([`Num::lift`]).
 /// `None` for a zero divisor or past `i64`: an overflowing corner.
 fn ideal_arith(a: i64, b: i64, op: Arith) -> Option<i64> {
@@ -400,9 +438,17 @@ impl Machine<'_> {
         ys_exact: Option<crate::engine::value::Exacts>,
         (a, b): (Option<i64>, Option<i64>),
         (from_a, from_b): (Option<From>, Option<From>),
+        forms: (Option<value::Lin>, Option<value::Lin>),
     ) -> Option<bool> {
         self.narrowing = None;
         let relation = relation?;
+        // Their difference over the atoms: a number, or an interval narrower than the two apart.
+        if let (Some(fa), Some(fb)) = forms
+            && let Some(d) = fa.add(&fb, -1).and_then(|d| d.range(|x| self.atom_range(x)))
+            && let Some(answer) = d.compare(relation, &Num::exact(0))
+        {
+            return Some(answer);
+        }
         // Both sides read the same register or typed number, plus a constant: one value on this path, so the constants decide.
         if let (Some((x, kx, cx)), Some((y, ky, cy))) = (from_a, from_b)
             && (x, kx) == (y, ky)
@@ -469,6 +515,11 @@ impl Machine<'_> {
 }
 
 impl Machine<'_> {
+    /// The interval of an atom of a [`value::Lin`]: typed digits, or the magnitude of a printed dimension.
+    fn atom_range(&self, x: Sym) -> Option<Num> {
+        self.typed_digits_of(x).or_else(|| self.printed_fraction(x).map(|(_, mag)| mag))
+    }
+
     /// `x+cx R y+cy` for typed numbers is `x-y R cy-cx`, decided by the path's slot for `x-y` or taught to it ([`Machine::relating`]).
     /// Registers change, so only typed numbers qualify.
     fn relate_typed(&mut self, a: Num, (x, qx, cx): From, relation: char, b: Num, (y, qy, cy): From) -> Option<bool> {

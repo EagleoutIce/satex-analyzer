@@ -126,6 +126,9 @@ pub enum Value {
     Num {
         quantity: Quantity,
         num: Num,
+        /// What it is exactly, over unknowns that are one value each ([`Lin`]).
+        #[serde(default)]
+        form: Option<Lin>,
     },
     /// Glue with inexact components: one interval per component. The glue form of [`Value::Num`].
     GlueNum {
@@ -145,6 +148,91 @@ pub enum Value {
     /// A language's hyphenation patterns (tex.web § 934). No TeX code reads them, and a kernel
     /// holds millions, so they are no tokens.
     Chars(Rc<str>),
+}
+
+/// Atoms a [`Lin`] holds at most: past them a sum is its interval alone.
+pub const LIN_ATOMS: usize = 2;
+
+/// A number as `Σ k·x + c` over atoms `x`: typed digits or a printed dimension, each one value on a
+/// path. Kept where TeX's integer arithmetic is exact (no rounding, no overflow), so `x - x` is 0
+/// where intervals only know `[-w, w]`. An atom never changes, so a register written anew needs no
+/// invalidation: its new value has a new form or none.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Lin {
+    /// By atom, in order; a zero factor is an empty place.
+    terms: [(crate::engine::tex::Sym, i64); LIN_ATOMS],
+    c: i64,
+}
+
+impl Lin {
+    pub fn constant(c: i64) -> Lin {
+        Lin { terms: [(crate::engine::tex::Sym(0), 0); LIN_ATOMS], c }
+    }
+
+    pub fn atom(x: crate::engine::tex::Sym) -> Lin {
+        let mut lin = Lin::constant(0);
+        lin.terms[0] = (x, 1);
+        lin
+    }
+
+    /// The number, when no atom is left.
+    pub fn value(&self) -> Option<i64> {
+        self.terms().next().is_none().then_some(self.c)
+    }
+
+    pub fn terms(&self) -> impl Iterator<Item = (crate::engine::tex::Sym, i64)> + '_ {
+        self.terms.iter().copied().filter(|t| t.1 != 0)
+    }
+
+    /// `self + k·other`. `None` past [`LIN_ATOMS`] atoms or `i64`.
+    pub fn add(&self, other: &Lin, k: i64) -> Option<Lin> {
+        let mut out = *self;
+        out.c = self.c.checked_add(other.c.checked_mul(k)?)?;
+        for (x, b) in other.terms() {
+            let b = b.checked_mul(k)?;
+            match out.terms.iter_mut().find(|t| t.1 != 0 && t.0 == x) {
+                Some(t) => t.1 = t.1.checked_add(b)?,
+                None => *out.terms.iter_mut().find(|t| t.1 == 0)? = (x, b),
+            }
+        }
+        for t in &mut out.terms {
+            if t.1 == 0 {
+                *t = (crate::engine::tex::Sym(0), 0);
+            }
+        }
+        // One order, so that equal forms compare equal.
+        out.terms.sort_unstable_by_key(|t| (t.1 == 0, t.0));
+        Some(out)
+    }
+
+    pub fn scale(&self, k: i64) -> Option<Lin> {
+        Lin::constant(0).add(self, k)
+    }
+
+    /// `self / d` where every factor divides: then TeX's truncating or rounding division is exact.
+    pub fn divide(&self, d: i64) -> Option<Lin> {
+        let divides = |n: i64| d != 0 && n % d == 0;
+        (divides(self.c) && self.terms().all(|t| divides(t.1))).then(|| {
+            let mut out = *self;
+            out.terms.iter_mut().for_each(|t| t.1 /= d);
+            out.c /= d;
+            out
+        })
+    }
+
+    /// The atoms renamed by `f`.
+    pub fn rename(&self, f: impl Fn(crate::engine::tex::Sym) -> crate::engine::tex::Sym) -> Option<Lin> {
+        self.terms().try_fold(Lin::constant(self.c), |acc, (x, k)| acc.add(&Lin::atom(f(x)), k))
+    }
+
+    /// Its interval, each atom in the interval `of` gives it.
+    pub fn range(&self, of: impl Fn(crate::engine::tex::Sym) -> Option<Num>) -> Option<Num> {
+        self.terms().try_fold(Num::exact(self.c), |acc, (x, k)| {
+            let n = of(x)?;
+            let (a, b) = (n.lo.checked_mul(k)?, n.hi.checked_mul(k)?);
+            Some(Num::range(acc.lo.checked_add(a.min(b))?, acc.hi.checked_add(a.max(b))?))
+        })
+    }
 }
 
 /// Values a join lists before it widens to an interval (`limits.value_set`).
@@ -705,7 +793,9 @@ impl PartialEq for Value {
             (Value::Toks(a), Value::Toks(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.tok == y.tok)
             }
-            (Value::Num { quantity: x, num: a }, Value::Num { quantity: y, num: b }) => x == y && a == b,
+            (Value::Num { quantity: x, num: a, form: f }, Value::Num { quantity: y, num: b, form: g }) => {
+                x == y && a == b && f == g
+            }
             (Value::GlueNum { quantity: x, hull: a }, Value::GlueNum { quantity: y, hull: b }) => x == y && a == b,
             (Value::Color(a), Value::Color(b)) => a == b,
             (Value::OneOf(a), Value::OneOf(b)) => a == b,
@@ -777,15 +867,15 @@ impl Value {
     /// widens this way past `limits.value_set`.
     fn hull(&self) -> Value {
         match self {
-            Value::Int(n) => Value::Num { quantity: Quantity::Int, num: Num::exact(*n) },
-            Value::Dimen(d) => Value::Num { quantity: Quantity::Dimen, num: Num::exact(*d) },
+            Value::Int(n) => Value::interval(Quantity::Int, Num::exact(*n)),
+            Value::Dimen(d) => Value::interval(Quantity::Dimen, Num::exact(*d)),
             Value::Glue(g) => Value::GlueNum { quantity: Quantity::Glue, hull: Box::new(GlueHull::exact(g)) },
             Value::MuGlue(g) => Value::GlueNum { quantity: Quantity::MuGlue, hull: Box::new(GlueHull::exact(g)) },
             // A text has no interval domain: unknown once it is not one of a few exact ones.
             Value::Toks(_) | Value::Chars(_) => Value::Unknown,
             // A set of numbers joins with an interval as its own interval.
             Value::OneOf(_) => match self.num() {
-                Some((quantity, num)) => Value::Num { quantity, num },
+                Some((quantity, num)) => Value::interval(quantity, num),
                 None => self.clone(),
             },
             other => other.clone(),
@@ -796,8 +886,8 @@ impl Value {
     /// non-exact [`Value::Color`], [`Value::Unknown`]). [`Value::Unknown`] when the kinds differ.
     fn join_hulls(a: &Value, b: &Value) -> Value {
         match (a, b) {
-            (Value::Num { quantity: x, num: p }, Value::Num { quantity: y, num: q }) if x == y => {
-                Value::Num { quantity: *x, num: p.join(q) }
+            (Value::Num { quantity: x, num: p, .. }, Value::Num { quantity: y, num: q, .. }) if x == y => {
+                Value::interval(*x, p.join(q))
             }
             (Value::GlueNum { quantity: x, hull: p }, Value::GlueNum { quantity: y, hull: q }) if x == y => {
                 Value::GlueNum { quantity: *x, hull: Box::new(p.join(q)) }
@@ -812,6 +902,8 @@ impl Value {
     fn members(&self) -> Option<Vec<Value>> {
         match self {
             Value::Unknown | Value::Facts(_) => None,
+            // Forms that differ join to their intervals.
+            &Value::Num { quantity, num, .. } => Some(vec![Value::interval(quantity, num)]),
             Value::OneOf(set) => Some(set.to_vec()),
             other => Some(vec![other.clone()]),
         }
@@ -832,7 +924,7 @@ impl Value {
                 };
                 let Some(i) = a.iter().position(near) else { break };
                 let (_, m) = a.swap_remove(i).num().expect("a number");
-                v = Value::Num { quantity: q, num: m.join(&n) };
+                v = Value::interval(q, m.join(&n));
             }
             if !a.contains(&v) {
                 a.push(v);
@@ -847,6 +939,13 @@ impl Value {
     pub fn join(self, other: &Value, sets: crate::engine::env::SetLimits) -> Value {
         if &self == other {
             return self;
+        }
+        // One form on both sides: still that value, in the hull.
+        if let (Value::Num { quantity: q, num: a, form: Some(f) }, Value::Num { quantity: p, num: b, form: Some(g) }) =
+            (&self, other)
+            && (q, f) == (p, g)
+        {
+            return Value::Num { quantity: *q, num: a.join(b), form: Some(*f) };
         }
         if let (Value::Facts(a), Value::Facts(b)) = (&self, other) {
             return Value::Facts(a.iter().zip(b.iter()).map(|(x, y)| x.clone().join(y, sets)).collect());
@@ -869,8 +968,8 @@ impl Value {
         let (Value::Facts(a), Value::Facts(b)) = (self, next) else { return None };
         let field = |x: &Value, y: &Value| match (x.num(), y.num()) {
             _ if x == y => x.clone(),
-            (Some((p, m)), Some((q, n))) if p == q && m.lo > m.hi => Value::Num { quantity: p, num: m.join(&n) },
-            (Some((p, m)), Some((q, n))) if p == q => Value::Num { quantity: p, num: m.widen(&m.join(&n)) },
+            (Some((p, m)), Some((q, n))) if p == q && m.lo > m.hi => Value::interval(p, m.join(&n)),
+            (Some((p, m)), Some((q, n))) if p == q => Value::interval(p, m.widen(&m.join(&n))),
             _ => Value::Unknown,
         };
         Some(Value::Facts(a.iter().zip(b.iter()).map(|(x, y)| field(x, y)).collect()))
@@ -883,7 +982,7 @@ impl Value {
         match self {
             Value::Int(n) => Some((Quantity::Int, Num::exact(*n))),
             Value::Dimen(d) => Some((Quantity::Dimen, Num::exact(*d))),
-            Value::Num { quantity, num } => Some((*quantity, *num)),
+            Value::Num { quantity, num, .. } => Some((*quantity, *num)),
             Value::OneOf(set) => {
                 let mut nums = set.iter().map(Value::num).collect::<Option<Vec<_>>>()?.into_iter();
                 let first = nums.next()?;
@@ -910,7 +1009,30 @@ impl Value {
         match (num.lo == num.hi, quantity) {
             (true, Quantity::Int) => Value::Int(num.lo),
             (true, Quantity::Dimen) => Value::Dimen(num.lo),
-            _ => Value::Num { quantity, num },
+            _ => Value::interval(quantity, num),
+        }
+    }
+
+    /// An interval of no known form.
+    pub fn interval(quantity: Quantity, num: Num) -> Value {
+        Value::Num { quantity, num, form: None }
+    }
+
+    /// [`Value::from_num`] with its form where known: a form with no atom left is that number.
+    pub fn with_form(quantity: Quantity, num: Num, form: Option<Lin>) -> Value {
+        match form.and_then(|f| f.value()) {
+            Some(n) => Value::from_num(quantity, Num::exact(n)),
+            None if num.lo != num.hi && form.is_some() => Value::Num { quantity, num, form },
+            None => Value::from_num(quantity, num),
+        }
+    }
+
+    /// Its form: a known count or dimension's number, a [`Value::Num`]'s own.
+    pub fn form(&self) -> Option<Lin> {
+        match self {
+            Value::Int(n) | Value::Dimen(n) => Some(Lin::constant(*n)),
+            Value::Num { form, .. } => *form,
+            _ => None,
         }
     }
 

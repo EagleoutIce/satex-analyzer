@@ -805,3 +805,34 @@ fn a_formula_reads_its_parameters_at_its_end() {
         }
     }
 }
+
+/// Relational numbers: a value is a linear form over unknowns that are one value each, so `x - x` is 0
+/// (challenge r6), where intervals keep both arms of every test. Where TeX's arithmetic rounds, wraps
+/// or overflows, or a draw is new, both arms stay. pdftex over 200 draws: `1` arms always, `?` arms both.
+#[test]
+fn a_value_minus_itself_is_zero() {
+    let source = format!(
+        "{PRELUDE}\\dimen0=\\pdfuniformdeviate 1000 sp \\dimen2=-\\dimen0 \\advance\\dimen2\\dimen0
+\\ifdim\\dimen2=0pt \\def\\rsixyes{{}}\\else\\def\\rsixno{{}}\\fi
+\\count1=\\pdfuniformdeviate 100 \\count2=\\count1 \\multiply\\count2 3 \\advance\\count2 -\\count1
+\\ifnum\\count2=\\numexpr2*\\count1\\relax \\def\\linyes{{}}\\else\\def\\linno{{}}\\fi
+\\ifdim\\dimexpr\\dimen0*3-\\dimen0-\\dimen0\\relax=\\dimen0 \\def\\expryes{{}}\\else\\def\\exprno{{}}\\fi
+\\count2=\\count1 \\divide\\count2 2 \\multiply\\count2 2 \\ifnum\\count2=\\count1 \\def\\divyes{{}}\\else\\def\\divno{{}}\\fi
+\\ifdim\\dimexpr\\dimen0/2*2\\relax=\\dimen0 \\def\\roundyes{{}}\\else\\def\\roundno{{}}\\fi
+\\count2=\\count1 \\count1=\\pdfuniformdeviate 100\\relax \\ifnum\\count1=\\count2 \\def\\drawyes{{}}\\else\\def\\drawno{{}}\\fi
+\\count3=\\pdfuniformdeviate 100\\relax \\ifnum\\count1<50 \\count2=\\count1 \\else\\count2=\\count3 \\fi
+\\ifnum\\count2=\\count1 \\def\\joinyes{{}}\\else\\def\\joinno{{}}\\fi
+\\ifnum\\count1<50 \\count2=\\count1 \\else\\count2=\\count1 \\fi \\ifnum\\count2=\\count1 \\def\\sameyes{{}}\\else\\def\\sameno{{}}\\fi
+\\advance\\count1 1 \\count2=\\count1 \\multiply\\count2 1000000000 \\divide\\count2 1000000000
+\\ifnum\\count2=\\count1 \\def\\ovfyes{{}}\\else\\def\\ovfno{{}}\\fi
+"
+    );
+    let analysis = run(&source, None, Some(Engine::PdfTeX));
+    let arms = |name: &str| {
+        let p = |arm: &str| crate::support::presence(&analysis, &format!("{name}{arm}"));
+        format!("{}{}", p("yes"), p("no"))
+    };
+    let got: Vec<String> =
+        ["rsix", "lin", "expr", "div", "round", "draw", "join", "same", "ovf"].iter().map(|n| arms(n)).collect();
+    assert_eq!(got, ["10", "10", "10", "??", "??", "??", "??", "10", "??"]);
+}

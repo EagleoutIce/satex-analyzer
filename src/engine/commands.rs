@@ -701,22 +701,19 @@ impl Machine<'_> {
                         | "pdflastximagepages"
                 ) =>
             {
-                Some(Value::Num {
-                    quantity: crate::engine::value::Quantity::Int,
-                    num: crate::engine::value::Num::range(0, crate::engine::value::MAX_DIMEN),
-                })
+                Some(Value::interval(
+                    crate::engine::value::Quantity::Int,
+                    crate::engine::value::Num::range(0, crate::engine::value::MAX_DIMEN),
+                ))
             }
             // pdfTeX's return code and an image's colour depth are no positions: any integer.
             Primitive::LastItem(_)
                 if matches!(self.name(self.env.identity(sym)), "pdfretval" | "pdflastximagecolordepth") =>
             {
-                Some(Value::Num {
-                    quantity: crate::engine::value::Quantity::Int,
-                    num: crate::engine::value::Num::range(
-                        -crate::engine::value::MAX_INT - 1,
-                        crate::engine::value::MAX_INT,
-                    ),
-                })
+                Some(Value::interval(
+                    crate::engine::value::Quantity::Int,
+                    crate::engine::value::Num::range(-crate::engine::value::MAX_INT - 1, crate::engine::value::MAX_INT),
+                ))
             }
             Primitive::LastItem(LastItem::Resource) => {
                 let key = match self.name(self.env.identity(sym)) {
@@ -791,10 +788,7 @@ impl Machine<'_> {
                 match tail {
                     // Not known which: 0 or 7, never glue, a kern or a penalty.
                     crate::engine::mode::Last::Char(_) => Some(ligature.map_or(
-                        Value::Num {
-                            quantity: crate::engine::value::Quantity::Int,
-                            num: crate::engine::value::Num::range(0, 7),
-                        },
+                        Value::interval(crate::engine::value::Quantity::Int, crate::engine::value::Num::range(0, 7)),
                         |lig| Value::Int(if lig != 0 { 7 } else { 0 }),
                     )),
                     crate::engine::mode::Last::Glue(..) => int(11),
@@ -805,28 +799,28 @@ impl Machine<'_> {
                     crate::engine::mode::Last::Box | crate::engine::mode::Last::HBox(None) => int(1),
                     crate::engine::mode::Last::VBox => int(2),
                     // A row: unset (14) while its alignment is open.
-                    crate::engine::mode::Last::HBox(Some(_)) => Some(Value::Num {
-                        quantity: crate::engine::value::Quantity::Int,
-                        num: crate::engine::value::Num::range(1, 14),
-                    }),
+                    crate::engine::mode::Last::HBox(Some(_)) => Some(Value::interval(
+                        crate::engine::value::Quantity::Int,
+                        crate::engine::value::Num::range(1, 14),
+                    )),
                     crate::engine::mode::Last::Node(t) => int(t.into()),
                     // A box, rule, insertion, mark, adjust, discretionary or
                     // math node, and in math a noad (etex.ch: 15).
                     crate::engine::mode::Last::Other => {
                         let hi = if self.mode.meets(crate::engine::mode::Modes::ANY_MATH) { 15 } else { 10 };
-                        Some(Value::Num {
-                            quantity: crate::engine::value::Quantity::Int,
-                            num: crate::engine::value::Num::range(1, hi),
-                        })
+                        Some(Value::interval(
+                            crate::engine::value::Quantity::Int,
+                            crate::engine::value::Num::range(1, hi),
+                        ))
                     }
                     // An item of an internal vertical list (etex.ch: 1-14).
                     crate::engine::mode::Last::Unknown(_)
                         if n.held > 0 && self.mode == crate::engine::mode::Modes::INTERNAL_VERTICAL =>
                     {
-                        Some(Value::Num {
-                            quantity: crate::engine::value::Quantity::Int,
-                            num: crate::engine::value::Num::range(1, 14),
-                        })
+                        Some(Value::interval(
+                            crate::engine::value::Quantity::Int,
+                            crate::engine::value::Num::range(1, 14),
+                        ))
                     }
                     crate::engine::mode::Last::Unknown(_) => None,
                 }
@@ -844,10 +838,10 @@ impl Machine<'_> {
             // A group standing for any number of groups: at least the rest.
             L::GroupLevel => match self.env.many_groups() {
                 false => int(self.env.group_level() as i64),
-                true => Some(Value::Num {
-                    quantity: crate::engine::value::Quantity::Int,
-                    num: crate::engine::value::Num::range(self.env.group_level() as i64, i32::MAX.into()),
-                }),
+                true => Some(Value::interval(
+                    crate::engine::value::Quantity::Int,
+                    crate::engine::value::Num::range(self.env.group_level() as i64, i32::MAX.into()),
+                )),
             },
             L::GroupType => match (self.env.group_kind(), self.env.nest()) {
                 (None, _) => int(0),
@@ -862,10 +856,10 @@ impl Machine<'_> {
                 let level = (self.conds.iter().filter(|c| !c.many).count() + TESTING.with(Cell::get)) as i64;
                 match self.conds.iter().any(|c| c.many) {
                     false => int(level),
-                    true => Some(Value::Num {
-                        quantity: crate::engine::value::Quantity::Int,
-                        num: crate::engine::value::Num::range(level, i32::MAX.into()),
-                    }),
+                    true => Some(Value::interval(
+                        crate::engine::value::Quantity::Int,
+                        crate::engine::value::Num::range(level, i32::MAX.into()),
+                    )),
                 }
             }
             // etex.ch: the innermost conditional, which is the one whose test
@@ -945,10 +939,10 @@ impl Machine<'_> {
             // pdfTeX's clock: scaled seconds since the run began, stopping
             // at 2^31-1, so never negative. Its interval is left to the
             // test or assignment that reads it, as a register's is.
-            L::ElapsedTime => Some(Value::Num {
-                quantity: crate::engine::value::Quantity::Int,
-                num: crate::engine::value::Num::range(0, crate::engine::value::MAX_INT),
-            }),
+            L::ElapsedTime => Some(Value::interval(
+                crate::engine::value::Quantity::Int,
+                crate::engine::value::Num::range(0, crate::engine::value::MAX_INT),
+            )),
             L::RandomSeed => None,
             // Where a mark lands on the page is layout, which satex does not follow.
             // The one point is the page's middle: arithmetic against the page's size stays on it.
@@ -1111,7 +1105,7 @@ impl Machine<'_> {
                 let which = self.box_dimen_name(by);
                 use crate::engine::value::{MAX_DIMEN, Num, Quantity};
                 // The box's own length, some dimension: a test that reads it narrows it on each arm.
-                let any = Value::Num { quantity: Quantity::Dimen, num: Num::range(-MAX_DIMEN, MAX_DIMEN) };
+                let any = Value::interval(Quantity::Dimen, Num::range(-MAX_DIMEN, MAX_DIMEN));
                 let value = self.box_dimen(which, n).or(n.map(|_| any));
                 let slot = n.map(|n| self.box_key(which, n));
                 self.abs_from = slot.map(|slot| (slot, Quantity::Dimen, 0));
@@ -2179,7 +2173,7 @@ impl Machine<'_> {
         let font = self.current_font()?;
         match self.font_dimen(font, k)? {
             Value::Dimen(v) => Some(crate::engine::value::Num::range(v, v)),
-            Value::Num { quantity: crate::engine::value::Quantity::Dimen, num } => Some(num),
+            Value::Num { quantity: crate::engine::value::Quantity::Dimen, num, .. } => Some(num),
             _ => None,
         }
     }
@@ -2215,10 +2209,9 @@ impl Machine<'_> {
             let d = shaping.lua_param(k, self.font_size(font)?)?;
             return Some(match d.known() {
                 Some(v) => Value::Dimen(v),
-                None => Value::Num {
-                    quantity: crate::engine::value::Quantity::Dimen,
-                    num: crate::engine::value::Num::range(d.lo, d.hi),
-                },
+                None => {
+                    Value::interval(crate::engine::value::Quantity::Dimen, crate::engine::value::Num::range(d.lo, d.hi))
+                }
             });
         }
         let params = self.font_params(font)?;
@@ -3787,5 +3780,5 @@ fn last_item_range(item: LastItem) -> Option<Value> {
         L::IfLevel | L::InputLineNo | L::ElapsedTime => (0, i64::from(i32::MAX)),
         _ => return None,
     };
-    Some(Value::Num { quantity: crate::engine::value::Quantity::Int, num: crate::engine::value::Num::range(lo, hi) })
+    Some(Value::interval(crate::engine::value::Quantity::Int, crate::engine::value::Num::range(lo, hi)))
 }

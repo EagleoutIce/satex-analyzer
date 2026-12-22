@@ -87,7 +87,7 @@ impl Machine<'_> {
         let sym = self.intern(name);
         match self.env.value(sym) {
             Value::Dimen(d) => Dim::exact(d),
-            Value::Num { quantity: crate::engine::value::Quantity::Dimen, num } => Dim::range(num.lo, num.hi),
+            Value::Num { quantity: crate::engine::value::Quantity::Dimen, num, .. } => Dim::range(num.lo, num.hi),
             Value::Unknown if self.env.get(sym).is_none() => Dim::exact(0),
             _ => Dim::ANY,
         }

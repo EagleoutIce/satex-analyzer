@@ -7,7 +7,7 @@ use crate::analysis::machine::Machine;
 use crate::engine::builtins::Primitive;
 use crate::engine::tex::{Catcode, Interner, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{
-    Glue, GlueHull, MAX_DIMEN, MAX_INT, Num, Scaled, Stretch, UNIT, Value, WORD_MAX, WORD_MIN, mult_and_add,
+    Glue, GlueHull, Lin, MAX_DIMEN, MAX_INT, Num, Scaled, Stretch, UNIT, Value, WORD_MAX, WORD_MIN, mult_and_add,
 };
 
 /// What a dimension's digits may be before its unit: the integer part's
@@ -512,6 +512,7 @@ impl Machine<'_> {
         let mine = self.spell_owner.1;
         self.spell_owner.0 = mine;
         (self.abs_spell, self.abs, self.abs_exact, self.abs_parts, self.abs_whole) = (None, None, None, None, false);
+        self.abs_lin = None;
         let magnitude = self.scan_int_from(token).0;
         self.spell_owner.0 = outer;
         let keep = (register || std::mem::take(&mut self.abs_whole)) && magnitude.is_none();
@@ -521,6 +522,9 @@ impl Machine<'_> {
         let exact = self.abs_exact.take().filter(|_| keep && !negative);
         let parts = self.abs_parts.take().filter(|_| keep && !negative);
         self.abs = abs.map(|num| if negative { num.neg() } else { num });
+        if negative {
+            self.negate_lin();
+        }
         self.abs_exact = exact;
         self.abs_parts = parts;
         if negative || self.abs.is_none() {
@@ -629,6 +633,7 @@ impl Machine<'_> {
             // The test that reads it narrows it on each arm, as a register's.
             let from = from.map(|sym| (sym, crate::engine::value::Quantity::Int, 0));
             (self.abs, self.abs_exact, self.abs_from, self.abs_odd) = (Some(num), exact, from, None);
+            self.abs_lin = from.map(|(sym, ..)| (num, crate::engine::value::Lin::atom(sym)));
             return Some(((num.lo == num.hi).then_some(num.lo), backed_up));
         }
         let digits =
@@ -1064,7 +1069,7 @@ impl Machine<'_> {
         self.abs_whole = false;
         let scanned = self.scan_dimen_parts(mu, inf, shortcut);
         if !std::mem::take(&mut self.abs_whole) {
-            (self.abs, self.abs_exact, self.abs_from) = (None, None, None);
+            (self.abs, self.abs_exact, self.abs_from, self.abs_lin) = (None, None, None, None);
         }
         scanned
     }
@@ -1086,7 +1091,7 @@ impl Machine<'_> {
             }
             None => {
                 let Some((signs, token)) = self.scan_signs() else { return (None, 0) };
-                (self.abs, self.abs_exact) = (None, None);
+                (self.abs, self.abs_exact, self.abs_lin) = (None, None, None);
                 self.probe_scans(token, if mu { "mudimen" } else { "dimen" });
                 negative = signs;
                 // One of several dimensions a join left, where no path parts: their hull.
@@ -1129,7 +1134,7 @@ impl Machine<'_> {
                             self.abs = None;
                         } else if kind != RegKind::Dimen {
                             self.abs = width;
-                            self.abs_from = None;
+                            (self.abs_from, self.abs_lin) = (None, None);
                         }
                         self.abs_exact = None;
                         // `attach_sign` clamps before the sign, so the interval is clamped too.
@@ -1137,13 +1142,14 @@ impl Machine<'_> {
                         if let Some(num) = self.abs.take() {
                             let clamped = clamp_dimen(&num);
                             if clamped != num {
-                                self.abs_from = None;
+                                (self.abs_from, self.abs_lin) = (None, None);
                             }
                             self.abs = Some(clamped);
                         }
                         if negative {
                             self.abs = self.abs.take().map(|num| num.neg());
                             self.abs_from = None;
+                            self.negate_lin();
                         }
                         self.abs_whole = self.abs.is_some();
                         return (value.map(|v| self.attach_sign(v, negative)), 0);
@@ -1206,12 +1212,15 @@ impl Machine<'_> {
         let (value, order) = self.scan_units(mu, inf, integer, fraction, range);
         // Read in `pt` and unsigned, the print is the value: one number on
         // the path, which a test of it narrows ([`Machine::decide_numbers`]).
-        if let Some((f, _)) = print.filter(|p| !negative && self.abs == Some(p.1)) {
-            self.abs_from = Some((f, crate::engine::value::Quantity::Dimen, 0));
+        // Its magnitude is one value too, also where a sign comes before it.
+        if let Some((f, mag)) = print.filter(|p| self.abs == Some(p.1)) {
+            self.abs_from = (!negative).then_some((f, crate::engine::value::Quantity::Dimen, 0));
+            self.abs_lin = Some((mag, crate::engine::value::Lin::atom(f)));
         }
         if negative {
             self.abs = self.abs.take().map(|num| num.neg());
             self.abs_exact = None;
+            self.negate_lin();
         }
         (value.map(|v| self.attach_sign(v, negative)), order)
     }
@@ -1511,7 +1520,7 @@ impl Machine<'_> {
         if self.env.slot(sym).is_none() {
             let mut binding =
                 crate::engine::env::Binding::builtin(Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, Catcode::Other));
-            binding.value = Value::Num { quantity: crate::engine::value::Quantity::Int, num };
+            binding.value = Value::interval(crate::engine::value::Quantity::Int, num);
             self.env.constant(sym, binding);
         }
         Token::new(Tok::Cs(sym), span)
@@ -1616,7 +1625,7 @@ impl Machine<'_> {
         if self.env.slot(sym).is_none() {
             let mut binding =
                 crate::engine::env::Binding::builtin(Meaning::Char(crate::engine::tex::UNKNOWN_CHAR, Catcode::Other));
-            let whole = Value::Num { quantity: crate::engine::value::Quantity::Int, num };
+            let whole = Value::interval(crate::engine::value::Quantity::Int, num);
             binding.value = set.filter(|v| matches!(v, Value::OneOf(_))).unwrap_or(whole);
             self.env.constant(sym, binding);
         }
@@ -1689,6 +1698,11 @@ impl Machine<'_> {
         fraction: i64,
         range: Option<Ranged>,
     ) -> (Option<Scaled>, u8) {
+        // The integer part's form holds on in `sp` and `pt`, where the digits are all (tex.web § 458).
+        let lin = self
+            .abs_lin
+            .take()
+            .filter(|(g, _)| fraction == 0 && range.is_some_and(|(r, f, p)| r == *g && f == (0, 0) && !p));
         if inf && self.scan_keyword("fil") {
             let mut order = 1;
             while self.scan_keyword("l") {
@@ -1712,6 +1726,11 @@ impl Machine<'_> {
                     // A known factor (at least zero, its sign attached after) times an
                     // interval: monotone, so the interval is that of the ends' products.
                     let abs = self.abs.take().filter(|_| value.is_none() && kind == RegKind::Dimen);
+                    // A whole factor times the unit's form, where nothing overflows (tex.web § 455 `nx_plus_y`).
+                    let unit_lin = self.abs_lin.take().filter(|(g, _)| fraction == 0 && abs == Some(*g));
+                    self.abs_lin = unit_lin.zip(integer).and_then(|((g, l), n)| {
+                        Some((Num::range(g.lo.checked_mul(n)?, g.hi.checked_mul(n)?), l.scale(n)?))
+                    });
                     self.abs = abs.and_then(|num| {
                         let n = integer?;
                         // An end too large is an error (\maxdimen), which is not monotone: then any.
@@ -1834,6 +1853,7 @@ impl Machine<'_> {
             integer.and_then(|n| conv(n, fraction))
         } else if !pt && self.scan_keyword("sp") {
             self.set_ranged(range, |n, _| Some(n));
+            self.abs_lin = lin.zip(range).map(|((_, l), (r, ..))| (Num::range(r.lo, r.hi), l));
             integer
         } else {
             // `pt`, or "Illegal unit of measure (pt inserted)" (tex.web § 459).
@@ -1841,6 +1861,9 @@ impl Machine<'_> {
                 self.illegal_unit("pt");
             }
             self.set_ranged(range, |n, f| Some(attach_fraction(n, f)));
+            self.abs_lin = lin.zip(range).and_then(|((_, l), (r, ..))| {
+                Some((Num::range(r.lo.checked_mul(UNIT)?, r.hi.checked_mul(UNIT)?), l.scale(UNIT)?))
+            });
             integer.map(|n| attach_fraction(n, fraction))
         };
         self.scan_optional_x_space();
@@ -2173,6 +2196,8 @@ impl Machine<'_> {
             na_x: Option<crate::engine::value::Exacts>,
             ef: Form,
             tf: Form,
+            el: Option<Lin>,
+            tl: Option<Lin>,
         }
         let level = |k: RegKind| match k {
             RegKind::Count => 0,
@@ -2187,17 +2212,19 @@ impl Machine<'_> {
         let mut err = (false, false);
         let mut unknown = false;
         let zero = Glue::default();
-        let (e, ea, ea_x, ef) = 'restart: loop {
+        let (e, ea, ea_x, ef, el) = 'restart: loop {
             let (mut r, mut e, mut s, mut t, mut n) = (ExprOp::None, zero, ExprOp::None, zero, 0i64);
             let (mut ea, mut ta, mut na) = (Num::exact(0), Num::exact(0), Num::exact(0));
             let (mut ea_x, mut ta_x, mut na_x) =
                 (Some(smallvec::smallvec![0i64]), Some(smallvec::smallvec![0i64]), Some(smallvec::smallvec![0i64]));
             let (mut ef, mut tf) = (Form::None, Form::None);
+            // The exact forms over atoms ([`Lin`]), where nothing rounds.
+            let (mut el, mut tl): (Option<Lin>, Option<Lin>) = (None, None);
             'next: loop {
                 let o_level = if s == ExprOp::None { l } else { RegKind::Count };
-                let Some(token) = self.next_non_blank_x_token() else { break 'restart (e, ea, ea_x, Form::None) };
+                let Some(token) = self.next_non_blank_x_token() else { break 'restart (e, ea, ea_x, Form::None, None) };
                 if token.is_char('(') && token.is_cat(Catcode::Other) {
-                    stack.push(Frame { l, s, r, e, t, n, ea, ta, na, ea_x, ta_x, na_x, ef, tf });
+                    stack.push(Frame { l, s, r, e, t, n, ea, ta, na, ea_x, ta_x, na_x, ef, tf, el, tl });
                     l = o_level;
                     continue 'restart;
                 }
@@ -2226,6 +2253,8 @@ impl Machine<'_> {
                     Some(g) => Num::exact(g.width),
                     None => self.abs.take().unwrap_or_else(|| Num::range(WORD_MIN, WORD_MAX)),
                 };
+                let lin = self.scanned_form(f.map(|g| g.width), Some(fa));
+                let mut fl = lin.filter(|_| matches!(o_level, RegKind::Count | RegKind::Dimen));
 
                 // One unknown read twice is one value: `x - (x/d)*d`.
                 let mut ff = match self.abs_from {
@@ -2307,6 +2336,7 @@ impl Machine<'_> {
                         ExprOp::None => {
                             t = if lv >= 2 && o != ExprOp::None { normalize_glue(f) } else { f };
                             tf = ff;
+                            tl = fl;
                             ta = fa;
                             ta_x = fa_x.clone();
                         }
@@ -2321,6 +2351,11 @@ impl Machine<'_> {
                                 (Form::Quot(x, c, d, y), _) if exact(&fa) == Some(d) => Form::Rem(x, c, d, y),
                                 (_, Form::Quot(x, c, d, y)) if exact(&ta) == Some(d) => Form::Rem(x, c, d, y),
                                 _ => Form::None,
+                            };
+                            tl = match (exact(&fa), exact(&ta)) {
+                                (Some(k), _) => tl.and_then(|l| l.scale(k)),
+                                (_, Some(k)) => fl.and_then(|l| l.scale(k)),
+                                _ => None,
                             };
                             t = each(t, &mut |x| num_error(mult_and_add(x, f.width, 0, max)));
                             (ta, ta_x) = step(
@@ -2339,6 +2374,7 @@ impl Machine<'_> {
                                 (Form::Lin(x, c), Some(d)) if d != 0 => Form::Quot(x, c, d, (ta.lo, ta.hi)),
                                 _ => Form::None,
                             };
+                            tl = exact(&fa).and_then(|d| tl?.divide(d));
                             t = each(t, &mut |x| num_error(quotient(x, f.width)));
                             (ta, ta_x) = step(
                                 &[&ta, &fa],
@@ -2353,6 +2389,7 @@ impl Machine<'_> {
                         }
                         ExprOp::Scale => {
                             tf = Form::None;
+                            tl = exact(&na).zip(exact(&fa)).and_then(|(n, d)| tl?.scale(n)?.divide(d));
                             t = each(t, &mut |x| num_error(fract(x, n, f.width, max)));
                             (ta, ta_x) = step(
                                 &[&ta, &na, &fa],
@@ -2376,11 +2413,13 @@ impl Machine<'_> {
                         if r == ExprOp::None {
                             e = t;
                             ef = tf;
+                            el = tl;
                             ea = ta;
                             ea_x = ta_x.clone();
                         } else {
                             // The plain `+` or `-` of two exact values; `None` past an `i64`.
                             let op = |a: i64, b: i64| if sub { a.checked_sub(b) } else { a.checked_add(b) };
+                            el = el.zip(tl).and_then(|(a, b)| a.add(&b, if sub { -1 } else { 1 }));
                             // `x + c1 - round((x + c)/d)*d` is `c1 - c` plus
                             // the remainder `r` of rounding `y = x + c`.
                             let bound = match (ef, tf) {
@@ -2436,12 +2475,13 @@ impl Machine<'_> {
                     if o != ExprOp::None {
                         continue 'next;
                     }
-                    let Some(saved) = stack.pop() else { break 'restart (e, self.as_now(ef, ea), ea_x, ef) };
+                    let Some(saved) = stack.pop() else { break 'restart (e, self.as_now(ef, ea), ea_x, ef, el) };
                     f = e;
                     fa = ea;
                     fa_x = ea_x;
                     ff = ef;
-                    Frame { l, s, r, e, t, n, ea, ta, na, ea_x, ta_x, na_x, ef, tf } = saved;
+                    fl = el;
+                    Frame { l, s, r, e, t, n, ea, ta, na, ea_x, ta_x, na_x, ef, tf, el, tl } = saved;
                     continue 'found;
                 }
             }
@@ -2484,6 +2524,10 @@ impl Machine<'_> {
         let zero = Value::from_num(quantity, Num::exact(0));
         if err.1 {
             return zero;
+        }
+        // No overflow: the whole is its form.
+        if let Some(l) = el.filter(|l| !arith && !err.0 && (ea_x.is_none() || l.value().is_some())) {
+            return Value::with_form(quantity, ea, Some(l));
         }
         let value = match ea_x {
             Some(members) => members

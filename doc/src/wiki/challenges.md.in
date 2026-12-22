@@ -91,10 +91,7 @@ Without a model of it, every float may land here or later, and every breakable b
 
 {{example: doc/src/wiki/challenges/04-typesetting.tex}}
 
-**What SaTeX does.** Typesetting is modelled only as far as a decision reads it. Relations between values matter here: [octagons](https://doi.org/10.1007/s10990-006-8609-1) and zonotopes keep that a dimension minus itself is zero, where intervals forget it. Intervals therefore let impossible arms survive, and paths multiply, as pgf's math shows.
-
-
-{{example: doc/src/wiki/challenges/r6-relational.tex}}
+**What SaTeX does.** Typesetting is modelled only as far as a decision reads it. Box sizes are intervals, so a test that compares two of them may keep both arms.
 
 **Where the model stands.**
 The line breaker follows tex.web (§§ 813-890) for a paragraph whose items, metrics and parameters are known.
@@ -131,6 +128,12 @@ One unknown spreads: forks multiply, and arms with different code cannot be join
 
 
 {{example: doc/src/wiki/challenges/r3-choice.tex}}
+
+**Unknowns keep their relations.** A random number is unknown, but it is one number.
+SaTeX keeps a count or dimension as that unknown times a factor plus a constant, as long as TeX's arithmetic is exact.
+So a value minus itself is 0, and the test below takes one arm, as pdflatex does.
+
+{{example: doc/src/wiki/challenges/r6-relational.tex}}
 
 **Unknown must stay cheap.** An unknown value must not cost more than a known one.
 Library code reads text one token at a time. pgfmath reads a number digit by digit, expl3 breaks a message into lines by counting its characters, and LaTeX's output routine reads every mark.

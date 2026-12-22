@@ -443,7 +443,7 @@ impl Dim {
     pub fn of(value: &Value) -> Dim {
         match value {
             Value::Dimen(d) => Dim::exact(*d),
-            Value::Num { quantity: crate::engine::value::Quantity::Dimen, num } => Dim::range(num.lo, num.hi),
+            Value::Num { quantity: crate::engine::value::Quantity::Dimen, num, .. } => Dim::range(num.lo, num.hi),
             _ => Dim::ANY,
         }
     }
@@ -2289,7 +2289,7 @@ impl Machine<'_> {
         let n = n?;
         match self.box_fact_slot(n, which) {
             Value::Dimen(d) => Some(Dim::exact(d)),
-            Value::Num { quantity: crate::engine::value::Quantity::Dimen, num } => Some(Dim::range(num.lo, num.hi)),
+            Value::Num { quantity: crate::engine::value::Quantity::Dimen, num, .. } => Some(Dim::range(num.lo, num.hi)),
             _ => None,
         }
     }

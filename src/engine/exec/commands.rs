@@ -377,16 +377,17 @@ impl Machine<'_> {
             P::Write => self.write_stream(span),
             P::Expr(kind) => {
                 let value = self.scan_expr(kind, span);
-                let tokens =
-                    match value {
-                        Value::Num { quantity: crate::engine::value::Quantity::Int, num } => self.digits_in(num, span),
-                        Value::Num { .. } => vec![self.unknown_text(
+                let tokens = match value {
+                    Value::Num { quantity: crate::engine::value::Quantity::Int, num, .. } => self.digits_in(num, span),
+                    Value::Num { .. } => {
+                        vec![self.unknown_text(
                             Unk::Class(TextClass::NUMBER.union(TextClass::LETTER), true, None, &[]),
                             span,
-                        )],
-                        Value::Unknown => vec![self.unknown_text(Unk::Any, span)],
-                        value => self.text_tokens(&value.render(), span),
-                    };
+                        )]
+                    }
+                    Value::Unknown => vec![self.unknown_text(Unk::Any, span)],
+                    value => self.text_tokens(&value.render(), span),
+                };
                 self.unread_all(&tokens);
             }
             P::OpenIn => self.open_in(by, span),

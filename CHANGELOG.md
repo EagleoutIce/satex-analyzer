@@ -91,6 +91,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Learned effects.** A call cut short keeps a value from earlier calls only where it read what they read, which ends false "Extra alignment tab" errors in a second longtable.
 - `fix` **Missing packages.** A package that is not installed is an error also where SaTeX names a near or installable one.
 - `fix` **Command line slips.** Columns count characters in every format, line formats lint every root, and `--explain c015` gets an answer.
+- `feat` **Linear numbers.** Numbers are linear forms over unknowns, so a value minus itself is zero and its test takes one arm.
 
 ### Editors
 
