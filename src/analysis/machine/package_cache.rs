@@ -1220,7 +1220,8 @@ struct Marks {
     quantities: usize,
     text: usize,
     ends: [usize; 4],
-    metadata: usize,
+    /// The fields before the load: a load replaces a field (`record_metadata`), so it can shrink the list.
+    metadata: Vec<Metadata>,
     files: usize,
     children: usize,
     steps: u64,
@@ -3853,7 +3854,11 @@ impl Machine<'_> {
             self.gaps.insert((leak(code), *sym));
         }
         for (field, text, source) in &st.metadata {
-            self.out.metadata.push(Metadata { field: leak(field), text: text.clone(), source: source.clone() });
+            let field = leak(field);
+            self.out.metadata.retain(|entry| entry.field != field);
+            if !text.is_empty() {
+                self.out.metadata.push(Metadata { field, text: text.clone(), source: source.clone() });
+            }
         }
         for &name in &st.name_reads {
             let name = self.out.interner.name(name).to_string();
@@ -4130,7 +4135,7 @@ impl Machine<'_> {
             quantities: self.out.facts.quantities.len(),
             text: self.out.facts.text.len() + self.out.facts.text.marks(),
             ends: ends(&self.out.facts.text),
-            metadata: self.out.metadata.len(),
+            metadata: self.out.metadata.clone(),
             files: self.out.files.len(),
             children: rec.log.children.len(),
             steps: self.out.steps,
@@ -5212,10 +5217,7 @@ impl Machine<'_> {
             color_stack,
             facts: self.facts_added(&before.facts, &m, site)?,
             diagnostics,
-            metadata: self.out.metadata[m.metadata..]
-                .iter()
-                .map(|x| (x.field.to_string(), x.text.clone(), x.source.clone()))
-                .collect(),
+            metadata: metadata_changes(&m.metadata, &self.out.metadata),
             name_reads: match rec.kind {
                 LoadKind::Input => Vec::new(),
                 _ => self.name_reads.list.iter_from(m.name_reads).map(|r| r.name()).collect(),
@@ -6090,4 +6092,24 @@ mod tests {
         assert!(served > 0 && read == 0, "{served} served, {read} read");
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// The fields a load set or cleared, as `(field, text, source)`; an empty text clears the field.
+fn metadata_changes(before: &[Metadata], after: &[Metadata]) -> Vec<(String, String, String)> {
+    let of = |list: &[Metadata], field: &str| {
+        list.iter().rfind(|x| x.field == field).map(|x| (x.text.clone(), x.source.clone()))
+    };
+    let mut fields: Vec<&str> = before.iter().chain(after).map(|x| x.field).collect();
+    fields.sort_unstable();
+    fields.dedup();
+    fields
+        .into_iter()
+        .filter_map(|field| {
+            let now = of(after, field);
+            (now != of(before, field)).then(|| {
+                let (text, source) = now.unwrap_or_default();
+                (field.to_string(), text, source)
+            })
+        })
+        .collect()
 }

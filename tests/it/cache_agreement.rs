@@ -927,3 +927,24 @@ fn a_kernel_is_the_same_under_every_limit_of_the_document() {
     assert_eq!(codes(&after), codes(&alone));
     let _ = (std::fs::remove_dir_all(shared), std::fs::remove_dir_all(fresh));
 }
+
+/// A package that clears a title field the document set before it (`\gdef\@title{}`) shrinks the run's
+/// metadata while its load is recorded. Pins: the recording sliced the list from its length at the load's
+/// start, so a CI template mutant panicked "index 2 out of range for slice of length 1"; a replay must also
+/// clear the field, not keep the document's old title.
+#[test]
+fn a_load_that_clears_a_title_field_replays_alike() {
+    if !installed() {
+        return;
+    }
+    const DOC: &str = "\\documentclass{article}\n\\title{A}\\author{B}\n\\usepackage{cleared}\n\\begin{document}\nx\n\\end{document}\n";
+    let dir = seeded("metadata-cleared");
+    std::fs::write(dir.join("cleared.sty"), "\\gdef\\@title{}\n").expect("cleared.sty");
+    let fields = |a: &Analysis| a.metadata.iter().map(|m| format!("{}={}", m.field, m.text)).collect::<Vec<_>>();
+    let cold = run(&dir, DOC);
+    let warm = run(&dir, DOC);
+    // the run catches the panic and stops with this finding, so the fields alone would agree
+    assert_eq!((count_of(&cold, "internal-error"), count_of(&warm, "internal-error")), (0, 0));
+    assert_eq!(fields(&cold), ["author=B"], "cold");
+    assert_eq!(fields(&cold), fields(&warm), "warm replay");
+}
