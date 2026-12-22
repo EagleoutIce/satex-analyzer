@@ -744,17 +744,32 @@ fn lookups(table: &LayoutTable, on: &HashMap<Tag, On>, script: Option<Tag>, lang
 
 /// The characters a TECkit mapping source (`⟨name⟩.map`) may replace: those left of `>`.
 pub fn mapping_inputs(source: &str) -> Option<Vec<u32>> {
+    Some(mapping_pairs(source)?.into_iter().flat_map(|(from, _)| from).collect())
+}
+
+/// A TECkit mapping source's rules, each run of characters left of `>` with what replaces it.
+pub fn mapping_pairs(source: &str) -> Option<Vec<(Vec<u32>, Vec<u32>)>> {
+    let codes = |side: &str| -> Option<Vec<u32>> {
+        let words = side.split_whitespace().filter(|w| !matches!(*w, "<" | ">"));
+        // Classes, contexts and byte passes reach what is not followed.
+        words.map(|w| u32::from_str_radix(w.strip_prefix("U+")?, 16).ok()).collect()
+    };
     let mut out = Vec::new();
     for line in source.lines().map(|l| l.split(';').next().unwrap_or("")) {
-        let Some((lhs, _)) = line.split_once('>') else { continue };
-        for word in lhs.split_whitespace() {
-            if let Some(hex) = word.strip_prefix("U+") {
-                out.push(u32::from_str_radix(hex, 16).ok()?);
-            } else if word != "<" {
-                // Classes, contexts and byte passes reach what is not followed.
-                return None;
-            }
-        }
+        let Some((lhs, rhs)) = line.split_once('>') else { continue };
+        out.push((codes(lhs)?, codes(rhs)?));
     }
     Some(out)
+}
+
+/// The TECkit mapping a native font's name asks for: `mapping=⟨name⟩`, or `tex-text` for
+/// luaotfload's TeX ligatures and replacements (`+tlig`).
+pub fn font_mapping(name: &str) -> Option<&str> {
+    let features = name.rsplit_once(']').map_or(name, |(_, f)| f).split_once(':')?.1;
+    features.split([';', ',']).map(str::trim).find_map(|item| match item.split_once('=') {
+        Some(("mapping", m)) => Some(m.trim()),
+        Some(("tlig" | "trep", "yes" | "true")) => Some("tex-text"),
+        None if matches!(item, "+tlig" | "tlig" | "+trep" | "trep") => Some("tex-text"),
+        _ => None,
+    })
 }

@@ -481,10 +481,15 @@ fn a_written_umlaut_stands_in_the_file_as_itself() {
 
 /// The paragraphs `satex query typeset` shows for `body`, marks and trailing space aside.
 fn typeset(tag: &str, preamble: &str, body: &str) -> Vec<String> {
+    typeset_by(tag, &[], preamble, body)
+}
+
+/// [`typeset`] with settings (`--set engine=luatex`).
+fn typeset_by(tag: &str, set: &[&str], preamble: &str, body: &str) -> Vec<String> {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(tag));
     std::fs::write(dir.join("main.tex"), latex(preamble, body)).unwrap();
     let args = ["query", "typeset", "--format", "json", "-f", "main.tex"];
-    let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();
+    let out = crate::support::satex().args(args).args(set).current_dir(&dir).output().unwrap();
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
     let paragraphs = rows.iter().filter(|r| r["kind"] == "paragraph");
     paragraphs.map(|r| r["detail"].as_str().unwrap().trim().replace('·', "")).collect()
@@ -567,4 +572,38 @@ fn a_text_symbol_reached_by_a_built_name_is_set() {
     let body = "A\\textendash B, \\textquotedblleft q\\textquotedblright.";
     let got = typeset("built-symbol", "\\usepackage[T1]{fontenc}\\usepackage{hyperref}", body);
     assert_eq!(got, ["A–B, “q”."], "{got:?}");
+}
+
+/// Intuition: LaTeX's Unicode fonts ask for TeX's ligatures as a font feature (`+tlig`, `mapping=tex-text`), not
+/// through TFM ligature tables. Read without it, every LuaLaTeX and XeLaTeX document showed ``` ``x'' ``` and `--` where the
+/// engines set quotes and dashes. Pins `A “x” – y ’s—z` under both.
+#[test]
+fn a_unicode_font_sets_tex_ligatures() {
+    if !installed() {
+        return;
+    }
+    for engine in ["luatex", "xetex"] {
+        let set = format!("engine={engine}");
+        let got = typeset_by(&format!("edge-tlig-{engine}"), &["--set", &set], "", "A ``x'' -- y 's---z");
+        assert_eq!(got, ["A “x” – y ’s—z"], "{engine}");
+    }
+}
+
+/// Intuition: text the run cannot know (a token list of unknown content) still stands on the page. Set as nothing, the
+/// paragraph read as sure text with the hole silently gone. Pins `A [⟨?⟩] B` under pdfTeX and LuaTeX, where both gave
+/// `A [] B`, and that the hole may be empty: it covers `A [] B` as well as `A [xy] B`.
+#[test]
+fn unknown_text_is_a_hole_not_nothing() {
+    if !installed() {
+        return;
+    }
+    let pre = "\\ifdefined\\pdfuniformdeviate\\else\\let\\pdfuniformdeviate\\uniformdeviate\\fi\n";
+    let body = "A [\\the\\toks\\pdfuniformdeviate 9] B";
+    for engine in ["pdftex", "luatex"] {
+        let set = format!("engine={engine}");
+        assert_eq!(typeset_by(&format!("edge-hole-{engine}"), &["--set", &set], pre, body), ["A [⟨?⟩] B"], "{engine}");
+    }
+    for engine_set in ["A [] B", "A [xy] B"] {
+        assert_eq!(satex::queries::query::typeset_verdict("A [⟨?⟩] B", engine_set), "covers", "{engine_set}");
+    }
 }

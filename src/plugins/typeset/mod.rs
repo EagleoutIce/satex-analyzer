@@ -205,7 +205,7 @@ impl<'a> Fonts<'a> {
         self.read
             .entry(font)
             .or_insert_with(|| {
-                let used = analysis.fonts.get(&u32::from(font))?;
+                let used = analysis.fonts.get(&u32::from(font)).filter(|u| !u.native)?;
                 let path = crate::engine::tfm::locate(base, &analysis.distribution.roots, &used.name, "tfm")?;
                 Some((crate::engine::tfm::load(&path)?, used.size))
             })

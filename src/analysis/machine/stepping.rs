@@ -300,14 +300,7 @@ impl<'a> Machine<'a> {
                     self.unread(Token::new(Tok::Chr(c, Catcode::Active), token.span));
                 } else if !self.horizontal_material(token) {
                     if let Some(c) = self.typeset_code(token) {
-                        let at = self.out.facts.text.at.len() as u32;
-                        self.note_char(c, token.span);
-                        // the values a spelled number stands for, when not one
-                        let num = token.cs().and_then(|s| self.typed_digits_of(s)).filter(|n| n.lo < n.hi);
-                        let text = &mut self.out.facts.text;
-                        if let Some(num) = num.filter(|_| text.at.len() as u32 > at) {
-                            text.numbers.push((at, num));
-                        }
+                        self.note_token(c, token);
                     }
                     match (self.digit_chars(token), self.typeset_code(token)) {
                         (Some((c, count)), _) => self.append_chars(c, count),
@@ -318,9 +311,12 @@ impl<'a> Machine<'a> {
             }
             // A command whose meaning is unknown may do anything to the mode.
             None if token.cs().is_some_and(|sym| matches!(self.env.meaning(sym), Meaning::Unknown)) => {
+                let digits = self.digit_chars(token);
+                // What it sets is unknown, perhaps nothing: a hole in the text, never no text.
+                self.note_token(digits.map_or(u32::from(crate::engine::tex::UNKNOWN_ANY), |d| d.0), token);
                 // Number text in a paragraph or a box is only characters (§ 1034).
                 if self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL)
-                    && let Some((c, count)) = self.digit_chars(token)
+                    && let Some((c, count)) = digits
                 {
                     return self.append_chars(c, count);
                 }
@@ -338,6 +334,18 @@ impl<'a> Machine<'a> {
                 crate::analysis::observe::text_break(self);
                 self.end_word()
             }
+        }
+    }
+
+    /// Character `c` of `token` in the typeset text, with the values a spelled number stands for,
+    /// when not one.
+    fn note_token(&mut self, c: u32, token: Token) {
+        let at = self.out.facts.text.at.len() as u32;
+        self.note_char(c, token.span);
+        let num = token.cs().and_then(|s| self.typed_digits_of(s)).filter(|n| n.lo < n.hi);
+        let text = &mut self.out.facts.text;
+        if let Some(num) = num.filter(|_| text.at.len() as u32 > at) {
+            text.numbers.push((at, num));
         }
     }
 

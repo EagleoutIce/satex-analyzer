@@ -1708,16 +1708,16 @@ impl Machine<'_> {
     }
 
     /// The fonts the run loaded, by their number, with TFM name and load size
-    /// (tex.web § 1257). A native XeTeX font has no TFM and is left out.
+    /// (tex.web § 1257).
     pub(crate) fn collect_fonts(&mut self) {
         let fonts = std::iter::once(0).chain(self.fonts_loaded());
         self.out.fonts = fonts
             .collect::<Vec<_>>()
             .into_iter()
             .filter_map(|id| {
-                let tfm = id == 0 || self.font_native(id) == Some(false);
-                let used = crate::analysis::machine::FontUse { name: self.font_name(id)?, size: self.font_size(id)? };
-                tfm.then_some((id, used))
+                let native = id != 0 && self.font_native(id) != Some(false);
+                let (name, size) = (self.font_name(id)?, self.font_size(id)?);
+                Some((id, crate::analysis::machine::FontUse { name, size, native }))
             })
             .collect();
     }

@@ -1419,12 +1419,46 @@ fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
     }
     let mut seq: Vec<String> = out.clone();
     let mut held: Option<(usize, u32)> = None;
+    // A native font's TECkit mapping (`tex-text`): its runs of characters and what replaces each.
+    let base = crate::project::paths::dir_of(std::path::Path::new(analysis.file_name(analysis.main_file)));
+    let mut maps: HashMap<String, Option<HashMap<String, String>>> = HashMap::default();
+    let mut map_of = |font: u16| {
+        let name = crate::engine::native::font_mapping(&analysis.fonts.get(&u32::from(font))?.name)?.to_string();
+        let roots = &analysis.distribution.roots;
+        maps.entry(name)
+            .or_insert_with_key(|m| {
+                let path = crate::engine::tfm::locate(&base, roots, m, "map")?;
+                let pairs = crate::engine::native::mapping_pairs(&std::fs::read_to_string(path).ok()?)?;
+                let spell = |s: Vec<u32>| s.into_iter().filter_map(char::from_u32).collect::<String>();
+                Some(pairs.into_iter().map(|(from, to)| (spell(from), spell(to))).collect())
+            })
+            .clone()
+    };
+    let mut mapped: HashMap<u16, Option<HashMap<String, String>>> = HashMap::default();
     for (i, (c, spot)) in text.chars.chars().zip(&text.at).enumerate() {
         let state = analysis.font_states.get(usize::from(spot.font_state)).map_or(0, |s| s.font);
         let joined = held.filter(|&(j, _)| {
             let prev = &text.at[j];
             prev.font_state == spot.font_state && prev.certain && spot.certain && !spot.broken
         });
+        // The mapping replaces the longest run it names; a run it only begins stays as it is.
+        if let Some(map) = mapped.entry(state).or_insert_with(|| map_of(state)) {
+            let run = joined.map(|(j, _)| format!("{}{c}", seq[j]));
+            match (joined, run) {
+                (Some((j, _)), Some(run)) if run.chars().count() > 1 && map.keys().any(|k| k.starts_with(&run)) => {
+                    out[j] = map.get(&run).cloned().unwrap_or_else(|| run.clone());
+                    seq[j] = run;
+                    out[i].clear();
+                }
+                _ => {
+                    if let Some(to) = map.get(&seq[i]) {
+                        out[i] = to.clone();
+                    }
+                    held = Some((i, c as u32));
+                }
+            }
+            continue;
+        }
         if let Some((j, left)) = joined
             && let Some((metrics, size)) = fonts.metrics(state)
             && let Some(crate::engine::tfm::LigKern::Lig { op: 0, char }) = metrics.lig_kern(left, c as u32, size)
@@ -2231,13 +2265,12 @@ pub fn pair_paragraphs(computed: &[(String, bool)], set: &[String]) -> Vec<(Stri
 /// whitespace aside: `equal`, `covers` (the engine's text is one of the
 /// choices, so sound), or `DIFFERS` (unsound).
 pub fn typeset_verdict(computed: &str, typeset: &str) -> &'static str {
-    // unknown text, or a number of several values ([`crate::analysis::facts::Text::unknown_at`])
-    let unknown =
-        regex::Regex::new(r"⟨(?:\?|any number|-?\d+ (?:or more|or less|or -?\d+|to -?\d+))⟩").expect("a pattern");
+    // a number of several values, or unknown text ([`crate::analysis::facts::Text::unknown_at`])
+    let number = regex::Regex::new(r"⟨(?:any number|-?\d+ (?:or more|or less|or -?\d+|to -?\d+))⟩").expect("a pattern");
     // Rules are drawn, not characters an engine's log lists.
     let squeeze = |s: &str| {
-        unknown
-            .replace_all(s, "\u{10FFFF}")
+        number
+            .replace_all(&s.replace("⟨?⟩", "\u{10FFFA}"), "\u{10FFFF}")
             .chars()
             .filter(|c| !c.is_whitespace() && !matches!(c, '│' | '―' | '▬'))
             .collect::<String>()
@@ -2260,6 +2293,8 @@ pub fn typeset_verdict(computed: &str, typeset: &str) -> &'static str {
             '}' => pattern.push(')'),
             '⟧' => pattern.push_str(")?"),
             crate::engine::tex::UNKNOWN_CHAR => pattern.push_str(".+?"),
+            // unknown text may be none (`\romannumeral 0`, an empty list)
+            crate::engine::tex::UNKNOWN_ANY => pattern.push_str(".*?"),
             '…' => pattern.push('+'),
             '·' => pattern.push_str("-?"),
             c => pattern.push_str(&regex::escape(&c.to_string())),

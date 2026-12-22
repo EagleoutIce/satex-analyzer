@@ -362,11 +362,14 @@ pub(crate) struct FontWatch {
     pub(crate) pick: Option<(Sym, Sym, Sym)>,
 }
 
-/// A font `\font` loaded: its TFM name and size (tex.web § 1257), which locate its metrics.
+/// A font `\font` loaded: its name and size (tex.web § 1257), which locate a TFM's metrics.
 #[derive(PartialEq, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FontUse {
     pub name: String,
     pub size: crate::engine::value::Scaled,
+    /// A native font (XeTeX's, luaotfload's) has no TFM: its name carries its features.
+    #[serde(default)]
+    pub native: bool,
 }
 
 /// Set by `--stats`: the run then counts its work per source line.
