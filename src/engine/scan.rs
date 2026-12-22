@@ -802,8 +802,8 @@ impl Machine<'_> {
             && self.split_one_of_refining(token)
     }
 
-    /// Whether TeX would read `text` as satex has it: no unknown name, untyped
-    /// digits or character. Typed digits read as their interval.
+    /// Whether TeX would read `text` as satex has it: no unknown name or character but digits. Typed
+    /// digits read as their interval, unknown digit characters as the scan reads them on any path.
     fn exact_text(&self, text: &[Token]) -> bool {
         // A worklist, not recursion: one-of texts nest to any depth, each seen once.
         let mut work: Vec<std::rc::Rc<[Token]>> = vec![std::rc::Rc::from(text)];
@@ -811,7 +811,10 @@ impl Machine<'_> {
         while let Some(text) = work.pop() {
             for t in text.iter() {
                 let exact = match t.tok {
-                    Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
+                    Tok::Chr(c, _) => {
+                        !crate::engine::tex::is_unknown_char(c)
+                            || matches!(c, crate::engine::tex::UNKNOWN_DIGIT | crate::engine::tex::UNKNOWN_NONZERO)
+                    }
                     Tok::Cs(sym) if let Some(texts) = self.one_of_members(*t) => {
                         if seen.insert(sym) {
                             work.extend(texts);

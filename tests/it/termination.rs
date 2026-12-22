@@ -1010,6 +1010,22 @@ mod convergence {
         assert!(crate::support::undefined(&a, "Wide"), "a result left its interval");
     }
 
+    /// (2a'') A printed dimension handed to `\pgfmathsetlength` keeps its bound. pgfmath reads the fraction one
+    /// digit at a time, so its arms hold the number at several lengths and join to one of several texts, each
+    /// with unknown digits after the point.
+    /// Bug: a number scan parted only texts it could read exactly, so `\pgfmath@dimen=<one of them>pt` was any
+    /// dimension. Every coordinate tikz computes from a length of unknown value then lost its bound, and pgf's
+    /// rounded corners raised a false "divide by zero".
+    #[test]
+    fn a_printed_dimension_keeps_its_bound_through_pgfmathsetlength() {
+        // `\src` is in 10pt..29pt.
+        let body = r"\newdimen\src \newdimen\mine \src=\dimexpr 10pt+\pdfuniformdeviate 20pt\relax
+\pgfmathsetlength\mine{\the\src}
+\ifdim\mine<10pt \gdef\Wide{}\fi \ifdim\mine>30pt \gdef\Wide{}\fi";
+        let Some(a) = latex("pgfmath-printed-dimen", &document("\\usepackage{tikz}", body), |_| {}) else { return };
+        assert!(crate::support::undefined(&a, "Wide"), "the length left its interval");
+    }
+
     /// (2b) A mix percentage of typed digits (5..9). xcolor sanitizes the spec with `\meaning`
     /// (`\XC@edef`), which must give the typed digits back as they are: category 12 (tex.web § 465).
     /// Bug (2026-11-17, p1c): `\meaning` printed them as typed text of no bound, the percentage
