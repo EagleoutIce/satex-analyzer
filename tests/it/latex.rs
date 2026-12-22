@@ -6508,6 +6508,60 @@ fn runs_on_one_argument_teach_nothing() {
     assert_eq!(learned(&analysis), 0);
 }
 
+/// Intuition: two runs that left a name the same show a constant only for the inputs they shared. Here the
+/// walker copies a state macro: after the state changed, the copy the runs agreed on is not this call's.
+/// Bug pinned: the learned effect kept the runs' value (`A`), so TeX's arm (`B`) was lost without a word.
+#[test]
+fn a_value_the_runs_agree_on_is_not_kept_where_what_they_read_differs() {
+    if !installed() {
+        return;
+    }
+    let walker = WALKER.replace(r"\def\walk@end{", r"\def\walk@end{\global\let\saved\state");
+    let analysis = analyze(&format!(
+        r"{walker}\def\state{{A}}\def\stateB{{B}}\relax\walk{{12}}\walk{{345}}
+\def\state{{B}}\walk{{\the\wd0}}\ifx\saved\stateB\gdef\IsB{{}}\fi
+\end{{document}}"
+    ));
+    assert_eq!(learned(&analysis), 1);
+    assert!(!undefined(&analysis, "IsB"), "the arm TeX takes is lost");
+}
+
+/// Intuition: longtable keeps each table's row of column widths in `\LT@save@row`, which a chunk's end reads and
+/// rewrites. Bug pinned: a chunk cut in the second table was given the first table's row, eleven cells for six
+/// columns, and every later chunk raised "Extra alignment tab". pdflatex raises nothing.
+#[test]
+fn a_second_longtable_does_not_get_the_first_ones_row() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"\documentclass{article}
+\usepackage{longtable,array}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\begin{document}
+\begin{longtable}{P{2.5cm}|*{10}{C{0.3cm}}@{\hspace{3cm}}}
+\hline
+\endfirsthead
+a & b & c & d & e & f & g & h & i & j & k \\
+\endhead
+\end{longtable}
+\begin{longtable}{|P{3cm}|*{5}{C{1.5cm}|}}
+a & b & c & d & e & f \\ \hline
+\endfirsthead
+\hline
+\endhead
+\hline \multicolumn{6}{|r|}{{Continued}} \\ \hline
+\endfoot
+\endlastfoot
+x &  & X &  &  &  \\
+\end{longtable}
+\end{document}",
+    );
+    let tabs: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.message.contains("alignment tab")).collect();
+    assert!(tabs.is_empty(), "{tabs:?}");
+}
+
 /// A macro that writes text has no type its value could widen to: its real run
 /// forks and keeps both arms, however many runs came before. The learned
 /// effect here would be the one arm the known runs took, unsound.

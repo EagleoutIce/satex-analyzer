@@ -7,6 +7,7 @@
 //! runs on different arguments. A later run that keeps forking
 //! (`limits.call_learn_forks`) stops and applies that effect instead, with
 //! each value widened to its type (`analysis.assume_call_learned_effect`).
+//! A value the runs left is kept only where what they read is what the call reads.
 
 use std::rc::Rc;
 
@@ -1763,11 +1764,16 @@ impl Machine<'_> {
     /// Whether a name the run read now holds another precise value. The call may then decide
     /// differently (like a note column reading the page), so the run does not describe it.
     fn reads_otherwise(&self, run: &Run) -> bool {
-        let differs = |(sym, b): &(Sym, Option<Binding>)| {
+        self.read_otherwise(run).next().is_some()
+    }
+
+    /// The names `run` read that now hold another precise value.
+    fn read_otherwise<'r>(&'r self, run: &'r Run) -> impl Iterator<Item = Sym> + 'r {
+        let differs = |(sym, b): &&(Sym, Option<Binding>)| {
             let now = self.env.slot_at(sym.0);
             now.as_ref().is_some_and(|n| !self.imprecise(n)) && !crate::engine::env::same_slot(&now, b)
         };
-        run.read_values.iter().any(differs)
+        run.read_values.iter().filter(differs).map(|v| v.0)
     }
 
     /// Whether a run on the arguments `run` describes a call on `now`: the same tokens, and for each
@@ -2081,16 +2087,23 @@ impl Machine<'_> {
         }
         // Names it read as it met them are state; the rest it wrote first.
         let loose = forked || rec.soft;
-        let syms: Vec<Sym> = writes.iter().filter(|_| loose).map(|w| w.0).collect();
+        let mut syms: Vec<Sym> = writes.iter().map(|w| w.0).collect();
+        syms.sort_unstable();
         let met = rec.reads.and_then(|from| self.env.read_before(from, rec.assigned, &syms));
-        let met = met.unwrap_or_else(|| syms.clone());
-        let outputs = syms.into_iter().filter(|s| met.binary_search(s).is_err()).collect();
+        let outputs = match &met {
+            Some(met) if loose => syms.iter().copied().filter(|s| met.binary_search(s).is_err()).collect(),
+            _ => Vec::new(),
+        };
+        // What it read and left: a call that reads other values may leave other ones ([`Self::apply_learned`]).
+        let reads = rec.reads.and_then(|from| self.env.reads_since(from, false));
+        let read_values = reads.map(|reads| self.read_values(&reads, &writes));
+        let read_values_known = read_values.is_some();
         let entry = self.runs_of(key);
         entry.runs.push(Run {
             writes,
             reads: Vec::new(),
-            read_values: Vec::new(),
-            updated: Some(Vec::new()),
+            read_values: read_values.unwrap_or_default(),
+            updated: met.filter(|_| read_values_known),
             args: rec.args.clone(),
             closes,
             peeks,
@@ -2186,7 +2199,7 @@ impl Machine<'_> {
                 w.0 = handed(w.0, self).unwrap_or(w.0);
             }
         }
-        self.apply_learned(&mine, span);
+        self.apply_learned(&mine, &rec.args, span);
         let entry = self.runs_of(key);
         entry.runs = runs;
         let reported = std::mem::replace(&mut entry.reported, true);
@@ -2274,10 +2287,30 @@ impl Machine<'_> {
 
     /// Sets each name the runs wrote to its type: number text becomes an
     /// unknown printed number, a register any value, a flag either meaning.
-    /// Names that every run left the same keep that value.
-    fn apply_learned(&mut self, runs: &[Run], span: Span) {
+    ///
+    /// A value the runs left (what they agree on, their join widened where they differ) is this call's only as
+    /// far as they showed it not to depend on what differs now: each argument and each name they read is as
+    /// they had it, or one they varied, and a name they updated holds what they left. Else it is anything of
+    /// its kind: `\LT@save@row` of an 11-column table is not the next table's row.
+    fn apply_learned(&mut self, runs: &[Run], args: &[Vec<Token>], span: Span) {
         use crate::engine::builtins::{Cond, Primitive as P};
         let typed_syms = self.typed_syms();
+        let toks = |a: &[Token], b: &[Token]| a.iter().map(|t| t.tok).eq(b.iter().map(|t| t.tok));
+        let sized = runs.iter().all(|r| r.args.len() == args.len());
+        fn read(r: &Run, sym: Sym) -> Option<&Option<Binding>> {
+            r.read_values.iter().find(|v| v.0 == sym).map(|v| &v.1)
+        }
+        // What the runs varied and still agreed on: an argument, a name not all of them read with one value.
+        let varied = |i: usize| runs.windows(2).any(|w| !toks(&w[0].args[i], &w[1].args[i]));
+        let varied_read = |sym: Sym| {
+            runs.windows(2).any(|w| match (read(&w[0], sym), read(&w[1], sym)) {
+                (Some(a), Some(b)) => !crate::engine::env::same_slot(a, b),
+                _ => true,
+            })
+        };
+        let constant = sized
+            && (0..args.len()).all(|i| varied(i) || toks(&runs[0].args[i], &args[i]))
+            && runs.iter().all(|r| self.read_otherwise(r).all(varied_read));
         for sym in Self::learned_names(runs) {
             let first = runs.iter().flat_map(|r| &r.writes).find(|w| w.0 == sym && w.1.is_some());
             let Some(first) = first.and_then(|w| w.1.clone()) else { continue };
@@ -2306,13 +2339,32 @@ impl Machine<'_> {
                 }
                 _ => first,
             };
+            // Updated from its own value, it is a run's only where it holds that value already.
+            let now = self.env.slot_at(sym.0);
+            let at_rest = |r: &Run| {
+                let left = r.writes.iter().find(|w| w.0 == sym).map(|w| &w.1);
+                r.updated
+                    .as_ref()
+                    .is_some_and(|u| !u.contains(&sym) || left.is_none_or(|l| crate::engine::env::same_slot(&now, l)))
+            };
+            let sampled = matches!(kind, Some(Written::Same | Written::Any));
+            let kept = !matches!(kind, Some(Written::Register)) && (!sampled || constant && runs.iter().all(at_rest));
             b.certain = false;
             let global = b.global;
             self.mint();
             self.env.set(sym, b, global);
-            if matches!(kind, Some(Written::Register)) {
+            if !kept {
                 let typed = crate::engine::env::typed!(self, typed_syms);
                 self.env.widen(&[sym], None, &typed);
+            }
+            if self.cfg.verbose >= 4 {
+                let (file, how) = (self.out.short_name(span.file), if kept { "kept" } else { "any" });
+                crate::util::progress::note!(
+                    "satex: call at {file}:{}:{} learned: {} {how}",
+                    span.line,
+                    span.col,
+                    self.name(sym)
+                );
             }
         }
         self.mint();
