@@ -1757,9 +1757,9 @@ fn a_printed_sign_joins_with_the_number() {
     assert!(text.contains("digits:-14..23#") && !text.contains("digits:1..14#") && text.ends_with("pt"), "{text}");
 }
 
-/// Intuition: pgfmath reads a number one character at a time, so a typed number's paths leave its
-/// digit loop at different characters. Known red: a pass still inside the number joins one past
-/// it into unknown text, which pgfmath takes for an operator: an error TeX may raise, never does.
+/// Intuition: pgfmath reads a number one character at a time, so a typed number's arms (per sign
+/// and length) leave its digit loop at different characters. Joined there to bound the paths, the
+/// parser met text no arm holds and took it for an operator: an error TeX never raises.
 #[test]
 fn pgfmath_reads_a_typed_signed_number_without_errors() {
     if !installed() {

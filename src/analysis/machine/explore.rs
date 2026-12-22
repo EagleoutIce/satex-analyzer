@@ -2486,18 +2486,24 @@ impl Machine<'_> {
         if self.scratch.split_digits.is_empty() {
             return 0;
         }
+        if self.split_digits_apart(a, b, &differing) {
+            return usize::MAX;
+        }
+        let most = differing.iter().filter_map(|sym| self.scratch.split_digits.get(sym)).copied().max().unwrap_or(0);
+        let slot = |sym: &Sym| self.name(*sym).starts_with(|c: char| c < ' ');
+        if most > 0 && differing.iter().all(slot) { most - 1 } else { most }
+    }
+
+    /// Whether the macros two paths bind apart hold different digits of a split number (a lookahead `\def`d from it):
+    /// the paths are at different stages of reading it.
+    fn split_digits_apart(&self, a: &Config, b: &Config, differing: &[Sym]) -> bool {
         let texts = |c: &Config, sym: Sym| {
             let b = c.env.changed(sym);
             let may = b.and_then(|b| b.may.as_deref()).unwrap_or_default();
             let text = b.into_iter().map(|b| &b.meaning).chain(may).filter_map(|m| m.as_macro());
             self.digits_read(text.flat_map(|m| m.replacement_text.iter()))
         };
-        if differing.iter().any(|&sym| texts(a, sym) != texts(b, sym)) {
-            return usize::MAX;
-        }
-        let most = differing.iter().filter_map(|sym| self.scratch.split_digits.get(sym)).copied().max().unwrap_or(0);
-        let slot = |sym: &Sym| self.name(*sym).starts_with(|c: char| c < ' ');
-        if most > 0 && differing.iter().all(slot) { most - 1 } else { most }
+        differing.iter().any(|&sym| texts(a, sym) != texts(b, sym))
     }
 
     /// Joins the running path with a parked one at the same place ([`partner`]).
@@ -2595,15 +2601,24 @@ impl Machine<'_> {
     /// Called when more than `alike_bound` paths wait. Joins pairs that are
     /// `alike` (same stacks, texts may differ) with their input widened
     /// ([`widen_input`]), until the count is in bounds or no pair can be
-    /// joined. Paths that are not alike keep waiting; this is reported once.
+    /// joined. Arms at different stages of reading a split number (a parser
+    /// reading it char by char) join only past the drive's path bound: joined,
+    /// the parser meets text no arm holds. Paths that are not alike keep
+    /// waiting; this is reported once.
     fn crowd(&mut self, paths: &mut Paths, fork: &Fork) {
-        let bound = self.alike_bound();
+        let (bound, hard) = (self.alike_bound(), self.path_bound());
         let span = self.position_span();
         let (mut i, before) = (0, paths.parked.len());
         while paths.parked.len() > bound && i < paths.parked.len() {
             let joined = (i + 1..paths.parked.len()).find_map(|j| {
                 let (a, b) = (&paths.parked[i], &paths.parked[j]);
                 if (a.crowded && b.crowded) || !alike(a, b) || !self.reads_alike(a, b) {
+                    return None;
+                }
+                if paths.parked.len() <= hard
+                    && !self.scratch.split_digits.is_empty()
+                    && self.split_digits_apart(a, b, &a.env.differing(&b.env, &self.env.walked))
+                {
                     return None;
                 }
                 let input = self.widen_input(&a.state.input, &b.state.input, span, false, false)?;
