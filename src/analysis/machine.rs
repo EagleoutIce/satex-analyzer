@@ -1017,8 +1017,18 @@ impl Analysis {
         let c = |n: usize| compact_count(n as u64);
         let peak = peak_memory().map_or(String::new(), |kb| format!("  {} MiB peak", kb / 1024));
         let exhausted = if self.exhausted { "  |  budget exhausted" } else { "" };
+        // the headline is the whole command; its phases add up to it with what the others leave (output)
+        let took = |lint: bool| -> f64 {
+            let phases = self.timings.phases().into_iter();
+            phases.filter(|(p, _)| (*p == crate::util::timing::Phase::Lint) == lint).map(|(_, d)| d.as_secs_f64()).sum()
+        };
+        let (lint, run) = (took(true), took(false));
+        let write = (elapsed.as_secs_f64() - lint - run).max(0.0);
         [
-            format!("{:.3}s{peak}{exhausted}", elapsed.as_secs_f64()),
+            format!(
+                "{:.3}s (run {run:.3}s, lint {lint:.3}s, write {write:.3}s){peak}{exhausted}",
+                elapsed.as_secs_f64()
+            ),
             // A replayed cache segment counts the steps its build ran: say how many.
             format!(
                 "{} files  {} lines  {} tokens ({} loading, {} replayed from caches)",

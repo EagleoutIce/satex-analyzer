@@ -332,3 +332,27 @@ fn a_load_the_kernel_makes_is_no_document_use() {
     let _ = std::fs::remove_dir_all(&directory);
     assert_eq!(uses, ["\\usepackage{graphicx}"]);
 }
+
+/// Intuition: `--texlive 2019..2026` over a database that has only some of those years used to show
+/// the columns it had and say nothing of the rest, which reads as "all fine". The note must name the
+/// years without data and the command that fetches them, and start as an incomplete answer.
+#[test]
+fn compat_names_the_asked_years_the_database_lacks() {
+    let mut cfg = crate::support::config();
+    cfg.texlive.min = Some(2019);
+    cfg.texlive.max = Some(2026);
+    let analysis = Machine::analyze("\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n", None, &cfg);
+    let db = Mem::new().version(2025, "2025-11-01").build();
+    let satex::cli::Output::Partial(_, note) = satex::cli::compat::on(&analysis, &db, true).unwrap() else {
+        panic!("compat gives a partial table")
+    };
+    assert!(note.starts_with(satex::cli::compat::INCOMPLETE), "{note}");
+    assert!(note.contains("2019") && note.contains("2024") && note.contains("2026"), "{note}");
+    assert!(!note.contains("2025,") && note.contains("tlver fetch"), "{note}");
+    // a database with every asked year has nothing to add
+    let full = (2019..=2026).fold(Mem::new(), |m, y| m.version(y, &format!("{y}-11-01"))).build();
+    let satex::cli::Output::Partial(_, note) = satex::cli::compat::on(&analysis, &full, true).unwrap() else {
+        panic!("compat gives a partial table")
+    };
+    assert!(!note.starts_with(satex::cli::compat::INCOMPLETE), "{note}");
+}

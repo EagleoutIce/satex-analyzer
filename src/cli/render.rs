@@ -932,17 +932,36 @@ fn on_terminal() -> bool {
 /// checked all they meant to (`records` has no gap of theirs), else which limit stopped it and where, or what
 /// it approximated or left unread.
 pub fn lint_end(analysis: &crate::analysis::machine::Analysis, records: &[Record]) -> String {
+    let (style, verdict) = coverage(analysis, unchecked(records), on_terminal());
+    match on_terminal() {
+        true => format!("{}{style}{verdict}{style:#}\n", label(" · ")),
+        false => format!("{style}{verdict}{style:#}\n"),
+    }
+}
+
+/// The parts of the document the rules left unchecked: their `unread-document` gaps.
+pub fn unchecked(records: &[Record]) -> usize {
+    records.iter().filter(|r| r.get("code").and_then(|v| v.as_str()) == Some("unread-document")).count()
+}
+
+/// The reason the run is incomplete, `None` when its findings are all there is: `lint_end`'s
+/// verdict, so `--stats-json` and the text agree.
+pub fn incomplete(analysis: &crate::analysis::machine::Analysis, unchecked: usize) -> Option<String> {
+    coverage(analysis, unchecked, false).1.strip_prefix("incomplete: ").map(str::to_string)
+}
+
+/// The verdict of [`lint_end`] in its short (`terminal`) or long wording, with its style.
+fn coverage(analysis: &crate::analysis::machine::Analysis, unchecked: usize, terminal: bool) -> (Style, String) {
     let place = |hit: &crate::analysis::machine::LimitHit| match hit.at.line {
         0 => String::new(),
         line => format!(" at {}:{line}", analysis.short_name(hit.at.file)),
     };
     if let Some(crate::analysis::machine::Gap::Fatal(at)) = analysis.coverage().first() {
         let at = format!("{}:{}:{}", analysis.short_name(at.file), at.line, at.col);
-        let verdict = match on_terminal() {
-            true => format!("{}{WARNING}incomplete: TeX stops at {at}{WARNING:#}\n", label(" · ")),
-            false => format!("{WARNING}incomplete: TeX's fatal stop at {at} ended the run{WARNING:#}\n"),
+        return match terminal {
+            true => (WARNING, format!("incomplete: TeX stops at {at}")),
+            false => (WARNING, format!("incomplete: TeX's fatal stop at {at} ended the run")),
         };
-        return verdict;
     }
     let stop = analysis.limits.iter().find(|h| matches!(h.key, "seconds" | "memory"));
     let unread = analysis.facts.diagnostics.iter().filter(|d| d.code == "file-not-read").count();
@@ -974,18 +993,12 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis, records: &[Record
         }
     };
     // what a rule left unchecked, when the run itself is whole
-    let unchecked =
-        records.iter().filter(|r| r.get("code").and_then(|v| v.as_str()) == Some("unread-document")).count();
     let whole = stop.is_none() && !analysis.exhausted && unread == 0 && gaps.is_empty();
     if whole && unchecked > 0 {
-        let verdict = format!("incomplete: {} left unchecked by the rules", plural(unchecked, "part"));
-        return match on_terminal() {
-            true => format!("{}{WARNING}{verdict}{WARNING:#}\n", label(" · ")),
-            false => format!("{WARNING}{verdict}{WARNING:#}\n"),
-        };
+        return (WARNING, format!("incomplete: {} left unchecked by the rules", plural(unchecked, "part")));
     }
-    if on_terminal() {
-        let (style, verdict) = match (stop, analysis.exhausted, unread, cut.is_empty()) {
+    if terminal {
+        return match (stop, analysis.exhausted, unread, cut.is_empty()) {
             (Some(hit), ..) => (WARNING, format!("incomplete: limits.{} = {}{}", hit.key, hit.shown(), place(hit))),
             (None, true, ..) => (WARNING, "incomplete: budget ran out".to_string()),
             (None, false, n, _) if n > 0 => (WARNING, format!("incomplete: {} not read", plural(n, "file"))),
@@ -997,9 +1010,8 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis, records: &[Record
             (None, false, _, false) => (IMPRECISION, format!("complete, approximated by {}", cut.join(", "))),
             _ => (GOOD, "complete".to_string()),
         };
-        return format!("{}{style}{verdict}{style:#}\n", label(" · "));
     }
-    let (style, verdict) = match (stop, analysis.exhausted, unread, cut.is_empty()) {
+    match (stop, analysis.exhausted, unread, cut.is_empty()) {
         (Some(hit), ..) => {
             (WARNING, format!("incomplete: limits.{} = {} stopped the run{}", hit.key, hit.shown(), place(hit)))
         }
@@ -1011,8 +1023,7 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis, records: &[Record
         }
         (None, false, _, false) => (IMPRECISION, format!("complete, approximated where {} cut it", cut.join(", "))),
         _ => (GOOD, "complete: the run reached the end".to_string()),
-    };
-    format!("{style}{verdict}{style:#}\n")
+    }
 }
 
 fn position(record: &Record) -> String {
@@ -1282,7 +1293,11 @@ const TOKENS_WIDTH: usize = 9 + 7;
 
 /// The run's accounting as one JSON object, for `--stats-json`: what the
 /// benchmark page plots. Phase times are in milliseconds.
-pub fn stats_json(analysis: &crate::analysis::machine::Analysis, elapsed: std::time::Duration) -> String {
+pub fn stats_json(
+    analysis: &crate::analysis::machine::Analysis,
+    elapsed: std::time::Duration,
+    unchecked: usize,
+) -> String {
     use crate::analysis::facts::Severity;
     let facts = &analysis.facts;
     let severity =
@@ -1326,7 +1341,9 @@ pub fn stats_json(analysis: &crate::analysis::machine::Analysis, elapsed: std::t
         "exhausted": analysis.exhausted,
         "limits_hit": analysis.limits.len(),
         // the limit that ended the run or the build early, as the last line of a lint names it
-        "stopped": analysis.limits.iter().find(|h| matches!(h.key, "seconds" | "memory")).map(|h| h.key),
+        "stopped": incomplete(analysis, unchecked),
+        // false: served from the stored run, whose per-line step counts and phases were not kept
+        "counted": analysis.hot.is_some(),
         "rules": crate::linter::rules().len(),
         "cache": {
             "discovery": analysis.distribution.index_cached,

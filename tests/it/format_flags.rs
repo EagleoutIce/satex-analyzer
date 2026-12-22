@@ -154,3 +154,59 @@ fn dependencies_print_nothing_after_the_graph() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.trim_end().ends_with('}'), "{text}");
 }
+
+/// Intuition: `--stats` is where a user looks for why a run was slow, so its headline is the whole
+/// command's time with the phases named, not the analysis alone (a lint that took 26 s showed
+/// 0.07 s). `--stats-json` must call a run incomplete exactly when the text does: both read one
+/// coverage value (it said `"stopped": null` beside "incomplete: limits.steps ... stopped the run").
+#[test]
+fn the_stats_headline_is_the_whole_command_and_json_agrees_with_the_verdict() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-stats-headline"));
+    let doc = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), doc).unwrap();
+    let out = crate::support::satex()
+        .env("SATEX_CACHE", dir.join("cache"))
+        .args(["lint", "-f", "main.tex", "--stats", "--stats-json", "--set", "limits.steps=2000"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (said, text) = (String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
+    let headline = said.lines().find(|l| l.contains("(run ")).unwrap_or_else(|| panic!("no phases in\n{said}"));
+    assert!(headline.contains("lint ") && headline.contains("write "), "{headline}");
+    let json: serde_json::Value =
+        serde_json::from_str(said.lines().rev().find(|l| l.starts_with('{')).unwrap()).unwrap();
+    let total: f64 = headline.split('s').next().unwrap().trim().parse().unwrap();
+    assert!(total >= json["phases_ms"]["lint"].as_f64().unwrap_or(0.0) / 1000.0 - 0.001, "{headline}");
+    assert!(text.contains("incomplete"), "the fixture must end incomplete\n{text}");
+    assert!(json["stopped"].is_string(), "text says incomplete, json {}", json["stopped"]);
+}
+
+/// Intuition: the per-line step counts and paths exist only where the run was counted (`--stats`).
+/// A run without them (served from the stored run, or `--stats-json` alone) must say so in
+/// `--stats-json` (`"counted": false`) instead of showing a phase table that looks complete, and a
+/// counted run says `true` and prints its hot lines.
+#[test]
+fn stats_json_says_whether_the_run_was_counted() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-stats-counted"));
+    std::fs::write(dir.join("main.tex"), "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n").unwrap();
+    let run = |flags: &[&str]| {
+        let out = crate::support::satex()
+            .env("SATEX_CACHE", dir.join("cache"))
+            .args(["lint", "-f", "main.tex", "--stats-json"])
+            .args(flags)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        let json = said.lines().rev().find(|l| l.starts_with('{')).map(|l| serde_json::from_str(l).unwrap());
+        (said, json.unwrap_or(serde_json::Value::Null))
+    };
+    // a plain run stores; the next is served from it and counted nothing
+    run(&[]);
+    let (said, json) = run(&[]);
+    assert_eq!(json["counted"], false, "{said}");
+    // `--stats` measures instead of serving: its hot lines are there
+    let (said, json) = run(&["--stats"]);
+    assert_eq!(json["counted"], true, "{said}");
+    assert!(said.contains("hot steps"), "{said}");
+}

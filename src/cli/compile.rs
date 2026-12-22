@@ -1010,7 +1010,7 @@ fn own(
     };
     let board = Board::new();
     // a changed .bib reruns BibTeX first: its new .bbl is a changed input
-    let (mut tooled, mut tool_failures) = tools(job, dir, at, &keep)?;
+    let (mut tooled, mut tool_failures, mut tool_broke) = tools(job, dir, at, &keep)?;
     let done = keep.join(format!("{job}.done"));
     // a pass reads the same from the format as from the preamble: the format is no part of the key
     let way = format!("{:016x}", format_way());
@@ -1021,7 +1021,8 @@ fn own(
         board.tell("done", &format!("up to date, nothing it reads changed ({secs:.2} s)"));
         let read = std::fs::read_to_string(&done).is_ok_and(|key| key.contains(".fmt\t"));
         let dumped = dump.filter(|_| read).map(|d| d.said()).unwrap_or_default();
-        return Ok((std::os::unix::process::ExitStatusExt::from_raw(raw), said_by_tools(dumped, &tool_failures)));
+        let status = std::os::unix::process::ExitStatusExt::from_raw(raw);
+        return Ok((failing(status, tool_broke), said_by_tools(dumped, &tool_failures)));
     }
     let _ = std::fs::remove_file(&done);
     // kpathsea's databases and search path, asked while the passes run
@@ -1119,7 +1120,7 @@ fn own(
         stats.push(super::board::pass_ended(formatted));
         status = Some(ran_pass?);
         let failures;
-        (tooled, failures) = tools(job, dir, at, &keep)?;
+        (tooled, failures, tool_broke) = tools(job, dir, at, &keep)?;
         tool_failures = failures;
         // an extern made now leaves its page in this pass's PDF: one more pass drops it
         let mut extracted = false;
@@ -1240,7 +1241,20 @@ fn own(
             }
         }
     }
-    Ok((status, said_by_tools(dumped, &tool_failures)))
+    Ok((failing(status, tool_broke), said_by_tools(dumped, &tool_failures)))
+}
+
+/// A build whose tool failed fails, as a TeX error does: its PDF is not what the sources mean.
+fn failing(status: std::process::ExitStatus, broke: bool) -> std::process::ExitStatus {
+    #[cfg(unix)]
+    if broke && status.success() {
+        return std::os::unix::process::ExitStatusExt::from_raw(1 << 8);
+    }
+    #[cfg(not(unix))]
+    if broke && status.success() {
+        return std::os::windows::process::ExitStatusExt::from_raw(1);
+    }
+    status
 }
 
 /// Appends what each tool said, so a missing Biber or a broken `.bib` is a build finding in every output format.
@@ -1520,8 +1534,9 @@ struct Tool {
 /// is shown after, in this order.
 /// What ran, and each tool's failure (missing, or a non-zero exit) as an error of TeX's form, plus
 /// BibTeX's and biber's messages about the databases at their places ([`placed`]): the failed tool's
-/// stamp is not written, so it runs again next build.
-fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+/// stamp is not written, but its failure is kept under the input's hash: it is not run again until
+/// the input changes. The last value says a tool failed (the build fails with it).
+fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, Vec<String>, bool), String> {
     let read = |name: &str| std::fs::read_to_string(at.join(name)).unwrap_or_default();
     let text = |ext: &str| read(&format!("{job}.{ext}"));
     // the files a tool reads beside the document, as it names them: their edits rerun it
@@ -1604,7 +1619,10 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
             let hash = format!("{:016x}", bytes_hash(t.input.as_bytes()));
             let missing = !at.join(&t.output).is_file();
             let stale = missing || std::fs::read_to_string(&stamp).ok().as_deref() != Some(&hash);
-            (t, stamp, hash, missing, stale)
+            // a failure of this very input, kept by an earlier run
+            let broke = std::fs::read_to_string(stamp.with_extension("failed")).ok();
+            let broke = broke.and_then(|b| Some(b.split_once('\n')?.1.to_string()).filter(|_| b.starts_with(&hash)));
+            (t, stamp, hash, missing, stale && broke.is_none(), broke)
         })
         .collect();
     let ran: Vec<Result<Ran, String>> = std::thread::scope(|scope| {
@@ -1614,8 +1632,8 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
         started.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("a tool's thread failed".into()))).collect()
     });
     let mut ran = ran.into_iter();
-    let (mut did, mut failed) = (Vec::new(), Vec::new());
-    for (t, stamp, hash, missing, stale) in due {
+    let (mut did, mut failed, mut broken) = (Vec::new(), Vec::new(), false);
+    for (t, stamp, hash, missing, stale, broke) in due {
         let name = match t.output.strip_prefix(job).is_some_and(|r| r.starts_with('.')) {
             true => t.program.clone(),
             false => format!("{} {}", t.program, t.output),
@@ -1623,6 +1641,12 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
         // the databases' faults, said again on a build that skips the tool: its `.blg` stays
         let (said, erred) = placed(&t.program, &t.args[0], at, dir);
         failed.extend(said);
+        if let Some(why) = broke {
+            did.push(format!("{name} skipped (failed on this input)"));
+            broken = true;
+            failed.extend((!erred).then(|| format!("! {why}.")));
+            continue;
+        }
         if !stale {
             did.push(format!("{name} skipped (unchanged)"));
             continue;
@@ -1631,6 +1655,7 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
             Ok(out) => out,
             Err(e) => {
                 did.push(format!("{name} could not run"));
+                broken = true;
                 failed.push(format!("! {e}."));
                 continue;
             }
@@ -1642,14 +1667,17 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
         }
         if let Some(why) = failure {
             did.push(format!("{name} failed"));
+            broken = true;
+            let _ = std::fs::write(stamp.with_extension("failed"), format!("{hash}\n{why}"));
             // an error at its place says why better than the tool's last words
             failed.extend((!erred).then(|| format!("! {why}.")));
             continue;
         }
+        let _ = std::fs::remove_file(stamp.with_extension("failed"));
         std::fs::write(&stamp, hash).map_err(|e| format!("{}: {e}", stamp.display()))?;
         did.push(format!("{name} ran ({})", if missing { "first" } else { "input changed" }));
     }
-    Ok((did, failed))
+    Ok((did, failed, broken))
 }
 
 /// What BibTeX or biber wrote to `⟨stem⟩.blg` about the databases, as TeX-style log lines

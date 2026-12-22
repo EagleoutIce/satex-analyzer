@@ -2058,3 +2058,48 @@ fn a_build_names_the_pdf_it_wrote_and_a_failed_one_none() {
         assert!(mk.contains("satex: wrote: m.pdf"), "{mk}");
     }
 }
+
+/// Intuition: a PDF whose citations are all undefined is not a successful build, so a tool that
+/// failed fails the build, with its error once. Rerunning it on input that did not change would
+/// only fail again, so each pass after the first skips it. Pins: `satex compile` exited 0 after
+/// biber failed and ran the failing biber once per pass.
+#[test]
+#[cfg(unix)]
+fn a_failed_tool_fails_the_build_and_is_not_rerun_on_the_same_input() {
+    let tools = ["pdflatex", "kpsewhich"];
+    if !crate::support::installed()
+        || tools.iter().any(|t| satex::project::paths::which(t).is_err())
+        || !crate::support::installed_file_has("biblatex.sty", "")
+    {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-tool-fails"));
+    let doc = "\\documentclass{article}\n\\usepackage[backend=biber]{biblatex}\n\\addbibresource{refs.bib}\n\
+               \\begin{document}\nSee \\cite{knuth}.\n\\printbibliography\n\\end{document}\n";
+    std::fs::write(dir.join("doc.tex"), doc).unwrap();
+    std::fs::write(dir.join("refs.bib"), "@book{knuth, author={D. Knuth}, title={T}, year={1984}}\n").unwrap();
+    // a biber that always fails, counting its runs
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let fake = bin.join("biber");
+    std::fs::write(&fake, "#!/bin/sh\necho run >> \"$(dirname \"$0\")/count\"\necho 'ERROR - broken' >&2\nexit 2\n")
+        .unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),
+    )
+    .unwrap();
+    let out = crate::support::satex()
+        .env("SATEX_CACHE", own_cache(&dir))
+        .env("PATH", path)
+        .args(["compile", "-f", "doc.tex", "--no-tui", "--system", "satex"])
+        .args(["--set", "limits.seconds=0", "--set", "compile.explain=false"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "a failed biber must fail the build\n{said}");
+    let runs = std::fs::read_to_string(bin.join("count")).unwrap_or_default().lines().count();
+    assert_eq!(runs, 1, "biber reran on unchanged input\n{said}");
+}

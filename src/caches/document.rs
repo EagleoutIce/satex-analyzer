@@ -127,8 +127,7 @@ fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Opt
     // (`lint --fix`, the language server) are no input a key holds. `--stats`
     // reports a run's phases, which the stored run keeps.
     let off = !cfg.cache.enabled || !cfg.cache.document || cfg.cache.index.building || cfg.trace;
-    // A run inside a recorded one: served, the recorder's log would lack what it read.
-    if off || !overlay::is_empty() || overlay::recording() {
+    if off || !overlay::is_empty() {
         return None;
     }
     let dir = cfg.cache.dir.clone().or_else(format::default_cache_dir)?;
@@ -151,36 +150,50 @@ pub(crate) struct Kept {
 }
 
 impl Kept {
-    /// The value kept for `source` under `cfg`, else where a run of it keeps one (`None`: nowhere).
-    pub(crate) fn find<T: serde::de::DeserializeOwned>(source: &str, cfg: &Config) -> Result<T, Option<Kept>> {
+    /// The value kept for `source` under `cfg` and the reads it stands on, else where a run of it keeps one
+    /// (`None`: nowhere).
+    pub(crate) fn find<T: serde::de::DeserializeOwned>(
+        source: &str,
+        cfg: &Config,
+    ) -> Result<(T, Vec<Read>), Option<Kept>> {
         let Some((dir, _, mut key)) = slot(source, None, cfg) else { return Err(None) };
         key.put(source);
         let file = dir.join(format!("kept-{:016x}.postcard", key.0));
         let served = || {
             let bytes = std::fs::read(&file).ok()?;
             let (trees, reads, value): (Vec<TreeStamp>, Vec<Read>, T) = postcard::from_bytes(&bytes).ok()?;
-            (trees.iter().all(TreeStamp::stands) && reads.iter().all(Read::holds)).then_some(value)
+            let holds = trees.iter().all(TreeStamp::stands) && reads.iter().all(Read::holds);
+            // a log around it holds on what the value stands on
+            holds.then(|| crate::project::overlay::served(&reads)).map(|()| (value, reads))
         };
         if !cfg.cache.rebuild
             && !cfg.cache.index.refresh
-            && let Some(value) = served()
+            && let Some(found) = served()
         {
             format::touch(&file);
-            return Ok(value);
+            return Ok(found);
         }
-        Err(crate::project::overlay::Recorder::start().map(|recorder| Kept { file, recorder }))
+        Err(Some(Kept { file, recorder: crate::project::overlay::Recorder::start() }))
     }
 
-    /// Keeps `value`, which `run` gave: the run [`Kept::find`] left to make.
-    pub(crate) fn keep<T: serde::Serialize>(self, run: &Analysis, value: &T) {
+    /// Keeps `value`, which `run` gave: the run [`Kept::find`] left to make. The reads it stands on.
+    pub(crate) fn keep<T: serde::Serialize>(self, run: &Analysis, value: &T) -> Vec<Read> {
         let trees = crate::caches::distribution::stamps_for(&run.distribution.roots, None);
-        let Ok(bytes) = postcard::to_allocvec(&(trees, reads_of(run, self.recorder.reads()), value)) else { return };
-        let _ = format::write_atomic(&self.file, &bytes);
+        let reads = reads_of(run, self.recorder.reads());
+        crate::project::overlay::served(&reads);
+        if let Ok(bytes) = postcard::to_allocvec(&(trees, &reads, value)) {
+            let _ = format::write_atomic(&self.file, &bytes);
+        }
+        reads
     }
 }
 
 /// The served analysis, or the recording a run makes, for `source` at `path`.
 pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup {
+    // A run inside a recorded one: served, the recorder's log would lack what it read.
+    if crate::project::overlay::recording() {
+        return Lookup::Off;
+    }
     let Some((dir, absolute, key)) = slot(source, path, cfg) else { return Lookup::Off };
     crate::util::progress::phase("looking up the stored run");
     let mut text = Digest::new();
@@ -289,6 +302,7 @@ fn serve(
         analysis.timings.restore(phases);
         crate::util::progress::note!("satex: the phases are those of the stored run, `cache.document: false` measures");
     }
+    analysis.stored = Some(format::digest(&bytes[at..]));
     analysis.served_steps = analysis.steps;
     analysis.cached_files = (0..analysis.files.len()).filter_map(|i| i.try_into().ok()).collect();
     analysis.settings.source = cfg.source.clone();
@@ -429,6 +443,8 @@ impl Recording {
     /// so both runs see the same order. A run a budget stopped is stored too, unless it built
     /// caches: then the next run gets further in the same time.
     pub(crate) fn store(self, analysis: &mut Analysis) {
+        // a run built on from a served one is not that copy: only a stored copy names one
+        analysis.stored = None;
         let reads = reads_of(analysis, crate::project::overlay::recorded());
         let pending = analysis.build_pending.take().map(|p| *p);
         // A run `limits.memory` stopped is not encoded: that holds it twice, past the limit.
@@ -459,7 +475,8 @@ impl Recording {
             let start = bytes.len();
             let bytes = crate::fixed::shared::with(|| postcard::to_extend(&*analysis, bytes))?;
             // The report reads the copy, as a served run does: tables by hash keep one order.
-            let copy = crate::fixed::shared::with(|| postcard::from_bytes::<Analysis>(&bytes[start..]))?;
+            let mut copy = crate::fixed::shared::with(|| postcard::from_bytes::<Analysis>(&bytes[start..]))?;
+            copy.stored = Some(format::digest(&bytes[start..]));
             Ok((bytes, copy))
         })();
         let (bytes, mut copy) = match encoded {

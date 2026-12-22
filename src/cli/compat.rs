@@ -8,12 +8,23 @@ use crate::linter::texlive;
 use crate::queries::query::Record;
 use crate::tlver::Avail;
 
+/// Starts the note of a `compat` run that lacks data for a release asked for.
+pub const INCOMPLETE: &str = "incomplete:";
+
 pub fn run(context: &Context, all: bool) -> Result<Output, String> {
     let analysis = context.analysis;
     texlive::complete(analysis)?;
     let db = texlive::open(&analysis.settings)
         .ok_or("no TeX Live version database here: `satex tlver fetch` downloads one")?;
-    let db = &*db;
+    on(analysis, &*db, all)
+}
+
+/// [`run`] against `db`.
+pub fn on(
+    analysis: &crate::analysis::machine::Analysis,
+    db: &dyn crate::tlver::TlDb,
+    all: bool,
+) -> Result<Output, String> {
     let set = texlive::selected(analysis, db)?.unwrap_or_else(|| db.select(None, None, &[]));
     let versions = db.versions();
     let columns: Vec<(usize, String)> = (0..versions.len())
@@ -45,10 +56,23 @@ pub fn run(context: &Context, all: bool) -> Result<Output, String> {
             record
         })
         .collect();
+    // asked-for releases the database has no data on: their columns are not there, not "all fine"
+    let known: Vec<u16> = versions.iter().map(|v| v.year).collect();
+    let newest = known.iter().copied().max().unwrap_or(0);
+    let asked: Vec<u16> = match analysis.settings.texlive.wanted()? {
+        Some((_, _, list)) if !list.is_empty() => list.to_vec(),
+        Some((min, max, _)) => (min.unwrap_or(newest)..=max.unwrap_or(newest)).collect(),
+        None => Vec::new(),
+    };
+    let absent: Vec<String> = asked.iter().filter(|y| !known.contains(y)).map(u16::to_string).collect();
     let (open, gaps) = texlive::unverified(&rows, set);
     let answered: Vec<&str> = columns.iter().filter(|(i, _)| !gaps.contains(i)).map(|(_, n)| n.as_str()).collect();
+    let lack = match absent.is_empty() {
+        true => String::new(),
+        false => format!("{INCOMPLETE} no data for {}: `satex tlver fetch` downloads them. ", absent.join(", ")),
+    };
     let note = format!(
-        "{} uses, {missing} missing in some release, {} unverified (`?`). Answered in full by the database: {}.{}",
+        "{lack}{} uses, {missing} missing in some release, {} unverified (`?`). Answered in full by the database: {}.{}",
         rows.len(),
         open.len(),
         if answered.is_empty() { "none".into() } else { answered.join(", ") },

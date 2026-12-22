@@ -335,7 +335,7 @@ fn stats_name_the_limit_that_ended_a_build_between_two_runs() {
     let source = "\\documentclass{article}\\begin{document}\\tableofcontents\\section{A}\\label{a}\
         See \\ref{a}.\\end{document}\n";
     let stats = |a: &Analysis| -> serde_json::Value {
-        serde_json::from_str(&satex::cli::render::stats_json(a, std::time::Duration::ZERO)).expect("statistics")
+        serde_json::from_str(&satex::cli::render::stats_json(a, std::time::Duration::ZERO, 0)).expect("statistics")
     };
     let whole = stats(&analyze(&doc, source, &cfg));
     satex::analysis::machine::BUILD_CUT.set(1);

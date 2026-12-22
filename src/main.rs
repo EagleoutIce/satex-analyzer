@@ -961,13 +961,6 @@ fn run_on(
             anstream::eprintln!("{}", render::report(&format!("satex: {line}")));
         }
     }
-    if cli.stats {
-        anstream::eprintln!("{}", render::report(&analysis.stats(started.elapsed())));
-        // `-vvvv` shows every line, for grouping by file.
-        for line in analysis.hotspots(if cli.verbose >= 4 { usize::MAX } else { 10 }) {
-            anstream::eprintln!("{}", render::report(&line));
-        }
-    }
     log_gaps(&analysis, &cfg);
     // one line on the package caches, not one per package (`-v` lists them)
     // the document's own cache is no package cache
@@ -1046,6 +1039,7 @@ fn run_on(
         _ => None,
     };
     // never contradicted silently: what showed while the run went on and its end does not make
+    let unchecked = if let Output::Lint(records) = &output { render::unchecked(records) } else { 0 };
     if let Output::Lint(records) = &output {
         let streamed = shown.lock().map(|s| s[early.len()..].to_vec()).unwrap_or_default();
         let back = satex::linter::early::taken_back(&streamed, records, &analysis);
@@ -1070,10 +1064,12 @@ fn run_on(
         written = satex::cli::watch::write_outputs(files, records, &analysis, !cli.no_group());
     }
     // `compat` is a check: a release that lacks a use fails it
-    if let (Some(Command::Compat { .. }), Output::Partial(records, _)) = (&cli.command, &output)
-        && records.iter().any(|r| r.values().any(|v| v == "no"))
-    {
-        written = Err("a TeX Live release in the range lacks what the document uses".into());
+    if let (Some(Command::Compat { .. }), Output::Partial(records, hint)) = (&cli.command, &output) {
+        if records.iter().any(|r| r.values().any(|v| v == "no")) {
+            written = Err("a TeX Live release in the range lacks what the document uses".into());
+        } else if hint.starts_with(satex::cli::compat::INCOMPLETE) {
+            written = Err("the version database has no data for a release in the range".into());
+        }
     }
     let end = match &output {
         Output::Lint(records) if text && written.is_ok() => render::lint_end(&analysis, records),
@@ -1157,9 +1153,22 @@ fn run_on(
             ))
         );
     }
+    if cli.stats {
+        let _ = out.flush();
+        anstream::eprintln!("{}", render::report(&analysis.stats(started.elapsed())));
+        // `-vvvv` shows every line, for grouping by file.
+        let hot = analysis.hotspots(if cli.verbose >= 4 { usize::MAX } else { 10 });
+        if hot.is_empty() {
+            let why = "satex: no hot steps or paths: this run was served from the stored run, which counted none";
+            anstream::eprintln!("{}", render::report(why));
+        }
+        for line in hot {
+            anstream::eprintln!("{}", render::report(&line));
+        }
+    }
     if cli.stats_json {
         let _ = out.flush();
-        anstream::eprintln!("{}", render::stats_json(&analysis, started.elapsed()));
+        anstream::eprintln!("{}", render::stats_json(&analysis, started.elapsed(), unchecked));
     }
     // a satex started aside has its starter's arguments, and the starter watches
     if let Some(Command::Compile { system, incremental, watch: true, .. }) = &cli.command

@@ -371,6 +371,49 @@ pub fn url(code: &str) -> String {
 /// It still explains TeX's error.
 const POSSIBLE: &str = "possible";
 
+/// A place in any file, run or not: where a finding stands, or another place it is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub path: String,
+    pub line: u32,
+    pub col: u32,
+    /// What the place is to the finding (`written here`), shown by the editors that link it.
+    pub note: Option<String>,
+}
+
+impl Place {
+    pub fn new(path: &str, line: u32, col: u32) -> Place {
+        Place { path: path.to_string(), line, col, note: None }
+    }
+
+    pub fn noted(mut self, note: &str) -> Place {
+        self.note = Some(note.to_string());
+        self
+    }
+
+    fn record(&self) -> Record {
+        let mut record = Record::new();
+        let file = std::path::Path::new(&self.path).file_name().and_then(|n| n.to_str()).unwrap_or(&self.path);
+        record.insert("file".into(), json!(file));
+        record.insert("path".into(), json!(self.path));
+        record.insert("line".into(), json!(self.line));
+        record.insert("col".into(), json!(self.col));
+        if let Some(note) = &self.note {
+            record.insert("note".into(), json!(note));
+        }
+        record
+    }
+}
+
+/// Where a finding stands before it is stamped: its place record, origin, group and doubt.
+struct Spot<'a> {
+    record: Record,
+    origin: &'static str,
+    group: Option<String>,
+    unsure: Option<&'a shared::Unsure>,
+    related: Vec<Record>,
+}
+
 /// What a [`Rule`] sees and writes while it runs: the finished [`Analysis`] and the [`Record`]s so far via
 /// [`Report::add`].
 pub struct Report<'a> {
@@ -383,10 +426,22 @@ pub struct Report<'a> {
     reference: String,
     /// Only findings in the document's own files are wanted: [`lint_document`].
     document: bool,
+    /// The places the next finding is about ([`Report::about`]).
+    related: Vec<Record>,
     out: Vec<Record>,
 }
 
 impl<'a> Report<'a> {
+    fn new(
+        analysis: &'a Analysis,
+        (sources, text, index): (&'a fix::Sources, &'a text::View<'a>, &'a Index<'a>),
+        rule: &'static Rule,
+        document: bool,
+    ) -> Self {
+        let (reference, related, out) = (cites(rule), Vec::new(), Vec::new());
+        Report { analysis, sources, text, index, rule, reference, document, related, out }
+    }
+
     pub fn analysis(&self) -> &'a Analysis {
         self.analysis
     }
@@ -406,15 +461,31 @@ impl<'a> Report<'a> {
         self.add_as(self.rule.severity, span, name, message, fix);
     }
 
-    /// Runs the report's rule. A bug in it costs its later findings only, and is said: a finding of the gap
-    /// rule at the document's start.
+    /// Runs the report's rule. A bug in it costs its later findings only, and what it could not check
+    /// ([`crate::analysis::probe::Unchecked`]) is said: findings of the gap rule, so no unchecked part reads as
+    /// checked and clean.
     fn check(&mut self) {
+        let (bug, gaps) =
+            crate::analysis::probe::collecting(|| crate::util::guard::caught(|| (self.rule.run)(self)).err());
+        let code = self.rule.code;
+        let mut said =
+            bug.map(|bug| (Severity::Error, None, bug.message(&format!("in rule `{code}`")))).into_iter().collect();
+        said_unchecked(&mut said, &format!("rule `{code}`"), gaps);
+        self.add_gaps(said);
+    }
+
+    /// Findings of the gap rule, at the document's start where no place is given.
+    fn add_gaps(&mut self, said: Vec<(Severity, Option<Span>, String)>) {
         const GAP: &str = "unread-document";
-        let Err(bug) = crate::util::guard::caught(|| (self.rule.run)(self)) else { return };
+        if said.is_empty() {
+            return;
+        }
         let gap = explanation(GAP).expect("the gap rule");
         let own = (std::mem::replace(&mut self.rule, gap), std::mem::replace(&mut self.reference, cites(gap)));
         let start = Span { file: self.analysis.main_file, line: 1, col: 1 };
-        self.add(start, GAP, bug.message(&format!("in rule `{}`", own.0.code)), None);
+        for (severity, at, message) in said {
+            self.add_as(severity, at.unwrap_or(start), GAP, message, None);
+        }
         (self.rule, self.reference) = own;
     }
 
@@ -477,13 +548,19 @@ impl<'a> Report<'a> {
 
     /// [`Report::add_fix`] for a finding also at `related`: the other places, linked by editors.
     pub fn add_fix_related(&mut self, span: Span, name: &str, message: String, fix: fix::Fix, related: &[Span]) {
-        let before = self.out.len();
+        self.about(related.iter().map(|s| self.at(*s)).collect());
         self.add_fix(span, name, message, fix);
-        if let Some(record) = self.out.get_mut(before) {
-            let places =
-                related.iter().map(|s| serde_json::Value::Object(crate::queries::query::place(self.analysis, *s)));
-            record.insert("related".into(), places.collect());
-        }
+    }
+
+    /// The next finding is also about `places`.
+    pub fn about(&mut self, places: Vec<Place>) {
+        self.related = places.iter().map(Place::record).collect();
+    }
+
+    /// The [`Place`] of a run span.
+    pub fn at(&self, span: Span) -> Place {
+        let file = self.analysis.file_name(span.file).to_string();
+        Place { path: file, line: span.line, col: span.col, note: None }
     }
 
     /// A finding over characters `rewrite` covers; its fix writes the replacement there.
@@ -538,29 +615,71 @@ impl<'a> Report<'a> {
         fix: Option<String>,
         edits: Option<(fix::Applicability, Vec<fix::Edit>)>,
     ) {
+        let related = std::mem::take(&mut self.related);
         if !self.wanted(span) {
             return;
         }
+        let unsure = self.index.unsure(fact).filter(|_| severity == Severity::Error);
+        let record = crate::queries::query::place(self.analysis, span);
+        let (origin, group) = (self.index.origin(span.file), self.index.group(span));
+        self.finish(Spot { record, origin, group, unsure, related }, severity, name, message, fix, edits);
+    }
+
+    /// A finding in any file, not only one the run read as TeX (a `.bib` database): it stands where it
+    /// is written, and `related` are the other places it is about. It is the document's own when it stands in a
+    /// project file or is caused by a place there, wherever the file lives.
+    pub fn add_at(
+        &mut self,
+        severity: Severity,
+        at: &Place,
+        related: &[Place],
+        name: &str,
+        message: String,
+        fix: fix::Fix,
+    ) {
+        // the origin is who caused the finding: the document's own files, or the request (a `\cite`, a load) it makes
+        let own = |p: &Place| self.sources.editable(self.analysis, &p.path);
+        let origin = if own(at) || related.iter().any(own) { "document" } else { "library" };
+        self.related.clear();
+        if self.document && origin != "document" {
+            return;
+        }
+        let related = related.iter().map(Place::record).collect();
+        let spot = Spot { record: at.record(), origin, group: None, unsure: None, related };
+        let edits = (!fix.edits.is_empty()).then_some((fix.applicability, fix.edits));
+        self.finish(spot, severity, name, message, Some(fix.description), edits);
+    }
+
+    fn finish(
+        &mut self,
+        spot: Spot<'a>,
+        severity: Severity,
+        name: &str,
+        message: String,
+        fix: Option<String>,
+        edits: Option<(fix::Applicability, Vec<fix::Edit>)>,
+    ) {
+        let Spot { mut record, origin, group, unsure, related } = spot;
         // satex's own marks for what the run could not compute never reach the author
         let (name, message) = (&*crate::linter::shared::readable(name), crate::linter::shared::readable(&message));
         let fix = fix.map(|f| crate::linter::shared::readable(&f));
         // An error holds in every run. Where the facts there are unsure ([`Index::unsure`]), it is a possible
         // error and says why.
-        let unsure = self.index.unsure(fact).filter(|_| severity == Severity::Error);
         let (severity, message) = match unsure {
             Some(unsure) => (unsure.severity(), format!("{message}{}", unsure.note())),
             None => (severity, message),
         };
-        let mut record = crate::queries::query::place(self.analysis, span);
         if unsure.is_some() {
             record.insert(POSSIBLE.into(), json!(true));
         }
         self.stamp(&mut record, severity, name);
-        let origin = self.index.origin(span.file);
         record.insert("origin".into(), json!(origin));
         record.insert("message".into(), json!(message));
-        if let Some(group) = self.index.group(span) {
+        if let Some(group) = group {
             record.insert("group".into(), json!(group));
+        }
+        if !related.is_empty() {
+            record.insert("related".into(), related.into_iter().map(serde_json::Value::Object).collect());
         }
         // A fix only changes the user's own files: its edits land in files satex may change. A fix without
         // edits is advice, given where the finding is in the user's files.
@@ -692,8 +811,60 @@ impl<'a> Report<'a> {
     }
 }
 
+/// `gaps` left by `who`, one message per cause: what it left unchecked, the first three named.
+fn said_unchecked(
+    said: &mut Vec<(Severity, Option<Span>, String)>,
+    who: &str,
+    gaps: Vec<crate::analysis::probe::Unchecked>,
+) {
+    let mut causes: Vec<(String, bool, Option<Span>, Vec<String>)> = Vec::new();
+    for gap in gaps {
+        match causes.iter_mut().find(|c| c.0 == gap.why) {
+            Some(c) if c.3.contains(&gap.what) => {}
+            Some(c) => c.3.push(gap.what),
+            None => causes.push((gap.why, gap.cut, gap.at, vec![gap.what])),
+        }
+    }
+    for (why, cut, at, what) in causes {
+        let more = match what.len() {
+            n if n > 3 => format!(" and {} more", n - 3),
+            _ => String::new(),
+        };
+        let shown = what.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+        // a limit stopped the check: more time checks it; else this analysis cannot
+        let severity = if cut { Severity::Warning } else { Severity::Info };
+        said.push((severity, at, format!("{who} did not check {shown}{more}: {why}")));
+    }
+}
+
+/// The findings of every rule. Kept beside the document cache's copy of the run ([`Analysis::stored`]): a run
+/// served again is linted again from what was kept, while the files the lint read (the project's and those its
+/// probes read) and the installation hold. A lint a limit cut short is not kept: more time may check more.
 pub fn lint(analysis: &Analysis) -> Vec<Record> {
-    crate::analysis::probe::within_run(analysis.started, || lint_run(analysis, false, |_| true))
+    use crate::caches::document::Kept;
+    let lint = || crate::analysis::probe::within_run(analysis.started, || lint_run(analysis, false, |_| true));
+    let Some(stored) = analysis.stored else { return lint() };
+    let key = format!("lint of {stored:016x}");
+    let kept = match Kept::find::<String>(&key, &analysis.settings) {
+        Ok((json, _)) => match serde_json::from_str(&json) {
+            Ok(records) => {
+                if analysis.settings.verbose >= 1 {
+                    crate::util::progress::note!("satex: findings kept from the last lint of this run");
+                }
+                return records;
+            }
+            Err(_) => None,
+        },
+        Err(kept) => kept,
+    };
+    crate::analysis::probe::clocked();
+    let records = lint();
+    if let Some(kept) = kept.filter(|_| !crate::analysis::probe::clocked() && !crate::analysis::probe::unwanted())
+        && let Ok(json) = serde_json::to_string(&records)
+    {
+        kept.keep(analysis, &json);
+    }
+    records
 }
 
 /// The facts a [`Rule`] reads, cheapest first. A rule below `Run` runs early, on a sketch of the document
@@ -899,16 +1070,7 @@ fn lint_kept(
             ..Default::default()
         });
         crate::util::progress::pause_now();
-        let mut report = Report {
-            analysis,
-            sources: &sources,
-            text: &text,
-            index: &index,
-            rule,
-            reference: cites(rule),
-            document,
-            out: Vec::new(),
-        };
+        let mut report = Report::new(analysis, (&sources, &text, &index), rule, document);
         let since = std::time::Instant::now();
         let keeps = KEPT.contains(&rule.code);
         let stands = prior.filter(|_| keeps).and_then(|last| last.stands(rule, analysis, &sources));
@@ -950,6 +1112,12 @@ fn lint_kept(
     }
     crate::util::progress::clear();
     laps.lap("rules");
+    if analysis.settings.verbose >= 2 {
+        let slow: Vec<String> = (analysis.timings.rules().iter().take(5))
+            .map(|(code, t, _)| format!("{code} {:.2}s", t.as_secs_f64()))
+            .collect();
+        crate::util::progress::note!("satex: slowest rules: {}", slow.join(", "));
+    }
     // One fact, one finding: where a finding of the first rule stands at a related place,
     // the second rule's finding there is part of it.
     const COVERS: [(&str, &str); 1] = [("unreferenced-numbered-display", "unused-label")];
@@ -965,12 +1133,23 @@ fn lint_kept(
             out.retain(|r| code(r).as_deref() != Some(of) || !covered.contains(&at(r)));
         }
     }
+    // Rules the clock left out are unchecked as a whole.
     if !skipped.is_empty() {
-        crate::util::progress::note!(
-            "satex: limits.seconds = {seconds} was reached by the lint rules: {} not run ({}). Raise it with --set limits.seconds=<larger>",
-            skipped.len(),
-            skipped.join(", ")
-        );
+        let gap = explanation("unread-document").expect("the gap rule");
+        let mut report = Report::new(analysis, (&sources, &text, &index), gap, document);
+        let why = format!("limits.seconds = {seconds} stopped the lint before they ran");
+        let ((), gaps) = crate::analysis::probe::collecting(|| {
+            for code in skipped {
+                let what = format!("rule `{code}`");
+                let gap =
+                    crate::analysis::probe::Unchecked { at: None, what, why: why.clone(), cut: true, clock: true };
+                crate::analysis::probe::unchecked(gap);
+            }
+        });
+        let mut said = Vec::new();
+        said_unchecked(&mut said, "the lint", gaps);
+        report.add_gaps(said);
+        out.append(&mut report.out);
     }
     // A raised error another rule explains at the same place is its: that rule's error, or a correctness note
     // it follows from. Never a warning or style note (`\count` is plain TeX), which would hide TeX's error.
@@ -1307,16 +1486,7 @@ mod tests {
         let text = text::View::of(&analysis, &sources);
         let rule: &'static Rule =
             Box::leak(Box::new(Rule { run: buggy, ..*explanation("unused-label").expect("a rule") }));
-        let mut report = Report {
-            analysis: &analysis,
-            sources: &sources,
-            text: &text,
-            index: &index,
-            rule,
-            reference: String::new(),
-            document: false,
-            out: Vec::new(),
-        };
+        let mut report = Report::new(&analysis, (&sources, &text, &index), rule, false);
         report.check();
         let said: Vec<(&str, &str)> = (report.out.iter())
             .map(|r| (r["code"].as_str().unwrap_or_default(), r["message"].as_str().unwrap_or_default()))
