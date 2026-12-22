@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::engine::tex::{ArgSpec, ArgType, FileId, Sym, Token};
+use crate::engine::tex::{ArgSpec, ArgType, FileId, Span, Sym, Token};
 
 /// Runs' worth of tokens one question may read (each run up to `limits.probe_steps`), plus one run.
 const QUESTION_RUNS: u64 = 8;
@@ -612,16 +612,20 @@ fn probe_bare_error(analysis: &Analysis, sym: Sym, context: Option<Sym>, spent: 
 /// required delimited arguments hold unknown text, optional items are left out. Only an error certain whatever
 /// the arguments are counts. A name whose call ran clean, ran out of budget, or has an item no call text spells
 /// (a `\def`'s parameter text) gives none: no guess.
-pub fn call_faults(analysis: &Analysis, syms: &[Sym]) -> Vec<(Sym, String)> {
-    let shapes: Vec<(Sym, Vec<ArgType>)> = syms
-        .iter()
-        .filter_map(|&s| probe(analysis, s, State::End).filter(|p| p.complete).map(|p| (s, p.spec.items)))
-        .collect();
+pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, String)> {
     let cfg = sandbox_config(&analysis.settings);
+    let mut shapes: Vec<(Sym, Vec<ArgType>)> = Vec::new();
+    for &(sym, at) in syms {
+        match probe(analysis, sym, State::End) {
+            Some(p) if p.complete => shapes.push((sym, p.spec.items)),
+            _ => unchecked_call(analysis, &cfg, sym, at, "what it takes could not be found", false),
+        }
+    }
     let Some(mut machine) = Machine::sandbox(&cfg, analysis, State::End) else { return Vec::new() };
     let state = machine.document_state();
     let mut out = Vec::new();
     for (sym, items) in shapes {
+        let at = syms.iter().find(|s| s.0 == sym).map(|s| s.1);
         let mut args = Vec::new();
         let spelled = items.iter().all(|item| {
             match item {
@@ -646,10 +650,19 @@ pub fn call_faults(analysis: &Analysis, syms: &[Sym]) -> Vec<(Sym, String)> {
             true
         });
         if !spelled {
+            unchecked_call(
+                analysis,
+                &cfg,
+                sym,
+                at.unwrap_or_default(),
+                "an argument it takes has no unknown spelling",
+                false,
+            );
             continue;
         }
         let watch = machine.call_from(&state, sym, &args);
         if watch.exhausted {
+            unchecked_call(analysis, &cfg, sym, at.unwrap_or_default(), "limits.probe_steps stopped the call", true);
             continue;
         }
         let certain = watch.raised.into_iter().find(|(_, c)| *c).map(|(t, _)| t);
@@ -658,6 +671,61 @@ pub fn call_faults(analysis: &Analysis, syms: &[Sym]) -> Vec<(Sym, String)> {
         }
     }
     out
+}
+
+/// A call [`call_faults`] could not make whole: [`unchecked`], the clock named where it ran out.
+fn unchecked_call(analysis: &Analysis, cfg: &Config, sym: Sym, at: Span, why: &str, cut: bool) {
+    let late = past_run_deadline(cfg) || preempted();
+    let why = match late {
+        true => format!("limits.seconds = {} stopped the lint", cfg.limits.seconds),
+        false => why.to_string(),
+    };
+    let what = format!("`{}`", analysis.interner.cs(sym));
+    unchecked(Unchecked { at: Some(at), what, why, cut: cut || late, clock: late });
+}
+
+/// Something a lint rule meant to check and could not, as the rule's findings stand without it: a probe a
+/// limit stopped, a call whose arguments could not be spelled. The rule's report says so ([`collecting`]),
+/// so "checked, nothing found" never stands for "not checked".
+#[derive(Clone, Debug)]
+pub struct Unchecked {
+    pub at: Option<Span>,
+    /// What was not checked: a command, a package.
+    pub what: String,
+    pub why: String,
+    /// A limit (clock, steps) stopped it: higher limits may check it. Else the analysis cannot.
+    pub cut: bool,
+    /// The clock was that limit: another run may get further, so what the rule found is not kept.
+    pub clock: bool,
+}
+
+thread_local! {
+    /// What the rule that runs left unchecked: `None` outside [`collecting`].
+    static UNCHECKED: std::cell::RefCell<Option<Vec<Unchecked>>> = const { std::cell::RefCell::new(None) };
+    static CLOCKED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Notes `gap` for the rule that runs.
+pub fn unchecked(gap: Unchecked) {
+    UNCHECKED.with_borrow_mut(|u| {
+        if let Some(u) = u {
+            CLOCKED.set(CLOCKED.get() || gap.clock);
+            u.push(gap);
+        }
+    });
+}
+
+/// `f`, and what it left unchecked ([`unchecked`]).
+pub fn collecting<T>(f: impl FnOnce() -> T) -> (T, Vec<Unchecked>) {
+    let outer = UNCHECKED.replace(Some(Vec::new()));
+    let out = f();
+    let gaps = UNCHECKED.replace(outer).unwrap_or_default();
+    (out, gaps)
+}
+
+/// Whether the clock left something unchecked since the last ask.
+pub fn clocked() -> bool {
+    CLOCKED.replace(false)
 }
 
 /// What calling `sym` alone raises outside any environment (`None`), and inside each [`candidate_environments`]

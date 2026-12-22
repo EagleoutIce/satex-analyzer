@@ -36,6 +36,10 @@ stopped the run before it.  Every finding
 about what that part defines, typesets or references is then missing, and
 findings that something is never defined or never used may be wrong.
 
+It also names what a rule meant to check and did not: a trial run of a
+package that a limit stopped, a package command the package check could
+not call, a rule the clock left out.  That rule's findings lack those parts.
+
 There is nothing to fix in the document: this is a gap of the analysis.  Raising the limits in `satex.yaml` may close it.",
         references: &[],
         fixes: &[],

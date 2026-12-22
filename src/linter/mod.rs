@@ -406,15 +406,31 @@ impl<'a> Report<'a> {
         self.add_as(self.rule.severity, span, name, message, fix);
     }
 
-    /// Runs the report's rule. A bug in it costs its later findings only, and is said: a finding of the gap
-    /// rule at the document's start.
+    /// Runs the report's rule. A bug in it costs its later findings only, and what it could not check
+    /// ([`crate::analysis::probe::Unchecked`]) is said: findings of the gap rule, so no unchecked part reads as
+    /// checked and clean.
     fn check(&mut self) {
+        let (bug, gaps) =
+            crate::analysis::probe::collecting(|| crate::util::guard::caught(|| (self.rule.run)(self)).err());
+        let code = self.rule.code;
+        let mut said =
+            bug.map(|bug| (Severity::Error, None, bug.message(&format!("in rule `{code}`")))).into_iter().collect();
+        said_unchecked(&mut said, &format!("rule `{code}`"), gaps);
+        self.add_gaps(said);
+    }
+
+    /// Findings of the gap rule, at the document's start where no place is given.
+    fn add_gaps(&mut self, said: Vec<(Severity, Option<Span>, String)>) {
         const GAP: &str = "unread-document";
-        let Err(bug) = crate::util::guard::caught(|| (self.rule.run)(self)) else { return };
+        if said.is_empty() {
+            return;
+        }
         let gap = explanation(GAP).expect("the gap rule");
         let own = (std::mem::replace(&mut self.rule, gap), std::mem::replace(&mut self.reference, cites(gap)));
         let start = Span { file: self.analysis.main_file, line: 1, col: 1 };
-        self.add(start, GAP, bug.message(&format!("in rule `{}`", own.0.code)), None);
+        for (severity, at, message) in said {
+            self.add_as(severity, at.unwrap_or(start), GAP, message, None);
+        }
         (self.rule, self.reference) = own;
     }
 
@@ -692,8 +708,60 @@ impl<'a> Report<'a> {
     }
 }
 
+/// `gaps` left by `who`, one message per cause: what it left unchecked, the first three named.
+fn said_unchecked(
+    said: &mut Vec<(Severity, Option<Span>, String)>,
+    who: &str,
+    gaps: Vec<crate::analysis::probe::Unchecked>,
+) {
+    let mut causes: Vec<(String, bool, Option<Span>, Vec<String>)> = Vec::new();
+    for gap in gaps {
+        match causes.iter_mut().find(|c| c.0 == gap.why) {
+            Some(c) if c.3.contains(&gap.what) => {}
+            Some(c) => c.3.push(gap.what),
+            None => causes.push((gap.why, gap.cut, gap.at, vec![gap.what])),
+        }
+    }
+    for (why, cut, at, what) in causes {
+        let more = match what.len() {
+            n if n > 3 => format!(" and {} more", n - 3),
+            _ => String::new(),
+        };
+        let shown = what.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+        // a limit stopped the check: more time checks it; else this analysis cannot
+        let severity = if cut { Severity::Warning } else { Severity::Info };
+        said.push((severity, at, format!("{who} did not check {shown}{more}: {why}")));
+    }
+}
+
+/// The findings of every rule. Kept beside the document cache's copy of the run ([`Analysis::stored`]): a run
+/// served again is linted again from what was kept, while the files the lint read (the project's and those its
+/// probes read) and the installation hold. A lint a limit cut short is not kept: more time may check more.
 pub fn lint(analysis: &Analysis) -> Vec<Record> {
-    crate::analysis::probe::within_run(analysis.started, || lint_run(analysis, false, |_| true))
+    use crate::caches::document::Kept;
+    let lint = || crate::analysis::probe::within_run(analysis.started, || lint_run(analysis, false, |_| true));
+    let Some(stored) = analysis.stored else { return lint() };
+    let key = format!("lint of {stored:016x}");
+    let kept = match Kept::find::<String>(&key, &analysis.settings) {
+        Ok((json, _)) => match serde_json::from_str(&json) {
+            Ok(records) => {
+                if analysis.settings.verbose >= 1 {
+                    crate::util::progress::note!("satex: findings kept from the last lint of this run");
+                }
+                return records;
+            }
+            Err(_) => None,
+        },
+        Err(kept) => kept,
+    };
+    crate::analysis::probe::clocked();
+    let records = lint();
+    if let Some(kept) = kept.filter(|_| !crate::analysis::probe::clocked() && !crate::analysis::probe::unwanted())
+        && let Ok(json) = serde_json::to_string(&records)
+    {
+        kept.keep(analysis, &json);
+    }
+    records
 }
 
 /// The facts a [`Rule`] reads, cheapest first. A rule below `Run` runs early, on a sketch of the document
@@ -950,6 +1018,12 @@ fn lint_kept(
     }
     crate::util::progress::clear();
     laps.lap("rules");
+    if analysis.settings.verbose >= 2 {
+        let slow: Vec<String> = (analysis.timings.rules().iter().take(5))
+            .map(|(code, t, _)| format!("{code} {:.2}s", t.as_secs_f64()))
+            .collect();
+        crate::util::progress::note!("satex: slowest rules: {}", slow.join(", "));
+    }
     // One fact, one finding: where a finding of the first rule stands at a related place,
     // the second rule's finding there is part of it.
     const COVERS: [(&str, &str); 1] = [("unreferenced-numbered-display", "unused-label")];
@@ -965,12 +1039,32 @@ fn lint_kept(
             out.retain(|r| code(r).as_deref() != Some(of) || !covered.contains(&at(r)));
         }
     }
+    // Rules the clock left out are unchecked as a whole.
     if !skipped.is_empty() {
-        crate::util::progress::note!(
-            "satex: limits.seconds = {seconds} was reached by the lint rules: {} not run ({}). Raise it with --set limits.seconds=<larger>",
-            skipped.len(),
-            skipped.join(", ")
-        );
+        let gap = explanation("unread-document").expect("the gap rule");
+        let mut report = Report {
+            analysis,
+            sources: &sources,
+            text: &text,
+            index: &index,
+            rule: gap,
+            reference: cites(gap),
+            document,
+            out: Vec::new(),
+        };
+        let why = format!("limits.seconds = {seconds} stopped the lint before they ran");
+        let ((), gaps) = crate::analysis::probe::collecting(|| {
+            for code in skipped {
+                let what = format!("rule `{code}`");
+                let gap =
+                    crate::analysis::probe::Unchecked { at: None, what, why: why.clone(), cut: true, clock: true };
+                crate::analysis::probe::unchecked(gap);
+            }
+        });
+        let mut said = Vec::new();
+        said_unchecked(&mut said, "the lint", gaps);
+        report.add_gaps(said);
+        out.append(&mut report.out);
     }
     // A raised error another rule explains at the same place is its: that rule's error, or a correctness note
     // it follows from. Never a warning or style note (`\count` is plain TeX), which would hide TeX's error.

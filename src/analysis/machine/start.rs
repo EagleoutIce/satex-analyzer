@@ -162,6 +162,7 @@ impl<'a> Machine<'a> {
                 said: Default::default(),
                 run: 0,
                 since: None,
+                stored: None,
             },
             env,
             catcodes: Kept::new(catcodes),

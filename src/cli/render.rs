@@ -923,9 +923,10 @@ fn on_terminal() -> bool {
     crate::util::progress::terminal(std::io::stdout())
 }
 
-/// Whether `lint`'s findings are all there is: `complete` when the run reached the end, else
-/// which limit stopped it and where, or what it approximated or left unread.
-pub fn lint_end(analysis: &crate::analysis::machine::Analysis) -> String {
+/// Whether `lint`'s findings are all there is: `complete` when the run reached the end and the rules
+/// checked all they meant to (`records` has no gap of theirs), else which limit stopped it and where, or what
+/// it approximated or left unread.
+pub fn lint_end(analysis: &crate::analysis::machine::Analysis, records: &[Record]) -> String {
     let place = |hit: &crate::analysis::machine::LimitHit| match hit.at.line {
         0 => String::new(),
         line => format!(" at {}:{line}", analysis.short_name(hit.at.file)),
@@ -967,6 +968,17 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis) -> String {
             format!("{}{more}", shown.join(", "))
         }
     };
+    // what a rule left unchecked, when the run itself is whole
+    let unchecked =
+        records.iter().filter(|r| r.get("code").and_then(|v| v.as_str()) == Some("unread-document")).count();
+    let whole = stop.is_none() && !analysis.exhausted && unread == 0 && gaps.is_empty();
+    if whole && unchecked > 0 {
+        let verdict = format!("incomplete: {} left unchecked by the rules", plural(unchecked, "part"));
+        return match on_terminal() {
+            true => format!("{}{WARNING}{verdict}{WARNING:#}\n", label(" · ")),
+            false => format!("{WARNING}{verdict}{WARNING:#}\n"),
+        };
+    }
     if on_terminal() {
         let (style, verdict) = match (stop, analysis.exhausted, unread, cut.is_empty()) {
             (Some(hit), ..) => (WARNING, format!("incomplete: limits.{} = {}{}", hit.key, hit.shown(), place(hit))),

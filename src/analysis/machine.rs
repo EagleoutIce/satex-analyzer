@@ -625,6 +625,10 @@ pub struct Analysis {
     /// ([`Checkpoints::analyze`]): what the last run built of its document may be kept.
     #[serde(skip)]
     pub since: Option<Since>,
+    /// The digest of the document cache's copy this run is, served or stored: what a kept lint of it is
+    /// found by ([`crate::linter::lint`]). `None` for a run no cache holds.
+    #[serde(skip)]
+    pub stored: Option<u64>,
 }
 
 /// A run that took the last run's rest after an edit ([`Machine::splice`]), or its whole end

@@ -1541,7 +1541,7 @@ impl Engine {
             laps.lap("diagnostics");
             (published, candidates)
         });
-        let read = recorder.map(crate::project::overlay::Recorder::reads).unwrap_or_default();
+        let read = recorder.reads();
         if let Some(outside) =
             self.runs.get_mut(&root).filter(|r| Rc::ptr_eq(&r.analysis, analysis)).and_then(|r| r.outside.as_mut())
         {
@@ -1959,7 +1959,7 @@ impl Engine {
             })
         });
         phases.lap("build");
-        let outside = recorder.map(|r| crate::caches::document::reads_of(&analysis, r.reads()));
+        let outside = Some(crate::caches::document::reads_of(&analysis, recorder.reads()));
         phases.lap("reads");
         let analysis = Rc::new(analysis);
         if cancelled {

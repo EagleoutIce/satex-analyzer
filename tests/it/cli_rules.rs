@@ -771,3 +771,123 @@ fn a_text_in_an_8_bit_encoding_is_read() {
     assert!(!refused("koi8.tex"), "an 8-bit text is read");
     assert!(refused("noise.tex"), "bytes of every value are no text");
 }
+
+/// `satex lint` of `file` in `dir` with `args`: stdout, stderr.
+fn lint_in(dir: &std::path::Path, file: &str, args: &[&str]) -> (String, String) {
+    let out = crate::support::satex()
+        .args(["lint", "-f", file, "--no-config"])
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// The `unread-document` findings of a JSON lint.
+fn gaps(json: &str) -> Vec<serde_json::Value> {
+    let records: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
+    records.into_iter().filter(|r| r["code"] == "unread-document").collect()
+}
+
+/// Intuition: the fix for an undefined command comes from probe runs that load each candidate package. A probe
+/// a limit stops says nothing of the package, and the user must see that the check is unfinished: a finding of
+/// the gap rule in JSON and SARIF, and an "incomplete" verdict under the text list. Bug pinned: a cut probe
+/// dropped its verdict silently, so "no package to load" read the same as "not checked".
+#[test]
+fn a_provider_probe_a_limit_stops_is_said_unchecked_in_every_format() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-cut-probe"));
+    let doc = "\\documentclass{article}\n\\begin{document}\n\\textcolor{red}{x}\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), doc).unwrap();
+    let tiny = ["--set", "limits.provider_steps=1000"];
+    let (json, stderr) = lint_in(&dir, "main.tex", &[&tiny[..], &["--format", "json"]].concat());
+    let found = gaps(&json);
+    let cut = found.iter().find(|r| r["message"].as_str().is_some_and(|m| m.contains("undefined-control-sequence")));
+    let cut = cut.unwrap_or_else(|| panic!("no gap for the cut probe: {found:?} {stderr}"));
+    assert!(cut["message"].as_str().unwrap().contains("limits.provider_steps"), "{cut}");
+    assert_eq!(cut["severity"], "warning", "a gap is no error of the document: {cut}");
+    let (sarif, _) = lint_in(&dir, "main.tex", &[&tiny[..], &["--format", "sarif"]].concat());
+    assert!(sarif.contains("unread-document") && sarif.contains("limits.provider_steps"), "{sarif}");
+    let (text, _) = lint_in(&dir, "main.tex", &tiny);
+    assert!(text.contains("incomplete") && text.contains("unchecked"), "{text}");
+    // with the default limits the probe ends: nothing unchecked, and the verdict is whole
+    let (text, _) = lint_in(&dir, "main.tex", &[]);
+    assert!(!text.contains("unchecked"), "{text}");
+}
+
+/// Intuition: the package check calls every command a package defines. One it cannot call (here it never
+/// ends, so no probe can say what it takes) is not checked, and must not pass as a command that raised nothing.
+/// A command it called stays out of that list. Bug pinned: such commands were skipped without a word.
+#[test]
+fn a_package_command_the_check_cannot_call_is_said_unchecked() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-uncalled"));
+    std::fs::write(dir.join("spin.sty"), "\\def\\good#1{#1}\n\\def\\spin#1{\\loop\\iftrue\\repeat}\n").unwrap();
+    let (json, stderr) = lint_in(&dir, "spin.sty", &["--format", "json"]);
+    let said: Vec<String> = gaps(&json).iter().filter_map(|r| r["message"].as_str().map(str::to_string)).collect();
+    let calls: Vec<&String> = said.iter().filter(|m| m.contains("package-call-error")).collect();
+    assert!(calls.iter().any(|m| m.contains("\\spin")), "{said:?} {stderr}");
+    assert!(!calls.iter().any(|m| m.contains("\\good")), "{said:?}");
+}
+
+/// Intuition: a lint of a run the document cache serves reads the same facts, so its findings are kept beside
+/// that run and served with it (a package's check took half a minute on every warm run). They stand only while
+/// every file the lint read holds: an edit, even inside a comment, lints again. Bug pinned: warm runs replayed the
+/// run in half a second and then spent the rest in the rules.
+#[test]
+fn a_served_runs_lint_is_kept_until_a_file_it_read_changes() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-kept-lint"));
+    let doc = |comment: &str, body: &str| {
+        format!("\\documentclass{{article}}\n% {comment}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
+    };
+    let kept = "findings kept from the last lint";
+    std::fs::write(dir.join("main.tex"), doc("a", "\\undefinedone")).unwrap();
+    let (first, stderr) = lint_in(&dir, "main.tex", &["--format", "json", "-v"]);
+    assert!(!stderr.contains(kept), "{stderr}");
+    let (second, stderr) = lint_in(&dir, "main.tex", &["--format", "json", "-v"]);
+    assert!(stderr.contains(kept), "{stderr}");
+    assert_eq!(first, second);
+    std::fs::write(dir.join("main.tex"), doc("b", "\\undefinedone")).unwrap();
+    let (_, stderr) = lint_in(&dir, "main.tex", &["--format", "json", "-v"]);
+    assert!(!stderr.contains(kept), "a comment edit lints again: {stderr}");
+    std::fs::write(dir.join("main.tex"), doc("b", "\\undefinedtwo")).unwrap();
+    let (third, stderr) = lint_in(&dir, "main.tex", &["--format", "json", "-v"]);
+    assert!(!stderr.contains(kept) && third.contains("undefinedtwo") && !third.contains("undefinedone"), "{third}");
+}
+
+/// Intuition: a probe loads a candidate package once to see whether it defines a name; its verdict is kept whole.
+/// Storing the package's interpreted cache besides doubled the probe's cost, and as there is one such cache per
+/// package, it took the place of the document's own. Pins: no package cache of a probed package is written.
+#[test]
+fn a_provider_probe_stores_no_package_cache() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-probe-cache"));
+    let cache = crate::support::own_cache(dir.join("cache"));
+    std::fs::write(
+        dir.join("main.tex"),
+        "\\documentclass{article}\n\\begin{document}\n\\textcolor{red}{x}\n\\end{document}\n",
+    )
+    .unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "-f", "main.tex", "--no-config", "--format", "json"])
+        .env("SATEX_CACHE", &cache)
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let json = String::from_utf8_lossy(&out.stdout);
+    assert!(json.contains("load `xcolor`"), "the probe ran and proposed xcolor: {json}");
+    let names: Vec<String> =
+        std::fs::read_dir(&cache).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert!(!names.iter().any(|n| n.starts_with("package-xcolor")), "{names:?}");
+}

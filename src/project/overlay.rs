@@ -85,25 +85,48 @@ pub fn recording() -> bool {
     OUTSIDE.with_borrow(Option::is_some)
 }
 
-/// [`record`] for as long as it lives: work that unwinds leaves no log on.
-pub struct Recorder(());
+/// [`record`] for as long as it lives: work that unwinds leaves no log on. Inside another
+/// log it logs apart, and what it logged goes to the outer one too when it ends: a verdict
+/// kept inside a kept lint holds on its reads, and so does the lint.
+pub struct Recorder {
+    /// The outer log, set aside while this one logs.
+    outer: Option<Vec<Read>>,
+    live: bool,
+}
 
 impl Recorder {
-    /// `None` where something records already.
-    pub fn start() -> Option<Recorder> {
-        record().then_some(Recorder(()))
+    pub fn start() -> Recorder {
+        let outer = OUTSIDE.with_borrow_mut(|log| log.replace(Vec::new()));
+        Recorder { outer, live: true }
     }
 
     /// What was logged since the start.
-    pub fn reads(self) -> Vec<Read> {
-        recorded()
+    pub fn reads(mut self) -> Vec<Read> {
+        self.end()
+    }
+
+    fn end(&mut self) -> Vec<Read> {
+        if !std::mem::replace(&mut self.live, false) {
+            return Vec::new();
+        }
+        let inner = recorded();
+        if let Some(mut outer) = self.outer.take() {
+            outer.extend(inner.iter().cloned());
+            OUTSIDE.set(Some(outer));
+        }
+        inner
     }
 }
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        recorded();
+        self.end();
     }
+}
+
+/// Logs `reads` where [`record`] logs: what a kept verdict served in its place read.
+pub fn served(reads: &[Read]) {
+    OUTSIDE.with_borrow_mut(|log| log.as_mut().map(|l| l.extend(reads.iter().cloned())));
 }
 
 /// Stops [`record`]: what it logged.

@@ -626,6 +626,11 @@ struct Probed {
     own: std::sync::Arc<HashSet<String>>,
     /// Every name the package's files defined during the run, in a group too.
     made: std::sync::Arc<HashSet<String>>,
+    /// The limit that stopped the run: its verdict is no answer, and the rule says what it left unchecked.
+    cut: Option<String>,
+    /// The cut was the clock's: another ask may get further. Never kept.
+    #[serde(skip)]
+    timed: bool,
 }
 
 /// A document of the run's class that loads `with`, then `package`, and makes `call`, run once per
@@ -646,8 +651,23 @@ pub fn defined_by(analysis: &Analysis, chosen: &[String], name: &str, call: &str
 }
 
 fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Probed {
+    let probed = probe_run(analysis, with, package, call);
+    if let Some(why) = &probed.cut {
+        let what = match call {
+            "" => format!("whether `{package}` defines the names asked for"),
+            call => format!("whether `{package}` takes `{call}`"),
+        };
+        let gap =
+            crate::analysis::probe::Unchecked { at: None, what, why: why.clone(), cut: true, clock: probed.timed };
+        crate::analysis::probe::unchecked(gap);
+    }
+    probed
+}
+
+fn probe_run(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Probed {
     use crate::engine::builtins::LoadKind;
-    type Runs = HashMap<(u64, Vec<std::path::PathBuf>, String), Probed>;
+    use crate::project::overlay::Read;
+    type Runs = HashMap<(u64, Vec<std::path::PathBuf>, String), (Probed, Vec<Read>)>;
     static RUNS: std::sync::Mutex<Option<Runs>> = std::sync::Mutex::new(None);
     // LaTeX's standard class where the run names none
     let class = analysis.facts.loads.iter().find(|l| l.kind == LoadKind::Class).map_or("article", |l| l.name.as_str());
@@ -660,18 +680,24 @@ fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Pro
     // Steps decide; the clock only stops a stuck one.
     settings.limits.steps = analysis.settings.limits.provider_steps;
     settings.limits.seconds = analysis.settings.limits.probe_seconds;
+    // A probe stores no package cache: its verdict is kept whole, and a cache built under its root
+    // took the place of the document's own (one per package), at twice the cost of a plain load.
+    settings.cache.index.auto = false;
     let digest = crate::caches::format::digest(serde_json::to_string(&settings).unwrap_or_default().as_bytes());
     let key = (digest, analysis.distribution.roots.clone(), text);
-    if let Some(p) = RUNS.lock().ok().and_then(|r| r.as_ref()?.get(&key).cloned()) {
+    // a log around it (a kept lint) holds on what the verdict read, however it was had
+    if let Some((p, reads)) = RUNS.lock().ok().and_then(|r| r.as_ref()?.get(&key).cloned()) {
+        crate::project::overlay::served(&reads);
         return p;
     }
     // The verdict outlives the process ([`Kept`]): a warm lint runs no probe again.
-    let memo = |probed: &Probed| {
-        RUNS.lock().ok().map(|mut runs| runs.get_or_insert_with(HashMap::default).insert(key.clone(), probed.clone()))
+    let memo = |found: (Probed, Vec<Read>)| {
+        RUNS.lock().ok().map(|mut runs| runs.get_or_insert_with(HashMap::default).insert(key.clone(), found))
     };
     let kept = match crate::caches::document::Kept::find::<Probed>(&key.2, &settings) {
-        Ok(probed) => {
-            memo(&probed);
+        Ok(found) => {
+            let probed = found.0.clone();
+            memo(found);
             return probed;
         }
         Err(kept) => kept,
@@ -706,14 +732,23 @@ fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Pro
         run.facts.loads.iter().any(|l| {
             l.name == package && l.kind.is_package() && l.status == crate::analysis::facts::LoadStatus::NotFound
         });
-    // A probe the clock stopped says how loaded the machine was, not what the package does:
-    // untried, for this ask only, and a later one runs it again.
+    // A probe a limit stopped is untried: it says nothing of what the package does.
+    let hit = run.limits.iter().rfind(|l| matches!(l.key, "seconds" | "memory")).or(run.limits.last());
+    // named as the user sets them: the probe's own clock and steps
+    let named = |key: &str| match key {
+        "seconds" => "probe_seconds".to_string(),
+        "steps" => "provider_steps".to_string(),
+        key => key.to_string(),
+    };
+    let cut =
+        run.stopped().then(|| hit.map_or("a limit".into(), |l| format!("limits.{} = {}", named(l.key), l.shown())));
+    // One the clock stopped says how loaded the machine was: for this ask only, a later one runs it again.
     let timed = run.limits.iter().any(|l| l.key == "seconds");
-    let probed = Probed { clean: clean && !timed, absent: absent || timed, own, made: all };
+    let probed = Probed { clean: clean && cut.is_none(), absent: absent || cut.is_some(), own, made: all, cut, timed };
     // Nor does one stopped as unwanted say what the package does.
     if !timed && !crate::analysis::probe::unwanted() {
-        kept.into_iter().for_each(|kept| kept.keep(&run, &probed));
-        memo(&probed);
+        let reads = kept.map(|kept| kept.keep(&run, &probed)).unwrap_or_default();
+        memo((probed.clone(), reads));
     }
     probed
 }

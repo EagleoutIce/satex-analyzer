@@ -1938,8 +1938,7 @@ fn package_call_error(report: &mut Report) {
     };
     // the definition the run ended with is the one a document calls
     let defs: Vec<(Sym, Span)> = defs.into_iter().filter(ended).collect();
-    let syms: Vec<Sym> = defs.iter().map(|d| d.0).collect();
-    for (sym, error) in crate::analysis::probe::call_faults(analysis, &syms) {
+    for (sym, error) in crate::analysis::probe::call_faults(analysis, &defs) {
         let Some(&(_, span)) = defs.iter().find(|d| d.0 == sym) else { continue };
         let name = analysis.interner.cs(sym);
         let error = error.lines().next().unwrap_or_default().to_string();

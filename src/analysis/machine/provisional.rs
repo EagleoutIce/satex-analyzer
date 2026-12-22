@@ -600,12 +600,14 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         font_states, env, catcodes, facts, trace, typeset, steps, step_epoch, load_steps, served_steps, limits, lines, exhausted, stopped,
         journal_size, held_tokens_left, loop_heads, peak_paths, peak_output_paths, forks, output_forks, call_memo, call_memo_carried,
         joined_slots, memory_reported, untyped, package_caches, written, written_runs, build_runs, class_caches,
-        cached_files, preamble, kernel, timings: _, started: _, caching: _, hot: _, probes: _, context_probes: _, takes: _, run: _, since: _,
+        cached_files, preamble, kernel, timings: _, started: _, caching: _, hot: _, probes: _, context_probes: _, takes: _, run: _, since: _, stored,
         role_sources: _, tagging: _, probed_roles: _, bib: _, scope_rows: _, said: _, build_pending: _, build_files: _ } = end;
     let crate::analysis::facts::Facts { defs, written_files, absent, found, unread: _, raw_read, shapes, types, length_fonts, vars,
         letters, expansions, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, raised, spaces,
         kept_spaces, paragraph_enders, conditionals, quantities, colors, items, color_uses, color_stack, text,
         overfull, lines: line_reads, label_counters: _ } = facts;
+    // spliced, it is no stored copy
+    *stored = None;
     let (n, a) = (&new.facts, &at.facts);
     let more_names = new.interner.holds(interner);
     // What this run recorded must be what the last one had here: the rest then leaves the same.

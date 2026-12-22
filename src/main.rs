@@ -1076,7 +1076,7 @@ fn run_on(
         written = Err("a TeX Live release in the range lacks what the document uses".into());
     }
     let end = match &output {
-        Output::Lint(_) if text && written.is_ok() => render::lint_end(&analysis),
+        Output::Lint(records) if text && written.is_ok() => render::lint_end(&analysis, records),
         _ => String::new(),
     };
     // `lint` is a check: what `lints.fail-on` names fails the run after the findings are shown

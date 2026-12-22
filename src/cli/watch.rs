@@ -103,7 +103,7 @@ pub struct Lint<'a> {
 pub fn document(format: Format, records: &[Record], analysis: &Analysis, group: bool, links: Links) -> String {
     match format {
         Format::Text => {
-            let text = render::lint(records, links, group) + &render::lint_end(analysis);
+            let text = render::lint(records, links, group) + &render::lint_end(analysis, records);
             anstream::adapter::strip_str(&text).to_string()
         }
         _ => format.render(records, links, env!("CARGO_PKG_VERSION")),
