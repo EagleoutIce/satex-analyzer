@@ -1487,11 +1487,12 @@ area! {
 }
 
 impl Config {
-    /// The size pruning trims the cache directory to after a store:
-    /// `limits.cache_size`, but none for the background builder, which must
-    /// never evict a cache documents use to fit one of its own.
-    pub fn eviction_bound(&self) -> u64 {
-        if self.cache.index.background { 0 } else { self.limits.cache_size.as_u64() }
+    /// What pruning keeps of the cache directory after a store: `limits.cache_size`
+    /// (none for the background builder, which must never evict a cache documents
+    /// use to fit one of its own) and `cache.keep_versions`.
+    pub fn eviction(&self) -> crate::caches::format::Keep {
+        let bytes = if self.cache.index.background { 0 } else { self.limits.cache_size.as_u64() };
+        crate::caches::format::Keep { bytes, versions: self.cache.keep_versions }
     }
 }
 
@@ -2044,6 +2045,10 @@ area! {
         pub dir: Option<PathBuf> = None,
         #[serde(default)]
         pub rebuild: bool = false,
+        /// Kernels of other satex builds that pruning keeps, the latest used first, with
+        /// their packages. A machine that runs one build at a time (CI) sets 0.
+        #[serde(serialize_with = "user_only")]
+        pub keep_versions: usize = 4,
         /// What `satex cache build` prepares, and whether ordinary runs store
         /// the packages they read.
         #[serde(default)]
@@ -2444,16 +2449,23 @@ area! {
     }
 }
 
-/// Settings that shape a run's report, never its facts: [`Config::analysis_key`] leaves them out.
-/// A setting not listed is keyed, so a new one never serves a stale run.
-pub const OUTPUT_ONLY: [&str; 2] = ["verbose", "timings"];
+/// Settings that shape a run's report or say where and how long its caches are kept, never its
+/// facts: [`Config::analysis_key`] leaves them out. A setting not listed is keyed, so a new one
+/// never serves a stale run.
+pub const OUTPUT_ONLY: [&str; 6] =
+    ["verbose", "timings", "cache.dir", "cache.keep_versions", "cache.background", "limits.cache_size"];
 
 impl Config {
     /// What the analysis of a document depends on: the settings without [`OUTPUT_ONLY`].
     pub fn analysis_key(&self) -> String {
         let mut value = serde_json::to_value(self).unwrap_or_default();
-        if let Some(map) = value.as_object_mut() {
-            OUTPUT_ONLY.iter().for_each(|name| drop(map.remove(*name)));
+        for name in OUTPUT_ONLY {
+            let (area, field) = name.split_once('.').map_or((None, name), |(area, field)| (Some(area), field));
+            let within = match area {
+                Some(area) => value.get_mut(area),
+                None => Some(&mut value),
+            };
+            within.and_then(|v| v.as_object_mut()).and_then(|map| map.remove(field));
         }
         value.to_string()
     }
@@ -4415,31 +4427,27 @@ mod tests {
     use super::*;
 
     /// Intuition: the document cache serves a stored run whenever the key matches, so a setting that
-    /// changes the analysis but is left out of the key serves a stale run. Every top-level setting is
-    /// named here as keyed or output-only; a new one fails this test until it is classified, and only
-    /// the output-only ones may be left out of the key.
+    /// changes the analysis but is left out of the key serves a stale run. The key holds every
+    /// setting but those [`OUTPUT_ONLY`] names, so a new one is keyed until it is listed there.
     #[test]
-    fn every_setting_is_classified_for_the_analysis_key() {
-        const KEYED: &str = "load search_paths paths texlive texmf cache preload pretex limits stubs plugins \
-            expand_in_reports lints conventions profile profiles trace trace_state trace_document_only trace_lines \
-            trace_col trace_file trace_end_col trace_steps trace_stop opaque_conditionals arm_joins call_rows fast \
-            keep_freed record_arguments depp magic bib lua lsp stream compile watch docs slice templates updates \
-            clones playground type_plugins l3build analysis at_letter clock engine gaps interaction kernel \
-            latex_alternatives lint_off output platform project provider shell_escape answer";
+    fn the_analysis_key_holds_every_setting_but_the_output_only_ones() {
         let value = serde_json::to_value(Config::default()).expect("settings");
-        let mut have: Vec<&str> = value.as_object().expect("a map").keys().map(String::as_str).collect();
-        let mut named: Vec<&str> = KEYED.split_whitespace().chain(OUTPUT_ONLY).collect();
-        have.sort_unstable();
-        named.sort_unstable();
-        assert_eq!(have, named, "classify the new setting: keyed (default) or in OUTPUT_ONLY");
         let base = Config::default().analysis_key();
-        for name in KEYED.split_whitespace() {
+        for name in OUTPUT_ONLY {
+            let pointer = format!("/{}", name.replace('.', "/"));
+            assert!(value.pointer(&pointer).is_some(), "{name} names a setting");
+        }
+        for name in value.as_object().expect("a map").keys().filter(|name| !OUTPUT_ONLY.contains(&name.as_str())) {
             assert!(base.contains(&format!("\"{name}\":")), "{name} is in the key");
         }
-        let loud = Config { verbose: 4, timings: true, ..Config::default() };
+        let mut loud = Config { verbose: 4, timings: true, ..Config::default() };
+        (loud.cache.dir, loud.cache.keep_versions) = (Some("elsewhere".into()), 0);
+        (loud.cache.background, loud.limits.cache_size) = (Background::No, bytesize::ByteSize::b(1));
         assert_eq!(loud.analysis_key(), base, "output-only settings leave the key alone");
-        let other = Config { fast: !Config::default().fast, ..Config::default() };
+        let mut other = Config { fast: !Config::default().fast, ..Config::default() };
         assert_ne!(other.analysis_key(), base, "a setting of the analysis changes the key");
+        (other.fast, other.cache.tail) = (Config::default().fast, 1);
+        assert_ne!(other.analysis_key(), base, "so does one beside an output-only setting");
     }
 
     /// Intuition: a browser's worker has one small stack, so a run started inside another shares its

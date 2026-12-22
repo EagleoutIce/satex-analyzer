@@ -657,7 +657,7 @@ mod tests {
             let f = std::fs::File::create(file(&dir, ext)).unwrap();
             f.set_modified(old).unwrap();
         }
-        crate::analysis::machine::prune_caches(&dir, 1);
+        crate::analysis::machine::prune_caches(&dir, crate::caches::format::Keep { bytes: 1, versions: 4 });
         for ext in ["run", "start", "state", "stop", "log", "answer"] {
             assert!(file(&dir, ext).exists(), "{ext} was pruned");
         }

@@ -1444,7 +1444,7 @@ impl<'a> Machine<'a> {
             m.out.plugins.read_tools(&loads, &project, m.cfg.bib.backend);
         }
         if let Some(dir) = m.cache_dir() {
-            crate::caches::format::tidy(&dir, m.cfg.eviction_bound());
+            crate::caches::format::tidy(&dir, m.cfg.eviction());
         }
         crate::util::progress::clear();
         if let Some((key, at)) = m.degraded_at {

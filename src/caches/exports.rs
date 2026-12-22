@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fixed::{HashMap, HashSet};
 
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Exports {
@@ -191,6 +191,7 @@ impl Exports {
             .and_then(|b| postcard::from_bytes::<Exports>(&b).ok())
             .filter(|e| e.version == VERSION && e.stamps == stamps && e.definers == definers)
         {
+            file.iter().for_each(|f| crate::caches::format::touch(f));
             return cached;
         }
         let mut exports = Exports { version: VERSION, stamps, definers: definers.to_vec(), ..Exports::default() };
@@ -741,10 +742,15 @@ mod tests {
             let d: Vec<String> = d.iter().map(|d| d.to_string()).collect();
             super::Exports::of(std::slice::from_ref(&root), Some(&cache), &d)
         };
+        // A store renames a new file into place, and a use only sets the time: the file itself tells them apart.
+        #[cfg(unix)]
+        let written = |m: &std::fs::Metadata| std::os::unix::fs::MetadataExt::ino(m);
+        #[cfg(not(unix))]
+        let written = |m: &std::fs::Metadata| m.len();
         let files = || {
             let all = std::fs::read_dir(&cache).unwrap().flatten();
             let mut all: Vec<_> = (all.filter(|e| e.file_name().to_string_lossy().starts_with("exports-")))
-                .map(|e| (e.path(), e.metadata().unwrap().modified().unwrap()))
+                .map(|e| (e.path(), written(&e.metadata().unwrap())))
                 .collect();
             all.sort();
             all

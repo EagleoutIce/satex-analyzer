@@ -790,7 +790,8 @@ fn run_on(
                 archives.iter().try_for_each(|archive| satex::cli::cache::import(&cfg, archive, json, &mut out))
             }
             CacheAction::Clear => satex::cli::cache::clear(&cfg, json, &mut out),
-            CacheAction::Prune => satex::cli::cache::prune(&cfg, json, &mut out),
+            CacheAction::Prune { size } => satex::cli::cache::prune(&cfg, *size, json, &mut out),
+            CacheAction::Verify => satex::cli::cache::verify(&cfg, json, &mut out),
             CacheAction::Stop => satex::cli::cache::stop(&cfg, json, &mut out),
             CacheAction::Show { packages } => satex::cli::cache::show(&cfg, packages, json, &mut out),
             CacheAction::Status => satex::cli::cache::status(&cfg, json, &mut out),

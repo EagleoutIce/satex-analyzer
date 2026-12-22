@@ -17,7 +17,7 @@ use crate::project::overlay::Read;
 use std::path::{Path, PathBuf};
 
 /// The encoding of the files, apart from the interpreter's [`format::cache_key`].
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 
 /// Most bytes of the project's texts a stored run keeps ([`Head::texts`]).
 const TEXTS_MAX: usize = 8 << 20;
@@ -50,6 +50,14 @@ pub fn stored(dir: &Path) -> Vec<Stored> {
         .collect();
     found.sort_by(|a, b| (b.3, &a.1).cmp(&(a.3, &b.1)));
     found
+}
+
+/// Whether the file at `path` decodes as a stored run of this version: head and analysis.
+pub fn decodes(path: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(path) else { return false };
+    let Ok((label, rest)) = postcard::take_from_bytes::<Label>(&bytes) else { return false };
+    let Ok((_, rest)) = postcard::take_from_bytes::<Head>(rest) else { return false };
+    label.version == VERSION && crate::fixed::shared::with(|| postcard::from_bytes::<Analysis>(rest)).is_ok()
 }
 
 fn own_name(name: &str) -> bool {
@@ -94,6 +102,8 @@ struct Head {
 
 /// A run that stores its analysis once it ends.
 pub(crate) struct Recording {
+    /// What pruning keeps once the run is stored.
+    keep: format::Keep,
     file: PathBuf,
     key: u64,
     text: u64,
@@ -107,15 +117,6 @@ pub(crate) enum Lookup {
     /// A run to make and store, on from a build cut between two runs if one is kept.
     Record(Recording, Option<Unfinished>),
     Off,
-}
-
-/// Environment variables the installation's trees and programs are found by.
-fn environment() -> Vec<(String, String)> {
-    let mut vars: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| k.starts_with("TEX") || k.starts_with("SATEX") || k.contains("KPSE") || k == "PATH")
-        .collect();
-    vars.sort();
-    vars
 }
 
 pub type Judge = fn(&Analysis, &Path, &str, &str) -> bool;
@@ -139,7 +140,14 @@ fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Opt
     let absolute = path.map(|p| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let settings = cfg.analysis_key();
     let mut key = Digest::new();
-    key.put(&(VERSION, format::cache_key(), &absolute, std::env::current_dir().ok(), environment(), &settings));
+    key.put(&(
+        VERSION,
+        format::cache_key(),
+        &absolute,
+        std::env::current_dir().ok(),
+        crate::caches::ambient(),
+        &settings,
+    ));
     // The project around it: build files, plugin discovery, magic comments.
     key.put(&crate::analysis::machine::setup_key(cfg, source, path.unwrap_or(Path::new(""))));
     Some((dir, absolute, key))
@@ -286,7 +294,7 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
     if !crate::project::overlay::record() {
         return Lookup::Off;
     }
-    Lookup::Record(Recording { file, key: key.0, text: text.0, document: absolute }, pending)
+    Lookup::Record(Recording { keep: cfg.eviction(), file, key: key.0, text: text.0, document: absolute }, pending)
 }
 
 /// The stored analysis, or why it is not served and the build files it was stored with.
@@ -558,6 +566,9 @@ impl Recording {
             (copy.started, copy.hot) = (analysis.started, analysis.hot.take());
             copy.package_caches.push(("document".into(), self.file.display().to_string(), "stored".into()));
             *analysis = copy;
+            // A run that stored no package still grew the directory: in use, this file stays.
+            format::touch(&self.file);
+            format::prune_caches(dir, self.keep);
         }
         analysis.build_pending = pending.map(Box::new);
     }

@@ -444,6 +444,9 @@ impl<'a> Checkpoints<'a> {
             );
         }
         prune(&dir, self.cfg.limits.checkpoint_disk.as_u64());
+        // The directory's own bound, as after every store: these are in use and stay.
+        format::touch(&file);
+        format::prune_caches(&dir, self.cfg.eviction());
     }
 }
 

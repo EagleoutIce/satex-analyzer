@@ -75,6 +75,10 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Lint false alarms.** Ties after reference wrappers, operator names in macro arguments, `crossref` parents and TeX words in text give no false findings. [`c519663`](https://github.com/EagleoutIce/satex-analyzer/commit/c519663) [`62a5264`](https://github.com/EagleoutIce/satex-analyzer/commit/62a5264) [`ad4ab4e`](https://github.com/EagleoutIce/satex-analyzer/commit/ad4ab4e) [`ac7a41a`](https://github.com/EagleoutIce/satex-analyzer/commit/ac7a41a) [`09671d0`](https://github.com/EagleoutIce/satex-analyzer/commit/09671d0)
 - `fix` **Package rules.** Hints skip packages that fail to load alone, and packages loaded by other packages count. [`3cebe10`](https://github.com/EagleoutIce/satex-analyzer/commit/3cebe10) [`c8c4df4`](https://github.com/EagleoutIce/satex-analyzer/commit/c8c4df4)
 - `perf` **Forks and rewinds.** Forks and rewinds copy less state. [`aa2cf47`](https://github.com/EagleoutIce/satex-analyzer/commit/aa2cf47)
+- `fix` **Trees per home.** A cache another user filled made a run read that user's TeX trees, and each `HOME` now has its own.
+- `perf` **Restored caches.** A TeX tree unpacked again or a moved cache directory no longer voids stored runs and the tree index.
+- `fix` **Cache bound.** Stored runs piled up past `limits.cache_size`, and the index in use was pruned first.
+- `feat` **Cache for CI.** `satex cache verify` removes broken caches, `prune --size` trims once, and `cache.keep_versions` sets how many other builds' kernels stay.
 
 ### Editors
 

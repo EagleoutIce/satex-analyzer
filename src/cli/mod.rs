@@ -505,8 +505,16 @@ pub enum CacheAction {
     },
     /// Delete every cache: the interpreted kernel and the package caches.
     Clear,
-    /// Apply the size and staleness pruning now.
-    Prune,
+    /// Apply the size and staleness pruning now: caches no build can use, then the
+    /// least recently used past the size.
+    Prune {
+        /// Trim to this size instead of `limits.cache_size`, as `500MiB`.
+        #[arg(long, value_name = "SIZE")]
+        size: Option<bytesize::ByteSize>,
+    },
+    /// Read every cache of this build as a run would and remove those that do not
+    /// decode (a cut download, a full disk). A run rebuilds what is missing.
+    Verify,
     /// Stop the background builder after its current package, and keep it
     /// from starting again until `satex cache build --background`.
     Stop,

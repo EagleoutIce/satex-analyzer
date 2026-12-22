@@ -638,7 +638,7 @@ will look undefined",
             if let (true, true, Some(directory)) = (cacheable, built.is_none(), &cache_dir)
                 && let Some(small) = captured.compacted(named)
             {
-                let (engine, bound) = (self.out.plugins.engine.as_str(), self.cfg.eviction_bound());
+                let (engine, bound) = (self.out.plugins.engine.as_str(), self.cfg.eviction());
                 match small.store(directory, &source, engine, preload_key, bound, &roots) {
                     Ok(()) => return true,
                     Err(e) if self.cfg.verbose >= 1 => {

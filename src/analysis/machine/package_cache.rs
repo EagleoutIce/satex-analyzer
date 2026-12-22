@@ -1441,8 +1441,8 @@ const PARTLY: &str = "% cached, rest read";
 
 /// Delete the caches no build can use and bound the rest: see
 /// [`crate::caches::format::prune_caches`].
-pub fn prune(dir: &Path, bound: u64) -> crate::caches::format::Pruned {
-    crate::caches::format::prune_caches(dir, bound)
+pub fn prune(dir: &Path, keep: crate::caches::format::Keep) -> crate::caches::format::Pruned {
+    crate::caches::format::prune_caches(dir, keep)
 }
 
 fn cache_file(dir: &Path, name: &str, key: u64) -> PathBuf {

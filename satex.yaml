@@ -597,6 +597,9 @@ cache:  # the interpreted kernel and packages kept between runs
   # dir: ~/.cache/satex     # where caches are kept. Unset: $SATEX_CACHE, else the platform's cache folder. Only your own config sets it
     #! affects: speed
     #! example: `dir: /fast-disk/satex`
+  keep_versions: 4  # kernels of other satex builds that pruning keeps with their packages, the latest used first. Only your own config sets it
+    #! affects: speed
+    #! example: `keep_versions: 0` on a CI runner drops an older satex's caches at the next prune
   tail: 256  # characters before a package's end where a run may resume from a saved state
     #! affects: speed, memory
     #! example: higher: more resume points, a larger cache

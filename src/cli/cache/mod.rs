@@ -26,12 +26,21 @@ pub fn status(cfg: &Config, as_json: bool, out: &mut impl Write) -> Result<(), S
     let kernels = directory.as_deref().map(crate::caches::format::kernel_caches).unwrap_or_default();
     let packages = directory.as_deref().map(crate::caches::format::package_caches).unwrap_or_default();
     let background = directory.as_deref().map(background::status);
+    // Everything the directory holds, which `limits.cache_size` bounds, and the stored runs in it.
+    let entries = |dir| crate::caches::format::cache_entries(dir).filter(|(.., m)| m.is_file());
+    let (files, bytes) = directory.as_deref().map(|d| crate::caches::format::tally(entries(d))).unwrap_or_default();
+    let documents = directory.as_deref().map_or(0, |d| crate::caches::document::stored(d).len());
+    let limit = cfg.limits.cache_size.as_u64();
     if as_json {
         let json = serde_json::json!({
             "cache_dir": directory.as_ref().map(|d| d.display().to_string()),
             "key": crate::caches::format::cache_key(),
             "kernels": kernels.iter().map(|(name, bytes)| serde_json::json!({ "name": name, "bytes": bytes })).collect::<Vec<_>>(),
             "packages": { "count": packages.0, "bytes": packages.1 },
+            "documents": documents,
+            "files": files,
+            "bytes": bytes,
+            "limit_bytes": limit,
             "background": background.as_ref().map(|(state, last)| {
                 serde_json::json!({ "state": state, "last": last, "setting": cfg.cache.background.as_str() })
             }),
@@ -57,7 +66,7 @@ pub fn status(cfg: &Config, as_json: bool, out: &mut impl Write) -> Result<(), S
         row("kernel"),
     );
     if let Some(directory) = &directory {
-        let pruned = crate::analysis::machine::prune_caches(directory, cfg.limits.cache_size.as_u64());
+        let pruned = crate::analysis::machine::prune_caches(directory, cfg.eviction());
         if pruned.files > 0 {
             let _ = writeln!(
                 out,
@@ -67,6 +76,13 @@ pub fn status(cfg: &Config, as_json: bool, out: &mut impl Write) -> Result<(), S
                 bytesize::ByteSize(pruned.bytes)
             );
         }
+        let _ = writeln!(
+            out,
+            "  {}{} in {files} files, {documents} documents · limits.cache_size: {}",
+            row("size"),
+            bytesize::ByteSize(bytes),
+            if limit == 0 { "none".to_string() } else { bytesize::ByteSize(limit).to_string() },
+        );
         let index = &cfg.cache.index;
         let prepares: Vec<String> = if index.packages.is_empty() {
             let found = build::discover_expensive(directory, build::EXPENSIVE_BYTES);
@@ -289,9 +305,11 @@ pub fn stop(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String
 }
 
 /// `satex cache prune`: apply the size and staleness pruning now.
-pub fn prune(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String> {
+pub fn prune(cfg: &Config, size: Option<bytesize::ByteSize>, json: bool, out: &mut impl Write) -> Result<(), String> {
     let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
-    let pruned = crate::analysis::machine::prune_caches(&directory, cfg.limits.cache_size.as_u64());
+    let mut keep = cfg.eviction();
+    keep.bytes = size.map_or(keep.bytes, |size| size.as_u64());
+    let pruned = crate::analysis::machine::prune_caches(&directory, keep);
     if json {
         let text = serde_json::to_string_pretty(&serde_json::json!({
             "removed": pruned.files,
@@ -307,6 +325,53 @@ pub fn prune(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), Strin
             render::label("pruned"),
             pruned.files,
             bytesize::ByteSize(pruned.bytes),
+            directory.display()
+        );
+    }
+    Ok(())
+}
+
+/// `satex cache verify`: decode every kernel, package and document cache of this build, and remove
+/// the broken ones. Other builds' caches are counted, not read.
+pub fn verify(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String> {
+    use crate::caches::{document, format};
+    let Some(directory) = directory(cfg) else { return Err(NO_DIRECTORY.into()) };
+    let (mut sound, mut foreign, mut broken) = (0usize, 0usize, Vec::new());
+    for (name, path, _) in format::cache_entries(&directory).filter(|(n, ..)| n.ends_with(".postcard")) {
+        let read = || std::fs::read(&path).unwrap_or_default();
+        let whole = match () {
+            _ if name.starts_with("document-") => document::decodes(&path),
+            _ if !name.starts_with("format-") && !name.starts_with("package-") => continue,
+            _ if !format::is_current_cache(&name) => {
+                foreign += 1;
+                continue;
+            }
+            _ if name.starts_with("format-") => format::decodes(&read()),
+            _ => crate::analysis::machine::tree_sizes(&read()).is_some(),
+        };
+        match whole {
+            true => sound += 1,
+            false => {
+                let _ = std::fs::remove_file(&path);
+                broken.push(name);
+            }
+        }
+    }
+    broken.sort();
+    if json {
+        let value = serde_json::json!({
+            "directory": directory.display().to_string(), "sound": sound, "other_builds": foreign, "removed": broken,
+        });
+        let _ = writeln!(out, "{value}");
+    } else {
+        for name in &broken {
+            let _ = writeln!(out, "{} {name}: does not decode", render::label("removed"));
+        }
+        let _ = writeln!(
+            out,
+            "{} {sound} sound, {} removed, {foreign} of other satex builds, in {}",
+            render::label("verified"),
+            broken.len(),
             directory.display()
         );
     }

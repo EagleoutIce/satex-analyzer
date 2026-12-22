@@ -42,6 +42,7 @@ mod budgets;
 mod build_lints;
 mod cache_agreement;
 mod cache_background;
+mod cache_ci;
 mod cache_cli;
 mod cache_concurrency;
 mod cache_semantics;

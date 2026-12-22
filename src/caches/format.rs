@@ -257,6 +257,8 @@ pub(crate) fn load_hashes(dir: &Path) {
         return;
     }
     let Ok(bytes) = std::fs::read(dir.join(HASHES_FILE)) else { return };
+    // In use by every run, so never the least recently used.
+    touch(&dir.join(HASHES_FILE));
     let Ok(stored) = postcard::from_bytes::<StoredHashes>(&bytes) else { return };
     for (path, stamp, hash) in stored {
         memo.known.entry(PathBuf::from(path)).or_insert((stamp, hash));
@@ -295,10 +297,10 @@ pub(crate) fn stored(dir: &Path) {
 }
 
 /// A run ended: in `dir`, where it stored package caches, save the hashes and prune to `bound`, once for all.
-pub(crate) fn tidy(dir: &Path, bound: u64) {
+pub(crate) fn tidy(dir: &Path, keep: Keep) {
     if STORED.lock().unwrap_or_else(|e| e.into_inner()).remove(dir) {
         save_hashes(dir);
-        prune_caches(dir, bound);
+        prune_caches(dir, keep);
     }
 }
 
@@ -468,14 +470,20 @@ fn family(source: &Path, engine: &str) -> String {
     format!("format-{engine}-{}", release_name(source))
 }
 
-/// Other interpreters' caches a family keeps whatever the size bound says. Two builds used side by side
-/// (a release and a test binary) would otherwise evict each other's cache on every run.
-pub(crate) const KEEP_OTHER_VERSIONS: usize = 4;
+/// What pruning keeps of a cache directory.
+#[derive(Clone, Copy, Debug)]
+pub struct Keep {
+    /// `limits.cache_size`: the bytes all caches may take together (0: no bound).
+    pub bytes: u64,
+    /// `cache.keep_versions`: other interpreters' kernels a family keeps whatever the size says. Two builds used
+    /// side by side (a release and a test binary) would otherwise evict each other's cache on every run.
+    pub versions: usize,
+}
 
 /// Remove other interpreters' caches of this family once they exceed `bound` bytes. A kernel costs minutes to build,
 /// so the rule is a size, not a count: a count would evict reusable caches in a nearly empty directory.
-fn prune(dir: &Path, source: &Path, engine: &str, bound: u64) {
-    prune_family(dir, &family(source, engine), cache_key(), bound);
+fn prune(dir: &Path, source: &Path, engine: &str, keep: Keep) {
+    prune_family(dir, &family(source, engine), cache_key(), keep);
 }
 
 /// Delete `path` and its lock, which would otherwise pile up one per key.
@@ -494,8 +502,9 @@ fn remove_with_lock(path: &Path) -> bool {
     removed
 }
 
-/// Keep this interpreter's caches of `family`, the [`KEEP_OTHER_VERSIONS`] newest others, and older ones within `bound` bytes (0: no bound).
-pub(crate) fn prune_family(dir: &Path, family: &str, interpreter: &str, bound: u64) {
+/// Keep this interpreter's caches of `family`, the `keep.versions` newest others, and older ones within `keep.bytes`.
+pub(crate) fn prune_family(dir: &Path, family: &str, interpreter: &str, keep: Keep) {
+    let bound = keep.bytes;
     let mut others: Vec<(std::time::SystemTime, u64, PathBuf)> = cache_entries(dir)
         .filter(|(name, ..)| split_cache_name(name).is_some_and(|(f, key, _)| f == family && key != interpreter))
         .filter_map(|(_, path, meta)| Some((meta.modified().ok()?, meta.len(), path)))
@@ -504,7 +513,7 @@ pub(crate) fn prune_family(dir: &Path, family: &str, interpreter: &str, bound: u
     let mut total = 0u64;
     for (i, (_, bytes, path)) in others.into_iter().enumerate() {
         total += bytes;
-        if i >= KEEP_OTHER_VERSIONS && (bound == 0 || total > bound) {
+        if i >= keep.versions && (bound == 0 || total > bound) {
             let _ = remove_with_lock(&path);
         }
     }
@@ -517,10 +526,11 @@ pub struct Pruned {
     pub bytes: u64,
 }
 
-/// Delete caches no build can use: other interpreters' kernels beyond the [`KEEP_OTHER_VERSIONS`] newest, packages of
-/// interpreters without a kernel, locks nothing holds, then least recently used caches beyond `bound` bytes (0: no bound).
+/// Delete caches no build can use: other interpreters' kernels beyond the `keep.versions` newest, packages of
+/// interpreters without a kernel, locks nothing holds, then least recently used caches beyond `keep.bytes`.
 /// This build's kernel is never dropped for size.
-pub fn prune_caches(dir: &Path, bound: u64) -> Pruned {
+pub fn prune_caches(dir: &Path, keep: Keep) -> Pruned {
+    let bound = keep.bytes;
     let mut pruned = Pruned::default();
     let mut kernels = Vec::new();
     let mut packages = Vec::new();
@@ -566,7 +576,7 @@ pub fn prune_caches(dir: &Path, bound: u64) -> Pruned {
     for (stamp, bytes, path, interpreter) in kernels {
         if interpreter == cache_key() {
             kept.push((stamp, bytes, path, false));
-        } else if foreign < KEEP_OTHER_VERSIONS {
+        } else if foreign < keep.versions {
             foreign += 1;
             live.insert(interpreter);
             kept.push((stamp, bytes, path, true));
@@ -809,6 +819,11 @@ pub fn package_caches(directory: &Path) -> (usize, u64) {
     tally(cache_entries(directory).filter(|(n, ..)| n.starts_with("package-") && n.ends_with(".postcard")))
 }
 
+/// Whether `bytes` decode as a kernel cache, the texts' digest included.
+pub fn decodes(bytes: &[u8]) -> bool {
+    postcard::from_bytes::<Format>(bytes).is_ok()
+}
+
 /// Clear satex caches to re-index on next run.
 pub fn clear(directory: &Path) -> std::io::Result<usize> {
     let mut removed = 0;
@@ -931,7 +946,7 @@ impl Format {
         source: &Path,
         engine: &str,
         preload: u64,
-        bound: u64,
+        keep: Keep,
         roots: &Roots,
     ) -> std::io::Result<()> {
         // A file changed since capture (`language.dat` regenerated meanwhile) makes the cache stale: stored after a newer run's, it would force a rebuild.
@@ -947,7 +962,7 @@ impl Format {
         let target = cache_file(dir, source, engine, preload, roots);
         let Some(_lock) = StoreLock::try_take(&target) else { return Ok(()) };
         write_atomic(&target, &bytes)?;
-        prune(dir, source, engine, bound);
+        prune(dir, source, engine, keep);
         Ok(())
     }
 
@@ -1187,6 +1202,13 @@ mod tests {
     use super::*;
     use crate::engine::tex::{Catcode, Tok, Token};
     use crate::engine::value::Value;
+
+    /// The default of `cache.keep_versions`.
+    const KEEP_OTHER_VERSIONS: usize = 4;
+
+    fn keep(bytes: u64) -> Keep {
+        Keep { bytes, versions: KEEP_OTHER_VERSIONS }
+    }
 
     /// A store waits for another writer of the same file, then adds its variant: skipped, a site build shipped no pgfcore for slides.tex and the browser built it.
     #[test]
@@ -1512,7 +1534,7 @@ mod tests {
             make(&format!("other{i}"), "1", 100);
         }
         // Four other builds are kept whatever the bound; the rest only while they fit: 250 bytes keeps none of the last two.
-        prune_family(&dir, family, "mine", 250);
+        prune_family(&dir, family, "mine", keep(250));
         let mut left: Vec<String> =
             std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
@@ -1540,14 +1562,14 @@ mod tests {
         std::fs::File::create(path("mine")).unwrap().set_len(1000).unwrap();
         // `held` is being written: the bound says drop it, the lock says keep it. Unlinking would let the next writer lock an inode its holder cannot see.
         let lock = StoreLock::try_take(&path("held")).expect("the lock is free to take here");
-        prune_family(&dir, family, "mine", 1);
+        prune_family(&dir, family, "mine", keep(1));
         assert!(path("held").exists(), "a locked cache was evicted");
         assert!(path("mine").exists(), "this build's own cache was evicted");
         assert!(!path("also").exists(), "a free cache beyond the bound was kept");
         drop(lock);
         // Once it is free, the same rule removes it.
         crate::util::eventually(|| {
-            prune_family(&dir, family, "mine", 1);
+            prune_family(&dir, family, "mine", keep(1));
             !path("held").exists()
         });
         assert!(!path("held").exists(), "a cache kept only by its lock was kept after the lock went");
@@ -1594,13 +1616,13 @@ mod tests {
         std::fs::File::create(dir.join(format!("format-pdftex-2026-{key}-1.postcard"))).unwrap();
         touch(&names[0]);
         // A bound below either file: only what is in use stays.
-        let pruned = prune_caches(&dir, bytes / 2);
+        let pruned = prune_caches(&dir, keep(bytes / 2));
         assert_eq!((pruned.files, names[0].exists(), names[1].exists()), (1, true, false));
         // The process is done with it: the bound holds again.
         IN_USE.lock().unwrap().remove(&names[0]);
         let mut files = 0;
         crate::util::eventually(|| {
-            files += prune_caches(&dir, bytes / 2).files;
+            files += prune_caches(&dir, keep(bytes / 2)).files;
             !names[0].exists()
         });
         assert_eq!((files, names[0].exists()), (1, false));
@@ -1654,7 +1676,7 @@ mod tests {
         // An interpreter without a kernel cache, or a name no build writes: dead or bounded.
         file(&format!("package-a-{dropped}-1.postcard"), 100, 0);
         file("package-a-v16-s2d0-1.postcard", 100, 200);
-        let pruned = prune_caches(&dir, 250 + 10 * KEEP_OTHER_VERSIONS as u64);
+        let pruned = prune_caches(&dir, keep(250 + 10 * KEEP_OTHER_VERSIONS as u64));
         let mut left: Vec<String> =
             std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         left.sort();

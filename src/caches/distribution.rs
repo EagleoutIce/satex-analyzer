@@ -387,25 +387,63 @@ type Index = Arc<Files>;
 
 /// What a tree was indexed from, so that an index is discarded once the installation changes:
 /// its `ls-R`, which kpathsea trusts, or without one every directory that was listed. A file
-/// that comes or goes changes its own directory's time alone, so each has its stamp; checking
+/// that comes or goes changes its own directory's time alone, so each has its mark; checking
 /// them lists none.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct TreeStamp {
     root: String,
-    ls_r: (u64, u64),
-    directories: Vec<(String, (u64, u64))>,
+    ls_r: Mark,
+    directories: Vec<(String, Mark)>,
 }
 
-/// [`stamp`], and zeros for what is not there.
-fn stamp_or_none(path: &Path) -> (u64, u64) {
-    stamp(path).unwrap_or_default()
+/// A file's or directory's [`stamp`] and the digest of what it held. The stamp answers without
+/// reading. A tree unpacked again (a restored archive, a container layer) has new stamps and the
+/// same digests.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+struct Mark {
+    stamp: (u64, u64),
+    print: u64,
+}
+
+/// Two marks of the same content are equal, whenever each was taken.
+impl PartialEq for Mark {
+    fn eq(&self, other: &Mark) -> bool {
+        self.print == other.print && (self.stamp == (0, 0)) == (other.stamp == (0, 0))
+    }
+}
+
+impl Mark {
+    /// Of `path` now: a file by its bytes, a directory by the names it lists. Zeros for what is not there.
+    fn of(path: &Path) -> Mark {
+        let Some(stamp) = stamp(path) else { return Mark::default() };
+        Mark { stamp, print: Self::print(path) }
+    }
+
+    fn print(path: &Path) -> u64 {
+        if let Ok(entries) = std::fs::read_dir(path) {
+            let mut names: Vec<_> = entries.flatten().map(|e| e.file_name()).collect();
+            names.sort();
+            let mut digest = crate::util::digest::Digest::new();
+            names.iter().for_each(|name| digest.write(name.as_encoded_bytes()));
+            return digest.0;
+        }
+        std::fs::read(path).map_or(0, |bytes| crate::util::digest::bytes_hash(&bytes))
+    }
+
+    /// Whether `path` is as it was marked.
+    fn stands(&self, path: &Path) -> bool {
+        match stamp(path) {
+            None => self.stamp == (0, 0),
+            Some(now) => now == self.stamp || (self.stamp != (0, 0) && Self::print(path) == self.print),
+        }
+    }
 }
 
 impl TreeStamp {
     /// Whether the tree is as it was indexed.
     pub(crate) fn stands(&self) -> bool {
-        stamp_or_none(&Path::new(&self.root).join("ls-R")) == self.ls_r
-            && self.directories.iter().all(|(directory, then)| stamp_or_none(Path::new(directory)) == *then)
+        self.ls_r.stands(&Path::new(&self.root).join("ls-R"))
+            && self.directories.iter().all(|(directory, then)| then.stands(Path::new(directory)))
     }
 }
 
@@ -416,7 +454,7 @@ struct CachedIndex {
 }
 
 /// Part of the cache file name: an index written by an older encoding is a different file.
-const INDEX_VERSION: u32 = 4;
+const INDEX_VERSION: u32 = 5;
 
 fn index_cache_file(dir: &Path, roots: &[PathBuf]) -> PathBuf {
     let joined: Vec<u8> = roots.iter().flat_map(|r| r.as_os_str().as_encoded_bytes().to_vec()).collect();
@@ -429,9 +467,11 @@ pub(crate) fn stamps_for(roots: &[PathBuf], cache: Option<&Path>) -> Vec<TreeSta
     index_for(roots, cache).0.stamps.clone()
 }
 
-/// The value stored at `file`, if it decodes and `ok` accepts it.
+/// The value stored at `file`, if it decodes and `ok` accepts it. A value in use is the last to be pruned.
 fn read_versioned<T: serde::de::DeserializeOwned>(file: &Path, ok: impl FnOnce(&T) -> bool) -> Option<T> {
-    postcard::from_bytes(&std::fs::read(file).ok()?).ok().filter(ok)
+    let value = postcard::from_bytes(&std::fs::read(file).ok()?).ok().filter(ok)?;
+    crate::caches::format::touch(file);
+    Some(value)
 }
 
 /// Stores `value` at `file`, best effort.
@@ -479,11 +519,8 @@ fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
     for root in roots {
         let mut tree: HashMap<String, (u8, PathBuf)> = HashMap::default();
         // Stamped before it is read: what changes meanwhile shows at the next check.
-        let mut stamp = TreeStamp {
-            root: root.display().to_string(),
-            ls_r: stamp_or_none(&root.join("ls-R")),
-            directories: Vec::new(),
-        };
+        let mut stamp =
+            TreeStamp { root: root.display().to_string(), ls_r: Mark::of(&root.join("ls-R")), directories: Vec::new() };
         match std::fs::read_to_string(root.join("ls-R")) {
             Ok(text) => {
                 let mut listed: HashMap<String, PathBuf> = HashMap::default();
@@ -586,14 +623,10 @@ const MAX_WALK_DEPTH: usize = 8;
 
 /// Index a tree that ships no `ls-R`. `stamps` gets each directory listed, and `directory`
 /// itself where there is none.
-fn walk(
-    directory: &Path,
-    index: &mut HashMap<String, (u8, PathBuf)>,
-    mut stamps: Option<&mut Vec<(String, (u64, u64))>>,
-) {
+fn walk(directory: &Path, index: &mut HashMap<String, (u8, PathBuf)>, mut stamps: Option<&mut Vec<(String, Mark)>>) {
     let mut listed = |path: &Path| {
         if let Some(stamps) = &mut stamps {
-            stamps.push((path.display().to_string(), stamp_or_none(path)));
+            stamps.push((path.display().to_string(), Mark::of(path)));
         }
     };
     if !directory.is_dir() {
@@ -656,21 +689,23 @@ pub(crate) fn braced_after(text: &str, marker: &str) -> Option<String> {
 const KPSE_SEPARATOR: char = '|';
 
 /// What a locator program answered, kept so a warm run starts no subprocess: `kpsewhich` costs more than reading
-/// the whole index back. The answer is tied to the program's path and stamp, so an upgraded installation is asked again.
+/// the whole index back. The answer is tied to the program's path and stamp, so an upgraded installation is asked again,
+/// and to the environment it was asked in ([`crate::caches::ambient`]).
 #[derive(Serialize, Deserialize)]
 struct CachedProbe {
     version: u32,
     program: String,
-    size: u64,
-    modified: u64,
+    mark: Mark,
     answer: Vec<String>,
 }
 
-const PROBE_VERSION: u32 = 2;
+const PROBE_VERSION: u32 = 3;
 
 fn probe_cache_file(dir: &Path, program: &Path, topic: &str) -> PathBuf {
-    let hash = digest(program.as_os_str().as_encoded_bytes());
-    dir.join(format!("probe-{topic}-v{PROBE_VERSION}-{hash:08x}.postcard"))
+    // kpathsea answers by its environment (`HOME` places `TEXMFHOME`), so each has its own answer.
+    let mut key = crate::util::digest::Digest::new();
+    key.put(&(program, crate::caches::ambient()));
+    dir.join(format!("probe-{topic}-v{PROBE_VERSION}-{:08x}.postcard", key.0))
 }
 
 /// Runs `ask` unless the answer for this program is cached, in which case the cached lines come back. A program not
@@ -682,36 +717,32 @@ pub(crate) fn probed(
     ask: impl FnOnce() -> Vec<String>,
 ) -> Vec<String> {
     let path = crate::project::paths::which(program).ok();
-    let stamped = path.as_deref().and_then(|path| stamp(path).map(|s| (path, s)));
-    let file = match (cache, &stamped) {
-        (Some(dir), Some((path, _))) => Some(probe_cache_file(dir, path, topic)),
-        _ => None,
-    };
-    if let (Some(file), Some((path, (size, modified)))) = (&file, &stamped)
+    let file = cache.zip(path.as_deref()).map(|(dir, path)| (probe_cache_file(dir, path, topic), path));
+    if let Some((file, path)) = &file
         && let Some(probe) = read_versioned(file, |p: &CachedProbe| {
-            p.version == PROBE_VERSION
-                && p.program == path.display().to_string()
-                && (p.size, p.modified) == (*size, *modified)
+            p.version == PROBE_VERSION && p.program == path.display().to_string() && p.mark.stands(path)
         })
     {
         return probe.answer;
     }
+    // Marked before it is asked: an upgrade meanwhile shows at the next check.
+    let mark = path.as_deref().map(Mark::of);
     let answer = ask();
-    if let (Some(file), Some((path, (size, modified))), false) = (&file, &stamped, answer.is_empty()) {
-        let probe = CachedProbe {
-            version: PROBE_VERSION,
-            program: path.display().to_string(),
-            size: *size,
-            modified: *modified,
-            answer: answer.clone(),
-        };
+    if let (Some((file, path)), Some(mark), false) = (&file, mark, answer.is_empty()) {
+        let probe =
+            CachedProbe { version: PROBE_VERSION, program: path.display().to_string(), mark, answer: answer.clone() };
         write_versioned(file, &probe);
     }
     answer
 }
 
 fn kpse_roots(locator: &str, cache: Option<&Path>, env: &[(String, String)]) -> Vec<PathBuf> {
-    let fields = probed(locator, "roots", cache, || {
+    // The variables the project's paths add are part of the question.
+    let topic = match env.is_empty() {
+        true => "roots".to_string(),
+        false => format!("roots-{:08x}", digest(format!("{env:?}").as_bytes())),
+    };
+    let fields = probed(locator, &topic, cache, || {
         let request: Vec<String> = TEXMF_VARIABLES.iter().map(|name| format!("${name}")).collect();
         let Ok(output) = std::process::Command::new(locator)
             .arg(format!("--expand-var={}", request.join(&KPSE_SEPARATOR.to_string())))
@@ -781,6 +812,38 @@ pub fn engine_release(program: &'static str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: an archive unpacks a tree with new times and the same bytes, and a stamp is only a
+    /// shortcut for content. A tree stands while its `ls-R` (or, without one, each directory's
+    /// listing) holds what it held, and no longer once a name comes or goes. Pinned bug: stamps
+    /// alone decided, so a restored TeX Live voided the index and every stored run.
+    #[test]
+    fn a_tree_stands_by_content_when_its_times_changed() {
+        let dir = std::env::temp_dir().join(format!("satex-marks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (listed, walked) = (dir.join("listed"), dir.join("walked"));
+        std::fs::create_dir_all(listed.join("tex/latex/x")).unwrap();
+        std::fs::create_dir_all(walked.join("tex/latex/y")).unwrap();
+        std::fs::write(listed.join("ls-R"), "./tex/latex/x:\nx.sty\n").unwrap();
+        std::fs::write(walked.join("tex/latex/y/y.sty"), "").unwrap();
+        let roots = vec![listed.clone(), walked.clone()];
+        let stamps = index_for(&roots, None).0.stamps.clone();
+        assert!(stamps.iter().all(TreeStamp::stands));
+        // Written anew with the same bytes, and a file that came and went: new times, same content.
+        std::fs::remove_file(listed.join("ls-R")).unwrap();
+        std::fs::write(listed.join("ls-R"), "./tex/latex/x:\nx.sty\n").unwrap();
+        std::fs::write(walked.join("tex/latex/y/z.sty"), "").unwrap();
+        std::fs::remove_file(walked.join("tex/latex/y/z.sty")).unwrap();
+        assert_ne!(stamp(&listed.join("ls-R")), Some(stamps[0].ls_r.stamp), "the stamp did change");
+        assert!(stamps.iter().all(TreeStamp::stands), "the same content stands");
+        std::fs::write(listed.join("ls-R"), "./tex/latex/x:\nx.sty\nz.sty\n").unwrap();
+        assert!(!stamps[0].stands(), "another listing does not");
+        std::fs::write(walked.join("tex/latex/y/z.sty"), "").unwrap();
+        assert!(!stamps[1].stands(), "a file that came does not");
+        let gone = TreeStamp { root: dir.join("never").display().to_string(), ..stamps[0].clone() };
+        assert!(!gone.stands(), "a tree that is gone does not");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A tree's `ls-R` naming a deleted file does not hide a later tree's file: kpathsea passes over it, and so does the index.
     #[test]
