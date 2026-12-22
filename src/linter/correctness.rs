@@ -1114,11 +1114,7 @@ fn not_found(name: &str, package: bool, distribution: &str) -> (String, String) 
 fn unresolved_files(report: &mut Report) {
     let distribution = report.analysis.distribution.describe();
     let empty = report.analysis.distribution.indexed == 0;
-    // Every file the installation has is listed: one not found is absent, and
-    // LaTeX stops with "File … not found". A bundle (the playground) holds only
-    // what was fetched: there the file may exist.
-    let absent =
-        if empty || report.analysis.distribution.bundle.is_some() { report.rule.severity } else { Severity::Error };
+    let absent = super::packages::absent(report);
     let analysis = report.analysis();
     for load in &analysis.facts.loads {
         let respelled = || {

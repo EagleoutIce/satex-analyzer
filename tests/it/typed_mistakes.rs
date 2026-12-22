@@ -133,6 +133,7 @@ fn a_name_after_a_missing_package_is_only_maybe_undefined() {
         return;
     }
     let doc = "\\documentclass{article}\n\\usepackage{mmsthm}\n\\theoremstyle{plain}\n\\begin{document}\nx\n\\end{document}\n";
-    assert_eq!(error_lines(doc), Vec::<u32>::new());
+    // The missing file is pdflatex's error (line 2), `\theoremstyle` none.
+    assert_eq!(error_lines(doc), vec![2]);
     crate::support::assert_lint(doc, "undefined-control-sequence", 1);
 }

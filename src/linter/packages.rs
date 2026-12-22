@@ -28,7 +28,8 @@ pub static RULES: &[Rule] = &[
         explanation: "\
 The file was not found in any tree the run searched, and the distribution's
 package manager names a package that ships it.  The load is therefore no
-typo: the package is only missing from this machine.  A LaTeX package and
+typo: the package is only missing from this machine, where LaTeX stops at
+it (an error wherever the whole installation is known).  A LaTeX package and
 the package that carries it often differ in name, so the finding names both.
 
 Fix by running the command the finding gives, or `satex install`, which never
@@ -120,7 +121,8 @@ another class that does not load the package.",
         explanation: "\
 No file of this name is installed, and an installed package has a name a
 letter or two away.  The load is then most likely a typo, and LaTeX stops
-with `File … not found`.  A name the package manager can install is
+with `File … not found`: an error wherever the whole installation is known.
+A name the package manager can install is
 `uninstalled-package` instead, and a name with no close match stays
 `unresolved-file`.
 
@@ -204,8 +206,17 @@ fn uninstalled_packages(report: &mut Report) {
         let Provided::By(package) = manager.provides(&missing.file) else { continue };
         let command = shell(&manager.install_command(std::slice::from_ref(&package), usermode));
         let message = format!("`{}` is not installed here, and `{package}` ships {}", missing.name, missing.file);
-        report.add(missing.span, &missing.name, message, Some(format!("run `{command}`, or `satex install`")));
+        let fix = Some(format!("run `{command}`, or `satex install`"));
+        report.add_as(absent(report), missing.span, &missing.name, message, fix);
     }
+}
+
+/// What a file a load stops at is when it is not found. Every file the installation has is listed: one
+/// not found is absent, and LaTeX stops with "File … not found", whichever rule names it. A bundle (the
+/// playground) holds only what was fetched: there the file may exist, and the rule's own level stands.
+pub(crate) fn absent(report: &Report) -> Severity {
+    let distribution = &report.analysis.distribution;
+    if distribution.indexed == 0 || distribution.bundle.is_some() { report.rule.severity } else { Severity::Error }
 }
 
 /// The installed package or class a missing `file` (`graphix.sty`) most likely misspells, unless
@@ -227,12 +238,8 @@ fn unknown_package_names(report: &mut Report) {
         let Some(near) = respelled(analysis, &missing.file) else { continue };
         let edits = rename_load(report, missing.span, &missing.name, &near, "");
         let message = format!("`{}` is not installed, but `{near}` is", missing.name);
-        report.add_fix(
-            missing.span,
-            &missing.name,
-            message,
-            Fix::new(format!("load `{near}`"), Applicability::Unsafe, edits),
-        );
+        let fix = Fix::new(format!("load `{near}`"), Applicability::Unsafe, edits);
+        report.add_fix_as(absent(report), missing.span, &missing.name, message, fix);
     }
 }
 

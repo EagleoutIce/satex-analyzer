@@ -89,6 +89,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Reference wrappers.** Rules find references, labels and files by what the run read, so wrappers count, and `conventions.ties.learned` is set.
 - `fix` **File dates.** `\pdffilemoddate` gives a file's real date, so an EPS with an up-to-date PDF no longer raises "Division by 0".
 - `fix` **Learned effects.** A call cut short keeps a value from earlier calls only where it read what they read, which ends false "Extra alignment tab" errors in a second longtable.
+- `fix` **Missing packages.** A package that is not installed is an error also where SaTeX names a near or installable one.
 
 ### Editors
 

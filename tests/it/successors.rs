@@ -226,6 +226,22 @@ fn a_misspelled_package_names_the_installed_one() {
     assert_eq!(far.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["unresolved-file"], "{far:?}");
 }
 
+/// Intuition: LaTeX stops at a package it cannot find, whatever hint a rule has for it. Bug pinned: a name near
+/// an installed one (`Graphicx` on a case-sensitive disk) was only a warning, so `satex lint` passed a document
+/// pdflatex ends at with "File `Graphicx.sty' not found".
+#[test]
+fn a_missing_package_with_a_hint_is_still_an_error() {
+    if !installed() {
+        return;
+    }
+    let document = "\\documentclass{article}\n\\usepackage{graphix}\n\\begin{document}\nx\n\\end{document}\n";
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let found = satex::linter::lint(&Machine::analyze(document, None, &cfg));
+    let named: Vec<_> = found.iter().filter(|r| r["code"] == "unknown-package-name").collect();
+    assert_eq!(named.len(), 1, "{found:?}");
+    assert_eq!(named[0]["severity"], "error", "{named:?}");
+}
+
 /// The LaTeX team's advice (LaTeX News 42): enumitem for enumerate, amsthm for theorem, fancyvrb
 /// for verbatim. enumitem reads `[(a)]` only with `shortlabels`, which the fix adds.
 #[test]
