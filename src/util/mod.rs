@@ -12,8 +12,18 @@ pub mod timing;
 pub mod url;
 
 /// `count word`, with an `s` unless the count is one ("1 file", "3 files").
-pub(crate) fn plural(count: usize, word: &str) -> String {
+pub fn plural(count: usize, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
+}
+
+/// `m` locked, even if a panicking holder poisoned it (the data stays usable).
+pub fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The time since the Unix epoch (zero if the clock is before it).
+pub fn unix_now() -> std::time::Duration {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default()
 }
 
 /// `f` of each item, on a thread each where one starts, else here: the browser's build has none,

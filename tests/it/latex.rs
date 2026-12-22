@@ -3473,6 +3473,48 @@ fn a_discretionary_counts_only_its_text_without_a_break() {
     assert_eq!(body(&analysis, "db"), "21.11119pt");
 }
 
+/// A paragraph's lines know a `\discretionary`'s texts (tex.web §§ 869-870): with
+/// no break it is its text without one, at a break its pre-break and post-break
+/// texts end and begin the lines. Heights as `pdflatex` prints. Bug pinned: a
+/// discretionary made the lines unknown, so an inline listing that breaks lines
+/// had a height of an interval, and a tikz `fit` around it a false cascade.
+#[test]
+fn a_paragraph_knows_its_discretionaries() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"\documentclass{article}
+\begin{document}
+\setbox0\vbox{\hsize=100pt\noindent a\discretionary{x}{y}{}b\par}\xdef\ha{\the\ht0}
+\setbox0\vbox{\hsize=12pt\noindent aaa\discretionary{x}{y}{}bbb\par}\xdef\hb{\the\ht0}
+\end{document}",
+    );
+    assert_eq!(body(&analysis, "ha"), "6.94444pt");
+    assert_eq!(body(&analysis, "hb"), "16.30554pt");
+}
+
+/// A paragraph that fits its first line is that one line whatever widths a `\parshape` gives the
+/// lines after (tex.web §§ 848, 859: more lines cost more demerits). listings sets two widths when
+/// it breaks lines, so an inline listing is as high as its text. Heights as `pdflatex` prints.
+/// Bug pinned: a `\parshape` of lines unlike made the line count, and the height, an interval.
+#[test]
+fn a_paragraph_that_fits_its_first_line_is_one_line_whatever_the_parshape() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"\documentclass{article}
+\usepackage{listings}
+\begin{document}
+\setbox0\vbox{\hsize=100pt\parshape 2 0pt 100pt 20pt 80pt\noindent ab\par}\xdef\hc{\the\ht0}
+\setbox0\hbox{\lstinline[breaklines=true]`ab`}\xdef\hd{\the\ht0}
+\end{document}",
+    );
+    assert_eq!(body(&analysis, "hc"), "6.94444pt");
+    assert_eq!(body(&analysis, "hd"), "6.94444pt");
+}
+
 body_cases! {
     /// A formula that loads its math fonts at a new size: the font files run in
     /// math mode (`\lowercase`, `\pdffontexpand` leave no node, tex.web §§ 1285,
@@ -6784,6 +6826,25 @@ fn the_run_ends_where_tex_overflows_for_certain() {
     assert!(!later(&certain), "read on past TeX's fatal end: {certain:?}");
     let maybe = errors(r"\ifnum\pdfuniformdeviate 2=0 \def\a{\a x}\a\fi");
     assert!(later(&maybe), "a path that skips the recursion goes on: {maybe:?}");
+}
+
+/// A recursion that raises an error every round stops at TeX's hundredth error
+/// (tex.web § 82) long before its stacks fill: pdflatex says "That makes 100
+/// errors; please try again", never "TeX capacity exceeded". Bug pinned: the
+/// cut of a recursion that never returns came first and gave the overflow as
+/// the reason, and an undefined name never counted towards the hundred.
+#[test]
+fn a_recursion_erring_every_round_stops_at_the_hundredth_error() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\def\\a{\\undefinedcs\\a x}\\a\n\\undefinedafter\n\\end{document}\n";
+    let found: Vec<String> = satex::linter::lint(&analyze(source))
+        .into_iter()
+        .filter_map(|f| f["message"].as_str().map(str::to_string))
+        .collect();
+    assert!(found.iter().any(|e| e.starts_with("That makes 100 errors")), "{found:?}");
+    assert!(!found.iter().any(|e| e.contains("capacity exceeded") || e.contains("undefinedafter")), "{found:?}");
 }
 
 /// Another rule's finding at the place of a raised TeX error stands for one

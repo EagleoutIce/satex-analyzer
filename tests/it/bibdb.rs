@@ -192,7 +192,8 @@ fn one_cite_of_two_broken_entries_names_both() {
 /// BibTeX: `I was expecting a `,' or a `}'---line 2`, then `line 4` for the brace that
 /// never closes (the reader gives up at the next `@`). biber: `syntax error: found "title",
 /// expected end of entry`. A lone key is fine to BibTeX and `syntax error: found "}",
-/// expected ","` to biber: the fix adds the comma.
+/// expected ","` to biber: the fix adds the comma, as it does before a field that follows a
+/// key or a value without one. Pins the documented fix missing there (`--fix` fixed nothing).
 #[test]
 fn a_malformed_entry_is_reported_where_the_reader_gives_up() {
     let bib = "@article{ok, author={A. Uthor}, title={T}, journal={J}, year=2001}\n\
@@ -219,6 +220,37 @@ fn a_malformed_entry_is_reported_where_the_reader_gives_up() {
     let (after, claims) = fixed(&bl, code, bib);
     assert!(after.ends_with("@misc{lone,}\n"), "{after}");
     assert_eq!(claims, ["safe"]);
+    // the comma a field lacks before it is added, after a value or a key; an open brace is not guessed at
+    let (after, _) = fixed(&bst, code, bib);
+    assert!(after.contains("author={A. Uthor}, title={T}, journal") && after.contains("{A. {Uthor}, title"), "{after}");
+    let lone = "@article{k9\n  author = {Ng, Li},\n  title = {T}\n}\n";
+    let (after, claims) = fixed(&lint("malformed-key", true, &cite(&["k9"]), lone), code, lone);
+    assert_eq!(
+        (after.as_str(), claims),
+        ("@article{k9,\n  author = {Ng, Li},\n  title = {T}\n}\n", vec!["safe".to_string()])
+    );
+}
+
+/// Intuition: a broken entry loses what follows its break, and that is one fault, said by
+/// `malformed-bibliography-entry`. Its fields are not also missing: pins `journal` and `year`
+/// written below a lone key, or below a title without its comma, reported as lacking, and
+/// an entry open at the end said to break off on a line past the file's last.
+#[test]
+fn a_broken_entry_lacks_no_field() {
+    let bib = "@article{lone\n  author = {Ng, Li},\n  title = {T},\n  journal = {J},\n  year = {2010}\n}\n\
+               @article{cut,\n  author = {Ng, Li},\n  title = {T}\n  journal = {J},\n  year = {2013}\n}\n\
+               @article{open,\n  title = {A {B},\n  year = {2012}\n}\n";
+    for biblatex in [false, true] {
+        let found = lint("broken-lacks", biblatex, &cite(&["lone", "cut", "open"]), bib);
+        if found.is_empty() {
+            return;
+        }
+        let broken = said(&found, "malformed-bibliography-entry");
+        assert_eq!(broken.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["lone", "cut", "open"], "{biblatex}");
+        // an entry open at the file's end breaks off on its last line, not one past it
+        assert!(broken[2].1.starts_with("breaks off at line 16,"), "{broken:?}");
+        assert_eq!(keys(&found, MISSING), Vec::<String>::new(), "{biblatex}");
+    }
 }
 
 /// Intuition: of a field given twice one is read, and which one depends on the reader.
@@ -268,6 +300,22 @@ fn name_lists_are_judged_where_they_are_parsed() {
     let (after, _) = fixed(&bst, code, bib);
     assert!(after.contains("author={Uthor, A. and Other, B.}") && after.contains("author={A. Uthor and B. Other}"));
     assert!(after.contains("author={Last, First, Jr, X}"), "{after}");
+    // biber 2.21: `Name in key 'ands' is empty (probably consecutive 'and'): skipping entry`,
+    // `Name "Last, First, Jr, X" has too many commas, skipping entry`: the citation is undefined
+    let severity = |found: &[Record], key: &str| {
+        let of = |r: &&Record| r["code"] == code && r["message"].as_str().unwrap().starts_with(&format!("`{key}`"));
+        found.iter().find(of).map(|r| r["severity"].as_str().unwrap().to_string()).unwrap_or_default()
+    };
+    for (key, bibtex, biber) in
+        [("ands", "warning", "error"), ("commas", "warning", "error"), ("trail", "warning", "warning")]
+    {
+        assert_eq!((severity(&bst, key), severity(&bl, key)), (bibtex.into(), biber.into()), "{key}");
+    }
+    assert!(
+        said(&bl, code)[2].1.ends_with("biber skips the entry, its citations stay undefined"),
+        "{:?}",
+        said(&bl, code)
+    );
 }
 
 /// Intuition: with biblatex a value must fit its field's datatype, as the data model

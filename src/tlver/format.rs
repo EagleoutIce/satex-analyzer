@@ -155,11 +155,6 @@ impl Db {
         })
     }
 
-    /// Every name and its facts: for reports, decodes all buckets.
-    pub fn all_names(&self) -> impl Iterator<Item = (&String, &Vec<NameFact>)> {
-        (0..self.buckets.len()).flat_map(|i| self.bucket(i).iter())
-    }
-
     pub fn packages(&self) -> &[(String, PackageFact)] {
         &self.header.packages
     }

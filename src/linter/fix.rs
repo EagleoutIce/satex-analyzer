@@ -269,8 +269,10 @@ impl Scan {
         let mut inner = Vec::new();
         loop {
             let lexeme = self.advance()?;
-            if closes(lexeme.tok, depth) {
-                return Some(Group {
+            let closed = closes(lexeme.tok, depth);
+            let stray = matches!(lexeme.tok, Tok::Chr(_, Catcode::End)) && depth == 0;
+            if closed || stray {
+                return (closed || matches!(open.tok, Tok::Chr(_, Catcode::Begin))).then_some(Group {
                     start: open.start,
                     end: lexeme.end,
                     inner_start: open.end,
@@ -280,15 +282,6 @@ impl Scan {
             }
             match lexeme.tok {
                 Tok::Chr(_, Catcode::Begin) => depth += 1,
-                Tok::Chr(_, Catcode::End) if depth == 0 => {
-                    return matches!(open.tok, Tok::Chr(_, Catcode::Begin)).then(|| Group {
-                        start: open.start,
-                        end: lexeme.end,
-                        inner_start: open.end,
-                        inner_end: lexeme.start,
-                        inner,
-                    });
-                }
                 Tok::Chr(_, Catcode::End) => depth -= 1,
                 _ => {}
             }
@@ -318,6 +311,11 @@ fn list_items(group: &Group) -> Option<Vec<(Pos, Pos, String)>> {
     Some(items)
 }
 
+/// The edit that inserts `text` at `at`.
+pub(crate) fn insert(path: impl Into<String>, at: Pos, text: impl Into<String>) -> Edit {
+    Edit { path: path.into(), start: at, end: at, replacement: text.into() }
+}
+
 /// Builds the edits for one finding, against the analysis that produced it.
 pub struct Edits<'a> {
     pub analysis: &'a Analysis,
@@ -336,7 +334,7 @@ impl<'a> Edits<'a> {
     pub fn insert_percent(&self, span: Span) -> Option<Vec<Edit>> {
         let (path, _) = self.text(span.file)?;
         let pos = Pos::of(span);
-        Some(vec![Edit { path, start: pos, end: pos, replacement: "%".to_string() }])
+        Some(vec![insert(path, pos, "%")])
     }
 
     /// Delete the line end at `span` and the next line's indentation, so the next line's `}` closes the body here.
@@ -491,7 +489,7 @@ impl<'a> Edits<'a> {
             return None;
         }
         let start = Pos::new(1, 1);
-        Some(vec![Edit { path, start, end: start, replacement: format!("{line}\n") }])
+        Some(vec![insert(path, start, format!("{line}\n"))])
     }
 
     /// Load `package` in the preamble: after the last `\usepackage` (hyperref asks to come late), else after
@@ -521,7 +519,7 @@ impl<'a> Edits<'a> {
         let end = scan.group()?.end;
         let columns = text.columns(end.line);
         let rest: String = columns.iter().skip(end.col as usize - 1).collect();
-        let edit = |at: Pos, replacement: String| Some(vec![Edit { path, start: at, end: at, replacement }]);
+        let edit = |at: Pos, replacement: String| Some(vec![insert(path, at, replacement)]);
         match rest.trim_start().is_empty() || rest.trim_start().starts_with('%') {
             true => edit(Pos::new(end.line, columns.len() as u32 + 1), format!("\n{line}")),
             false => edit(end, format!("\n{line}\n")),
@@ -537,7 +535,7 @@ impl<'a> Edits<'a> {
             return None;
         }
         let start = Pos::new(at.line, 1);
-        Some(vec![Edit { path, start, end: start, replacement: format!("{line}\n") }])
+        Some(vec![insert(path, start, format!("{line}\n"))])
     }
 
     /// Replace the name of the command at `span` by what `rename` makes of
@@ -988,14 +986,14 @@ impl<'a> Edits<'a> {
             (1..=text.line_count() as u32).find(|&n| words(text.line(n)).first().is_some_and(|(_, w)| *w == "package"));
         if let Some(n) = other {
             let at = Pos::new(n, 1);
-            return Some(vec![Edit { path, start: at, end: at, replacement: line }]);
+            return Some(vec![insert(path, at, line)]);
         }
         let at = text.end();
         let replacement = match text.body().is_empty() || text.body().ends_with('\n') {
             true => line,
             false => format!("\n{line}"),
         };
-        Some(vec![Edit { path, start: at, end: at, replacement }])
+        Some(vec![insert(path, at, replacement)])
     }
 
     /// Remove a package from its line of a dependency file, or the line when nothing else is on it.

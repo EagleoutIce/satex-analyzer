@@ -2152,6 +2152,23 @@ pub fn comment_start(line: &str) -> Option<usize> {
     None
 }
 
+/// `line` up to its comment (`comment_start`).
+pub fn uncommented(line: &str) -> &str {
+    &line[..comment_start(line).unwrap_or(line.len())]
+}
+
+/// `text` with every comment blanked (same bytes, a `%` to the line's end as spaces): offsets stay.
+pub fn uncommented_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let cut = uncommented(line).len();
+        out.push_str(&line[..cut]);
+        let rest = &line[cut..];
+        out.extend(rest.chars().map(|c| if c == '\n' { "\n".to_string() } else { " ".repeat(c.len_utf8()) }));
+    }
+    out
+}
+
 /// The comments TeX reads: `(line from 1, byte of the `%`, line)` for every `%` outside `\verb` and
 /// verbatim-like environments. The one reader of directives and magic comments.
 pub fn real_comments(text: &str) -> Vec<(usize, usize, &str)> {

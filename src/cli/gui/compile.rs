@@ -10,6 +10,7 @@
 //! for the server; a static host has none, so the page offers Compile only where it answers.
 //! Under `satex gui` a build starts from a copy of the project (`base`, ignored files
 //! too: [`inputs`]), with the page's texts laid over it.
+use crate::util::lock;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::Ordering::Relaxed;
@@ -53,7 +54,7 @@ pub fn warm(root: &Path, examples: &Path) {
                 while WANTED.load(Relaxed) > 0 {
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
-                let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+                let _one = lock(&ONE);
                 let mut command = Command::new(&satex);
                 command
                     .args(["--format", "json", "--set", "compile.wait=true", "compile", "-f", &main])
@@ -112,7 +113,7 @@ pub fn respond(
             SUPERSEDED.fetch_add(1, Relaxed);
         }
         WANTED.fetch_add(1, Relaxed);
-        let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let one = lock(&ONE);
         WANTED.fetch_sub(1, Relaxed);
         let mut runs = Vec::new();
         let stop = Stop::new(stream, body);
@@ -160,7 +161,7 @@ pub fn respond(
 
 /// The first page of the PDF `pdf` as PNG, by `pdftocairo`.
 fn render(root: &Path, pdf: &[u8]) -> Option<Vec<u8>> {
-    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let at = crate::util::unix_now().as_nanos();
     let dir = root.join(format!("render-{at}"));
     std::fs::create_dir_all(&dir).ok()?;
     std::fs::write(dir.join("in.pdf"), pdf).ok()?;
@@ -772,11 +773,8 @@ pub fn inputs(dir: &Path) -> Vec<(PathBuf, String)> {
 
 /// Every file under `dir`, sorted.
 fn walkdir(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.is_dir() { out.extend(walkdir(&path)) } else { out.push(path) }
-    }
+    let walk = walkdir::WalkDir::new(dir).follow_links(true).into_iter().flatten();
+    let mut out: Vec<PathBuf> = walk.filter(|e| !e.file_type().is_dir()).map(walkdir::DirEntry::into_path).collect();
     out.sort();
     out
 }

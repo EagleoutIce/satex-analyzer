@@ -47,12 +47,8 @@ pub fn key(text: &str, level: Level) -> String {
     out
 }
 
-/// Whether `a` and `b` are the same at `level`.
-pub fn same(a: &str, b: &str, level: Level) -> bool {
-    key(a, level) == key(b, level)
-}
-
-/// One character as its plain glyphs, see [`Level::Glyphs`].
+/// One character as its plain glyphs: the ligature code points (U+FB00–FB06) spelled out, curly quotes
+/// straight, a no-break space a space.
 fn glyph(c: char) -> impl Iterator<Item = char> {
     let s: &'static str = match c {
         'ﬀ' => "ff",
@@ -72,7 +68,7 @@ fn glyph(c: char) -> impl Iterator<Item = char> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Level, key, same};
+    use super::{Level, key};
 
     /// A pair the same at one level is the same at every looser one, and
     /// each pair is the same from exactly the level it should be.
@@ -89,7 +85,7 @@ mod tests {
         let levels = [Level::Exact, Level::Glyphs, Level::Case, Level::Letters];
         for ((a, b), from) in pairs.iter().zip(first) {
             for l in levels {
-                assert_eq!(same(a, b, l), l >= from, "{a:?} {b:?} at {l:?}");
+                assert_eq!(key(a, l) == key(b, l), l >= from, "{a:?} {b:?} at {l:?}");
             }
         }
         assert_eq!(key("  x  ", Level::Glyphs), "x");

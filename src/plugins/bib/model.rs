@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
+use crate::engine::tex::uncommented_text as uncommented;
 
 /// The entry types and fields of a style.
 #[derive(Default, Clone, Debug)]
@@ -200,11 +201,6 @@ pub fn style_file(analysis: &Analysis, path: &str, file: &str, shipped: Option<P
     let beside = Path::new(path).parent().map(|d| d.join(file));
     let found = beside.into_iter().chain(shipped).chain(dirs.dirs.iter().map(|d| d.join(file))).find(|p| p.is_file());
     found.or_else(|| crate::caches::distribution::file_under(&analysis.distribution.roots, "bibtex/bst", file))
-}
-
-/// `text` without its `%` comments.
-fn uncommented(text: &str) -> String {
-    text.lines().map(|l| l.split('%').next().unwrap_or_default()).collect::<Vec<_>>().join("\n")
 }
 
 /// The braced group opening at the first `{` of `text`, and the rest after it.
@@ -506,6 +502,13 @@ mod tests {
     fn installed(name: &str) -> Option<String> {
         let out = std::process::Command::new("kpsewhich").arg(name).output().ok()?;
         std::fs::read_to_string(String::from_utf8(out.stdout).ok()?.trim()).ok()
+    }
+
+    /// Intuition: a `\%` is a percent sign, not a comment, so what follows it on the line (a
+    /// field list in a `.def`) is still read. The one `uncommented` all readers share says so.
+    #[test]
+    fn an_escaped_percent_starts_no_comment() {
+        assert_eq!(uncommented("a\\%b % c\nd"), "a\\%b    \nd");
     }
 
     #[test]

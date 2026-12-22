@@ -100,10 +100,6 @@ impl<'a> Facts<'a> {
 
     /// An engine slot ([`crate::engine::commands::ENGINE`]).
     pub(crate) fn engine_value(&self, key: &str) -> Option<Value> {
-        self.engine(key)
-    }
-
-    fn engine(&self, key: &str) -> Option<Value> {
         self.value(&format!("{}{key}", crate::engine::commands::ENGINE))
     }
 
@@ -139,7 +135,7 @@ impl<'a> Facts<'a> {
 
     /// A font's `\fontdimen` `k` (tex.web § 547), from its metrics.
     pub fn font_dimen(&mut self, font: u32, k: usize) -> Option<Scaled> {
-        if let Some(v) = self.engine(&format!("font{font}.p{k}")) {
+        if let Some(v) = self.engine_value(&format!("font{font}.p{k}")) {
             return v.as_dimen();
         }
         let (m, z) = self.metrics(font)?;
@@ -153,7 +149,7 @@ impl Tables for Facts<'_> {
     }
 
     fn hyphen_char(&mut self, font: u32) -> Option<i64> {
-        self.engine(&format!("font{font}.hyphenchar"))?.as_int()
+        self.engine_value(&format!("font{font}.hyphenchar"))?.as_int()
     }
 
     fn metrics(&mut self, font: u32) -> Option<(Rc<Metrics>, Scaled)> {
@@ -167,8 +163,8 @@ impl Tables for Facts<'_> {
                 Some(Value::Unknown) => None,
                 v => Some(v.and_then(|v| v.as_int()).filter(|l| (1..=255).contains(l)).unwrap_or(0)),
             }
-            .filter(|_| self.engine("hyph.lost").is_none());
-            let text = |key: &str| match self.engine(key) {
+            .filter(|_| self.engine_value("hyph.lost").is_none());
+            let text = |key: &str| match self.engine_value(key) {
                 Some(Value::Chars(t)) => Some(t),
                 Some(_) => None,
                 None => Some("".into()),

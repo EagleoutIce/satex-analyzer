@@ -350,6 +350,12 @@ impl Plugins {
             })
     }
 
+    /// Records how `kind` was decided, replacing any earlier note.
+    fn decide(&mut self, kind: Kind, how: &'static str) {
+        self.sources.retain(|(k, _)| *k != kind);
+        self.sources.push((kind, how));
+    }
+
     /// What the source says: magic comments, and the engine they name.
     pub fn read_magic(&mut self, source: &str, cfg: &magic::MagicConfig) {
         self.magic = magic::scan_with(source, cfg);
@@ -358,16 +364,18 @@ impl Plugins {
         else {
             return;
         };
+        // a configured engine wins, the magic comment only narrows a default
+        if self.sources.contains(&(Kind::Engine, "configured")) {
+            return;
+        }
         if let Some(engine) = Engine::from_program(&program) {
             self.engine = engine;
             if Engine::writes_dvi(&program) && !self.sources.contains(&(Kind::Output, "configured")) {
                 self.output = Output::Dvi;
-                self.sources.retain(|(kind, _)| *kind != Kind::Output);
-                self.sources.push((Kind::Output, "magic comment"));
+                self.decide(Kind::Output, "magic comment");
             }
             self.program = program;
-            self.sources.retain(|(kind, _)| *kind != Kind::Engine);
-            self.sources.push((Kind::Engine, "magic comment"));
+            self.decide(Kind::Engine, "magic comment");
         }
     }
 
@@ -382,8 +390,7 @@ impl Plugins {
         };
         self.engine = engine;
         self.program = engine.program().to_string();
-        self.sources.retain(|(kind, _)| *kind != Kind::Engine);
-        self.sources.push((Kind::Engine, "build configuration"));
+        self.decide(Kind::Engine, "build configuration");
     }
 
     /// Which format the source asks for: `% !TeX program = context`, `tex` or `pdftex` name it outright,
@@ -396,8 +403,7 @@ impl Plugins {
         if self.kernel == Kernel::Context && cfg.engine.is_none() {
             self.engine = Engine::LuaTeX;
             self.program = Kernel::Context.as_str().to_string();
-            self.sources.retain(|(kind, _)| *kind != Kind::Engine);
-            self.sources.push((Kind::Engine, "kernel"));
+            self.decide(Kind::Engine, "kernel");
         }
     }
 
@@ -417,8 +423,7 @@ impl Plugins {
             },
         };
         self.kernel = kernel;
-        self.sources.retain(|(kind, _)| *kind != Kind::Kernel);
-        self.sources.push((Kind::Kernel, how));
+        self.decide(Kind::Kernel, how);
     }
 
     /// The format file this run starts from: the `%&` line, or the build configuration's `-fmt=`.
@@ -471,7 +476,7 @@ impl Plugins {
             for (key, value) in &file.settings {
                 for tool in tool::Tool::all() {
                     if key == tool.as_str() || value.contains(tool.as_str()) {
-                        add(*tool, &mut self.tools);
+                        add(tool, &mut self.tools);
                     }
                 }
             }

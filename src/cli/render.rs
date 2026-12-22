@@ -698,7 +698,12 @@ fn finding(out: &mut String, sources: &mut Sources, record: &Record, links: Link
         _ => "= hint",
     };
     let others = record.get("alternatives").and_then(Json::as_array).into_iter().flatten();
-    let fix = others.filter_map(|a| a["fix"].as_str()).fold(fix.to_string(), |all, f| format!("{all}, or {f}"));
+    // a question ends its clause: `did you mean `a10`? Or add …`
+    let or = |all: String, f: &str| match all.ends_with('?') {
+        true => format!("{all} Or {f}"),
+        false => format!("{all}, or {f}"),
+    };
+    let fix = others.filter_map(|a| a["fix"].as_str()).fold(fix.to_string(), or);
     let fix_room = terminal_width().saturating_sub(bar + width(tag) + 2).max(MIN_COLUMN);
     for (i, line) in wrap(&fix, fix_room).into_iter().enumerate() {
         let head = if i == 0 { format!("{tag}: ") } else { " ".repeat(width(tag) + 2) };
@@ -737,14 +742,24 @@ fn findings_section(
             rule.len()
         );
         let shown = if group { SHOWN_PER_RULE.min(rule.len()) } else { rule.len() };
-        for (i, record) in rule[..shown].iter().enumerate() {
+        // An error unlike every one shown is never folded away: `raised-error` holds all of TeX's.
+        // Alike are messages that differ in quoted names and numbers only.
+        let shape = |r: &&Record| {
+            let message = r.get("message").map(plain).unwrap_or_default();
+            message.split('`').step_by(2).flat_map(str::chars).filter(|c| !c.is_ascii_digit()).collect::<String>()
+        };
+        let mut seen: std::collections::HashSet<String> = rule[..shown].iter().map(shape).collect();
+        let unlike = |r: &&&Record| r.get("severity").map(plain).as_deref() == Some("error") && seen.insert(shape(r));
+        let more: Vec<&&Record> = rule[shown..].iter().filter(unlike).collect();
+        for (i, record) in rule[..shown].iter().chain(more.iter().copied()).enumerate() {
             if i > 0 {
                 out.push('\n');
             }
             finding(out, sources, record, links);
         }
-        if shown < rule.len() {
-            let _ = writeln!(out, "\n    {}", label(&format!("{} more, shown by --no-group", rule.len() - shown)));
+        let folded = rule.len() - shown - more.len();
+        if folded > 0 {
+            let _ = writeln!(out, "\n    {}", label(&format!("{folded} more, shown by --no-group")));
         }
     }
     out.push('\n');
@@ -826,7 +841,10 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     for record in records {
         match record.get("category").map(plain).as_deref() {
             Some("performance") => performance.push(record),
-            Some("precision") => precision.push(record),
+            // a precision error (a part never read) says the findings are not all: never withheld
+            Some("precision") if record.get("severity").map(plain).as_deref() != Some("error") => {
+                precision.push(record)
+            }
             _ => document.push(record),
         }
     }
@@ -2138,6 +2156,25 @@ mod tests {
         }));
         let text = compact(&[one], Links::default());
         assert_eq!(text, format!("a.tex:5:1: error raised-error {long}\n"));
+    }
+
+    /// Intuition: `raised-error` holds every TeX error, so folding its fourth away hid an error unlike
+    /// the three shown (u16: `\\bar allowed only in math mode` after a `Missing $`). Only repeats of
+    /// a shown message fold; a stopped run's precision error is shown, never withheld.
+    #[test]
+    fn grouping_folds_only_errors_like_those_shown() {
+        let record = |line: u64, category: &str, message: &str| {
+            let v = serde_json::json!({ "file": "a.tex", "line": line, "col": 1, "severity": "error",
+                "code": "raised-error", "category": category, "message": message });
+            v.as_object().unwrap().clone()
+        };
+        let mut records: Vec<Record> =
+            (1..=5).map(|line| record(line, "correctness", &format!("Missing $ inserted at {line}"))).collect();
+        records.push(record(9, "correctness", "Package amsmath Error: \\bar allowed only in math mode."));
+        records.push(record(1, "precision", "analysis stopped here"));
+        let text = lint(&records, Links::default(), true);
+        assert!(text.contains("\\bar allowed") && text.contains("2 more"), "{text}");
+        assert!(text.contains("analysis stopped here") && !text.contains("no findings"), "{text}");
     }
 
     fn node_with(provides: &[(&'static str, &[&str])]) -> crate::queries::query::Node {

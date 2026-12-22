@@ -41,11 +41,7 @@ impl Lua {
     }
 }
 
-/// Whether the one Lua state is `m`'s own. A checkpoint whose state went on
-/// without it is no place to go on from.
-pub fn in_step(m: &Machine) -> bool {
-    run::in_step(m)
-}
+pub(crate) use run::in_step;
 
 /// A job's fresh Lua state, as LuaTeX starts one after a format, whose registers it finds.
 pub fn fresh(m: &mut Machine) {
@@ -60,11 +56,6 @@ impl Lua {
         let mut files: Vec<PathBuf> = self.read.iter().cloned().collect();
         files.sort();
         files
-    }
-
-    /// Whether the run has built Lua state: read a Lua file or run a chunk.
-    pub fn ran(&self) -> bool {
-        self.state.is_some() || !self.read.is_empty()
     }
 
     pub fn set_files(&mut self, files: Vec<PathBuf>) {
@@ -107,7 +98,7 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
         }
         LuaOp::InitCatcodes => {
             if let Some(n) = m.scan_number() {
-                store(m, n, &initex());
+                store(m, n, &CatcodeTable::initex());
             }
         }
         LuaOp::SaveCatcodes => {
@@ -246,13 +237,6 @@ fn version_in(banner: &str) -> Option<i64> {
     let mut parts = banner.split("Version ").nth(1)?.split_whitespace().next()?.split('.');
     let (major, minor): (i64, i64) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
     Some(major * 100 + minor)
-}
-
-/// The catcodes IniTeX starts with (tex.web § 232): letters are letters,
-/// `\` escapes, `%` comments, space is a space, `^^M` ends a line, `^^@` is
-/// ignored, `^^?` is invalid, and everything else is other.
-fn initex() -> CatcodeTable {
-    CatcodeTable::initex()
 }
 
 /// A general text, expanded and turned into the string LuaTeX hands Lua.

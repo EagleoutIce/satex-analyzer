@@ -316,18 +316,15 @@ fn types_picture() -> String {
             out,
             "<g class=\"ty-{}\"><title>{}</title><rect x=\"{x}\" y=\"{}\" width=\"{w}\" height=\"{own}\" rx=\"4\"/>",
             t.types[0].family(),
-            escape(&about.join("\n")),
+            esc_text(&about.join("\n")),
             mid - own / 2.0
         ); // not prose
         for (i, l) in t.lines.iter().enumerate() {
             let y = mid - own / 2.0 + 16.0 + i as f32 * ROW;
-            let _ = write!(out, "<text x=\"{}\" y=\"{y}\">{}</text>", x + 9.0, escape(l)); // not prose
+            let _ = write!(out, "<text x=\"{}\" y=\"{y}\">{}</text>", x + 9.0, esc_text(l)); // not prose
         }
         out.push_str("</g>\n");
         (height, mid, right)
-    }
-    fn escape(text: &str) -> String {
-        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
     }
     let root = tree(Ty::Top, &all, &name);
     let (mut columns, mut body) = (Vec::new(), String::new());
@@ -838,59 +835,31 @@ fn still_wrong(wrong: &[String]) -> String {
 }
 
 fn expand(directive: &str) -> Result<String, String> {
-    if directive == "still-wrong" {
-        return Ok(String::new());
-    }
-    if directive == "rules" {
-        return rules_table();
-    }
-    if directive == "early" {
-        return early_table();
-    }
-    if directive == "explanations" {
-        return explanations();
-    }
-    if directive == "chktex" {
-        return chktex_table();
-    }
-    if directive == "queries" {
-        return queries_list();
-    }
-    if directive == "engines" {
-        return enum_list(&Engine::ALL.iter().map(|e| e.as_str()).collect::<Vec<_>>());
-    }
-    if directive == "kernels" {
-        return enum_list(&satex::plugins::Kernel::ALL.iter().map(|k| k.as_str()).collect::<Vec<_>>());
-    }
-    if directive == "outputs" {
-        return enum_list(&satex::plugins::output::Output::ALL.iter().map(|o| o.as_str()).collect::<Vec<_>>());
-    }
-    if directive == "build-systems" {
-        return enum_list(&satex::plugins::build::BuildSystem::ALL.iter().map(|b| b.as_str()).collect::<Vec<_>>());
-    }
-    if directive == "version" {
-        return version();
-    }
-    if directive == "types" {
-        return Ok("![The types as a tree, the most general one at the left](img/types.svg)".into());
-    }
-    if directive == "type-table" {
-        return Ok(type_table());
-    }
-    if directive == "plugin-support" {
-        return Ok(plugin_support());
-    }
-    if directive == "primitives" {
-        return primitives_table();
-    }
-    if directive == "limits" {
-        return limits_table();
-    }
-    if directive == "settings" {
-        return Ok(settings_tables());
-    }
-    if directive == "satex-directives" {
-        return Ok(satex_directives());
+    match directive {
+        "still-wrong" => return Ok(String::new()),
+        "rules" => return rules_table(),
+        "early" => return early_table(),
+        "explanations" => return explanations(),
+        "chktex" => return chktex_table(),
+        "queries" => return queries_list(),
+        "engines" => return enum_list(&Engine::ALL.iter().map(|e| e.as_str()).collect::<Vec<_>>()),
+        "kernels" => return enum_list(&satex::plugins::Kernel::ALL.iter().map(|k| k.as_str()).collect::<Vec<_>>()),
+        "outputs" => {
+            return enum_list(&satex::plugins::output::Output::ALL.iter().map(|o| o.as_str()).collect::<Vec<_>>());
+        }
+        "build-systems" => {
+            return enum_list(&satex::plugins::build::BuildSystem::ALL.iter().map(|b| b.as_str()).collect::<Vec<_>>());
+        }
+        "version" => return version(),
+        "types" => return Ok("![The types as a tree, the most general one at the left](img/types.svg)".into()),
+        "type-table" => return Ok(type_table()),
+        "plugin-support" => return Ok(plugin_support()),
+        "primitives" => return primitives_table(),
+        "limits" => return limits_table(),
+        "settings" => return Ok(settings_tables()),
+        "satex-directives" => return Ok(satex_directives()),
+        "types-picture" => return Ok(types_picture()),
+        _ => {}
     }
     if let Some(rest) = directive.strip_prefix("fields:") {
         let (name, key) = rest.trim().split_once(' ').ok_or_else(|| format!("bad directive: {{{{{directive}}}}}"))?;
@@ -908,9 +877,6 @@ fn expand(directive: &str) -> Result<String, String> {
     {
         let (pattern, source) = rest.split_once(" :: ").ok_or_else(|| format!("bad directive: {{{{{directive}}}}}"))?;
         return pick(pattern.trim(), source.trim(), escaped);
-    }
-    if directive == "types-picture" {
-        return Ok(types_picture());
     }
     if let Some(file) = directive.strip_prefix("steps:") {
         return steps::film(file.trim());
@@ -962,6 +928,16 @@ fn redact_paths(line: &str) -> String {
     year.replace_all(&out, "${1}YYYY").into_owned()
 }
 
+/// `text` as HTML text.
+pub(crate) fn esc_text(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// `text` as the inside of a double-quoted HTML attribute.
+pub(crate) fn esc_attr(text: &str) -> String {
+    esc_text(text).replace('"', "&quot;")
+}
+
 /// The stdout of `command` (whose first word must be `satex`), run once however many pictures read it.
 fn stdout_of(command: &str) -> Result<String, String> {
     static SEEN: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
@@ -980,15 +956,20 @@ fn run_satex(command: &str) -> Result<String, String> {
     let Some(("satex", args)) = words.split_first().map(|(first, args)| (first.as_str(), args)) else {
         return Err(format!("command must start with `satex`: {command}"));
     };
-    let output = Command::new(bin()).args(args).output().map_err(|e| format!("running `{command}`: {e}"))?;
+    Ok(String::from_utf8_lossy(&satex_stdout(command, args)?).into_owned())
+}
+
+/// The stdout of the built binary run with `args`, `shown` being how errors name the command.
+fn satex_stdout<S: AsRef<std::ffi::OsStr>>(shown: &str, args: &[S]) -> Result<Vec<u8>, String> {
+    let output = Command::new(bin()).args(args).output().map_err(|e| format!("running `{shown}`: {e}"))?;
     if !output.status.success() {
         return Err(format!(
-            "`{command}` exited with {}: {}",
+            "`{shown}` exited with {}: {}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(output.stdout)
 }
 
 /// `text` as the inside of a quoted Mermaid label: Mermaid reads `#`, quotes, angle brackets and `\n` itself.
@@ -1090,15 +1071,8 @@ fn run_command(command: &str, limit: Option<usize>) -> Result<String, String> {
     if first != "satex" {
         return Err(format!("command must start with `satex`: {command}"));
     }
-    let output = Command::new(bin()).args(args).output().map_err(|e| format!("running `{command}`: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "`{command}` exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = satex_stdout(command, args)?;
+    let stdout = String::from_utf8_lossy(&stdout);
     // Settings files above the repo and the user's own are local.
     let here = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
     let elsewhere = |line: &str| {
@@ -1335,8 +1309,8 @@ fn example(path: &str) -> Result<String, String> {
         .filter(|r| r["kind"] == "assumption" && r["file"] == file.as_str())
         .filter_map(|r| r["detail"].as_str().map(String::from))
         .collect();
-    let escape = |l: &str| l.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    // satex's notation (choice, repeat, box, unknown) is bold; `¶` marks an open paragraph going on.
+    // satex's notation (choice, repeat, box, unknown) is bold, text is plain;
+    // `¶` where an open paragraph went on into the next.
     let styled = |c: &[&serde_json::Value]| {
         let mut html = String::new();
         for (k, r) in c.iter().enumerate() {
@@ -1347,9 +1321,9 @@ fn example(path: &str) -> Result<String, String> {
             for (i, part) in marked.split('\u{E000}').enumerate() {
                 match part.split_once('\u{E001}') {
                     Some((notation, text)) if i > 0 => {
-                        let _ = write!(html, "<b>{}</b>{}", escape(notation), escape(text));
+                        let _ = write!(html, "<b>{}</b>{}", esc_text(notation), esc_text(text));
                     }
-                    _ => html.push_str(&escape(part)),
+                    _ => html.push_str(&esc_text(part)),
                 }
             }
         }
@@ -1401,10 +1375,10 @@ fn example(path: &str) -> Result<String, String> {
             table,
             "<tr><td>{m}</td><td><code>{}</code></td><td><code>{}</code></td></tr>",
             match all.len() {
-                1 => escape(e),
+                1 => esc_text(e),
                 n => {
                     let more = if n > 6 { format!("</code> and {} more<code>", n - 6) } else { String::new() };
-                    let some = all.iter().take(6).map(|t| if t.is_empty() { "(nothing)".into() } else { escape(t) });
+                    let some = all.iter().take(6).map(|t| if t.is_empty() { "(nothing)".into() } else { esc_text(t) });
                     some.collect::<Vec<_>>().join("</code> or <code>") + &more
                 }
             },
@@ -1416,7 +1390,7 @@ fn example(path: &str) -> Result<String, String> {
         "✓" => {
             let text: Vec<String> = pairs
                 .iter()
-                .map(|(e, _)| format!("<code>{}</code>", escape(e)))
+                .map(|(e, _)| format!("<code>{}</code>", esc_text(e)))
                 .filter(|t| t != "<code></code>")
                 .collect();
             let text = if text.is_empty() { "no text".to_string() } else { text.join(" ¶ ") };
@@ -1434,7 +1408,7 @@ fn example(path: &str) -> Result<String, String> {
     };
     let assumes = match assumed.is_empty() {
         true => String::new(),
-        false => format!("<p>It assumes {}.</p>\n", escape(&assumed.join(", "))),
+        false => format!("<p>It assumes {}.</p>\n", esc_text(&assumed.join(", "))),
     };
     why.truncate(5);
     let page = page_picture(name, dir).map_or(String::new(), |(w, _)| {
@@ -1680,34 +1654,16 @@ fn fix_kinds(rule: &serde_json::Value) -> Option<String> {
 
 /// The JSON `satex lint ARGS` prints.
 fn lint_json(args: &[&str]) -> Result<Vec<serde_json::Value>, String> {
-    let output =
-        Command::new(bin()).arg("lint").args(args).output().map_err(|e| format!("running `satex lint`: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "`satex lint {}` exited with {}: {}",
-            args.join(" "),
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    serde_json::from_slice(&output.stdout).map_err(|e| format!("parsing `satex lint {}`: {e}", args.join(" ")))
+    let shown = format!("satex lint {}", args.join(" "));
+    let stdout = satex_stdout(&shown, &[&["lint"], args].concat())?;
+    serde_json::from_slice(&stdout).map_err(|e| format!("parsing `{shown}`: {e}"))
 }
 
 /// `satex lint --explain CODE --format json`: one rule's whole record.
 fn explain_json(code: &str) -> Result<serde_json::Value, String> {
     let command = format!("satex lint --explain {code} --format json");
-    let output = Command::new(bin())
-        .args(["lint", "--explain", code, "--format", "json"])
-        .output()
-        .map_err(|e| format!("running `{command}`: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "`{command}` exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    serde_json::from_slice(&output.stdout).map_err(|e| format!("parsing `{command}`: {e}"))
+    let stdout = satex_stdout(&command, &["lint", "--explain", code, "--format", "json"])?;
+    serde_json::from_slice(&stdout).map_err(|e| format!("parsing `{command}`: {e}"))
 }
 
 /// One collapsible group per category, one section per rule. Both come from the binary's rule list, so a
@@ -1925,18 +1881,8 @@ fn chktex_table() -> Result<String, String> {
 }
 
 fn queries_list() -> Result<String, String> {
-    let output = Command::new(bin())
-        .args(["query", "--list", "--format", "json"])
-        .output()
-        .map_err(|e| format!("running `satex query --list`: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "`satex query --list` exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let rows: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+    let stdout = satex_stdout("satex query --list", &["query", "--list", "--format", "json"])?;
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&stdout).map_err(|e| e.to_string())?;
     let (mut out, mut last) = (String::new(), String::new());
     for row in rows {
         let group = row["group"].as_str().unwrap_or("");

@@ -17,8 +17,10 @@ pub fn numbered(file: &Path, text: &str) -> Vec<(String, usize)> {
     for (n, raw) in text.lines().enumerate() {
         let line = match dtx {
             // a `%` in the documentation ends its line, as in any TeX source
-            true => cut_comment(raw.strip_prefix('%').filter(|l| !l.starts_with('%')).unwrap_or("")),
-            false => cut_comment(raw),
+            true => {
+                crate::engine::tex::uncommented(raw.strip_prefix('%').filter(|l| !l.starts_with('%')).unwrap_or(""))
+            }
+            false => crate::engine::tex::uncommented(raw),
         };
         let (line, comment) = match line.find("^^A") {
             Some(i) => (&line[..i], true),
@@ -31,18 +33,6 @@ pub fn numbered(file: &Path, text: &str) -> Vec<(String, usize)> {
         join = comment;
     }
     out
-}
-
-fn cut_comment(line: &str) -> &str {
-    let mut escaped = false;
-    for (i, c) in line.char_indices() {
-        match c {
-            '%' if !escaped => return &line[..i],
-            '\\' => escaped = !escaped,
-            _ => escaped = false,
-        }
-    }
-    line
 }
 
 /// The group `open`…`close` that `s` starts with after spaces: its content

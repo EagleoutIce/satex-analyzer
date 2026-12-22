@@ -13,47 +13,38 @@ pub enum Tool {
 }
 
 impl Tool {
+    /// Every tool with its name and the file extensions it consumes and produces.
+    const TABLE: [(Tool, &'static str, &'static [&'static str], &'static [&'static str]); 7] = [
+        (Tool::Biber, "biber", &["bcf"], &["bbl"]),
+        (Tool::Bibtex, "bibtex", &["aux"], &["bbl"]),
+        (Tool::Makeindex, "makeindex", &["idx"], &["ind"]),
+        (Tool::Xindy, "xindy", &["idx"], &["ind"]),
+        (Tool::Makeglossaries, "makeglossaries", &["glo"], &["gls"]),
+        (Tool::Dvips, "dvips", &["dvi"], &["ps"]),
+        (Tool::Ps2pdf, "ps2pdf", &["ps"], &["pdf"]),
+    ];
+
+    fn row(&self) -> &'static (Tool, &'static str, &'static [&'static str], &'static [&'static str]) {
+        Self::TABLE.iter().find(|row| row.0 == *self).expect("every tool has a row")
+    }
+
     pub fn as_str(&self) -> &'static str {
-        match self {
-            Tool::Biber => "biber",
-            Tool::Bibtex => "bibtex",
-            Tool::Makeindex => "makeindex",
-            Tool::Xindy => "xindy",
-            Tool::Makeglossaries => "makeglossaries",
-            Tool::Dvips => "dvips",
-            Tool::Ps2pdf => "ps2pdf",
-        }
+        self.row().1
     }
 
     /// File extensions this tool consumes.
     pub fn consumes(&self) -> &'static [&'static str] {
-        match self {
-            Tool::Biber => &["bcf"],
-            Tool::Bibtex => &["aux"],
-            Tool::Makeindex => &["idx"],
-            Tool::Xindy => &["idx"],
-            Tool::Makeglossaries => &["glo"],
-            Tool::Dvips => &["dvi"],
-            Tool::Ps2pdf => &["ps"],
-        }
+        self.row().2
     }
 
     /// File extensions this tool produces.
     pub fn produces(&self) -> &'static [&'static str] {
-        match self {
-            Tool::Biber => &["bbl"],
-            Tool::Bibtex => &["bbl"],
-            Tool::Makeindex => &["ind"],
-            Tool::Xindy => &["ind"],
-            Tool::Makeglossaries => &["gls"],
-            Tool::Dvips => &["ps"],
-            Tool::Ps2pdf => &["pdf"],
-        }
+        self.row().3
     }
 
     /// All recognized auxiliary tools.
-    pub fn all() -> &'static [Tool] {
-        &[Tool::Biber, Tool::Bibtex, Tool::Makeindex, Tool::Xindy, Tool::Makeglossaries, Tool::Dvips, Tool::Ps2pdf]
+    pub fn all() -> impl Iterator<Item = Tool> {
+        Self::TABLE.iter().map(|row| row.0)
     }
 
     /// The tool a bibliography program's name stands for.

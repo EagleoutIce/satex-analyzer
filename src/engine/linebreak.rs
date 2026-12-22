@@ -686,7 +686,7 @@ fn add(sums: &mut [i64; 6], k: Kp) {
 /// § 869: past a discretionary with a pre-break text, and its replacement too.
 fn after_break(items: &[Kp], e: usize) -> usize {
     match items.get(e) {
-        Some(Kp::Disc(Some(_), r, _)) => e + 1 + usize::from(*r),
+        Some(Kp::Disc(_, r, _)) => e + 1 + usize::from(*r),
         _ => e,
     }
 }
@@ -989,7 +989,7 @@ impl Pass {
                 let next = after_break(items, e);
                 // § 840: nothing is discarded after a post-break text.
                 let post = match items.get(e) {
-                    Some(&Kp::Disc(Some(_), _, p)) => p,
+                    Some(&Kp::Disc(_, _, p)) => p,
                     _ => None,
                 };
                 for fit in 0..4u8 {
@@ -1059,7 +1059,7 @@ impl Pass {
                             _ => (0.0, 0),
                         };
                         post = match items.get(to) {
-                            Some(&Kp::Disc(Some(_), _, p)) => p,
+                            Some(&Kp::Disc(_, _, p)) => p,
                             _ => None,
                         };
                         from = after_break(items, to);

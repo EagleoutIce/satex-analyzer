@@ -103,18 +103,14 @@ fn main_files(path: &std::path::Path) -> Vec<PathBuf> {
     if path.is_file() {
         return vec![path.to_path_buf()];
     }
-    let mut out: Vec<PathBuf> =
-        walk(path).into_iter().filter(|p| p.extension().is_some_and(|e| e == "tex") && starts(p)).collect();
+    let mut out: Vec<PathBuf> = walkdir::WalkDir::new(path)
+        .follow_links(true)
+        .into_iter()
+        .flatten()
+        .map(|e| e.into_path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "tex") && starts(p))
+        .collect();
     out.sort();
-    out
-}
-
-fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.is_dir() { out.extend(walk(&path)) } else { out.push(path) }
-    }
     out
 }
 

@@ -80,6 +80,11 @@ pub fn record() -> bool {
     OUTSIDE.with_borrow_mut(|log| log.is_none() && log.replace(Vec::new()).is_none())
 }
 
+/// Whether [`record`] logs on this thread.
+pub fn recording() -> bool {
+    OUTSIDE.with_borrow(Option::is_some)
+}
+
 /// [`record`] for as long as it lives: work that unwinds leaves no log on.
 pub struct Recorder(());
 
@@ -122,7 +127,7 @@ fn push(path: &Path, probe: bool, own: bool, print: impl FnOnce() -> u64) {
         OWN.set(true);
     }
     // A build file, or one the run wrote, is the run's own output.
-    if !own && OUTSIDE.with_borrow(Option::is_some) && !holds(path) {
+    if !own && recording() && !holds(path) {
         OUTSIDE.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read())));
     }
 }

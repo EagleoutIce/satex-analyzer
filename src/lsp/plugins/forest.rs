@@ -7,10 +7,8 @@
 
 use super::{Cx, Hit, TypePlugin, rewrite_rooted};
 use crate::analysis::machine::Analysis;
-use crate::analysis::roles::Ty;
 use crate::lsp::handlers::to_pos;
 use crate::lsp::snapshot;
-use crate::project::config::TypePlugins;
 use crate::text::Text;
 use lsp_types::{CodeAction, CodeLens};
 use serde_json::{Value as Json, json};
@@ -24,24 +22,13 @@ const SHOWN: [&str; 5] = ["content", "name", "x", "y", "level"];
 const TEMPLATE: &str = "[root\n    [child]\n    [child]\n  ]\n"; // not prose
 
 impl TypePlugin for Forest {
-    fn name(&self) -> &'static str {
-        "forest"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        forest,
+        "widget",
+        &[],
+        &["lens", "actions", "view"],
         "a tree dialog for a forest environment, indented outlines in and out"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["lens", "actions", "view"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.forest.enabled
-    }
+    );
 
     /// In a tree: strut its nodes. Outside, on a blank body line: a tree to start from.
     fn actions(&self, cx: &Cx, _hit: &Hit) -> Vec<CodeAction> {

@@ -33,6 +33,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+use crate::util::lock;
+
 /// The cookie that carries the token.
 const COOKIE: &str = "satex-gui";
 
@@ -79,10 +81,7 @@ impl Session {
     }
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
+/// `satex gui`: serves `dir` until stopped, printing the address first.
 /// How `satex gui` runs: open a browser, serve `doc/site`, print the
 /// servers' messages, and pass the config flags to every satex it starts.
 pub struct Options {
@@ -499,8 +498,8 @@ impl Gui {
     pub fn readable(&self, path: &Path) -> Option<PathBuf> {
         self.inside(path).or_else(|| {
             let real = path.canonicalize().ok()?;
-            let found = Command::new("kpsewhich").arg(real.file_name()?).output().ok()?;
-            let found = PathBuf::from(String::from_utf8_lossy(&found.stdout).trim()).canonicalize().ok()?;
+            let found = crate::util::process::kpsewhich(&[real.file_name()?.to_str()?], None);
+            let found = PathBuf::from(found.trim()).canonicalize().ok()?;
             (found == real).then_some(real)
         })
     }
@@ -591,7 +590,7 @@ fn token() -> String {
     use std::hash::{BuildHasher, Hasher};
     let half = || {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+        h.write_u128(crate::util::unix_now().as_nanos());
         h.finish()
     };
     format!("{:016x}{:016x}", half(), half())

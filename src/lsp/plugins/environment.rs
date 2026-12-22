@@ -6,31 +6,19 @@
 use super::{Cx, Hit, TypePlugin, button, rewrite};
 use crate::analysis::roles::{KeyKind, Ty};
 use crate::lsp::{handlers, snapshot};
-use crate::project::config::TypePlugins;
 use lsp_types::TextEdit;
 use serde_json::{Value as Json, json};
 
 pub(super) struct Environment;
 
 impl TypePlugin for Environment {
-    fn name(&self) -> &'static str {
-        "environment"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        environment,
+        "widget",
+        &[Ty::Key(KeyKind::Environment)],
+        &["view"],
         "change one environment to another, both ends and its arguments"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Key(KeyKind::Environment)]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["view"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.environment.enabled
-    }
+    );
 
     fn view(&self, cx: &Cx, _hit: &Hit) -> Option<Json> {
         let pair = pair(cx)?;

@@ -5,7 +5,7 @@
 
 use crate::analysis::machine::Machine;
 use crate::engine::builtins::Primitive;
-use crate::engine::tex::{Catcode, Meaning, RegKind, Span, Sym, Tok, Token};
+use crate::engine::tex::{Catcode, Interner, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{
     Glue, GlueHull, MAX_DIMEN, MAX_INT, Num, Scaled, Stretch, UNIT, Value, WORD_MAX, WORD_MIN, mult_and_add,
 };
@@ -18,6 +18,36 @@ type Ranged = (Num, (i64, i64), bool);
 /// The prefix of the names of unknown digits typed with their interval
 /// ([`Machine::digits_in`]).
 pub(crate) const TYPED_DIGITS: &str = "\u{2}unknown digits:";
+
+/// The interval of a whole typed number's name, not a slice or rest.
+pub(crate) fn typed_range(name: &str) -> Option<Num> {
+    let (range, _) = name.strip_prefix(TYPED_DIGITS)?.split_once('#')?;
+    let (lo, hi) = range.split_once("..")?;
+    Some(Num::range(lo.parse().ok()?, hi.parse().ok()?))
+}
+
+/// The number `text` spells as `\the` prints one: an optional `-`, then
+/// one typed number or digits with no leading zero. Not `-0`, which a
+/// dimension prints (`-0.5pt`) and no number's digits spell.
+pub(crate) fn printed_number(text: &[Token], interner: &Interner) -> Option<Num> {
+    match text {
+        [t, rest @ ..] if t.tok == Tok::Chr('-', Catcode::Other) => {
+            printed_number(rest, interner).filter(|n| n.lo > 0).map(|n| n.neg())
+        }
+        [t] if let Some(num) = t.cs().and_then(|s| typed_range(interner.name(s))) => Some(num),
+        _ if text.is_empty() || text.len() > 10 => None,
+        _ => {
+            let digits: String = text
+                .iter()
+                .map(|t| match t.tok {
+                    Tok::Chr(c @ '0'..='9', Catcode::Other) => Some(c),
+                    _ => None,
+                })
+                .collect::<Option<_>>()?;
+            (digits.len() == 1 || !digits.starts_with('0')).then(|| digits.parse().ok().map(Num::exact))?
+        }
+    }
+}
 
 /// A slice name `lo..hi@k:i:j:whole`: places `[i, j)` of the `k`-digit
 /// spelling of the typed number named `whole` (after [`TYPED_DIGITS`]).

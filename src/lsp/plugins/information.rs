@@ -4,8 +4,6 @@
 
 use super::super::snapshot::{self, Arg, Node, Package};
 use super::{Cx, TypePlugin, page, span, tagging};
-use crate::analysis::roles::Ty;
-use crate::project::config::TypePlugins;
 use serde_json::{Value as Json, json};
 
 pub(super) struct Information;
@@ -22,25 +20,14 @@ const PDF: [(&str, &str); 4] =
     [("pdftitle", "title"), ("pdfauthor", "author"), ("pdfsubject", "subject"), ("pdfkeywords", "keywords")];
 
 impl TypePlugin for Information {
-    fn name(&self) -> &'static str {
-        "information"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        information,
+        "widget",
+        &[],
+        &["lens", "manage", "hover"],
         "the document's title, author and date, the PDF's properties, its language and standard"
-    }
+    );
     // the main file's own calls trigger it, not a type of the text
-    fn types(&self) -> &'static [Ty] {
-        &[]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["lens", "manage", "hover"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.information.enabled
-    }
     fn opened_by(&self) -> Option<(&'static [&'static str], &'static str)> {
         Some((&["title", "hypersetup"], "Document information…"))
     }

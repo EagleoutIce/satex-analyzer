@@ -125,24 +125,9 @@ impl Batch {
 /// Whether `req` only asks about the texts: the requests the page's worker drops once a newer
 /// text came (doc/site/worker.ts `readOnly`).
 fn read_only(req: &lsp_server::Request) -> bool {
-    matches!(
-        req.method.as_str(),
-        "textDocument/completion"
-            | "textDocument/hover"
-            | "textDocument/codeLens"
-            | "textDocument/documentColor"
-            | "textDocument/inlayHint"
-            | "textDocument/codeAction"
-            | "textDocument/documentSymbol"
-            | "textDocument/documentHighlight"
-            | "textDocument/documentLink"
-            | "textDocument/foldingRange"
-            | "textDocument/signatureHelp"
-            | "satex/typeset"
-            | "satex/written"
-            | "satex/caches"
-    ) || req.method == "workspace/executeCommand"
-        && req.params.get("command").and_then(|c| c.as_str()) == Some("satex/query")
+    super::READ_ONLY.contains(&req.method.as_str())
+        || req.method == "workspace/executeCommand"
+            && req.params.get("command").and_then(|c| c.as_str()) == Some("satex/query")
 }
 
 /// The line that stops the run under way ([`lines`]).

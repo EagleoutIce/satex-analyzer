@@ -244,7 +244,7 @@ fn respond(
         let build = BUILD.swap(0, Ordering::SeqCst);
         if build != 0 {
             // its SIGTERM handler ends it at once (build.py `main`)
-            let _ = Command::new("kill").arg(build.to_string()).status();
+            satex::util::process::kill(build, "TERM");
         }
         std::process::exit(0);
     }

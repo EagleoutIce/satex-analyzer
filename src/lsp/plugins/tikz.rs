@@ -6,10 +6,9 @@
 
 use super::{Cx, Hit, TypePlugin, rewrite_rooted};
 use crate::analysis::machine::Analysis;
-use crate::analysis::roles::{Ty, braced_groups};
+use crate::analysis::roles::braced_groups;
 use crate::lsp::handlers::to_pos;
 use crate::lsp::snapshot::{self, Node};
-use crate::project::config::TypePlugins;
 use crate::text::Text;
 use lsp_types::{CodeAction, CodeLens};
 use serde_json::{Value as Json, json};
@@ -23,24 +22,13 @@ const PT_PER_CM: f64 = 72.27 / 2.54;
 const TEMPLATE: &str = "\\node[draw] (a) at (0,0) {A};\n  \\node[draw] (b) at (2,0) {B};\n  \\draw[->] (a) -- (b);\n"; // not prose
 
 impl TypePlugin for Tikz {
-    fn name(&self) -> &'static str {
-        "tikz"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        tikz,
+        "widget",
+        &[],
+        &["lens", "actions", "view"],
         "a canvas for a tikzpicture's nodes and arrows, Mermaid flowcharts in and out"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["lens", "actions", "view"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.tikz.enabled
-    }
+    );
 
     /// In a picture: its nodes strutted. Outside, on a blank line of the body: a picture to start from.
     fn actions(&self, cx: &Cx, _hit: &Hit) -> Vec<CodeAction> {

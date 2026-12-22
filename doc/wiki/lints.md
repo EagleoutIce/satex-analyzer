@@ -94,6 +94,7 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | C077 | [`unnumbered-label`](#unnumbered-label) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | label records no number | 0.2.11 | — |
 | C078 | [`utf8-read-as-bytes`](#utf8-read-as-bytes) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | UTF-8 text read by an 8-bit input encoding | 0.2.11 | — |
 | C079 | [`texlive-compat`](#texlive-compat) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | not in every TeX Live release supported | 0.2.11 | — |
+| C080 | [`unescaped-percent`](#unescaped-percent) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | percent sign starts a comment | 0.2.11 | — |
 | P001 | [`package-after-preamble`](#package-after-preamble) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package loaded after the preamble | 0.1.0 | — |
 | X001 | [`build-shell-escape-unneeded`](#build-shell-escape-unneeded) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | build allows unused shell escape | 0.1.0 | — |
 | X002 | [`shell-escape`](#shell-escape) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | document runs a program | 0.1.0 | — |
@@ -308,7 +309,7 @@ Look for a helper before writing a scan. `src/linter/shared.rs` has the shared f
 One group per category, each with its first rules. A group's button shows the rest.
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (80 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (81 rules)</h3>
 
 ### already-defined
 
@@ -1103,7 +1104,7 @@ An entry is `@type{key, name = value, …}`. A value is a number, a constant, `{
 
 Every entry of a loaded database is checked, cited or not. The message names the line where the reader gives up, which may be after the slip.
 
-Fix by repairing the entry. The quick fix adds the comma after a lone key.
+Fix by repairing the entry. The quick fix adds the comma a field lacks before it, and the one after a lone key.
 
 ### duplicate-bibliography-field
 
@@ -1121,7 +1122,7 @@ Fix by deleting one. The quick fix deletes the copy the chosen backend ignores, 
 
 **value is not what the field takes**
 
-A name list is names joined by `and`, each `First Last`, `Last, First` or `Last, Jr, First`. BibTeX warns `Too many commas in name` at a third comma and `has a comma at the end` at a closing one. biber skips the entry at a third comma or at two in a row. An `and` at the start, at the end or twice in a row joins no name: BibTeX prints it as part of a name, biber skips the entry. `others` stands for the rest only as the last name.
+A name list is names joined by `and`, each `First Last`, `Last, First` or `Last, Jr, First`. BibTeX warns `Too many commas in name` at a third comma and `has a comma at the end` at a closing one. An `and` at the start, at the end or twice in a row joins no name: BibTeX prints it as part of a name. biber drops a closing comma and an `and` at an edge, but skips the entry at a third comma, at two in a row and at an `and` between two names: its citations stay undefined, so that is an error. `others` stands for the rest only as the last name.
 
 With biblatex a value must also fit the datatype the data model declares for its field. biber warns about a `date` it cannot read (`2001-05-21`, a `/` range, ISO 8601-2), about a `year` or `month` that is no number (`month = {jan}` in braces is a word, bare it is the month constant), and about an ISBN whose check digit fails. Under `--validate-datamodel` it also rejects an `integer` field that is no number (`volume = {IV}`), an ISSN or ISMN with a wrong check digit and a value outside its field's pattern: these are notes. A value with a macro or braces in it is not judged.
 
@@ -1267,6 +1268,20 @@ Fix by loading the package that provides the command in the older releases, guar
 
 See [LaTeX News § issues 31–42](https://www.latex-project.org/news/latex2e-news/).
 
+### unescaped-percent
+
+<p class="badges"><code class="num" title="rule number">C080</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**percent sign starts a comment**
+
+`%` starts a comment, so `The rate rose by 50% in our tests.` sets `The rate rose by 50` and drops the rest of the line without a word from TeX.
+
+The rule reports a `%` right after a digit the run set as text, with more on the line after it. A `%` after a command, a brace or a space, at the start of a line, or after a number TeX read as a value (`\penalty 100% note`) is a comment as meant.
+
+Fix by writing `\%`.
+
+See [The TeXbook, chapter 7](https://ctan.org/pkg/texbook).
+
 ### package-after-preamble
 
 <p class="badges"><code class="num" title="rule number">P001</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
@@ -1360,6 +1375,8 @@ See [chktex 7](https://www.nongnu.org/chktex/), [The TeXbook, chapter 9](https:/
 TeX reads a control word and then discards the spaces after it ([The TeXbook, chapter 3](https://ctan.org/pkg/texbook)), so `\TeX ok` sets `TEXok`.
 
 A space the source has after a control word and the run never turned into glue is one TeX swallowed. The rule reports it only where the command put a character on the page and the next word starts against it, so `\rm text` and `\noindent text` stay silent.
+
+An active character keeps the space after it, unless what it runs reads the space as the gap before an argument. ngerman's shorthand `"` does, so `"Haus" und` sets `Hausünd`. The rule reports such a space too.
 
 Fix by writing `\TeX{} ok`, or `\TeX\ ok` where a space belongs. Where the joined word is meant (`\TeX book` for TeXbook), write `\TeX{}book`: no space is swallowed there, so the rule stays silent and the intent shows.
 
@@ -1617,7 +1634,7 @@ See [chktex 8](https://www.nongnu.org/chktex/), [The TeXbook, chapter 2](https:/
 
 TeX sets a quotation from two backticks and two apostrophes, which the font's ligature program pairs into the marks ([The TeXbook, chapter 2](https://ctan.org/pkg/texbook)).
 
-What a straight `"` sets depends on the encoding it is set in: OT1 has a right double quote there, T1 and TU the typewriter one. `´` is an acute accent, not the apostrophe `'`. A prime in math is never reported, and the rule is silent where the text is set under a `\languagename` that is not English.
+What a straight `"` sets depends on the encoding it is set in: OT1 has a right double quote there, T1 and TU the typewriter one. `´` is an acute accent, not the apostrophe `'`. A prime in math is never reported, and the rule is silent where the text is set under a `\languagename` that is not English. There a shorthand `"` that eats the space after it is reported as command-terminated-space.
 
 Fix by opening with two backticks and closing with two apostrophes, or with `\enquote{…}` from csquotes.
 
@@ -2423,7 +2440,7 @@ See [Assertions](#assertions).
 
 **document not fully read**
 
-A file the document's own `\input`, `\include` or `\subfile` names exists but the run never read it, or a scan read on past the document's end. Every finding about what that part defines, typesets or references is then missing, and findings that something is never defined or never used may be wrong.
+A file the document's own `\input`, `\include` or `\subfile` names exists but the run never read it, a scan read on past the document's end, or a limit stopped the run before it. Every finding about what that part defines, typesets or references is then missing, and findings that something is never defined or never used may be wrong.
 
 There is nothing to fix in the document: this is a gap of the analysis. Raising the limits in `satex.yaml` may close it.
 

@@ -242,12 +242,13 @@ pub(crate) fn field<'a>(e: &'a Entry, name: &str) -> Option<&'a str> {
 /// The fields `e` lacks that its type requires (an alternative given counts). A field
 /// counts under the name its reader gives it, and so does what a `crossref` parent hands
 /// down: everything with BibTeX, what the inheritance rules say with biber. `xref`
-/// inherits nothing.
+/// inherits nothing. A broken entry lacks nothing: what follows its break is lost, not
+/// missing, and [`malformed_entry`] says so.
 pub fn missing(e: &Entry, dbs: &[Db], model: &Model) -> Vec<String> {
     let parent = field(e, "crossref").and_then(|k| entry(dbs, model, k));
     // a set takes its fields from its members (biblatex manual, §2.2.3 `entryset`)
     let set = model.biblatex && field(e, "entryset").is_some();
-    if set || (model.custom && (parent.is_some() || model.biblatex)) {
+    if set || e.fault.is_some() || (model.custom && (parent.is_some() || model.biblatex)) {
         return Vec::new();
     }
     fn given<'a>(of: &'a Entry, model: &'a Model) -> impl Iterator<Item = &'a str> {
@@ -408,7 +409,8 @@ wants the comma after the key: `@misc{key}` is an error to it, not to BibTeX.
 Every entry of a loaded database is checked, cited or not. The message names
 the line where the reader gives up, which may be after the slip.
 
-Fix by repairing the entry. The quick fix adds the comma after a lone key.",
+Fix by repairing the entry. The quick fix adds the comma a field lacks before
+it, and the one after a lone key.",
         references: &[],
         fixes: &[Applicability::Safe],
         engines: &[],
@@ -441,10 +443,11 @@ so the output stays the same.",
         explanation: "\
 A name list is names joined by `and`, each `First Last`, `Last, First` or
 `Last, Jr, First`. BibTeX warns `Too many commas in name` at a third comma and
-`has a comma at the end` at a closing one. biber skips the entry at a third
-comma or at two in a row. An `and` at the start, at the end or twice in a row
-joins no name: BibTeX prints it as part of a name, biber skips the entry.
-`others` stands for the rest only as the last name.
+`has a comma at the end` at a closing one. An `and` at the start, at the end or
+twice in a row joins no name: BibTeX prints it as part of a name. biber drops a
+closing comma and an `and` at an edge, but skips the entry at a third comma, at
+two in a row and at an `and` between two names: its citations stay undefined,
+so that is an error. `others` stands for the rest only as the last name.
 
 With biblatex a value must also fit the datatype the data model declares for
 its field. biber warns about a `date` it cannot read (`2001-05-21`, a `/`
@@ -941,31 +944,35 @@ pub fn name_list(value: &str) -> Vec<String> {
     out
 }
 
-/// What is wrong with a name list, and the list repaired where that is plain: stray
-/// `and`s and closing commas dropped. BibTeX reads `First Last`, `Last, First` and
-/// `Last, Jr, First` (btxhak, "Name formats"): a third comma is too many, a closing one
-/// names nothing. biber stops at two commas in a row too.
-pub fn name_faults(value: &str, biber: bool) -> (Vec<String>, Option<String>) {
+/// What is wrong with a name list, each with whether biber skips the entry for it, and the
+/// list repaired where that is plain: stray `and`s and closing commas dropped. BibTeX reads
+/// `First Last`, `Last, First` and `Last, Jr, First` (btxhak, "Name formats"): a third comma
+/// is too many, a closing one names nothing. biber skips the entry at a third comma, at two
+/// in a row and at an `and` that joins nothing between two names; one at an edge and a
+/// closing comma it drops (biber 2.21).
+pub fn name_faults(value: &str, biber: bool) -> (Vec<(String, bool)>, Option<String>) {
     let commas = |n: &str| {
         let mut depth = 0i32;
         n.chars().filter(|c| (depth += i32::from(*c == '{') - i32::from(*c == '}'), *c == ',' && depth == 0).1).count()
     };
     let faults = |names: &[String]| {
         let mut faults = Vec::new();
-        if names.iter().any(String::is_empty) {
-            faults.push("an `and` joins no name".to_string());
+        let mut empty = (0..names.len()).filter(|i| names[*i].is_empty()).peekable();
+        if empty.peek().is_some() {
+            let inner = empty.any(|i| i > 0 && i + 1 < names.len());
+            faults.push(("an `and` joins no name".to_string(), inner));
         }
         for (i, n) in names.iter().enumerate().filter(|n| !n.1.is_empty()) {
             if n == "others" && i + 1 < names.len() {
-                faults.push("`others` is not the last name".into());
+                faults.push(("`others` is not the last name".into(), false));
             } else if biber && extended(n) {
                 // `family=..., given=...` is biber's key-value name: its commas separate parts
             } else if n.ends_with(',') {
-                faults.push(format!("the name `{n}` ends in a comma"));
+                faults.push((format!("the name `{n}` ends in a comma"), false));
             } else if commas(n) > NAME_COMMAS {
-                faults.push(format!("the name `{n}` has more than two commas"));
+                faults.push((format!("the name `{n}` has more than two commas"), true));
             } else if biber && n.split(',').skip(1).any(|part| part.trim().is_empty()) {
-                faults.push(format!("the name `{n}` has two commas in a row"));
+                faults.push((format!("the name `{n}` has two commas in a row"), true));
             }
         }
         faults
@@ -1063,8 +1070,15 @@ fn bad_values(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
         if ty == "name" && (model.biblatex || model.fields_of(&e.kind).iter().any(|f| f == name)) {
             let (faults, fixed) = name_faults(value, model.biblatex);
             if !faults.is_empty() {
-                let mut v =
-                    verdict(Severity::Warning, said(format!("where {}", faults.join(" and "))), "repair the name list");
+                let what = faults.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join(" and ");
+                // an entry biber skips is cited in vain: its citations stay undefined
+                let (severity, what) = match model.biblatex && faults.iter().any(|f| f.1) {
+                    true => {
+                        (Severity::Error, format!("where {what}. biber skips the entry, its citations stay undefined"))
+                    }
+                    false => (Severity::Warning, format!("where {what}")),
+                };
+                let mut v = verdict(severity, said(what), "repair the name list");
                 v.3.extend(fixed.map(|f| set_value(db, e, i, &f)));
                 out.push(v);
             }
@@ -1183,14 +1197,20 @@ fn ignored(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
 fn malformed_entry(report: &mut Report) {
     judge(report, true, |bib, db, e| {
         let (body, tool) = (db.text.body(), reader(&bib.model));
-        let line = |at: usize| db.text.pos(at.min(body.len())).line;
+        // a reader at the file's end gives up on its last line
+        let line = |at: usize| db.text.pos(at.min(body.trim_end().len())).line;
         if let Some((at, expected)) = e.fault {
             let message = format!("breaks off at line {}, where {tool} expects {expected}", line(at));
-            return vec![verdict(
-                Severity::Error,
-                message,
-                "repair the entry: a missing comma, an unclosed brace or quote",
-            )];
+            let mut v =
+                verdict(Severity::Error, message, "repair the entry: a missing comma, an unclosed brace or quote");
+            // a field after a key or a value without the comma between: the fix adds it
+            let named =
+                |rest: &str| rest.split_once('=').is_some_and(|(n, _)| crate::plugins::bib::field_name(n.trim()));
+            if expected == crate::plugins::bib::COMMA && named(&body[at..]) {
+                let end = body[..at].trim_end().len();
+                (v.2, v.3) = ("add the comma".into(), vec![put(db, end, end, ",")]);
+            }
+            return vec![v];
         }
         // btparse wants the comma after the key, BibTeX does not
         if bib.model.biblatex && e.fields.is_empty() && !body[e.span.0..e.span.1].contains(',') {
@@ -1340,7 +1360,7 @@ mod tests {
     /// Intuition: BibTeX splits a name list at `and` outside braces, so an `and` at an edge or doubled leaves an
     /// empty name. Each fault is one BibTeX or biber reports (`Too many commas`, `has a comma at the end`, biber's
     /// `consecutive commas`); the repair is offered only where it leaves no fault. Pins `{and}` and
-    /// `Last, Jr, First` as fine.
+    /// `Last, Jr, First` as fine, and which faults make biber skip the entry (an error: its citations stay undefined).
     #[test]
     fn name_lists_are_split_and_judged_as_bibtex_does() {
         assert_eq!(name_list("A. Uthor AND {Smith and Sons} and"), ["A. Uthor", "{Smith and Sons}", ""]);
@@ -1355,6 +1375,14 @@ mod tests {
         assert_eq!((faults("Last, First, Jr, X", false), name_faults("Last, First, Jr, X", false).1), (1, None));
         assert_eq!((faults("Uthor,, A.", false), faults("Uthor,, A.", true)), (0, 1));
         assert_eq!(faults("others and A", false), 1);
+        // biber 2.21 skips the entry for these, and keeps it for the rest
+        let skips = |v: &str| name_faults(v, true).0.iter().any(|f| f.1);
+        for skipped in ["Doe, Jane and and Roe, Rick", "Doe, Jr, Jane, X", "Doe,, Jane"] {
+            assert!(skips(skipped), "{skipped}");
+        }
+        for kept in ["and Doe, Jane", "Doe, Jane and", "Doe, Jane,", "others and Doe, Jane"] {
+            assert!(!skips(kept), "{kept}");
+        }
     }
 
     /// Intuition: only a date biber rejects is no date. Each value was run through biber 2.21: the first row

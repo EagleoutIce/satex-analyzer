@@ -12,7 +12,6 @@ use crate::analysis::facts::Definition;
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::Ty;
 use crate::engine::tex::{Meaning, Sym, Token, detokenize};
-use crate::project::config::TypePlugins;
 use lsp_types::{CodeAction, Command};
 use serde_json::{Value as Json, json};
 use std::rc::Rc;
@@ -20,24 +19,13 @@ use std::rc::Rc;
 pub(super) struct History;
 
 impl TypePlugin for History {
-    fn name(&self) -> &'static str {
-        "history"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        history,
+        "widget",
+        &[Ty::Cs],
+        &["actions", "view", "hover"],
         "each redefinition and augment of a command, newest first, with \\let copies and definitions on other paths"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Cs]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["actions", "view", "hover"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.history.enabled
-    }
+    );
     fn entry(&self, cx: &Cx, hit: &Hit) -> Option<String> {
         name(cx, hit).map(|_| open_link(cx, TITLE, "history"))
     }

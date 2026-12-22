@@ -837,6 +837,19 @@ fn a_command_that_sets_nothing_where_the_space_stood_is_not_reported() {
     assert!(findings(&doc.analysis, "command-terminated-space").is_empty());
 }
 
+/// Intuition: an active character keeps the space after it, unless what it runs reads that space as the gap
+/// before an argument. ngerman's `"` does: `"Haus" und` sets `Hausünd`. Any such character is reported, one
+/// that leaves the space (`~`) is not. Bug pinned: lint was silent outside English.
+#[test]
+fn an_active_character_that_ate_its_space_is_reported() {
+    let source = "\\documentclass{article}\n\\usepackage[T1]{fontenc}\n\\usepackage[ngerman]{babel}\n\\begin{document}\n\
+                  A \"Haus\" und B~ ok.\n\\end{document}\n";
+    let Some(doc) = on_disk("active-space", source, true) else { return };
+    let found = findings(&doc.analysis, "command-terminated-space");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("`\"`") && found[0].contains("Hausünd"), "{found:?}");
+}
+
 /// Intuition: a macro with a parameter reads the letters after a space as its argument (`\two abc` is `\two{a}bc`). The
 /// space is no mistake; `\two{}` would pass an empty argument.
 #[test]
@@ -2454,6 +2467,22 @@ fn a_misspelled_magic_comment_is_found_and_fixed() {
     let doc =
         on_disk("magic-right", &format!("% !TeX program = lualatex\n{body}"), false).expect("temporary directory");
     assert!(findings(&doc.analysis, "misspelled-magic-comment").is_empty());
+}
+
+/// Intuition: a `%` is a comment as meant at a line's start, after a space, a command, a brace, at a line's
+/// end, in math, and after a number TeX read as a value. Only a digit set as text, with text lost after it, is a finding.
+#[test]
+fn a_percent_meant_as_a_comment_is_quiet() {
+    let body = "% a comment\nText % a note\nWidth\\hspace{5pt}% glue\n\\penalty 100% a value\n\
+                $x = 5% formula\n$ and 7%\nrose by 12% here\n";
+    let doc = on_disk(
+        "percent",
+        &format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n"),
+        true,
+    );
+    let Some(doc) = doc else { return };
+    let found = findings(&doc.analysis, "unescaped-percent");
+    assert!(found.len() == 1 && found[0].contains("here"), "{found:?}");
 }
 
 /// Intuition: a label is used when any `\\ref` names it, wherever that `\\ref` stands: in a footnote, a caption,

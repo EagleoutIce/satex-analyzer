@@ -8,12 +8,10 @@
 use super::super::snapshot::{self, Arg, Node, Package};
 use super::{Cx, Group, Hit, TypePlugin, call_at, span};
 use crate::analysis::machine::Analysis;
-use crate::analysis::roles::Ty;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::Meaning;
 use crate::engine::value::{UNIT, UNITS};
 use crate::linter::shared::{loaded, macro_text};
-use crate::project::config::TypePlugins;
 use crate::text::{Pos, Text};
 use lsp_types::CodeLens;
 use serde_json::{Value as Json, json};
@@ -47,25 +45,14 @@ const HEADERS: [(&str, &[&str]); 2] = [
 const LENS: &str = "Page layout…";
 
 impl TypePlugin for Page {
-    fn name(&self) -> &'static str {
-        "page"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        page,
+        "widget",
+        &[],
+        &["lens", "hover", "view"],
         "the page geometry to scale: margins, paper, header and footer, for the document or a part"
-    }
+    );
     // the run's `\documentclass` and geometry's calls trigger it, not a type of the text
-    fn types(&self) -> &'static [Ty] {
-        &[]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["lens", "hover", "view"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.page.enabled
-    }
 
     fn entry(&self, cx: &Cx, _hit: &Hit) -> Option<String> {
         let parts = Parts::of(cx.analysis, cx.doc, cx.path)?;
@@ -74,7 +61,7 @@ impl TypePlugin for Page {
         let keys = parts.geometry_calls(cx.doc.body()).iter().any(inside);
         keys.then(|| {
             let args = json!([cx.uri(), super::super::handlers::to_lsp(cx.doc, cx.pos), "page"]);
-            format!("[{LENS}](command:satex.openView?{})", super::units::encode(&args.to_string()))
+            format!("[{LENS}](command:satex.openView?{})", crate::util::url::encode(&args.to_string()))
         })
     }
 

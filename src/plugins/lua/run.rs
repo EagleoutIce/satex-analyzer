@@ -171,8 +171,9 @@ fn source_text(lua: &State, name: &str) -> Option<String> {
 /// siblings stay in step.
 const LAST_RUN: &str = "lua last run";
 
-/// Whether the state holds what this path's runs made of it, and nothing else.
-pub(super) fn in_step(m: &Machine) -> bool {
+/// Whether the one Lua state is `m`'s own, holding what this path's runs made of it and nothing else: a copy
+/// of a machine (a checkpoint) whose state went on without it is not a place to go on from.
+pub(crate) fn in_step(m: &Machine) -> bool {
     let slot = m.out.interner.lookup(LAST_RUN).and_then(|slot| m.env.peek(slot.0));
     let here = match slot.map(|b| &b.value) {
         None => Some(0),
@@ -301,8 +302,8 @@ const OPS: &[(&str, Op)] = &[
     ("token.set_char", set_char),
     ("token.set_lua", set_lua),
     ("tex.write", tex_write),
-    ("tex.print", tex_print),
-    ("tex.sprint", tex_sprint),
+    ("tex.print", |run, lua, args| print(run, lua, args, true)),
+    ("tex.sprint", |run, lua, args| print(run, lua, args, false)),
     ("tex.tprint", tex_tprint),
     ("tex.cprint", tex_cprint),
     ("tex.getcatcode", get_catcode),
@@ -1391,14 +1392,6 @@ fn print(run: &RefCell<Run>, lua: &State, args: MultiValue, lines: bool) -> R<Mu
         }
     }
     ret(lua, ())
-}
-
-fn tex_print<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
-    print(run, lua, args, true)
-}
-
-fn tex_sprint<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
-    print(run, lua, args, false)
 }
 
 /// `tex.tprint({n, s…}, …)`: `tex.sprint` for each table.

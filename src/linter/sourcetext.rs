@@ -102,6 +102,27 @@ The rule reports a comment that is one or two letters away from a known head
         run: misspelled_magic_comment,
     },
     Rule {
+        code: "unescaped-percent",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "percent sign starts a comment",
+        explanation: "\
+`%` starts a comment, so `The rate rose by 50% in our tests.` sets `The rate
+rose by 50` and drops the rest of the line without a word from TeX.
+
+The rule reports a `%` right after a digit the run set as text, with more on
+the line after it.  A `%` after a command, a brace or a space, at the start
+of a line, or after a number TeX read as a value (`\\penalty 100% note`) is
+a comment as meant.
+
+Fix by writing `\\%`.",
+        references: &[Ref { source: Source::TeXbook, at: "chapter 7" }],
+        fixes: &[Applicability::Unsafe],
+        engines: &[],
+        run: unescaped_percent,
+    },
+    Rule {
         code: "comment-marker",
         since: "0.2.0",
         category: Category::Style,
@@ -477,6 +498,50 @@ fn opens_a_word(line: &str, col: u32) -> bool {
     trimmed.is_empty() || (trimmed.len() < rest.len() && trimmed.starts_with(char::is_alphabetic))
 }
 
+// ---- a percent sign meant as text ------------------------------------------
+
+fn unescaped_percent(report: &mut Report) {
+    let files = files(report.analysis, report.edits().sources);
+    // `50% of`: a digit right before the comment, text after it
+    let candidates: Vec<(FileId, u32, u32, String)> = files
+        .iter()
+        .flat_map(|file| {
+            file.text.body().lines().enumerate().filter_map(|(i, line)| {
+                let at = crate::engine::tex::comment_start(line)?;
+                let lost = line[at + 1..].trim();
+                (line[..at].ends_with(|c: char| c.is_ascii_digit()) && !lost.is_empty())
+                    .then(|| (file.id, i as u32 + 1, col_of(line, at), lost.to_string()))
+            })
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let view = report.text();
+    let lines = by_line(view);
+    let mut findings = Vec::new();
+    for (file, line, col, lost) in candidates {
+        let Some(set) = lines.get(&(file, line)) else { continue };
+        let at = |c: u32| set.iter().find(|(col, _)| *col == c).map(|(_, i)| *i);
+        // The run set the digit as text and read the `%` as a comment, not as a character.
+        if at(col).is_none() && at(col - 1).is_some_and(|i| !view.math(i) && !view.code(i)) {
+            findings.push((Span { file, line, col }, lost));
+        }
+    }
+    for (span, lost) in findings {
+        let start = Pos::new(span.line, span.col);
+        let edits = (report.edits().text(span.file)).map(|(path, _)| {
+            vec![Edit { path, start, end: Pos::new(span.line, span.col + 1), replacement: "\\%".into() }]
+        });
+        report.add_fix(
+            span,
+            "%",
+            format!("`%` starts a comment, so the run drops `{lost}`"),
+            Fix::new("write `\\%`", Applicability::Unsafe, edits),
+        );
+    }
+}
+
 // ---- chktex 22 -------------------------------------------------------------
 
 fn comment_marker(report: &mut Report) {
@@ -589,10 +654,7 @@ fn ignored_verbatim_tail(report: &mut Report) {
     }
     for (span, name, tail) in findings {
         let at = Pos::new(span.line, span.col);
-        let edits = report
-            .edits()
-            .text(span.file)
-            .map(|(path, _)| vec![Edit { path, start: at, end: at, replacement: "\n".into() }]);
+        let edits = report.edits().text(span.file).map(|(path, _)| vec![crate::linter::fix::insert(path, at, "\n")]);
         report.add_fix(
             span,
             &name,

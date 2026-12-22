@@ -104,13 +104,19 @@ fn parse(log: &str) -> Vec<Rec> {
     out
 }
 
+/// The records of the log file `path`.
+fn read_log(path: &Path) -> Vec<Rec> {
+    parse(&std::fs::read_to_string(path).unwrap_or_default())
+}
+
+/// The pid of the run in `ctl`, while it is recorded.
+fn running(ctl: &Path) -> Option<u32> {
+    std::fs::read_to_string(ctl.join("running")).ok()?.trim().parse().ok()
+}
+
 /// Whether holder `pid` of snapshot `k` lives.
 fn holds(pid: u32, k: usize) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == format!("satex-snap-{k}"))
-}
-
-fn kill(pid: u32) {
-    let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
 }
 
 /// What parts this pass from every holder but files: command, environment, format, clock grain.
@@ -307,7 +313,7 @@ fn thin(recs: &[Rec], ctl: &Path, max: usize, budget: u64, own: u32) {
         let gap = |i: usize| live[i].2.saturating_sub(if i == 0 { 0 } else { live[i - 1].2 });
         let Some(i) = (0..live.len()).filter(|&i| live[i].1 != own).min_by_key(|&i| gap(i)) else { return };
         let (k, pid, _) = live.remove(i);
-        kill(pid);
+        crate::util::process::kill(pid, "KILL");
         let _ = std::fs::remove_dir_all(ctl.join(k.to_string()));
     }
 }
@@ -357,7 +363,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
         }
     }
     let log_path = ctl.join("log");
-    let recs = parse(&std::fs::read_to_string(&log_path).unwrap_or_default());
+    let recs = read_log(&log_path);
     let session = session(p);
     let job_log = p.at.join(format!("{}.log", p.job));
     let shell = std::fs::read_to_string(&job_log).is_ok_and(|l| l.contains("runsystem("));
@@ -368,17 +374,15 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
         let env = std::fs::read_to_string(format!("/proc/{pid}/environ"));
         env.is_ok_and(|e| e.contains(&format!("SX_SNAP_DIR={}\0", ctl.display())))
     };
-    if let Some(pid) =
-        std::fs::read_to_string(ctl.join("running")).ok().and_then(|t| t.trim().parse().ok()).filter(ours)
-    {
-        kill(pid);
+    if let Some(pid) = running(&ctl).filter(ours) {
+        crate::util::process::kill(pid, "KILL");
     }
     // the holders past the one resumed end, with what the build kept of them
     let keep_to = pick.map_or(0, |(i, _)| i + 1);
     for r in &recs[keep_to..] {
         if let Rec::Pause(k, pid, ..) = r {
             if holds(*pid, *k) {
-                kill(*pid);
+                crate::util::process::kill(*pid, "KILL");
             }
             let _ = std::fs::remove_dir_all(ctl.join(k.to_string()));
         }
@@ -428,8 +432,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
             })
         }
         None => {
-            let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()
-                + 3600 * p.hours as u64;
+            let until = crate::util::unix_now().as_secs() + 3600 * p.hours as u64;
             let term_file = std::fs::OpenOptions::new().create(true).append(true).open(&term).ok()?;
             term_file.set_len(0).ok()?;
             let mut engine = Command::new(&p.command[0]);
@@ -462,7 +465,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
             let f: Vec<&str> = line.split_whitespace().collect();
             match f[..] {
                 ["P", k, _] => {
-                    let recs = parse(&std::fs::read_to_string(&log_path).unwrap_or_default());
+                    let recs = read_log(&log_path);
                     keep_pause(&recs, &ctl, k.parse().unwrap_or(0), p.dir, &mut memo);
                     let _ = std::fs::write(ctl.join("go"), "go\n");
                     thin(&recs, &ctl, p.holders, budget, own);
@@ -480,17 +483,13 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
     });
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     // a run whose holder is gone still writes: ended before the pass runs plainly
-    if let Some(pid) = std::fs::read_to_string(ctl.join("running"))
-        .ok()
-        .and_then(|t| t.trim().parse().ok())
-        .filter(|_| status.is_none())
-    {
-        kill(pid);
+    if let Some(pid) = running(&ctl).filter(|_| status.is_none()) {
+        crate::util::process::kill(pid, "KILL");
     }
     let _ = std::fs::remove_file(ctl.join("running"));
     let _ = waiter.join();
     // the run's own holder too, now its run is done
-    thin(&parse(&std::fs::read_to_string(&log_path).unwrap_or_default()), &ctl, p.holders, budget, 0);
+    thin(&read_log(&log_path), &ctl, p.holders, budget, 0);
     let status = std::os::unix::process::ExitStatusExt::from_raw(status?);
     Some(Ran { status, resumed: resumed.map(|(_, n)| (n + 1, total)) })
 }

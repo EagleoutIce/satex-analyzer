@@ -4,31 +4,19 @@
 
 use super::{Cx, Hit, TypePlugin};
 use crate::analysis::roles::{KeyKind, Ty};
-use crate::project::config::TypePlugins;
 use crate::queries::languages::{self, Lang};
 use lsp_types::{CompletionItem, CompletionItemKind};
 
 pub(super) struct Language;
 
 impl TypePlugin for Language {
-    fn name(&self) -> &'static str {
-        "language"
-    }
-    fn category(&self) -> &'static str {
-        "completion"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        language,
+        "completion",
+        &[Ty::Key(KeyKind::Language)],
+        &["hover", "complete"],
         "listings languages and Pygments lexers, where each is defined"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Key(KeyKind::Language)]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["hover", "complete"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.language.enabled
-    }
+    );
 
     fn hover(&self, cx: &Cx, hit: &Hit) -> Option<String> {
         let name = name(cx, hit);

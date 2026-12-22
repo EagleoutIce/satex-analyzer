@@ -305,129 +305,74 @@ pub enum Query {
 }
 
 impl Query {
-    /// By [`Query::group`]: `--list`, the wiki and the playground show this order.
-    pub const ALL: [(&'static str, Query); 26] = [
-        ("definitions", Query::Definitions),
-        ("letters", Query::Letters),
-        ("options", Query::Options),
-        ("pgfkeys", Query::Pgfkeys),
-        ("exports", Query::Exports),
-        ("library", Query::Library),
-        ("trace", Query::Trace),
-        ("expansions", Query::Expansions),
-        ("calls", Query::Calls),
-        ("recursion", Query::Recursion),
-        ("side-effects", Query::SideEffects),
-        ("catcodes", Query::Catcodes),
-        ("occurrences", Query::Occurrences),
-        ("produces", Query::Produces),
-        ("files", Query::Files),
-        ("dependencies", Query::Dependencies),
-        ("dependency-graph", Query::DependencyGraph),
-        ("project", Query::Project),
-        ("distribution", Query::Distribution),
-        ("typeset", Query::Typeset),
-        ("previews", Query::Previews),
-        ("tagging", Query::Tagging),
-        ("diagnostics", Query::Diagnostics),
-        ("gaps", Query::Gaps),
-        ("plugins", Query::Plugins),
-        ("type-plugins", Query::TypePlugins),
+    /// One row per query, by group: `--list`, the wiki and the playground show this order.
+    /// Columns: name, query, the heading it stands under, the release that first had it, what it answers.
+    #[rustfmt::skip]
+    const TABLE: [(&'static str, Query, &'static str, &'static str, &'static str); 26] = [
+        ("definitions", Query::Definitions, "Names", "0.1.0", "every macro, environment and register the document or its packages define"),
+        ("letters", Query::Letters, "Names", "0.2.6", "where a punctuation character becomes a letter or stops being one: what names are typeable where", ),
+        ("options", Query::Options, "Names", "0.1.0", "the keys an environment or command's optional argument accepts"),
+        ("pgfkeys", Query::Pgfkeys, "Names", "0.1.0", "pgfkeys defined at the end of the run and what each does"),
+        ("exports", Query::Exports, "Names", "0.2.5", "the names installed packages define, each with the package or library to load", ),
+        ("library", Query::Library, "Names", "0.2.10", "every installed name and the run's keys, with their documentation", ),
+        ("trace", Query::Trace, "What the run did", "0.1.0", "every step: macro expansions, primitives run, changes made (only with `trace: true`, or use `satex trace`)", ),
+        ("expansions", Query::Expansions, "What the run did", "0.1.0", "how often each macro was expanded during the run", ),
+        ("calls", Query::Calls, "What the run did", "0.1.0", "which control sequences each macro's body invokes"),
+        ("recursion", Query::Recursion, "What the run did", "0.1.0", "macros that call themselves, directly or through others", ),
+        ("side-effects", Query::SideEffects, "What the run did", "0.1.0", "definitions and assignments a macro makes when called", ),
+        ("catcodes", Query::Catcodes, "What the run did", "0.1.0", "explicit \\catcode assignments the document makes"),
+        ("occurrences", Query::Occurrences, "What the run did", "0.1.0", "package banners, passed options and other one-off events", ),
+        ("produces", Query::Produces, "What the run did", "0.1.0", "where a given text can come from, expanded or not"),
+        ("files", Query::Files, "Files and setup", "0.1.0", "every file read, in the order it was opened"),
+        ("dependencies", Query::Dependencies, "Files and setup", "0.1.0", "files, packages and classes read, and what loaded each", ),
+        ("dependency-graph", Query::DependencyGraph, "Files and setup", "0.1.0", "the dependency graph between files and packages as records", ),
+        ("project", Query::Project, "Files and setup", "0.1.0", "document class, engine and build settings detected or assumed", ),
+        ("distribution", Query::Distribution, "Files and setup", "0.1.0", "the detected TeX installation, version and searched trees", ),
+        ("typeset", Query::Typeset, "The typeset result", "0.2.0", "the text the document typesets, one row per paragraph", ),
+        ("previews", Query::Previews, "The typeset result", "0.2.0", "arrow tips and patterns the run declared, drawn by TeX", ),
+        ("tagging", Query::Tagging, "The typeset result", "0.2.5", "PDF tagging: whether it is on, the standard, language, title and each package's status", ),
+        ("diagnostics", Query::Diagnostics, "What SaTeX itself decided", "0.1.0", "what satex noticed while interpreting, apart from lint rules", ),
+        ("gaps", Query::Gaps, "What SaTeX itself decided", "0.1.0", "constructs the run could not interpret, grouped by cause", ),
+        ("plugins", Query::Plugins, "What SaTeX itself decided", "0.1.0", "what each plugin chose for this run, and why", ),
+        ("type-plugins", Query::TypePlugins, "What SaTeX itself decided", "0.2.0", "the editor's type plugins: the types each triggers on and its features", ),
     ];
 
+    /// The names of [`Query::TABLE`] in its order.
+    pub const ALL: [(&'static str, Query); 26] = {
+        let mut all = [("", Query::Files); 26];
+        let mut i = 0;
+        while i < 26 {
+            all[i] = (Self::TABLE[i].0, Self::TABLE[i].1);
+            i += 1;
+        }
+        all
+    };
+
+    fn row(self) -> &'static (&'static str, Query, &'static str, &'static str, &'static str) {
+        Self::TABLE.iter().find(|r| r.1 == self).expect("every query has a row")
+    }
+
     pub fn parse(name: &str) -> Option<Query> {
-        Self::ALL.iter().find(|(n, _)| *n == name).map(|(_, q)| *q)
+        Self::TABLE.iter().find(|r| r.0 == name).map(|r| r.1)
     }
 
     pub fn name(self) -> &'static str {
-        Self::ALL.iter().find(|(_, q)| *q == self).map(|(n, _)| *n).unwrap_or("query")
+        self.row().0
     }
 
     /// The heading the query stands under in `--list` and the wiki.
     pub fn group(self) -> &'static str {
-        match self {
-            Query::Definitions | Query::Letters | Query::Options | Query::Pgfkeys | Query::Exports | Query::Library => {
-                "Names"
-            }
-            Query::Trace
-            | Query::Expansions
-            | Query::Calls
-            | Query::Recursion
-            | Query::SideEffects
-            | Query::Catcodes
-            | Query::Occurrences
-            | Query::Produces => "What the run did",
-            Query::Files | Query::Dependencies | Query::DependencyGraph | Query::Project | Query::Distribution => {
-                "Files and setup"
-            }
-            Query::Typeset | Query::Previews | Query::Tagging => "The typeset result",
-            Query::Diagnostics | Query::Gaps | Query::Plugins | Query::TypePlugins => "What SaTeX itself decided",
-        }
+        self.row().2
     }
 
     /// The satex release that first had the query.
     pub fn since(self) -> &'static str {
-        match self {
-            Query::Calls
-            | Query::Catcodes
-            | Query::Definitions
-            | Query::Dependencies
-            | Query::DependencyGraph
-            | Query::Diagnostics
-            | Query::Distribution
-            | Query::Expansions
-            | Query::Files
-            | Query::Gaps
-            | Query::Occurrences
-            | Query::Options
-            | Query::Pgfkeys
-            | Query::Plugins
-            | Query::Produces
-            | Query::Project
-            | Query::Recursion
-            | Query::SideEffects
-            | Query::Trace => "0.1.0",
-            Query::Previews | Query::TypePlugins | Query::Typeset => "0.2.0",
-            Query::Tagging | Query::Exports => "0.2.5",
-            Query::Library => "0.2.10",
-            Query::Letters => "0.2.6",
-        }
+        self.row().3
     }
 
     /// The one-line answer `--list`, the wiki and the playground show.
     pub fn about(self) -> &'static str {
-        match self {
-            Query::Definitions => "every macro, environment and register the document or its packages define",
-            Query::Expansions => "how often each macro was expanded during the run",
-            Query::Dependencies => "files, packages and classes read, and what loaded each",
-            Query::Occurrences => "package banners, passed options and other one-off events",
-            Query::Recursion => "macros that call themselves, directly or through others",
-            Query::Calls => "which control sequences each macro's body invokes",
-            Query::DependencyGraph => "the dependency graph between files and packages as records",
-            Query::Trace => {
-                "every step: macro expansions, primitives run, changes made (only with `trace: true`, or use `satex trace`)"
-            }
-            Query::Files => "every file read, in the order it was opened",
-            Query::Diagnostics => "what satex noticed while interpreting, apart from lint rules",
-            Query::Distribution => "the detected TeX installation, version and searched trees",
-            Query::Catcodes => "explicit \\catcode assignments the document makes",
-            Query::SideEffects => "definitions and assignments a macro makes when called",
-            Query::Project => "document class, engine and build settings detected or assumed",
-            Query::Plugins => "what each plugin chose for this run, and why",
-            Query::Produces => "where a given text can come from, expanded or not",
-            Query::Gaps => "constructs the run could not interpret, grouped by cause",
-            Query::Pgfkeys => "pgfkeys defined at the end of the run and what each does",
-            Query::Options => "the keys an environment or command's optional argument accepts",
-            Query::Typeset => "the text the document typesets, one row per paragraph",
-            Query::Previews => "arrow tips and patterns the run declared, drawn by TeX",
-            Query::TypePlugins => "the editor's type plugins: the types each triggers on and its features",
-            Query::Tagging => "PDF tagging: whether it is on, the standard, language, title and each package's status",
-            Query::Exports => "the names installed packages define, each with the package or library to load",
-            Query::Library => "every installed name and the run's keys, with their documentation",
-            Query::Letters => {
-                "where a punctuation character becomes a letter or stops being one: what names are typeable where"
-            }
-        }
+        self.row().4
     }
 }
 

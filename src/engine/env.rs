@@ -4573,6 +4573,7 @@ macro_rules! typed {
             digits: $m.unknown_digits,
             more: $m.unknown_more,
             minted: &$m.minted,
+            serial: ($m.line_seq.1, $m.out.tex_steps().saturating_sub($m.line_seq.2)),
         }
     };
 }
@@ -4589,6 +4590,9 @@ pub struct Typed<'a> {
     /// Typed names made here, not yet interned. The machine interns them in order after the env call
     /// ([`crate::analysis::machine::Machine::mint`]).
     pub minted: &'a std::cell::RefCell<Vec<String>>,
+    /// The line and steps since it began, which name the numbers made here
+    /// ([`crate::analysis::machine::Machine::digits_in`]).
+    pub serial: (u64, u64),
 }
 
 /// The name of typed text of `class`, at least one token where `one`,
@@ -4604,6 +4608,38 @@ pub fn named_text(class: TextClass, one: bool, names: impl Iterator<Item = impl 
 }
 
 impl Typed<'_> {
+    /// The digits of the number in `num` that joins `runs`, one typed name per join: named by where it is
+    /// made and the runs, since two joins at one step make two numbers. The machine gives the name its
+    /// interval ([`crate::analysis::machine::Machine::mint`]).
+    pub fn number(&self, num: crate::engine::value::Num, runs: &[&[Token]], span: Span) -> Vec<Token> {
+        use std::hash::{Hash, Hasher};
+        if num.lo == num.hi {
+            return num.lo.to_string().chars().map(|c| Token::new(Tok::Chr(c, Catcode::Other), span)).collect();
+        }
+        let mut hash = std::hash::DefaultHasher::new();
+        for t in runs.iter().flat_map(|r| r.iter()) {
+            match t.tok {
+                Tok::Cs(s) => self.interner.name(s).hash(&mut hash),
+                tok => tok.hash(&mut hash),
+            }
+        }
+        let mut minted = self.minted.borrow_mut();
+        let ((line, steps), at) = (self.serial, minted.len());
+        // Four places: never the name of a number the machine made.
+        let name = format!(
+            "{}{}..{}#{line}.{steps}.{at}.{}",
+            crate::engine::scan::TYPED_DIGITS,
+            num.lo,
+            num.hi,
+            hash.finish()
+        );
+        let sym = self.interner.lookup(&name).unwrap_or_else(|| {
+            minted.push(name);
+            Sym((self.interner.len() + at) as u32)
+        });
+        vec![Token::new(Tok::Cs(sym), span)]
+    }
+
     /// Typed text holding only `names`, at least one token where `one`. Interned if known, else minted.
     pub fn named(&self, one: bool, names: &std::collections::BTreeSet<String>) -> Sym {
         let name = named_text(TextClass::EMPTY, one, names.iter());
@@ -5130,7 +5166,7 @@ fn numbers_join(set: &[Meaning], typed: &Typed) -> Option<Meaning> {
         match runs.iter().all(|r| r.iter().map(|x| x.tok).eq(first[a..b].iter().map(|x| x.tok))) {
             true => text.extend_from_slice(&first[a..b]),
             false if texts.iter().zip(&parts).all(|(t, p)| opens(t, p)) => {
-                text.extend(stretch_join(&runs, typed, false, number)?)
+                text.extend(number_hull(&runs, typed).or_else(|| stretch_join(&runs, typed, false, number))?)
             }
             false => return None,
         }
@@ -5142,6 +5178,37 @@ fn numbers_join(set: &[Meaning], typed: &Typed) -> Option<Meaning> {
         replacement_text: text.into(),
         ..(**def?).clone()
     })))
+}
+
+/// Decimals as `\the` prints them ([`crate::engine::scan::printed_number`], digits after a point) with typed
+/// integer parts: the digits of the integers' hull keep sign and bounds, the fractions join apart. An integer
+/// part equal to the hull is kept, so a join settles.
+fn number_hull(runs: &[&[Token]], typed: &Typed) -> Option<Vec<Token>> {
+    let point = Tok::Chr('.', Catcode::Other);
+    let name = |t: &Token| t.cs().map(|s| typed.interner.name(s));
+    let (ints, fracs): (Vec<&[Token]>, Vec<&[Token]>) =
+        runs.iter().map(|r| r.split_at(r.iter().position(|t| t.tok == point).unwrap_or(r.len()))).unzip();
+    let typed_int =
+        |r: &[Token]| r.iter().any(|t| name(t).is_some_and(|n| n.starts_with(crate::engine::scan::TYPED_DIGITS)));
+    if !ints.iter().any(|r| typed_int(r)) || fracs.iter().any(|f| f.is_empty() != fracs[0].is_empty()) {
+        return None;
+    }
+    let nums: Vec<_> =
+        ints.iter().map(|r| crate::engine::scan::printed_number(r, typed.interner)).collect::<Option<_>>()?;
+    let hull = nums.iter().copied().reduce(|a, b| a.join(&b))?;
+    let mut text = match ints.iter().zip(&nums).find(|(r, n)| **n == hull && r.len() == 1) {
+        Some((r, _)) => r.to_vec(),
+        None => typed.number(hull, &ints, ints[0].first()?.span),
+    };
+    if let Some(&[dot, ..]) = fracs.first().map(|f| &f[..]) {
+        let digits: Vec<&[Token]> = fracs.iter().map(|f| &f[1..]).collect();
+        text.push(dot);
+        match digits.iter().all(|d| d.iter().map(|t| t.tok).eq(digits[0].iter().map(|t| t.tok))) {
+            true => text.extend_from_slice(digits[0]),
+            false => text.extend(stretch_join(&digits, typed, false, TextClass::DIGIT)?),
+        }
+    }
+    Some(text)
 }
 
 /// Texts of one length alike but for stretches apart: each stretch joins alone, as typed text of at most `allow`.
@@ -5558,7 +5625,8 @@ mod tests {
             (cs("s__fp", &mut interner), cs("__fp_chk:w", &mut interner), cs("s__fp_exact", &mut interner));
         let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
         let minted = Default::default();
-        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let typed =
+            Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted, serial: (0, 0) };
         let chr = |c, cat| Token::new(Tok::Chr(c, cat), Span::default());
         let other = |c| chr(c, Catcode::Other);
         let zero = [fp, chk, other('0'), other('0'), exact, other(';')];
@@ -5579,7 +5647,8 @@ mod tests {
         let interner = Interner::default();
         let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
         let minted = Default::default();
-        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let typed =
+            Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted, serial: (0, 0) };
         let def = |long| {
             Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
                 parameter_text: Default::default(),
@@ -5604,7 +5673,8 @@ mod tests {
         // serials, and the names typed with a length bound.
         let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
         let minted = Default::default();
-        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let typed =
+            Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted, serial: (0, 0) };
         let digit = |c| Token::new(Tok::Chr(c, crate::engine::tex::Catcode::Other), Span::default());
         let def = crate::engine::tex::MacroDef {
             parameter_text: Default::default(),
@@ -5629,7 +5699,8 @@ mod tests {
         let interner = Interner::default();
         let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
         let minted = Default::default();
-        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let typed =
+            Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted, serial: (0, 0) };
         let other = |c| Token::new(Tok::Chr(c, Catcode::Other), Span::default());
         let text = vec![Token::new(Tok::Cs(Sym(7)), Span::default()), other('+'), other('4'), other('0')];
         let def = Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
@@ -5662,7 +5733,8 @@ mod tests {
         let either = interner.intern(&format!("{UNKNOWN_NAME}{ONE_OF}[1, 2]{CLASS_MARK}x+{GAP}fontA{GAP}fontB"));
         let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
         let minted = Default::default();
-        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let typed =
+            Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted, serial: (0, 0) };
         let def = |s: Sym| {
             Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
                 parameter_text: Default::default(),
@@ -5696,7 +5768,8 @@ mod tests {
         let marker = interner.intern("\u{1}x");
         let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
         let minted = Default::default();
-        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let typed =
+            Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted, serial: (0, 0) };
         let text = |toks: &[Sym], long: bool| {
             let replacement_text: Rc<[Token]> = toks.iter().map(|s| Token::new(Tok::Cs(*s), Span::default())).collect();
             Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
@@ -5743,7 +5816,8 @@ mod tests {
         let interner = Interner::default();
         let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
         let minted = Default::default();
-        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let typed =
+            Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted, serial: (0, 0) };
         let def = |s: &str| {
             Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
                 parameter_text: Default::default(),
@@ -5828,7 +5902,8 @@ mod tests {
         let interner = Interner::default();
         let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
         let minted = Default::default();
-        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let typed =
+            Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted, serial: (0, 0) };
         let mut lang: std::collections::HashMap<Sym, String> =
             std::collections::HashMap::from([(Sym(1), "[0-9]+".into()), (Sym(2), "[0-9]*".into())]);
         for len in 1..=MAX_LEN {
@@ -5908,7 +5983,8 @@ mod tests {
         let interner = Interner::default();
         let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
         let minted = Default::default();
-        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let typed =
+            Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted, serial: (0, 0) };
         let mac = |s: &str| {
             Binding::builtin(Meaning::Macro(Rc::new(crate::engine::tex::MacroDef {
                 parameter_text: Default::default(),

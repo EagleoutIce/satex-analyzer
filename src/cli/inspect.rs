@@ -112,10 +112,9 @@ fn write_project(
     }
     let _ = writeln!(
         out,
-        "wrote {} and {} project file{} to {}",
+        "wrote {} and {} to {}",
         main_name.display(),
-        files.len(),
-        if files.len() == 1 { "" } else { "s" },
+        crate::util::plural(files.len(), "project file"),
         dir.display()
     );
     Ok(Output::Done)

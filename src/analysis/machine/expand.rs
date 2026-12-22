@@ -177,6 +177,10 @@ impl<'a> Machine<'a> {
         let kind = self.undefined_kind();
         self.count_expansion(sym, span, kind, node, Vec::new());
         self.record(Step::Undefined, sym, span);
+        // TeX's error on its own path, one towards its hundredth (tex.web § 82)
+        if kind == MeaningKind::Undefined {
+            self.count_error(self.raised_at(span));
+        }
         if raise {
             let text = format!("Undefined control sequence \\{}", self.name(sym));
             self.certain_error(&text, true, span);
@@ -1039,6 +1043,8 @@ impl<'a> Machine<'a> {
                         0
                     };
                     rest.stacked = if grew && stacked { rest.stacked + 1 } else { 0 };
+                    let raised = self.tex_errors > rest.erred.0;
+                    rest.erred = (self.tex_errors, if raised { rest.erred.1 + 1 } else { 0 });
                     let same = rest.shape == shape
                         && nest == rest.nest
                         && (rest.effective == effective || rewritten)
@@ -1057,9 +1063,9 @@ impl<'a> Machine<'a> {
                     (rest.other, rest.assigned, rest.under, rest.stepped) =
                         (other, assigned, below_mark, self.out.steps);
                     let shrank = size < std::mem::replace(&mut rest.size, size);
-                    (shrank, site.unread, (rest.deeper, rest.stacked), rest.cycled, rest.vagued, since)
+                    (shrank, site.unread, (rest.deeper, rest.stacked, rest.erred.1), rest.cycled, rest.vagued, since)
                 }
-                None => (true, 1, (0, 0), 0, 0, u64::MAX),
+                None => (true, 1, (0, 0, 0), 0, 0, u64::MAX),
             };
             // The state of the last round again, through an arm `page_arm`
             // assumed: the next meeting of that choice takes the exit, no cut.
@@ -1122,7 +1128,7 @@ impl<'a> Machine<'a> {
             }
             // Same arguments and input, only deeper in conditionals or groups each
             // time: every round repeats the last, so none ends it.
-            let (deeper, stacked) = deeper;
+            let (deeper, stacked, erring) = deeper;
             let nesting = deeper > u32::from(self.limits.widen_after);
             // A re-entry with an abandoned scan and no shrinking argument looks in
             // the same place again, so widen at `recursion_depth`, not the site bound.
@@ -1163,11 +1169,19 @@ impl<'a> Machine<'a> {
                 // Every round the same, in the same state, each on the last one's input: on a path TeX takes,
                 // this never returns and TeX's stacks overflow (tex.web § 94), a fatal error.
                 if nesting && stacked > u32::from(self.limits.widen_after) {
-                    let msg = format!("TeX capacity exceeded, sorry (\\{} never returns)", self.name(sym));
                     // on TeX's own path, met with no approximation behind it, the run ends here as TeX's does
                     let certain = self.surely_run();
-                    let msg = if certain { format!("{msg}: TeX stops here, and so does satex") } else { msg };
-                    self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
+                    // An error every round: TeX stops at its hundredth (tex.web § 82)
+                    // long before its stacks fill.
+                    if erring >= stacked && certain {
+                        self.hundredth_error(self.raised_at(span), ", and so does satex");
+                    } else if erring >= stacked {
+                        self.possible_tex_error(HUNDREDTH, span);
+                    } else {
+                        let ends = if certain { ": TeX stops here, and so does satex" } else { "" };
+                        let msg = format!("TeX capacity exceeded, sorry (\\{} never returns){ends}", self.name(sym));
+                        self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
+                    }
                     self.cut_call(sym, span, key, true, reason);
                     self.halted |= certain;
                     return;

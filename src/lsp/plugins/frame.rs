@@ -6,9 +6,7 @@
 use super::overlay::{Pair, frame_at, frames};
 use super::{Cx, Hit, TypePlugin, closing, edit_of, key_values, put, rewrite};
 use crate::analysis::machine::Analysis;
-use crate::analysis::roles::Ty;
 use crate::engine::builtins::OccKind;
-use crate::project::config::TypePlugins;
 use crate::text::{Pos, Text};
 use lsp_types::{CodeAction, CodeLens, Command, Range, TextEdit};
 use serde_json::{Value as Json, json};
@@ -20,24 +18,13 @@ const COMMAND: &str = "includeonlyframes";
 const TITLE: &str = "Compile only this frame";
 
 impl TypePlugin for Frame {
-    fn name(&self) -> &'static str {
-        "frame"
-    }
-    fn category(&self) -> &'static str {
-        "build"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        frame,
+        "build",
+        &[],
+        &["actions", "view", "lens"],
         "compile only this frame: \\includeonlyframes with its label, one added when it has none"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["actions", "view", "lens"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.frame.enabled
-    }
+    );
     fn actions(&self, cx: &Cx, _hit: &Hit) -> Vec<CodeAction> {
         setup(cx.analysis, cx.doc, cx.path, cx.pos.line)
             .map(|s| rewrite(cx, format!("Add \\{COMMAND}{{{}}}", s.label), s.edits))

@@ -815,3 +815,17 @@ fn every_math_material_is_of_a_math_kind() {
     }
     assert!(!math_kind(Primitive::Relax));
 }
+
+/// A configured engine wins over `% !TeX program`: the configuration page says a magic
+/// comment only narrows a default. Without a configured engine the comment still picks one.
+#[test]
+fn a_configured_engine_beats_the_magic_comment() {
+    let project = satex::project::build_files::Project::default();
+    let source = "% !TeX program = lualatex\n\\documentclass{article}\n";
+    for (configured, want) in [(Some(Engine::XeTeX), Engine::XeTeX), (None, Engine::LuaTeX)] {
+        let cfg = Config { engine: configured, ..crate::support::config() };
+        let mut plugins = satex::plugins::Plugins::resolve(&cfg, &project);
+        plugins.read_magic(source, &cfg.magic);
+        assert_eq!(plugins.engine, want, "{configured:?}");
+    }
+}

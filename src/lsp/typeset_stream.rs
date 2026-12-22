@@ -66,8 +66,7 @@ impl TypesetStream {
             return;
         }
         // Unique across server runs: a page outliving its server never mixes up bases.
-        let fresh =
-            || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64);
+        let fresh = || crate::util::unix_now().as_micros() as u64;
         self.serial = if self.serial == 0 { (fresh() & ((1 << 52) - 1)).max(1) } else { self.serial + 1 };
         let mut head = head(uri, version, false);
         head.insert("serial".into(), self.serial.into());

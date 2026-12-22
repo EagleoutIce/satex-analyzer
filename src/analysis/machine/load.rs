@@ -122,7 +122,9 @@ impl<'a> Machine<'a> {
             _ if self.building_kernel => true,
             LoadKind::Package | LoadKind::Inherited => self.cfg.load.packages,
             LoadKind::Class => self.cfg.load.classes,
-            _ => self.cfg.load.inputs || self.reading_format(),
+            // `load.inputs: false` leaves the document's own files unread, never what library code
+            // reads from the installation, as a class its size file
+            _ => self.cfg.load.inputs || self.reading_format() || self.installed(&search, kind),
         };
         let by = self.package();
         // `\input docstrip` reads the program whose batch-file commands satex models.
@@ -461,6 +463,14 @@ impl<'a> Machine<'a> {
             _ => None,
         });
         text.is_some_and(|text| text.contains(&*stem))
+    }
+
+    /// Whether `search` resolves to a file outside the project's directory.
+    fn installed(&mut self, search: &str, kind: LoadKind) -> bool {
+        let (base, main) =
+            (self.base.clone(), self.out.file_path(self.out.main_file).map(crate::project::paths::dir_of));
+        let main = main.unwrap_or_default();
+        self.resolver.resolve(search, kind, &base).is_some_and(|p| !crate::project::paths::within(&main, &p))
     }
 
     /// The line the innermost file is reading, when its text so far names `name`: a call whose

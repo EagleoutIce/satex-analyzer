@@ -2906,10 +2906,10 @@ pub use crate::text::Encoding;
 
 named_enum! {
     /// Which kind of input a run analyzes, and so which `profiles.*` block in `satex.yaml` its
-    /// defaults come from: `document` (the default), `package` (`.sty`), `class` (`.cls`),
-    /// `literate` (`.dtx`/`.ins`) or `plain` (plain TeX, no LaTeX). Chosen from the input's
-    /// extension and, where that says nothing, what it starts with ([`Profile::detect`]).
-    /// `--profile NAME` and `profile:` in `satex.yaml` override the choice.
+    /// defaults come from: `document` (the default), `package` (`.sty`, and a `.dtx`/`.fdd` without
+    /// `\ProvidesClass`), `class` (`.cls`, or a `.dtx`/`.fdd` with it), `literate` (`.ins`) or `plain`
+    /// (plain TeX, no LaTeX). Chosen from the input's extension and, where that says nothing, what it
+    /// starts with ([`Profile::detect`]). `--profile NAME` and `profile:` in `satex.yaml` override the choice.
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
     #[serde(rename_all = "lowercase")]
     pub enum Profile {
@@ -4445,16 +4445,17 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
             }
             Err(e) => e,
         };
-        let name = e.strip_prefix("unknown field `").and_then(|r| r.split('`').next()).map(str::to_string);
-        let dropped = name.and_then(|name| {
-            key_paths(&incoming, &name, &mut Vec::new()).into_iter().find_map(|at| {
-                let mut without = incoming.clone();
-                remove_key(&mut without, &at, &name);
-                (fits(&without).err().as_ref() != Some(&e))
-                    .then(|| (without, [at, vec![name.clone()]].concat().join(".")))
-            })
-        });
-        if let Some((without, key)) = dropped {
+        // `incoming` without `name` under `parent`, if that changes the error
+        let without = |parent: &[String], name: &str| {
+            let mut without = incoming.clone();
+            remove_key(&mut without, parent, name);
+            (fits(&without).err().as_ref() != Some(&e))
+                .then(|| (without, [parent, &[name.to_string()]].concat().join(".")))
+        };
+        let unknown = e.strip_prefix("unknown field `").and_then(|r| r.split('`').next());
+        if let Some((without, key)) = unknown
+            .and_then(|name| key_paths(&incoming, name, &mut Vec::new()).into_iter().find_map(|at| without(&at, name)))
+        {
             warn(format!(
                 "satex: {}: warning: unknown key `{key}` ignored, the rest of the file applies",
                 shown.display()
@@ -4464,10 +4465,8 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
         }
         // a value of the wrong type: the setting whose removal changes the error is the one
         let culprit = leaf_paths(&incoming, &mut Vec::new()).into_iter().find_map(|at| {
-            let mut without = incoming.clone();
             let (name, parent) = at.split_last()?;
-            remove_key(&mut without, parent, name);
-            (fits(&without).err().as_ref() != Some(&e)).then_some((without, at.join(".")))
+            without(parent, name)
         });
         let Some((without, key)) = culprit else { return warn(format!("satex: {}: ignored: {e}", shown.display())) };
         warn(format!("satex: {}: warning: `{key}` ignored: {e}, the rest of the file applies", shown.display()));
@@ -4904,7 +4903,9 @@ mod tests {
     }
 
     /// Starting a background process is the user's choice, never a project's (maybe someone
-    /// else's): a project `cache.background` is ignored, the user's own is not.
+    /// else's): a project `cache.background` is ignored with a warning, the user's own is not. A
+    /// project value the user's own config set already changes nothing and is not named. Pins a UX
+    /// report that took that silence for a project setting the key.
     #[test]
     fn only_the_user_config_sets_cache_background() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -4913,11 +4914,14 @@ mod tests {
         let file = dir.join(FILE_NAME);
         std::fs::write(&file, "cache:\n  background: yes\n").unwrap();
         let mut value = serde_yaml_ng::to_value(Config::default()).unwrap();
-        merge_file(&mut value, &file, &mut Vec::new(), Layer::Project);
+        let ((), said) = warned(|| merge_file(&mut value, &file, &mut Vec::new(), Layer::Project));
+        assert!(said.iter().any(|w| w.contains("cache.background ignored")), "{said:?}");
         let project: Config = serde_yaml_ng::from_value(value).unwrap();
         assert_eq!(project.cache.background, Background::Ask);
         let mut value = serde_yaml_ng::to_value(Config::default()).unwrap();
         merge_file(&mut value, &file, &mut Vec::new(), Layer::User);
+        let ((), said) = warned(|| merge_file(&mut value, &file, &mut Vec::new(), Layer::Project));
+        assert!(said.is_empty(), "{said:?}");
         let user: Config = serde_yaml_ng::from_value(value).unwrap();
         assert_eq!(user.cache.background, Background::Yes);
         let _ = std::fs::remove_dir_all(&dir);

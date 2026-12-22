@@ -8,7 +8,6 @@
 use super::{Cx, Hit, TypePlugin};
 use crate::analysis::roles::{KeyKind, Ty};
 use crate::lsp::handlers;
-use crate::project::config::TypePlugins;
 use crate::util::markdown::code;
 use lsp_types::{CompletionItem, CompletionTextEdit, InsertTextFormat, TextEdit};
 use serde_json::{Value as Json, json};
@@ -16,24 +15,13 @@ use serde_json::{Value as Json, json};
 pub(super) struct Keys;
 
 impl TypePlugin for Keys {
-    fn name(&self) -> &'static str {
-        "keys"
-    }
-    fn category(&self) -> &'static str {
-        "completion"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        keys,
+        "completion",
+        &[Ty::Options, Ty::Key(KeyKind::Option), Ty::Key(KeyKind::Pgf), Ty::Key(KeyKind::Declared)],
+        &["hover", "complete", "view"],
         "key list completion, family continuation and key docs on hover"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Options, Ty::Key(KeyKind::Option), Ty::Key(KeyKind::Pgf), Ty::Key(KeyKind::Declared)]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["hover", "complete", "view"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.keys.enabled
-    }
+    );
 
     fn hover(&self, cx: &Cx, _hit: &Hit) -> Option<String> {
         let line = cx.doc.line(cx.pos.line);

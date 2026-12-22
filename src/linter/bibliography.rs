@@ -266,7 +266,7 @@ fn undefined_citation(report: &mut Report) {
             let edits = fixes.into_iter().flat_map(|f| f.edits).collect();
             Fix::new(description, Applicability::Unsafe, Some(edits))
         });
-        let stub = stub.map(|edits| Fix::new(format!("{advice}: add a stub"), Applicability::Unsafe, Some(edits)));
+        let stub = stub.map(|edits| Fix::new(format!("add a stub for {named}"), Applicability::Unsafe, Some(edits)));
         let fixes: Vec<Fix> = respelled.into_iter().chain(stub).collect();
         match fixes.is_empty() {
             true => report.add(span, &keys.join(","), message, Some(advice)),

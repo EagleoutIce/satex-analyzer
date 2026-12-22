@@ -31,7 +31,8 @@ Fix by naming what the file expects in `load.expect`, or by loading it with
         summary: "document not fully read",
         explanation: "\
 A file the document's own `\\input`, `\\include` or `\\subfile` names exists but
-the run never read it, or a scan read on past the document's end.  Every finding
+the run never read it, a scan read on past the document's end, or a limit
+stopped the run before it.  Every finding
 about what that part defines, typesets or references is then missing, and
 findings that something is never defined or never used may be wrong.
 
@@ -62,29 +63,24 @@ narrowing the analysis with `load.packages: false` can reduce it.",
     },
 ];
 
-fn expected_load(report: &mut Report) {
-    let found: Vec<_> = report
-        .analysis
-        .facts
-        .diagnostics
-        .iter()
-        .filter(|d| d.code == "expected-load")
+/// Each diagnostic of the run with one of the codes `from`, as a finding of `code`.
+fn relay(report: &mut Report, from: &[&str], code: &str) {
+    let found: Vec<_> = (report.analysis.facts.diagnostics.iter())
+        .filter(|d| from.contains(&d.code))
         .map(|d| (d.span, d.message.clone()))
         .collect();
     for (span, message) in found {
-        report.add(span, "expected-load", message, None);
+        report.add(span, code, message, None);
     }
 }
 
-/// Each part of the document the run did not read, at the place that names it.
+fn expected_load(report: &mut Report) {
+    relay(report, &["expected-load"], "expected-load");
+}
+
+/// Each part of the document the run did not read, at the place that names it or where the run stopped.
 fn unread_document(report: &mut Report) {
-    let found: Vec<_> = (report.analysis.facts.diagnostics.iter())
-        .filter(|d| matches!(d.code, "file-not-read" | "analysis-ended-early"))
-        .map(|d| (d.span, d.message.clone()))
-        .collect();
-    for (span, message) in found {
-        report.add(span, "unread-document", message, None);
-    }
+    relay(report, &["file-not-read", "analysis-ended-early", "budget-exhausted", "internal-error"], "unread-document");
 }
 
 fn imprecision(report: &mut Report) {

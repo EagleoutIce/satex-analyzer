@@ -26,7 +26,7 @@ pub enum Wake {
 
 /// Each file's content hash (`0`: gone), cheap next to a run.
 pub fn contents(files: &[PathBuf]) -> Vec<u64> {
-    files.iter().map(|f| std::fs::read(f).map_or(0, |b| super::compile::hash(&b))).collect()
+    files.iter().map(|f| std::fs::read(f).map_or(0, |b| crate::util::digest::bytes_hash(&b))).collect()
 }
 
 /// Waits until a file's contents differ from `seen` and hold still for `settle_ms`. A touch, a save

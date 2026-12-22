@@ -3862,6 +3862,10 @@ struct SiteRest {
     under: (u32, u64),
     /// [`Analysis::steps`] at the last expansion here.
     stepped: u64,
+    /// The paragraph's TeX errors at the last expansion here, and how many
+    /// rounds in a row raised one.
+    #[serde(default)]
+    erred: (u32, u32),
 }
 
 /// A [`SiteRest`], where `None` stands for [`SiteRest::FRESH`]: no allocation until written.
@@ -3914,6 +3918,7 @@ impl SiteRest {
         assigned: u64::MAX,
         under: (u32::MAX, 0),
         stepped: 0,
+        erred: (0, 0),
     };
 }
 
@@ -4207,6 +4212,8 @@ const ANY_OUTPUT: &str = "\u{2}any";
 /// tex.web § 82: after this many errors in one paragraph TeX gives up
 /// ("That makes 100 errors; please try again").
 const MAX_ERRORS: u32 = 100;
+/// What TeX says at its hundredth error (not prose: TeX's own words).
+const HUNDREDTH: &str = "That makes 100 errors; please try again";
 
 pub(crate) const WIDEN_ON: [&str; 6] = [
     "argument-ends-in-unknown",
@@ -5079,7 +5086,12 @@ impl Machine<'_> {
     pub(crate) fn mint(&mut self) {
         for name in std::mem::take(self.minted.get_mut()) {
             let at = self.out.interner.len();
-            let sym = self.typed_named(&name);
+            let sym = match crate::engine::scan::typed_range(&name) {
+                Some(num) => self.digits_of(num, name.split_once('#').map_or("", |n| n.1), Span::default())[0]
+                    .cs()
+                    .expect("digits"),
+                None => self.typed_named(&name),
+            };
             debug_assert_eq!(sym.0 as usize, at, "minted name interned in order");
         }
     }
@@ -7566,8 +7578,9 @@ mod log_bound_tests {
             ..Config::default()
         };
         const PASSES: usize = 2000;
-        // One stray `\endcsname` per line: one row, raised on every line.
-        let source = "\\endcsname\n".repeat(PASSES);
+        // One stray `\endcsname` per paragraph: one row, raised every time, and the paragraph's end
+        // resets TeX's error count, so the run never reaches its hundredth error.
+        let source = "\\endcsname\n\n".repeat(PASSES);
         let (mut m, _) = Machine::begin(&source, None, &cfg);
         m.run_guarded();
         let raised = m.raised_mark();

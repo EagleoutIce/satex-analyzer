@@ -548,8 +548,8 @@ impl<'a> Machine<'a> {
         self.diagnose(
             Severity::Unsupported,
             "budget-exhausted",
-            Span::default(),
-            format!("analysis stopped: {reason} (limits.{key}) exceeded"),
+            at,
+            format!("analysis stopped here: {reason} (limits.{key}) exceeded, nothing after it is checked"),
         );
         self.limit_reached(key, at);
         true

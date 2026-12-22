@@ -21,10 +21,14 @@ pub fn driver_rgb(spec: &str) -> Option<Rgb> {
     Some(rgb.map(|v| v.clamp(0.0, 1.0)))
 }
 
+/// A channel as a byte.
+fn byte(v: f64) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
 /// `#rrggbb`.
 pub fn hex(c: Rgb) -> String {
-    let b = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!("#{:02x}{:02x}{:02x}", b(c[0]), b(c[1]), b(c[2]))
+    format!("#{:02x}{:02x}{:02x}", byte(c[0]), byte(c[1]), byte(c[2]))
 }
 
 /// The color in each model the document can write (xcolor's or the color package's), as xcolor's
@@ -46,7 +50,6 @@ pub fn specs(c: Rgb, xcolor: bool) -> Vec<(&'static str, String)> {
     let gray = 0.3 * r + 0.59 * g + 0.11 * b;
     let mut out = vec![("rgb", join(&c)), ("cmyk", join(&cmyk)), ("gray", n(gray))];
     if xcolor {
-        let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         out.insert(0, ("HTML", format!("{:02X}{:02X}{:02X}", byte(r), byte(g), byte(b))));
         out.insert(2, ("RGB", format!("{},{},{}", byte(r), byte(g), byte(b))));
         out.push(("hsb", join(&hsb(c))));

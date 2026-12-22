@@ -34,6 +34,14 @@ impl Syntax {
 pub const URL_PATH: &percent_encoding::AsciiSet =
     &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~').remove(b'/').remove(b':');
 
+/// `text` as one URL component or command-link argument: only the unreserved set stays.
+pub fn encode(text: &str) -> String {
+    percent_encoding::utf8_percent_encode(text, COMPONENT).to_string()
+}
+
+const COMPONENT: &percent_encoding::AsciiSet =
+    &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+
 /// `path` as a `file://` URL: slash-separated, percent-encoded, without the
 /// extended-length prefix `fs::canonicalize` gives on Windows. Should be
 /// absolute; a relative path is rooted as it stands.

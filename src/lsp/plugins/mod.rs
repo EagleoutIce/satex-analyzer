@@ -4,6 +4,30 @@
 //! playground and the VS Code webview), document colors and inlay hints. `satex.yaml`'s
 //! `type_plugins.<name>` tunes each; `satex query type-plugins` lists them.
 
+/// The six identity methods of a plugin: `name` is its config field, which holds its switch.
+macro_rules! meta {
+    ($name:ident, $category:literal, $types:expr, $features:expr, $about:literal) => {
+        fn name(&self) -> &'static str {
+            stringify!($name)
+        }
+        fn about(&self) -> &'static str {
+            $about
+        }
+        fn category(&self) -> &'static str {
+            $category
+        }
+        fn types(&self) -> &'static [$crate::analysis::roles::Ty] {
+            $types
+        }
+        fn features(&self) -> &'static [&'static str] {
+            $features
+        }
+        fn enabled(&self, cfg: &$crate::project::config::TypePlugins) -> bool {
+            cfg.$name.enabled
+        }
+    };
+}
+
 mod bibliography;
 mod class;
 pub(super) use bibliography::op as bib_op;
@@ -338,7 +362,7 @@ pub(super) fn lenses(analysis: &Analysis, doc: &Text, path: &str) -> Vec<CodeLen
 /// The link that opens `plugin`'s view at `cx`.
 pub(super) fn open_link(cx: &Cx, title: &str, plugin: &str) -> String {
     let args = json!([cx.uri(), super::handlers::to_lsp(cx.doc, cx.pos), plugin]);
-    format!("[{title}](command:satex.openView?{})", units::encode(&args.to_string()))
+    format!("[{title}](command:satex.openView?{})", crate::util::url::encode(&args.to_string()))
 }
 
 /// The `\begin` and `\end` occurrences of each `name` environment the run met in `path`,

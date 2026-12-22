@@ -7,9 +7,8 @@ use super::page::{Parts, calls, loads};
 use super::styles::macro_text;
 use super::{Cx, Hit, TypePlugin, rewrite, span};
 use crate::analysis::machine::Analysis;
-use crate::analysis::roles::Ty;
 use crate::linter::shared::{installed_package, loaded};
-use crate::project::config::{Engine, TypePlugins};
+use crate::project::config::Engine;
 use crate::text::Text;
 use lsp_types::{CodeAction, CodeLens, TextEdit};
 use serde_json::{Value as Json, json};
@@ -19,25 +18,14 @@ pub(super) struct Font;
 const LENS: &str = "Font and size…";
 
 impl TypePlugin for Font {
-    fn name(&self) -> &'static str {
-        "font"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        font,
+        "widget",
+        &[],
+        &["lens", "actions", "view"],
         "the document's font and base size: a class option, a font package or fontspec"
-    }
+    );
     // the run's `\documentclass` triggers it, not a type of the text
-    fn types(&self) -> &'static [Ty] {
-        &[]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["lens", "actions", "view"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.font.enabled
-    }
     fn actions(&self, cx: &Cx, _hit: &Hit) -> Vec<CodeAction> {
         let Some((_, choices)) = here(cx, false) else { return Vec::new() };
         choices

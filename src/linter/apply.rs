@@ -66,8 +66,9 @@ fn planned(records: &[Record], unsafe_fixes: bool) -> Vec<Planned> {
             })
         })
         .collect();
+    // The gravest first, so that a style fix never holds back a correctness fix its edits overlap.
     out.sort_by(|a, b| {
-        let key = |p: &Planned| (p.edits[0].path.clone(), p.edits[0].start, p.edits[0].end, p.code.clone());
+        let key = |p: &Planned| (p.rank, p.edits[0].path.clone(), p.edits[0].start, p.edits[0].end, p.code.clone());
         key(a).cmp(&key(b))
     });
     out
@@ -96,9 +97,8 @@ fn standing(body: &str, at: usize, inserted: &str) -> bool {
             || body[at..].trim_start().strip_prefix(lines).is_some_and(|a| a.is_empty() || a.starts_with(['\n', '\r'])))
 }
 
-/// Apply each fix whose edits overlap no earlier one, in order of where they
-/// start, so the result does not depend on rule order. `texts` holds every
-/// touched file's current text.
+/// Apply each fix whose edits overlap no earlier one, gravest first and then in order of where they
+/// start, so the result does not depend on rule order. `texts` holds every touched file's current text.
 fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skipped: &mut Vec<Skipped>) -> usize {
     let mut taken: Vec<(Edit, String)> = Vec::new();
     let mut applied = 0;
@@ -222,7 +222,7 @@ pub fn fixpoint(
         }
         let before = texts.clone();
         // The fix of the gravest finding alone, should the round's fixes clash.
-        let first = fixes.iter().min_by_key(|f| f.rank).cloned();
+        let first = fixes.first().cloned();
         let count = apply_round(&mut texts, fixes, &mut skipped);
         rounds += 1;
         if count == 0 || texts == before {
@@ -431,7 +431,7 @@ mod tests {
     #[test]
     fn a_line_already_at_the_insertion_point_is_not_inserted_again() {
         let at = Pos::new(2, 1);
-        let edit = Edit { path: "virtual.tex".into(), start: at, end: at, replacement: "\\bye\n".into() };
+        let edit = crate::linter::fix::insert("virtual.tex", at, "\\bye\n");
         let mut texts = BTreeMap::from([("virtual.tex".to_string(), "x\n\\bye\n".to_string())]);
         let fixes = vec![Planned { rank: 0, code: "missing-end".into(), place: "1".into(), edits: vec![edit] }];
         assert_eq!(apply_round(&mut texts, fixes, &mut Vec::new()), 0);

@@ -218,7 +218,10 @@ impl Machine<'_> {
                 }
                 if let Some(n) = &mut *self.natural {
                     n.para.breakpoints = n.para.breakpoints.saturating_add(1);
-                    n.para.items = None;
+                    // `\discretionary`'s texts are recorded as they end (`close_list`).
+                    if material != Material::Discretionary {
+                        n.para.items = None;
+                    }
                     n.pushed(Last::Node(8));
                 }
                 if material == Material::Discretionary {
@@ -763,6 +766,8 @@ impl Machine<'_> {
     /// Cell `j` begins at `t`, the first token of it after expansion:
     /// `\omit` drops the template, else its `u` part goes first (§ 791).
     pub(super) fn template_cell_start(&mut self, j: i64, t: Token, fresh: bool) {
+        // § 786 `init_row`: the row's own restricted horizontal mode, also where `\omit` begins it
+        self.align_cell(false);
         let omit = self.align_primitive(t) == Some("omit");
         // § 324: `align_state` is zero where the `u` part ends, whatever braces it
         // opened (LaTeX's `{\hfil…#` cells). The cell's text starts at the count past

@@ -29,6 +29,9 @@ documents::tikz_loop_of_unknown_height_nodes_converges
 documents::a_pgfkeys_key_of_unknown_text_keeps_its_name_whole
 # owner pgf (Root D): the parser's digit rests keep forking.
 documents::graph_arrow_to_a_node_of_unknown_width_joins_its_digit_arms
+# owner pgf (O1 th1221, digit-loop pass join): pgfmath's number loop over a typed signed number joins a pass still inside the number with one past it
+# (explore.rs widen_text, pass) into unknown text, which `\pgfmath@parse@@operator` takes for an operator: a false possible "Unknown operator". MWE S/th1221/mwe/O1/m6/a.tex.
+join::pgfmath_reads_a_typed_signed_number_without_errors
 # owner Root M (2026-12-01): ends in 10.5M steps on 12 paths (sibling passes no longer counted, see the bound test beside it). Left: false errors. A path that drew its last part (horizontal mode, \tcb@split@next = \relax) joins one still splitting (vertical, \tcb@split@start) at \tcb@split@next; the join loses which mode went with which meaning, \tcb@before@unbroken then errs (missing number, tcbbreakable 298), contain_fault cuts the call with 2 groups open. 2026-12-02: paths in other modes no longer merge (partner), and a test of two printed dimensions teaches their difference (relate_typed); left: pdflatex raises nothing at any height, but \tcb@h@total prints as a sign-straddling dimension (no fraction link, so no narrowing), and joins of printed dimensions become untyped text (text of: dso+), so \tcb@check@for@final@box reaches \enlargethispage with any height. Next: link straddling prints (sign-aware fraction_of) and join printed dimensions into the print of their hull.
 # audit 2026-12-07: new messages: "\AfterBoxGroupsClosed is undefined", script-outside-math latex.ltx:595:33; missing-number tcbbreakable.code.tex:298; 8.66M steps.
 # owner pgf (Root A): 14 paths remain, arms of xcolor's clamps meet only at the line's end.

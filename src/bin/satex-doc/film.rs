@@ -161,9 +161,7 @@ struct Film {
     tokens: Vec<Token>,
 }
 
-fn esc(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
+use crate::esc_attr as esc;
 
 /// What the site's card of an element says: its title, what it is, what it does in this step, the heading with more.
 fn card(title: &str, what: &str, here: &str, to: &str) -> String {

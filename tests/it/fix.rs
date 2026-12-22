@@ -113,6 +113,30 @@ fix_cases! {
     duplicate_package_deletes_a_line_of_its_own("duplicate-line", format!("\\documentclass{{article}}\n\\usepackage{{graphicx}}\n  \\usepackage{{graphicx}} % again\n{BODY}"), "duplicate-package", false, &format!("\\documentclass{{article}}\n\\usepackage{{graphicx}}\n{BODY}"));
 }
 
+/// Intuition: fixes of one round each hold for the text before it. A style fix must not hold back a
+/// correctness fix it overlaps, and no fix may delete what another one's edit now names. Pins
+/// unused-label deleting `\label{sec:intro}` while the `\ref{sec:intro2}` fix that names it waited
+/// behind prefer-cleveref.
+#[test]
+fn a_fix_never_deletes_the_label_a_reference_fix_names() {
+    if !installed() {
+        return;
+    }
+    let source = article("\\section{Intro}\\label{sec:intro}\nSee Section~\\ref{sec:intro2}.\n");
+    let dir = project("dependent", &[("doc.tex", &source)]);
+    let path = dir.join("doc.tex");
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(&source, Some(&path), &cfg);
+    let keep = |r: &Record| r["origin"] == "document";
+    let records: Vec<Record> = satex::linter::lint(&analysis).into_iter().filter(|r| keep(r)).collect();
+    let main = analysis.file_name(analysis.main_file).to_string();
+    let outcome = apply::fixpoint(&main, &cfg, records, &keep, true);
+    let (_, text) = outcome.changed.values().next().expect("a fix applied");
+    assert!(text.contains("\\label{sec:intro}") && text.contains("ref{sec:intro}"), "{text}");
+    assert!(!outcome.remaining.iter().any(|r| r["code"] == "undefined-reference"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn unused_package_is_an_unsafe_fix() {
     if !installed() {
@@ -843,6 +867,9 @@ fix_cases! {
     /// A script in text sets its nucleus and argument as a formula, one at a time, in LaTeX's `\(…\)`
     /// where the file has no formula of its own.
     math_only_tokens_become_formulas("err-dollar", article("Let x^{10}_i be and \\alpha too.\n"), "raised-error", true, &article("Let \\(x^{10}_i\\) be and \\(\\alpha\\) too.\n"));
+    /// A formula's delimiters never split a word: a script inside one is the character meant as text.
+    /// Pins `my_value` rewritten to `m\(y_v\)alue` by `--unsafe-fixes`.
+    script_inside_a_word_is_escaped("err-underscore", article("The variable my_value is set once.\n"), "raised-error", true, &article("The variable my\\_value is set once.\n"));
     /// A math-only command in text becomes a formula with the arguments the run reads; the text around stays text.
     /// Pins "Let's look at an example \sum" (pdfTeX's `Missing $ inserted`) and `\frac{1}{2}` wrapped without its arguments.
     math_command_in_text_is_a_safe_formula("err-sum", article("Let's look at an example \\sum here, \\frac{1}{2} too.\n"), "raised-error", false, &article("Let's look at an example \\(\\sum\\) here, \\(\\frac{1}{2}\\) too.\n"));
@@ -858,6 +885,9 @@ fix_cases! {
     /// A row without its `\\` before a `\hline` puts the rule's `\noalign`
     /// in a cell (tex.web § 1129): the row ends before it.
     misplaced_noalign_ends_the_row("err-noalign", article("\\begin{tabular}{ll}\na & b \\\\\nc & d\n\\hline\n\\end{tabular}\n"), "raised-error", true, &article("\\begin{tabular}{ll}\na & b \\\\\nc & d\n\\\\ \\hline\n\\end{tabular}\n"));
+    /// Intuition: a `%` right after a number in prose is the percent sign; TeX read it as a comment
+    /// and dropped the rest of the line without a word. Pins `50% in our tests` giving no findings.
+    percent_after_a_number_is_escaped("pct", article("The rate rose by 50% in our tests.\n"), "unescaped-percent", true, &article("The rate rose by 50\\% in our tests.\n"));
     /// An `&` in running text is the character.
     misplaced_tab_is_escaped("err-amp", article("Text & here.\n"), "raised-error", true, &article("Text \\& here.\n"));
     /// Text after the preamble, with no `\begin{document}` anywhere, starts the document.

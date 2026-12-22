@@ -6,30 +6,18 @@ use super::{Cx, Hit, TypePlugin};
 use crate::analysis::facts::Occurrence;
 use crate::analysis::roles::{KeyKind, Ty};
 use crate::engine::builtins::OccKind;
-use crate::project::config::TypePlugins;
 use serde_json::{Value as Json, json};
 
 pub(super) struct Labelled;
 
 impl TypePlugin for Labelled {
-    fn name(&self) -> &'static str {
-        "labels"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        labels,
+        "widget",
+        &[Ty::Key(KeyKind::Label)],
+        &["view", "complete"],
         "browse every label: kind, number, caption or title, place and references. A choice writes it into the reference"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Key(KeyKind::Label)]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["view", "complete"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.labels.enabled
-    }
+    );
     fn view(&self, cx: &Cx, hit: &Hit) -> Option<Json> {
         let a = cx.analysis;
         let about = super::super::labels::Labels::of(a);

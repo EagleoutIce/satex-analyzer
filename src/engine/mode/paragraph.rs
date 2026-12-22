@@ -11,7 +11,16 @@ impl Machine<'_> {
             Cond::MathMode => Modes::ANY_MATH,
             _ => Modes::INNER,
         };
-        self.mode.test(class)
+        self.tested_mode().test(class)
+    }
+
+    /// The modes a test sees: between an `\halign`'s rows it is expanded in `align_peek`, before a
+    /// row begins, so in the alignment's own internal vertical mode (tex.web §§ 774, 785).
+    fn tested_mode(&self) -> Modes {
+        match self.between_rows() {
+            true => Modes::INTERNAL_VERTICAL,
+            false => self.mode,
+        }
     }
 
     /// The modes where the test is true, and where it is false.
@@ -23,7 +32,8 @@ impl Machine<'_> {
             Cond::InnerMode => Modes::INNER,
             _ => return None,
         };
-        Some((self.mode.and(class), self.mode.without(class)))
+        let mode = self.tested_mode();
+        Some((mode.and(class), mode.without(class)))
     }
 
     /// A token list parameter such as `\everypar`: `None` when unknown.
@@ -337,6 +347,19 @@ impl Machine<'_> {
         self.line_shape()[0]
     }
 
+    /// The width of a paragraph's first line (tex.web § 848): every line's, else `\parshape`'s first
+    /// (listings' breaking lines set two).
+    fn first_line_width(&mut self) -> Dim {
+        let width = self.line_width();
+        match self.engine_slot_int("parshape", "parshape") {
+            Some(1..) if width.known().is_none() => {
+                let l = self.engine_sym_fmt(format_args!("parshape.l1"));
+                self.env.value(l).as_dimen().map_or(width, Dim::exact)
+            }
+            _ => width,
+        }
+    }
+
     /// The width every line is packed to, and its shift right of the reference point:
     /// its indent (tex.web § 889 `shift_amount`). An alike `\parshape` (§ 848), as `\list` sets, gives both.
     pub(crate) fn line_shape(&mut self) -> [Dim; 2] {
@@ -499,6 +522,8 @@ impl Machine<'_> {
             .into_iter()
             .try_fold(0, |s, g| g.map(|g| s + if g.stretch.order == 0 { g.stretch.amount } else { 0 }));
         let pre = self.int_parameter("pretolerance");
+        // One line is the first: only its width counts.
+        let width = if last && n.para.lines == (0, 0) { self.first_line_width() } else { width };
         let low = match (width.known(), least, pre) {
             (Some(w), Some(s), Some(pre)) if line_box.hi <= w => {
                 let b = crate::engine::linebreak::badness(w - line_box.lo, s);

@@ -103,7 +103,7 @@ fn label_hover(analysis: &Analysis, key: &str) -> Option<String> {
         Some(o) => md.push_str(&format!("Defined at {}\n\n", place(o))),
         None => md.push_str("Not defined by the run.\n\n"),
     }
-    md.push_str(&format!("{}\n\n", super::handlers::counted(refs.len(), "reference")));
+    md.push_str(&format!("{}\n\n", crate::util::plural(refs.len(), "reference")));
     if let Some(set) = refs.iter().find_map(|o| crate::queries::query::typeset_by(analysis, o.span)) {
         md.push_str(&format!("A reference typesets {set}\n\n"));
     }

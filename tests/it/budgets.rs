@@ -766,7 +766,7 @@ fn a_run_stopped_before_the_body_reports_only_the_stop() {
     assert!(analysis.exhausted, "the budget stops it");
     let codes: Vec<String> =
         satex::linter::lint(&analysis).iter().filter_map(|r| r["code"].as_str().map(str::to_string)).collect();
-    assert!(codes.iter().all(|c| c == "limit-reached" || c == "analysis-ended-early"), "{codes:?}");
+    assert_eq!(codes, ["unread-document"], "only the stop, where it stopped");
 }
 
 /// Tokens count toward the main file's line read last, also when it is read again later;

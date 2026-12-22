@@ -8,7 +8,6 @@ use crate::analysis::machine::Analysis;
 use crate::analysis::roles::Ty;
 use crate::engine::tex::{Meaning, RegKind};
 use crate::engine::value::{Num, UNIT, UNITS, Value, parse_dimen};
-use crate::project::config::TypePlugins;
 use lsp_types::{CompletionItem, CompletionItemKind};
 use serde_json::{Value as Json, json};
 
@@ -26,24 +25,13 @@ struct Literal {
 }
 
 impl TypePlugin for Units {
-    fn name(&self) -> &'static str {
-        "units"
-    }
-    fn category(&self) -> &'static str {
-        "hover"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        units,
+        "hover",
+        &[Ty::Dimen, Ty::Glue, Ty::Reg(RegKind::Dimen), Ty::Reg(RegKind::Skip)],
+        &["hover", "complete", "view"],
         "a length in every unit, each value a click that writes it, and a converter view"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Dimen, Ty::Glue, Ty::Reg(RegKind::Dimen), Ty::Reg(RegKind::Skip)]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["hover", "complete", "view"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.units.enabled
-    }
+    );
 
     fn hover(&self, cx: &Cx, hit: &super::Hit) -> Option<String> {
         if let Some(lit) = literal(cx) {
@@ -340,20 +328,7 @@ fn bar(cx: &Cx, num: Num) -> Option<String> {
 /// client the new text reads back as the same value.
 pub(super) fn apply_link(cx: &Cx, range: lsp_types::Range, shown: &str, text: &str, exact: bool) -> String {
     let args = json!([cx.uri(), range, text, exact]);
-    format!("[{shown}](command:satex.applyEdit?{})", encode(&args.to_string()))
-}
-
-/// Percent-encoding of a command link's argument.
-pub(super) fn encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
+    format!("[{shown}](command:satex.applyEdit?{})", crate::util::url::encode(&args.to_string()))
 }
 
 /// The fonts a length at `col` was read in, each with its name, size, and `em` and `ex`

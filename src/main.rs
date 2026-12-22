@@ -1,3 +1,4 @@
+use satex::util::lock;
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,8 +22,8 @@ struct Cli {
     #[arg(short = 'V', long, global = true)]
     version: bool,
 
-    /// The document to read, `-` for stdin. Without it, satex reads what is
-    /// piped in, else each root document in the current directory.
+    /// The document to read, `-` for stdin. Without it, each root document in
+    /// the current directory, or what is piped in where there is none.
     #[arg(short, long, global = true, value_name = "FILE", help_heading = "Input")]
     file: Option<PathBuf>,
 
@@ -556,13 +557,17 @@ fn run() -> Result<(), String> {
         cli.file = None;
     }
     let reads_input = cli.file.is_none() && !caching && cli.command().needs_source();
-    // A document piped in, read once. Empty stdin (`</dev/null`) is nothing piped.
-    let piped = match reads_input && (named_stdin || !satex::util::progress::terminal(io::stdin())) {
+    let here = std::env::current_dir().unwrap_or_default();
+    // A document piped in, read once. Empty stdin (`</dev/null`) is nothing piped. Unnamed, stdin is
+    // read only where no root document is: an editor's or CI's open pipe never holds a project's run.
+    let found = (reads_input && !named_stdin).then(|| satex::plugins::discovery::scan(&here));
+    let unnamed = !satex::util::progress::terminal(io::stdin()) && found.as_ref().is_some_and(|f| f.roots().is_empty());
+    let piped = match reads_input && (named_stdin || unnamed) {
         true => Some(read_stdin()?).filter(|text| named_stdin || !text.trim().is_empty()),
         false => None,
     };
     if reads_input && piped.is_none() {
-        let roots = input_for(&std::env::current_dir().unwrap_or_default(), explaining)?;
+        let roots = input_for(found.unwrap_or_else(|| satex::plugins::discovery::scan(&here)), &here, explaining)?;
         if roots.len() < 2 {
             return run_on(&mut cli, roots.into_iter().next(), explaining, None, false);
         }
@@ -627,6 +632,20 @@ fn root_of_input(path: &std::path::Path, text: &str) -> Option<PathBuf> {
 /// Whether the run read the file at `path`.
 fn reads(analysis: &Analysis, path: &Path) -> bool {
     analysis.files.iter().any(|f| satex::project::paths::same_file(Path::new(&f.path), path))
+}
+
+/// `root`'s `text` with `part` added to its `\\includeonly` list, spelled from `root`'s folder as
+/// `\\include` names it. `None` when no such list is there, or it names the part already.
+fn with_part(text: &str, root: &Path, part: &Path) -> Option<String> {
+    let dir = std::fs::canonicalize(satex::project::paths::dir_of(root)).ok()?;
+    let name = std::fs::canonicalize(part).ok()?.strip_prefix(&dir).ok()?.with_extension("");
+    let name = name.to_string_lossy().replace('\\', "/");
+    let open = "\\includeonly{";
+    let at = (text.match_indices(open).map(|(i, _)| i))
+        .find(|&i| !text[..i].rsplit('\n').next().unwrap_or_default().contains('%'))?
+        + open.len();
+    let list = &text[at..at + text[at..].find('}')?];
+    (!list.split(',').any(|p| p.trim() == name)).then(|| format!("{}{name},{}", &text[..at], &text[at..]))
 }
 
 /// `alone`: `file` is analyzed as it is, never through a root that names it.
@@ -801,7 +820,7 @@ fn run_on(
     let shown = std::sync::Arc::new(std::sync::Mutex::new(early.clone()));
     let listed = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     if !early.is_empty() {
-        *listed.lock().unwrap_or_else(|e| e.into_inner()) = listing(&early, true);
+        *lock(&listed) = listing(&early, true);
     }
     // Only where asked for: the rules run once, when the last run of the build has ended.
     let streams = cli.command().lints_early() && cli.format.is_text() && cfg.stream.enabled && cfg.stream.command_line;
@@ -828,7 +847,7 @@ fn run_on(
             }
             match keyed {
                 true => {
-                    *listed.lock().unwrap_or_else(|e| e.into_inner()) = listing(&shown, true);
+                    *lock(&listed) = listing(&shown, true);
                     let line = satex::util::progress::paint(&render::early_line(&shown));
                     satex::util::progress::headline(Some(line));
                 }
@@ -905,11 +924,18 @@ fn run_on(
     if let Some(path) = through.filter(|p| {
         cli.command().needs_analysis() && !matches!(cli.command, Some(Command::Compile { .. })) && !reads(&analysis, p)
     }) {
-        eprintln!(
-            "satex: {} does not read {}: it is analyzed alone",
-            cli.file.as_deref().unwrap_or(&path).display(),
-            path.display()
-        );
+        let root = cli.file.clone().unwrap_or_else(|| path.clone());
+        // a part `\includeonly` leaves out is read as the root reads it once listed there
+        if let Some(text) = with_part(&source, &root, &path) {
+            eprintln!(
+                "satex: {} leaves out {}: read as if its \\includeonly listed it",
+                root.display(),
+                path.display()
+            );
+            satex::project::overlay::set(&root, text);
+            return run_on(cli, Some(path), explaining, None, false);
+        }
+        eprintln!("satex: {} does not read {}: it is analyzed alone", root.display(), path.display());
         return run_on(cli, Some(path), explaining, None, true);
     }
     // The process ends with it: its memory goes back as a whole, not name by name.
@@ -1288,7 +1314,7 @@ fn plugin_rows() -> Vec<(satex::plugins::Kind, Vec<String>)> {
             systems.push("l3build".into());
             systems
         }),
-        (Kind::Tool, Tool::all().iter().map(|t| t.as_str().to_string()).collect()),
+        (Kind::Tool, Tool::all().map(|t| t.as_str().to_string()).collect()),
         (Kind::Magic, ["% !TeX", "% !BIB", "% arara:"].iter().map(|m| m.to_string()).collect()),
         (Kind::Format, OutputFormat::ALL.iter().map(|f| f.as_str().to_string()).collect()),
         (Kind::Preload, ["%& line", "-fmt=", "configured"].iter().map(|m| m.to_string()).collect()),
@@ -1324,7 +1350,7 @@ fn installation_summary(cfg: &Config, project: &satex::project::build_files::Pro
     if roots.is_empty() {
         "no installation".to_string()
     } else {
-        format!("{} tree{} via {}", roots.len(), if roots.len() == 1 { "" } else { "s" }, discovery.as_str())
+        format!("{} via {}", satex::util::plural(roots.len(), "tree"), discovery.as_str())
     }
 }
 
@@ -1548,8 +1574,11 @@ fn rendered_owned(records: Vec<query::Record>, cli: &Cli, links: Links) -> Strin
 /// analyzed on its own; for `explain` and `scope`, none (the smallest
 /// document) when there is not exactly one. Files no root reads are named
 /// on stderr.
-fn input_for(dir: &Path, explaining: bool) -> Result<Vec<PathBuf>, String> {
-    let found = satex::plugins::discovery::scan(dir);
+fn input_for(
+    found: satex::plugins::discovery::Discovery,
+    dir: &Path,
+    explaining: bool,
+) -> Result<Vec<PathBuf>, String> {
     let unreachable = found.unreachable();
     if !unreachable.is_empty() {
         let names: Vec<String> = unreachable.iter().map(|p| p.display().to_string()).collect();
@@ -1625,7 +1654,7 @@ fn read_stdin() -> Result<String, String> {
         std::thread::sleep(STDIN_NOTE_AFTER);
         if !waiting.load(std::sync::atomic::Ordering::Relaxed) {
             eprintln!(
-                "satex: reading the document from stdin. Name a file with -f, or close stdin for the root documents here"
+                "satex: reading the document from stdin, as no root document is here. Name a file with -f, or close stdin"
             );
         }
     });

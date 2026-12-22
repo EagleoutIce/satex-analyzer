@@ -2,6 +2,7 @@
 //! which scripts read. On a terminal: the full screen (`cli/screen.rs`, ratatui), or with
 //! `--no-tui` labelled lines and one progress line per pass, redrawn in place.
 //! All three read one state ([`View`]): the screen is a pure function of its snapshot and size.
+use crate::util::lock;
 use std::io::Write;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -258,7 +259,7 @@ static LIVE: Mutex<Live> = Mutex::new(Live {
 });
 
 fn live() -> std::sync::MutexGuard<'static, Live> {
-    LIVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    lock(&LIVE)
 }
 
 /// The full screen is up ([`Screen::open`]).
@@ -308,8 +309,8 @@ fn stop_tree(root: u32) {
         let ignored = status.lines().find_map(|l| l.strip_prefix("SigIgn:"));
         let ignored = ignored.and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok()).unwrap_or(0);
         // SIGINT is signal 2, the mask's second bit.
-        let signal = if ignored >> 1 & 1 == 1 { "-TERM" } else { "-INT" };
-        let _ = std::process::Command::new("kill").args([signal, &pid.to_string()]).status();
+        let signal = if ignored >> 1 & 1 == 1 { "TERM" } else { "INT" };
+        crate::util::process::kill(pid, signal);
     }
 }
 /// Lines of the tools' output kept for the screen.
@@ -362,7 +363,7 @@ impl Board {
     /// A line is said only where it differs from the last of its label (a watch's next build).
     pub fn fresh(&self, label: &str, text: &str) {
         static SAID: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-        let mut said = SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut said = lock(&SAID);
         if !self.tty || !said.iter().any(|(l, t)| l == label && t == text) {
             said.retain(|(l, _)| l != label);
             said.push((label.into(), text.into()));
@@ -792,11 +793,6 @@ pub fn progress_line(now: &Now, width: usize, tick: usize) -> String {
     let text = format!(" {share}{all}{counts}{page} {} {}", timing(now), now.file);
     let room = width.saturating_sub(head.chars().count() + text.chars().count()).clamp(8, 32);
     cut(&format!("{head}{}{text}", bar(now.fraction, room, tick)), width)
-}
-
-/// `n thing` or `n things`.
-pub fn count(n: usize, thing: &str) -> String {
-    format!("{n} {thing}{}", if n == 1 { "" } else { "s" })
 }
 
 /// `text` cut to `width` characters.

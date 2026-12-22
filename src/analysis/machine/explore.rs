@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::engine::env::{Fork, PathEnv, Reach};
+use crate::engine::scan::printed_number;
 use crate::engine::value::{Num, Value};
 
 /// Maximum reruns of one command. Past it, the caller widens the choice, as it does past `limits.choices`.
@@ -2933,7 +2934,7 @@ impl Machine<'_> {
         // Texts that are all numbers become the typed digits of their hull,
         // so the bounds survive the join. While few, the digits keep each
         // number: a test reads the set, not the hull.
-        let numbers: Option<Vec<Num>> = members.iter().map(|t| self.number_text(t)).collect();
+        let numbers: Option<Vec<Num>> = members.iter().map(|t| printed_number(t, &self.out.interner)).collect();
         if members.len() > 1
             && let Some(numbers) = numbers
             && let Some(hull) = numbers.iter().copied().reduce(|a, b| a.join(&b))
@@ -3084,7 +3085,7 @@ impl Machine<'_> {
     }
 
     /// Joins `x` and `y` token by token, replacing places where both spell
-    /// numbers ([`Machine::number_text`]) with the digits of their hull. `None`
+    /// numbers ([`printed_number`]) with the digits of their hull. `None`
     /// when they differ in anything else, or no number is typed digits unless `plain`.
     fn join_numbers_in(
         &mut self,
@@ -3095,10 +3096,15 @@ impl Machine<'_> {
         span: Span,
     ) -> Option<Vec<Token>> {
         let typed = |m: &Self, t: &Token| t.cs().is_some_and(|s| m.is_unknown_digits(s));
-        // Length of the number at the start: one typed token, or a run of digits.
-        let run = |m: &Self, t: &[Token]| match t.first() {
-            Some(f) if typed(m, f) => 1,
-            _ => t.iter().take_while(|t| matches!(t.tok, Tok::Chr('0'..='9', Catcode::Other))).count(),
+        // Length of the number at the start: the sign `\the` prints, then one
+        // typed token or a run of digits.
+        let run = |m: &Self, t: &[Token]| {
+            let sign = usize::from(t.first().is_some_and(|t| t.tok == Tok::Chr('-', Catcode::Other)));
+            let digits = match t.get(sign) {
+                Some(f) if typed(m, f) => 1,
+                _ => t[sign..].iter().take_while(|t| matches!(t.tok, Tok::Chr('0'..='9', Catcode::Other))).count(),
+            };
+            if digits == 0 { 0 } else { sign + digits }
         };
         let (mut out, mut i, mut j, mut any) = (Vec::new(), 0, 0, false);
         while i < x.len() || j < y.len() {
@@ -3111,12 +3117,12 @@ impl Machine<'_> {
             }
             let (m, n) = (run(self, &x[i..]), run(self, &y[j..]));
             let (p, q) = (&x[i..i + m], &y[j..j + n]);
-            let (a, b) = (self.number_text(p)?, self.number_text(q)?);
+            let (a, b) = (printed_number(p, &self.out.interner)?, printed_number(q, &self.out.interner)?);
             // When widening, a hull that grew jumps to the end of its range.
             let hull = if widen { a.widen(&a.join(&b)) } else { a.join(&b) };
-            any |= typed(self, &p[0]) || typed(self, &q[0]);
+            any |= p.iter().chain(q).any(|t| typed(self, t));
             // If a typed side already equals the hull, reuse it so the join settles.
-            match [(p, a), (q, b)].into_iter().find(|&(t, n)| n == hull && typed(self, &t[0])) {
+            match [(p, a), (q, b)].into_iter().find(|&(t, n)| n == hull && t.len() == 1 && typed(self, &t[0])) {
                 Some((t, _)) => out.push(t[0]),
                 None => out.extend(self.digits_in(hull, span)),
             }
@@ -3210,32 +3216,6 @@ impl Machine<'_> {
             self.env.constant(sym, binding);
         }
         token
-    }
-
-    /// The number a text spells: digits, or one typed-digits token with an
-    /// interval. `None` for any other text.
-    fn number_text(&self, text: &[Token]) -> Option<Num> {
-        // Use the interval typed digits were made with: it covers every path's
-        // narrowing of them. A slice may start with 0.
-        if let [t] = text
-            && let Some(name) = t.cs().and_then(|sym| self.name(sym).strip_prefix(crate::engine::scan::TYPED_DIGITS))
-        {
-            let (lo, hi) = name.split_once('#')?.0.split_once("..")?;
-            return Some(Num::range(lo.parse().ok()?, hi.parse().ok()?));
-        }
-        if text.is_empty() || text.len() > 10 {
-            return None;
-        }
-        let digits: Option<String> = text
-            .iter()
-            .map(|t| match t.tok {
-                Tok::Chr(c @ '0'..='9', Catcode::Other) => Some(c),
-                _ => None,
-            })
-            .collect();
-        // Only as the number prints: `00` does not spell 0.
-        let digits = digits.filter(|d| d.len() == 1 || !d.starts_with('0'))?;
-        digits.parse::<i64>().ok().map(Num::exact)
     }
 
     /// The texts a token from [`Machine::one_of`] stands for. `None` for
@@ -4384,7 +4364,8 @@ mod place_tests {
         let a = Token::new(Tok::Cs(interner.intern("a")), Span::default());
         let syms: Vec<Sym> = (0..TYPED_NAMES as u32).map(|i| Sym(1000 + i)).collect();
         let minted = Default::default();
-        let typed = Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted };
+        let typed =
+            Typed { interner: &interner, syms: &syms, digits: Sym(1), more: Sym(2), minted: &minted, serial: (0, 0) };
         let c = |c: char| {
             Token::new(Tok::Chr(c, if c.is_ascii_digit() { Catcode::Other } else { Catcode::Letter }), Span::default())
         };

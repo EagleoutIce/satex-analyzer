@@ -529,6 +529,26 @@ impl Machine<'_> {
         } else if nest.code == Some(group::DISC) {
             // tex.web §§ 651, 1119-1120: `hpack` skips the break texts; the text without a break follows the node
             // in the list. Its items are characters, boxes, rules and kerns (§ 1121).
+            // The line breaker sees the node with its texts' sizes, `None` for an empty one (§ 869), and the
+            // replacement as one box after it: the pre-break text records the node, the post-break text completes it.
+            if nest.part < 3
+                && let Some(mut n) = *self.natural
+            {
+                use crate::engine::linebreak::Kp;
+                let size = natural.and_then(|m| {
+                    let dims = (m.along.known()?, m.height.at_least_zero().known()?, m.depth.at_least_zero().known()?);
+                    Some((m.tail[0] != Last::Empty).then_some(dims))
+                });
+                match (size, self.kp_last(n.para.items)) {
+                    (Some(pre), _) if nest.part == 1 => self.kp_push(&mut n.para.items, Kp::Disc(pre, 1, None)),
+                    (Some(post), Some((Kp::Disc(pre, 1, None), prev))) => {
+                        n.para.items = Some(prev);
+                        self.kp_push(&mut n.para.items, Kp::Disc(pre, 1, post));
+                    }
+                    _ => n.para.items = None,
+                }
+                *self.natural = Some(n);
+            }
             if nest.part == 3 {
                 match (natural, *self.natural) {
                     (Some(inner), Some(outer)) => {

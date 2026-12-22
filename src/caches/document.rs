@@ -10,6 +10,7 @@
 //! build from nothing, mostly after one run.
 
 use crate::analysis::machine::{Analysis, BuildPending, Unfinished};
+use crate::caches::distribution::TreeStamp;
 use crate::caches::format::{self, Digest};
 use crate::project::config::{Clock, Config};
 use crate::project::overlay::Read;
@@ -75,7 +76,7 @@ struct Head {
     /// is told from any other ([`comment_edits`]).
     texts: Vec<(String, String)>,
     /// What each tree was indexed from ([`crate::caches::distribution::stamps_for`]).
-    trees: Vec<crate::caches::distribution::TreeStamp>,
+    trees: Vec<TreeStamp>,
     /// What the run read or looked for outside its own output.
     reads: Vec<Read>,
     /// Set for a build to go on with, not to serve.
@@ -117,24 +118,74 @@ pub type Judge = fn(&Analysis, &Path, &str, &str) -> bool;
 /// server's rule, `lsp::output_fresh`). Not set, every edit makes a run.
 pub static JUDGE: std::sync::OnceLock<Judge> = std::sync::OnceLock::new();
 
-/// The served analysis, or the recording a run makes, for `source` at `path`.
-pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup {
-    let hot = crate::analysis::machine::HOT.load(std::sync::atomic::Ordering::Relaxed);
+/// The cache directory and the key a run of `source` at `path` is stored under, which leaves
+/// the text out. `None`: nothing is served or stored.
+fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Option<PathBuf>, Digest)> {
+    use crate::project::overlay;
     // `satex cache build` prepares packages; another run's files in the overlay
     // (`lint --fix`, the language server) are no input a key holds. `--stats`
     // measures a run, so nothing is served, but it builds from the last build's files.
     let off = !cfg.cache.enabled || !cfg.cache.document || cfg.cache.index.building || cfg.trace;
-    if off || !crate::project::overlay::is_empty() {
-        return Lookup::Off;
+    // A run inside a recorded one: served, the recorder's log would lack what it read.
+    if off || !overlay::is_empty() || overlay::recording() {
+        return None;
     }
-    let Some(dir) = cfg.cache.dir.clone().or_else(format::default_cache_dir) else { return Lookup::Off };
-    crate::util::progress::phase("looking up the stored run");
+    let dir = cfg.cache.dir.clone().or_else(format::default_cache_dir)?;
     let absolute = path.map(|p| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let settings = serde_json::to_string(cfg).unwrap_or_default();
     let mut key = Digest::new();
     key.put(&(VERSION, format::cache_key(), &absolute, std::env::current_dir().ok(), environment(), &settings));
     // The project around it: build files, plugin discovery, magic comments.
     key.put(&crate::analysis::machine::setup_key(cfg, source, path.unwrap_or(Path::new(""))));
+    Some((dir, absolute, key))
+}
+
+/// What a caller keeps of a run of a text without a file, in place of the run: a verdict of
+/// some bytes where the [`Analysis`] is megabytes, one file per text. It is served on the
+/// document cache's terms: the same key, and the trees and every file the run read or looked
+/// for as they were.
+pub(crate) struct Kept {
+    file: PathBuf,
+    recorder: crate::project::overlay::Recorder,
+}
+
+impl Kept {
+    /// The value kept for `source` under `cfg`, else where a run of it keeps one (`None`: nowhere).
+    pub(crate) fn find<T: serde::de::DeserializeOwned>(source: &str, cfg: &Config) -> Result<T, Option<Kept>> {
+        let Some((dir, _, mut key)) = slot(source, None, cfg) else { return Err(None) };
+        key.put(source);
+        let file = dir.join(format!("kept-{:016x}.postcard", key.0));
+        let served = || {
+            let bytes = std::fs::read(&file).ok()?;
+            let (trees, reads, value): (Vec<TreeStamp>, Vec<Read>, T) = postcard::from_bytes(&bytes).ok()?;
+            (trees.iter().all(TreeStamp::stands) && reads.iter().all(Read::holds)).then_some(value)
+        };
+        if !cfg.cache.rebuild
+            && !cfg.cache.index.refresh
+            && let Some(value) = served()
+        {
+            format::touch(&file);
+            return Ok(value);
+        }
+        Err(crate::project::overlay::Recorder::start().map(|recorder| Kept { file, recorder }))
+    }
+
+    /// Keeps `value`, which `run` gave: the run [`Kept::find`] left to make.
+    pub(crate) fn keep<T: serde::Serialize>(self, run: &Analysis, value: &T) {
+        let trees = crate::caches::distribution::stamps_for(&run.distribution.roots, None);
+        let Ok(bytes) = postcard::to_allocvec(&(trees, reads_of(run, self.recorder.reads()), value)) else { return };
+        let temporary = format::temporary_for(&self.file);
+        if std::fs::write(&temporary, bytes).is_ok() && std::fs::rename(&temporary, &self.file).is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+    }
+}
+
+/// The served analysis, or the recording a run makes, for `source` at `path`.
+pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup {
+    let hot = crate::analysis::machine::HOT.load(std::sync::atomic::Ordering::Relaxed);
+    let Some((dir, absolute, key)) = slot(source, path, cfg) else { return Lookup::Off };
+    crate::util::progress::phase("looking up the stored run");
     let mut text = Digest::new();
     text.put(source);
     // One file per document: an edit or another setting replaces it.
@@ -201,7 +252,7 @@ fn serve(
     if label.version != VERSION {
         return Err(none("stored by another version".into()));
     }
-    let trees = head.trees.iter().all(crate::caches::distribution::TreeStamp::stands);
+    let trees = head.trees.iter().all(TreeStamp::stands);
     let stale: Vec<&Read> = head.reads.iter().filter(|r| !r.holds()).collect();
     let changed = head.text != text || !stale.is_empty();
     let why = match () {

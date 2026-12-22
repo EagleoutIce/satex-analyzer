@@ -1519,3 +1519,59 @@ fn two_errors_at_one_place_are_said_once_each() {
         assert_eq!(said, 1, "{name}: {at4:?}");
     }
 }
+
+/// Intuition: a recursion whose argument doubles each round never returns: pdflatex stops with
+/// `TeX capacity exceeded, sorry [main memory size]`. A run cut at a limit did not see it end.
+/// Pins: the cut counted as the recursion's end, so the run ended "incomplete" with exit 0 and no error.
+#[test]
+fn a_recursion_a_limit_cut_never_ended() {
+    let mut cfg = crate::support::bare();
+    cfg.limits.held_tokens = 100_000;
+    let source = format!("{}\\def\\a#1{{\\a{{#1#1}}}}\n\\a{{x}}\n\\bye\n", crate::support::PRELUDE);
+    let analysis = Machine::analyze(&source, None, &cfg);
+    let lint = satex::linter::lint(&analysis);
+    let found: Vec<_> = lint.iter().filter(|r| r["code"] == "unguarded-recursion").collect();
+    assert!(found.iter().any(|r| r["name"] == "\\a" && r["severity"] == "error"), "{found:?}");
+}
+
+/// Intuition: a beamer frame never closed reads the rest of the document as its body, and pdflatex
+/// stops: `File ended while scanning use of \beamer@collect@@body`. Library code opened the scan,
+/// but on a path with no approximation the fault is TeX's, not one to assume away.
+/// Pins: every path was dropped, a withheld precision note, and lint exited 0.
+#[test]
+fn an_unclosed_frame_is_an_error() {
+    if !installed() || !crate::support::installed_file_has("beamerbaseframe.sty", "beamer@collect@@body") {
+        return;
+    }
+    let analysis = document(
+        r"\documentclass{beamer}
+\begin{document}
+\begin{frame}{Unclosed}
+  Text
+\end{document}",
+    );
+    let errors: Vec<String> = satex::linter::lint(&analysis)
+        .iter()
+        .filter(|f| f["origin"] == "document" && f["severity"] == "error")
+        .map(|f| format!("{} {}", f["code"], f["message"]))
+        .collect();
+    assert!(errors.iter().any(|e| e.contains("File ended while scanning")), "{errors:?}");
+}
+
+/// Intuition: TeX's primitive `\input` of a file nowhere to be found asks for another name, and
+/// where it cannot ask (nonstop) the job ends: `*** (job aborted, file error in nonstop mode)`.
+/// Pins: a missing `\input` was a warning and the run "complete".
+#[test]
+fn a_missing_input_stops_tex() {
+    if !installed() {
+        return;
+    }
+    let analysis =
+        document("\\documentclass{article}\n\\begin{document}\n\\input nofile-satex-none\n\\end{document}\n");
+    let missing: Vec<String> = satex::linter::lint(&analysis)
+        .iter()
+        .filter(|f| f["code"] == "unresolved-file")
+        .map(|f| format!("{} {}", f["severity"], f["message"]))
+        .collect();
+    assert!(missing.iter().any(|m| m.starts_with("\"error\"") && m.contains("TeX stops")), "{missing:?}");
+}

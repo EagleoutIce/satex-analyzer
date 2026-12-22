@@ -1892,6 +1892,8 @@ fn a_warm_engine_dies_with_its_reaper() {
 /// Intuition: a tool that fails is an error of the build, said where every output shows it, and it
 /// runs again next build: a `.bib` Biber cannot read names Biber's own error. Pins: Biber's exit
 /// status was ignored, so a broken `.bib` gave an empty bibliography and no finding (2026-12-17).
+/// The error stands at the `.bib` line Biber names, in its words: pins "biber failed" at the
+/// document with no place (2026-12-21).
 #[test]
 fn a_failing_tool_is_an_error_of_the_build() {
     let tools = ["pdflatex", "biber"];
@@ -1904,8 +1906,11 @@ fn a_failing_tool_is_an_error_of_the_build() {
     std::fs::write(dir.join("doc.tex"), doc).unwrap();
     std::fs::write(dir.join("refs.bib"), "@book{knuth,\n title = {No end\n").unwrap();
     let (rows, said) = satex_build(&dir, "doc.tex");
-    let failed = rows.iter().find(|r| r["message"].as_str().is_some_and(|m| m.starts_with("biber failed")));
-    assert!(failed.is_some_and(|r| r["severity"] == "error"), "{rows:?}\n{said}");
+    let failed = rows.iter().find(|r| r["message"].as_str().is_some_and(|m| m.starts_with("biber: syntax error")));
+    assert!(
+        failed.is_some_and(|r| r["severity"] == "error" && r["file"] == "refs.bib" && r["line"] == 3),
+        "{rows:?}\n{said}"
+    );
 }
 
 /// A watch whose main file is moved away waits for it, builds nothing and leaves no `texput.*`, then

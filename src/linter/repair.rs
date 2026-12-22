@@ -4,7 +4,7 @@
 
 use crate::engine::builtins::{LoadKind, expandable};
 use crate::engine::tex::{Catcode, Meaning, Span, Tok};
-use crate::linter::fix::{Applicability, Edit, Edits, Fix, Pos, Scan};
+use crate::linter::fix::{Applicability, Edit, Edits, Fix, Pos, Scan, insert};
 
 type Repair = fn(&Edits, Span, &str) -> Option<Vec<Fix>>;
 
@@ -35,10 +35,6 @@ pub(crate) fn repairs(edits: &Edits, span: Span, message: &str) -> Vec<Fix> {
         .filter(|(head, _)| message.starts_with(head))
         .find_map(|(_, r)| r(edits, span, message))
         .unwrap_or_default()
-}
-
-fn insert(path: &str, at: Pos, text: &str) -> Edit {
-    Edit { path: path.into(), start: at, end: at, replacement: text.into() }
 }
 
 fn one(description: String, applicability: Applicability, edits: Vec<Edit>) -> Option<Vec<Fix>> {
@@ -116,7 +112,7 @@ fn close_argument(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     };
     let close = |at: Pos, depth: usize, place: &str| {
         let description = format!("close the argument of `\\{name}` at the end of the {place}");
-        Fix::new(description, Applicability::Unsafe, Some(vec![insert(&path, at, &"}".repeat(depth + 1))]))
+        Fix::new(description, Applicability::Unsafe, Some(vec![insert(&path, at, "}".repeat(depth + 1))]))
     };
     // The line's end first: the paragraph's may lie past commands that end a
     // paragraph through their own code (`\section`), which this scan does not see.
@@ -245,7 +241,23 @@ fn wrap_math(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
         scan.advance();
         end = scan.argument()?.end;
     }
-    let (open, close) = crate::linter::shared::inline_math(edits.analysis, text.body());
+    // A formula's delimiters never split a word: a script inside one (`my_value`) is that character
+    // in the text, written as text.
+    let body = text.body();
+    let letter = |at: Option<usize>, after: bool| {
+        at.and_then(|i| if after { body[i..].chars().next() } else { body[..i].chars().next_back() })
+            .is_some_and(char::is_alphabetic)
+    };
+    if letter(text.offset(start), false) || letter(text.offset(end), true) {
+        let escaped = match first.tok {
+            Tok::Chr('_', _) => "\\_",
+            Tok::Chr('^', _) => "\\textasciicircum{}",
+            _ => return None,
+        };
+        let edit = Edit { path, start: first.start, end: first.end, replacement: escaped.into() };
+        return one(format!("write `{escaped}`"), Applicability::Unsafe, vec![edit]);
+    }
+    let (open, close) = crate::linter::shared::inline_math(edits.analysis, body);
     let edits = vec![insert(&path, start, open), insert(&path, end, close)];
     one(format!("set it as a formula, `{open}…{close}`"), safety, edits)
 }

@@ -9,9 +9,7 @@ use super::super::snapshot;
 use super::page::calls;
 use super::{Cx, Hit, TypePlugin};
 use crate::analysis::machine::Analysis;
-use crate::analysis::roles::Ty;
 use crate::engine::builtins::LoadKind;
-use crate::project::config::TypePlugins;
 use crate::text::Text;
 use crate::util::markdown::{code, prose};
 use lsp_types::CodeLens;
@@ -20,25 +18,14 @@ use serde_json::{Value as Json, json};
 pub(super) struct Class;
 
 impl TypePlugin for Class {
-    fn name(&self) -> &'static str {
-        "class"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        class,
+        "widget",
+        &[],
+        &["lens", "view"],
         "the class's options as its code declares them, a template's common choices first, the header line to copy"
-    }
+    );
     // the run's `\documentclass` triggers it, not a type of the text
-    fn types(&self) -> &'static [Ty] {
-        &[]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["lens", "view"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.class.enabled
-    }
     fn lenses(&self, analysis: &Analysis, doc: &Text, path: &str) -> Vec<CodeLens> {
         loads(analysis, doc, path)
             .into_iter()

@@ -1225,3 +1225,43 @@ fn a_font_a_bundle_lacks_is_not_missing() {
     assert!(run(false).contains("not loadable"), "the full tree has no such font: {}", run(false));
     assert!(!run(true).contains("not loadable"), "{}", run(true));
 }
+
+/// Intuition: what a rule asks a package's own run (does xcolor define `\textcolor`?) is a fact
+/// of the installation and the project, so the next process is served the verdict as it is
+/// served the document, and runs the package again only once a file that run read or looked
+/// for changed. Pins: every such run shared the one cache entry of "a text without a file",
+/// so each replaced the last one's and a warm lint of an unchanged document ran them all again
+/// (7 runs, 4 s, for a KOMA report with three undefined commands).
+#[test]
+fn a_package_probe_is_kept_between_processes() {
+    if !installed() {
+        return;
+    }
+    let dir = project("probe");
+    std::fs::write(
+        dir.join("doc.tex"),
+        "\\documentclass{article}\\begin{document}\\textcolor{red}{x}\\end{document}\n",
+    )
+    .expect("the document");
+    // a probe is a run of a text without a file
+    let lint = || {
+        let out = crate::support::satex()
+            .args(["-v", "-f", "doc.tex", "lint", "--format", "json"])
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("satex runs");
+        let probes = String::from_utf8_lossy(&out.stderr).lines().filter(|l| l.ends_with("reading <input>")).count();
+        (String::from_utf8_lossy(&out.stdout).into_owned(), probes)
+    };
+    let (cold, cold_probes) = lint();
+    assert!(cold.contains("xcolor"), "the finding names the package to load: {cold}");
+    assert!(cold_probes > 0, "the package's own run says it defines the command");
+    let (warm, warm_probes) = lint();
+    assert_eq!(warm_probes, 0, "an unchanged project runs no probe again");
+    assert_eq!(warm, cold, "the kept verdicts give other findings");
+    // A file the probe looked for and now finds: the project's own xcolor.
+    std::fs::write(dir.join("xcolor.sty"), "\\ProvidesPackage{xcolor}\n").expect("the package");
+    assert!(lint().1 > 0, "a kept verdict outlived a file its run looked for");
+    let _ = std::fs::remove_dir_all(&dir);
+}

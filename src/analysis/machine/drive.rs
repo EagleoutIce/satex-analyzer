@@ -938,28 +938,32 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// TeX's hundredth error, at which it stops (tex.web § 82); `then` says
+    /// how the run goes on.
+    pub(crate) fn hundredth_error(&mut self, at: Span, then: &str) {
+        self.note_raised(HUNDREDTH, at);
+        self.occurrence(OccKind::Message, HUNDREDTH.to_string(), Some("errmessage".to_string()), at);
+        let msg = format!("TeX stops at its hundredth error here (tex.web § 82){then}");
+        self.diagnose(Severity::Warning, "too-many-errors", at, msg);
+    }
+
     /// tex.web § 82 `error`: counts one more error. The count is per paragraph
-    /// (§ 1096 clears it), and TeX ends the run at the hundredth. satex ends
-    /// only the current expansion, like a stalled loop, and continues from the
-    /// file. Errors caused by its own approximations must not end the analysis
-    /// of a document TeX compiles, and a loop of real errors still ends.
+    /// (§ 1096 clears it), and TeX ends the run at the hundredth. So does satex
+    /// on TeX's own path; elsewhere it ends only the current expansion, like a
+    /// stalled loop, and continues from the file: errors caused by its own
+    /// approximations must not end the analysis of a document TeX compiles,
+    /// and a loop of real errors still ends.
     pub(crate) fn count_error(&mut self, at: Span) {
         if self.probe.is_some() || self.halted {
             return;
         }
         self.tex_errors += 1;
         if self.tex_errors == MAX_ERRORS {
-            // not prose: TeX's own words
-            let text = "That makes 100 errors; please try again";
-            self.note_raised(text, at);
-            self.occurrence(OccKind::Message, text.to_string(), Some("errmessage".to_string()), at);
-            self.diagnose(
-                Severity::Warning,
-                "too-many-errors",
-                at,
-                "TeX stops at its hundredth error here (tex.web § 82). The run gives up the expansion and reads on"
-                    .into(),
-            );
+            // on TeX's own path, with no approximation behind it, the run ends as TeX's does
+            let certain = self.surely_run();
+            let then = if certain { ", and so does satex" } else { ". The run gives up the expansion and reads on" };
+            self.hundredth_error(at, then);
+            self.halted |= certain;
             self.tex_errors = 0;
             // TeX runs nothing after it.
             self.approximated = true;
@@ -1065,10 +1069,11 @@ impl<'a> Machine<'a> {
     pub(crate) fn halt_capacity(&mut self, what: &str) {
         if !self.halted {
             self.stop_run();
+            let at = self.position_span();
             self.diagnose(
                 Severity::Unsupported,
                 "budget-exhausted",
-                Span::default(),
+                at,
                 format!("analysis stopped: TeX capacity exceeded ({what})"),
             );
         }

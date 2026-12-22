@@ -200,9 +200,7 @@ fn read(analysis: &Analysis) -> Option<Tagging> {
 pub fn idle_phases(analysis: &Analysis, names: &[&str]) -> Vec<bool> {
     let ask = |n: &&str| format!("\\GetDocumentProperties{{document/testphase/{n}}}");
     let exprs: Vec<String> = names.iter().map(ask).collect();
-    let said = evaluate(analysis, State::Preamble, None, &exprs)
-        .or_else(|| evaluate(analysis, State::End, None, &exprs))
-        .unwrap_or_default();
+    let said = either(analysis, None, &exprs);
     (0..names.len()).map(|i| said.get(i) == Some(&Val::Empty)).collect()
 }
 
@@ -244,9 +242,7 @@ pub fn loaded(analysis: &Analysis) -> Vec<Status> {
     }
     let loads = files(analysis);
     let exprs = lookups(&loads);
-    let codes = evaluate(analysis, State::Preamble, Some(STATUS_FILE), &exprs)
-        .or_else(|| evaluate(analysis, State::End, Some(STATUS_FILE), &exprs))
-        .unwrap_or_default();
+    let codes = either(analysis, Some(STATUS_FILE), &exprs);
     judge(loads, &codes).0
 }
 
@@ -272,9 +268,7 @@ fn marked(analysis: &Analysis) -> Vec<(String, usize)> {
 pub fn statuses(analysis: &Analysis, files: &[String]) -> Vec<Option<u8>> {
     let known = of(analysis).map(|t| t.statuses.as_slice()).unwrap_or_default();
     let exprs: Vec<String> = files.iter().map(|f| status(f)).collect();
-    let codes = evaluate(analysis, State::Preamble, Some(STATUS_FILE), &exprs)
-        .or_else(|| evaluate(analysis, State::End, Some(STATUS_FILE), &exprs))
-        .unwrap_or_default();
+    let codes = either(analysis, Some(STATUS_FILE), &exprs);
     files
         .iter()
         .enumerate()
@@ -309,6 +303,13 @@ fn file_name(load: &Load) -> Option<String> {
         _ => return None,
     };
     (load.status == crate::analysis::facts::LoadStatus::Read).then(|| format!("{}.{ext}", load.name))
+}
+
+/// [`evaluate`] in the preamble, else at the end of the run; empty when neither could be made.
+fn either(analysis: &Analysis, prelude: Option<&str>, exprs: &[String]) -> Vec<Val> {
+    evaluate(analysis, State::Preamble, prelude, exprs)
+        .or_else(|| evaluate(analysis, State::End, prelude, exprs))
+        .unwrap_or_default()
 }
 
 /// Each of `exprs` expanded (`\edef`) in the run's `state`, after `prelude` (a file the

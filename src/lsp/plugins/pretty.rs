@@ -4,27 +4,15 @@
 
 use super::TypePlugin;
 use crate::analysis::roles::Ty;
-use crate::project::config::TypePlugins;
 
 pub(super) struct Pretty;
 
 impl TypePlugin for Pretty {
-    fn name(&self) -> &'static str {
-        "pretty"
-    }
-    fn category(&self) -> &'static str {
-        "hover"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        pretty,
+        "hover",
+        &[Ty::Cs],
+        &["hover"],
         "a definition's replacement text, one statement per line, groups and conditionals indented"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Cs]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["hover"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.pretty.enabled
-    }
+    );
 }

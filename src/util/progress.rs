@@ -5,6 +5,7 @@
 //! clock and spinner move while the work is silent. Messages print above the rows.
 //! Silent unless stderr is a terminal, so tests, pipes and the LSP see nothing.
 
+use crate::util::lock;
 use anstyle::{AnsiColor, Style};
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
@@ -234,7 +235,7 @@ pub struct Held(());
 /// Takes the terminal for the caller, one writer at a time: messages go to `sink` meanwhile.
 /// The rows return when the guard drops.
 pub fn hold(sink: fn(&str)) -> Held {
-    let mut bars = lock();
+    let mut bars = lock(&BARS);
     if active() && !bars.shown.is_empty() {
         let _ = std::io::stderr().lock().write_all(frame(bars.shown.len(), "", &[]).as_bytes());
     }
@@ -245,7 +246,7 @@ pub fn hold(sink: fn(&str)) -> Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        lock().held = None;
+        lock(&BARS).held = None;
     }
 }
 
@@ -494,10 +495,6 @@ fn fit(line: &str, width: usize) -> String {
     out
 }
 
-fn lock() -> std::sync::MutexGuard<'static, Bars> {
-    BARS.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 /// `━━━╸────` of `n` cells for a share of 1, the filled ones green and the rest dimmed.
 fn cells(share: f64, n: usize) -> String {
     let halves = (share.clamp(0.0, 1.0) * 2.0 * n as f64) as usize;
@@ -510,7 +507,7 @@ fn cells(share: f64, n: usize) -> String {
 /// The run does `text` now. Set it before each stretch of work without a bar, so the row stays true.
 pub fn phase(text: &str) {
     if active() {
-        lock().say(text.to_string());
+        lock(&BARS).say(text.to_string());
     }
 }
 
@@ -519,7 +516,7 @@ pub fn title(name: &str, keep: Option<PathBuf>) {
     if !active() {
         return;
     }
-    let mut bars = lock();
+    let mut bars = lock(&BARS);
     (bars.title, bars.keep) = (name.to_string(), keep);
     let read = |at: PathBuf| std::fs::read_to_string(at).unwrap_or_default();
     let kept = bars.keep.iter().map(|at| read(at.with_file_name(KERNEL_TIME)) + &read(at.clone())).collect::<String>();
@@ -539,7 +536,7 @@ fn kept_time(line: &str) -> Option<(String, u64, u64)> {
 pub fn again(files: &[String]) {
     if active() {
         let more = if files.len() > 2 { format!(" and {} more", files.len() - 2) } else { String::new() };
-        lock().total.why = format!("{}{more} changed", files[..files.len().min(2)].join(", "));
+        lock(&BARS).total.why = format!("{}{more} changed", files[..files.len().min(2)].join(", "));
     }
 }
 
@@ -552,7 +549,7 @@ impl Bars {
             let _ = std::thread::Builder::new().name("progress".into()).spawn(|| {
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(THROTTLE_MS));
-                    lock().tick(now_ms(), &mut std::io::stderr().lock());
+                    lock(&BARS).tick(now_ms(), &mut std::io::stderr().lock());
                 }
             });
         });
@@ -569,12 +566,12 @@ static PACKAGES: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
 
 /// The package of this cache file was served, with `read` also read and stored: the bar counts it.
 pub fn package(cache: &Path, read: bool) {
-    *PACKAGES.lock().unwrap_or_else(|e| e.into_inner()).entry(cache.into()).or_default() |= read;
+    *lock(&PACKAGES).entry(cache.into()).or_default() |= read;
 }
 
 /// The packages whose cache files are in `dir`: (only served, read and stored).
 pub fn packages(dir: &Path) -> (usize, usize) {
-    let packages = PACKAGES.lock().unwrap_or_else(|e| e.into_inner());
+    let packages = lock(&PACKAGES);
     let here = packages.iter().filter(|(cache, _)| cache.starts_with(dir));
     here.fold((0, 0), |(served, read), (_, new)| if *new { (served, read + 1) } else { (served + 1, read) })
 }
@@ -623,7 +620,7 @@ pub fn bar(
     }
     said.extend(clock.filter(|&(s, limit)| s * 2 > limit).map(|(s, limit)| format!("{s}s of {limit}s limit")));
     said.retain(|s| !s.is_empty());
-    let mut bars = lock();
+    let mut bars = lock(&BARS);
     bars.total.reach(stage, share, steps, now_ms());
     bars.say(said.join(" · "));
 }
@@ -714,7 +711,7 @@ pub struct Listening(u64);
 
 impl Drop for Listening {
     fn drop(&mut self) {
-        LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, ..)| *id != self.0);
+        lock(&LISTENERS).retain(|(id, ..)| *id != self.0);
     }
 }
 
@@ -724,7 +721,7 @@ impl Drop for Listening {
 pub fn listen(listener: Listener) -> Listening {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).push((id, listener, Status::default(), 0));
+    lock(&LISTENERS).push((id, listener, Status::default(), 0));
     Listening(id)
 }
 
@@ -735,7 +732,7 @@ pub fn tell(mut status: Status) {
         status.runs = RUNS.load(Ordering::Relaxed).into();
     }
     let now = now_ms();
-    for (_, hear, last, at) in LISTENERS.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
+    for (_, hear, last, at) in lock(&LISTENERS).iter_mut() {
         if status != *last && (status.text.is_empty() || now.saturating_sub(*at) >= 500) {
             hear(&status);
             (*last, *at) = (status.clone(), now);
@@ -872,7 +869,7 @@ pub fn why() -> String {
 /// Print a message above the bars, which are drawn again below it.
 pub fn message(args: std::fmt::Arguments) {
     // the lock is free again before the sink writes
-    let held = lock().held;
+    let held = lock(&BARS).held;
     if let Some(sink) = held {
         return sink(&args.to_string());
     }
@@ -880,7 +877,7 @@ pub fn message(args: std::fmt::Arguments) {
         eprintln!("{args}");
         return;
     }
-    let mut bars = lock();
+    let mut bars = lock(&BARS);
     bars.draw(now_ms(), &mut std::io::stderr().lock(), &format!("{}\n", quiet(&args.to_string())));
 }
 
@@ -940,7 +937,7 @@ pub fn headline(line: Option<String>) {
     if !active() {
         return;
     }
-    let mut bars = lock();
+    let mut bars = lock(&BARS);
     bars.head = line;
     bars.start();
 }
@@ -974,7 +971,7 @@ pub fn finish() {
     if !active() {
         return;
     }
-    let mut bars = lock();
+    let mut bars = lock(&BARS);
     let (now, live) = (now_ms(), bars.live);
     let above = if live { bars.verdict(now) } else { String::new() };
     if !above.is_empty()
@@ -995,7 +992,7 @@ pub fn finish() {
 /// A long step starts: on a terminal the row shows `what` and `why` until [`done`]; elsewhere a line with
 /// `satex:` dimmed, `what` bold yellow, `why` plain, `hint` dimmed (colors only where stderr takes them).
 pub fn step(what: &str, why: &str, hint: &str) {
-    if active() && lock().held.is_none() {
+    if active() && lock(&BARS).held.is_none() {
         return phase(&format!("{what} · {hint} · {why}"));
     }
     let (dim, bold) = (Style::new().dimmed(), Style::new().bold().fg_color(Some(AnsiColor::Yellow.into())));
@@ -1025,7 +1022,7 @@ pub fn clear() {
     if !active() {
         return;
     }
-    let (me, mut bars) = (std::thread::current().id(), lock());
+    let (me, mut bars) = (std::thread::current().id(), lock(&BARS));
     if bars.now.len() > 1 {
         bars.now.retain(|(id, _)| *id != me);
     }

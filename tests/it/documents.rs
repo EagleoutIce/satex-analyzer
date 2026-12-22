@@ -1607,3 +1607,79 @@ see~\ref{fig:b}, \ref{fig:a}, \ref{none}
     assert_eq!(found("unused-bibitem"), []);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The lint records of `source` with `code`, as `line: message`, run on `cfg`.
+fn said(source: &str, cfg: &satex::project::config::Config, code: &str) -> Vec<String> {
+    let lints = satex::linter::lint(&Machine::analyze(source, None, cfg));
+    let of = lints.into_iter().filter(|l| l["code"] == code);
+    of.map(|l| format!("{}: {}", l["line"], l["message"].as_str().unwrap_or_default())).collect()
+}
+
+/// Intuition: a run a limit stopped has not checked what comes after, so "no findings" would read
+/// as a clean document. Every early stop is a finding where it stopped. Bug pinned: `--max-steps 5`
+/// on a document with three errors printed "no findings".
+#[test]
+fn a_run_a_limit_stopped_says_so_in_a_finding() {
+    if !installed() {
+        return;
+    }
+    let mut cfg = crate::support::config();
+    cfg.limits.steps = 5;
+    let source = "\\documentclass{article}\n\\begin{document}\n\\nope \\begin{itemize}\n\\end{document}\n";
+    let found = said(source, &cfg, "unread-document");
+    assert!(found.len() == 1 && found[0].contains("limits.steps"), "{found:?}");
+}
+
+/// Intuition: `load.inputs: false` leaves the document's own `\input` files unread, never what a
+/// class reads from the installation: article's size file is no input of the document. Bug pinned:
+/// two false "\normalsize is not defined" errors on a valid document.
+#[test]
+fn unread_inputs_leave_a_class_its_own_files() {
+    if !installed() {
+        return;
+    }
+    let mut cfg = crate::support::config();
+    cfg.load.inputs = false;
+    let source = "\\documentclass{article}\n\\begin{document}\nHello \\textbf{world}.\n\\end{document}\n";
+    assert_eq!(said(source, &cfg, "raised-error"), Vec::<String>::new());
+}
+
+/// Intuition: "defined only in a group" tells the author to move the use; it holds where the
+/// document defines the name locally, not where library code gives it a meaning for a moment
+/// inside its own group (hyperref and cleveref with `\textcolor` at the document's end). Bug
+/// pinned: `\textcolor` without xcolor was said to be defined in a group at `\end{document}`.
+#[test]
+fn a_name_only_library_code_defines_for_a_moment_is_never_defined() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{hyperref}\n\\usepackage[nameinlink]{cleveref}\n\
+                  \\newcommand{\\todo}[1]{\\textcolor{red}{#1}}\n\\begin{document}\n\\todo{fix}\n\\end{document}\n";
+    let found = said(source, &crate::support::config(), "undefined-control-sequence");
+    assert!(found.len() == 1 && found[0].contains("never defined"), "{found:?}");
+}
+
+/// Intuition: two rows of one `align` are one call of the document, yet two labels; the same key
+/// on both is "multiply defined" for LaTeX. Bug pinned: labels of one call were never compared.
+#[test]
+fn a_label_repeated_inside_one_align_is_reported() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\\begin{align}\n\
+                  a &= 1 \\label{q} \\\\\nb &= 2 \\label{q}\n\\end{align}\nSee \\eqref{q}.\n\\end{document}\n";
+    let found = said(source, &crate::support::config(), "duplicate-label");
+    assert!(found.len() == 1 && found[0].starts_with("6:"), "{found:?}");
+}
+
+/// Intuition: `\intertext` in `align*` is valid amsmath; a "Missing number" there is satex's own.
+/// Bug pinned: two false errors at the `\intertext` line.
+#[test]
+fn intertext_in_align_raises_nothing() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\\begin{align*}\n\
+                  a &= 1 \\\\\n\\intertext{ok}\nb &= 2\n\\end{align*}\n\\end{document}\n";
+    assert_eq!(said(source, &crate::support::config(), "raised-error"), Vec::<String>::new());
+}

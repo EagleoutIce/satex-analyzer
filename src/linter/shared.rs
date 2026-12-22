@@ -607,7 +607,7 @@ pub fn wider_packages(analysis: &Analysis, package: &str, name: &str) -> Vec<Str
 /// What one probe run said: whether its call ran clean, and the names the probed package's own
 /// files define (the package, or a file it reads itself, never one another package reads) and
 /// the run still holds at its end.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Probed {
     clean: bool,
     /// The package's file was not there to load (a bundle that fetches on demand), or the clock
@@ -655,6 +655,17 @@ fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Pro
     if let Some(p) = RUNS.lock().ok().and_then(|r| r.as_ref()?.get(&key).cloned()) {
         return p;
     }
+    // The verdict outlives the process ([`Kept`]): a warm lint runs no probe again.
+    let memo = |probed: &Probed| {
+        RUNS.lock().ok().map(|mut runs| runs.get_or_insert_with(HashMap::default).insert(key.clone(), probed.clone()))
+    };
+    let kept = match crate::caches::document::Kept::find::<Probed>(&key.2, &settings) {
+        Ok(probed) => {
+            memo(&probed);
+            return probed;
+        }
+        Err(kept) => kept,
+    };
     let run = crate::analyze(&key.2, None, &settings);
     // a file the probe's document does not have (`example-image` where the playground's bundle
     // has not fetched it) says nothing about whether the package takes the call
@@ -689,8 +700,10 @@ fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Pro
     // untried, for this ask only, and a later one runs it again.
     let timed = run.limits.iter().any(|l| l.key == "seconds");
     let probed = Probed { clean: clean && !timed, absent: absent || timed, own, made: all };
-    if !timed && let Ok(mut runs) = RUNS.lock() {
-        runs.get_or_insert_with(HashMap::default).insert(key, probed.clone());
+    // Nor does one stopped as unwanted say what the package does.
+    if !timed && !crate::analysis::probe::unwanted() {
+        kept.into_iter().for_each(|kept| kept.keep(&run, &probed));
+        memo(&probed);
     }
     probed
 }
@@ -829,17 +842,7 @@ pub fn load_parts(load: &str) -> Option<(&str, &str)> {
     Some((cmd, rest.strip_suffix('}')?))
 }
 
-/// `text` with every comment blanked (same bytes, a `%` to the line's end as spaces): offsets stay.
-pub(crate) fn uncommented(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for line in text.split_inclusive('\n') {
-        let cut = line.match_indices('%').find(|(i, _)| !line[..*i].ends_with('\\')).map_or(line.len(), |(i, _)| i);
-        out.push_str(&line[..cut]);
-        let rest = &line[cut..];
-        out.extend(rest.chars().map(|c| if c == '\n' { "\n".to_string() } else { " ".repeat(c.len_utf8()) }));
-    }
-    out
-}
+pub(crate) use crate::engine::tex::uncommented_text as uncommented;
 
 /// The packages `text`'s preamble loads by name (`\\usepackage`, `\\RequirePackage`), the run seen or not.
 pub fn preamble_packages(text: &str) -> Vec<String> {

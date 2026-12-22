@@ -21,6 +21,10 @@ pub const EXTRACTOR: &str = "tlver-1";
 pub struct VerSet(pub u64);
 
 impl VerSet {
+    /// The set of the releases at `indices`.
+    pub fn of(indices: impl IntoIterator<Item = usize>) -> Self {
+        indices.into_iter().fold(Self::default(), Self::with)
+    }
     pub fn has(self, i: usize) -> bool {
         i < 64 && self.0 >> i & 1 == 1
     }
@@ -125,7 +129,7 @@ pub trait TlDb {
         let ok = |y: Year| {
             if list.is_empty() { min.is_none_or(|m| y >= m) && max.is_none_or(|m| y <= m) } else { list.contains(&y) }
         };
-        self.versions().iter().enumerate().filter(|(_, v)| ok(v.year)).fold(VerSet::default(), |s, (i, _)| s.with(i))
+        VerSet::of(self.versions().iter().enumerate().filter(|(_, v)| ok(v.year)).map(|(i, _)| i))
     }
     /// Every provider of `cs`, written with or without its backslash.
     fn name(&self, cs: &str) -> &[NameFact];
@@ -240,11 +244,7 @@ pub mod testdb {
             self.versions.sort_by_key(|v| v.year);
             let all = VerSet(u64::MAX >> (64 - self.versions.len().max(1)));
             let set = |ys: &[Year]| {
-                self.versions
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, v)| ys.contains(&v.year))
-                    .fold(VerSet::default(), |s, (i, _)| s.with(i))
+                VerSet::of(self.versions.iter().enumerate().filter(|(_, v)| ys.contains(&v.year)).map(|(i, _)| i))
             };
             let mut store = Store::new(self.versions.clone());
             for (cs, file, kind, years, unknown) in &self.names {

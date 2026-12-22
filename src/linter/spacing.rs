@@ -29,6 +29,10 @@ glue is one TeX swallowed.  The rule reports it only where the command put a
 character on the page and the next word starts against it, so `\\rm text` and
 `\\noindent text` stay silent.
 
+An active character keeps the space after it, unless what it runs reads the
+space as the gap before an argument.  ngerman's shorthand `\"` does, so
+`\"Haus\" und` sets `Hausünd`.  The rule reports such a space too.
+
 Fix by writing `\\TeX{} ok`, or `\\TeX\\ ok` where a space belongs.  Where the
 joined word is meant (`\\TeX book` for TeXbook), write `\\TeX{}book`: no space
 is swallowed there, so the rule stays silent and the intent shows.",
@@ -293,27 +297,32 @@ fn command_terminated_space(report: &mut Report) {
     let mut findings = Vec::new();
     for expansion in &analysis.facts.expansions {
         let span = expansion.span;
+        // An active character (a babel shorthand) keeps the space after it, unless what it runs
+        // reads it as the gap before an argument: `"Haus" und` sets `Hausünd` under ngerman.
+        let active = analysis.interner.name(expansion.name).strip_prefix(crate::engine::tex::ACTIVE);
+        let active = active.and_then(|c| c.parse::<char>().ok());
         // a macro that took arguments read the letters after the space as one: `\two abc` is `\two{a}bc`
         if expansion.package.is_some()
             || span.col == 0
             || !view.document(span.file)
-            || takes_arguments(analysis, expansion.name)
+            || active.is_none() && takes_arguments(analysis, expansion.name)
         {
             continue;
         }
         let Some((path, source)) = edits.text(span.file) else { continue };
         let line = source.columns(span.line);
-        if line.get(span.col as usize - 1) != Some(&'\\') {
+        if line.get(span.col as usize - 1) != Some(&active.unwrap_or('\\')) {
             continue;
         }
         // A command that continues a word is not a word of its own: in the source (`Stra\ss e`), or
-        // in the typeset text (`Gr\"u{}\ss e`), below.
-        if span.col >= 2 && line.get(span.col as usize - 2).is_some_and(|c| c.is_alphanumeric()) {
+        // in the typeset text (`Gr\"u{}\ss e`), below. An active character ends the word it stands in.
+        let inside = span.col >= 2 && line.get(span.col as usize - 2).is_some_and(|c| c.is_alphanumeric());
+        if inside && active.is_none() {
             continue;
         }
 
         let end = command_end(&line, span.col);
-        if end <= span.col + 1 || line.get(end as usize - 1) != Some(&' ') {
+        if (end <= span.col + 1 && active.is_none()) || line.get(end as usize - 1) != Some(&' ') {
             continue;
         }
         let eaten = Span { file: span.file, line: span.line, col: end };
@@ -325,8 +334,15 @@ fn command_terminated_space(report: &mut Report) {
             next += 1;
         }
         let after = Span { file: span.file, line: span.line, col: next as u32 + 1 };
-        let Some(i) = view.at_span(after) else { continue };
-        if !view.char_at(i).is_some_and(char::is_alphanumeric) || !view.is_word_prose(i) {
+        // what an active character set in place of the next word's first letter stands at its own
+        // code (`\"u` for `"u`): found after the character typed before it
+        let typed_before = || view.at_span(Span { col: span.col - 1, ..span }).map(|j| j + 1);
+        let Some(i) = (if active.is_some() { typed_before() } else { view.at_span(after) }) else { continue };
+        // the letter an active character set is its own code's: the word typed before it is the prose
+        if !view.char_at(i).is_some_and(char::is_alphanumeric)
+            || i == 0
+            || !view.is_word_prose(i - active.map_or(0, |_| 1))
+        {
             continue;
         }
         // Anything set in a box of its own stands apart from the word: both sides in one
@@ -350,14 +366,26 @@ fn command_terminated_space(report: &mut Report) {
             j -= 1;
         }
         let continues = typed(j) && view.char_at(j).is_some_and(char::is_alphabetic);
-        if continues {
+        if continues && active.is_none() {
             continue;
         }
         let name = analysis.interner.cs(expansion.name);
         let set = format!("{}{}", view.word_before(i), view.word_after(i));
-        findings.push((eaten, path, name, set, view.word_after(i)));
+        findings.push((eaten, path, name, set, view.word_after(i), active.is_some()));
     }
-    for (at, path, name, set, next) in findings {
+    for (at, path, name, set, next, active) in findings {
+        if active {
+            let message = format!(
+                "space eaten after the active character `{name}`: what it runs read the next word's first token as its argument, and the run set `{set}`"
+            );
+            report.add(
+                at,
+                "swallowed",
+                message,
+                Some(format!("write what `{name}` should set here as a command, not as the active character")),
+            );
+            continue;
+        }
         let edits = write_over(&path, at, 1, "{} ");
         report.add_fix(
             at,

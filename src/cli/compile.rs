@@ -7,12 +7,14 @@
 //! log readable (`-file-line-error`, long lines) and never opens a viewer
 //! (`-pv-`). It asks for SyncTeX data, which editors and the playground's
 //! PDF view link source by.
+use crate::util::lock;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::board::Board;
 use super::{Context, Output};
 use crate::queries::query::Record;
+use crate::util::digest::bytes_hash;
 use serde_json::json;
 
 /// One message of the build log, where TeX says it arose.
@@ -128,7 +130,7 @@ fn supersede(keep: &Path, job: &str) {
     }
     let pid = std::fs::read_to_string(&file).unwrap_or_default();
     if cfg!(unix) && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) {
-        let _ = Command::new("kill").arg(&pid).status();
+        crate::util::process::kill(&pid, "TERM");
     }
 }
 
@@ -283,8 +285,8 @@ pub fn watch(
         let (errors, warnings) = tally(&records);
         let result = match (errors, warnings) {
             (0, 0) => "ok".to_string(),
-            (0, w) => format!("ok, {}", super::board::count(w, "warning")),
-            (e, _) => super::board::count(e, "error"),
+            (0, w) => format!("ok, {}", crate::util::plural(w, "warning")),
+            (e, _) => crate::util::plural(e, "error"),
         };
         super::board::build_ended(&result);
         super::board::set(|v| {
@@ -331,7 +333,7 @@ impl Judge {
             if !whole(&run) {
                 return;
             }
-            *ready.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(started.elapsed().as_secs_f64());
+            *lock(&ready) = Some(started.elapsed().as_secs_f64());
             Board::new().fresh("skips", "ready");
             let name = PathBuf::from(run.file_name(run.main_file));
             for (built, now, answer) in asked {
@@ -342,7 +344,7 @@ impl Judge {
     }
 
     fn secs(&self) -> Option<f64> {
-        *self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        *lock(&self.done)
     }
 
     /// Whether a new run is worth it: this one is done and took less than a build.
@@ -426,7 +428,8 @@ fn watched(place: &Place, analysis: &crate::analysis::machine::Analysis) -> Vec<
 fn head(logged: &[Logged], failed: &Option<String>, main: &Path, context: &Context) -> String {
     let settings = serde_json::to_vec(&context.analysis.settings).unwrap_or_default();
     // keyed by the logged messages, not the log, whose first line holds the time
-    let said = [format!("{logged:?}{failed:?}{main:?}").as_bytes(), context.source.as_bytes(), &settings].map(hash);
+    let said =
+        [format!("{logged:?}{failed:?}{main:?}").as_bytes(), context.source.as_bytes(), &settings].map(bytes_hash);
     format!("{}\t{said:016x?}\n", env!("SATEX_SOURCE_ID"))
 }
 
@@ -514,10 +517,7 @@ fn stored(keep: &Path, job: &str, head: &str) -> Option<Vec<Record>> {
 /// path's disk directories (no `!!`), to every level.
 #[cfg(unix)]
 fn kpathsea(dir: &Path) -> String {
-    let ask = |args: &[&str]| {
-        let out = Command::new("kpsewhich").args(args).current_dir(dir).output().ok();
-        String::from_utf8_lossy(&out.map(|o| o.stdout).unwrap_or_default()).into_owned()
-    };
+    let ask = |args: &[&str]| crate::util::process::kpsewhich(args, Some(dir));
     let (databases, path) = (ask(&["-all", "ls-R"]), ask(&["-show-path=tex"]));
     let mut key: String = databases.lines().filter(|l| !l.is_empty()).map(|l| stamp(Path::new(l), false)).collect();
     key.extend(searched(dir, &path).map(|d| stamp(&d, true)));
@@ -710,7 +710,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let last = super::board::Stats::load(&counted);
             let runs = match last.len() {
                 0 => "first build".to_string(),
-                n => format!("~{}", super::board::count(n, "run")),
+                n => format!("~{}", crate::util::plural(n, "run")),
             };
             super::board::last_stats(last);
             super::board::set(|v| (v.format, v.plan) = (state, runs));
@@ -720,7 +720,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let ran = super::board::stats();
             if Board::new().tty && status.success() {
                 let secs = started.elapsed().as_secs_f64();
-                Board::new().say("done", &format!("{} in {secs:.2} s", super::board::count(ran.len(), "run")));
+                Board::new().say("done", &format!("{} in {secs:.2} s", crate::util::plural(ran.len(), "run")));
             }
             super::board::Stats::store(&counted, &ran);
             if let Some(d) = dump.filter(|_| rule.is_some()) {
@@ -875,8 +875,7 @@ pub const KEEP: &str = ".satex-build";
 fn seed() -> &'static str {
     static SEED: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
     SEED.get_or_init(|| {
-        let found = Command::new("kpsewhich").arg("latex.ltx").output().map(|o| o.stdout).unwrap_or_default();
-        let ltx = std::fs::read(String::from_utf8_lossy(&found).trim()).unwrap_or_default();
+        let ltx = std::fs::read(crate::util::process::kpsewhich(&["latex.ltx"], None).trim()).unwrap_or_default();
         let needle = b"\\@abspage@last";
         match ltx.windows(needle.len()).any(|w| w == needle) {
             true => "\\relax \n\\gdef \\@abspage@last{1}\n",
@@ -1237,11 +1236,10 @@ fn own(
     Ok((status, said_by_tools(dumped, &tool_failures)))
 }
 
-/// Appends each tool failure as a TeX-style error (`! …`), so a missing Biber or broken `.bib`
-/// is a build finding in every output format.
+/// Appends what each tool said, so a missing Biber or a broken `.bib` is a build finding in every output format.
 fn said_by_tools(mut said: String, failures: &[String]) -> String {
     for f in failures {
-        said.push_str(&format!("\n! {f}.\n"));
+        said.push_str(&format!("\n{f}\n"));
     }
     said
 }
@@ -1322,7 +1320,7 @@ fn clock_key(clock: &str) -> String {
     env.sort_unstable();
     let fixed =
         std::env::var("FORCE_SOURCE_DATE").is_ok_and(|v| v == "1") && std::env::var("SOURCE_DATE_EPOCH").is_ok();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
+    let now = crate::util::unix_now().as_secs() / 60;
     let grain = match (fixed, clock) {
         (true, _) => "fixed".to_string(),
         (_, "day") => format!("day {}", now / (24 * 60)),
@@ -1342,7 +1340,7 @@ fn stamp(path: &Path, deep: bool) -> String {
     }
     if !meta.as_ref().is_ok_and(|m| m.is_dir()) {
         let said = meta.as_ref().map(|m| format!("\t{}", self::meta(m))).unwrap_or_default();
-        return format!("{}\t{:016x}{said}\n", path.display(), hash(&std::fs::read(path).unwrap_or_default()));
+        return format!("{}\t{:016x}{said}\n", path.display(), bytes_hash(&std::fs::read(path).unwrap_or_default()));
     }
     fn names(dir: &Path, deep: bool, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -1361,7 +1359,7 @@ fn stamp(path: &Path, deep: bool) -> String {
     let mut out = Vec::new();
     names(path, deep, &mut out);
     out.sort_unstable();
-    format!("{}{}\t{:016x}\n", path.display(), if deep { "//" } else { "/" }, hash(out.join("\n").as_bytes()))
+    format!("{}{}\t{:016x}\n", path.display(), if deep { "//" } else { "/" }, bytes_hash(out.join("\n").as_bytes()))
 }
 
 /// The key of the build just run: every file its last pass read or wrote (`-recorder`), the
@@ -1513,8 +1511,9 @@ struct Tool {
 /// Biber, makeindex per index (imakeidx, index), nomencl's makeindex, makeglossaries and bib2gls.
 /// Each runs where its input changed or its output is missing. Due tools run at once; their output
 /// is shown after, in this order.
-/// What ran, and each tool's failure (missing, or a non-zero exit) as a message of the build: the
-/// failed tool's stamp is not written, so it runs again next build.
+/// What ran, and each tool's failure (missing, or a non-zero exit) as an error of TeX's form, plus
+/// BibTeX's and biber's messages about the databases at their places ([`placed`]): the failed tool's
+/// stamp is not written, so it runs again next build.
 fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, Vec<String>), String> {
     let read = |name: &str| std::fs::read_to_string(at.join(name)).unwrap_or_default();
     let text = |ext: &str| read(&format!("{job}.{ext}"));
@@ -1595,7 +1594,7 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
         .into_iter()
         .map(|t| {
             let stamp = keep.join(format!("{job}.{}-{}", t.program, t.output));
-            let hash = format!("{:016x}", hash(t.input.as_bytes()));
+            let hash = format!("{:016x}", bytes_hash(t.input.as_bytes()));
             let missing = !at.join(&t.output).is_file();
             let stale = missing || std::fs::read_to_string(&stamp).ok().as_deref() != Some(&hash);
             (t, stamp, hash, missing, stale)
@@ -1614,6 +1613,9 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
             true => t.program.clone(),
             false => format!("{} {}", t.program, t.output),
         };
+        // the databases' faults, said again on a build that skips the tool: its `.blg` stays
+        let (said, erred) = placed(&t.program, &t.args[0], at, dir);
+        failed.extend(said);
         if !stale {
             did.push(format!("{name} skipped (unchanged)"));
             continue;
@@ -1622,7 +1624,7 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
             Ok(out) => out,
             Err(e) => {
                 did.push(format!("{name} could not run"));
-                failed.push(e);
+                failed.push(format!("! {e}."));
                 continue;
             }
         };
@@ -1633,13 +1635,77 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
         }
         if let Some(why) = failure {
             did.push(format!("{name} failed"));
-            failed.push(why);
+            // an error at its place says why better than the tool's last words
+            failed.extend((!erred).then(|| format!("! {why}.")));
             continue;
         }
         std::fs::write(&stamp, hash).map_err(|e| format!("{}: {e}", stamp.display()))?;
         did.push(format!("{name} ran ({})", if missing { "first" } else { "input changed" }));
     }
     Ok((did, failed))
+}
+
+/// What BibTeX or biber wrote to `⟨stem⟩.blg` about the databases, as TeX-style log lines
+/// (`file:line: message`, then `l.⟨line⟩`), and whether one is an error. BibTeX gives
+/// `Repeated entry---line 16 of file refs.bib` with the cut line below (` : `) and a `Warning--` its
+/// place on the next line. biber names a line of its UTF-8 copy of the data source it found last,
+/// or an entry by its key. What has no place in a database is said by the build or the analysis.
+fn placed(program: &str, stem: &str, at: &Path, dir: &Path) -> (Vec<String>, bool) {
+    if !matches!(program, "bibtex" | "biber") {
+        return (Vec::new(), false);
+    }
+    let blg = std::fs::read_to_string(at.join(format!("{stem}.blg"))).unwrap_or_default();
+    let file = |name: &str| [at, dir].map(|d| d.join(name)).into_iter().find(|p| p.is_file());
+    let (mut out, mut erred) = (Vec::new(), false);
+    let mut say = |path: &Path, line: u64, error: bool, message: String, read: &str| {
+        let warning = if error { "" } else { "Warning--" };
+        out.push(format!("{}:{line}: {warning}{program}: {message}\nl.{line} {read}", path.display()));
+        erred |= error;
+    };
+    let lines: Vec<&str> = blg.lines().collect();
+    if program == "bibtex" {
+        for (i, l) in lines.iter().enumerate() {
+            let warned =
+                l.strip_prefix("--line ").zip(i.checked_sub(1).and_then(|j| lines[j].strip_prefix("Warning--")));
+            let Some((place, message, error)) =
+                warned.map(|(p, m)| (p, m, false)).or_else(|| l.split_once("---line ").map(|(m, p)| (p, m, true)))
+            else {
+                continue;
+            };
+            let Some((n, name)) = place.split_once(" of file ") else { continue };
+            let (Ok(n), Some(path)) = (n.parse(), file(name.trim())) else { continue };
+            let read = lines.get(i + 1).and_then(|c| c.strip_prefix(" :")).filter(|_| error).unwrap_or_default();
+            say(&path, n, error, message.to_string(), read.strip_prefix(' ').unwrap_or(read));
+        }
+    } else {
+        let mut source: Option<(PathBuf, Vec<crate::plugins::bib::Entry>)> = None;
+        for l in lines {
+            if let Some((name, _)) = l.split_once("data source '").and_then(|(_, n)| n.split_once('\'')) {
+                let entries =
+                    |p: &PathBuf| crate::plugins::bib::entries(&std::fs::read_to_string(p).unwrap_or_default());
+                source = file(name).map(|p| (p.clone(), entries(&p)));
+                continue;
+            }
+            let (Some((path, entries)), Some((error, said))) = (
+                &source,
+                (l.split_once("ERROR - ").map(|s| (true, s.1)))
+                    .or_else(|| l.split_once("WARN - ").map(|s| (false, s.1))),
+            ) else {
+                continue;
+            };
+            // `BibTeX subsystem: …/x.utf8, line 61, syntax error: …`, else `… in entry 'a3' …`
+            let numbered = said.split_once(", line ").and_then(|(_, r)| r.split_once(", "));
+            let numbered = numbered.and_then(|(n, m)| Some((n.parse().ok()?, m.trim_start_matches("warning: "))));
+            let keyed = || {
+                let key = ["entry '", "key '"].iter().find_map(|p| said.rsplit_once(p)?.1.split_once('\''))?.0;
+                entries.iter().find(|e| e.key == key).map(|e| (u64::from(e.line), said))
+            };
+            if let Some((line, message)) = numbered.or_else(keyed) {
+                say(path, line, error, message.to_string(), "");
+            }
+        }
+    }
+    (out, erred)
 }
 
 /// What a tool printed, and why it failed if it did.
@@ -1670,13 +1736,6 @@ fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Ran, String> 
         format!("{program} failed ({}): {why}", out.status.code().map_or("killed".into(), |c| format!("exit {c}")))
     });
     Ok((text, failure))
-}
-
-pub fn hash(bytes: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    hasher.finish()
 }
 
 /// A LaTeX preamble's format (mylatexformat) under the build's keep. No build waits for it: a stale
@@ -1733,10 +1792,11 @@ impl Dump {
         if source.starts_with("%&") {
             return None;
         }
-        let head = format!("{:016x}{}\n", hash(preamble.as_bytes()) ^ format_way(), if shell { " shell" } else { "" });
+        let head =
+            format!("{:016x}{}\n", bytes_hash(preamble.as_bytes()) ^ format_way(), if shell { " shell" } else { "" });
         let main = dir.join(file).canonicalize().ok();
         let project = format!("{}/{job}", dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()).display());
-        let at = root.join(format!("{:016x}-{:016x}", hash(project.as_bytes()), hash(head.as_bytes())));
+        let at = root.join(format!("{:016x}-{:016x}", bytes_hash(project.as_bytes()), bytes_hash(head.as_bytes())));
         std::fs::create_dir_all(&at).ok()?;
         let (preamble, dir, file, root) = (preamble.to_string(), dir.to_path_buf(), file.to_string(), root.into());
         let own = Dump {
@@ -1755,7 +1815,7 @@ impl Dump {
         // Another project's format of this preamble whose files are as here (a copy of this project,
         // the gui's build directory) serves as well: its key names the files in the project by
         // their place in it.
-        let suffix = format!("-{:016x}", hash(own.head.as_bytes()));
+        let suffix = format!("-{:016x}", bytes_hash(own.head.as_bytes()));
         let ready = |d: &Dump| d.fresh().is_some() && d.at("fmt").is_file();
         if ready(&own) {
             return Some(own);
@@ -1782,7 +1842,7 @@ impl Dump {
     /// A key line: the path as the recorder wrote it (relative for the project's own files, so a
     /// copy elsewhere keeps the key) and its content hash in `dir`.
     fn stamp(dir: &Path, path: &str) -> String {
-        format!("{path}\t{:016x}\n", hash(&std::fs::read(dir.join(path)).unwrap_or_default()))
+        format!("{path}\t{:016x}\n", bytes_hash(&std::fs::read(dir.join(path)).unwrap_or_default()))
     }
 
     /// The key's lines after its head, if it is this preamble's and every file the dump read
@@ -1944,7 +2004,7 @@ impl Dump {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         let Some(_lock) = lock.filter(|_| dump.done().is_none()) else { return };
-        let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let started = crate::util::unix_now();
         let _ = std::fs::write(dump.at("dumping"), format!("{} {}", std::process::id(), started.as_secs()));
         let run = |program: &str, args: &[&str]| {
             let mut command = Command::new(program);
@@ -2192,7 +2252,7 @@ const SKIP: &str = r"\edef\SATEXat{\the\catcode`\@}\catcode`\@=11 %
 fn format_way() -> u64 {
     let engine = crate::project::paths::which("pdftex").ok().and_then(|p| p.canonicalize().ok());
     let engine = engine.map(|p| format!("{} {}", p.display(), file_stamp(&p))).unwrap_or_default();
-    hash([CARRY, SKIP, STATE, &engine].concat().as_bytes())
+    bytes_hash([CARRY, SKIP, STATE, &engine].concat().as_bytes())
 }
 
 /// A file's size and time, empty for one that is not there.
@@ -2562,6 +2622,11 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
             continue;
         }
         if let Some((path, number, message)) = file_line_error(line) {
+            // a tool's warning at its place ([`placed`])
+            let (error, message) = match message.strip_prefix("Warning--") {
+                Some(m) => (false, m),
+                None => (true, message),
+            };
             let mut message = message.to_string();
             // A package error goes on in lines that start with `(package)`.
             while let Some(next) = lines.peek().filter(|l| l.starts_with('(') && l.contains(')')) {
@@ -2570,7 +2635,12 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
                 lines.next();
             }
             let col = lines.clone().take(8).find_map(|l| stopped_at(l, number));
-            out.push(Logged { path: Some(dir.join(path)), line: Some(number), col, error: true, message });
+            if message.starts_with("Undefined control sequence")
+                && let Some(named) = lines.peek().and_then(|l| undefined_in_body(l))
+            {
+                message = named;
+            }
+            out.push(Logged { path: Some(dir.join(path)), line: Some(number), col, error, message });
             continue;
         }
         if let Some(at) = ["LaTeX Warning: ", "Package ", "Class "].iter().find_map(|p| line.find(p))
@@ -2591,8 +2661,10 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
             continue;
         }
         // TeX's fatal ends without a place: `*** (job aborted, no legal \end found)` (tex.web § 360)
-        // and `! Emergency stop.` (§ 93), unless an error with its place came before
-        let unplaced = line.strip_prefix("! ").filter(|_| !out.iter().any(|l: &Logged| l.error));
+        // and `! Emergency stop.` (§ 93), and LaTeX's `! LaTeX Error: File … not found.`, unless an
+        // error with its place came before
+        let stop = |m: &str| m == "Emergency stop." || m.starts_with(" ==> Fatal");
+        let unplaced = line.strip_prefix("! ").filter(|m| !(stop(m) && out.iter().any(|l: &Logged| l.error)));
         if let Some(message) = line.strip_prefix("*** (").and_then(|m| m.strip_suffix(')')).or(unplaced) {
             out.push(Logged {
                 path: files.last().cloned(),
@@ -2637,9 +2709,16 @@ fn fold_stop(logged: Vec<Logged>) -> Vec<Logged> {
         if l.error && l.line.is_none() && said.is_some_and(|s| s.message == "Emergency stop.") {
             let Some(mut stop) = out.pop() else { continue };
             let file = |m: &str| m.contains("not found") || m.contains("can't find file");
-            if !(asked && out.iter().rfind(|l| l.error).is_some_and(|s| file(&s.message))) {
-                stop.message = format!("Emergency stop: {}", l.message);
-                out.push(stop);
+            match out.iter_mut().rfind(|l| l.error).filter(|s| asked && file(&s.message)) {
+                // the missing file is where TeX asked for it
+                Some(missing) if missing.line.is_none() => {
+                    (missing.path, missing.line, missing.col) = (stop.path, stop.line, stop.col);
+                }
+                Some(_) => {}
+                None => {
+                    stop.message = format!("Emergency stop: {}", l.message);
+                    out.push(stop);
+                }
             }
             continue;
         }
@@ -2727,6 +2806,16 @@ fn file_line_error(line: &str) -> Option<(&str, u64, &str)> {
         .then_some((path, number, message))
 }
 
+/// TeX's first context line of an undefined name met in a macro's body, `\\mymac ->\\frobnicate`
+/// (tex.web § 314): it ends at that name, which the line `l.N` of the call does not show.
+fn undefined_in_body(context: &str) -> Option<String> {
+    let (call, body) = context.split_once("->")?;
+    let call = call.split_whitespace().next().filter(|c| c.starts_with('\\'))?;
+    let at = body.trim_end().rfind('\\')?;
+    let name = &body.trim_end()[at..];
+    Some(format!("Undefined control sequence `{name}' in the body of `{call}`."))
+}
+
 /// The files a log line opens with `(path` and closes with `)`.
 fn track_files(line: &str, dir: &Path, files: &mut Vec<PathBuf>) {
     let mut rest = line;
@@ -2772,16 +2861,19 @@ const EARLIER: &str = " (said by the analysis of an earlier text)";
 fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path) -> (Record, Option<usize>) {
     let path = logged.path.clone().filter(|p| p.is_file()).unwrap_or_else(|| main.to_path_buf());
     let same = |p: &str| Path::new(p).canonicalize().ok() == path.canonicalize().ok();
+    let code = code_of(&logged.message);
+    // A finding explains the message only when it is about the same thing:
+    // the same rule, and the key the message quotes (`` `knuth84' ``).
+    let key = logged.message.split_once('`').and_then(|(_, rest)| rest.split_once('\'')).map(|(key, _)| key);
+    // A message with no line (a file a dumped preamble looked for) is placed by its key alone.
     let near = |r: &&Record| {
         r.get("path").and_then(|p| p.as_str()).is_some_and(same)
             && match (logged.line, r.get("line").and_then(|l| l.as_u64())) {
                 (Some(a), Some(b)) => a.abs_diff(b) <= 1,
+                (None, _) => key.is_some() && code.is_some(),
                 _ => false,
             }
     };
-    let code = code_of(&logged.message);
-    // A finding explains a message only if it is about the same thing: same rule, and the key it quotes (`` `knuth84' ``).
-    let key = logged.message.split_once('`').and_then(|(_, rest)| rest.split_once('\'')).map(|(key, _)| key);
     let about = |r: &&Record| {
         let text = r.get("message").and_then(|m| m.as_str()).unwrap_or_default();
         code.is_none_or(|c| r.get("code").and_then(|c| c.as_str()) == Some(c)) && key.is_none_or(|k| text.contains(k))
@@ -2813,7 +2905,8 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
         None => before().or_else(by_rule),
     };
     let code = code.unwrap_or(if logged.error { "tex-error" } else { "tex-warning" });
-    let mut r = record(&path, logged.line, logged.error, code, logged.message.clone(), why);
+    let line = logged.line.or_else(|| finding?.get("line")?.as_u64());
+    let mut r = record(&path, line, logged.error, code, logged.message.clone(), why);
     if let Some(col) = finding.and_then(|f| f.get("col").and_then(|c| c.as_u64())).or(logged.col) {
         r.insert("col".into(), json!(col));
     }
@@ -2928,6 +3021,17 @@ mod tests {
         assert_eq!(code_of(&got[1].message), Some("undefined-reference"));
     }
 
+    /// An undefined name met in a macro's body stands only in TeX's first context line, `\\mymac ->\\frobnicate`.
+    /// The message names it, or the author searches the body. Bug pinned: the error at `\\mymac` named nothing.
+    #[test]
+    fn an_undefined_name_in_a_body_is_named() {
+        let log = "./e.tex:4: Undefined control sequence.\n\\mymac ->\\frobnicate \n                     {x}\nl.4 Text \\mymac\n\n";
+        let got = parse_log(log, Path::new("/d"));
+        assert_eq!(got[0].message, "Undefined control sequence `\\frobnicate' in the body of `\\mymac`.");
+        assert_eq!(got[0].col, Some(6));
+        assert_eq!(code_of(&got[0].message), Some("undefined-control-sequence"));
+    }
+
     /// The column of TeX's context line is where it stopped: the control sequence's start, never a
     /// fixed 1 (J22: compile said 2:1, lint 2:34).
     #[test]
@@ -2988,6 +3092,58 @@ mod tests {
     /// `context` is often a link into TeX Live, itself linking to the engine. Called by the first,
     /// ConTeXt finds no files; called as the engine, it is no `context`.
     #[cfg(unix)]
+    /// Intuition: a broken `.bib` is found where it is broken, with the tool's own words. Pins
+    /// `satex compile` saying only "bibtex failed (exit 2): (Error may have been on previous
+    /// line)" at main.tex, and biber's errors at a line of its temporary copy, or none. The
+    /// `.blg`s are those BibTeX 0.99e and biber 2.21 wrote; warnings stay warnings.
+    #[test]
+    fn bibliography_tools_are_heard_at_the_database_line() {
+        let dir = std::env::temp_dir().join(format!("satex-blg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bib = "@article{a1, author={A B}}\n\n@article{a3, year={twenty}}\n";
+        std::fs::write(dir.join("refs.bib"), bib).unwrap();
+        let bibtex = "Database file #1: refs.bib\nRepeated entry---line 16 of file refs.bib\n : @article{smith2020\n :                   ,\n\
+                      I'm skipping whatever remains of this entry\nWarning--I'm ignoring dup's extra \"title\" field\n--line 26 of file refs.bib\n\
+                      Warning--I didn't find a database entry for \"ghost\"\n(There were 1 error messages)\n";
+        let biber = "[74] bibtex.pm:1519> INFO - Found BibTeX data source 'refs.bib'\n\
+                     [97] Utils.pm:479> ERROR - BibTeX subsystem: /var/tmp/x/8fe4.utf8, line 61, syntax error: found \"journal\"\n\
+                     [97] Biber.pm:132> WARN - legacy year field 'twenty' in entry 'a3' is not an integer\n\
+                     [97] Biber.pm:132> WARN - I didn't find a database entry for 'ghost'\n";
+        let heard = |program: &str, blg: &str| {
+            std::fs::write(dir.join("main.blg"), blg).unwrap();
+            let (said, erred) = placed(program, "main", &dir, &dir);
+            let got = parse_log(&said.join("\n"), &dir);
+            (erred, got.iter().map(|l| (l.line, l.col, l.error, l.message.clone())).collect::<Vec<_>>())
+        };
+        let (bt, bb) = (heard("bibtex", bibtex), heard("biber", biber));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            bt,
+            (
+                true,
+                vec![
+                    (Some(16), Some(18), true, "bibtex: Repeated entry".into()),
+                    (Some(26), Some(1), false, "bibtex: I'm ignoring dup's extra \"title\" field".into())
+                ]
+            )
+        );
+        assert_eq!(
+            bb,
+            (
+                true,
+                vec![
+                    (Some(61), Some(1), true, "biber: syntax error: found \"journal\"".into()),
+                    (
+                        Some(3),
+                        Some(1),
+                        false,
+                        "biber: legacy year field 'twenty' in entry 'a3' is not an integer".into()
+                    )
+                ]
+            )
+        );
+    }
+
     #[test]
     fn context_is_called_in_its_own_folder() {
         let dir = std::env::temp_dir().join(format!("satex-at-home-{}", std::process::id()));
@@ -3053,8 +3209,27 @@ mod tests {
         assert!(why("Citation `knuth84' on page 1 undefined").is_some_and(|w| !w.contains("TeX")));
     }
 
+    /// A dumped preamble logs a missing package with no line. The analysis's finding about the same file
+    /// still explains it: one error, not that message and the finding beside it. Pins a second `satex
+    /// compile` that listed one missing package twice.
+    #[test]
+    fn a_message_without_a_line_is_explained_by_its_key() {
+        let main = Path::new("main.tex");
+        let found = record(main, Some(2), true, "unresolved-file", "`gone.sty` is not installed".into(), None);
+        let logged = |message: &str| Logged { path: None, line: None, col: None, error: true, message: message.into() };
+        let (got, by) = explain(&logged("LaTeX Error: File `gone.sty' not found."), &[found], &[], main);
+        assert_eq!((by, got["line"].as_u64()), (Some(0), Some(2)));
+        // another file's message, or one with no key, is not this finding's
+        assert_eq!(
+            explain(&logged("LaTeX Error: File `other.sty' not found."), std::slice::from_ref(&got), &[], main).1,
+            None
+        );
+        assert_eq!(explain(&logged("Emergency stop."), &[got], &[], main).1, None);
+    }
+
     /// One missing package is one error: TeX's stop at the prompt for another name follows from it.
-    /// Pins four errors for one fault. A stop for its own reason still counts.
+    /// Pins four errors for one fault, and a missing `\input` after another error that was lost.
+    /// A stop for its own reason still counts.
     #[test]
     fn how_tex_stops_is_no_second_error() {
         let said = |log: &str| -> Vec<String> {
@@ -3070,6 +3245,18 @@ mod tests {
         let asked = stop("cannot \\read from terminal in nonstop modes");
         assert_eq!(said(&format!("{missing}{asked}")), ["LaTeX Error: File `gone.sty' not found."]);
         assert_eq!(said(&asked), ["Emergency stop: cannot \\read from terminal in nonstop modes"]);
+        // LaTeX says a missing `\input` file with no place: after another error it still counts, at the stop
+        let unplaced = format!(
+            "./a.tex:1: Undefined control sequence.\nl.1 \\foo\n\n! LaTeX Error: File `gone.tex' not found.\n\n{asked}"
+        );
+        let got: Vec<_> = parse_log(&unplaced, Path::new("/d")).into_iter().map(|l| (l.line, l.message)).collect();
+        assert_eq!(
+            got,
+            [
+                (Some(1), "Undefined control sequence.".into()),
+                (Some(3), "LaTeX Error: File `gone.tex' not found.".into())
+            ]
+        );
         let unended = stop("job aborted, no legal \\end found");
         let both = said(&format!("./a.tex:2: Undefined control sequence.\nl.2 \\foo\n\n{unended}"));
         assert_eq!(both, ["Undefined control sequence.", "Emergency stop: job aborted, no legal \\end found"]);

@@ -11,7 +11,6 @@ use crate::analysis::roles::{KeyKind, Ty};
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{Span, Tok};
 use crate::lsp::snapshot::{self, Node};
-use crate::project::config::TypePlugins;
 use crate::text::Text;
 use lsp_types::CodeLens;
 use serde_json::{Value as Json, json};
@@ -20,24 +19,13 @@ use std::collections::BTreeSet;
 pub(super) struct Theorem;
 
 impl TypePlugin for Theorem {
-    fn name(&self) -> &'static str {
-        "theorem"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        theorem,
+        "widget",
+        &[Ty::Key(KeyKind::Environment)],
+        &["view", "manage", "lens"],
         "manage theorem-like environments: kinds, counters, instances, rename, numbering"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Key(KeyKind::Environment)]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["view", "manage", "lens"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.theorem.enabled
-    }
+    );
     fn view(&self, cx: &Cx, _hit: &Hit) -> Option<Json> {
         let name = cx.at.item.typed.trim();
         let all = kinds(cx);

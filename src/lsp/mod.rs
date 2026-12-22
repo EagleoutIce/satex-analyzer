@@ -702,26 +702,56 @@ fn ask<T>(engine_tx: Send<'_>, build: impl FnOnce(Sender<T>) -> EngineMsg) -> Re
     reply_rx.recv().map_err(|_| stopped())
 }
 
+/// A request with just a document: `{textDocument: {uri}}`.
+#[derive(serde::Deserialize)]
+struct DocParams {
+    #[serde(rename = "textDocument")]
+    doc: lsp_types::TextDocumentIdentifier,
+}
+
+/// `params` read as `P`, `msg` asked of the engine, its answer as JSON.
+fn call<P: serde::de::DeserializeOwned, T: serde::Serialize>(
+    engine_tx: Send<'_>,
+    params: Json,
+    msg: impl FnOnce(P, Sender<T>) -> EngineMsg,
+) -> Result<Json, Failure> {
+    let p = params_of(params)?;
+    Ok(serde_json::to_value(ask(engine_tx, |reply| msg(p, reply))?).unwrap())
+}
+
+/// The requests that only read the texts, which the page's worker drops once a newer text came
+/// (`read_only` in `batch.rs`).
+const READ_ONLY: &[&str] = &[
+    "textDocument/completion",
+    "textDocument/hover",
+    "textDocument/codeLens",
+    "textDocument/documentColor",
+    "textDocument/inlayHint",
+    "textDocument/codeAction",
+    "textDocument/documentSymbol",
+    "textDocument/documentHighlight",
+    "textDocument/documentLink",
+    "textDocument/foldingRange",
+    "textDocument/signatureHelp",
+    "satex/typeset",
+    "satex/written",
+    "satex/caches",
+];
+
 fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
     let params = req.params;
     let wrong = |why: &str| Failure(ErrorCode::InvalidParams, why.to_string());
     match req.method.as_str() {
         // What the document's paragraphs set, as `satex query typeset` has it.
-        "satex/typeset" => {
-            let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
-            Ok(Json::Array(ask(engine_tx, |reply| EngineMsg::Typeset(uri, reply))?))
-        }
+        "satex/typeset" => call(engine_tx, params, |p: DocParams, r| EngineMsg::Typeset(p.doc.uri, r)),
         // Typesetting plugins (`crate::plugins::typeset`), from the last finished run; never waits for a run.
         "satex/hyphenate" | "satex/break" | "satex/mathwidths" | "satex/commandText" | "satex/fontAt" => {
-            let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
+            let p: DocParams = params_of(params.clone())?;
             let method = req.method.clone();
-            Ok(ask(engine_tx, |reply| EngineMsg::Typesetting(uri, method, params, reply))?)
+            Ok(ask(engine_tx, |reply| EngineMsg::Typesetting(p.doc.uri, method, params, reply))?)
         }
         // Written files (`null` where not known) and the caches the last analysis reused or rebuilt.
-        "satex/written" => {
-            let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
-            Ok(Json::Array(ask(engine_tx, |reply| EngineMsg::Written(uri, reply))?))
-        }
+        "satex/written" => call(engine_tx, params, |p: DocParams, r| EngineMsg::Written(p.doc.uri, r)),
         // Whether a build of the document as it was (`built`) gives what a build of its current text (`now`) gives.
         // `null` where no incremental plugin proves it. `file`, not `textDocument`: it is asked as keys come, so it
         // sends no text ahead.
@@ -730,87 +760,52 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
             let texts = params_of(params.clone())?;
             Ok(ask(engine_tx, |reply| EngineMsg::Holds(uri, texts, reply))?)
         }
-        "satex/caches" => {
-            let uri: Uri = params_of(params["textDocument"]["uri"].clone())?;
-            Ok(serde_json::to_value(ask(engine_tx, |reply| EngineMsg::Caches(uri, reply))?).unwrap())
-        }
-        "textDocument/hover" => {
-            let p: HoverParams = params_of(params)?;
-            let uri = p.text_document_position_params.text_document.uri;
-            let pos = p.text_document_position_params.position;
-            let hover = ask(engine_tx, |reply| EngineMsg::Hover(uri, pos, reply))?;
-            Ok(serde_json::to_value(hover).unwrap())
-        }
-        "textDocument/definition" => {
-            let p: GotoDefinitionParams = params_of(params)?;
-            let uri = p.text_document_position_params.text_document.uri;
-            let pos = p.text_document_position_params.position;
-            let def = ask(engine_tx, |reply| EngineMsg::Definition(uri, pos, reply))?;
-            Ok(serde_json::to_value(def).unwrap())
-        }
-        "textDocument/references" => {
-            let p: ReferenceParams = params_of(params)?;
-            let uri = p.text_document_position.text_document.uri;
-            let pos = p.text_document_position.position;
-            let declarations = p.context.include_declaration;
-            let refs = ask(engine_tx, |reply| EngineMsg::References(uri, pos, declarations, reply))?;
-            Ok(serde_json::to_value(refs).unwrap())
-        }
-        "textDocument/signatureHelp" => {
-            let p: lsp_types::SignatureHelpParams = params_of(params)?;
-            let uri = p.text_document_position_params.text_document.uri;
-            let pos = p.text_document_position_params.position;
-            let help = ask(engine_tx, |reply| EngineMsg::SignatureHelp(uri, pos, reply))?;
-            Ok(serde_json::to_value(help).unwrap())
-        }
-        "textDocument/completion" => {
-            let p: CompletionParams = params_of(params)?;
-            let uri = p.text_document_position.text_document.uri;
-            let pos = p.text_document_position.position;
-            let items = ask(engine_tx, |reply| EngineMsg::Completion(uri, pos, reply))?;
-            Ok(serde_json::to_value(items).unwrap())
-        }
+        // The cache report of the last analysis: which kernel, class and package caches it reused or rebuilt.
+        "satex/caches" => call(engine_tx, params, |p: DocParams, r| EngineMsg::Caches(p.doc.uri, r)),
+        "textDocument/hover" => call(engine_tx, params, |p: HoverParams, r| {
+            let q = p.text_document_position_params;
+            EngineMsg::Hover(q.text_document.uri, q.position, r)
+        }),
+        "textDocument/definition" => call(engine_tx, params, |p: GotoDefinitionParams, r| {
+            let q = p.text_document_position_params;
+            EngineMsg::Definition(q.text_document.uri, q.position, r)
+        }),
+        "textDocument/references" => call(engine_tx, params, |p: ReferenceParams, r| {
+            let q = p.text_document_position;
+            EngineMsg::References(q.text_document.uri, q.position, p.context.include_declaration, r)
+        }),
+        "textDocument/signatureHelp" => call(engine_tx, params, |p: lsp_types::SignatureHelpParams, r| {
+            let q = p.text_document_position_params;
+            EngineMsg::SignatureHelp(q.text_document.uri, q.position, r)
+        }),
+        "textDocument/completion" => call(engine_tx, params, |p: CompletionParams, r| {
+            let q = p.text_document_position;
+            EngineMsg::Completion(q.text_document.uri, q.position, r)
+        }),
         "completionItem/resolve" => {
-            let item: lsp_types::CompletionItem = params_of(params)?;
-            let item = ask(engine_tx, |reply| EngineMsg::Resolve(Box::new(item), reply))?;
-            Ok(serde_json::to_value(item).unwrap())
+            call(engine_tx, params, |item: lsp_types::CompletionItem, r| EngineMsg::Resolve(Box::new(item), r))
         }
         "textDocument/documentSymbol" => {
-            let p: DocumentSymbolParams = params_of(params)?;
-            let symbols = ask(engine_tx, |reply| EngineMsg::DocumentSymbol(p.text_document.uri, reply))?;
-            Ok(serde_json::to_value(symbols).unwrap())
+            call(engine_tx, params, |p: DocumentSymbolParams, r| EngineMsg::DocumentSymbol(p.text_document.uri, r))
         }
-        "textDocument/documentHighlight" => {
-            let p: DocumentHighlightParams = params_of(params)?;
-            let uri = p.text_document_position_params.text_document.uri;
-            let pos = p.text_document_position_params.position;
-            let out = ask(engine_tx, |reply| EngineMsg::Highlight(uri, pos, reply))?;
-            Ok(serde_json::to_value(out).unwrap())
-        }
+        "textDocument/documentHighlight" => call(engine_tx, params, |p: DocumentHighlightParams, r| {
+            let q = p.text_document_position_params;
+            EngineMsg::Highlight(q.text_document.uri, q.position, r)
+        }),
         "textDocument/documentColor" => {
-            let p: lsp_types::DocumentColorParams = params_of(params)?;
-            let out = ask(engine_tx, |reply| EngineMsg::Colors(p.text_document.uri, reply))?;
-            Ok(serde_json::to_value(out).unwrap())
+            call(engine_tx, params, |p: lsp_types::DocumentColorParams, r| EngineMsg::Colors(p.text_document.uri, r))
         }
         "textDocument/documentLink" => {
-            let p: lsp_types::DocumentLinkParams = params_of(params)?;
-            let out = ask(engine_tx, |reply| EngineMsg::Links(p.text_document.uri, reply))?;
-            Ok(serde_json::to_value(out).unwrap())
+            call(engine_tx, params, |p: lsp_types::DocumentLinkParams, r| EngineMsg::Links(p.text_document.uri, r))
         }
-        "textDocument/colorPresentation" => {
-            let p: lsp_types::ColorPresentationParams = params_of(params)?;
-            let out = ask(engine_tx, |reply| EngineMsg::Presentation(p.text_document.uri, p.range, p.color, reply))?;
-            Ok(serde_json::to_value(out).unwrap())
-        }
+        "textDocument/colorPresentation" => call(engine_tx, params, |p: lsp_types::ColorPresentationParams, r| {
+            EngineMsg::Presentation(p.text_document.uri, p.range, p.color, r)
+        }),
         "textDocument/inlayHint" => {
-            let p: lsp_types::InlayHintParams = params_of(params)?;
-            let out = ask(engine_tx, |reply| EngineMsg::Inlays(p.text_document.uri, reply))?;
-            Ok(serde_json::to_value(out).unwrap())
+            call(engine_tx, params, |p: lsp_types::InlayHintParams, r| EngineMsg::Inlays(p.text_document.uri, r))
         }
         "textDocument/codeLens" => {
-            let p: lsp_types::CodeLensParams = params_of(params)?;
-            let out = ask(engine_tx, |reply| EngineMsg::Lenses(p.text_document.uri, reply))?;
-            Ok(serde_json::to_value(out).unwrap())
+            call(engine_tx, params, |p: lsp_types::CodeLensParams, r| EngineMsg::Lenses(p.text_document.uri, r))
         }
         // A type plugin's dialogs at a position ([`plugins::views`]).
         "satex/view" => {
@@ -827,11 +822,9 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
             let p: ViewParams = params_of(params)?;
             Ok(Json::Array(ask(engine_tx, |reply| EngineMsg::View(p.doc.uri, p.position, p.plugin, reply))?))
         }
-        "textDocument/prepareRename" => {
-            let p: lsp_types::TextDocumentPositionParams = params_of(params)?;
-            let out = ask(engine_tx, |reply| EngineMsg::PrepareRename(p.text_document.uri, p.position, reply))?;
-            Ok(serde_json::to_value(out).unwrap())
-        }
+        "textDocument/prepareRename" => call(engine_tx, params, |p: lsp_types::TextDocumentPositionParams, r| {
+            EngineMsg::PrepareRename(p.text_document.uri, p.position, r)
+        }),
         "textDocument/rename" => {
             let p: RenameParams = params_of(params)?;
             let uri = p.text_document_position.text_document.uri;
@@ -840,9 +833,7 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
             Ok(serde_json::to_value(edit).unwrap())
         }
         "workspace/symbol" => {
-            let p: lsp_types::WorkspaceSymbolParams = params_of(params)?;
-            let symbols = ask(engine_tx, |reply| EngineMsg::WorkspaceSymbol(p.query, reply))?;
-            Ok(serde_json::to_value(symbols).unwrap())
+            call(engine_tx, params, |p: lsp_types::WorkspaceSymbolParams, r| EngineMsg::WorkspaceSymbol(p.query, r))
         }
         "textDocument/codeAction" => {
             let p: CodeActionParams = params_of(params)?;

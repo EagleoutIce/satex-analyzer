@@ -7658,8 +7658,11 @@ fn a_stopped_run_keeps_the_findings_of_the_last_whole_one() {
         server.notify("textDocument/didChange", edit);
     };
     let found = |p: &[(String, String, String)]| p.iter().any(|f| f.1.contains("nope"));
-    // Past the budget before it reaches `\nope`.
-    let long: String = (0..FACTS).map(|i| format!("\\def\\a{i}{{}}\\a{i}\n")).collect();
+    // Past the budget before it reaches `\nope`. Braces first: iniTeX has none, and a hundred
+    // undefined `\a`s would end the run at TeX's hundredth error instead.
+    let long: String = std::iter::once("\\catcode`\\{=1 \\catcode`\\}=2\n".to_string())
+        .chain((0..FACTS).map(|i| format!("\\def\\a{i}{{}}\\a{i}\n")))
+        .collect();
     change(&mut server, 2, body(&long));
     let stopped = publishes(&mut server, &uri, 2);
     let last = stopped.last().unwrap();

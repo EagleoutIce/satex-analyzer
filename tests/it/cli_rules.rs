@@ -133,29 +133,55 @@ fn a_piped_document_is_judged_as_its_file() {
     assert!(file.to_string().contains("raised-error"), "{file}");
 }
 
-/// A stdin left open and silent gets one stderr note instead of an unexplained wait; closing it then reads the root.
-/// Bug pinned: a run started from a pipe that never closes hung without a word.
+/// Without `-f` a folder's root documents are the input and stdin is not read: an open pipe must not hold the run.
+/// Bug pinned: `(sleep 600) | satex lint` in a project waited for the pipe to close.
 #[test]
-fn silent_stdin_gets_a_note() {
+fn an_open_stdin_never_holds_a_project() {
     if !crate::support::installed() {
         return;
     }
-    let dir = project("silent");
+    let dir = project("open-stdin");
     let mut child = crate::support::satex()
         .args(["query", "files", "--format", "json"])
         .current_dir(&dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // stdin stays open while the run reads the root and ends; closed after a minute, so a run that
+    // waits for it fails on its time instead of hanging the suite
+    let held = child.stdin.take();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        drop(held);
+    });
+    let start = std::time::Instant::now();
+    let mut out = String::new();
+    child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(start.elapsed().as_secs() < 60, "the run waited for stdin to close");
+    assert!(out.contains("main.tex"), "{out}");
+}
+
+/// A folder with no root reads a document piped in, and a stdin left open and silent there gets one
+/// note on stderr instead of an unexplained wait. Bug pinned: a run started from a pipe that never
+/// closes hung without a word.
+#[test]
+fn silent_stdin_gets_a_note() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-silent"));
+    let mut child = crate::support::satex()
+        .args(["query", "files", "--format", "json"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let mut stderr = child.stderr.take().unwrap();
-    // stdout drains on its own thread: a child blocked on a full pipe would never close stderr, and reading it would hang
-    let mut stdout = child.stdout.take().unwrap();
-    let drained = std::thread::spawn(move || {
-        let mut out = String::new();
-        stdout.read_to_string(&mut out).map(|_| out)
-    });
     // the note's first byte, then close stdin
     let mut first = [0u8; 1];
     stderr.read_exact(&mut first).unwrap();
@@ -163,9 +189,7 @@ fn silent_stdin_gets_a_note() {
     let mut rest = String::new();
     stderr.read_to_string(&mut rest).unwrap();
     child.wait().unwrap();
-    let out = drained.join().unwrap().unwrap();
     assert!(rest.contains("reading the document from stdin"), "{rest}");
-    assert!(out.contains("main.tex"));
 }
 
 /// `satex cache` and its subcommands never read stdin, so an open pipe does not hold them.
@@ -618,6 +642,35 @@ fn a_chapter_in_a_subfolder_is_read_through_its_root() {
     let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(stderr.contains("read through its root"), "{stderr}");
     assert!(!stdout.contains("never defined") && !stdout.contains("begin{document}"), "{stdout}");
+}
+
+/// A chapter `\includeonly` leaves out is the one being drafted next. Read alone it has no class, so
+/// `\chapter` is undefined; read as its root reads it, it has its preamble. Bug pinned: `satex lint -f
+/// chapters/method.tex` gave 11 false findings, `\chapter` never defined among them. Its own fault is still found.
+#[test]
+fn a_chapter_includeonly_leaves_out_is_read_through_its_root() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("chapter-left-out"));
+    std::fs::create_dir_all(dir.join("chapters")).unwrap();
+    let main = "\\documentclass{report}\n\\includeonly{chapters/intro}\n\\begin{document}\n\
+                \\include{chapters/intro}\n\\include{chapters/method}\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), main).unwrap();
+    std::fs::write(dir.join("chapters/intro.tex"), "\\chapter{Intro}\nText.\n").unwrap();
+    std::fs::write(dir.join("chapters/method.tex"), "\\chapter{Method}\n\\section{Setup}\n\\nosuchmacro\n").unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "-f", "chapters/method.tex", "--format", "json"])
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(stderr.contains("read as if its \\includeonly listed it"), "{stderr}");
+    assert!(!stdout.contains("\\\\chapter") && !stdout.contains("begin{document}"), "{stdout}");
+    assert!(stdout.contains("\\\\nosuchmacro"), "{stdout}");
+    // the root on disk is as it was
+    assert_eq!(std::fs::read_to_string(dir.join("main.tex")).unwrap(), main);
 }
 
 /// `satex install` takes package names: a document given there is refused at once, naming the option that fits.

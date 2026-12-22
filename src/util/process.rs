@@ -19,6 +19,18 @@ pub fn lead(command: &mut Command) {
     let _ = command;
 }
 
+/// What `kpsewhich args` prints (in `dir`, if given), empty if it cannot run.
+pub fn kpsewhich(args: &[&str], dir: Option<&std::path::Path>) -> String {
+    let mut command = Command::new("kpsewhich");
+    command.args(args).current_dir(dir.unwrap_or(std::path::Path::new(".")));
+    command.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+}
+
+/// Sends `signal` (`TERM`, `INT`, `KILL`) to the process `pid` by `kill(1)`.
+pub fn kill(pid: impl std::fmt::Display, signal: &str) {
+    let _ = Command::new("kill").args([format!("-{signal}"), pid.to_string()]).status();
+}
+
 /// Ends the group `child` leads ([`lead`]) and waits for the child.
 pub fn end(child: &mut Child) {
     #[cfg(unix)]

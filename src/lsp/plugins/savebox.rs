@@ -12,31 +12,19 @@ use crate::analysis::roles::{KeyKind, Ty};
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{Sym, Tok};
 use crate::lsp::snapshot::{self, Kind::Env, Node, canonical};
-use crate::project::config::TypePlugins;
 use crate::util::markdown::code;
 use lsp_types::CodeAction;
 
 pub(super) struct Savebox;
 
 impl TypePlugin for Savebox {
-    fn name(&self) -> &'static str {
-        "savebox"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        savebox,
+        "widget",
+        &[Ty::Key(KeyKind::Environment)],
+        &["hover", "actions"],
         "store an environment in a saved box in the preamble, refused where it reads its position"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Key(KeyKind::Environment)]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["hover", "actions"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.savebox.enabled
-    }
+    );
     fn hover(&self, cx: &Cx, _hit: &Hit) -> Option<String> {
         let plan = plan(cx)?;
         Some(match &plan.refused {

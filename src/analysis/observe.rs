@@ -1513,6 +1513,7 @@ pub fn relate(m: &mut Machine) {
         .collect();
     let written_at: crate::fixed::HashSet<(String, Span)> =
         declared.iter().map(|(_, k, i)| (k.clone(), lines[*i].span)).collect();
+    let mut kinds = Vec::new();
     for (at, key, i) in declared {
         let line = &lines[i];
         let shape = written_shape(at);
@@ -1524,9 +1525,25 @@ pub fn relate(m: &mut Machine) {
         } else {
             continue;
         };
-        if seen.insert((kind, key.clone(), line.span, line.context.call.map(|c| c.1))) {
-            let (at, context) = line.at(&key);
-            m.occurrence_in(kind, key, Some(line.head.clone()), at, &context);
+        kinds.push((kind, key, i));
+    }
+    // A call that writes a key and one that reads it late (amsmath's display `\label`) name it once.
+    let placed: crate::fixed::HashSet<(OccKind, &str, Option<Span>)> = kinds
+        .iter()
+        .filter(|(_, key, i)| lines[*i].keys.iter().any(|(k, _)| k == key))
+        .map(|(kind, key, i)| (*kind, key.as_str(), lines[*i].context.call.map(|c| c.1)))
+        .collect();
+    for (kind, key, i) in &kinds {
+        let line = &lines[*i];
+        let call = line.context.call.map(|c| c.1);
+        let own = line.keys.iter().any(|(k, _)| k == key);
+        if !own && placed.contains(&(*kind, key.as_str(), call)) {
+            continue;
+        }
+        // by the key's own place: two rows of one `align` write theirs from one call
+        let (at, context) = line.at(key);
+        if seen.insert((*kind, key.clone(), at, call)) {
+            m.occurrence_in(*kind, key.clone(), Some(line.head.clone()), at, &context);
         }
     }
     for (_, key, i) in &named {

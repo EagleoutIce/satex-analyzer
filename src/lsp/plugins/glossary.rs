@@ -7,30 +7,18 @@ use super::{Cx, Hit, TypePlugin, call_at, edit_of, field, key_values, lines_of, 
 use crate::analysis::roles::{KeyKind, Ty};
 use crate::engine::builtins::OccKind;
 use crate::lsp::snapshot;
-use crate::project::config::TypePlugins;
 use serde_json::{Value as Json, json};
 
 pub(super) struct Glossary;
 
 impl TypePlugin for Glossary {
-    fn name(&self) -> &'static str {
-        "glossary"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        glossary,
+        "widget",
+        &[Ty::Key(KeyKind::Declared)],
+        &["complete", "view", "manage", "lens", "hover"],
         "manage declared keys (glossary entries, acronyms): search, edit, add, delete, uses"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Key(KeyKind::Declared)]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["complete", "view", "manage", "lens", "hover"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.glossary.enabled
-    }
+    );
     fn opened_by(&self) -> Option<(&'static [&'static str], &'static str)> {
         Some((&["printglossaries", "printglossary", "printnoidxglossaries", "newglossaryentry"], "Manage glossary…"))
     }

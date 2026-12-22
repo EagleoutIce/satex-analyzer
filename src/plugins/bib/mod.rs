@@ -250,6 +250,19 @@ fn read(text: &str, mut strings: Option<&mut Vec<(String, String)>>) -> Vec<Entr
     out
 }
 
+/// Whether `c` may stand in BibTeX's identifier.
+fn identifier(c: char) -> bool {
+    !c.is_whitespace() && !"\"#%'(),={}".contains(c)
+}
+
+/// Whether `name` is a field name to BibTeX: an identifier that does not start with a digit.
+pub fn field_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.chars().all(identifier)
+}
+
+/// What BibTeX expects after a key or a value: the fault of a missing comma.
+pub const COMMA: &str = "`,` or the entry's close";
+
 /// A reader over one entry's body, after its key.
 struct Scan<'a> {
     text: &'a str,
@@ -277,7 +290,7 @@ impl<'a> Scan<'a> {
     }
     /// A field name or constant: BibTeX's identifier.
     fn name(&mut self) -> &'a str {
-        self.take(|c| !c.is_whitespace() && !"\"#%'(),={}".contains(c))
+        self.take(identifier)
     }
     /// A `{…}` or `"…"` piece without its delimiters. Braces balance in both, and count
     /// whatever stands before them: BibTeX knows no `\{`.
@@ -309,7 +322,7 @@ impl<'a> Scan<'a> {
                 return Ok(());
             }
             if !self.eat(',') {
-                return Err("`,` or the entry's close");
+                return Err(COMMA);
             }
             self.space();
             if self.eat(self.close) {
@@ -317,7 +330,7 @@ impl<'a> Scan<'a> {
             }
             let name_at = self.at;
             let name = self.name().to_ascii_lowercase();
-            if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+            if !field_name(&name) {
                 return Err("a field name");
             }
             self.space();

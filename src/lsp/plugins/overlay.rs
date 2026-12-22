@@ -8,7 +8,6 @@ use crate::analysis::facts::Occurrence;
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::Ty;
 use crate::engine::builtins::OccKind;
-use crate::project::config::TypePlugins;
 use crate::text::{Pos, Text};
 use lsp_types::{CompletionItem, CompletionItemKind};
 use std::ops::Range;
@@ -16,24 +15,13 @@ use std::ops::Range;
 pub(super) struct Overlay;
 
 impl TypePlugin for Overlay {
-    fn name(&self) -> &'static str {
-        "overlay"
-    }
-    fn category(&self) -> &'static str {
-        "hover"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        overlay,
+        "hover",
+        &[Ty::Overlay],
+        &["hover", "complete"],
         "the slides of its frame the material shows on, completion of the frame's steps"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Overlay]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["hover", "complete"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.overlay.enabled
-    }
+    );
     fn hover(&self, cx: &Cx, _hit: &Hit) -> Option<String> {
         let a = cx.analysis;
         let frame = frame_at(a, cx.doc, cx.path, cx.pos.line)?;

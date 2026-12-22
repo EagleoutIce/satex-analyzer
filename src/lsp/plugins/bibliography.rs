@@ -14,28 +14,19 @@ use crate::lsp::handlers::{path_uri, to_lsp};
 use crate::lsp::snapshot;
 use crate::plugins::bib::Entry;
 use crate::plugins::bib::model::{self, Model};
-use crate::project::config::TypePlugins;
 use crate::text::Text;
 use serde_json::{Value as Json, json};
 
 pub(super) struct Bibliography;
 
 impl TypePlugin for Bibliography {
-    fn name(&self) -> &'static str {
-        "bibliography"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        bibliography,
+        "widget",
+        &[Ty::Key(KeyKind::Cite)],
+        &["view", "manage", "lens", "hover"],
         "a reference manager: entries filtered by type and status, fields checked by the style's data model, types converted, @string constants, imports (DOI, arXiv, RIS, EndNote, CSL-JSON, Zotero) and dblp sync, thebibliography's items edited and converted to .bib"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Key(KeyKind::Cite)]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["view", "manage", "lens", "hover"]
-    }
+    );
     fn opened_by(&self) -> Option<(&'static [&'static str], &'static str)> {
         Some((&["cite", "bibliography", "printbibliography", "addbibresource"], "Manage bibliography…"))
     }
@@ -45,9 +36,6 @@ impl TypePlugin for Bibliography {
     /// `thebibliography` (no `.bib` file): its manager, as on a `\bibitem`.
     fn lenses(&self, analysis: &Analysis, doc: &Text, path: &str) -> Vec<lsp_types::CodeLens> {
         super::env_lenses(analysis, doc, path, "thebibliography", "Manage bibliography…", "bibliography")
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.bibliography.enabled
     }
     fn view(&self, cx: &Cx, _hit: &Hit) -> Option<Json> {
         let mut v = self.manage(cx)?;

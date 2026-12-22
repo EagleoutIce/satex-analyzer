@@ -492,6 +492,16 @@ impl<'a> Report<'a> {
         fix::Edits { analysis: self.analysis, sources: self.sources }
     }
 
+    /// The fields every finding of the rule carries.
+    fn stamp(&self, record: &mut Record, severity: Severity, name: &str) {
+        record.insert("code".into(), json!(self.rule.code));
+        record.insert("number".into(), json!(self.rule.number()));
+        record.insert("category".into(), json!(self.rule.category.as_str()));
+        record.insert("severity".into(), json!(severity.as_str()));
+        record.insert("name".into(), json!(name));
+        record.insert("reference".into(), json!(self.reference));
+    }
+
     fn push(
         &mut self,
         severity: Severity,
@@ -518,12 +528,7 @@ impl<'a> Report<'a> {
         if unsure.is_some() {
             record.insert(POSSIBLE.into(), json!(true));
         }
-        record.insert("code".into(), json!(self.rule.code));
-        record.insert("number".into(), json!(self.rule.number()));
-        record.insert("category".into(), json!(self.rule.category.as_str()));
-        record.insert("severity".into(), json!(severity.as_str()));
-        record.insert("name".into(), json!(name));
-        record.insert("reference".into(), json!(self.reference));
+        self.stamp(&mut record, severity, name);
         let origin = self.index.origin(span.file);
         record.insert("origin".into(), json!(origin));
         record.insert("message".into(), json!(message));
@@ -652,12 +657,7 @@ impl<'a> Report<'a> {
         record.insert("path".into(), json!(path.display().to_string()));
         record.insert("line".into(), json!(line));
         record.insert("col".into(), json!(1));
-        record.insert("code".into(), json!(self.rule.code));
-        record.insert("number".into(), json!(self.rule.number()));
-        record.insert("category".into(), json!(self.rule.category.as_str()));
-        record.insert("severity".into(), json!(self.rule.severity.as_str()));
-        record.insert("name".into(), json!(name));
-        record.insert("reference".into(), json!(self.reference));
+        self.stamp(&mut record, self.rule.severity, name);
         record.insert("origin".into(), json!("build"));
         record.insert("message".into(), json!(message));
         record.insert("fix".into(), json!(fix));
@@ -1049,9 +1049,7 @@ fn lint_kept(
         });
     }
     if silent(analysis) {
-        out.retain(|r| {
-            matches!(r.get("code").and_then(|v| v.as_str()), Some("limit-reached" | "analysis-ended-early"))
-        });
+        out.retain(|r| r.get("code").and_then(|v| v.as_str()) == Some("unread-document"));
     }
     laps.lap("sieve");
     let out = suppress::apply(analysis, out);

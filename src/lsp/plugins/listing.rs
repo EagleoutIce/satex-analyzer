@@ -6,34 +6,21 @@
 
 use super::TypePlugin;
 use crate::analysis::machine::Analysis;
-use crate::analysis::roles::Ty;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{Sym, detokenize};
-use crate::project::config::TypePlugins;
 use crate::text::{Pos, Text};
 use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit, Range, TextEdit};
 
 pub(super) struct Listing;
 
 impl TypePlugin for Listing {
-    fn name(&self) -> &'static str {
-        "listing"
-    }
-    fn category(&self) -> &'static str {
-        "completion"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        listing,
+        "completion",
+        &[],
+        &["complete"],
         "a listing's literate sequences outside its escapes, LaTeX inside them"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["complete"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.listing.enabled
-    }
+    );
 }
 
 /// The items at `pos` in a listing's body outside its escapes: its literate sequences. `None`

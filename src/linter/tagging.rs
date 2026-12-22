@@ -454,7 +454,7 @@ fn title_edit(report: &Report, span: Span, title: &str) -> Option<Vec<Edit>> {
         return None;
     }
     let at = cs.end;
-    Some(vec![Edit { path, start: at, end: at, replacement: format!("[pdftitle={{{title}}}]") }])
+    Some(vec![crate::linter::fix::insert(path, at, format!("[pdftitle={{{title}}}]"))])
 }
 
 /// Where `\DocumentMetadata` was called, in run order.

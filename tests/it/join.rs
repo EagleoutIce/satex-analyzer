@@ -1732,3 +1732,51 @@ fn the_last_name_built_on_either_arm_is_not_one_arms_name() {
     assert_eq!(a, b, "{defined:?}");
     assert!(a || !broken_gaps(&analysis).is_empty() || !analysis.facts.diagnostics.is_empty(), "{defined:?}");
 }
+
+/// Intuition: `\the` prints a negative dimension as `-` and its digits, or as one token of typed
+/// digits whose range holds the sign. Two paths reading such numbers are at one point and differ
+/// only in the number, so they join to the digits of the hull, which `\the` could print.
+/// Bug: the `-` was no part of the number, so the join made unknown text of signs and digits.
+/// pgfmath then read anything there (an octal `0`, a second `-`): a tikz `fit` node around a node
+/// of unknown height raised dozens of false errors and a thesis never ended.
+#[test]
+fn a_printed_sign_joins_with_the_number() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze_latex(
+        r"\documentclass{article}\begin{document}
+          \count1=\pdfuniformdeviate 14 \advance\count1 1 \dimen0=-\count1 pt
+          \count2=\pdfuniformdeviate 38 \advance\count2 -14 \dimen2=\count2 pt
+          \ifodd\pdfuniformdeviate2 \edef\h{\noexpand\dimen5=\the\dimen0}\else\edef\h{\noexpand\dimen5=\the\dimen2}\fi
+          \xdef\k{\meaning\h}
+          \end{document}",
+    );
+    let text = body(&analysis, "k");
+    // the hull of -14..-1 and -14..23, as one number: no `-` before digits of 1..14
+    assert!(text.contains("digits:-14..23#") && !text.contains("digits:1..14#") && text.ends_with("pt"), "{text}");
+}
+
+/// Intuition: pgfmath reads a number one character at a time, so a typed number's paths leave its
+/// digit loop at different characters. Known red: a pass still inside the number joins one past
+/// it into unknown text, which pgfmath takes for an operator: an error TeX may raise, never does.
+#[test]
+fn pgfmath_reads_a_typed_signed_number_without_errors() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze_latex(
+        r"\documentclass{article}\usepackage{tikz}\begin{document}
+          \count1=\pdfuniformdeviate 14 \advance\count1 1 \dimen0=-\count1 pt \advance\dimen0 -.3pt
+          \count2=\pdfuniformdeviate 38 \advance\count2 -14 \dimen2=\count2 pt \advance\dimen2 .7pt
+          \def\use#1{\gdef\got{#1}}
+          \expandafter\use\expandafter{\the\ifodd\pdfuniformdeviate2 \dimen0\else\dimen2\fi-.5\dp0}
+          \pgfmathparse{\got}\end{document}",
+    );
+    let raised: Vec<_> = satex::linter::lint(&analysis)
+        .into_iter()
+        .filter(|r| r["code"] == "raised-error")
+        .map(|r| r["message"].clone())
+        .collect();
+    assert!(raised.is_empty(), "{} {raised:?}", body(&analysis, "got"));
+}

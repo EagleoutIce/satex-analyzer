@@ -4,6 +4,7 @@
 //! links once. Drawing is a pure function of the snapshot, the view state ([`Ui`]) and the
 //! capabilities, so tests draw it on a `TestBackend`.
 use super::board::{self, Now, Pass, QUIT, REBUILD, SCREEN, View};
+use crate::util::lock;
 use crate::util::plural;
 use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::buffer::Buffer;
@@ -571,12 +572,7 @@ fn pane(
     let pos = p.pos;
     let mut lines = Vec::new();
     for (i, row) in rows.into_iter().skip(pos).take(h).enumerate() {
-        if let Some((col, width, url)) = row.link {
-            let room = usize::from(inner.width).saturating_sub(col);
-            if room > 0 {
-                links.push(Link { x: inner.x + col as u16, y: inner.y + i as u16, len: width.min(room) as u16, url });
-            }
-        }
+        push_link(links, inner, i, row.link);
         let selected = n == DIAG && pos + i == sel && !row.line.spans.is_empty() && len > 0;
         let sel_style = if focused { Style::new().add_modifier(Modifier::REVERSED) } else { th.bold };
         lines.push(if selected { row.line.patch_style(sel_style) } else { row.line });
@@ -615,7 +611,7 @@ fn summary(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
     };
     let (errors, warnings) = v.findings.iter().fold((0, 0), |(a, b), f| (a + f.1, b + f.2));
     if !v.history.is_empty() || errors + warnings > 0 {
-        let head = format!("{}, {}{}", board::count(errors, "error"), board::count(warnings, "warning"), v.delta);
+        let head = format!("{}, {}{}", plural(errors, "error"), plural(warnings, "warning"), v.delta);
         let style = if errors > 0 { th.bad } else { th.bold };
         rows.push(Line::from(Span::styled(head, style)).into());
         let diags = diag_pane(v, g, th);
@@ -640,16 +636,20 @@ fn summary(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
 /// Findings the summary lists before it points at the pane.
 const SHOWN: usize = 5;
 
+/// The link of row `i` of `area` (column, width, url), cut to the area's width.
+fn push_link(links: &mut Vec<Link>, area: Rect, i: usize, link: Option<(usize, usize, String)>) {
+    let Some((col, width, url)) = link else { return };
+    let room = usize::from(area.width).saturating_sub(col);
+    if room > 0 {
+        links.push(Link { x: area.x + col as u16, y: area.y + i as u16, len: width.min(room) as u16, url });
+    }
+}
+
 /// `rows` from the top of `area`, without a frame; their links to `links`.
 fn bare(f: &mut Frame, area: Rect, rows: Vec<Row>, links: &mut Vec<Link>) {
     let mut lines = Vec::new();
     for (i, row) in rows.into_iter().take(usize::from(area.height)).enumerate() {
-        if let Some((col, width, url)) = row.link {
-            let room = usize::from(area.width).saturating_sub(col);
-            if room > 0 {
-                links.push(Link { x: area.x + col as u16, y: area.y + i as u16, len: width.min(room) as u16, url });
-            }
-        }
+        push_link(links, area, i, row.link);
         lines.push(row.line);
     }
     f.render_widget(Paragraph::new(lines), area);
@@ -710,7 +710,7 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
         None => v.history.first().map(|h| format!("{}  {}", h[1], h[2])).unwrap_or_default(),
     };
     let (errors, warnings) = v.findings.iter().fold((0, 0), |(a, b), f| (a + f.1, b + f.2));
-    let diag_info = format!("{}, {}{}", board::count(errors, "error"), board::count(warnings, "warning"), v.delta);
+    let diag_info = format!("{}, {}{}", plural(errors, "error"), plural(warnings, "warning"), v.delta);
     let log_info = match ui.pane[LOG].follow {
         true => "follow".to_string(),
         false => format!("{}/{}", ui.pane[LOG].pos + ui.pane[LOG].rows, ui.pane[LOG].len),
@@ -904,12 +904,12 @@ impl Drop for Screen {
 /// Gives the terminal back as it was: main screen, cursor, cooked mode. Once. Then the findings
 /// picked without an editor.
 pub fn restore() {
-    let _draw = DRAW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _draw = lock(&DRAW);
     if !SCREEN.swap(false, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
     leave();
-    let picked = std::mem::take(&mut *PICKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    let picked = std::mem::take(&mut *lock(&PICKED));
     picked.iter().for_each(|p| eprintln!("{p}"));
 }
 
@@ -919,7 +919,7 @@ fn run(term: &mut Term) {
     let mut tick = 0;
     loop {
         {
-            let _draw = DRAW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _draw = lock(&DRAW);
             if !SCREEN.load(std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
@@ -981,7 +981,7 @@ fn open(term: &mut Term, ui: &mut Ui, n: usize) {
     let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).ok().filter(|e| !e.trim().is_empty());
     let (Some(editor), true) = (editor, n == DIAG) else {
         ui.say(at.clone());
-        PICKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(at);
+        lock(&PICKED).push(at);
         return;
     };
     let mut words = editor.split_whitespace();
@@ -994,7 +994,7 @@ fn open(term: &mut Term, ui: &mut Ui, n: usize) {
         ("subl" | "zed" | "hx", l) => vec![format!("{place}:{l}")],
         (_, l) => vec![format!("+{l}"), place],
     };
-    let _draw = DRAW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _draw = lock(&DRAW);
     leave();
     let status = std::process::Command::new(cmd).args(words).args(args).status();
     let _ = enter();

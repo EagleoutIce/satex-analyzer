@@ -6,10 +6,8 @@
 
 use super::super::snapshot::{self, Arg, Key, Node};
 use super::{Cx, TypePlugin, page, span};
-use crate::analysis::roles::Ty;
 use crate::analysis::tagging::{self, Tagging, Val};
 use crate::engine::tex::Span;
-use crate::project::config::TypePlugins;
 use serde_json::{Value as Json, json};
 
 pub(super) struct Tagged;
@@ -17,25 +15,14 @@ pub(super) struct Tagged;
 const TITLE: &str = "Accessibility…";
 
 impl TypePlugin for Tagged {
-    fn name(&self) -> &'static str {
-        "tagging"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        tagging,
+        "widget",
+        &[],
+        &["lens", "manage", "hover"],
         "PDF tagging: on or off, the standard, language and title, figures' alternative text, tables' header rows"
-    }
+    );
     // the main file's `\DocumentMetadata` triggers it, not a type of the text
-    fn types(&self) -> &'static [Ty] {
-        &[]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["lens", "manage", "hover"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.tagging.enabled
-    }
     fn opened_by(&self) -> Option<(&'static [&'static str], &'static str)> {
         // only where the document asks for PDF management: every other document would get a lens
         Some((&["DocumentMetadata"], TITLE))

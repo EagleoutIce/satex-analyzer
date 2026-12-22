@@ -232,8 +232,7 @@ fn installed(file: &str) -> Option<Source> {
     if cfg!(target_os = "emscripten") {
         return None;
     }
-    let out = std::process::Command::new("kpsewhich").arg(file).output().ok()?;
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let path = crate::util::process::kpsewhich(&[file], None).trim().to_string();
     if path.is_empty() {
         return None;
     }

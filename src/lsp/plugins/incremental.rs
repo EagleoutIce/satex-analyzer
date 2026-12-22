@@ -6,7 +6,6 @@
 use super::TypePlugin;
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::{DIRECTIVE, FileId, LineRead};
-use crate::project::config::TypePlugins;
 
 /// One edit of a document against the text its last run read: the one
 /// replaced stretch that both texts differ in, on line `line`.
@@ -141,24 +140,13 @@ impl Shift {
 pub(super) struct CommentEdit;
 
 impl TypePlugin for CommentEdit {
-    fn name(&self) -> &'static str {
-        "comment_edit"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        comment_edit,
+        "incremental",
+        &[],
+        &["reuse"],
         "an edit inside text every read of its line skipped as a comment, no \\satex@ directive or magic comment"
-    }
-    fn category(&self) -> &'static str {
-        "incremental"
-    }
-    fn types(&self) -> &'static [crate::analysis::roles::Ty] {
-        &[]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["reuse"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.comment_edit.enabled
-    }
+    );
     /// Sound because the mouth drops a comment's characters unread (tex.web
     /// § 347). The edit lies after the comment character of every read of its
     /// line, so no read tokenized it. Comment readers that change a run
@@ -187,24 +175,13 @@ impl TypePlugin for CommentEdit {
 pub(super) struct WhitespaceEdit;
 
 impl TypePlugin for WhitespaceEdit {
-    fn name(&self) -> &'static str {
-        "whitespace_edit"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        whitespace_edit,
+        "incremental",
+        &[],
+        &["reuse"],
         "spaces added beside a space every read skipped, and white space past the last line the run read"
-    }
-    fn category(&self) -> &'static str {
-        "incremental"
-    }
-    fn types(&self) -> &'static [crate::analysis::roles::Ty] {
-        &[]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["reuse"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.whitespace_edit.enabled
-    }
+    );
     /// Two cases. Space copies put into a run where every read skipped one of its
     /// spaces in state N or S (tex.web § 347): read under the same categories, they
     /// are skipped too and the state stays. No `\par` comes of it, no line end is added.
@@ -238,24 +215,13 @@ impl TypePlugin for WhitespaceEdit {
 pub(super) struct Typing;
 
 impl TypePlugin for Typing {
-    fn name(&self) -> &'static str {
-        "typing"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        typing,
+        "incremental",
+        &[],
+        &["reuse"],
         "letters typed into a control word the run met undefined: the last results stand until typing pauses"
-    }
-    fn category(&self) -> &'static str {
-        "incremental"
-    }
-    fn types(&self) -> &'static [crate::analysis::roles::Ty] {
-        &[]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["reuse"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.typing.enabled
-    }
+    );
     /// Provisional, never claimed sound: the run met the old name undefined on
     /// every path, and nothing defines the new one. Results most likely stand. The run follows once typing pauses.
     fn reuse(&self, e: &Edit) -> Option<Reuse> {

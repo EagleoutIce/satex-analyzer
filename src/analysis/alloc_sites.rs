@@ -52,10 +52,7 @@ pub fn note(size: usize) {
         let own = |at: &str| at.starts_with("at ") && !at.contains("/library/") && !at.contains("/.cargo/");
         let skip = |at: &str| at.contains("alloc_sites.rs") || at.contains("budget.rs");
         for w in frames.windows(2).filter(|w| own(w[1]) && !skip(w[1])).take(12) {
-            line.push_str(" | ");
-            line.push_str(w[0]);
-            line.push_str(" | ");
-            line.push_str(w[1]);
+            line.push_str(&format!(" | {} | {}", w[0], w[1]));
         }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(f, "{line}");

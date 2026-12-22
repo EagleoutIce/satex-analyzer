@@ -1,5 +1,5 @@
 use crate::analysis::facts::{LoadStatus, MeaningKind, Rest};
-use crate::engine::builtins::OccKind;
+use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::tex::{Span, Sym};
 use crate::linter::fix::{Applicability, Fix};
 use crate::linter::shared::{Unsure, own_runaway};
@@ -476,10 +476,14 @@ fn unguarded_recursion(report: &mut Report) {
     let recursive: std::collections::BTreeMap<Sym, (bool, &[Sym])> =
         report.index().recursion().iter().map(|r| (r.name, (r.observed, &r.cycle[..]))).collect();
     let prim = |token: &crate::engine::tex::Token| token.cs().and_then(|cs| analysis.env.meaning(cs).prim());
-    // Where the run cut a recursion or met a loop that never ends, per name.
-    let cut = |d: &&crate::analysis::facts::Diagnostic| matches!(d.code, "recursion-widened" | "endless-loop");
+    // Where the run cut a recursion, met a loop that never ends, or stopped at a limit, per name.
+    let cut = |d: &&crate::analysis::facts::Diagnostic| {
+        matches!(d.code, "recursion-widened" | "endless-loop" | "limit-reached")
+    };
     let sites: crate::fixed::HashSet<crate::engine::tex::Span> =
         analysis.facts.diagnostics.iter().filter(cut).map(|d| d.span).collect();
+    let limits: crate::fixed::HashSet<crate::engine::tex::Span> =
+        analysis.facts.diagnostics.iter().filter(|d| d.code == "limit-reached").map(|d| d.span).collect();
     let widened: crate::fixed::HashMap<Sym, Span> =
         analysis.facts.expansions.iter().filter(|e| sites.contains(&e.span)).map(|e| (e.name, e.span)).collect();
     let mut testing = crate::fixed::HashMap::default();
@@ -535,10 +539,14 @@ fn unguarded_recursion(report: &mut Report) {
             )
         };
         // The loop runs where it was met, not where it is defined: that place decides.
-        match widened.get(&def.name).and_then(|site| report.index().unsure(*site)) {
+        // A limit that cut this text is no doubt, the texts hold no conditional to end the loop it cut:
+        // said where it cut, which a finding at the cut's own place does not rest on.
+        let limited = text.iter().map(|t| t.span).find(|s| limits.contains(s));
+        match widened.get(&def.name).filter(|_| limited.is_none()).and_then(|site| report.index().unsure(*site)) {
             Some(unsure) => report.add_doubted(def.span, &name, message, unsure),
             None => {
-                report.add_as(severity, def.span, &name, message, Some("add the test that ends the recursion".into()))
+                let at = limited.unwrap_or(def.span);
+                report.add_as(severity, at, &name, message, Some("add the test that ends the recursion".into()))
             }
         }
     }
@@ -752,11 +760,13 @@ fn defined_elsewhere(analysis: &crate::analysis::machine::Analysis, name: crate:
     let around = |at: &crate::engine::tex::Span| {
         envs.iter().rfind(|(f, t, _)| f.file == at.file && (f.line, f.col) <= (at.line, at.col) && at.line <= t.line)
     };
-    // an environment that holds a definition says more than the group it opened
-    Some(match sites.iter().find_map(around) {
-        Some((f, _, env)) => format!("inside `{env}` (line {})", f.line),
-        None => format!("in a group at line {}", sites.first()?.line),
-    })
+    // an environment that holds a definition says more than the group it opened; a bare group
+    // counts where the document spells the name, not where library code holds a meaning a moment
+    let spelled = || analysis.facts.defs.iter().any(|d| d.name == name && !d.global && d.spelled);
+    match sites.iter().find_map(around) {
+        Some((f, _, env)) => Some(format!("inside `{env}` (line {})", f.line)),
+        None => sites.first().filter(|_| spelled()).map(|at| format!("in a group at line {}", at.line)),
+    }
 }
 
 /// The names that are defined at the end of the run.
@@ -1097,7 +1107,9 @@ fn unresolved_files(report: &mut Report) {
             LoadStatus::NotFound if empty => format!("no TeX installation to search in: {distribution}"),
             LoadStatus::NotFound => {
                 let (message, _) = not_found(&load.name, load.kind.is_package(), &distribution);
-                format!("{} {message}", load.kind.as_str())
+                // TeX asks for another name, and stops where it cannot ask (tex.web § 530)
+                let stops = if load.kind == LoadKind::Input { ": TeX stops at it" } else { "" };
+                format!("{} {message}{stops}", load.kind.as_str())
             }
             LoadStatus::Unreadable => format!("`{}` was found but could not be read", load.name),
             LoadStatus::CaseMismatch { on_disk } => {
@@ -1117,9 +1129,9 @@ fn unresolved_files(report: &mut Report) {
         } else {
             Some(not_found(&load.name, load.kind.is_package(), &distribution).1)
         };
-        // `\include` and `\IfFileExists` go on without the file: only a load stops.
-        let severity =
-            if load.status == LoadStatus::NotFound && load.kind.is_package() { absent } else { report.rule.severity };
+        // `\include` and `\IfFileExists` go on without the file: only a load or a primitive `\input` stops.
+        let stops = load.kind.is_package() || load.kind == LoadKind::Input;
+        let severity = if load.status == LoadStatus::NotFound && stops { absent } else { report.rule.severity };
         missing_file(report, severity, load.span, &load.name, message, fix);
     }
     // The kernel's own error when `\IfFileExists` finds nothing (latex.ltx
@@ -1268,25 +1280,16 @@ fn already_defined(report: &mut Report) {
         let rest = &text[text.find("Command \\")? + "Command ".len()..];
         Some(rest[..rest.find(" already defined")?].to_string())
     });
-    // A name built from unknown text says nothing about the document.
-    for (span, name, doubt) in refused.into_iter().filter(|(_, name, _)| !name.contains('\u{2}')) {
-        if let Some(cause) = doubt {
-            report.add_doubted(span, &name, format!("{name} is already defined"), &cause);
-            continue;
-        }
-        let (message, fix) = refusal(report, span, &name, format!("{name} is already defined"));
-        report.add_fix(span, &name, message, fix);
-    }
     let analysis = report.analysis();
-    let refused: Vec<(Span, String, Option<Unsure>)> = analysis
-        .facts
-        .diagnostics
-        .iter()
-        .filter(|d| d.code == "already-defined")
-        .map(|d| (d.span, d.message.clone(), crate::linter::shared::doubt(analysis, d.after)))
-        .collect();
-    for (span, message, doubt) in refused {
-        let name = message.split('`').nth(1).unwrap_or_default().to_string();
+    // A name built from unknown text says nothing about the document.
+    let kernel = refused.into_iter().filter(|(_, name, _)| !name.contains('\u{2}'));
+    let kernel = kernel.map(|(span, name, doubt)| (span, name.clone(), format!("{name} is already defined"), doubt));
+    let diagnosed = (analysis.facts.diagnostics.iter().filter(|d| d.code == "already-defined")).map(|d| {
+        let name = d.message.split('`').nth(1).unwrap_or_default().to_string();
+        (d.span, name, d.message.clone(), crate::linter::shared::doubt(analysis, d.after))
+    });
+    let refused: Vec<_> = kernel.chain(diagnosed).collect();
+    for (span, name, message, doubt) in refused {
         if let Some(cause) = doubt {
             report.add_doubted(span, &name, message, &cause);
             continue;
@@ -1959,5 +1962,5 @@ fn library_fix(
         return Some(Vec::new());
     };
     let start = text.pos(at);
-    Some(vec![super::fix::Edit { path, start, end: start, replacement }])
+    Some(vec![super::fix::insert(path, start, replacement)])
 }

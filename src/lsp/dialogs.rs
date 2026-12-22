@@ -218,7 +218,7 @@ pub fn hover_link(analysis: &Analysis, doc: &Text, path: &str, uri: &str, pos: P
     (first == pos.line).then(|| {
         let c = open_command(&t, uri, to_lsp(doc, doc.pos(t.start)));
         let args = c.arguments.unwrap_or_default();
-        let q = percent(&serde_json::to_string(&args).unwrap_or_default());
+        let q = crate::util::url::encode(&serde_json::to_string(&args).unwrap_or_default());
         let link = format!("[{}](command:{OPEN}?{q} \"Open the {} dialog\")", c.title, t.kind.name());
         match t.kind {
             Kind::Float => format!("{}\n\n{link}", float_card(analysis, doc, uri, &t)),
@@ -266,10 +266,6 @@ pub(super) fn letters(analysis: &Analysis) -> Vec<(char, &'static str)> {
 /// Why the letters' order is lost: `\@xfloat` (latex.ltx) adds one bit per letter to the float's count.
 const ORDER: &str = "The order of the letters does not matter: `\\@xfloat` (latex.ltx, source2e) turns each into a bit, and LaTeX always tries here, top, bottom, then a float page.";
 
-fn letters_json(analysis: &Analysis) -> Json {
-    json!(letters(analysis).iter().map(|(c, what)| json!([c.to_string(), what])).collect::<Vec<_>>())
-}
-
 /// The placement card: a toggle per letter (a link writing the brackets with it switched), what
 /// each does, and the limits `\@xfloat` weighed when the run ended.
 fn float_card(analysis: &Analysis, doc: &Text, uri: &str, t: &Target) -> String {
@@ -303,7 +299,7 @@ fn float_card(analysis: &Analysis, doc: &Text, uri: &str, t: &Target) -> String 
         let (mark, state) = if on { ("✓", "**on**") } else { ("○", "off") };
         md.push_str(&format!(
             "- [{mark} `{c}`](command:satex.applyEdit?{}) {state}: {what}\n",
-            percent(&args.to_string())
+            crate::util::url::encode(&args.to_string())
         ));
     }
     for c in shown.chars().filter(|c| !known.iter().any(|(k, _)| k == c)) {
@@ -389,15 +385,6 @@ pub fn float_completion(
     )
 }
 
-fn percent(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
 /// The packages the run loaded: the dialog offers what they allow (booktabs' rules, siunitx's columns).
 fn context(analysis: &Analysis) -> Json {
     let loaded: std::collections::BTreeSet<&str> =
@@ -467,7 +454,8 @@ pub fn dialog(analysis: &Analysis, doc: &Text, path: &str, pos: Position) -> Opt
     }
     if t.kind == Kind::Float {
         let env = t.detail.as_deref().unwrap_or_default();
-        ctx["letters"] = letters_json(analysis);
+        ctx["letters"] =
+            json!(letters(analysis).iter().map(|(c, what)| json!([c.to_string(), what])).collect::<Vec<_>>());
         ctx["order"] = json!(ORDER);
         ctx["default"] = json!(crate::linter::shared::macro_text(analysis, &format!("fps@{env}")));
     }

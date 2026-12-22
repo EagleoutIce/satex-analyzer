@@ -131,6 +131,11 @@ fn stale() -> bool {
     CONTEXT.with_borrow(|c| c.cancel.clone()).is_some_and(|c| c())
 }
 
+/// Whether a run that ended now may have been stopped as unwanted: what it says is nobody's to keep.
+pub(crate) fn unwanted() -> bool {
+    preempted() || stale()
+}
+
 /// Asked at budget checks; every 16th asks [`cancellable`]'s test, which may call out of the wasm module.
 pub(crate) fn run_cancelled() -> bool {
     let n = POLLS.get().wrapping_add(1);

@@ -22,7 +22,8 @@ What a straight `\"` sets depends on the encoding it is set in: OT1 has a
 right double quote there, T1 and TU the typewriter one.  `´` is an acute
 accent, not the apostrophe `'`.  A prime in math is never reported, and the
 rule is silent where the text is set under a `\\languagename` that is not
-English.
+English.  There a shorthand `\"` that eats the space after it is reported as
+command-terminated-space.
 
 Fix by opening with two backticks and closing with two apostrophes, or with
 `\\enquote{…}` from csquotes.",

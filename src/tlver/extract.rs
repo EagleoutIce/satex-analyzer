@@ -48,9 +48,25 @@ pub type Blobs = HashMap<(u64, String), Blob>;
 
 fn save<T: Serialize>(path: &Path, value: &T) -> Result<(), DbError> {
     let raw = postcard::to_allocvec(value).map_err(|e| DbError::Corrupt(e.to_string()))?;
+    write_atomic(path, &zstd::bulk::compress(&raw, 19)?)
+}
+
+/// Writes `bytes` beside `path` and renames them into place, so a reader never sees half a file.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DbError> {
     let tmp = path.with_extension("part");
-    std::fs::write(&tmp, zstd::bulk::compress(&raw, 19)?)?;
+    std::fs::write(&tmp, bytes)?;
     Ok(std::fs::rename(tmp, path)?)
+}
+
+/// The shards and blobs of the `base` then the `local` layer of `dir`.
+fn load_layers(dir: &Path) -> Result<(Vec<Shard>, Blobs), DbError> {
+    let (mut shards, mut blobs) = (Vec::new(), Blobs::new());
+    for layer in ["base", "local"].map(|l| Layer(dir.join(l))) {
+        let (s, b) = layer.load()?;
+        shards.extend(s);
+        blobs.extend(b);
+    }
+    Ok((shards, blobs))
 }
 
 fn read<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, DbError> {
@@ -108,12 +124,8 @@ impl Layer {
 
 /// Writes base and local layers of `dir` as one pack to `out`.
 pub fn pack(dir: &Path, out: &Path) -> Result<(), DbError> {
-    let (mut shards, mut blobs) = (Vec::new(), Vec::new());
-    for layer in ["base", "local"].map(|l| Layer(dir.join(l))) {
-        let (s, b) = layer.load()?;
-        shards.extend(s);
-        blobs.extend(b);
-    }
+    let (shards, blobs) = load_layers(dir)?;
+    let mut blobs: Vec<_> = blobs.into_iter().collect();
     blobs.sort_by(|a, b| a.0.cmp(&b.0));
     save(out, &(shards, blobs))
 }
@@ -126,17 +138,10 @@ pub fn dir(cache: &Path) -> PathBuf {
 /// Joins the shards and blobs of `base` then `local` (a later shard of the
 /// same release wins) into `<dir>/db.tlv`. `force` skips the sanity gate.
 pub fn build_dir(dir: &Path, force: bool) -> Result<(Store, PathBuf), DbError> {
-    let (mut shards, mut blobs) = (Vec::new(), Blobs::new());
-    for layer in ["base", "local"].map(|l| Layer(dir.join(l))) {
-        let (s, b) = layer.load()?;
-        shards.extend(s);
-        blobs.extend(b);
-    }
+    let (shards, blobs) = load_layers(dir)?;
     let store = build(shards, &blobs, force)?;
     let out = dir.join("db.tlv");
-    let tmp = out.with_extension("part");
-    std::fs::write(&tmp, store.encode())?;
-    std::fs::rename(&tmp, &out)?;
+    write_atomic(&out, &store.encode())?;
     Ok((store, out))
 }
 

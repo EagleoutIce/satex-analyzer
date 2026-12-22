@@ -410,21 +410,25 @@ pub struct Rewrite {
 }
 
 impl Rewrite {
+    fn base(range: std::ops::Range<usize>, name: impl Into<String>, message: String) -> Rewrite {
+        Rewrite {
+            range,
+            name: name.into(),
+            message,
+            want: None,
+            fix: None,
+            applicability: Applicability::Unsafe,
+            severity: None,
+        }
+    }
+
     pub fn new(
         range: std::ops::Range<usize>,
         name: impl Into<String>,
         message: String,
         want: impl Into<String>,
     ) -> Rewrite {
-        Rewrite {
-            range,
-            name: name.into(),
-            message,
-            want: Some(want.into()),
-            fix: None,
-            applicability: Applicability::Unsafe,
-            severity: None,
-        }
+        Rewrite { want: Some(want.into()), ..Rewrite::base(range, name, message) }
     }
 
     /// A finding without an edit.
@@ -434,15 +438,7 @@ impl Rewrite {
         message: String,
         fix: impl Into<String>,
     ) -> Rewrite {
-        Rewrite {
-            range,
-            name: name.into(),
-            message,
-            want: None,
-            fix: Some(fix.into()),
-            applicability: Applicability::Unsafe,
-            severity: None,
-        }
+        Rewrite { fix: Some(fix.into()), ..Rewrite::base(range, name, message) }
     }
 
     pub fn fix(self, description: impl Into<String>) -> Rewrite {

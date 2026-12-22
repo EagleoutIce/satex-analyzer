@@ -51,7 +51,7 @@ fn read_at(record: &Path) -> Option<Record> {
 }
 
 fn minute() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60)
+    crate::util::unix_now().as_secs() / 60
 }
 
 /// The format file a command loads (`-fmt=PATH`), by size and time: a dump in between is another format.
@@ -98,7 +98,7 @@ fn end(r: &Record) {
     // the recorded process only: its number may have gone to another since
     let ours = || alive(r.pid) && runs(r.pid, &r.command);
     if ours() {
-        let _ = Command::new("kill").arg(r.pid.to_string()).status();
+        crate::util::process::kill(r.pid, "TERM");
     }
     while ours() {
         std::thread::sleep(std::time::Duration::from_millis(1));
@@ -111,7 +111,7 @@ fn end(r: &Record) {
 pub fn reap(keep: &Path) {
     let Some(mut child) = spawn(keep) else { return };
     let Some(r) = read(keep) else { return };
-    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let now = || crate::util::unix_now().as_secs();
     // a second past the minute: a build that found it usable has claimed it by then
     let over = (r.minute + 1) * 60 + 1;
     // a build takes it within its minute and feeds it at once; one still in its open
@@ -286,7 +286,7 @@ pub fn take(
     let fed = feed(&pipe(keep, file), &text);
     if fed.is_err() {
         if runs(r.pid, command) {
-            let _ = Command::new("kill").arg(r.pid.to_string()).status();
+            crate::util::process::kill(r.pid, "TERM");
         }
         return None;
     }
@@ -363,5 +363,5 @@ pub fn start(keep: &Path, dir: &Path, command: &[String], file: &str, env: &[(&s
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     // the reaper ends it a second after its minute
-    Some(61 - std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() % 60))
+    Some(61 - crate::util::unix_now().as_secs() % 60)
 }

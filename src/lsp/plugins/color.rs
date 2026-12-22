@@ -9,7 +9,6 @@ use crate::analysis::machine::Analysis;
 use crate::analysis::roles::{KeyKind, Ty};
 use crate::lsp::handlers::to_pos;
 use crate::lsp::snapshot::{self, Node, Package};
-use crate::project::config::TypePlugins;
 use crate::text::{Pos, Text};
 use lsp_types::{ColorInformation, CompletionItem, CompletionItemKind, Position, Range, TextEdit};
 use serde_json::{Value as Json, json};
@@ -19,24 +18,13 @@ pub(super) struct Color;
 use crate::util::color::{Rgb, hex, specs};
 
 impl TypePlugin for Color {
-    fn name(&self) -> &'static str {
-        "color"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        color,
+        "widget",
+        &[Ty::Key(KeyKind::Color)],
+        &["hover", "complete", "view", "colors"],
         "swatches, colors defined at the position, conversions between models and a picker"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Key(KeyKind::Color)]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["hover", "complete", "view", "colors"]
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.color.enabled
-    }
+    );
 
     fn hover(&self, cx: &Cx, hit: &Hit) -> Option<String> {
         let name = name(cx, hit);

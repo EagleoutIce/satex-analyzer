@@ -13,9 +13,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-fn esc(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
+use crate::esc_attr as esc;
 
 pub fn svg(template: &str) -> Result<String, String> {
     let (mut size, mut alt, mut body, mut steps) = (None, String::new(), String::new(), String::new());

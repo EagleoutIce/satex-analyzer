@@ -3,6 +3,7 @@
 //! `satex query`/`satex lint` make. This module only converts positions: LSP's
 //! (0-based, UTF-16 columns) to satex's ([`Pos`]: 1-based, character columns).
 
+use crate::util::lock;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -461,11 +462,6 @@ pub(super) fn heading(kind: &str, key: &str) -> String {
     let mut chars = kind.chars();
     let kind: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
     format!("### {kind} {}\n\n", code(key))
-}
-
-/// A count and its noun, plural unless one: `0 references`, `1 reference`.
-pub(super) fn counted(n: usize, noun: &str) -> String {
-    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
 /// The database entry of the citation key `key`, with every field.
@@ -2648,7 +2644,7 @@ fn installed(roots: &[PathBuf], ext: &str) -> std::sync::Arc<Vec<Installed>> {
     type Built = (Vec<PathBuf>, String, usize, std::sync::Arc<Vec<Installed>>);
     static BUILT: std::sync::Mutex<Vec<Built>> = std::sync::Mutex::new(Vec::new());
     let id = crate::caches::distribution::index_id(roots);
-    let mut built = BUILT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut built = lock(&BUILT);
     if let Some((.., files)) = built.iter().find(|(r, e, i, _)| r == roots && e == ext && *i == id) {
         return files.clone();
     }
@@ -2961,18 +2957,7 @@ pub fn linked_environment(text: &str, position: Position) -> Option<lsp_types::L
     None
 }
 
-/// `line` up to its first `%` that starts a comment (not `\%`).
-pub(super) fn uncommented(line: &str) -> &str {
-    let mut escaped = false;
-    for (at, c) in line.char_indices() {
-        match c {
-            '%' if !escaped => return &line[..at],
-            '\\' => escaped = !escaped,
-            _ => escaped = false,
-        }
-    }
-    line
-}
+pub(super) use crate::engine::tex::uncommented;
 
 /// Environments defined at `pos`: the run's `\X`/`\endX` pairs, less those the document defines
 /// only later, each with whether its code reaches `\item` (a list).
@@ -3745,7 +3730,7 @@ pub fn early_findings(
 /// [`of_document`] for a whole run, and the parts one that missed the document's end never read:
 /// without them the findings there are would pass for all.
 fn shown(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
-    let lost = !analysis.facts.unread.is_empty();
+    let lost = !analysis.facts.unread.is_empty() || analysis.stopped();
     let gap = |r: &Record| lost && r.get("code").and_then(Json::as_str) == Some("unread-document");
     let (gaps, rest): (Vec<Record>, Vec<Record>) = records.into_iter().partition(gap);
     let mut records = of_document(rest);

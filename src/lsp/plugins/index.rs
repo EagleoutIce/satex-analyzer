@@ -7,28 +7,19 @@
 use super::{Cx, Hit, TypePlugin, call_at, edit_of, put};
 use crate::analysis::roles::{KeyKind, Ty};
 use crate::engine::builtins::OccKind;
-use crate::project::config::TypePlugins;
 use serde_json::{Value as Json, json};
 use std::ops::Range;
 
 pub(super) struct Index;
 
 impl TypePlugin for Index {
-    fn name(&self) -> &'static str {
-        "index"
-    }
-    fn category(&self) -> &'static str {
-        "widget"
-    }
-    fn about(&self) -> &'static str {
+    meta!(
+        index,
+        "widget",
+        &[Ty::Key(KeyKind::Entry)],
+        &["view", "manage", "lens", "hover"],
         "manage index terms: edit levels, sort keys, page formats and see, add, delete, jump to uses"
-    }
-    fn types(&self) -> &'static [Ty] {
-        &[Ty::Key(KeyKind::Entry)]
-    }
-    fn features(&self) -> &'static [&'static str] {
-        &["view", "manage", "lens", "hover"]
-    }
+    );
     fn opened_by(&self) -> Option<(&'static [&'static str], &'static str)> {
         Some((&["index", "makeindex", "printindex"], "Manage index…"))
     }
@@ -39,9 +30,6 @@ impl TypePlugin for Index {
     }
     fn entry(&self, cx: &Cx, _hit: &Hit) -> Option<String> {
         self.has_manager(cx).then(|| super::open_link(cx, "Manage index…", self.name()))
-    }
-    fn enabled(&self, cfg: &TypePlugins) -> bool {
-        cfg.index.enabled
     }
     fn view(&self, cx: &Cx, _hit: &Hit) -> Option<Json> {
         let mut v = self.manage(cx)?;
