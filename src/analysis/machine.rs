@@ -5103,7 +5103,7 @@ impl Machine<'_> {
                         if self.env.meaning(sym) != meaning {
                             self.env.constant(sym, Binding::builtin(meaning.clone()));
                         }
-                        debug_assert_eq!(Some(syms.len()), crate::engine::env::bounded_index(class, one, len, k));
+                        crate::invariant!(Some(syms.len()) == crate::engine::env::bounded_index(class, one, len, k));
                         syms.push(sym);
                     }
                 }
@@ -5114,7 +5114,7 @@ impl Machine<'_> {
             for len in 1..=crate::engine::env::MAX_LEN {
                 let base = syms[crate::engine::env::bounded_index(TextClass::DIGIT, one, len, 0).expect("bounded")];
                 let lead = self.lead_name(base);
-                debug_assert_eq!(Some(syms.len()), crate::engine::env::lead_index(one, len));
+                crate::invariant!(Some(syms.len()) == crate::engine::env::lead_index(one, len));
                 syms.push(lead);
             }
         }
@@ -5143,7 +5143,7 @@ impl Machine<'_> {
                     .expect("digits"),
                 None => self.typed_named(&name),
             };
-            debug_assert_eq!(sym.0 as usize, at, "minted name interned in order");
+            crate::invariant!(sym.0 as usize == at, "minted name interned in order");
         }
     }
 

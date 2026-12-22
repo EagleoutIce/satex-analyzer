@@ -3963,7 +3963,7 @@ impl Machine<'_> {
                         Part::read_alike(now, b.as_ref(), *value)
                             || m.more.iter().any(|(j, b)| *j as usize == i && Part::read_alike(now, b.as_ref(), *value))
                     };
-                    debug_assert!(changed(*sym) || alike(), "a name said unchanged holds another value");
+                    crate::invariant!(changed(*sym) || alike(), "a name said unchanged holds another value");
                     !changed(*sym) || alike()
                 }) && m.kinds.iter().all(|(sym, kind)| !changed(*sym) || env.kind(*sym) == Some(*kind));
                 if held {

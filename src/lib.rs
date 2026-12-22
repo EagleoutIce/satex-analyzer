@@ -67,6 +67,14 @@ pub(crate) fn push_shared<T: Clone>(stack: &mut std::rc::Rc<Vec<T>>, item: T) {
     *stack = std::rc::Rc::new(copy);
 }
 
+/// A fact the code relies on, checked in every profile the tests use (they run optimized, where
+/// `debug_assert!` is compiled out). Keep the condition cheap: it also runs in the shipped binary.
+#[macro_export]
+macro_rules! invariant {
+    ($cond:expr $(,)?) => { if !$cond { panic!("invariant broken: {}", stringify!($cond)) } };
+    ($cond:expr, $($msg:tt)+) => { if !$cond { panic!("invariant broken: {}", format_args!($($msg)+)) } };
+}
+
 /// Hash collections with fixed keys: iteration order is the same every run. With the std's
 /// random keys, about one run in eight took other paths.
 pub mod fixed {

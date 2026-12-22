@@ -106,7 +106,7 @@ impl Machine<'_> {
         let top_file = || self.input.iter().rev().find(|f| matches!(f, Frame::File { .. }));
         // Asked per step: while no directive was ever made, the walk down the stack finds none.
         if !crate::engine::tex::directives_seen() {
-            debug_assert!(top_file().is_none_or(none), "a directive made past Directive::new");
+            crate::invariant!(top_file().is_none_or(none), "a directive made past Directive::new");
             return false;
         }
         if top_file().is_none_or(none) {

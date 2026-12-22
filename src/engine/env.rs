@@ -3075,7 +3075,7 @@ impl Env {
                 }
             }
         }
-        debug_assert_eq!(fork.level + 1, self.floors.len(), "forks end innermost first");
+        crate::invariant!(fork.level + 1 == self.floors.len(), "forks end innermost first");
         self.floors.truncate(fork.level);
         self.changed.truncate(fork.level);
         self.lows.truncate(fork.level);
@@ -3090,7 +3090,7 @@ impl Env {
             }
             self.trail.clear();
         } else {
-            debug_assert!(self.trail.len() >= fork.trail);
+            crate::invariant!(self.trail.len() >= fork.trail);
             self.fold_trail(fork.trail);
         }
     }
@@ -3131,7 +3131,7 @@ impl Env {
 
     /// What the running path changed since `fork`.
     pub fn path(&mut self, fork: &Fork) -> PathEnv {
-        debug_assert_eq!(self.floors.get(fork.level), Some(&fork.trail), "the fork is open");
+        crate::invariant!(self.floors.get(fork.level) == Some(&fork.trail), "the fork is open");
         let (trail, slots, level, walked) = (self.trail.iter_from(fork.trail), &self.slots, &self.level, &self.walked);
         let slots = self.changed.get_mut(fork.level).map_or_else(Changed::new, |map| {
             let entry = |sym: u32| (sym, (slots[sym as usize].clone(), level[sym as usize]));

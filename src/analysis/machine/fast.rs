@@ -860,7 +860,7 @@ impl Machine<'_> {
         }
         if ops == 0 && (lone || !lists.gave_back) {
             // Only the ends of lists read out may be owed: the full machine ends them as it reads on.
-            debug_assert!(
+            crate::invariant!(
                 lone || lists.events.iter().all(|e| matches!(e, Event::Ended(_))),
                 "owed by a run that did nothing"
             );

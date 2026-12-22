@@ -1424,7 +1424,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         }
         let s = it.intern(name);
         let previous = table.insert(s, Meaning::Primitive(p));
-        debug_assert!(previous.is_none(), "{name} is registered twice, the later entry wins");
+        crate::invariant!(previous.is_none(), "{name} is registered twice, the later entry wins");
     };
 
     put(it, "def", P::Def { global: false, expand: false });

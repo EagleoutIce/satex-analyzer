@@ -543,7 +543,7 @@ impl<'a> Report<'a> {
         let advice = edits.is_some() || origin == "document";
         record.insert("fix".into(), json!(fix.filter(|_| advice)));
         if let Some((applicability, edits)) = edits {
-            debug_assert!(
+            crate::invariant!(
                 self.rule.fixes.contains(&applicability),
                 "{} emits an undeclared {} fix",
                 self.rule.code,

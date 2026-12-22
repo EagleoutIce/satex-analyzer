@@ -232,7 +232,7 @@ pub mod codec {
 
     pub fn pack<T: Packed>(list: &[T]) -> Vec<u8> {
         MODE.with_borrow_mut(|m| {
-            debug_assert!(!matches!(m, Some(Mode::Hash { .. })), "a packed list holds numbers of this run");
+            crate::invariant!(!matches!(m, Some(Mode::Hash { .. })), "a packed list holds numbers of this run");
             let tables = match m {
                 Some(Mode::Encode { syms, sym_order, files, file_order }) => {
                     Some(((syms, sym_order), (files, file_order)))
