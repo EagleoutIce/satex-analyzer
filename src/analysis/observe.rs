@@ -475,6 +475,8 @@ pub struct OccContext {
 
 /// The element biber reads a database from in the `.bcf`.
 const DATASOURCE: &str = "bcf:datasource";
+/// The `.aux` lines that name the files BibTeX reads: its databases and its style.
+const TOOL_FILES: [&str; 2] = ["bibdata", "bibstyle"];
 
 /// A line a `\write` handed a file: its leading command (empty for text like a
 /// `.bcf`'s XML), its arguments, and the names defined where the file is read back.
@@ -1425,7 +1427,10 @@ pub fn relate(m: &mut Machine) {
     let file = |l: &str, key: &str| l == key || l.rsplit_once('.').is_some_and(|(stem, _)| stem == key);
     let mut named: Vec<(usize, String, usize)> = Vec::new();
     let mut named_at: crate::fixed::HashSet<(String, usize)> = crate::fixed::HashSet::default();
-    let citing = |(i, l): &(usize, &WrittenLine)| !declaring.contains(i) && !l.head.is_empty() && !l.copies;
+    // `\bibdata` and `\bibstyle` name the bibliography tool's files, never entries
+    let citing = |(i, l): &(usize, &WrittenLine)| {
+        !declaring.contains(i) && !l.head.is_empty() && !l.copies && !TOOL_FILES.contains(&l.head.as_str())
+    };
     for (i, line) in lines.iter().enumerate().filter(citing) {
         let keys = line.keys();
         // a name built from unknown text shows no shape of a key
@@ -1637,7 +1642,7 @@ pub fn relate(m: &mut Machine) {
                 if name.is_empty() || name.contains(char::is_whitespace) || !tried.insert(name.clone()) {
                     continue;
                 }
-                if line.head == "bibstyle" {
+                if line.head == TOOL_FILES[1] {
                     files.insert(name.clone());
                     m.occurrence_in(OccKind::BibStyle, name, None, line.span, &line.context);
                     continue;
@@ -1645,7 +1650,7 @@ pub fn relate(m: &mut Machine) {
                 // What BibTeX (`\bibdata`) or biber (`bcf:datasource`) reads names databases, found or not.
                 let found = crate::plugins::bib::resolve(&m.out, &name);
                 if name.ends_with(".bib")
-                    || line.head == "bibdata"
+                    || line.head == TOOL_FILES[0]
                     || line.elements.get(n).is_some_and(|e| e == DATASOURCE)
                     || found.is_some()
                 {

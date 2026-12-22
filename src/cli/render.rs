@@ -930,6 +930,14 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis) -> String {
         0 => String::new(),
         line => format!(" at {}:{line}", analysis.short_name(hit.at.file)),
     };
+    if let Some(crate::analysis::machine::Gap::Fatal(at)) = analysis.coverage().first() {
+        let at = format!("{}:{}:{}", analysis.short_name(at.file), at.line, at.col);
+        let verdict = match on_terminal() {
+            true => format!("{}{WARNING}incomplete: TeX stops at {at}{WARNING:#}\n", label(" · ")),
+            false => format!("{WARNING}incomplete: TeX's fatal stop at {at} ended the run{WARNING:#}\n"),
+        };
+        return verdict;
+    }
     let stop = analysis.limits.iter().find(|h| matches!(h.key, "seconds" | "memory"));
     let unread = analysis.facts.diagnostics.iter().filter(|d| d.code == "file-not-read").count();
     let cut: Vec<String> = analysis

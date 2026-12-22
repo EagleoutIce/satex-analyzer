@@ -258,6 +258,50 @@ impl LimitHit {
     }
 }
 
+/// Why a run's facts may lack something TeX would see, in the order a note names them.
+#[derive(Clone, Copy, Debug)]
+pub enum Gap<'a> {
+    /// TeX's fatal stop (tex.web § 93): neither TeX nor the run reads past it.
+    Fatal(Span),
+    /// A file left unread, a limit that cut a part, or every path dropped before the end.
+    Skipped(&'a Diagnostic),
+    /// `\includeonly` leaves parts out; their `.aux` stays.
+    IncludeOnly,
+    /// A budget stopped the run (the limit, when one was named).
+    Budget(Option<&'a LimitHit>),
+}
+
+impl Gap<'_> {
+    /// Whether the run did not get to the document's end.
+    fn ends(&self) -> bool {
+        match self {
+            Gap::Fatal(_) | Gap::Budget(_) => true,
+            Gap::Skipped(d) => d.code == "analysis-ended-early",
+            Gap::IncludeOnly => false,
+        }
+    }
+}
+
+/// [`Analysis::coverage`]: no gap = the run read the whole document to its end.
+#[derive(Debug)]
+pub struct Coverage<'a>(pub Vec<Gap<'a>>);
+
+impl<'a> Coverage<'a> {
+    /// Whether an absence in the facts is an absence in the document.
+    pub fn complete(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether the run's end state is the document's: no stop before the end.
+    pub fn ended(&self) -> bool {
+        !self.0.iter().any(Gap::ends)
+    }
+
+    pub fn first(&self) -> Option<Gap<'a>> {
+        self.0.first().copied()
+    }
+}
+
 /// Where the LaTeX2e kernel came from: the `latex.ltx` path, whether a [`Format`] cache was
 /// read, and how far interpretation got.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -874,6 +918,29 @@ impl Analysis {
     /// left the build's passes unsettled.
     pub fn stopped(&self) -> bool {
         self.exhausted || self.limits.iter().any(|l| matches!(l.key, "seconds" | "memory"))
+    }
+
+    /// Whether `\includeonly` selects parts (`\if@partsw` is not `\iffalse`).
+    pub fn includeonly(&self) -> bool {
+        self.interner.lookup("if@partsw").is_some_and(|sym| {
+            self.env.meaning(sym).prim() != Some(Primitive::If(crate::engine::builtins::Cond::False))
+        })
+    }
+
+    /// What the run read of the document: the one fact every claim that something is absent,
+    /// unused or never closed rests on.
+    pub fn coverage(&self) -> Coverage<'_> {
+        let mut gaps: Vec<Gap<'_>> = self.stopped.first().map(|&at| Gap::Fatal(at)).into_iter().collect();
+        let skipped = |d: &&Diagnostic| matches!(d.code, "file-not-read" | "analysis-ended-early" | "limit-reached");
+        gaps.extend(self.facts.diagnostics.iter().find(skipped).map(Gap::Skipped));
+        if self.includeonly() {
+            gaps.push(Gap::IncludeOnly);
+        }
+        if self.stopped() {
+            let budget = self.limits.iter().rfind(|l| matches!(l.key, "seconds" | "memory"));
+            gaps.push(Gap::Budget(budget.or_else(|| self.limits.last())));
+        }
+        Coverage(gaps)
     }
 
     /// Whether this run is `prior` apart from what its edited lines typeset: it took `prior`'s

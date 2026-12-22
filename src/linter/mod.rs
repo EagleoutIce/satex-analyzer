@@ -605,35 +605,35 @@ impl<'a> Report<'a> {
     /// The note for a finding that something is absent: when the run left part of the document unread, that
     /// part may hold it. `None` when everything was read.
     pub fn unread(&self, later: &str) -> Option<String> {
-        let unread = |d: &&crate::analysis::facts::Diagnostic| {
-            matches!(d.code, "file-not-read" | "analysis-ended-early" | "limit-reached")
-        };
-        if let Some(d) = self.analysis.facts.diagnostics.iter().find(unread) {
-            return Some(format!(" (it may be {later} later: at {}, {})", self.place(d.span), d.message));
-        }
-        if crate::linter::shared::includeonly(self.analysis) {
-            return Some(format!(" (it may be {later} in a part `\\includeonly` leaves out: its `.aux` stays)"));
-        }
-        // a budget (`limits.seconds`) stopped the run: what it did not reach, or a build pass not run (a label
-        // read back from the `.aux`), may hold it.
-        let limits = &self.analysis.limits;
-        let budget = limits.iter().rfind(|l| matches!(l.key, "seconds" | "memory"));
-        let hit = budget.or_else(|| self.analysis.exhausted.then(|| limits.last()).flatten())?;
-        if hit.key == crate::analysis::machine::PREFIX {
-            return Some(format!(" (it may be {later} later: the run goes on from {})", self.place(hit.at)));
-        }
-        Some(format!(
-            " (it may be {later} later: limits.{} = {} stopped the run at {})",
-            hit.key,
-            hit.shown(),
-            self.place(hit.at)
-        ))
+        self.gap_note(self.analysis.coverage().first()?, later)
     }
 
     /// The note for a finding about where the run ended (a mode, a category code, an open graphics state) when
-    /// a budget stopped it early: the unread part may close it. `None` when the run reached the end.
+    /// the run stopped before the end: the unread part may close it. `None` when the run reached the end.
     pub fn unended(&self, later: &str) -> Option<String> {
-        self.analysis.stopped().then(|| self.unread(later)).flatten()
+        let coverage = self.analysis.coverage();
+        (!coverage.ended()).then(|| coverage.first().and_then(|gap| self.gap_note(gap, later))).flatten()
+    }
+
+    fn gap_note(&self, gap: crate::analysis::machine::Gap, later: &str) -> Option<String> {
+        use crate::analysis::machine::Gap;
+        Some(match gap {
+            Gap::Fatal(at) => format!(" (TeX stops at {}: nothing after it is read)", self.place(at)),
+            Gap::Skipped(d) => format!(" (it may be {later} later: at {}, {})", self.place(d.span), d.message),
+            Gap::IncludeOnly => format!(" (it may be {later} in a part `\\includeonly` leaves out: its `.aux` stays)"),
+            Gap::Budget(hit) if hit?.key == crate::analysis::machine::PREFIX => {
+                format!(" (it may be {later} later: the run goes on from {})", self.place(hit?.at))
+            }
+            Gap::Budget(hit) => {
+                let hit = hit?;
+                format!(
+                    " (it may be {later} later: limits.{} = {} stopped the run at {})",
+                    hit.key,
+                    hit.shown(),
+                    self.place(hit.at)
+                )
+            }
+        })
     }
 
     /// A finding about where the run ended: a `precision` note if the run stopped early ([`Report::unended`]).

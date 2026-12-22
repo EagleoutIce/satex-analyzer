@@ -565,3 +565,37 @@ fn biber_without_validation_only_notes_missing_fields_and_reads_extended_names()
         said(&bl, "invalid-bibliography-field-value")
     );
 }
+
+/// Intuition: "no entry declares `k`" is a claim about the whole database. A faulty entry still
+/// names its key (BibTeX reads `@article{bad,` and then reports the fault), and the `\bibdata{e}`
+/// line `\bibliography{e}` writes names a file, never a citation, also when the job is called `e`
+/// too. Past a fault BibTeX may read other entries than satex, so a key missing there is no
+/// claim. Bug pinned: C066 plus false C035s for `bad` and the database `e`.
+#[test]
+fn a_faulty_database_declares_its_keys_and_names_no_citation() {
+    if !crate::support::installed() {
+        return;
+    }
+    let run = |name: &str, bib: &str| {
+        let dir = crate::support::tmp_root().join(format!("satex-bibdb-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // the job and the database share a name
+        let path = dir.join("e.tex");
+        let source = "\\documentclass{article}\n\\begin{document}\n\\cite{bad}\\cite{zzz}\n\\bibliographystyle{plain}\n\\bibliography{e}\n\\end{document}\n";
+        std::fs::write(&path, source).unwrap();
+        std::fs::write(dir.join("e.bib"), bib).unwrap();
+        let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+        let found = satex::linter::lint(&Machine::analyze(source, Some(&path), &cfg));
+        let _ = std::fs::remove_dir_all(&dir);
+        found
+    };
+    let found = run("faulty", "@article{bad,\n  author = {B}\n  title = {X}\n");
+    assert_eq!(keys(&found, "malformed-bibliography-entry"), ["bad"], "{found:#?}");
+    assert!(!found.iter().any(|r| r["code"] == "undefined-citation"), "{found:#?}");
+    // read whole, the database answers for `zzz` alone
+    let found = run("whole", "@article{bad,\n  author = {B},\n  title = {X}\n}\n");
+    let undefined: Vec<&str> =
+        found.iter().filter(|r| r["code"] == "undefined-citation").filter_map(|r| r["message"].as_str()).collect();
+    assert!(matches!(undefined[..], [m] if m.contains("`zzz`") && !m.contains("`e`")), "{undefined:?}");
+}

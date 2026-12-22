@@ -321,6 +321,29 @@ fn the_cli_verdict_names_where_the_run_gave_up() {
     assert!(!stdout.contains("complete: the run reached the end"), "{stdout}");
 }
 
+/// Intuition: TeX's fatal stop ends the run where it stands: what follows is read neither by TeX nor
+/// by the analysis, so the verdict names the stop and no finding concludes from what is absent.
+/// Bug pinned: pdflatex dies in `fontspec` (it needs XeTeX or LuaTeX), yet `satex lint` said
+/// "complete: the run reached the end" and offered to delete `\usepackage{fontspec}` as unused.
+#[test]
+fn a_fatal_stop_is_no_complete_run() {
+    if !crate::support::installed() {
+        return;
+    }
+    let doc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/early/fatal_package.tex");
+    let out = crate::support::satex()
+        .args(["lint", "--no-config", "--set", "cache.document=false", "-f"])
+        .arg(&doc)
+        .env("SATEX_CACHE", crate::support::test_cache())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let last = stdout.lines().last().unwrap_or_default();
+    // where the document's own input stood: `\usepackage` looked past its line for a `[date]`
+    assert!(last.starts_with("incomplete: TeX's fatal stop at fatal_package.tex:"), "{stdout}");
+    assert!(!stdout.contains("delete `\\usepackage{fontspec}`"), "{stdout}");
+}
+
 /// Intuition: an early finding the run could not check is still a finding: the full list at the
 /// end of `satex lint` keeps it, provisional, rather than dropping what stderr showed first.
 /// Bug pinned: a run a budget stopped printed early findings on stderr and none in its final list.

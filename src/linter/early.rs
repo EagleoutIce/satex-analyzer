@@ -294,10 +294,7 @@ pub fn retracted<'a>(early: &'a [Record], last: &[Record], run: &Analysis) -> Ve
     if run.stopped() {
         return Vec::new();
     }
-    let unread = |d: &crate::analysis::facts::Diagnostic| {
-        matches!(d.code, "file-not-read" | "analysis-ended-early" | "limit-reached")
-    };
-    let whole = !run.facts.diagnostics.iter().any(unread);
+    let whole = run.coverage().complete();
     let canonical = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
     let read: crate::fixed::HashSet<PathBuf> = run.file_names().iter().map(|p| canonical(p)).collect();
     let judged = |r: &Record| {

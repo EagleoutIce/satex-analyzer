@@ -706,7 +706,7 @@ fn includeonly_available<'a>(report: &mut Report<'a>) {
     let analysis = report.analysis;
     let preamble = analysis.preamble_cost.map_or(0, |(_, steps)| steps);
     let body = analysis.tex_steps().saturating_sub(preamble);
-    let only = analysis.interner.lookup("if@partsw").is_none() || crate::linter::shared::includeonly(analysis);
+    let only = analysis.interner.lookup("if@partsw").is_none() || analysis.includeonly();
     // An `\include`d part is read with an `.aux` file of its own (ltfiles.dtx).
     let stem = |f: &'a str| std::path::Path::new(f).file_stem().and_then(|s| s.to_str());
     let aux: BTreeSet<&str> =

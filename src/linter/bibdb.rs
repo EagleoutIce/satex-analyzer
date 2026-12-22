@@ -37,9 +37,10 @@ pub struct Constant {
     pub line: u32,
 }
 
-/// A database the run loads: its path, text, entries and constants.
+/// A database the run loads: its path, the call that first names it, text, entries and constants.
 pub struct Db {
     pub path: String,
+    pub at: Span,
     pub text: Rc<Text>,
     pub entries: Vec<Entry>,
     pub constants: Vec<Constant>,
@@ -50,6 +51,8 @@ pub struct Bib {
     pub loads: Vec<Load>,
     pub dbs: Vec<Db>,
     pub model: Model,
+    /// The database names the document gives that name no readable file.
+    pub unread: Vec<String>,
 }
 
 impl Bib {
@@ -57,7 +60,27 @@ impl Bib {
         let (loads, dbs) = databases(analysis, sources);
         let main = analysis.file_name(analysis.main_file).to_string();
         let model = if dbs.is_empty() { Model::default() } else { crate::plugins::bib::model::of(analysis, &main) };
-        Bib { loads, dbs, model }
+        let named = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Bibliography);
+        let read = |path: Option<String>| path.is_some_and(|p| dbs.iter().any(|d| d.path == p));
+        let resolved = |name: &str| crate::plugins::bib::resolve(analysis, name).map(|p| p.display().to_string());
+        let mut unread: Vec<String> = (loads.iter().filter(|l| !read(l.path.clone())).map(|l| l.name.clone()))
+            .chain(named.filter(|o| !read(resolved(&o.key))).map(|o| o.key.clone()))
+            .collect();
+        unread.dedup();
+        Bib { loads, dbs, model, unread }
+    }
+
+    /// Whether a database entry declares `key`, as the style's reader compares keys. A faulty entry
+    /// declares its key too (`malformed-bibliography-entry` reports the fault).
+    pub fn declares(&self, key: &str) -> bool {
+        entry(&self.dbs, &self.model, key).is_some()
+    }
+
+    /// A database not read whole: one not found, or one with a fault, past which the reader may see
+    /// other entries than satex. `None` when every database was read whole.
+    pub fn gap(&self) -> Option<&str> {
+        let faulty = self.dbs.iter().find(|d| d.entries.iter().any(|e| e.fault.is_some()));
+        self.unread.first().map(String::as_str).or(faulty.map(|d| d.path.as_str()))
     }
 }
 
@@ -118,12 +141,12 @@ pub fn databases(analysis: &Analysis, sources: &Sources) -> (Vec<Load>, Vec<Db>)
     }
     loads.sort_by_key(|l| (l.span, l.item));
     // the databases the run read, also through what the loading calls do not show (a `.bbl`'s `\bibdata`)
-    let mut paths: Vec<String> = loads.iter().filter_map(|l| l.path.clone()).collect();
+    let mut paths: Vec<(String, Span)> = loads.iter().filter_map(|l| Some((l.path.clone()?, l.span))).collect();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Bibliography) {
-        paths.extend(crate::plugins::bib::resolve(analysis, &o.key).map(|p| p.display().to_string()));
+        paths.extend(crate::plugins::bib::resolve(analysis, &o.key).map(|p| (p.display().to_string(), o.span)));
     }
     let mut dbs: Vec<Db> = Vec::new();
-    for path in paths {
+    for (path, at) in paths {
         if dbs.iter().any(|d| d.path == path) {
             continue;
         }
@@ -133,7 +156,7 @@ pub fn databases(analysis: &Analysis, sources: &Sources) -> (Vec<Load>, Vec<Db>)
             e.file = path.clone();
         }
         let constants = constants(text.body());
-        dbs.push(Db { path, text, entries, constants });
+        dbs.push(Db { path, at, text, entries, constants });
     }
     (loads, dbs)
 }
@@ -1318,8 +1341,13 @@ mod tests {
             }
         }
         let text = Rc::new(Text::new(bib.clone()));
-        let dbs =
-            [Db { path: "a.bib".into(), text, entries: crate::plugins::bib::entries(&bib), constants: Vec::new() }];
+        let dbs = [Db {
+            path: "a.bib".into(),
+            at: Span::default(),
+            text,
+            entries: crate::plugins::bib::entries(&bib),
+            constants: Vec::new(),
+        }];
         let all: Vec<&Entry> = dbs[0].entries.iter().collect();
         let mut naive = Vec::new();
         for (i, a) in all.iter().enumerate() {

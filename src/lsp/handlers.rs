@@ -3730,7 +3730,7 @@ pub fn early_findings(
 /// [`of_document`] for a whole run, and the parts one that missed the document's end never read:
 /// without them the findings there are would pass for all.
 fn shown(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
-    let lost = !analysis.facts.unread.is_empty() || analysis.stopped();
+    let lost = !analysis.facts.unread.is_empty() || !analysis.coverage().ended();
     let gap = |r: &Record| lost && r.get("code").and_then(Json::as_str) == Some("unread-document");
     let (gaps, rest): (Vec<Record>, Vec<Record>) = records.into_iter().partition(gap);
     let mut records = of_document(rest);

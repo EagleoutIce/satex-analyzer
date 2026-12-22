@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
 use crate::linter::fix::{Applicability, Fix};
@@ -158,54 +157,6 @@ fn bibtex_command_under_biblatex(report: &mut Report) {
     }
 }
 
-/// What declares a key: a `\bibitem` at a span, or a line of a database.
-enum Declared {
-    Item(Span),
-    Entry { file: String, line: u32, at: Span },
-}
-
-struct Bibliography {
-    declared: BTreeMap<String, Vec<Declared>>,
-    /// Whether every database a `\bibliography` names was read.
-    complete: bool,
-}
-
-fn bibliography(analysis: &Analysis) -> Bibliography {
-    let mut declared: BTreeMap<String, Vec<Declared>> = BTreeMap::new();
-    let mut complete = true;
-    let mut read = BTreeSet::new();
-    for occurrence in &analysis.facts.occurrences {
-        match occurrence.kind {
-            OccKind::BibItem => {
-                declared.entry(occurrence.key.clone()).or_default().push(Declared::Item(occurrence.span))
-            }
-            OccKind::Bibliography => {
-                let Some(path) = crate::plugins::bib::resolve(analysis, &occurrence.key) else {
-                    complete = false;
-                    continue;
-                };
-                if !read.insert(path.clone()) {
-                    continue;
-                }
-                let Ok(text) = crate::project::overlay::read_to_string(&path) else {
-                    complete = false;
-                    continue;
-                };
-                let file = path.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned());
-                for entry in crate::plugins::bib::entries(&text) {
-                    declared.entry(entry.key).or_default().push(Declared::Entry {
-                        file: file.clone(),
-                        line: entry.line,
-                        at: occurrence.span,
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-    Bibliography { declared, complete }
-}
-
 /// `\nocite{*}` cites every entry (btxdoc § 2.1).
 const EVERY_ENTRY: &str = "*";
 
@@ -219,17 +170,13 @@ fn undefined_citation(report: &mut Report) {
             None => report.add(span, &name, message, Some("name an entry, or drop the stray comma".to_string())),
         }
     }
-    let analysis = report.analysis;
-    let bibliography = bibliography(analysis);
-    // With no entry at all, every citation is undefined, as LaTeX warns;
-    // unless the entries may stand in what the run did not read.
-    if !bibliography.complete || bibliography.declared.is_empty() && report.unread("declared").is_some() {
-        return;
-    }
+    let (analysis, bib) = (report.analysis, report.bib());
+    let items: BTreeSet<&str> =
+        (analysis.facts.occurrences.iter()).filter(|o| o.kind == OccKind::BibItem).map(|o| o.key.as_str()).collect();
     // Every unknown key of one call, in one finding at that call.
     let mut missing: BTreeMap<Span, (Option<String>, Vec<String>)> = BTreeMap::new();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite && o.key != EVERY_ENTRY) {
-        if bibliography.declared.contains_key(&o.key) {
+        if items.contains(o.key.as_str()) || bib.declares(&o.key) {
             continue;
         }
         let (span, via) = report.site(o);
@@ -238,16 +185,29 @@ fn undefined_citation(report: &mut Report) {
             keys.push(o.key.clone());
         }
     }
-    let declared: Vec<String> = bibliography.declared.keys().cloned().collect();
+    // a database not read whole may declare them: no claim; a part the run did not read: a note
+    if bib.gap().is_some() {
+        return;
+    }
+    let gap = report.unread("declared");
+    let declared: Vec<String> = items
+        .iter()
+        .map(|k| k.to_string())
+        .chain(bib.dbs.iter().flat_map(|d| d.entries.iter().map(|e| e.key.clone())))
+        .collect();
     // a stub per key at the end of the first database
     let sources = report.edits().sources;
-    let first = crate::linter::bibdb::databases(analysis, sources).1.into_iter().next();
+    let first = bib.dbs.first();
     for (span, (via, keys)) in missing {
         let named = keys.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ");
         let (entry, key) = if keys.len() > 1 { ("entries", "keys") } else { ("an entry", "key") };
         let message = format!("no bibliography entry declares {named}{}", via.unwrap_or_default());
+        if let Some(note) = &gap {
+            report.add_imprecision(span, &keys.join(","), format!("{message}{note}"));
+            continue;
+        }
         let advice = format!("add {entry} {named}, or correct the {key}");
-        let stub = first.as_ref().filter(|db| sources.editable(analysis, &db.path)).map(|db| {
+        let stub = first.filter(|db| sources.editable(analysis, &db.path)).map(|db| {
             let end = db.text.end();
             let lead = if db.text.body().ends_with('\n') || db.text.body().is_empty() { "" } else { "\n" };
             let text: String = keys.iter().map(|k| format!("\n@misc{{{k},\n  title = {{TODO}}\n}}\n")).collect();
@@ -280,7 +240,7 @@ fn missing_bibliography(report: &mut Report) {
     let occurrences = &analysis.facts.occurrences;
     let Some(cite) = occurrences.iter().find(|o| o.kind == OccKind::Cite) else { return };
     if occurrences.iter().any(|o| matches!(o.kind, OccKind::BibItem | OccKind::Bibliography))
-        || !crate::linter::bibdb::databases(analysis, report.edits().sources).0.is_empty()
+        || !report.bib().loads.is_empty()
     {
         return;
     }
@@ -322,33 +282,30 @@ fn missing_bibliography(report: &mut Report) {
 }
 
 fn duplicate_bibliography_entry(report: &mut Report) {
-    let bibliography = bibliography(report.analysis);
-    // A `.bbl` repeats the database's entries as `\bibitem`s, so each kind
-    // is compared with its own.
-    for (key, sites) in &bibliography.declared {
-        let mut first_item = None;
-        let mut first_entry = None;
-        for site in sites {
-            let (span, message) = match site {
-                Declared::Item(span) => match first_item.replace(*span) {
-                    None => continue,
-                    Some(at) => {
-                        first_item = Some(at);
-                        (*span, format!("`{key}` is already declared by the `\\bibitem` at {}", report.place(at)))
-                    }
-                },
-                Declared::Entry { file, line, at } => {
-                    let here = format!("{file}:{line}");
-                    match first_entry.replace(here.clone()) {
-                        None => continue,
-                        Some(earlier) => {
-                            first_entry = Some(earlier.clone());
-                            (*at, format!("`{key}` at {here} is already declared at {earlier}"))
-                        }
-                    }
+    let analysis = report.analysis;
+    // A `.bbl` repeats the database's entries as `\\bibitem`s, so each kind is compared with its own.
+    let mut items: BTreeMap<&str, Span> = BTreeMap::new();
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::BibItem) {
+        match items.get(o.key.as_str()) {
+            None => _ = items.insert(&o.key, o.span),
+            Some(at) => {
+                let message = format!("`{}` is already declared by the `\\bibitem` at {}", o.key, report.place(*at));
+                report.add(o.span, &o.key, message, Some("rename or delete one of the two entries".into()));
+            }
+        }
+    }
+    let mut entries: BTreeMap<&str, String> = BTreeMap::new();
+    for db in &report.bib().dbs {
+        let file = std::path::Path::new(&db.path).file_name().map_or(db.path.clone(), |f| f.to_string_lossy().into());
+        for e in &db.entries {
+            let here = format!("{file}:{}", e.line);
+            match entries.get(e.key.as_str()) {
+                None => _ = entries.insert(&e.key, here),
+                Some(earlier) => {
+                    let message = format!("`{}` at {here} is already declared at {earlier}", e.key);
+                    report.add(db.at, &e.key, message, Some("rename or delete one of the two entries".into()));
                 }
-            };
-            report.add(span, key, message, Some("rename or delete one of the two entries".into()));
+            }
         }
     }
 }
