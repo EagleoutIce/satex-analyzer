@@ -555,3 +555,16 @@ fn a_number_of_several_values_types_them() {
     assert_eq!(typeset("edge-number", pre, body), ["A: ⟨0 or 1⟩.", "B: ⟨0 to 1999⟩.", "H: ⟨any number⟩."]);
     assert_eq!(satex::queries::query::typeset_verdict("A: ⟨0 or 1⟩.", "A: 1."), "covers");
 }
+
+/// Intuition: a text symbol's character is on the page whichever way the kernel reaches its slot. Once hyperref's
+/// encodings declare the symbol too, the kernel builds the name `\T1\textendash` from the document's token. Pins
+/// `AB, q.` for `A–B, “q”.` (pdflatex): the dash of every page range and the quotes of every title in a bibliography.
+#[test]
+fn a_text_symbol_reached_by_a_built_name_is_set() {
+    if !installed() {
+        return;
+    }
+    let body = "A\\textendash B, \\textquotedblleft q\\textquotedblright.";
+    let got = typeset("built-symbol", "\\usepackage[T1]{fontenc}\\usepackage{hyperref}", body);
+    assert_eq!(got, ["A–B, “q”."], "{got:?}");
+}

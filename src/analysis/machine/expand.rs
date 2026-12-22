@@ -91,11 +91,16 @@ impl<'a> Machine<'a> {
                         match self.env.value(sym).as_int().and_then(|c| u32::try_from(c).ok()) {
                             Some(c) => {
                                 // A name code built around the text (`\T1\textquotedbl` from the encoding it
-                                // chose) sets a character of the code's, not one the document wrote.
-                                match self.carried.foreign_names.contains(&(sym, span)) {
-                                    true => crate::analysis::observe::word_break(self),
-                                    false => self.note_char(c, span),
-                                }
+                                // chose) sets a character of the code's: it is set where the name was defined.
+                                let at = match self.carried.foreign_names.contains(&(sym, span)) {
+                                    true => {
+                                        let made = self.env.link_defs(sym).first().map(|n| n.index());
+                                        let made = made.and_then(|n| self.out.graph.vertices.get(n)).map(|v| v.span);
+                                        made.or_else(|| self.out.kernel_sites.get(&sym).copied()).unwrap_or_default()
+                                    }
+                                    false => span,
+                                };
+                                self.note_char(c, at);
                                 self.append_char(c)
                             }
                             None => self.append_item(crate::engine::mode::Item::Unknown),

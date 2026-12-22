@@ -177,6 +177,7 @@ lfs = partly({
   isfile = function(p) return libs.lfs.attributes(p, "mode") == "file" end,
   isdir = function(p) return libs.lfs.attributes(p, "mode") == "directory" end,
 }, "lfs")
+md5 = partly({ sum = libs.md5.sum }, "md5")
 unicode = { utf8 = partly({ char = utf8.char }), ascii = partly(), latin1 = partly(), grapheme = partly() }
 -- Status values are unknown; its functions fail.
 status = setmetatable({}, { __index = function(_, k)

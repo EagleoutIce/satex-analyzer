@@ -1136,8 +1136,15 @@ impl<'a> Machine<'a> {
         let cited: Vec<&crate::plugins::bib::Entry> = inherited.iter().collect();
         let loaded = |name: &str| analysis.facts.loads.iter().any(|l| l.name == name);
         // biblatex names its list in the `.bcf` it wrote.
-        let bcf = analysis.written.iter().find(|(name, _)| name.ends_with(".bcf")).and_then(|(_, t)| t.as_deref());
-        let list = loaded("biblatex").then(|| crate::plugins::bib::bcf_datalist(bcf));
+        // With BibTeX its control entry (`\jobname-blx.bib`) ends in the sorting that names the list.
+        let written =
+            |end: &str| analysis.written.iter().find(|(n, _)| n.ends_with(end)).and_then(|(_, t)| t.as_deref());
+        let bcf = written(".bcf");
+        let control =
+            written("-blx.bib").and_then(|t| t.split("options = {").nth(1)?.split('}').next()?.rsplit(':').next());
+        let control = control.map(|sorting| format!("{sorting}/global//global/global/global"));
+        let list =
+            loaded("biblatex").then(|| control.as_deref().map_or_else(|| crate::plugins::bib::bcf_datalist(bcf), Some));
         // A list not known: the last `.bbl` stays, or with none the file is any text.
         let Some(list) = list.map_or(Some(None), |l| l.map(Some)) else {
             if crate::project::overlay::holds(&at) {
@@ -1146,8 +1153,11 @@ impl<'a> Machine<'a> {
             return Some((at, Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY))));
         };
         let option = |key: &str| bcf?.split(&format!("<bcf:key>{key}</bcf:key>")).nth(1).map(str::trim_start);
-        let dates = option("labeldateparts").is_some_and(|v| v.starts_with("<bcf:value>1<"));
-        let style = crate::plugins::bib::Style { list, dates, natbib: loaded("natbib"), model };
+        let on = |key: &str| option(key).is_some_and(|v| v.starts_with("<bcf:value>1<"));
+        let number = |key: &str| option(key)?.strip_prefix("<bcf:value>")?.split('<').next()?.parse().ok();
+        let sort_names = number("maxsortnames").zip(number("minsortnames"));
+        let (dates, prefix, natbib) = (on("labeldateparts"), on("useprefix"), loaded("natbib"));
+        let style = crate::plugins::bib::Style { list, dates, natbib, sort_names, prefix, model };
         let text = crate::plugins::bib::virtual_bbl(&cited, &style);
         Some((at, Some(text)))
     }

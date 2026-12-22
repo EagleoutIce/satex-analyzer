@@ -381,6 +381,10 @@ pub struct Style<'a> {
     /// Whether biber gives label dates (the `.bcf`'s `labeldateparts`).
     pub dates: bool,
     pub natbib: bool,
+    /// biber's `maxsortnames` and `minsortnames`: a longer name list sorts by the first `min` names.
+    pub sort_names: Option<(usize, usize)>,
+    /// biber's `useprefix`: a name sorts under its `von` part.
+    pub prefix: bool,
     /// The `.bst`'s order and title case; a style not read sorts and changes nothing.
     pub model: model::Model,
 }
@@ -395,7 +399,7 @@ pub fn virtual_bbl(entries: &[&Entry], style: &Style) -> String {
             // biber's template names its keys, letter by letter: name, title, year (`d` descending), volume
             let template = list.split('/').next().unwrap_or_default();
             if template != "none" && template.chars().all(|c| "ntydv".contains(c)) {
-                entries.sort_by_cached_key(|e| biber_key(e, template));
+                entries.sort_by_cached_key(|e| biber_key(e, template, style));
             }
             biber_bbl(&entries, list, style.dates)
         }
@@ -428,6 +432,25 @@ fn name_key(e: &Entry) -> Option<String> {
     Some(who.iter().map(|(f, g)| format!("{}  {}", sortify(f), sortify(g))).collect::<Vec<_>>().join("   "))
 }
 
+/// What biber prints as `et al.` sorts after every name: its truncation mark.
+const TRUNCATED: char = '\u{10FFFD}';
+
+/// biber's name key: the names `style` leaves visible, a `von` part after its name unless
+/// the style sorts under it, and the truncation mark where names were left out.
+fn biber_name_key(e: &Entry, style: &Style) -> Option<String> {
+    let (who, more) = listed(field(e, &["author", "editor", "translator"])?);
+    let visible = style.sort_names.filter(|(max, _)| who.len() > *max).map_or(who.len(), |(_, min)| min);
+    let part = |(family, given): &(String, String)| {
+        let (von, last) = if style.prefix { ("", family.as_str()) } else { von(family) };
+        format!("{}  {}  {}", sortify(last), sortify(given), sortify(von))
+    };
+    let mut key = who.iter().take(visible).map(part).collect::<Vec<_>>().join("   ").trim_end().to_string();
+    if more || visible < who.len() {
+        key.push(TRUNCATED);
+    }
+    Some(key)
+}
+
 fn year_of(e: &Entry) -> String {
     field(e, &["year", "date"]).map(|y| y.chars().take(4).collect()).unwrap_or_default()
 }
@@ -443,12 +466,12 @@ fn bibtex_key(e: &Entry) -> String {
 }
 
 /// The sort key of biber's `template`: a name sorts by its title when the entry has none.
-fn biber_key(e: &Entry, template: &str) -> Vec<String> {
+fn biber_key(e: &Entry, template: &str, style: &Style) -> Vec<String> {
     let title = || sortify(field(e, &["sorttitle", "title"]).unwrap_or_default());
     let mut key: Vec<String> = Vec::new();
     for c in template.chars() {
         match c {
-            'n' => key.push(name_key(e).unwrap_or_else(title)),
+            'n' => key.push(biber_name_key(e, style).unwrap_or_else(title)),
             't' => key.push(title()),
             'y' => key.push(year_of(e)),
             'v' => key.push(format!("{:0>10}", field(e, &["volume"]).unwrap_or_default())),
@@ -516,12 +539,36 @@ pub(crate) fn names(value: &str) -> Vec<(String, String)> {
         .filter(|n| !n.is_empty())
         .map(|n| match top_split(n, ",").as_slice() {
             [last, first, ..] => (last.trim().to_string(), first.trim().to_string()),
-            _ => match top_split(n, " ").last().filter(|last| last.len() < n.len()) {
-                Some(last) => (last.to_string(), n[..n.len() - last.len()].trim().to_string()),
-                None => (n.to_string(), String::new()),
-            },
+            // `First von Last`: the family starts at the first lower-case word, else it is the last word
+            _ => {
+                let words = top_split(n, " ");
+                let last = words.last().map_or(0, |w| n.len() - w.len());
+                let at =
+                    words.iter().position(|w| lower(w)).map_or(last, |i| words[..i].iter().map(|w| w.len() + 1).sum());
+                (n[at.min(last)..].to_string(), n[..at.min(last)].trim().to_string())
+            }
         })
         .collect()
+}
+
+fn lower(word: &str) -> bool {
+    word.starts_with(char::is_lowercase)
+}
+
+/// A name list without BibTeX's `and others`, and whether it ended in one.
+fn listed(value: &str) -> (Vec<(String, String)>, bool) {
+    let mut who = names(value);
+    let more = who.last().is_some_and(|(f, g)| f == "others" && g.is_empty());
+    who.truncate(who.len() - usize::from(more));
+    (who, more)
+}
+
+/// A family name's `von` part and the rest: the words up to the last lower-case one before the last word.
+fn von(family: &str) -> (&str, &str) {
+    let words = top_split(family, " ");
+    let n = words[..words.len() - 1].iter().rposition(|w| lower(w)).map_or(0, |i| i + 1);
+    let at: usize = words[..n].iter().map(|w| w.len() + 1).sum();
+    (family[..at].trim_end(), &family[at..])
 }
 
 /// `text` split at each `sep` outside braces.
@@ -621,13 +668,14 @@ fn field<'a>(e: &'a Entry, names: &[&str]) -> Option<&'a str> {
 fn bibtex_bbl(entries: &[&Entry], style: &Style) -> String {
     let mut out = format!("\\begin{{thebibliography}}{{{}}}\n", "9".repeat(entries.len().to_string().len()));
     for e in entries {
-        let who = names(field(e, &["author", "editor"]).unwrap_or_default());
+        let (who, more) = listed(field(e, &["author", "editor"]).unwrap_or_default());
         let year = field(e, &["year", "date"]).map(|y| y.chars().take(4).collect::<String>()).unwrap_or_default();
         let author = who
             .iter()
             .map(|(l, f)| if f.is_empty() { l.clone() } else { format!("{f} {l}") })
             .collect::<Vec<_>>()
-            .join(", ");
+            .join(", ")
+            + if more { " et~al" } else { "" };
         if style.natbib {
             let last = who.first().map_or(e.key.as_str(), |(l, _)| l.as_str());
             out.push_str(&format!("\\bibitem[{}({year}){}]{{{}}}\n", safe(last), safe(last), e.key));
@@ -698,21 +746,32 @@ fn biber_bbl(entries: &[&Entry], list: &str, dates: bool) -> String {
         out.push_str(&format!("    \\entry{{{}}}{{{}}}{{}}{{}}\n", e.key, e.kind));
         let mut sortinit = String::new();
         for role in ["author", "editor", "translator"] {
-            let who = names(field(e, &[role]).unwrap_or_default());
+            let (who, more) = listed(field(e, &[role]).unwrap_or_default());
             if who.is_empty() {
                 continue;
+            }
+            // `and others`: biblatex prints its `et al.`
+            if more {
+                let label = if label_name(e) == Some(role) { "\n      \\true{morelabelname}" } else { "" };
+                out.push_str(&format!("      \\true{{more{role}}}{label}\n"));
             }
             out.push_str(&format!("      \\name{{{role}}}{{{}}}{{}}{{%\n", who.len()));
             for (family, given) in &who {
                 // biber's form: `J\bibinitperiod\bibinitdelim K\bibinitperiod`
-                let given_initials: Vec<String> = given.split_whitespace().map(initial).collect();
+                let initials =
+                    |part: &str| part.split_whitespace().map(initial).collect::<Vec<_>>().join("\\bibinitdelim ");
+                let (prefix, last) = von(family);
+                let prefix = match prefix {
+                    "" => String::new(),
+                    p => format!(",\n           prefix={{{}}},\n           prefixi={{{}}}", safe(p), initials(p)),
+                };
                 out.push_str(&format!(
-                    "        {{{{hash={}}}{{%\n           family={{{}}},\n           familyi={{{}}},\n           given={{{}}},\n           giveni={{{}}}}}}}%\n",
+                    "        {{{{hash={}}}{{%\n           family={{{}}},\n           familyi={{{}}},\n           given={{{}}},\n           giveni={{{}}}{prefix}}}}}%\n",
                     hash(&format!("{family},{given}")),
-                    safe(family),
-                    initial(family),
+                    safe(last),
+                    initial(last),
                     safe(given),
-                    given_initials.join("\\bibinitdelim ")
+                    initials(given)
                 ));
             }
             out.push_str("      }\n");
@@ -911,6 +970,38 @@ mod tests {
         let got = inherit(&db[0], &db, to);
         let want = [("title", "A"), ("booktitle", "T"), ("year", "1843")].map(|(n, v)| (n.to_string(), v.to_string()));
         assert_eq!(got.fields, want);
+    }
+
+    /// Intuition: biber sorts a list longer than `maxsortnames` by its first names alone and puts
+    /// it after every list that spells them out, and a `von` part does not decide the letter:
+    /// a citation's number is its place in this order.
+    #[test]
+    fn biber_sorts_cut_lists_last_and_von_names_under_the_family() {
+        let db = entries(
+            "@misc{cut, author = {Wa, Jo and Ku, Ty and Li, Li and Ze, An}}\n@misc{full, author = {Wa, Jo and Li, Li}}\n\
+             @misc{von, author = {Oe de Mo}}\n@misc{n, author = {Ni, Al}}\n@misc{more, author = {Wa, Jo and others}}",
+        );
+        let all: Vec<&Entry> = db.iter().collect();
+        let style = |sort_names, prefix| Style { list: Some("nty/global"), sort_names, prefix, ..Style::default() };
+        let order = |bbl: String| ["{von}", "{n}", "{full}", "{cut}", "{more}"].map(|k| bbl.find(k).unwrap());
+        let o = order(virtual_bbl(&all, &style(Some((3, 1)), false)));
+        assert!(o[0] < o[1] && o[1] < o[2] && o[2] < o[3] && o[2] < o[4], "{o:?}");
+        let o = order(virtual_bbl(&all, &style(None, true)));
+        assert!(o[1] < o[3] && o[3] < o[2] && o[0] < o[1], "{o:?}");
+    }
+
+    /// Intuition: `and others` is no person: biber hands over the names before it and a flag
+    /// that makes biblatex print its `et al.`, and a `von` part is a name part of its own.
+    #[test]
+    fn others_and_von_parts_reach_the_bbl_as_biber_writes_them() {
+        let db = entries("@misc{a, author = {Jane Doe and others}}\n@misc{b, author = {van der Roe, Pat}}");
+        let bbl = virtual_bbl(&[&db[0], &db[1]], &Style { list: Some("nty/global"), ..Style::default() });
+        assert!(bbl.contains("\\true{moreauthor}\n      \\true{morelabelname}\n      \\name{author}{1}"), "{bbl}");
+        assert!(!bbl.contains("others"), "{bbl}");
+        assert!(bbl.contains("family={Roe}") && bbl.contains("prefix={van der}"), "{bbl}");
+        assert!(bbl.contains("prefixi={v\\bibinitperiod\\bibinitdelim d\\bibinitperiod}"), "{bbl}");
+        assert_eq!(names("Oe de Mo"), [("de Mo".to_string(), "Oe".to_string())]);
+        assert!(virtual_bbl(&[&db[0]], &Style::default()).contains("Jane Doe et~al."));
     }
 
     /// Intuition: a sorting style orders by names, year, then title without its article; biber's

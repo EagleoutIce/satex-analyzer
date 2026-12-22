@@ -203,6 +203,37 @@ fn a_test_of_an_unknown_value_is_unknown() {
     }
 }
 
+/// Intuition: a program the run called may have made any file, so whether a file not on disk
+/// is there is not known, to Lua as to `\openin`. Pins `kpse.find_file` answering nil for
+/// sure: the `else` arm ran as the only one.
+#[test]
+fn a_file_a_program_may_have_written_is_not_surely_missing() {
+    let run = |before: &str| {
+        let source = format!(
+            "\\catcode`\\{{=1 \\catcode`\\}}=2 {before}\\directlua{{if kpse.find_file('no-such-file.tex') then tex.print('\\string\\\\gdef\\string\\\\a{{}}') else tex.print('\\string\\\\gdef\\string\\\\b{{}}') end}}"
+        );
+        let shell = Some(satex::project::config::ShellEscape::Full);
+        let (engine, kernel) = (Some(Engine::LuaTeX), Some(Kernel::None));
+        let cfg = Config { engine, kernel, shell_escape: shell, ..crate::support::config() };
+        Machine::analyze(&source, None, &cfg)
+    };
+    let analysis = run("");
+    assert!(undefined(&analysis, "a") && defined(&analysis, "b"));
+    let analysis = run("\\immediate\\write18{make-files}");
+    assert!(!defined(&analysis, "b"), "the program may have made the file");
+}
+
+/// Intuition: pdftexcmds makes `\pdfmdfivesum` of `md5.sum` under LuaTeX, and biblatex
+/// compares the `.bbl`'s sum with the last run's. Unknown, the comparison was undecided at
+/// every `\begin{document}`. Pins the digest of `a`: 16 bytes, the first `0C`.
+#[test]
+fn md5_sums() {
+    let analysis = primitives(
+        r"\directlua{local s = md5.sum('a') if string.len(s) == 16 and string.byte(s) == 12 then tex.print('\string\\def\string\\a{}') end}",
+    );
+    assert!(defined(&analysis, "a"));
+}
+
 #[test]
 fn a_library_function_satex_lacks_is_not_an_error_pcall_catches() {
     // `node.new` exists in LuaTeX; `pcall` must not take the error branch.

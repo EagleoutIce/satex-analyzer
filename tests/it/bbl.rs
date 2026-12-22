@@ -3,10 +3,16 @@
 
 /// The paragraphs `satex query typeset` shows for `doc` beside `refs.bib` = `bib`, spaces collapsed.
 fn typeset(tag: &str, doc: &str, bib: &str) -> Vec<String> {
+    typeset_under("pdftex", tag, doc, bib)
+}
+
+/// [`typeset`] as `engine` sets it.
+fn typeset_under(engine: &str, tag: &str, doc: &str, bib: &str) -> Vec<String> {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-bbl-{tag}")));
     std::fs::write(dir.join("main.tex"), doc).unwrap();
     std::fs::write(dir.join("refs.bib"), bib).unwrap();
-    let args = ["query", "typeset", "--format", "json", "-f", "main.tex"];
+    let engine = format!("engine={engine}");
+    let args = ["query", "typeset", "--format", "json", "--set", &engine, "-f", "main.tex"];
     let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
     let paragraphs = rows.iter().filter(|r| r["kind"] == "paragraph");
@@ -99,4 +105,80 @@ fn a_crossref_child_inherits_its_parents_fields() {
     let got = typeset("crossref-biber", &biber("\\cite{a}", "numeric"), CROSSREF);
     let want = "[1] Ada Lovelace. “Notes on Engines”. In: Proc Engines. Ed. by Charles Babbage. Analytical Press, 1843, pp. 1–9.";
     assert_eq!(got[2], want, "{got:?}");
+}
+
+/// Intuition: a numeric citation's number is the entry's place in biber's order. A list longer
+/// than `maxbibnames` sorts by its first name alone and after every list that spells it out, and
+/// a `von` part does not decide the letter. Pins `[3] [4] [1] [2]`: the cut list before the
+/// full one, `de Mo` under `d`.
+#[test]
+fn a_citation_number_follows_bibers_name_order() {
+    if !crate::support::installed() {
+        return;
+    }
+    let bib = "@misc{cut, author={Wa, Jo and Ku, Ty and Li, Li and Ze, An}, title={A}, year={2021}}\n\
+               @misc{full, author={Wa, Jo and Li, Li and Ze, An}, title={B}, year={2020}}\n\
+               @misc{von, author={Oe de Mo}, title={C}, year={2000}}\n\
+               @misc{n, author={Al Ni}, title={D}, year={2000}}\n";
+    let got = typeset("biber-order", &biber("\\cite{cut} \\cite{full} \\cite{von} \\cite{n}", "numeric"), bib);
+    assert_eq!(got[0], "[4] [3] [1] [2].", "{got:?}");
+    assert!(got[2].starts_with("[1] Oe de Mo."), "{got:?}");
+}
+
+/// Intuition: `and others` is no author: biblatex prints its `et al.` for it, in the citation
+/// and in the list. Pins `Doe and others`.
+#[test]
+fn and_others_is_et_al() {
+    if !crate::support::installed() {
+        return;
+    }
+    let bib = "@misc{a, author={Jane Doe and others}, title={Filler}, year={2020}}\n";
+    let got = typeset("others", &biber("\\citeauthor{a} \\cite{a}", "numeric"), bib);
+    assert_eq!(got[0], "Doe et al. [1].", "{got:?}");
+    assert_eq!(got[2], "[1] Jane Doe et al. Filler. 2020.", "{got:?}");
+}
+
+/// Intuition: with BibTeX as backend biblatex writes no `.bcf`: the sorting that names the list
+/// the document asks for stands in its control entry. Pins the bare keys `b and a` of a list
+/// named after the default sorting, which a `sorting=none` document never reads.
+#[test]
+fn the_bibtex_backends_list_is_the_one_the_document_reads() {
+    if !crate::support::installed() {
+        return;
+    }
+    let bib = "@misc{a, author={Al Ni}, title={A}, year={2000}}\n@misc{b, author={Bo Zed}, title={B}, year={2001}}\n";
+    let doc = biber("\\cite{b} and \\cite{a}", "numeric,sorting=none").replace("backend=biber", "backend=bibtex");
+    let got = typeset("blx-control", &doc, bib);
+    assert_eq!(got[0], "[1] and [2].", "{got:?}");
+    assert!(got[2].starts_with("[1] Bo Zed."), "{got:?}");
+}
+
+/// Intuition: the `.bbl` is a file of the build, which satex makes and holds in memory. Under
+/// LuaTeX the kernel asks Lua whether a file is there (`\IfFileExists` is `kpse.find_file`,
+/// then `lfs.attributes`), and Lua must see the files the run sees. Pins a disk-only answer:
+/// biblatex found no `.bbl`, so every citation printed its key, `[knuth]`, as sure text, and
+/// the bibliography was gone. lualatex and biber give what pdflatex gives.
+#[test]
+fn a_build_file_is_there_for_lua_too() {
+    if !crate::support::installed() {
+        return;
+    }
+    let doc = biber(r"\cite{lamport} \cite{knuth} \IfFileExists{\jobname.bbl}{there}{absent}", "numeric");
+    let got = typeset_under("luatex", "lua-build-file", &doc, THREE);
+    assert_eq!(got[0], "[2] [1] there.", "{got:?}");
+    assert!(got.iter().any(|p| p.starts_with("[1] Donald Knuth. The TeXbook.")), "{got:?}");
+}
+
+/// Intuition: the `.aux` and `.toc` of the last run are build files as the `.bbl` is, and
+/// LaTeX reads each only if `\IfFileExists` finds it. Pins every reference of a LuaLaTeX
+/// document set as a sure `??` and its table of contents left empty.
+#[test]
+fn the_last_runs_files_are_there_for_lua_too() {
+    if !crate::support::installed() {
+        return;
+    }
+    let doc = "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\section{First}\\label{a}\nSee \\ref{b}.\n\\section{Second}\\label{b}\nSee \\ref{a}.\n\\end{document}\n";
+    let got = typeset_under("luatex", "lua-aux", doc, "");
+    assert!(got.iter().any(|p| p == "See 2.") && got.iter().any(|p| p == "See 1."), "{got:?}");
+    assert!(got.iter().any(|p| p.starts_with("1First")), "the contents: {got:?}");
 }

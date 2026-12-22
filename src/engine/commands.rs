@@ -3488,30 +3488,44 @@ impl Machine<'_> {
         self.resolver_mut().resolve(name, crate::engine::builtins::LoadKind::Input, &base)
     }
 
-    /// The bytes of the file the engine finds by `name`: what this run wrote
-    /// to it, else what is on disk. `Some(None)` when there is none, `None`
-    /// when the run wrote it with what it holds unknown.
-    pub(crate) fn input_bytes(&mut self, name: &str) -> Option<Option<Vec<u8>>> {
-        match (self.written_text(name), self.locate_input(name)) {
-            (Some(Some(text)), _) => Some(Some(crate::engine::source::encode(&text).into_owned())),
-            (_, Some(path)) => {
-                if self.out.facts.found.len() < self.cfg.limits.facts {
+    /// The file the engine finds by `name`, noted as looked for. `Some(None)` when there is
+    /// none, `None` when the run may have written one. Not for a file the run surely wrote.
+    pub(crate) fn find_input(&mut self, name: &str) -> Option<Option<std::path::PathBuf>> {
+        let facts = self.cfg.limits.facts;
+        match self.locate_input(name) {
+            Some(path) => {
+                if self.out.facts.found.len() < facts {
                     self.out.facts.found.insert(path.display().to_string());
                 }
-                self.out.facts.raw_read.insert(path.display().to_string());
-                // read for its bytes (`\pdfmdfivesum file`, `\pdffilesize`): a package cache stamps it
-                self.note_opened(&path.display().to_string());
-                Some(crate::project::overlay::read_bytes(&path).ok())
+                Some(Some(path))
             }
-            (Some(None), None) => None,
-            (None, None) => {
+            None if self.written_text(name).is_some() => None,
+            None => {
                 // what an installation that has it would read (`\IfFileExists`)
-                if !name.trim().is_empty() && self.out.facts.absent.len() < self.cfg.limits.facts {
+                if !name.trim().is_empty() && self.out.facts.absent.len() < facts {
                     self.out.facts.absent.insert(name.trim().to_string());
                 }
                 Some(None)
             }
         }
+    }
+
+    /// The bytes of the file the engine finds by `name`: what this run wrote
+    /// to it, else what is on disk. `Some(None)` when there is none, `None`
+    /// when the run wrote it with what it holds unknown.
+    pub(crate) fn input_bytes(&mut self, name: &str) -> Option<Option<Vec<u8>>> {
+        if let Some(Some(text)) = self.written_text(name) {
+            return Some(Some(crate::engine::source::encode(&text).into_owned()));
+        }
+        let path = self.find_input(name)?;
+        Some(path.and_then(|path| self.read_for_bytes(&path).ok()))
+    }
+
+    /// A file read for its bytes (`\pdfmdfivesum file`, `\pdffilesize`): a package cache stamps it.
+    pub(crate) fn read_for_bytes(&mut self, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+        self.out.facts.raw_read.insert(path.display().to_string());
+        self.note_opened(&path.display().to_string());
+        crate::project::overlay::read_bytes(path)
     }
 
     /// For a file of the project found by `name`, whether it is empty (1) or not (2)

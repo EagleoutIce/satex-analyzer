@@ -173,11 +173,21 @@ pub fn sized(path: &Path) -> u64 {
 /// The digits stand through most edits, so a macro taking the size apart char by char (l3file's
 /// `\tl_if_blank:nF`) reads one known length.
 fn presence(path: &Path) -> u64 {
-    let class = |len: u64| 1 + u64::from(len.checked_ilog10().map_or(0, |d| d + 1));
+    held_len(path).map_or(0, |len| 1 + u64::from(len.checked_ilog10().map_or(0, |d| d + 1)))
+}
+
+/// The bytes of the file a run finds at `path`, the overlay's before the disk's. None: no file.
+fn held_len(path: &Path) -> Option<u64> {
     match text(path) {
-        Some(text) => class(text.len() as u64),
-        None => std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).map_or(0, |m| class(m.len())),
+        Some(text) => Some(text.len() as u64),
+        None => std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).map(|m| m.len()),
     }
+}
+
+/// [`held_len`] for a run that asks the size itself (`lfs.attributes`): it holds while the text does.
+pub fn len(path: &Path) -> Option<u64> {
+    noted(path);
+    held_len(path)
 }
 
 /// What `path` holds now, as a hash: the overlay's text, else the file's bytes, else missing.

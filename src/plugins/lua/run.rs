@@ -1,8 +1,8 @@
 //! LuaTeX's Lua (LuaTeX manual, "Lua general"): one Lua 5.3 state per run, in which `\directlua` chunks, the modules
 //! they `require` and the functions `token.set_lua` names run for real. The engine's libraries (`token`, `tex`, `texio`,
-//! `kpse`, `lfs`, `status`, `lua`, `callback`, `unicode`) are Rust over the machine; `string`, `table`, `math`, `utf8`
-//! and `coroutine` are stock. No `io`, `os` or `debug`, and no file access beyond kpathsea lookups, `lfs.attributes`
-//! and module loading.
+//! `kpse`, `lfs`, `md5`, `status`, `lua`, `callback`, `unicode`) are Rust over the machine; `string`, `table`, `math`,
+//! `utf8` and `coroutine` are stock. No `io`, `os` or `debug`, and no file access beyond kpathsea lookups,
+//! `lfs.attributes` and module loading: each of a file as the run finds it, a build file too.
 //!
 //! What satex cannot answer (an unimplemented library field, a register of unknown value, a global an unfinished earlier
 //! run may lack) fails the run when it is read, `pcall` included, so no unknown value reaches a test. The TeX side reads
@@ -317,6 +317,7 @@ const OPS: &[(&str, Op)] = &[
     ("status.safer_option", safer_option),
     ("status.filename", filename),
     ("lfs.attributes", attributes),
+    ("md5.sum", md5_sum),
 ];
 
 fn op(name: &str) -> usize {
@@ -1636,25 +1637,37 @@ fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
         return ret(lua, crate::engine::source::as_written(&whole).into_owned());
     }
     let base = run.m.base().to_path_buf();
-    let path = run.m.resolver_mut().resolve(&name, kind, &base);
+    // An input is the file TeX finds by that name, a build file too; one the run may have written is not known.
+    let path = match kind {
+        LoadKind::Lua => run.m.resolver_mut().resolve(&name, kind, &base),
+        _ => known(lua, run.m.find_input(&name))?,
+    };
     ret(lua, path.map(|p| p.strip_prefix(&base).unwrap_or(&p).display().to_string()))
 }
 
 /// `lfs.attributes(path [, name])`: size, modification time and mode.
 fn attributes<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
-    let (size, modified, mode) = match run.borrow().m.written_entry(&name) {
+    let written = run.borrow().m.written_entry(&name);
+    let (size, modified, mode) = match written {
         // a file this run wrote, as `whole` names it: satex writes none to the disk
         Some((whole, text)) if whole == name.strip_prefix("./").unwrap_or(&name) => {
             (text.and_then(|t| i64::try_from(crate::engine::source::as_written(&t).len()).ok()), None, "file")
         }
         _ => {
             let path = run.borrow().m.base().join(&name);
-            let Ok(meta) = std::fs::metadata(&path) else { return ret(lua, LV::Nil) };
-            let modified = (meta.modified().ok())
+            // The file as the run reads it: a build file, or one under edit, is the overlay's, at no time known.
+            let held = crate::project::overlay::len(&path);
+            let meta = (!crate::project::overlay::holds(&path)).then(|| std::fs::metadata(&path).ok()).flatten();
+            if held.is_none() && meta.is_none() {
+                return ret(lua, LV::Nil);
+            }
+            run.borrow_mut().m.note_opened(&path.display().to_string());
+            let modified = (meta.as_ref().and_then(|m| m.modified().ok()))
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .and_then(|d| i64::try_from(d.as_secs()).ok());
-            (i64::try_from(meta.len()).ok(), modified, if meta.is_dir() { "directory" } else { "file" })
+            let size = held.or(meta.as_ref().map(std::fs::Metadata::len)).and_then(|n| i64::try_from(n).ok());
+            (size, modified, if held.is_some() { "file" } else { "directory" })
         }
     };
     match arg(&args, 1) {
@@ -1672,6 +1685,12 @@ fn attributes<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
             _ => unknown(lua),
         },
     }
+}
+
+/// `md5.sum(text)`: the digest's 16 bytes (LuaTeX manual, "Lua modules"), what pdftexcmds makes `\pdfmdfivesum` of.
+fn md5_sum<'r, 'a>(_: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let LV::String(text) = arg(&args, 0) else { return unknown(lua) };
+    ret(lua, lua.create_string(<md5::Md5 as md5::Digest>::digest(text.as_bytes()))?)
 }
 
 /// The bytes of a file the resolver finds, for the read-only `io.open`:
@@ -1696,14 +1715,14 @@ fn read_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
             .resolver_mut()
             .resolve(file, LoadKind::Input, &base)
             .filter(|found| found.canonicalize().ok() == given.canonicalize().ok()),
-        _ => run.m.resolver_mut().resolve(&name, LoadKind::Input, &base),
+        _ => known(lua, run.m.find_input(&name))?,
     };
     let Some(path) = path else { return ret(lua, (LV::Nil, format!("{name}: No such file or directory"))) };
-    match std::fs::metadata(&path) {
-        Ok(meta) if meta.len() <= run.m.cfg.lua.memory.as_u64() / 4 => {}
+    match crate::project::overlay::len(&path) {
+        Some(len) if len <= run.m.cfg.lua.memory.as_u64() / 4 => {}
         _ => return unknown(lua),
     }
-    match crate::project::overlay::read_bytes(path.as_ref()) {
+    match run.m.read_for_bytes(&path) {
         Ok(bytes) => ret(lua, lua.create_string(bytes)?),
         Err(_) => unknown(lua),
     }
