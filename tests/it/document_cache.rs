@@ -285,6 +285,40 @@ fn a_changed_input_is_read_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Intuition: a file's date is read like its text, so a stored run stands only while the date does. A
+/// `touch` changes no byte and still turns epstopdf's "is the EPS newer" around. Bug this guards: dates were
+/// unknown to keep content-keyed caches sound, now they are read and the caches key on them.
+#[test]
+fn a_touched_file_whose_date_was_read_is_read_again() {
+    if !installed() {
+        return;
+    }
+    let dir = project("dated");
+    let cfg = config(&dir);
+    let doc = dir.join("doc.tex");
+    let source = "\\documentclass{article}\\begin{document}\
+        \\ifnum\\pdfstrcmp{\\pdffilemoddate{a.eps}}{\\pdffilemoddate{b.pdf}}>0 \\def\\newer{}\\else\\def\\older{}\\fi\
+        \\end{document}\n";
+    let defined = |a: &Analysis, name: &str| a.facts.defs.iter().any(|d| a.interner.name(d.name) == name);
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    let now = std::time::SystemTime::now();
+    let at = |file: &str, time| {
+        std::fs::File::options().write(true).open(dir.join(file)).unwrap().set_modified(time).unwrap();
+    };
+    for file in ["a.eps", "b.pdf"] {
+        std::fs::write(dir.join(file), "%!\n").expect(file);
+    }
+    at("a.eps", now - 3 * day);
+    at("b.pdf", now - 2 * day);
+    assert!(defined(&analyze(&doc, source, &cfg), "older"));
+    let again = analyze(&doc, source, &cfg);
+    assert!(served(&again) && defined(&again, "older"));
+    at("a.eps", now - day);
+    let touched = analyze(&doc, source, &cfg);
+    assert!(!served(&touched) && defined(&touched, "newer") && !defined(&touched, "older"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Intuition: l3file takes `\pdffilesize` apart token by token (`\tl_if_blank:nF`), so the run must
 /// know how long a project file's size is. It knows the digit count and no more: an edit changing the
 /// digits is read again, and typing in the file keeps what looked for it standing. Bug pinned: the

@@ -87,6 +87,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `feat` **Open at the end.** The new `open-at-end` rule notes groups and conditionals that `\end` finds still open.
 - `fix` **Docstrip products.** The editor checks the files a `.dtx` makes as `satex lint` does, and names the ones no run reads.
 - `fix` **Reference wrappers.** Rules find references, labels and files by what the run read, so wrappers count, and `conventions.ties.learned` is set.
+- `fix` **File dates.** `\pdffilemoddate` gives a file's real date, so an EPS with an up-to-date PDF no longer raises "Division by 0".
 
 ### Editors
 

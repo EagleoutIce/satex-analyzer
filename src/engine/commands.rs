@@ -3295,6 +3295,16 @@ impl Machine<'_> {
                     let id = format!("0.0.0.{}", std::hash::Hasher::finish(&hash));
                     return if class == 1 { self.text_tokens("0", span) } else { self.digits_of(size, &id, span) };
                 }
+                // A file on disk the run did not write has a time: read, as its bytes are for the size.
+                if let (C::FileModDate, Some(n)) = (convert, name.as_deref())
+                    && self.written_text(n).is_none()
+                    && let Some(Some(path)) = self.find_input(n)
+                {
+                    return match self.file_date(&path) {
+                        Some(date) => self.text_tokens(&date, span),
+                        None => self.unknown_pdf_date(span),
+                    };
+                }
                 let bytes = name.and_then(|name| self.input_bytes(&name));
                 match (convert, bytes) {
                     // A file the run made with what it holds unknown.
@@ -3304,9 +3314,8 @@ impl Machine<'_> {
                     }
                     (_, Some(None)) => Some(String::new()),
                     (C::FileSize, Some(Some(b))) => Some(b.len().to_string()),
-                    // The date of a file that exists: its time is not
-                    // read, its form is known (unknown text instead lets a
-                    // parse of it run past its end).
+                    // The date of a file the run wrote: its form is known (unknown text
+                    // instead lets a parse of it run past its end).
                     _ => return self.unknown_pdf_date(span),
                 }
             }

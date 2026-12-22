@@ -39,6 +39,9 @@ pub struct Read {
     /// Whether only the overlay counts: a file of the build, whose copy
     /// an engine left on disk is not the run's ([`probed_own`]).
     pub own: bool,
+    /// Whether only its time was asked ([`dated`]): `print` is that time.
+    #[serde(default)]
+    pub dated: bool,
     /// Its [`fingerprint`], or whether it was there.
     pub print: u64,
 }
@@ -46,12 +49,13 @@ pub struct Read {
 impl Read {
     /// The file at `path` as it is now, there or not.
     pub fn of(path: &Path) -> Read {
-        Read { path: path.to_path_buf(), probe: false, own: false, print: fingerprint(path) }
+        Read { path: path.to_path_buf(), probe: false, own: false, dated: false, print: fingerprint(path) }
     }
 
     /// What a run finds of the file now.
     fn found(&self) -> u64 {
         match (self.own, self.probe) {
+            _ if self.dated => stamp_of(modified(&self.path)),
             (true, _) => own_presence(&self.path),
             (_, true) => presence(&self.path),
             _ => fingerprint(&self.path),
@@ -144,8 +148,12 @@ pub fn aside<T>(f: impl FnOnce() -> T) -> T {
 }
 
 fn push(path: &Path, probe: bool, own: bool, print: impl FnOnce() -> u64) {
+    push_kind(path, probe, own, false, print)
+}
+
+fn push_kind(path: &Path, probe: bool, own: bool, dated: bool, print: impl FnOnce() -> u64) {
     let print = std::cell::LazyCell::new(print);
-    let read = || Read { path: path.to_path_buf(), probe, own, print: *print };
+    let read = || Read { path: path.to_path_buf(), probe, own, dated, print: *print };
     if LOG.with_borrow_mut(|log| log.as_mut().map(|l| l.push(read()))).is_some() && (own || holds(path)) {
         OWN.set(true);
     }
@@ -190,6 +198,22 @@ pub fn probed(path: &Path) {
 pub fn sized(path: &Path) -> u64 {
     probed(path);
     presence(path)
+}
+
+/// When the file on disk at `path` was last written, noted as asked (`\pdffilemoddate`). None for no file
+/// and for one the overlay holds: text under edit has no time yet.
+pub fn dated(path: &Path) -> Option<std::time::SystemTime> {
+    push_kind(path, true, false, true, || stamp_of(modified(path)));
+    modified(path)
+}
+
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    (!holds(path)).then(|| std::fs::metadata(path).ok()?.modified().ok()).flatten()
+}
+
+/// A file's time as a cache stamp: 0 for none.
+pub fn stamp_of(time: Option<std::time::SystemTime>) -> u64 {
+    time.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64 | 1)
 }
 
 /// What a run that only looks for `path` sees: 0 not there, 1 empty, else 1 + the digits of its size.

@@ -1280,6 +1280,17 @@ struct Rest {
 /// Ends the path of a file a recording asked only the size class of ([`Machine::note_sized`]):
 /// its stamp is that class, any other's the hash of its content.
 const ONLY_SIZE: char = '\0';
+/// Likewise for one asked only its time ([`Machine::note_dated`]): its stamp is that time.
+const ONLY_DATE: char = '\u{1}';
+
+/// The stamp of a path a recording noted: of what it asked of the file.
+fn stamp_asked(path: &str) -> Option<u64> {
+    use crate::project::overlay::{dated, sized, stamp_of};
+    match path.strip_suffix(ONLY_SIZE) {
+        Some(path) => Some(sized(Path::new(path))),
+        None => path.strip_suffix(ONLY_DATE).map(|path| stamp_of(dated(Path::new(path)))),
+    }
+}
 
 /// A package being recorded.
 #[derive(Clone)]
@@ -3064,8 +3075,8 @@ impl Machine<'_> {
         let roots = self.cache_roots();
         for (path, hash) in &node.stamps {
             let path = roots.decode(path);
-            let same = match path.strip_suffix(ONLY_SIZE) {
-                Some(path) => crate::project::overlay::sized(Path::new(path)) == *hash,
+            let same = match stamp_asked(&path) {
+                Some(now) => now == *hash,
                 None => crate::caches::format::content_hash(Path::new(&path)) == Some(*hash),
             };
             if !same {
@@ -4463,6 +4474,11 @@ impl Machine<'_> {
         self.note_opened(&format!("{path}{ONLY_SIZE}"));
     }
 
+    /// The recording asked when the file was last written, and nothing else of it.
+    pub(crate) fn note_dated(&mut self, path: &str) {
+        self.note_opened(&format!("{path}{ONLY_DATE}"));
+    }
+
     /// File opened during recording: part of segment dependency.
     pub(crate) fn note_opened(&mut self, path: &str) {
         if let Some(rec) = self.package_capture.as_mut() {
@@ -5344,8 +5360,8 @@ impl Machine<'_> {
             if path.starts_with('<') || !seen.insert(path.clone()) {
                 continue;
             }
-            if let Some(sized) = path.strip_suffix(ONLY_SIZE) {
-                stamps.push((roots.encode(&path), crate::project::overlay::sized(Path::new(sized))));
+            if let Some(asked) = stamp_asked(&path) {
+                stamps.push((roots.encode(&path), asked));
                 continue;
             }
             // changed while the run read it: the reads are of the old text, the hash of the new one

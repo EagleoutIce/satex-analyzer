@@ -375,6 +375,31 @@ fn a_shell_escape_conversion_makes_its_output_file() {
     }
 }
 
+/// Intuition: epstopdf converts an EPS again only when it is newer than its PDF, which it asks of
+/// `\pdffilemoddate`. Bug pinned: every file's date was unknown, so each `\includegraphics` of an EPS took both
+/// arms and raised the errors of a conversion nobody ran. A file the run wrote itself has no date to read.
+#[test]
+fn the_newer_of_two_files_is_known_by_their_dates() {
+    let probe = "\\ifnum\\pdfstrcmp{\\pdffilemoddate{a.eps}}{\\pdffilemoddate{b.pdf}}>0 \\def\\newer{}\\else\\def\\older{}\\fi\n";
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    let now = std::time::SystemTime::now();
+    for (name, eps_at, newer) in [("newer", now - day, true), ("older", now - 3 * day, false)] {
+        let dir = crate::support::scratch_dir(
+            std::env::temp_dir().join(format!("satex-dated-{name}-{}", std::process::id())),
+        );
+        for (file, at) in [("a.eps", eps_at), ("b.pdf", now - 2 * day)] {
+            std::fs::write(dir.join(file), "%!\n").unwrap();
+            std::fs::File::options().write(true).open(dir.join(file)).unwrap().set_modified(at).unwrap();
+        }
+        let doc = dir.join("doc.tex");
+        let source = format!("{}{probe}", crate::support::PRELUDE);
+        std::fs::write(&doc, &source).unwrap();
+        let analysis = Machine::analyze(&source, Some(&doc), &crate::support::bare());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((defined(&analysis, "newer"), defined(&analysis, "older")), (newer, !newer), "{name}");
+    }
+}
+
 /// Files a program of the run writes (minted's `_minted/`, a `--outfile=`) are built, not the
 /// document's code. A user's file of that name elsewhere, or one read before any program ran,
 /// stays the document's. Pinned: `origin` once went by folder alone, so 38 findings stood in

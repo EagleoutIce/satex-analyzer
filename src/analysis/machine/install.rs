@@ -73,19 +73,7 @@ impl<'a> Machine<'a> {
         // pdfTeX manual: `\pdfcreationdate` is `D:YYYYMMDDHHmmSS` followed by `Z` or `±HH'mm'`.
         let span = Span { file: self.out.main_file, ..Span::default() };
         let date = match clock {
-            Some(at) => {
-                let (h, m, _) = at.offset().as_hms();
-                let zone = if (h, m) == (0, 0) {
-                    "Z".to_string()
-                } else {
-                    format!("{}{:02}'{:02}'", if h < 0 || m < 0 { '-' } else { '+' }, h.abs(), m.abs())
-                };
-                let (date, time) = (at.date(), at.time());
-                let (y, mo, d) = (date.year(), u8::from(date.month()), date.day());
-                let text =
-                    format!("D:{y:04}{mo:02}{d:02}{:02}{:02}{:02}{zone}", time.hour(), time.minute(), time.second());
-                self.text_tokens(&text, span)
-            }
+            Some(at) => self.text_tokens(&pdf_date(at), span),
             None => self.unknown_pdf_date(span),
         };
         let job = self.job_name_text();
@@ -284,6 +272,20 @@ impl<'a> Machine<'a> {
     pub(super) fn date_overreads(&self) -> bool {
         self.out.plugins.engine == crate::project::config::Engine::XeTeX
             && crate::engine::commands::xetex_date_overreads()
+    }
+
+    /// When the file on disk at `path` was last written, kept with the caches as what the run read of the
+    /// file. None where no time is known (a file under edit).
+    pub(crate) fn file_time(&mut self, path: &std::path::Path) -> Option<time::OffsetDateTime> {
+        self.note_dated(&path.display().to_string());
+        crate::project::overlay::dated(path).map(time::OffsetDateTime::from)
+    }
+
+    /// `\pdffilemoddate` of that file: its time in the zone the job runs in.
+    pub(crate) fn file_date(&mut self, path: &std::path::Path) -> Option<String> {
+        let at = self.file_time(path)?;
+        let zone = self.clock.map(|c| c.offset()).or_else(|| time::UtcOffset::local_offset_at(at).ok());
+        Some(pdf_date(at.to_offset(zone.unwrap_or(time::UtcOffset::UTC))))
     }
 
     /// A date of the form `\pdfcreationdate` gives, its digits unknown:
@@ -1036,4 +1038,16 @@ will look undefined",
             _ => sym,
         }
     }
+}
+
+/// pdfTeX manual: a date is `D:YYYYMMDDHHmmSS` followed by `Z` or `±HH'mm'`.
+fn pdf_date(at: time::OffsetDateTime) -> String {
+    let (h, m, _) = at.offset().as_hms();
+    let zone = match (h, m) {
+        (0, 0) => "Z".to_string(),
+        _ => format!("{}{:02}'{:02}'", if h < 0 || m < 0 { '-' } else { '+' }, h.abs(), m.abs()),
+    };
+    let (date, time) = (at.date(), at.time());
+    let (y, mo, d) = (date.year(), u8::from(date.month()), date.day());
+    format!("D:{y:04}{mo:02}{d:02}{:02}{:02}{:02}{zone}", time.hour(), time.minute(), time.second())
 }

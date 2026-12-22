@@ -484,7 +484,7 @@ pub(crate) fn reads_of(analysis: &Analysis, mut reads: Vec<Read>) -> Vec<Read> {
         let path = Path::new(&file.path);
         if path.is_file() && !crate::project::overlay::holds(path) {
             let print = crate::project::overlay::fingerprint(path);
-            reads.push(Read { path: path.to_path_buf(), probe: false, own: false, print });
+            reads.push(Read { path: path.to_path_buf(), probe: false, own: false, dated: false, print });
         }
     }
     distinct(&mut reads);
@@ -590,6 +590,7 @@ mod tests {
             path: path.to_path_buf(),
             probe: false,
             own: false,
+            dated: false,
             print: crate::project::overlay::print_of(text.as_bytes()),
         }
     }
