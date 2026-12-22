@@ -143,6 +143,7 @@ impl<'a> Machine<'a> {
                 untyped: 0,
                 package_caches: Vec::new(),
                 written: Vec::new(),
+                origins: None,
                 written_runs: Vec::new(),
                 build_runs: 1,
                 build_pending: None,
@@ -261,8 +262,6 @@ impl<'a> Machine<'a> {
             streams_written: Rc::default(),
             outputs: Rc::default(),
             pending: Rc::default(),
-            docstrip_dir: None,
-            docstrip: false,
             alone: None,
             lua: Default::default(),
             pinned: crate::fixed::HashSet::default(),
@@ -524,7 +523,7 @@ impl<'a> Machine<'a> {
             None => Machine::analyze_once(source, path, cfg),
         };
         let own = matches!(
-            crate::project::config::Profile::of_name(path, source),
+            crate::project::config::Profile::of_name(path),
             Some(crate::project::config::Profile::Package | crate::project::config::Profile::Class)
         );
         if !own || !cfg.load.expect.is_empty() || !cfg.load.expect_detect {
@@ -1229,6 +1228,28 @@ impl<'a> Machine<'a> {
         m.conclude(id, source)
     }
 
+    /// Runs the batch program `source` (a docstrip `.ins`, or a `.dtx` that unpacks itself) as `tex` runs it at a
+    /// terminal, under plain TeX: what it writes is kept with the place each line came from
+    /// ([`Analysis::origins`]), and a prompt is answered `y`, as l3build answers docstrip's "overwrite?".
+    pub fn unpack(source: &str, batch: &Path, cfg: &Config) -> Analysis {
+        let mut cfg = cfg.clone();
+        cfg.load.product.clear();
+        cfg.kernel = Some(crate::plugins::Kernel::Plain);
+        cfg.interaction = crate::project::config::Interaction::Errorstopmode;
+        cfg.answer = "y".into();
+        let (_run, _entered) = crate::analysis::budget::Run::start();
+        let (mut m, id) = crate::project::literate::unpacking(|| Machine::begin(source, Some(batch), &cfg));
+        m.out.origins = Some(Default::default());
+        m.run_guarded();
+        m.conclude(id, source)
+    }
+
+    /// The files docstrip makes of `dtx` ([`crate::project::literate::products`]).
+    pub fn products(dtx: &Path, source: &str, cfg: &Config) -> crate::project::literate::Products {
+        let project = Project::discover_with(&Machine::base_of(Some(dtx)), &cfg.l3build);
+        crate::project::literate::products(dtx, source, &project.batches(), cfg)
+    }
+
     /// A run of `source` set up to read it: the format installed, the
     /// file's frame pushed, `\everyjob` run.
     pub(super) fn begin(source: &str, path: Option<&Path>, cfg: &'a Config) -> (Self, FileId) {
@@ -1238,21 +1259,32 @@ impl<'a> Machine<'a> {
     /// [`Machine::begin`], after a run that built and stored the kernel, where `built`
     /// ([`Machine::install_format`]).
     fn begin_after(source: &str, path: Option<&Path>, cfg: &'a Config, built: Option<FormatInfo>) -> (Self, FileId) {
+        use crate::project::literate::{self, Literate};
         let mut m = Machine::new(cfg, Machine::base_of(path));
         let engine = m.out.plugins.engine;
-        // A `.dtx` is documentation with code in it; docstrip decides which
-        // is which. satex interprets the code, line for line where it
-        // stands in the `.dtx`. A `.ins` is a batch file and runs as written.
-        let literate = path.and_then(crate::project::literate::Literate::of);
-        let stripped = (literate == Some(crate::project::literate::Literate::Dtx))
-            .then(|| crate::project::literate::code_view(source, &crate::project::literate::Guards::AllButDriver));
+        // A `.dtx` is the documentation `latex` makes of it as written, or (`load.product`) one of the files
+        // docstrip makes of it, read as written there with every line standing where the `.dtx` holds it.
+        // A `.ins` is a batch file and runs as written.
+        let literate = path.and_then(Literate::of);
+        let mut product = None;
+        if let (Some(Literate::Dtx), Some(path), false) = (literate, path, cfg.load.product.is_empty()) {
+            let also = m.out.project.batches();
+            let made = literate::product(path, source, &cfg.load.product, &also, cfg).unwrap_or_default();
+            // The run's own source stands for each file made of it, before what the project's batch files say.
+            for (name, made) in made.iter() {
+                m.resolver.unpack(name, made.stands(Some(path)), made.clone(), true);
+            }
+            product = made.get_key_value(&cfg.load.product).map(|(name, made)| (name.clone(), made.clone()));
+        }
         // Magic comments stay with the file as written: they live in comment lines,
         // where a `.dtx` keeps its documentation.
-        let code = stripped.as_deref().unwrap_or(source);
+        let code = product.as_ref().map_or(source, |(_, made)| made.text.as_str());
+        // The file the run reads as: the product's name for a part of a `.dtx`.
+        let named = product.as_ref().map(|(name, _)| Path::new(name.as_str())).or(path);
         m.out.timings.start(Phase::Discovery);
         m.out.distribution = m.resolver.distribution().clone();
         m.out.timings.start(Phase::Format);
-        let kind = match crate::project::config::Profile::of_name(path, code) {
+        let kind = match crate::project::config::Profile::of_name(named) {
             Some(crate::project::config::Profile::Package) => LoadKind::Package,
             Some(crate::project::config::Profile::Class) => LoadKind::Class,
             _ => LoadKind::Input,
@@ -1310,13 +1342,33 @@ impl<'a> Machine<'a> {
         m.env.set_value(mode, crate::engine::value::Value::Int(m.cfg.interaction as i64), true);
         m.install_output();
         m.out.kernel = Some(Box::new(m.env.snapshot()));
-        if literate == Some(crate::project::literate::Literate::Ins) {
-            m.install_docstrip();
+        // A batch file's run names what it makes.
+        if literate == Some(Literate::Ins) {
+            m.out.origins.get_or_insert_default();
         }
         m.out.timings.start(Phase::Document);
         m.out.timings.enter_file(id);
+        match &product {
+            Some((name, made)) if made.assumed => m.diagnose(
+                Severity::Assumption,
+                "product-assumed",
+                Span { file: id, line: 1, col: 1 },
+                format!(
+                    "no batch file makes a file of this source: `{name}` is assumed to be all its code but                      the guard `driver` (all-but-driver)"
+                ),
+            ),
+            None if literate == Some(Literate::Dtx) && !cfg.load.product.is_empty() => m.diagnose(
+                Severity::Unsupported,
+                "product-not-made",
+                Span { file: id, line: 1, col: 1 },
+                format!("no batch run makes `{}` of this source: it is read as written", cfg.load.product),
+            ),
+            _ => {}
+        }
         // A package or class alone is loaded by a document made for it, which the load then reads.
-        let around = path.filter(|_| literate.is_none()).and_then(|path| m.document_around(path, kind));
+        let around = path
+            .filter(|_| literate.is_none() || product.is_some())
+            .and_then(|path| m.document_around(named.unwrap_or(path), path, kind));
         let (text, file) = match &around {
             Some(document) => {
                 m.alone = Some((code.into(), Rc::default()));
@@ -1324,7 +1376,11 @@ impl<'a> Machine<'a> {
             }
             None => (code, id),
         };
-        m.input.push(Frame::file(Mouth::file(text, file)));
+        let mouth = match &product {
+            Some((_, made)) if around.is_none() => Mouth::file(text, file).from_origins(m.origins_of(made)),
+            _ => Mouth::file(text, file),
+        };
+        m.input.push(Frame::file(mouth));
         if around.is_none() {
             m.push_expected(kind);
         }

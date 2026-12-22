@@ -461,7 +461,7 @@ pub struct Analysis {
     pub files: Vec<FileInfo>,
     /// The file the user asked about, as opposed to everything it loads.
     pub main_file: FileId,
-    /// Whether that file is a literate source, and which kind. satex then reads docstrip's view.
+    /// Whether that file is a literate source, and which kind ([`crate::project::literate`]).
     pub literate: Option<crate::project::literate::Literate>,
     /// The build-system files that surround the document.
     pub project: Project,
@@ -565,6 +565,10 @@ pub struct Analysis {
     pub package_caches: Vec<(String, String, String)>,
     /// What the run wrote to each file, by name: `None` where not known.
     pub written: Vec<(String, Option<String>)>,
+    /// Where each line of `written` came from, by file: the place of the first token written to it. Kept (`Some`) by
+    /// the run of a literate source or a batch file, whose written files are programs read back with their
+    /// positions ([`crate::project::literate`]).
+    pub origins: Option<std::collections::BTreeMap<String, Vec<Span>>>,
     /// `written` of each run of the build, first run first.
     pub written_runs: Vec<Vec<(String, Option<String>)>>,
     /// Runs the build took to reach the fixpoint ([`Machine::analyze_build`]).
@@ -857,7 +861,7 @@ impl Analysis {
         let main = files.first().map(PathBuf::as_path);
         let mut m = Machine::new(cfg, Machine::base_of(main));
         for path in files {
-            let kind = match crate::project::config::Profile::of_name(Some(path), "") {
+            let kind = match crate::project::config::Profile::of_name(Some(path)) {
                 Some(crate::project::config::Profile::Package) => LoadKind::Package,
                 Some(crate::project::config::Profile::Class) => LoadKind::Class,
                 _ => LoadKind::Input,
@@ -1116,6 +1120,13 @@ impl Analysis {
 
     pub fn file_name(&self, id: FileId) -> &str {
         self.files.get(id as usize).map_or(NO_FILE, |f| f.path.as_str())
+    }
+    /// The name the file is read as: for a `.dtx` read as a product of it (`load.product`), the product's.
+    pub fn read_as(&self, id: FileId) -> &str {
+        match id == self.main_file && self.literate.is_some() && !self.settings.load.product.is_empty() {
+            true => &self.settings.load.product,
+            false => self.file_name(id),
+        }
     }
     pub fn short_name(&self, id: FileId) -> &str {
         self.files.get(id as usize).map_or(NO_FILE, |f| f.short.as_str())
@@ -2566,11 +2577,6 @@ pub struct Machine<'a> {
     /// What this run has written to its `\openout` files.
     pub(crate) outputs: Outputs,
     pending: Pending,
-    /// The `\usedir` of a docstrip batch file: where what it generates next
-    /// belongs in a distribution's tree.
-    pub docstrip_dir: Option<String>,
-    /// Whether the docstrip commands are the ones satex models.
-    docstrip: bool,
     /// The main file's text where a document made for it loads it (`load.alone`), and the
     /// calls that load is made within: none of them is the file's own while it is read.
     alone: Option<(Rc<str>, Calls)>,

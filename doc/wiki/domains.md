@@ -605,6 +605,23 @@ Arms of an undecided conditional that reach its `\fi` go on as one path (`fi_mar
 - Typed digits spell `-?[0-9]+`. A delimiter of two tokens or more without a digit neither lies in them nor begins in them (`--`), so a scan passes them. A later place, a fraction or a rest is digits only: only a whole number that may be negative holds `-`.
 - A test whose interval straddles its constant splits it: `\ifdim [0pt,345pt] > 100pt` gives `[100.00002pt,345pt]` and `[0pt,100pt]`, joined back at `\fi`.
 
+### Docstrip is run, not modelled
+
+A `.dtx` guard (`%<*package>`) is a conditional docstrip decides when it writes a file, never one TeX meets. satex decides it the way docstrip does: it runs `docstrip.tex` itself. A batch run (`Machine::unpack` in [`src/analysis/machine/start.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/start.rs)) is an ordinary run of the batch program under plain TeX, as `tex my.ins` is. `\openin` and `\read` take the source line by line, `\openout` and `\write` put each product into the run's written files. Nothing of docstrip is known by name, so `\generate`, `\file`, several `\from` of one file, preambles and postambles, `\batchinput` of a generated file, `\endbatchfile` and a redefined `\MetaPrefix` all behave as the real code does.
+
+Two facts of the engine make the product readable with its positions.
+
+- A token `\read` takes from a file stands at its line and column of that file.
+- An immediate `\write` to an open file records, for each line it writes, where the line begins (`Analysis::origins`): the place of its first token read from a file, moved back by what was written before it, else the line last read from a stream still open (docstrip's `%%` of an empty comment, an empty line), else the place of its first token. Lines part at `\newlinechar`.
+
+A product (`Product` in [`src/project/literate.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/project/literate.rs)) is the written text with one origin per line. A run that reads it gives the reader this line map (`Mouth::from_origins`), and every token stands where the batch run copied its line from: code at its line of the `.dtx`, a preamble line in the `.ins` that spells it, docstrip's own header in `docstrip.tex`. A line docstrip drops is not in the product at all, so nothing depends on the category `%` has by then. A written file whose lines are not all accounted for (the batch run forked, or a text is unknown) is no product.
+
+The batch programs of a `.dtx` are, in this order: the `.ins` files beside it, the project's unpack files (`unpackfiles` of l3build), and the `.dtx` itself, which a self-extracting source unpacks in. Each file they write that holds a line of the `.dtx` is a product, run as that file (`load.product`). The documentation is one more program: the `.dtx` as written, as `latex` reads it. Running every guard's code as one file would be no join. The arms are alternative programs (a package, its drivers, a batch file), and one after another they redefine and break each other. `satex lint` lists the findings of all of them, each once.
+
+A prompt of the batch run (docstrip's "Overwrite it? [y/n]") is answered `y`, as l3build answers it (`answer`).
+
+Where no batch program makes any file of a `.dtx`, the named assumption *all but driver* stands in: one batch file is made up that turns on every guard name of the source but `driver`, and docstrip runs it. The product says so (`product-assumed`), so unread code never passes as checked.
+
 ### Joins at the limits
 
 | Limit | Past it |

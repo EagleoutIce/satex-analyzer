@@ -448,7 +448,6 @@ fn template(name: &str, p: Primitive) -> Result<Template, &'static str> {
         // Payloads satex records rather than replays.
         P::Pdf(_) => Err("a payload for the PDF writer, which this run never reaches"),
         P::Lua(_) => Err("the Lua interface, covered by tests/it/lua.rs against a real host"),
-        P::Docstrip(_) => Err("a docstrip batch-file command, not run as TeX"),
         P::LuaCall { .. } => Err("a control sequence Lua defines at run time, not an initial meaning"),
         P::Command(Syntax::SetBox) => {
             t(format!("{cs}%I%=\\hbox{{}}\\edef\\zR{{\\ifvoid%I% V\\else N\\fi,\\the\\wd%I%}}"))

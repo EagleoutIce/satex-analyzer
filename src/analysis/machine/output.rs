@@ -5,7 +5,7 @@ use crate::engine::value::Value;
 
 impl<'a> Machine<'a> {
     /// The name `\openout` writes: `.tex` added if none (tex.web § 1374).
-    pub(super) fn output_name(name: &str) -> String {
+    pub(crate) fn output_name(name: &str) -> String {
         let name = name.trim();
         let name = name.strip_prefix("./").unwrap_or(name);
         let file = name.rsplit('/').next().unwrap_or(name);
@@ -21,6 +21,9 @@ impl<'a> Machine<'a> {
             if self.env.get(sym).is_some() {
                 self.set_engine(&format!("produced.{name}.{k}"), crate::engine::value::Value::Unknown, true);
             }
+        }
+        if let Some(origins) = &mut self.out.origins {
+            origins.remove(&name);
         }
         Rc::make_mut(&mut self.outputs).insert(name, known.then(String::new));
     }

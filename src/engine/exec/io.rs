@@ -165,12 +165,57 @@ impl Machine<'_> {
         let open = self.memo_write_opens();
         if let Some(line) = &w.line {
             self.write_line(w.stream, line);
+            self.note_origins(&w);
         }
         self.write_facts(w.stream, &w.text, w.line.is_some(), w.span);
         if let Some(text) = w.later.clone() {
             self.defer(crate::analysis::machine::Whatsit::Write { stream: w.stream, text, span: w.span });
         }
         self.memo_wrote(open, w);
+    }
+
+    /// Where each line of an immediate write to a file came from ([`Analysis::origins`]), lines parting at
+    /// `\newlinechar` (tex.web § 58): the line's first token read from a file line by line, moved back by the
+    /// characters written before it (a copied line), else its first token.
+    fn note_origins(&mut self, w: &WriteText) {
+        let Some(name) = w.stream.and_then(|s| self.stream_files.get(&s)).map(|n| Self::output_name(n)) else { return };
+        if self.out.origins.is_none() || w.stream.is_some_and(|s| self.write_open(s) != Some(true)) {
+            return;
+        }
+        let newline = self.intern("newlinechar");
+        let newline = self.env.value(newline).as_int().and_then(|c| u32::try_from(c).ok()).and_then(char::from_u32);
+        // A line with no token of a file read, written while one is read, is made of the line last read.
+        let read = self.carried.stream_read.and_then(|read| self.stream_place(read.0));
+        let mut lines = Vec::new();
+        // The line's first token, its first token read from a file, the characters written so far.
+        let (mut first, mut copied, mut before) = (None, None, 0u32);
+        for t in w.text.iter() {
+            match t.tok {
+                Tok::Chr(c, _) if Some(c) == newline => {
+                    lines.push(copied.take().or(read).or(first.take()).unwrap_or(t.span));
+                    (first, before) = (None, 0);
+                    continue;
+                }
+                _ if copied.is_none() && self.out.facts.raw_read.contains(self.out.file_name(t.span.file)) => {
+                    copied = Some(Span { col: t.span.col.saturating_sub(before).max(1), ..t.span });
+                }
+                _ => _ = first.get_or_insert(t.span),
+            }
+            before += 1;
+        }
+        lines.push(copied.or(read).or(first).unwrap_or(w.span));
+        if let Some(origins) = &mut self.out.origins {
+            origins.entry(name).or_default().extend(lines);
+        }
+    }
+
+    /// The place in its file of the line last read from `stream`, while it is open.
+    fn stream_place(&mut self, stream: i64) -> Option<Span> {
+        let (_, line, ..) = self.carried.stream_read.filter(|read| read.0 == stream)?;
+        self.stream_open(Some(stream)).filter(|&open| open)?;
+        let path = self.carried.stream_paths.get(&stream)?.clone();
+        let file = self.register_file(path, LoadKind::Input);
+        Some(Span { file, line: line as u32, col: 1 })
     }
 
     /// `text` as a file or a `\scantokens` pseudo file holds it: unknown
@@ -305,9 +350,14 @@ impl Machine<'_> {
         self.pin_stream(stream, by, Some(span));
         self.load_stream(stream, by, span);
         let open = self.stream_open(stream);
-        if open != Some(true) {
-            // tex.web § 484: a closed stream reads the terminal. An unpinned number may
-            // name an open stream, so it never ends the job.
+        // tex.web § 484: a closed stream reads the terminal, where the line typed is known (`answer`).
+        let mode = self.intern("interactionmode");
+        let typed = (open == Some(false) && !self.cfg.answer.is_empty())
+            .then(|| self.env.value(mode).as_int().filter(|&mode| mode > 1))
+            .flatten()
+            .map(|_| self.cfg.answer.clone());
+        if open != Some(true) && typed.is_none() {
+            // An unpinned number may name an open stream, so it never ends the job.
             // A missing file's prompt: go on without it, as Return does.
             if open == Some(false) && std::mem::take(&mut self.missing_prompt) {
                 let meaning = self.make_macro(ParameterText::default(), Vec::new());
@@ -339,8 +389,11 @@ impl Machine<'_> {
         let mut body = Vec::new();
         let mut depth = 0i64;
         loop {
-            let line = self.take_stream_line(stream).unwrap_or_default();
-            for t in self.tokenize_line_at(&line, span) {
+            let line = typed.clone().unwrap_or_else(|| self.take_stream_line(stream).unwrap_or_default());
+            // Where origins are kept, a line's tokens stand where the file holds them.
+            let kept = self.out.origins.is_some() && typed.is_none();
+            let from = kept.then(|| self.stream_place(stream)).flatten();
+            for t in self.tokenize_line(&line, from.unwrap_or(span), from.is_some()) {
                 // tex.web § 336: an `\outer` macro ends the definition: a space stands
                 // for it, and a `}` is inserted.
                 if let Some(outer) = self.outer_name(t) {
@@ -367,7 +420,7 @@ impl Machine<'_> {
                 }
                 body.push(t);
             }
-            if depth == 0 || self.stream_at_end(stream) != Some(false) {
+            if depth == 0 || typed.is_some() || self.stream_at_end(stream) != Some(false) {
                 break;
             }
         }

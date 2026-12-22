@@ -57,11 +57,16 @@ fn own_name(name: &str) -> bool {
 }
 
 /// `document-⟨file name⟩-⟨hash of the whole path⟩.postcard`: one per document, named so a listing can say which.
-fn file_for(dir: &Path, absolute: Option<&Path>) -> PathBuf {
+/// Each file docstrip makes of a `.dtx` (`load.product`) is a document of its own.
+fn file_for(dir: &Path, absolute: Option<&Path>, product: &str) -> PathBuf {
     let name = absolute.and_then(Path::file_name).map_or("text".into(), |n| n.to_string_lossy());
+    let name = if product.is_empty() { name.into_owned() } else { format!("{name}-{product}") };
     let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' }).collect();
     let mut hash = Digest::new();
     hash.put(&absolute);
+    if !product.is_empty() {
+        hash.put(&product);
+    }
     dir.join(format!("document-{plain}-{:016x}.postcard", hash.0))
 }
 
@@ -199,7 +204,7 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
     let mut text = Digest::new();
     text.put(source);
     // One file per document: an edit or another setting replaces it.
-    let file = file_for(&dir, absolute.as_deref());
+    let file = file_for(&dir, absolute.as_deref(), &cfg.load.product);
     let mut pending = None;
     if !cfg.cache.rebuild && !cfg.cache.index.refresh {
         match serve(&file, (key.0, text.0), cfg, path.is_some()) {

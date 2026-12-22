@@ -345,20 +345,31 @@ fn endinput_ends_an_included_file() {
     );
 }
 
+/// docstrip's `\processLine` stops at an `\endinput` line of its own and does not copy it (docstrip.dtx), so the
+/// product ends there. An `\endinput` with code after it is ordinary source: docstrip copies the line and the lines
+/// after it, and the interpreter ends the file (tex.web § 362).
 #[test]
 fn a_dtx_stops_at_an_endinput_line_and_keeps_one_mid_line() {
-    // docstrip's `\processLine` stops at its own `\endinput` and does not copy it (docstrip.dtx), so the code view ends there.
-    // An `\endinput` with code after it is ordinary source: it stays in the view and tex.web § 362 applies.
-    let alone = "%    \\begin{macrocode}\n\\def\\a{1}\n\\endinput\n\\def\\b{2}\n%    \\end{macrocode}\n";
-    let view = satex::project::literate::code_view(alone, &satex::project::literate::Guards::AllButDriver);
+    if !installed() {
+        return;
+    }
+    let made = |test: &str, source: &str| {
+        let dir = crate::support::tmp_root().join("satex-endinput-dtx").join(test);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("e.dtx"), source).unwrap();
+        let products = Machine::products(&dir.join("e.dtx"), source, &crate::support::config());
+        products.get("e.sty").expect("the package of the source").text.clone()
+    };
+    let view = made("alone", "%    \\begin{macrocode}\n\\def\\a{1}\n\\endinput\n\\def\\b{2}\n%    \\end{macrocode}\n");
     assert!(view.contains("\\def\\a{1}"), "{view:?}");
     assert!(!view.contains("\\endinput"), "the line is not copied: {view:?}");
     assert!(!view.contains("\\def\\b{2}"), "nothing after it is copied: {view:?}");
 
     let inline = "%    \\begin{macrocode}\n\\def\\a{1}\\endinput\\def\\b{2}\n\\def\\c{3}\n%    \\end{macrocode}\n";
-    let view = satex::project::literate::code_view(inline, &satex::project::literate::Guards::AllButDriver);
+    let view = made("inline", inline);
     assert!(view.contains("\\def\\a{1}\\endinput\\def\\b{2}"), "{view:?}");
-    assert!(view.contains("\\def\\c{3}"), "the view keeps it, the interpreter ends the file: {view:?}");
+    assert!(view.contains("\\def\\c{3}"), "the product keeps it, the interpreter ends the file: {view:?}");
 }
 
 #[test]

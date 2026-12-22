@@ -41,9 +41,10 @@ pub struct Resolver {
     /// Every name asked for in order, the answers kept in `cache` among them.
     #[serde(skip)]
     asked: Vec<(String, LoadKind)>,
-    /// Files the build generates from a `.dtx` before TeX runs: the `.dtx` and
-    /// the docstrip guards that extract each.
-    unpacked: std::collections::BTreeMap<String, (PathBuf, Vec<String>)>,
+    /// Files a batch run makes of the project's sources before TeX runs ([`crate::project::literate`]), each with
+    /// the source that stands for it as a path.
+    #[serde(skip)]
+    unpacked: std::collections::BTreeMap<String, (PathBuf, std::sync::Arc<crate::project::literate::Product>)>,
     /// Files an earlier build wrote count as absent (`load.build_files` off).
     hidden: Option<crate::project::config::Load>,
 }
@@ -73,7 +74,12 @@ impl Resolver {
         let output =
             crate::project::paths::output_dir(project, &cfg.paths.output_directory, &project.root).map(|o| o.dir);
         let hidden = (!cfg.load.build_files).then(|| cfg.load.clone());
-        Self::new(search, request).with_output(output).with_unpacked(project.unpacked()).with_hidden(hidden)
+        let mut resolver = Self::new(search, request).with_output(output).with_hidden(hidden);
+        // What the project's batch files make is there to read.
+        for (name, made) in crate::project::literate::unpacked(&project.batches(), cfg) {
+            resolver.unpack(&name, made.stands(None), made, false);
+        }
+        resolver
     }
 
     /// Like web2c with `-output-directory`: a relative name is tried in `dir` first.
@@ -99,19 +105,30 @@ impl Resolver {
         (self.hidden(&at) || beside) && !crate::project::overlay::holds(&at)
     }
 
-    pub fn with_unpacked(mut self, unpacked: std::collections::BTreeMap<String, (PathBuf, Vec<String>)>) -> Self {
-        self.unpacked = unpacked;
-        self
+    /// `file` is `product`, found as `source` where no file of that name is. What said so first stands, unless
+    /// this `replace`s it.
+    pub fn unpack(
+        &mut self,
+        file: &str,
+        source: PathBuf,
+        product: std::sync::Arc<crate::project::literate::Product>,
+        replace: bool,
+    ) {
+        if replace || !self.unpacked.contains_key(file) {
+            self.unpacked.insert(file.to_string(), (source, product));
+            self.cache.clear();
+        }
     }
 
-    /// How a resolved `.dtx` is read: with the guards that generate the file
-    /// asked for, or, when nothing says, as all its code but the driver.
-    pub fn guards(&self, name: &str, kind: LoadKind) -> crate::project::literate::Guards {
-        candidates(name, kind)
-            .iter()
-            .find_map(|file| self.unpacked.get(file))
-            .map(|(_, guards)| crate::project::literate::Guards::Options(guards.clone()))
-            .unwrap_or(crate::project::literate::Guards::AllButDriver)
+    /// The product a name resolved to `path` is read as: `None` for a file of its own.
+    pub fn product(
+        &self,
+        name: &str,
+        kind: LoadKind,
+        path: &Path,
+    ) -> Option<&std::sync::Arc<crate::project::literate::Product>> {
+        let found = candidates(name, kind).iter().find_map(|file| self.unpacked.get(file))?;
+        (found.0 == path).then_some(&found.1)
     }
 
     fn trees(&self) -> &Trees {

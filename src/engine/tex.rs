@@ -2275,6 +2275,9 @@ pub struct Mouth {
     /// Where each line of `src` starts, found once: asked per definition and load.
     #[serde(skip)]
     starts: std::cell::OnceCell<std::rc::Rc<[usize]>>,
+    /// Where each line of `src` came from, for a text another run wrote from its sources ([`Mouth::from_origins`]).
+    #[serde(skip)]
+    origins: Option<std::rc::Rc<[Span]>>,
 }
 
 /// A control sequence seen ahead in a file ([`Mouth::looked`]): its place, what is behind it, its name.
@@ -2304,7 +2307,7 @@ macro_rules! mouth_clone {
     };
 }
 
-mouth_clone!(src pos line col state force_eof line_end last_unknown undecided written digit number choices reduced file directives lines reading starts);
+mouth_clone!(src pos line col state force_eof line_end last_unknown undecided written digit number choices reduced file directives lines reading starts origins);
 
 impl std::fmt::Debug for Mouth {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -2328,6 +2331,7 @@ impl std::fmt::Debug for Mouth {
             lines,
             reading,
             starts: _,
+            origins: _,
         } = self;
         let all: (&dyn std::fmt::Debug, &dyn std::fmt::Debug, &dyn std::fmt::Debug) = (
             &(src.len().saturating_sub(*pos), line, col, state, force_eof, line_end),
@@ -2448,6 +2452,7 @@ impl Mouth {
             lines: Vec::new(),
             reading: LineRead::default(),
             starts: Default::default(),
+            origins: None,
         }
     }
 
@@ -2911,7 +2916,21 @@ impl Mouth {
     }
 
     pub fn here(&self) -> Span {
-        Span::new(self.file, self.line, self.col)
+        self.placed(self.line, self.col)
+    }
+
+    /// Line and column of `src` as a place: in the file a written line was copied from, where known.
+    fn placed(&self, line: u32, col: u32) -> Span {
+        match self.origins.as_ref().and_then(|o| o.get(line as usize - 1).or(o.last())) {
+            Some(at) => Span::new(at.file, at.line, at.col + col - 1),
+            None => Span::new(self.file, line, col),
+        }
+    }
+
+    /// The mouth reads a text whose line `n` was copied from `origins[n - 1]`: tokens stand there.
+    pub fn from_origins(mut self, origins: std::rc::Rc<[Span]>) -> Self {
+        self.origins = Some(origins);
+        self
     }
 
     /// Where TeX's `l.` line stands: past a newline it is the newline's line, not the next (tex.web § 362).
@@ -2921,7 +2940,7 @@ impl Mouth {
             return self.here();
         }
         let start = self.src[..self.pos - 1].iter().rposition(|&c| c == '\n').map_or(0, |i| i + 1);
-        Span::new(self.file, self.line - 1, (self.pos - start) as u32)
+        self.placed(self.line - 1, (self.pos - start) as u32)
     }
 
     /// Characters read so far and in all.

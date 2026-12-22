@@ -601,7 +601,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         journal_size, held_tokens_left, loop_heads, peak_paths, peak_output_paths, forks, output_forks, call_memo, call_memo_carried,
         joined_slots, memory_reported, untyped, package_caches, written, written_runs, build_runs, class_caches,
         cached_files, preamble, kernel, timings: _, started: _, caching: _, hot: _, probes: _, context_probes: _, takes: _, run: _, since: _, stored,
-        role_sources: _, tagging: _, probed_roles: _, bib: _, scope_rows: _, said: _, build_pending: _, build_files: _ } = end;
+        role_sources: _, tagging: _, probed_roles: _, bib: _, scope_rows: _, said: _, build_pending: _, build_files: _, origins: _ } = end;
     let crate::analysis::facts::Facts { defs, touched: _, written_files, absent, found, unread: _, raw_read, shapes, types, length_fonts, vars,
         letters, expansions, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, raised, spaces,
         kept_spaces, paragraph_enders, conditionals, quantities, colors, items, color_uses, color_stack, text,

@@ -476,7 +476,6 @@ impl Machine<'_> {
             P::Message { .. } => self.message(by, span),
             P::Lua(op) => crate::plugins::lua::primitive(self, op, by, span),
             P::LuaCall { id, .. } => crate::plugins::lua::call(self, Some(id.into()), false, by, span),
-            P::Docstrip(op) => crate::project::literate::docstrip(self, op, span),
             P::Accent => {
                 if !self.horizontal_material(Token::new(Tok::Cs(by), span)) {
                     let code = crate::analysis::observe::accent(self, span);

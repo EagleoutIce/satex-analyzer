@@ -1878,6 +1878,11 @@ area! {
         /// class, a class by `\documentclass`, then an empty document body.
         /// Empty reads the file by itself, with no document around it.
         pub alone: String = "article".into(),
+        /// Which file docstrip makes of a `.dtx` the run reads: one a batch file beside it
+        /// generates, or the `.dtx` itself when it unpacks itself. Empty reads the `.dtx` as
+        /// written, as `latex` typesets its documentation.
+        /// `satex lint` checks every product and the documentation.
+        pub product: String = String::new(),
         /// Read the files an earlier build wrote (`build_extensions`) as they
         /// are on disk. Off, they count as absent: the run over-approximates
         /// them by what it writes itself.
@@ -2311,6 +2316,10 @@ area! {
         pub shell_escape: Option<ShellEscape> = None,
         #[serde(default)]
         pub interaction: Interaction = Interaction::Nonstopmode,
+        /// The line typed at each prompt (`\read` from the terminal, `\typein`) in `scrollmode`
+        /// and `errorstopmode`. Empty: what is typed is unknown.
+        #[serde(default)]
+        pub answer: String = String::new(),
         /// What the clock reads when the run starts ([`Clock`]).
         #[serde(default)]
         pub clock: Clock = Clock::Now,
@@ -2578,17 +2587,14 @@ named_enum! {
 }
 
 impl Profile {
-    /// What `path`'s extension makes a file, `None` where it says nothing:
-    /// a `.dtx`/`.fdd` is a class or a package by the `\Provides…` line of
-    /// `code`, the text docstrip extracts (doc.dtx, "The driver").
+    /// What `path`'s extension makes a file, `None` where it says nothing. A `.dtx` says
+    /// nothing: it is what each file docstrip makes of it is, or the documentation as written.
     /// [`crate::analysis::machine::Machine::analyze`] reads a main file by this too.
-    pub fn of_name(path: Option<&Path>, code: &str) -> Option<Profile> {
+    pub fn of_name(path: Option<&Path>) -> Option<Profile> {
         match path?.extension()?.to_str()? {
             "sty" => Some(Profile::Package),
             "cls" => Some(Profile::Class),
             "ins" => Some(Profile::Literate),
-            "dtx" | "fdd" if code.contains("\\ProvidesClass") => Some(Profile::Class),
-            "dtx" | "fdd" => Some(Profile::Package),
             _ => None,
         }
     }
@@ -2599,11 +2605,7 @@ impl Profile {
     /// appears anywhere, else `plain`. `\begin` counts because plain TeX has no environments, so
     /// a file that opens one is LaTeX even when an `\input` file holds its `\documentclass`.
     pub fn detect(path: Option<&Path>, source: &str) -> Profile {
-        let dtx =
-            path.and_then(crate::project::literate::Literate::of) == Some(crate::project::literate::Literate::Dtx);
-        let code =
-            dtx.then(|| crate::project::literate::code_view(source, &crate::project::literate::Guards::AllButDriver));
-        if let Some(profile) = Self::of_name(path, code.as_deref().unwrap_or(source)) {
+        if let Some(profile) = Self::of_name(path) {
             return profile;
         }
         for raw in source.lines().take(200) {
@@ -2678,11 +2680,17 @@ impl Default for Profiles {
              build-bibliography-unneeded, build-missing-custom-dependency, \
              build-unused-custom-dependency, build-command-placeholders, build-engine-options]\n",
         );
+        // A batch file is run at a terminal, where docstrip's "Overwrite it? [y/n]" is answered.
+        let mut literate = package.clone();
+        if let serde_yaml_ng::Value::Mapping(literate) = &mut literate {
+            literate.insert("interaction".into(), "errorstopmode".into());
+            literate.insert("answer".into(), "y".into());
+        }
         Profiles {
             document: serde_yaml_ng::Value::Null,
             package: package.clone(),
-            class: package.clone(),
-            literate: package,
+            class: package,
+            literate,
             plain: parse(
                 "load: {packages: false, classes: false}\nlint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity]\n",
             ),
@@ -3615,7 +3623,7 @@ impl Config {
     /// The configuration the kernel's build runs under, and an [`Config::interpretation`] of it
     /// the key of its cache. What is left at the default here is so in the build too, and one
     /// kernel serves every value of it. That is what only the document's run reads (`pretex`,
-    /// `stubs`, `opaque_conditionals`, `at_letter`, the load switches, `bib.early`, and
+    /// `stubs`, `opaque_conditionals`, `at_letter`, `interaction`, `answer`, the load switches, `bib.early`, and
     /// `call_rows`, which a kernel's graph of vertices alone never has), every limit that trades
     /// precision for work ([`Limits::of_kernel`]), and the clock, which is fixed: the run's own
     /// is installed over it. `analysis` and the `\write18` access are asked for by name
@@ -3642,6 +3650,9 @@ impl Config {
             limits: self.limits.of_kernel(),
             analysis: d.analysis,
             shell_escape: None,
+            // the run's own mode is set over the format's (tex.web § 1337), and no format build prompts
+            interaction: d.interaction,
+            answer: d.answer,
             // before every release: `latex.ltx` complains where it is years older than the clock
             clock: Clock::At(time::OffsetDateTime::UNIX_EPOCH),
             ..self

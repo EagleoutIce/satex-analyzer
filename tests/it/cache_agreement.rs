@@ -585,7 +585,7 @@ fn a_document_setting_is_no_part_of_the_kernel_s_key() {
     let plain = key(true, &|_| {});
     let stub =
         || Stub { args: None, until: None, result: StubResult::Plain(StubKind::Nothing), sets: Default::default() };
-    let document: [Edit; 21] = [
+    let document: [Edit; 24] = [
         ("stubs", &|c| drop(c.stubs.insert("\\x".into(), stub()))),
         ("opaque_conditionals", &|c| c.opaque_conditionals.push("draft".into())),
         ("load.classes", &|c| c.load.classes = !c.load.classes),
@@ -594,6 +594,9 @@ fn a_document_setting_is_no_part_of_the_kernel_s_key() {
         ("load.expect", &|c| c.load.expect.push("beamer".into())),
         ("load.expect_detect", &|c| c.load.expect_detect = !c.load.expect_detect),
         ("load.alone", &|c| c.load.alone.push('x')),
+        ("load.product", &|c| c.load.product.push('x')),
+        ("interaction", &|c| c.interaction = satex::project::config::Interaction::Errorstopmode),
+        ("answer", &|c| c.answer.push('y')),
         ("pretex", &|c| c.pretex.push_str("\\relax")),
         ("bib.early", &|c| c.bib.early = !c.bib.early),
         ("limits.build_runs", &|c| c.limits.build_runs += 1),

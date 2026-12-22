@@ -4594,7 +4594,6 @@ pub fn identity(analysis: &Analysis) -> Identity<'_> {
         // satex does not interpret the ConTeXt kernel: it reports only that the file is ConTeXt.
         _ if context => "ConTeXt document (experimental)",
         // A `.dtx` is docs and code, a `.ins` extracts the code: neither is a document.
-        // satex reads a `.dtx` as docstrip extracts it.
         _ if analysis.literate.is_some() => {
             analysis.literate.map(crate::project::literate::Literate::as_str).unwrap_or_default()
         }
@@ -5730,11 +5729,8 @@ fn documentation(
         && !renamed
     {
         let Some(primitive) = crate::engine::builtins::primitive_of(name, *p, engine) else {
-            // a kernel or docstrip command satex models with a primitive of its own
-            return Some(match crate::engine::builtins::reference(*p) {
-                Some(manual) => (manual.to_string(), reference_link(manual, name)),
-                None => source2e(),
-            });
+            // a kernel command satex models with a primitive of its own
+            return Some(source2e());
         };
         let manual = crate::engine::builtins::manual(primitive, engine);
         return Some((manual.to_string(), reference_link(manual, primitive)));
@@ -5880,7 +5876,6 @@ fn reference_link(manual: &str, name: &str) -> String {
         b::PDFTEX => texdoc("pdftex"),
         b::XETEX => texdoc("xetex-reference"),
         b::LUATEX => texdoc("luatex"),
-        b::DOCSTRIP => texdoc("docstrip"),
         other => unreachable!("a manual without a page: {other}"),
     }
 }

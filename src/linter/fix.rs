@@ -108,7 +108,7 @@ impl Sources {
 }
 
 /// A file a fix may change: one of the project's, beside or below the main file, not in the TeX installation.
-/// Read as written (a `.dtx` the way docstrip reads it, so its positions are not the file's).
+/// No literate source: a fix there would change every file docstrip makes of it.
 pub fn editable(analysis: &Analysis, path: &str) -> bool {
     let path = Path::new(path);
     if crate::project::literate::Literate::of(path).is_some() {

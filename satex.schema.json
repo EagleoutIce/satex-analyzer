@@ -152,6 +152,15 @@
       },
       "type": "object"
     },
+    "answer": {
+      "default": "",
+      "description": "the line typed at each prompt (\\read from the terminal) in scrollmode and errorstopmode. Empty: what is typed is unknown",
+      "type": "string",
+      "x-affects": [
+        "precision"
+      ],
+      "x-example": "`answer: y`: docstrip's \"Overwrite it? [y/n]\" is answered yes, as when a batch file is run to unpack a .dtx"
+    },
     "arm_joins": {
       "default": true,
       "description": "inside an \\edef or \\csname, merge both branches of an undecided \\if where they meet. Off, the whole command runs once per branch",
@@ -7579,6 +7588,15 @@
           ],
           "x-example": "`\\usepackage{amsmath} \\[ \\text{x} \\]`\noff: `\\text` is reported as undefined"
         },
+        "product": {
+          "default": "",
+          "description": "the file docstrip makes of a .dtx that the run reads: one a batch file beside it generates, or the .dtx itself when it unpacks itself. Empty reads the .dtx as written, as latex typesets its documentation",
+          "type": "string",
+          "x-affects": [
+            "soundness"
+          ],
+          "x-example": "`product: my.sty`: only the code guarded `package`, as `my.ins` extracts it\n`satex lint` checks every product and the documentation"
+        },
         "skip": {
           "default": [],
           "description": "packages to leave unread, their commands then look undefined",
@@ -8441,11 +8459,21 @@
           "description": "a LaTeX document: every default above already fits it"
         },
         "literate": {
-          "description": "a .dtx/.ins, unpacks to a package or class",
+          "description": "a .ins, unpacks a .dtx to a package or class",
           "properties": {
+            "answer": {
+              "default": "y",
+              "description": "docstrip's \"Overwrite it? [y/n]\"",
+              "type": "string"
+            },
             "at_letter": {
               "default": true,
               "type": "boolean"
+            },
+            "interaction": {
+              "default": "errorstopmode",
+              "description": "a batch file is run at a terminal",
+              "type": "string"
             },
             "lint_off": {
               "default": [

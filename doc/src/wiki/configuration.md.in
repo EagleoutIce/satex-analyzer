@@ -108,13 +108,13 @@ A profile is a partial config chosen by the input's kind. A `.sty` is read as it
 
 | Profile | Chosen for |
 | --- | --- |
-| `package` | `.sty`, a `.dtx` without `\ProvidesClass`, or a file starting with `\ProvidesPackage` |
-| `class` | `.cls`, a `.dtx` with `\ProvidesClass` |
-| `literate` | `.ins` (a `.dtx` counts as `package` or `class`) |
+| `package` | `.sty`, or a file starting with `\ProvidesPackage` |
+| `class` | `.cls` |
+| `literate` | `.ins` |
 | `document` | `\documentclass` anywhere |
 | `plain` | none of the above |
 
-The first match in the table wins. `--profile NAME` or `profile:` in a `satex.yaml` forces one instead (`--profile` wins, and a `profile:` in a `--config` file is too late to count). The chosen profile's `profiles.NAME` block merges as layer 4 above: after the `satex.yaml` files, so it wins over their top-level keys, and before `--config` and `--set`. A kind without a block changes nothing. The built-in defaults already hold blocks for `package`, `class`, `literate` (the same as `package`) and `plain`, and an empty one for `document`. Copy them from the commented [`satex.yaml`](../../satex.yaml) to change them.
+The first match in the table wins. A `.dtx` is read as written, as `latex` typesets its documentation, so its driver's `\documentclass` makes it a `document`. `satex lint` also checks each file docstrip makes of it (`load.product`), under that file's profile. `--profile NAME` or `profile:` in a `satex.yaml` forces one instead (`--profile` wins, and a `profile:` in a `--config` file is too late to count). The chosen profile's `profiles.NAME` block merges as layer 4 above: after the `satex.yaml` files, so it wins over their top-level keys, and before `--config` and `--set`. A kind without a block changes nothing. The built-in defaults already hold blocks for `package`, `class`, `literate` (the same as `package`) and `plain`, and an empty one for `document`. Copy them from the commented [`satex.yaml`](../../satex.yaml) to change them.
 
 ```yaml
 profile: package            # forces one. --profile wins

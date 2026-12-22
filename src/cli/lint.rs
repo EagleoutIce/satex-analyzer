@@ -119,7 +119,8 @@ pub fn run(
     let filter = parse_filter(filter)?;
     let select = |record: &Record| (all || record["origin"] == "document") && filter.accepts(record);
     let timings = &context.analysis.timings;
-    let found = timings.around(crate::util::timing::Phase::Lint, || lint::lint(context.analysis));
+    let found =
+        timings.around(crate::util::timing::Phase::Lint, || lint::lint_products(context.analysis, context.source));
     super::known_fields(&filter, &found, "finding")?;
     let records: Vec<Record> = found.into_iter().filter(|r| select(r)).collect();
     if style {

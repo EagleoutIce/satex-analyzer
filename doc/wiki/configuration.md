@@ -36,6 +36,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 | Setting | Default | What it does |
 | --- | --- | --- |
+| `answer` | `""` | the line typed at each prompt (\read from the terminal) in scrollmode and errorstopmode. Empty: what is typed is unknown |
 | `arm_joins` | `true` | inside an \edef or \csname, merge both branches of an undecided \if where they meet. Off, the whole command runs once per branch |
 | `at_letter` | `false` | treat @ as a letter from the start, as .sty files do |
 | `call_rows` | `true` | answer a macro call met again at a site from one row of the dependency graph. Off, every call looks its vertex and edges up |
@@ -382,6 +383,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `load.format` | `true` | start from the installation's LaTeX format. Off, only TeX's primitives are known |
 | `load.inputs` | `true` | read the files \input and \include name. Off, their labels and definitions are missing |
 | `load.packages` | `true` | read the packages \usepackage loads. Off, their commands look undefined |
+| `load.product` | `""` | the file docstrip makes of a .dtx that the run reads: one a batch file beside it generates, or the .dtx itself when it unpacks itself. Empty reads the .dtx as written, as latex typesets its documentation |
 | `load.skip` | `[]` | packages to leave unread, their commands then look undefined |
 
 </details>
@@ -486,6 +488,8 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `profiles.document` | `null` | a LaTeX document: every default above already fits it |
+| `profiles.literate.answer` | `"y"` | docstrip's "Overwrite it? [y/n]" |
+| `profiles.literate.interaction` | `"errorstopmode"` | a batch file is run at a terminal |
 | `profiles.package.at_letter` | `true` | @ is a letter, as in every .sty |
 | `profiles.package.lint_off` | `["analysis-imprecision", "unused-label", "mi…` |  rules that do not fit a library: it has no document of its own to build or typeset, it programs in primitives, loads each package its users' macros need, and defines colors for them |
 | `profiles.plain.lint_off` | `["analysis-imprecision", "unused-label", "mi…` | rules that do not fit plain TeX |
@@ -643,13 +647,13 @@ A profile is a partial config chosen by the input's kind. A `.sty` is read as it
 
 | Profile | Chosen for |
 | --- | --- |
-| `package` | `.sty`, a `.dtx` without `\ProvidesClass`, or a file starting with `\ProvidesPackage` |
-| `class` | `.cls`, a `.dtx` with `\ProvidesClass` |
-| `literate` | `.ins` (a `.dtx` counts as `package` or `class`) |
+| `package` | `.sty`, or a file starting with `\ProvidesPackage` |
+| `class` | `.cls` |
+| `literate` | `.ins` |
 | `document` | `\documentclass` anywhere |
 | `plain` | none of the above |
 
-The first match in the table wins. `--profile NAME` or `profile:` in a `satex.yaml` forces one instead (`--profile` wins, and a `profile:` in a `--config` file is too late to count). The chosen profile's `profiles.NAME` block merges as layer 4 above: after the `satex.yaml` files, so it wins over their top-level keys, and before `--config` and `--set`. A kind without a block changes nothing. The built-in defaults already hold blocks for `package`, `class`, `literate` (the same as `package`) and `plain`, and an empty one for `document`. Copy them from the commented [`satex.yaml`](../../satex.yaml) to change them.
+The first match in the table wins. A `.dtx` is read as written, as `latex` typesets its documentation, so its driver's `\documentclass` makes it a `document`. `satex lint` also checks each file docstrip makes of it (`load.product`), under that file's profile. `--profile NAME` or `profile:` in a `satex.yaml` forces one instead (`--profile` wins, and a `profile:` in a `--config` file is too late to count). The chosen profile's `profiles.NAME` block merges as layer 4 above: after the `satex.yaml` files, so it wins over their top-level keys, and before `--config` and `--set`. A kind without a block changes nothing. The built-in defaults already hold blocks for `package`, `class`, `literate` (the same as `package`) and `plain`, and an empty one for `document`. Copy them from the commented [`satex.yaml`](../../satex.yaml) to change them.
 
 ```yaml
 profile: package            # forces one. --profile wins

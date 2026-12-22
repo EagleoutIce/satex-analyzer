@@ -131,10 +131,7 @@ impl<'a> Machine<'a> {
             _ => self.cfg.load.inputs || self.reading_format() || self.installed(&search, kind),
         };
         let by = self.package();
-        // `\input docstrip` reads the program whose batch-file commands satex models.
-        // Its code reads the `.dtx` and writes files, which satex cannot follow.
-        let modeled = self.docstrip && matches!(name, "docstrip" | "docstrip.tex");
-        let mut status = if !follow || modeled {
+        let mut status = if !follow {
             LoadStatus::NotFollowed
         } else if self.cfg.load.skip.iter().any(|p| p == name) {
             LoadStatus::Skipped
@@ -187,6 +184,10 @@ impl<'a> Machine<'a> {
             status = LoadStatus::NotFollowed;
         }
 
+        // A file a batch run makes of the project's sources is read as that run wrote it.
+        let product = (resolved.as_ref().filter(|_| written.is_none()))
+            .and_then(|path| self.resolver.product(&search, kind, path).cloned());
+        let written = written.or_else(|| product.as_ref().map(|p| p.text.clone()));
         // how many bytes are no UTF-8, and where the first stands
         let mut invalid = None;
         let source =
@@ -201,13 +202,7 @@ impl<'a> Machine<'a> {
                         let line = before.rsplit('\n').next().unwrap_or_default();
                         invalid = Some((bad, before.matches('\n').count() as u32 + 1, line.chars().count() as u32 + 1));
                     }
-                    // A `.dtx` read as an input is read the way docstrip reads it.
-                    Some(match crate::project::literate::Literate::of(path) {
-                        Some(crate::project::literate::Literate::Dtx) => {
-                            crate::project::literate::code_view(&text, &self.resolver.guards(name, kind))
-                        }
-                        _ => text,
-                    })
+                    Some(text)
                 }
                 Err(_) => {
                     status = LoadStatus::Unreadable;
@@ -333,10 +328,13 @@ impl<'a> Machine<'a> {
         if kind.is_package() {
             self.watch_load(id);
         }
-        let mut mouth = match self.pending_eof() || about.is_some() {
+        let mut mouth = match self.pending_eof() || about.is_some() || product.is_some() {
             true => Mouth::file(&source, id),
             false => self.open_package(&source, id, name, kind, span),
         };
+        if let Some(product) = &product {
+            mouth = mouth.from_origins(self.origins_of(product));
+        }
         if self.take_pending_eof() {
             mouth.inherit_eof(false);
         }
@@ -384,6 +382,14 @@ impl<'a> Machine<'a> {
         self.env.watch_end();
         let Some((_, touched)) = self.watched.pop() else { return };
         self.out.facts.touched.push((file, touched));
+    }
+
+    /// Where each line of `product` stands in this run's files.
+    pub(super) fn origins_of(&mut self, product: &crate::project::literate::Product) -> Rc<[Span]> {
+        let files: Vec<FileId> = (product.sources.iter())
+            .map(|source| self.register_file(source.display().to_string(), LoadKind::Input))
+            .collect();
+        product.origins.iter().map(|&(source, line, col)| Span { file: files[source], line, col }).collect()
     }
 
     /// A `\documentclass`, `\usepackage` or `\RequirePackage` whose file was not found. Its

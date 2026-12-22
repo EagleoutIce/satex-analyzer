@@ -1017,7 +1017,7 @@ struct Holds {
 
 /// What picks the run a text is read by: an edit that changes it is no edit of one run.
 fn route(path: &Path, text: &str) -> String {
-    let profile = crate::project::config::Profile::of_name(Some(path), text);
+    let profile = crate::project::config::Profile::of_name(Some(path));
     format!("{:?}", (discovery::is_document(text), discovery::declared_root(path, text), profile))
 }
 
@@ -1889,7 +1889,7 @@ impl Engine {
         // A package or class no root reads is analyzed as itself, as with `-f`: read into a body, its `@` names and
         // preamble commands would fail.
         use crate::project::config::Profile;
-        if matches!(Profile::of_name(Some(path), text), Some(Profile::Package | Profile::Class)) {
+        if matches!(Profile::of_name(Some(path)), Some(Profile::Package | Profile::Class)) {
             return self.run(path, hooks);
         }
         // LaTeX's own hook reads it once the root's preamble is done.

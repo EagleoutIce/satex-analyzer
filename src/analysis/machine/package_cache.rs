@@ -1257,7 +1257,6 @@ struct Rest {
     file_depth: u16,
     aux: (bool, usize),
     pinned: usize,
-    docstrip: bool,
     budget: Option<u64>,
     forking: bool,
     halted: bool,
@@ -1745,7 +1744,7 @@ impl Machine<'_> {
             parts.push(("configuration".into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&(self.prefixes.global, self.prefixes.long, self.prefixes.outer, self.prefixes.protected));
             hash.put(&self.after_assignment);
-            hash.put(&(self.long_argument, self.runaway, self.out.document_depth, self.docstrip));
+            hash.put(&(self.long_argument, self.runaway, self.out.document_depth));
             // The errors counted so far: the hundredth ends the job (tex.web § 82).
             hash.put(&self.tex_errors);
             parts.push(("prefixes and flags".into(), std::mem::replace(&mut hash, Digest::new()).0));
@@ -1765,8 +1764,7 @@ impl Machine<'_> {
             hash.put(&outputs);
             parts.push(("files written".into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&super::plain_pending(&self.pending));
-            hash.put(&self.docstrip_dir.as_ref().map(|d| roots.canonical(d)));
-            parts.push(("deferred writes and docstrip".into(), std::mem::replace(&mut hash, Digest::new()).0));
+            parts.push(("deferred writes".into(), std::mem::replace(&mut hash, Digest::new()).0));
             // By name: symbol numbers follow the interning order, which a
             // replay changes (pdfescape missed every warm run on it).
             let name = |sym: &Sym| self.out.interner.name(*sym);
@@ -2226,8 +2224,6 @@ impl Machine<'_> {
             read_outside: _,
             cut_taint: _,
             gap_depth: _,
-            // Part of tree root.
-            docstrip_dir: _,
             // Follows input stack (expansion counted while tokens on it).
             expanding: _,
             // Compared at each checkpoint.
@@ -2254,7 +2250,6 @@ impl Machine<'_> {
             natural: _,
             main_tail: _,
             main_depth: _,
-            docstrip,
             pinned,
             within,
             // Empty at every cacheable load: an environment opens a group.
@@ -2429,7 +2424,6 @@ impl Machine<'_> {
                 stream_files.len() + if own { 0 } else { written_lines.len() + key_names.len() },
             ),
             pinned: pinned.len(),
-            docstrip: *docstrip,
             budget: *budget,
             forking: env.forking(),
             halted: *halted,

@@ -254,25 +254,9 @@ impl L3build {
         out
     }
 
-    /// What unpacking makes: every file the `.ins` batch files in `unpackfiles` generate, from the
-    /// `.dtx` and guards (docstrip.dtx, "The user interface"). A load of one reads the `.dtx` as
-    /// docstrip would extract it.
-    pub fn unpacked(&self) -> BTreeMap<String, (PathBuf, Vec<String>)> {
-        let mut out = BTreeMap::new();
-        let source = self.dir("sourcefiledir");
-        for ins in self.files("sourcefiledir", "unpackfiles") {
-            let Ok(text) = std::fs::read_to_string(&ins) else { continue };
-            for generated in crate::project::literate::generated(&text) {
-                let from = source.join(&generated.from);
-                let from = if from.is_file() { from } else { ins.with_file_name(&generated.from) };
-                if !from.is_file() {
-                    continue;
-                }
-                let guards = generated.guards.split(',').map(|g| g.trim().to_string()).collect();
-                out.entry(generated.file).or_insert((from, guards));
-            }
-        }
-        out
+    /// The batch files unpacking runs (`unpackfiles`): a load of a file one writes reads what it writes.
+    pub fn batches(&self) -> Vec<PathBuf> {
+        self.files("sourcefiledir", "unpackfiles")
     }
 
     /// The documents l3build typesets: `typesetfiles`, looked for in the

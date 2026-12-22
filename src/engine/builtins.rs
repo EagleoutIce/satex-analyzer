@@ -559,7 +559,7 @@ pub enum OccKind {
     ShellEscape,
     /// The body of a `\directlua` or `\latelua`.
     Lua,
-    /// A file a docstrip batch file generates.
+    /// A file a batch run wrote from sources it read line by line, as docstrip does.
     Generate,
     /// An entry of a bibliography: the key a `\bibitem` writes to the `.aux`
     /// file for `\bibcite`.
@@ -654,29 +654,6 @@ impl OccKind {
             OccKind::BibStyle => "bib-style",
         }
     }
-}
-
-/// The commands a docstrip batch file (`.ins`) is written in (docstrip.dtx,
-/// "How to use the docstrip program").
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
-pub enum DocstripOp {
-    /// `\generate{\file{out}{\from{src}{guards}…}…}`.
-    Generate,
-    /// `\generateFile{out}{ask}{\from{src}{guards}…}`, the older interface.
-    GenerateFile,
-    /// `\usedir{dir}`: the directory the files generated next belong in.
-    UseDir,
-    /// `\preamble`…`\endpreamble` and its named and postamble forms: text
-    /// docstrip copies into what it writes, not TeX to run.
-    Preamble { named: bool, post: bool },
-    /// `\batchinput{file}`: another batch file, run from this one.
-    BatchInput,
-    /// `\endbatchfile`: the end of the job in the batch file TeX was started on, of the file alone in one
-    /// another reads (docstrip.dtx, `\iftopbatchfile`).
-    EndBatch,
-    /// A setting that does not change which files are generated, with the
-    /// arguments it reads: `\keepsilent`, `\usepreamble⟨cs⟩`.
-    Setting { arguments: u8 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
@@ -893,9 +870,6 @@ pub enum Primitive {
     /// LuaTeX's Lua interface and catcode tables (LuaTeX manual, "Lua related
     /// primitives"); [`crate::plugins::lua`] runs them.
     Lua(LuaOp),
-    /// A docstrip batch-file command, in the `.ins` file that drives the
-    /// extraction of a `.dtx`.
-    Docstrip(DocstripOp),
     /// `\accent⟨number⟩`: an accent the typesetter builds over the character
     /// that follows (tex.web § 1123).
     Accent,
@@ -1075,13 +1049,6 @@ pub const ETEX: &str = "The eTeX manual";
 pub const PDFTEX: &str = "The pdfTeX manual";
 pub const XETEX: &str = "The XeTeX reference";
 pub const LUATEX: &str = "The LuaTeX reference manual";
-pub const DOCSTRIP: &str = "The docstrip manual";
-
-/// The manual of a command satex models with a primitive of its own, where the LaTeX sources do not say.
-pub fn reference(p: Primitive) -> Option<&'static str> {
-    matches!(p, Primitive::Docstrip(_)).then_some(DOCSTRIP)
-}
-
 /// The manual of the primitive `name` under `engine`: Knuth's TeX or eTeX where it is theirs,
 /// else that engine's own, which says what it took over from another.
 pub fn manual(name: &str, engine: Engine) -> &'static str {
@@ -1115,9 +1082,6 @@ pub fn takes(p: Primitive) -> (u8, Option<u8>) {
         P::Let { .. } => (2, Some(2)),
         P::Message { .. } => (1, Some(1)),
         P::Write | P::Expr(_) | P::Lua(LuaOp::Direct | LuaOp::Late | LuaOp::Escape) => (1, Some(1)),
-        P::Docstrip(DocstripOp::Generate | DocstripOp::UseDir | DocstripOp::BatchInput) => (1, Some(1)),
-        P::Docstrip(DocstripOp::GenerateFile) => (3, Some(3)),
-        P::Docstrip(DocstripOp::Setting { arguments }) => (arguments, Some(arguments)),
         P::Text(_) | P::Expanded => (1, Some(1)),
         _ => (0, Some(0)),
     }
@@ -1147,12 +1111,6 @@ pub fn gullet(p: Primitive) -> bool {
             | P::Use(_)
             | P::Convert(_)
     )
-}
-
-/// Whether `p` is an engine primitive rather than a command satex models. The kernel may
-/// redefine the former, as latex.ltx does `\end`, and satex must not put it back.
-pub fn engine_primitive(p: Primitive) -> bool {
-    reference(p).is_none()
 }
 
 pub fn expandable(p: Primitive) -> bool {
@@ -1191,7 +1149,6 @@ pub fn expandable(p: Primitive) -> bool {
                     | LuaOp::LateCall
                     | LuaOp::Def
             )
-            | P::Docstrip(_)
             | P::Accent
             | P::Pdf(_)
             | P::End
@@ -2263,38 +2220,6 @@ pub fn primitive_names(engine: Engine) -> &'static HashMap<String, Primitive> {
     names
 }
 
-/// What `\input docstrip` makes available to a batch file: satex models the
-/// commands rather than running docstrip's own code, which writes files
-/// (docstrip.dtx, "The user interface").
-pub fn docstrip_meanings(it: &mut Interner) -> Vec<(Sym, Meaning)> {
-    use DocstripOp as D;
-    use Primitive as P;
-    let mut table = Vec::new();
-    let mut put = |it: &mut Interner, name: &str, op: DocstripOp| {
-        table.push((it.intern(name), Meaning::Primitive(P::Docstrip(op))));
-    };
-    put(it, "generate", D::Generate);
-    put(it, "generateFile", D::GenerateFile);
-    put(it, "usedir", D::UseDir);
-    put(it, "batchinput", D::BatchInput);
-    put(it, "preamble", D::Preamble { named: false, post: false });
-    put(it, "postamble", D::Preamble { named: false, post: true });
-    put(it, "declarepreamble", D::Preamble { named: true, post: false });
-    put(it, "declarepostamble", D::Preamble { named: true, post: true });
-    for n in ["usepreamble", "usepostamble"] {
-        put(it, n, D::Setting { arguments: 1 });
-    }
-    for n in "keepsilent showprogress askforoverwritetrue askforoverwritefalse askonceonly
-        nopreamble nopostamble defaultpreamble defaultpostamble ifToplevel"
-        .split_whitespace()
-    {
-        put(it, n, D::Setting { arguments: 0 });
-    }
-    put(it, "endbatchfile", D::EndBatch);
-    table.push((it.intern("Msg"), Meaning::Primitive(P::Message { error: false })));
-    table
-}
-
 /// The character a packed math code carries, in its low 21 bits (XeTeX
 /// reference, "Math"; LuaTeX manual, "Math").
 const MATH_SLOT_MASK: i64 = 0x1f_ffff;
@@ -2810,7 +2735,7 @@ pub fn verdict(p: Primitive) -> Judgment {
         P::Relax => at!(V::Exact, "tex.web § 1211"),
         P::IgnoreSpaces => at!(V::Exact, "tex.web § 1045"),
 
-        // Output, PDF, Lua and docstrip, and the primitives satex leaves
+        // Output, PDF and Lua, and the primitives satex leaves
         // alone on purpose.
         P::Accent => at!(
             V::Exact,
@@ -2825,9 +2750,6 @@ pub fn verdict(p: Primitive) -> Judgment {
         }
         P::AlignTab => at!(V::Exact, "an `&`: ends the cell, or begins one between rows (tex.web § 785)"),
         P::AlignMark => at!(V::Exact, "a `#`: in a template or a definition the parameter, elsewhere dropped"),
-        P::Docstrip(_) => {
-            at!(V::Exact, "recorded as generate/preamble facts, not run as TeX (docstrip.dtx, \"The user interface\")")
-        }
     }
 }
 

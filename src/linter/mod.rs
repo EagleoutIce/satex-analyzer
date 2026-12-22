@@ -867,6 +867,40 @@ pub fn lint(analysis: &Analysis) -> Vec<Record> {
     records
 }
 
+/// [`lint`], and for a `.dtx` read as written each file docstrip makes of it too
+/// ([`crate::analysis::machine::Machine::products`]) that is a program of its own: a package or
+/// class, which a document loads, or a document. A file only these read (a `.def`, a dvips
+/// header) is checked where they read it. A finding two runs share is listed once.
+pub fn lint_products(analysis: &Analysis, source: &str) -> Vec<Record> {
+    use crate::project::config::Profile;
+    let mut found = lint(analysis);
+    let main = std::path::Path::new(analysis.file_name(analysis.main_file));
+    let dtx = analysis.literate == Some(crate::project::literate::Literate::Dtx);
+    if !dtx || !analysis.settings.load.product.is_empty() {
+        return found;
+    }
+    for (name, product) in crate::analysis::machine::Machine::products(main, source, &analysis.settings) {
+        let profile = Profile::of_name(Some(std::path::Path::new(&name)));
+        if !matches!(profile, Some(Profile::Package | Profile::Class))
+            && !crate::plugins::discovery::is_document(&product.text)
+        {
+            continue;
+        }
+        let mut cfg = analysis.settings.clone();
+        if let Some(profile) = profile {
+            let _ = cfg.apply_profile(profile);
+        }
+        cfg.load.product = name;
+        let run = crate::analysis::machine::Machine::analyze(source, Some(main), &cfg);
+        for record in lint(&run) {
+            if !found.contains(&record) {
+                found.push(record);
+            }
+        }
+    }
+    found
+}
+
 /// The facts a [`Rule`] reads, cheapest first. A rule below `Run` runs early, on a sketch of the document
 /// ([`early`]); its findings stand whatever later passes find.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

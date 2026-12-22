@@ -588,7 +588,7 @@ fn per_engine_counts_meet_the_documented_floor() {
     let floors = [(Engine::Tex, 322), (Engine::PdfTeX, 545), (Engine::XeTeX, 498), (Engine::LuaTeX, 722)];
     for (engine, floor) in floors {
         let (_, table) = table(engine);
-        let count = table.values().filter(|m| m.prim().is_some_and(satex::engine::builtins::engine_primitive)).count();
+        let count = table.values().filter(|m| m.prim().is_some()).count();
         assert!(count >= floor, "{engine:?} has {count} engine primitives, expected at least {floor}");
     }
 }

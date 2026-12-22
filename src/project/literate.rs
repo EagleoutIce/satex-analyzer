@@ -1,23 +1,22 @@
-//! Literate TeX sources: the `.dtx`/`.ins` pair docstrip works on.
+//! Literate TeX sources: the `.dtx` docstrip works on and the batch programs that drive it.
 //!
-//! Docstrip decides per line in a `.dtx`: no leading `%` is code, `%%` is a
-//! metacomment copied through, `%<…>` is a guard, other `%` lines are dropped
-//! (docstrip.dtx, `\processLine`, `\processLineX`, `\checkOption`).
-//! [`code_view`] keeps that decision line for line, so positions stay valid.
-//!
-//! An `.ins` is not stripped: it is a batch file run with [`DocstripOp`].
+//! satex runs docstrip itself (`docstrip.tex`, as TeX does): a batch run reads the sources with `\read` and
+//! writes each product with `\write`, and the run keeps where every written line came from
+//! ([`Analysis::origins`]). A [`Product`] is such a file. It is read like any file, its tokens standing where
+//! the batch run copied them from, so a finding in `my.sty` points at the line of `my.dtx`.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use crate::analysis::machine::Machine;
-use crate::engine::builtins::{DocstripOp, OccKind};
-use crate::engine::tex::Span;
+use crate::analysis::machine::{Analysis, Machine};
+use crate::project::config::Config;
 
 named_enum! {
     #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
     pub enum Literate {
         /// A documented source: documentation and code in one file.
-        Dtx => "documented source (.dtx), read as docstrip extracts it",
+        Dtx => "documented source (.dtx): its documentation, and each file docstrip makes of it",
         /// A batch file that drives the extraction.
         Ins => "docstrip installation script (.ins)",
     }
@@ -33,320 +32,249 @@ impl Literate {
     }
 }
 
-/// The options a `\generate` passes docstrip, against which a guard
-/// expression is evaluated.
-pub enum Guards {
-    /// No batch file chose the parts, so every guard holds but `driver`, which
-    /// typesets the documentation (docstrip.dtx, "Producing the documentation").
-    AllButDriver,
-    Options(Vec<String>),
+/// A file a batch run wrote, line for line.
+#[derive(Debug)]
+pub struct Product {
+    pub text: String,
+    /// For each line of `text`: the source (an index of `sources`), line and column its first character came from.
+    pub origins: Vec<(usize, u32, u32)>,
+    pub sources: Vec<PathBuf>,
+    /// No batch file was found to make it: all code of the source but the `driver`'s ([`assumed`]).
+    pub assumed: bool,
 }
 
-impl Guards {
-    fn holds(&self, name: &str) -> bool {
-        match self {
-            Guards::AllButDriver => name != "driver",
-            Guards::Options(options) => options.iter().any(|option| option == name),
-        }
+impl Product {
+    /// Whether lines of it came from `dtx`.
+    pub fn of(&self, dtx: &Path) -> bool {
+        self.sources.iter().any(|s| same(s, dtx))
     }
 
-    /// A guard expression: `|` or `,` for or, `&` for and, `!` for not
-    /// (docstrip.dtx, "Conditional inclusion of code").
-    pub fn eval(&self, expr: &str) -> bool {
-        let chars: Vec<char> = expr.chars().collect();
-        let mut at = 0;
-        self.expression(&chars, &mut at)
-    }
-
-    fn expression(&self, s: &[char], at: &mut usize) -> bool {
-        let mut value = self.secondary(s, at);
-        while matches!(s.get(*at), Some(',' | '|')) {
-            *at += 1;
-            value |= self.secondary(s, at);
-        }
-        value
-    }
-
-    fn secondary(&self, s: &[char], at: &mut usize) -> bool {
-        let mut value = self.primary(s, at);
-        while s.get(*at) == Some(&'&') {
-            *at += 1;
-            value &= self.primary(s, at);
-        }
-        value
-    }
-
-    fn primary(&self, s: &[char], at: &mut usize) -> bool {
-        match s.get(*at) {
-            Some('!') => {
-                *at += 1;
-                !self.primary(s, at)
-            }
-            Some('(') => {
-                *at += 1;
-                let value = self.expression(s, at);
-                if s.get(*at) == Some(&')') {
-                    *at += 1;
-                }
-                value
-            }
-            _ => {
-                let start = *at;
-                while s.get(*at).is_some_and(|c| !"(),|&!".contains(*c)) {
-                    *at += 1;
-                }
-                let name: String = s[start..*at].iter().collect();
-                self.holds(name.trim())
-            }
+    /// The source that stands for the product as a path: `main` if lines came from it, else the first
+    /// documented source lines came from.
+    pub fn stands(&self, main: Option<&Path>) -> PathBuf {
+        let dtx = || self.sources.iter().find(|s| Literate::of(s) == Some(Literate::Dtx)).or(self.sources.first());
+        match main.filter(|main| self.of(main)) {
+            Some(main) => main.to_path_buf(),
+            None => dtx().cloned().unwrap_or_default(),
         }
     }
 }
 
-/// What docstrip writes for `src`, one output line per input line. Non-code
-/// lines come out empty, so line numbers keep pointing into the `.dtx`.
-pub fn code_view(src: &str, guards: &Guards) -> String {
-    let mut out = String::with_capacity(src.len());
-    // Enclosing excluded blocks. A guard inside one is counted, not evaluated
-    // (docstrip.dtx, `\starOption`, `\closeguard@do`).
-    let mut off = 0usize;
-    let mut module: Option<String> = None;
-    let mut verbatim: Option<String> = None;
-    for line in src.lines() {
-        // The code of this line and whether the module substitution applies.
-        let mut code: Option<(&str, bool)> = None;
-        // Verbatim lines are copied without a `%` check, up to the stop tag
-        // (docstrip.dtx, `\verbOption`).
-        if let Some(stop) = &verbatim {
-            match line == stop {
-                true => verbatim = None,
-                false => code = Some((line, false)),
-            }
-        } else {
-            match line.strip_prefix('%') {
-                None => code = Some((line, true)),
-                // Metacomments pass through unchanged.
-                Some(rest) if rest.starts_with('%') => code = Some((line, false)),
-                Some(rest) => {
-                    if let Some(guard) = rest.strip_prefix('<') {
-                        match guard.chars().next() {
-                            Some('*') => {
-                                let (expr, _) = split_guard(&guard[1..]);
-                                if off > 0 || !guards.eval(expr) {
-                                    off += 1;
-                                }
-                            }
-                            Some('/') => off = off.saturating_sub(1),
-                            Some('<') => verbatim = Some(format!("%{}", &guard[1..])),
-                            // The expl3 module that `@@` stands for (docstrip.dtx, `\moduleOption`).
-                            Some('@') => {
-                                module = guard.strip_prefix("@@=").map(|rest| split_guard(rest).0.trim().to_string())
-                            }
-                            // `+` guards one line; `-` inverts the test.
-                            modifier => {
-                                let negated = modifier == Some('-');
-                                let body = match modifier {
-                                    Some('+' | '-') => &guard[1..],
-                                    _ => guard,
-                                };
-                                let (expr, tail) = split_guard(body);
-                                if guards.eval(expr) != negated {
-                                    // The text after the guard, not padded with spaces.
-                                    code = Some((tail, true));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+thread_local! {
+    /// Set while a batch run starts: it reads no products itself.
+    static UNPACKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `start`, the start of a batch run.
+pub(crate) fn unpacking<T>(start: impl FnOnce() -> T) -> T {
+    let nested = UNPACKING.replace(true);
+    let started = start();
+    UNPACKING.set(nested);
+    started
+}
+
+pub type Products = BTreeMap<String, Arc<Product>>;
+
+fn same(a: &Path, b: &Path) -> bool {
+    a == b || a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b)
+}
+
+/// The files `run` wrote whose every line has a known origin, but those it read back itself (a batch file it
+/// generated, an `.aux`): they are part of the program that ran, not what it made.
+pub fn written(run: &Analysis) -> Products {
+    let Some(origins) = &run.origins else { return Products::new() };
+    let read =
+        |name: &str| run.facts.loads.iter().any(|load| load.name == name || format!("{}.tex", load.name) == name);
+    let mut out = Products::new();
+    for (name, text) in &run.written {
+        let (Some(text), Some(lines)) = (text, origins.get(name)) else { continue };
+        if read(name) || text.lines().count() != lines.len() || text.contains(crate::engine::tex::TEXT_OR) {
+            continue;
         }
-        // A line of its own `\endinput` ends the source (docstrip.dtx, `\processLine`).
-        if let (0, Some((text, _))) = (off, code)
-            && text.trim() == "\\endinput"
-        {
-            break;
-        }
-        if let (0, Some((text, replace))) = (off, code) {
-            match (replace, &module) {
-                (true, Some(name)) => out.push_str(&substitute(text, name)),
-                _ => out.push_str(text),
-            }
-        }
-        out.push('\n');
+        let mut sources: Vec<PathBuf> = Vec::new();
+        let origins = lines
+            .iter()
+            .map(|at| {
+                let path = Path::new(run.file_name(at.file));
+                let source = sources.iter().position(|s| s == path).unwrap_or_else(|| {
+                    sources.push(path.to_path_buf());
+                    sources.len() - 1
+                });
+                (source, at.line, at.col)
+            })
+            .collect();
+        out.insert(name.clone(), Arc::new(Product { text: text.clone(), origins, sources, assumed: false }));
     }
     out
 }
 
-/// A guard expression and what follows the `>` that ends it.
-fn split_guard(s: &str) -> (&str, &str) {
-    match s.split_once('>') {
-        Some((expr, tail)) => (expr, tail),
-        None => (s, ""),
+/// The batch files beside `dtx`.
+pub fn batches(dtx: &Path) -> Vec<PathBuf> {
+    beside(dtx).into_iter().filter(|p| Literate::of(p) == Some(Literate::Ins)).collect()
+}
+
+/// The literate files in the directory of `dtx`, sorted: what a product of it may be made from.
+pub fn beside(dtx: &Path) -> Vec<PathBuf> {
+    let dir = dtx.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut out: Vec<_> =
+        entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| Literate::of(p).is_some()).collect();
+    out.sort();
+    out
+}
+
+/// What each batch run made, with the project files it read and their texts then: an edit of one runs it again.
+type Memo = Vec<(PathBuf, Vec<(PathBuf, Option<String>)>, Arc<Products>)>;
+static MEMO: Mutex<Memo> = Mutex::new(Vec::new());
+
+fn text_of(path: &Path) -> Option<String> {
+    crate::project::overlay::read_to_string(path).ok()
+}
+
+/// Keeps what the run of `batch` (text `source`) made ([`written`]) for [`unpack`].
+fn remember(batch: &Path, source: &str, run: &Analysis) -> Arc<Products> {
+    let products = Arc::new(written(run));
+    let own = |id: &usize| *id != usize::from(run.main_file) && run.project_file(*id as crate::engine::tex::FileId);
+    let read: Vec<_> = (0..run.files.len())
+        .filter(own)
+        .map(|id| PathBuf::from(&run.files[id].path))
+        .map(|path| (text_of(&path), path))
+        .map(|(text, path)| (path, text))
+        .chain([(batch.to_path_buf(), Some(source.to_string()))])
+        .collect();
+    let mut memo = MEMO.lock().unwrap_or_else(|e| e.into_inner());
+    memo.retain(|(path, ..)| path != batch);
+    memo.push((batch.to_path_buf(), read, products.clone()));
+    products
+}
+
+/// What running the batch program `batch` makes: `source` is its text where it is no file (or an edited one).
+/// One run per process and state of the files it read.
+pub fn unpack(batch: &Path, source: Option<&str>, cfg: &Config) -> Arc<Products> {
+    let known = {
+        let memo = MEMO.lock().unwrap_or_else(|e| e.into_inner());
+        memo.iter()
+            .find(|(path, read, _)| {
+                path == batch
+                    && read.iter().all(|(file, text)| match source.filter(|_| file == batch) {
+                        Some(source) => text.as_deref() == Some(source),
+                        None => *text == text_of(file),
+                    })
+            })
+            .map(|(.., products)| products.clone())
+    };
+    if let Some(products) = known {
+        return products;
     }
+    let Some(source) = source.map(str::to_string).or_else(|| text_of(batch)) else { return Arc::default() };
+    remember(batch, &source, &Machine::unpack(&source, batch, cfg))
 }
 
-/// `__@@`, `_@@` and `@@` become `__module`, and `@@@@` a literal `@@`
-/// (docstrip.dtx, `\prepareActiveModule`).
-fn substitute(line: &str, module: &str) -> String {
-    if !line.contains("@@") {
-        return line.to_string();
-    }
-    const HIDDEN: &str = "\u{0}\u{0}";
-    let replacement = format!("__{module}");
-    line.replace("@@@@", HIDDEN)
-        .replace("__@@", &replacement)
-        .replace("_@@", &replacement)
-        .replace("@@", &replacement)
-        .replace(HIDDEN, "@@")
-}
-
-/// One file a batch file generates, and where it comes from.
-pub struct Generated {
-    pub file: String,
-    pub from: String,
-    pub guards: String,
-}
-
-/// The `\file{out}{\from{src}{guards}…}` list of a `\generate`, read from the
-/// text of its argument (docstrip.dtx, "The user interface").
-pub fn generated(text: &str) -> Vec<Generated> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some((_, tail)) = rest.split_once("\\file") {
-        let Some((file, tail)) = crate::engine::tex::brace_group(tail) else { break };
-        let Some((sources, tail)) = crate::engine::tex::brace_group(tail) else { break };
-        let mut sources = sources;
-        while let Some((_, next)) = sources.split_once("\\from") {
-            let Some((from, next)) = crate::engine::tex::brace_group(next) else { break };
-            let Some((guards, next)) = crate::engine::tex::brace_group(next) else { break };
-            out.push(Generated { file: file.to_string(), from: from.to_string(), guards: guards.to_string() });
-            sources = next;
+/// The named assumption *all but driver*, as a batch file: no batch program makes anything of `dtx`, so its
+/// package or class is taken to be all its code but what the guard `driver` holds, the documentation's own
+/// (docstrip.dtx, "Producing the documentation"). Returns the product's name and the batch file's text.
+pub fn assumed(dtx: &Path, source: &str) -> (String, String) {
+    let mut options = std::collections::BTreeSet::new();
+    for guard in source.lines().filter_map(|line| line.strip_prefix("%<")?.split_once('>')).map(|(guard, _)| guard) {
+        if !guard.starts_with(['<', '@']) {
+            options.extend(guard.split(|c: char| "*/+-!&|,()".contains(c)).map(str::trim).filter(|n| !n.is_empty()));
         }
-        rest = tail;
+    }
+    options.remove("driver");
+    let options: Vec<&str> = options.into_iter().collect();
+    let file = dtx.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    let stem = dtx.file_stem().map(|n| n.to_string_lossy()).unwrap_or_default();
+    let extension = if source.contains("\\ProvidesClass") { "cls" } else { "sty" };
+    let name = format!("{stem}.{extension}");
+    let batch = format!(
+        "\\input docstrip\n\\keepsilent\n\\askforoverwritefalse\n\\nopreamble\\nopostamble\n\
+         \\generate{{\\file{{{name}}}{{\\from{{{file}}}{{{}}}}}}}\n\\endbatchfile\n",
+        options.join(",")
+    );
+    (name, batch)
+}
+
+/// The batch runs that may make a file of `dtx` (text `source`), cheapest first: the batch files beside it, `also`
+/// (the project's unpack files), then the `.dtx` itself, which a self-extracting one unpacks in (`tex my.dtx`).
+fn runs<'a>(
+    dtx: &'a Path,
+    source: &'a str,
+    also: &'a [PathBuf],
+    cfg: &'a Config,
+) -> impl Iterator<Item = Arc<Products>> + 'a {
+    let batches = batches(dtx).into_iter().chain(also.iter().cloned()).filter(move |batch| !same(batch, dtx));
+    batches
+        .map(move |batch| unpack(&batch, None, cfg))
+        .chain(std::iter::once_with(move || unpack(dtx, Some(source), cfg)))
+}
+
+/// The one file [`assumed`] makes of `dtx`.
+fn fallback(dtx: &Path, source: &str, cfg: &Config) -> Option<(String, Arc<Product>)> {
+    let (name, batch) = assumed(dtx, source);
+    // under a name no batch file beside the source has
+    let made = unpack(&dtx.with_extension("dtx.ins"), Some(&batch), cfg);
+    let product = made.get(&name)?;
+    let (text, origins, sources) = (product.text.clone(), product.origins.clone(), product.sources.clone());
+    Some((name, Arc::new(Product { text, origins, sources, assumed: true })))
+}
+
+/// The files docstrip makes of `dtx`, each a program of its own: what the [`runs`] write that holds a line of
+/// `dtx`. Where no run makes any, the one file of [`assumed`].
+pub fn products(dtx: &Path, source: &str, also: &[PathBuf], cfg: &Config) -> Products {
+    let mut out = Products::new();
+    for products in runs(dtx, source, also, cfg) {
+        for (name, product) in products.iter().filter(|(_, product)| product.of(dtx)) {
+            out.entry(name.clone()).or_insert_with(|| product.clone());
+        }
+    }
+    if out.is_empty() {
+        out.extend(fallback(dtx, source, cfg));
     }
     out
 }
 
-/// Run one docstrip batch-file command.
-pub fn docstrip(m: &mut Machine, op: DocstripOp, span: Span) {
-    match op {
-        DocstripOp::Generate => {
-            let list = m.read_undelimited();
-            let text = crate::engine::tex::text_with_groups(&list, &m.out.interner);
-            record(m, &text, span);
-        }
-        // `\generateFile{out}{ask}{\from…}`: file and overwrite flag, then the list.
-        DocstripOp::GenerateFile => {
-            let file = m.read_text();
-            let _ask = m.read_text();
-            let list = m.read_undelimited();
-            let text = crate::engine::tex::text_with_groups(&list, &m.out.interner);
-            record(m, &format!("\\file{{{file}}}{{{text}}}"), span);
-        }
-        DocstripOp::UseDir => {
-            let dir = m.read_text();
-            m.docstrip_dir = (!dir.is_empty()).then_some(dir);
-        }
-        DocstripOp::Preamble { named, post } => {
-            if named {
-                m.read_undelimited();
-            }
-            let stop = m.intern(match post {
-                true => "endpostamble",
-                false => "endpreamble",
-            });
-            // The preamble is text, not TeX to run: it goes into every generated file.
-            let closed = std::iter::from_fn(|| m.next_token()).any(|token| token.cs() == Some(stop));
-            // docstrip reads it as a macro argument up to the stop (tex.web § 338)
-            if !closed {
-                let stop = m.out.interner.name(stop).to_string();
-                m.tex_error(&format!("File ended while scanning text that `\\{stop}` ends"), span);
-            }
-        }
-        DocstripOp::BatchInput => {
-            let name = m.read_text();
-            m.load(&name, crate::engine::builtins::LoadKind::Input, span, Vec::new(), None);
-        }
-        // A batch file the main one reads by `\input`, not `\batchinput`, ends the job too: here the
-        // main one is read on.
-        DocstripOp::EndBatch => match m.innermost_file() == Some(m.out.main_file) {
-            true => m.end_job(),
-            false => m.end_input(span),
-        },
-        DocstripOp::Setting { arguments } => {
-            for _ in 0..arguments {
-                m.read_undelimited();
-            }
-        }
+/// The product `name` of `dtx` with every file made beside it, which it may read: the first of the [`runs`] to
+/// make it.
+pub fn product(dtx: &Path, source: &str, name: &str, also: &[PathBuf], cfg: &Config) -> Option<Arc<Products>> {
+    let made = |products: &Arc<Products>| products.get(name).is_some_and(|product| product.of(dtx));
+    let mut all = runs(dtx, source, also, cfg);
+    if let Some(products) = all.by_ref().find(made) {
+        return Some(products);
     }
+    drop(all);
+    // No run makes it: the assumed file, if no run makes any file of the source at all.
+    if runs(dtx, source, also, cfg).any(|products| products.values().any(|product| product.of(dtx))) {
+        return None;
+    }
+    fallback(dtx, source, cfg).filter(|(made, _)| made == name).map(|made| Arc::new(Products::from([made])))
 }
 
-fn record(m: &mut Machine, text: &str, span: Span) {
-    for file in generated(text) {
-        let directory = m.docstrip_dir.clone();
-        let detail = match directory {
-            Some(dir) => format!("from {} ({}) into {dir}", file.from, file.guards),
-            None => format!("from {} ({})", file.from, file.guards),
-        };
-        m.occurrence(OccKind::Generate, file.file, Some(detail), span);
+/// What the batch files `batches` make, the first to write a name standing. Nothing for a batch run itself.
+pub fn unpacked(batches: &[PathBuf], cfg: &Config) -> Products {
+    let mut out = Products::new();
+    if UNPACKING.get() {
+        return out;
     }
+    for products in batches.iter().map(|batch| unpack(batch, None, cfg)) {
+        for (name, product) in products.iter() {
+            out.entry(name.clone()).or_insert_with(|| product.clone());
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The assumed batch file lists every guard name but `driver`, so each guard expression is true but
+    /// for the driver's: a block guarded `!driver` or `a&b` is read as it would be with all options on.
     #[test]
-    fn guards_select_the_code() {
-        let src = "% doc\n%<*one>\n\\def\\a{1}\n%</one>\n%<*two>\n\\def\\b{2}\n%</two>\n";
-        let one = code_view(src, &Guards::Options(vec!["one".into()]));
-        assert_eq!(one.lines().nth(2), Some("\\def\\a{1}"));
-        assert_eq!(one.lines().nth(5), Some(""));
-        let both = code_view(src, &Guards::AllButDriver);
-        assert_eq!(both.lines().nth(5), Some("\\def\\b{2}"));
-    }
-
-    #[test]
-    fn a_guarded_line_starts_where_the_guard_ended() {
-        // The text after the guard is written, the guard is not replaced by spaces.
-        let view = code_view("%<+package>\\def\\a{1}\n", &Guards::AllButDriver);
-        assert_eq!(view.lines().next(), Some("\\def\\a{1}"));
-    }
-
-    #[test]
-    fn expressions_follow_the_grammar() {
-        let guards = Guards::Options(vec!["a".into(), "b".into()]);
-        assert!(guards.eval("a&b"));
-        assert!(!guards.eval("a&c"));
-        assert!(guards.eval("c|a"));
-        assert!(guards.eval("!c"));
-        assert!(guards.eval("(a|c)&b"));
-        assert!(!guards.eval("!(a|b)"));
-    }
-
-    #[test]
-    fn modules_are_spelled_out() {
-        let view = code_view("%<@@=foo>\n\\cs_new:Npn \\@@_bar:n #1 { \\__@@_baz:n {#1} }\n", &Guards::AllButDriver);
-        assert_eq!(view.lines().nth(1), Some("\\cs_new:Npn \\__foo_bar:n #1 { \\__foo_baz:n {#1} }"));
-    }
-
-    #[test]
-    fn verbatim_mode_copies_percent_lines() {
-        let src = "%<<STOP\n% kept\n%STOP\n% dropped\n";
-        let view = code_view(src, &Guards::AllButDriver);
-        assert_eq!(view.lines().nth(1), Some("% kept"));
-        assert_eq!(view.lines().nth(3), Some(""));
-    }
-
-    #[test]
-    fn a_batch_file_names_what_it_generates() {
-        let list =
-            generated("\\file{a.sty}{\\from{a.dtx}{package}\\from{b.dtx}{extra}}\\file{c.tex}{\\from{a.dtx}{driver}}");
-        assert_eq!(list.len(), 3);
-        assert_eq!(
-            (list[0].file.as_str(), list[0].from.as_str(), list[0].guards.as_str()),
-            ("a.sty", "a.dtx", "package")
-        );
-        assert_eq!(list[1].guards, "extra");
-        assert_eq!(list[2].file, "c.tex");
+    fn the_assumed_batch_file_turns_every_guard_on_but_the_driver() {
+        let source = "%<*driver>\n%</driver>\n%<*package&(a|!b)>\n%<+extra>x\n%<<STOP\n%<@@=mod>\n";
+        let (name, batch) = assumed(Path::new("dir/my.dtx"), source);
+        assert_eq!(name, "my.sty");
+        assert!(batch.contains("\\file{my.sty}{\\from{my.dtx}{a,b,extra,package}}"), "{batch}");
+        assert_eq!(assumed(Path::new("my.dtx"), "\\ProvidesClass{my}").0, "my.cls");
     }
 }

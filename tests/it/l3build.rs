@@ -110,7 +110,7 @@ fn defaults_come_from_l3build_itself() {
     assert_eq!(config.how, "texlua");
     // l3build-variables.lua: `unpackfiles = unpackfiles or {"*.ins"}`.
     assert_eq!(config.list("unpackfiles"), vec!["*.ins".to_string()]);
-    assert!(config.unpacked().contains_key("demo.sty"));
+    assert!(config.batches().iter().any(|batch| batch.ends_with("demo.ins")), "{:?}", config.batches());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

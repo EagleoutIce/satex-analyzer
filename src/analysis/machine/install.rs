@@ -3,16 +3,6 @@
 use super::*;
 
 impl<'a> Machine<'a> {
-    /// A `.ins` batch file runs docstrip's commands. satex models them and pins the models:
-    /// `\input docstrip` reads a program whose definitions write files.
-    pub(super) fn install_docstrip(&mut self) {
-        self.docstrip = true;
-        for (sym, meaning) in crate::engine::builtins::docstrip_meanings(&mut self.out.interner) {
-            self.pinned.insert(sym);
-            self.env.set(sym, Binding::builtin(meaning), true);
-        }
-    }
-
     /// tex.web §§ 222-240: INITEX zeroes every parameter, glue and token list, then sets a few.
     pub(super) fn install_parameters(&mut self) {
         use crate::engine::builtins::Primitive as P;
@@ -588,7 +578,6 @@ will look undefined",
         self.carried.stream_read = None;
         self.stream_files.clear();
         self.section = None;
-        self.docstrip_dir = None;
         // Nor lists: the job starts on the empty page a loaded format starts on.
         self.set_lists_state(job_lists);
         // The kernel stops at `\dump` inside its own `\input` call: leaving
@@ -776,12 +765,12 @@ will look undefined",
     /// Interprets the preamble a project dumps into its own format (a `.fmt` built by
     /// `mylatexformat`), so its definitions are in place before the document is read. Returns
     /// whether it was cut short, leaving the format incomplete.
-    /// The document that loads the package or class at `path` (`load.alone`): what the file
-    /// expects first, a package under a class, then an empty body. `None` where the setting is
-    /// empty or the name finds no such file.
-    pub(super) fn document_around(&mut self, path: &Path, kind: LoadKind) -> Option<String> {
+    /// The document that loads the package or class `named`, read from `path` (`load.alone`):
+    /// what the file expects first, a package under a class, then an empty body. `None` where the
+    /// setting is empty or the name finds no such file.
+    pub(super) fn document_around(&mut self, named: &Path, path: &Path, kind: LoadKind) -> Option<String> {
         let class = self.cfg.load.alone.clone();
-        let name = path.file_stem().filter(|_| kind.is_package() || kind == LoadKind::Class)?.to_str()?.to_string();
+        let name = named.file_stem().filter(|_| kind.is_package() || kind == LoadKind::Class)?.to_str()?.to_string();
         let found = self.resolver.resolve(&name, kind, &self.base.clone()).filter(|_| !class.is_empty())?;
         let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b);
         if !same(&found, path) {

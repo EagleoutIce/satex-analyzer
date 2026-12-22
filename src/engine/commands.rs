@@ -405,10 +405,34 @@ impl Machine<'_> {
                 self.open_output(name, false);
                 self.weaken_engine("write_open.", true);
             }
-            (Some(stream), None) => self.set_engine(&format!("write_open.{stream}"), Value::Int(0), true),
+            (Some(stream), None) => {
+                self.generated(stream);
+                self.set_engine(&format!("write_open.{stream}"), Value::Int(0), true)
+            }
             // Any stream may be the one closed.
             (None, None) => self.weaken_engine("write_open.", true),
         }
+    }
+
+    /// The file `stream` closes was made from the files the run read line by line, where its lines' origins are
+    /// kept ([`Analysis::origins`]): one `generate` occurrence, as for each file docstrip writes.
+    fn generated(&mut self, stream: i64) {
+        let Some(name) = self.stream_files.get(&stream).map(|n| Self::output_name(n)) else { return };
+        let Some(lines) = self.out.origins.as_ref().and_then(|origins| origins.get(&name)) else { return };
+        let mut sources: Vec<&str> = Vec::new();
+        for at in lines {
+            let path = self.out.file_name(at.file);
+            let short = self.out.short_name(at.file);
+            if self.out.facts.raw_read.contains(path) && !sources.contains(&short) {
+                sources.push(short);
+            }
+        }
+        if sources.is_empty() {
+            return;
+        }
+        let detail = format!("from {}", sources.join(", "));
+        let span = self.file_call.map_or_else(Span::default, |(_, at)| at);
+        self.occurrence(crate::engine::builtins::OccKind::Generate, name, Some(detail), span);
     }
 
     /// Whether such a write may have reached this family.

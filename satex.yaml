@@ -36,6 +36,10 @@ load:  # which files the run follows from the document
     #! affects: soundness, precision
     #! example: `satex -f my.sty lint` runs `\documentclass{article}\usepackage{my}` and an empty body
     #! example: `alone: ''`: `\ProcessOptions` in `my.sty` runs outside any package, as nothing in LaTeX does
+  product: ''  # the file docstrip makes of a .dtx that the run reads: one a batch file beside it generates, or the .dtx itself when it unpacks itself. Empty reads the .dtx as written, as latex typesets its documentation
+    #! affects: soundness
+    #! example: `product: my.sty`: only the code guarded `package`, as `my.ins` extracts it
+    #! example: `satex lint` checks every product and the documentation
   build_files: false  # read the .aux, .toc, .bbl and others an earlier build left. Off, satex works them out itself
     #! affects: soundness, precision
     #! example: on: `\ref{x}` reads the number a stale `.aux` holds
@@ -534,8 +538,10 @@ profiles:  # the settings each kind of input (document, package, class, literate
     # in primitives, loads each package its users' macros need, and defines colors for them
   class:  # a .cls, the same defaults as a package
     <<: *library
-  literate:  # a .dtx/.ins, unpacks to a package or class
+  literate:  # a .ins, unpacks a .dtx to a package or class
     <<: *library
+    interaction: errorstopmode  # a batch file is run at a terminal
+    answer: y  # docstrip's "Overwrite it? [y/n]"
   plain:  # plain TeX: no LaTeX packages, classes or labels
     load: {packages: false, classes: false}
     lint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity]  # rules that do not fit plain TeX
@@ -726,6 +732,9 @@ stubs: {}  # your own effect summaries for macros SaTeX should not follow, each 
 interaction: nonstopmode  # the engine's -interaction: batchmode … errorstopmode
   #! affects: precision
   #! example: `\ifnum\interactionmode=0` is true under batchmode
+answer: ''  # the line typed at each prompt (\read from the terminal) in scrollmode and errorstopmode. Empty: what is typed is unknown
+  #! affects: precision
+  #! example: `answer: y`: docstrip's "Overwrite it? [y/n]" is answered yes, as when a batch file is run to unpack a .dtx
 clock: now  # sets the date \year, \month, \day, \time and \pdfcreationdate report: now, unknown, or an ISO date-time
   #! affects: precision
   #! example: `clock: 2026-09-29`

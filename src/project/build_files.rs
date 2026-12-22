@@ -157,10 +157,9 @@ impl Project {
         paths
     }
 
-    /// The files a build generates from literate sources before TeX runs,
-    /// each with the `.dtx` and docstrip guards it is extracted with.
-    pub fn unpacked(&self) -> std::collections::BTreeMap<String, (PathBuf, Vec<String>)> {
-        self.l3build.as_ref().map(|config| config.unpacked()).unwrap_or_default()
+    /// The batch files a build runs before TeX does: what they write is there to read.
+    pub fn batches(&self) -> Vec<PathBuf> {
+        self.l3build.as_ref().map(|config| config.batches()).unwrap_or_default()
     }
 
     pub fn setting(&self, key: &str) -> Option<&str> {

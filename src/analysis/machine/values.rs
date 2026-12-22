@@ -31,11 +31,16 @@ impl<'a> Machine<'a> {
 
     /// One line as the engine reads it from a file: `\endlinechar` appended, the line starting in state N.
     pub fn tokenize_line_at(&mut self, text: &str, at: Span) -> Vec<Token> {
+        self.tokenize_line(text, at, false)
+    }
+
+    /// [`Machine::tokenize_line_at`]; `columns`: `at` is the line's start in a file, each token stands at its column.
+    pub fn tokenize_line(&mut self, text: &str, at: Span, columns: bool) -> Vec<Token> {
         let text = format!("{text}\n");
         let mut mouth = Mouth::new(&text, 0);
         let mut out = Vec::new();
         while let Some(mut t) = mouth.next_with(&self.catcodes, &mut self.out.interner, self.end_line) {
-            t.span = at;
+            t.span = Span { col: if columns { at.col + t.span.col - 1 } else { at.col }, ..at };
             out.push(self.read_back(t, mouth.written.take(), (mouth.digit.take(), mouth.number.take())));
         }
         out

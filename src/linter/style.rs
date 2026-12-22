@@ -648,12 +648,11 @@ fn unused_definition(report: &mut Report) {
         let name = report.cs(def.name);
         // An internal `@` name of a package, class or config file is that file's implementation, often built with `\csname`.
         if name.contains('@')
-            && report.edits().text(def.span.file).is_some_and(|(path, _)| {
-                std::path::Path::new(&path)
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| matches!(e, "sty" | "cls" | "cfg" | "def" | "clo"))
-            })
+            && report.edits().text(def.span.file).is_some()
+            && std::path::Path::new(analysis.read_as(def.span.file))
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e, "sty" | "cls" | "cfg" | "def" | "clo"))
         {
             continue;
         }
