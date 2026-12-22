@@ -58,8 +58,8 @@ Source: [ChkTeX 1.7.9 manual, § 8](https://www.nongnu.org/chktex/).
 | 42 | You should remove spaces in front of a command. | on | [`space-before-command`](Lints#space-before-command) | yes |
 | 43 | A command is normally not followed by this character. | on | [`delimiter-not-followed`](Lints#delimiter-not-followed) | yes |
 | 44 | User regex matched. | on | [`user-pattern`](Lints#user-pattern) | yes, off for package/class/literate |
-| 45 | Use `\[ … \]` instead of `$$ … $$`. | on | [`math-shift-dollars`](Lints#math-shift-dollars) | yes |
-| 46 | Use `\( … \)` instead of `$ … $`. | off | [`math-shift-dollars`](Lints#math-shift-dollars) | yes |
+| 45 | Use `\[ … \]` instead of `$$ … $$`. | on | [`math-shift-dollars`](Lints#math-shift-dollars) | yes, off for plain |
+| 46 | Use `\( … \)` instead of `$ … $`. | off | [`math-shift-dollars`](Lints#math-shift-dollars) | yes, off for plain |
 | 47 | `'%s'` expected, found `'%s'` (ConTeXt). | off | — | — |
 | 48 | Solo `'%s'` found (ConTeXt). | on | — | — |
 | 49 | Expected math mode to be in another state here. | on | [`math-mode-mismatch`](Lints#math-mode-mismatch) | yes |

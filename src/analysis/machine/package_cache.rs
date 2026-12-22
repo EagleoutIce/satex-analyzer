@@ -1928,6 +1928,7 @@ impl Machine<'_> {
             // Stored by [`Machine::encode_segment`] itself, or logged with the recording.
             defs: _,
             touched: _,
+            job_ended: _,
             expansions: _,
             loads: _,
             occurrences,

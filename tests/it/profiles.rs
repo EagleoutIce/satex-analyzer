@@ -340,3 +340,15 @@ fn a_wrapper_that_inputs_a_document_loads_its_class_and_packages() {
         (rows.as_array().into_iter().flatten()).filter(|r| r["code"] == "raised-error").collect();
     assert!(raised.is_empty(), "{raised:?}");
 }
+
+/// A plain display ended by `\bye` closes its formula: `pdftex` sets the page with no error. The lint took
+/// the formula's last character, which is math, for math left open at the text's end, and gave plain TeX
+/// LaTeX's `\[ … \]` advice for `$$`.
+#[test]
+fn a_plain_display_before_bye_is_closed() {
+    let analysis = analyze_as(Profile::Plain, "$$ x $$\n\\bye\n", "display.tex");
+    assert!(analysis.facts.job_ended);
+    let findings = satex::linter::lint(&analysis);
+    let codes: Vec<&str> = findings.iter().filter_map(|r| r["code"].as_str()).collect();
+    assert!(!codes.iter().any(|c| matches!(*c, "math-still-open" | "math-shift-dollars")), "{codes:?}");
+}

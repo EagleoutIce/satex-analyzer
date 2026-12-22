@@ -8606,7 +8606,8 @@
                 "analysis-imprecision",
                 "unused-label",
                 "microtype-available",
-                "hand-set-quantity"
+                "hand-set-quantity",
+                "math-shift-dollars"
               ],
               "description": "rules that do not fit plain TeX",
               "items": {

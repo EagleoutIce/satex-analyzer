@@ -706,6 +706,18 @@ impl Machine<'_> {
                     num: crate::engine::value::Num::range(0, crate::engine::value::MAX_DIMEN),
                 })
             }
+            // pdfTeX's return code and an image's colour depth are no positions: any integer.
+            Primitive::LastItem(_)
+                if matches!(self.name(self.env.identity(sym)), "pdfretval" | "pdflastximagecolordepth") =>
+            {
+                Some(Value::Num {
+                    quantity: crate::engine::value::Quantity::Int,
+                    num: crate::engine::value::Num::range(
+                        -crate::engine::value::MAX_INT - 1,
+                        crate::engine::value::MAX_INT,
+                    ),
+                })
+            }
             Primitive::LastItem(LastItem::Resource) => {
                 let key = match self.name(self.env.identity(sym)) {
                     "lastsavedboxresourceindex" => "resource.box",
@@ -2449,7 +2461,7 @@ impl Machine<'_> {
             Syntax::Whatsit if self.text_pose.is_some() && self.name(self.env.identity(by)) == "pdfrestore" => {
                 self.text_pose = None;
             }
-            Syntax::Nothing | Syntax::Whatsit | Syntax::NonScript => {}
+            Syntax::Nothing | Syntax::Whatsit | Syntax::NonScript | Syntax::Show | Syntax::ItalicCorrection => {}
             Syntax::CombineToks(how) => self.combine_toks(how, span),
             Syntax::UMath(command) => self.umath_command(command, by, span),
             Syntax::LetCharCode => {

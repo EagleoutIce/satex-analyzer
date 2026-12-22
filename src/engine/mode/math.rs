@@ -6,7 +6,69 @@ use crate::engine::umath::{MathParam, size_style, style_number};
 
 const INF_PENALTY: i64 = 10000;
 
+/// The parameters tex.web's `mlist_to_hlist` reads when the formula ends (§§ 719-767), not where satex
+/// meets the atom that needs them ([`Machine::formula_param`]).
+const FORMULA_END_READS: [&str; 9] = [
+    "nulldelimiterspace",
+    "scriptspace",
+    "delimiterfactor",
+    "delimitershortfall",
+    "thinmuskip",
+    "medmuskip",
+    "thickmuskip",
+    "binoppenalty",
+    "relpenalty",
+];
+
 impl Machine<'_> {
+    /// How many formulas are open: the key of the innermost one's reads.
+    pub(super) fn formula_depth(&self) -> usize {
+        self.env.nests().filter(|n| n.is_some_and(|n| n.code == Some(group::MATH_SHIFT))).count()
+    }
+
+    /// A formula opens: it has read none of [`FORMULA_END_READS`].
+    pub(super) fn formula_opens(&mut self) {
+        let sym = self.engine_sym_fmt(format_args!("math.reads.{}", self.formula_depth()));
+        self.env.set_value(sym, Value::Int(0), true);
+    }
+
+    /// `read` of parameter `name` for the formula being built. TeX reads it at the formula's end: the
+    /// formula keeps the first value it reads, and a later read where the value changed since is `None`.
+    pub(crate) fn formula_param<T>(&mut self, name: &str, read: impl FnOnce(&mut Self, &str) -> T) -> Option<T> {
+        let depth = self.formula_depth();
+        if depth > 0 {
+            let i = FORMULA_END_READS.iter().position(|n| *n == name).expect("a parameter the formula's end reads");
+            let key = self.engine_sym_fmt(format_args!("math.reads.{depth}"));
+            let bits = self.env.value(key).as_int()?;
+            if bits & 1 << i == 0 {
+                let sym = self.intern(name);
+                let value = self.env.value(sym);
+                let first = self.engine_sym_fmt(format_args!("math.read.{depth}.{i}"));
+                self.env.set_value(first, value, true);
+                self.env.set_value(key, Value::Int(bits | 1 << i), true);
+            } else if !self.formula_reads_hold(depth, 1 << i) {
+                return None;
+            }
+        }
+        Some(read(self, name))
+    }
+
+    /// Whether the parameters of `mask` that formula `depth` read still hold the values it read first.
+    fn formula_reads_hold(&mut self, depth: usize, mask: i64) -> bool {
+        let key = self.engine_sym_fmt(format_args!("math.reads.{depth}"));
+        let Some(bits) = self.env.value(key).as_int() else { return false };
+        (0..FORMULA_END_READS.len()).filter(|i| bits & mask & 1 << i != 0).all(|i| {
+            let first = self.engine_sym_fmt(format_args!("math.read.{depth}.{i}"));
+            let sym = self.intern(FORMULA_END_READS[i]);
+            self.env.value(sym) == self.env.value(first)
+        })
+    }
+
+    /// The innermost formula ends, its group still open: its size stands where what it read still holds (§ 719).
+    pub(super) fn formula_ends(&mut self, math: Option<Natural>) -> Option<Natural> {
+        math.filter(|_| self.formula_reads_hold(self.formula_depth(), -1))
+    }
+
     /// tex.web §§ 1194-1196: inline math ends. A list of plain characters
     /// adds its size and two `\mathsurround` kerns; anything else widens.
     /// Box of a formula's list at its natural size (tex.web §§ 1194, 1199), with the
@@ -151,7 +213,8 @@ impl Machine<'_> {
     pub(super) fn finish_display(&mut self) {
         let Some(mut nest) = self.env.nest().filter(|n| n.part == DISPLAY) else { return };
         if let Some(p) = nest.natural {
-            nest.natural = Some(self.close_display(p, *self.natural));
+            let math = self.formula_ends(*self.natural);
+            nest.natural = Some(self.close_display(p, math));
             self.env.set_nest(nest);
         }
     }
@@ -453,7 +516,8 @@ impl Machine<'_> {
         if after == 3 && next == Some(3) {
             return Vec::new();
         }
-        match self.int_parameter(if after == 2 { "binoppenalty" } else { "relpenalty" }) {
+        match self.formula_param(if after == 2 { "binoppenalty" } else { "relpenalty" }, Self::int_parameter).flatten()
+        {
             Some(p) if p >= INF_PENALTY => Vec::new(),
             Some(p) => vec![Kp::Penalty(p)],
             None => {
@@ -656,7 +720,7 @@ impl Machine<'_> {
             }
         }
         // a null delimiter is an empty box centred on the axis (§ 706)
-        let null = self.dimen_parameter("nulldelimiterspace").known()?;
+        let null = self.formula_param("nulldelimiterspace", Self::dimen_parameter)?.known()?;
         Some([x[0].max(z[0]) + 2 * null, (x[1] + up).max(axis), (z[2] + down).max(-axis)])
     }
 
@@ -852,8 +916,8 @@ impl Machine<'_> {
         let italic = self.prev_italic(inner.math_prev);
         let space = self.begin_atom(&mut inner, 5);
         let axis = self.axis_height(size)?;
-        let factor = self.int_parameter("delimiterfactor")?;
-        let shortfall = self.dimen_parameter("delimitershortfall").known()?;
+        let factor = self.formula_param("delimiterfactor", Self::int_parameter)??;
+        let shortfall = self.formula_param("delimitershortfall", Self::dimen_parameter)?.known()?;
         // § 762: the delimiters reach as far from the axis as the list, `\delimiterfactor`
         // per mille of it, or that less twice `\delimitershortfall`.
         let reach = |h: Scaled, d: Scaled| {
@@ -946,7 +1010,7 @@ impl Machine<'_> {
                 None => match tried.last() {
                     Some(&(_, b)) => boxes.push(centred(b.width + b.italic, b.height, b.depth)),
                     None => {
-                        let null = self.dimen_parameter("nulldelimiterspace").known()?;
+                        let null = self.formula_param("nulldelimiterspace", Self::dimen_parameter)?.known()?;
                         boxes.push(centred(null, 0, 0));
                     }
                 },

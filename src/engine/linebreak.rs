@@ -899,7 +899,11 @@ impl Pass {
                     (0, false, None)
                 }
                 Some(Kp::Penalty(p)) if *p < 10000 => ((*p).max(EJECT), false, None),
-                Some(Kp::Disc(b, ..)) => (if b.is_some() { hyph } else { ex }, true, *b),
+                // § 869: `try_break` at a discretionary's penalty, none at 10000 or more (§ 831).
+                Some(Kp::Disc(b, ..)) => match if b.is_some() { hyph } else { ex } {
+                    p if p >= 10000 => continue,
+                    p => (p.max(EJECT), true, *b),
+                },
                 _ => continue,
             };
             let mut minimal = [AWFUL; 4];

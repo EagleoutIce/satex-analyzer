@@ -216,13 +216,19 @@ impl Machine<'_> {
                         None => self.append_item(Item::Unknown),
                     }
                 }
-                if let Some(n) = &mut *self.natural {
+                // § 1117: `\-` breaks before the font's `\hyphenchar`, nothing where the font lacks it.
+                let recorded = self.natural.is_some_and(|n| n.para.items.is_some());
+                let pre = if material == Material::Hyphen && recorded { self.hyphen_pre_break() } else { None };
+                if let Some(mut n) = *self.natural {
                     n.para.breakpoints = n.para.breakpoints.saturating_add(1);
                     // `\discretionary`'s texts are recorded as they end (`close_list`).
-                    if material != Material::Discretionary {
-                        n.para.items = None;
+                    match pre {
+                        Some(pre) => self.kp_push(&mut n.para.items, crate::engine::linebreak::Kp::Disc(pre, 0, None)),
+                        None if material != Material::Discretionary => n.para.items = None,
+                        None => {}
                     }
                     n.pushed(Last::Node(8));
+                    *self.natural = Some(n);
                 }
                 if material == Material::Discretionary {
                     self.open_list(Some(group::DISC), Modes::RESTRICTED_HORIZONTAL, 1, span);
@@ -1254,7 +1260,19 @@ impl Machine<'_> {
                 let dims = self.box_dims(n);
                 let real = n.map(|k| self.box_state(k));
                 let state = match self.fetch_box(n, false) {
-                    BoxState::Void => BoxState::Void,
+                    // § 977 (etex.ch): the split marks and discards are emptied; a void register or
+                    // an hbox splits off nothing and is left as it was.
+                    s @ (BoxState::Void | BoxState::HBox) => {
+                        if s == BoxState::HBox {
+                            let text = "\\vsplit needs a \\vbox".into();
+                            self.diagnose(Severity::Warning, "misused-command", span, text);
+                        }
+                        for key in ["marks.split", "disc.split"] {
+                            self.set_list_slot(key, Some(Default::default()));
+                        }
+                        self.fetched.clear();
+                        return self.box_end(context, BoxState::Void, [Dim::ANY; 3]);
+                    }
                     _ => BoxState::Unknown,
                 };
                 // tex.web §§ 970-977: a vbox of one line or nothing has no breakpoint but its end,
@@ -1388,10 +1406,6 @@ impl Machine<'_> {
                     self.set_box_calm(n);
                 }
                 self.fetched.clear();
-                // A void register splits off nothing and packs nothing (§ 977).
-                if state == BoxState::Void {
-                    return self.box_end(context, state, [Dim::ANY; 3]);
-                }
                 self.set_badness(None);
                 // tex.web § 977: what is left keeps part of the material and
                 // gains `\splittopskip` at its top, packed to its natural size.

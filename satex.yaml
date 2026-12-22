@@ -554,7 +554,7 @@ profiles:  # the settings each kind of input (document, package, class, literate
     # rules that read a test as a hand-built document: it sets sentinels it overwrites before reading,
     # programs in primitives, and l3build, not its preamble, decides how it is built
   plain:  # plain TeX: no LaTeX labels or microtype. It loads what it inputs: the guess may be wrong
-    lint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity]  # rules that do not fit plain TeX
+    lint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity, math-shift-dollars]  # rules that do not fit plain TeX
 
 # Detected when left out.
 # engine: pdftex         # the engine whose primitives exist: tex, pdftex, luatex or xetex

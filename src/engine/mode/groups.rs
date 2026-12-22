@@ -684,6 +684,8 @@ impl Machine<'_> {
                 }
             }
             if !display {
+                // § 1196: the formula is set before `unsave`, with its own group's values.
+                *self.natural = self.formula_ends(*self.natural);
                 self.close_group(GroupKind::Math { display: false }, token);
             }
             if (display || eqno)
@@ -735,6 +737,7 @@ impl Machine<'_> {
         self.open_group(GroupKind::Math { display }, span);
         let part = if display { DISPLAY } else { 0 };
         self.env.set_nest(Nest { natural: outer, from: 0, ..self.nest_here(Some(group::MATH_SHIFT), true, part) });
+        self.formula_opens();
         let inner = if display { Modes::DISPLAY_MATH } else { Modes::MATH };
         self.mode = inner;
         self.list = inner;
@@ -965,6 +968,7 @@ impl Machine<'_> {
                     self.open_group(GroupKind::Math { display: false }, span);
                     let part = if left { LEQNO } else { EQNO };
                     self.env.set_nest(Nest { from: 0, ..self.nest_here(Some(group::MATH_SHIFT), true, part) });
+                    self.formula_opens();
                     // its own formula, in text style (tex.web § 1194)
                     *self.natural = self.natural.map(|_| Natural { tail: [Last::Empty; TAIL], ..Natural::default() });
                     self.record_item(None);

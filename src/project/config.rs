@@ -2730,7 +2730,9 @@ impl Default for Profiles {
                  lint_off: [analysis-imprecision, preamble-cost, primitive-tex-command, dead-definition, \
                    build-engine-mismatch, build-engine-options, build-bibliography-unneeded]\n",
             ),
-            plain: parse("lint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity]\n"),
+            plain: parse(
+                "lint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity, math-shift-dollars]\n",
+            ),
         }
     }
 }

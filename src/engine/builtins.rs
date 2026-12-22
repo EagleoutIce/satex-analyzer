@@ -406,6 +406,10 @@ pub enum Syntax {
     /// `\setlanguage⟨number⟩`: a whatsit in horizontal mode, elsewhere an
     /// illegal case that scans nothing (tex.web § 1377).
     SetLanguage,
+    /// `\showlists`, `\showgroups`, `\showifs`: no operand, output to the log alone (tex.web § 1293).
+    Show,
+    /// `\/` (tex.web § 1113).
+    ItalicCorrection,
 }
 
 /// An expandable primitive that yields text (tex.web § 468, `convert`; the
@@ -1959,12 +1963,13 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
     put(it, "nullfont", P::FontIdent(0));
     put(it, "muskipdef", P::RegisterDef(RegKind::MuSkip));
     for n in "showlists showgroups showifs".split_whitespace() {
-        put(it, n, P::Command(Syntax::Nothing));
+        put(it, n, P::Command(Syntax::Show));
     }
     put(it, "noboundary", P::Mode(ModeCmd::Horizontal(Material::NoBoundary)));
     put(it, "indent", P::Mode(ModeCmd::StartPar { indent: true }));
     put(it, "-", P::Mode(ModeCmd::Horizontal(Material::Hyphen)));
-    for n in "/ cr crcr span omit".split_whitespace() {
+    put(it, "/", P::Command(Syntax::ItalicCorrection));
+    for n in "cr crcr span omit".split_whitespace() {
         put(it, n, P::Command(Syntax::Nothing));
     }
     put(it, "noalign", P::Mode(ModeCmd::NoAlign));
@@ -2818,7 +2823,10 @@ fn last_item_verdict(item: LastItem) -> Judgment {
             V::Approximated,
             "reads the tail of the list: a character, a ligature, glue, a kern or a penalty, and -1 for the empty main list (etex.ch). Unknown otherwise"
         ),
-        L::Badness => at!(V::Approximated, "always Unknown. Badness needs the line-breaking satex does not run"),
+        L::Badness => at!(
+            V::Approximated,
+            "tex.web § 646 `last_badness` of the last box packed to a size. Unknown where its list's glue is not known",
+        ),
         L::InputLineNo | L::EtexVersion | L::PdftexVersion | L::GroupLevel | L::GroupType => {
             at!(V::Exact, "read from state satex already tracks")
         }
@@ -2895,7 +2903,7 @@ fn syntax_verdict(s: Syntax) -> Judgment {
     match s {
         S::Nothing => at!(
             V::Approximated,
-            "no operand. The size of what `\\span`, a fraction or `\\overline`/`\\underline` builds is widened, not computed",
+            "no operand. The size of what `\\span` or `\\overline`/`\\underline` builds is widened, not computed",
         ),
         S::MathComp(_) => at!(
             V::Approximated,
@@ -2940,6 +2948,11 @@ fn syntax_verdict(s: Syntax) -> Judgment {
         ),
         S::Interaction(_) => at!(V::Exact, "sets `\\interactionmode`"),
         S::Token => at!(V::Exact, "`\\show`"),
+        S::Show => at!(V::Exact, "no operand. What it shows goes to the log alone (tex.web § 1293)"),
+        S::ItalicCorrection => at!(
+            V::Exact,
+            "tex.web § 1113: a kern of the last character's italic correction, from the font's real tables",
+        ),
         S::Internal => at!(V::Exact, "`\\showthe`"),
         S::BoxSpec | S::RuleSpec | S::SetBox => at!(V::Exact, "forwarded to the real box-scanning path"),
         S::OpenOut | S::CloseOut => at!(
@@ -3076,12 +3089,11 @@ fn material_verdict(m: Material) -> Judgment {
         }
         M::ExHyphen => at!(V::Approximated, "`\\exhyphenchar`, then as `\\-`"),
         M::Ghost => at!(V::Approximated, "its token is read. What it kerns with widens"),
-        M::Discards(_) | M::Hyphen => {
-            at!(
-                V::Approximated,
-                "widens to Unknown. A rarely-taken tex.web path this pass does not distinguish further"
-            )
-        }
+        M::Hyphen => at!(V::Exact, "tex.web § 1117: a discretionary that breaks before the font's `\\hyphenchar`"),
+        M::Discards(_) => at!(
+            V::Approximated,
+            "etex.ch: the items the page builder or `\\vsplit` discarded while `\\savingvdiscards` was positive. Unknown where those are not known",
+        ),
         M::Align => at!(V::Approximated, "cells set by their templates (tex.web §§ 777-791), `\\valign` size unknown"),
     }
 }
@@ -3097,7 +3109,7 @@ fn box_verdict(b: BoxCmd) -> Judgment {
         ),
         B::VSplit => at!(
             V::Approximated,
-            "the result always widens to Unknown, even from a void register. A real split's remainder is not tracked",
+            "tex.web §§ 970-979 on a recorded list, and a void register stays void. A list not recorded splits into parts of unknown size",
         ),
     }
 }
@@ -3110,7 +3122,7 @@ fn typeset_verdict(t: Typeset) -> Judgment {
         T::Number => at!(V::Exact, "the penalty is appended as scanned"),
         T::Dimen => at!(
             V::Approximated,
-            "`\\kern` is exact. `\\mkern`'s math-unit dimension always widens to Unknown, since it needs math-font setup satex does not run",
+            "`\\kern` is exact. `\\mkern` in math units of the formula's style (tex.web § 717). Unknown where the formula is not followed",
         ),
         T::Delimiter => at!(
             V::Approximated,
@@ -3118,7 +3130,7 @@ fn typeset_verdict(t: Typeset) -> Judgment {
         ),
         T::Glue => at!(
             V::Approximated,
-            "`\\mskip` appends an item of unknown size: its glue is in math units, which need math-font setup satex does not run",
+            "`\\mskip` in math units of the formula's style (tex.web §§ 716, 732). Unknown where the formula is not followed",
         ),
     }
 }

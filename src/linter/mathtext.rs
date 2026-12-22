@@ -609,13 +609,9 @@ fn math_still_open(report: &mut Report) {
     if !analysis.coverage().ended() || analysis.facts.diagnostics.iter().any(|d| d.code == "budget-exhausted") {
         return;
     }
-    // `\end{document}` ends a paragraph, so an open formula found above may have closed since.
-    let ended = analysis
-        .facts
-        .occurrences
-        .iter()
-        .any(|o| o.kind == crate::engine::builtins::OccKind::EndEnvironment && o.key == "document" && o.certain);
-    if ended {
+    // `\end` in math mode is `Missing $` (tex.web § 1047), raised above: a job that ran it closed its formulas.
+    // plain's `\bye` and LaTeX's `\end{document}` both run it.
+    if analysis.facts.job_ended {
         return;
     }
     let view = report.text();

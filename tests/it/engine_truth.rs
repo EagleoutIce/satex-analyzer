@@ -725,3 +725,83 @@ fn luatex_leaves_the_job_name_unquoted() {
         );
     }
 }
+
+/// `\-` is a discretionary that breaks before the font's `\hyphenchar` (tex.web § 1117), so a paragraph of
+/// such words still breaks into known lines: `\hyphenpenalty` prices the breaks where the font has the
+/// character, `\exhyphenpenalty` where the pre-break text is empty (§ 869). satex used to drop the
+/// paragraph's line list at every `\-`, which left `\prevgraf` and the box's height unknown, and its line
+/// breaker took a discretionary priced 10000 as a breakpoint (`\exhyphenpenalty=10000` after `-`).
+#[test]
+fn explicit_hyphens_keep_the_paragraphs_lines() {
+    // `pdftex -ini -etex`: `[lines|\ht0]`.
+    // A penalty of 10000 makes the discretionary no breakpoint (§ 831).
+    for (hyphenchar, penalty, ex, expected) in [
+        ("45", "0", "0", "4|40.30554pt"),
+        ("45", "10000", "0", "1|4.30554pt"),
+        // no pre-break text, so `\exhyphenpenalty` applies
+        ("-1", "10000", "0", "4|40.30554pt"),
+        ("-1", "0", "10000", "1|4.30554pt"),
+        // a character cmr10 lacks is no node (§ 582)
+        ("200", "10000", "0", "4|40.30554pt"),
+    ] {
+        let source = format!(
+            "{PRELUDE}\\font\\x=cmr10 \\x \\hyphenchar\\x={hyphenchar} \\hsize=60pt \\parindent=0pt \
+\\parfillskip=0pt plus 1fil \\pretolerance=-1 \\tolerance=10000 \\hyphenpenalty={penalty} \\exhyphenpenalty={ex} \
+\\rightskip=0pt plus 100pt \\baselineskip=12pt\n\
+\\setbox0\\vbox{{aaa\\-aaa\\-aaa\\-aaa\\-aaa\\-aaa\\-aaa\\-aaa\\-aaa\\-aaa\\-aaa\\par\\xdef\\lines{{\\the\\prevgraf}}}}\
+\\edef\\R{{\\lines|\\the\\ht0}}\n"
+        );
+        assert_eq!(
+            body(&run(&source, None, Some(Engine::PdfTeX)), "R"),
+            expected,
+            "hyphenchar {hyphenchar}, penalties {penalty} {ex}"
+        );
+    }
+}
+
+/// `\vsplit` of a void register or of an hbox splits off nothing and leaves the register as it was; the
+/// split marks are emptied first (tex.web § 977). The hbox is an error. satex made both registers unknown,
+/// so every later `\ifvoid` of them forked.
+#[test]
+fn vsplit_of_no_vbox_leaves_the_register() {
+    // `pdftex -ini -etex`: `[VV[]HV]` and "! \vsplit needs a \vbox."
+    let source = format!(
+        "{PRELUDE}\\setbox3\\vbox{{\\mark{{m}}\\hrule height 5pt\\penalty-10000\\mark{{n}}\\hrule}}\\setbox4\\vsplit3 to 10pt\n\
+\\setbox1\\vsplit0 to 10pt \\xdef\\R{{\\ifvoid0 V\\fi\\ifvoid1 V\\fi[\\splitfirstmark]}}\n\
+\\setbox0\\hbox{{}}\\setbox1\\vsplit0 to 10pt \\xdef\\R{{\\R\\ifhbox0 H\\fi\\ifvoid1 V\\fi}}\n"
+    );
+    let analysis = run(&source, None, Some(Engine::PdfTeX));
+    assert_eq!(body(&analysis, "R"), "VV[]HV");
+    assert_eq!(analysis.facts.diagnostics.iter().filter(|d| d.code == "misused-command").count(), 1);
+}
+
+/// tex.web's `mlist_to_hlist` reads `\nulldelimiterspace`, `\delimiterfactor`, the muskips and their kin
+/// when the formula ends (§§ 719-767), not where the atom stands. plain's `\big` sets
+/// `\nulldelimiterspace` after its `\right.`: satex had read the old value and gave the box a width
+/// TeX never does. A formula whose parameters change after it read them has an unknown size;
+/// one that sets them first keeps its exact size.
+#[test]
+fn a_formula_reads_its_parameters_at_its_end() {
+    let fonts = "\\catcode`\\$=3 \\font\\x=cmr10 \\textfont0=\\x \\scriptfont0=\\x \\scriptscriptfont0=\\x \
+\\font\\i=cmmi10 \\textfont1=\\i \\scriptfont1=\\i \\scriptscriptfont1=\\i \\font\\s=cmsy10 \\textfont2=\\s \
+\\scriptfont2=\\s \\scriptscriptfont2=\\s \\font\\e=cmex10 \\textfont3=\\e \\scriptfont3=\\e \\scriptscriptfont3=\\e \
+\\mathcode`x=\"7178 \\mathcode`==\"303D \\mathcode`(=\"4028 \\delcode`(=\"028300 \\nulldelimiterspace=1.2pt \
+\\thickmuskip=5mu plus 5mu \\delimiterfactor=901 \\delimitershortfall=5pt\n";
+    // `pdftex -ini -etex`: `\wd0`, and whether satex must know it.
+    for (formula, width, exact) in [
+        ("\\left(x\\right.\\nulldelimiterspace=0pt", "9.60417pt", false),
+        ("{\\nulldelimiterspace=0pt\\left(x\\right.}", "10.80417pt", false),
+        ("x=x\\thickmuskip=0mu", "19.20834pt", false),
+        ("\\nulldelimiterspace=0pt\\left(x\\right.", "9.60417pt", true),
+        ("x=x", "24.76376pt", true),
+    ] {
+        let source = format!(
+            "{PRELUDE}{fonts}\\setbox0\\hbox{{${formula}$}}\\edef\\R{{\\the\\wd0}}\\ifdim\\wd0={width}\\def\\good{{}}\\fi\n"
+        );
+        let analysis = run(&source, None, Some(Engine::PdfTeX));
+        assert!(!crate::support::undefined(&analysis, "good"), "{formula}: TeX's width is ruled out");
+        if exact {
+            assert_eq!(body(&analysis, "R"), width, "{formula}");
+        }
+    }
+}

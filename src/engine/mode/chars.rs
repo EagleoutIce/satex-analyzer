@@ -112,6 +112,19 @@ impl Machine<'_> {
         }
     }
 
+    /// tex.web § 1117: the size of `\-`'s pre-break text after the word before it ends,
+    /// `Some(None)` for none; `None` where the font or its `\hyphenchar` is not known.
+    pub(super) fn hyphen_pre_break(&mut self) -> Option<Option<(Scaled, Scaled, Scaled)>> {
+        self.end_word();
+        let font = self.current_font()?;
+        let (metrics, size, hyph) = self.char_font(font);
+        match u32::try_from(hyph.as_int()?) {
+            // § 582 `new_character`: a character the font lacks is no node.
+            Ok(c) => Some(metrics?.char_box(c, size?).map(|b| (b.width, b.height.max(0), b.depth.max(0)))),
+            Err(_) => Some(None),
+        }
+    }
+
     /// The word ends: its last character is settled and meets the font's right boundary
     /// character (tex.web § 1038 `wrapup`), unless a `\noboundary` came.
     pub(crate) fn end_word(&mut self) {

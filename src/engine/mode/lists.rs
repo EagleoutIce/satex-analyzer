@@ -536,12 +536,12 @@ impl Machine<'_> {
     pub(crate) fn natural_before(&mut self, p: Primitive, by: Sym, at: Span) {
         use crate::engine::builtins::{PdfOp, Syntax, Typeset};
         // tex.web § 1113: `\/` is a kern, not nothing, so it is no zero-size command.
+        if p == Primitive::Command(Syntax::ItalicCorrection) {
+            return self.italic_correction();
+        }
         if p == Primitive::Command(Syntax::Nothing) {
             let name = self.name(self.env.identity(by));
             let (cr, crcr, span, omit) = (name == "cr", name == "crcr", name == "span", name == "omit");
-            if name == "/" {
-                return self.italic_correction();
-            }
             if (cr || crcr || span) && self.template_cell_end(Token::new(Tok::Cs(by), at), span) {
                 return;
             }

@@ -264,8 +264,11 @@ impl Machine<'_> {
             return Some(value).filter(|v| *v != Value::MuGlue(Glue::default()));
         }
         let name = Self::space_name(left, right, size_of(style) > 0)?;
-        let sym = self.intern(name);
-        Some(self.env.value(sym))
+        let read = |m: &mut Self, name: &str| {
+            let sym = m.intern(name);
+            m.env.value(sym)
+        };
+        Some(self.formula_param(name, read).unwrap_or(Value::Unknown))
     }
 
     /// `\displaystyle` and its kin, read without expansion (scanning.c `scan_math_style`);
@@ -447,7 +450,7 @@ impl Machine<'_> {
                 value => return value.as_dimen().map_or(Dim::ANY, Dim::exact),
             }
         }
-        self.dimen_parameter("scriptspace")
+        self.formula_param("scriptspace", Self::dimen_parameter).unwrap_or(Dim::ANY)
     }
 
     /// A formula that holds something ends: its own `\scriptspace` counts, before the group does.

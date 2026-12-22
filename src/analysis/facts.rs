@@ -871,6 +871,9 @@ pub struct Facts {
     /// ([`crate::analysis::footprint`]). A file loaded inside another has its own row, before it.
     #[serde(default)]
     pub touched: Vec<(crate::engine::tex::FileId, crate::engine::env::Touched)>,
+    /// The run's last path ran `\end` (tex.web § 1054), not off the end of its input.
+    #[serde(default)]
+    pub job_ended: bool,
     /// The files `\write` handed lines to, as `\openout` named them.
     pub written_files: std::collections::BTreeSet<String>,
     /// The files `\openin` or `\pdffilesize` looked for and did not find: what an installation that has them would read.

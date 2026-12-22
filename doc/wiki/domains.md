@@ -215,6 +215,7 @@ A formula is set with about 50 lengths per style. `math_param` ([`src/engine/uma
 - **LuaTeX** keeps a value per parameter and style (`umath.⟨p⟩.⟨style⟩`). A math font given to a family copies its own in: the `\fontdimen`s of an old font, the `MATH` constants of an OpenType one. `\Umath…` replaces one. Both end with the group.
 - The spacing of two atoms follows `\thinmuskip`, `\medmuskip` and `\thickmuskip` until it is set itself.
 - An unknown style or value makes every value it may have written `Unknown`. A parameter never set reads as the engine's 16383.99998pt.
+- TeX reads `\nulldelimiterspace`, `\scriptspace`, `\delimiterfactor`, `\delimitershortfall`, the three muskips, `\binoppenalty` and `\relpenalty` when the formula ends ([§§ 719](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L14140)–[767](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15091)). satex reads them at the atom, so each formula keeps the first value it read of each (`formula_param`). A later read of a changed value is `Unknown`, and so is the formula's size where one of them differs at its end. plain's `\big` sets `\nulldelimiterspace` after its `\right.`, so its box is not known. amsmath sets it first, so its box is.
 
 ### LuaTeX's own state
 
