@@ -1,12 +1,12 @@
 import { strict as assert } from 'node:assert';
-import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as vscode from 'vscode';
 import { openDialog } from '../dialogs';
 import { library } from '../library';
 import { settings } from '../settings';
-import { entry, lightBulb, MANAGERS, openView } from '../views';
-import { applyLink, trust } from '../web';
+import * as registry from '../registry.json';
+import { entry, lightBulb, openView } from '../views';
+import { adopt, applyLink, managers, trust } from '../web';
 import { doc, seen } from './vscode-stub';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -95,8 +95,9 @@ test('a view and the library say when the server did not answer', async () => {
 test('a hover link edits the hovered document and no other file', async () => {
     const at = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } as any;
     const card = new (vscode.MarkdownString as any)('[1 cm](command:satex.applyEdit)');
+    adopt({ experimental: { satex: registry } });
     trust({ uri: vscode.Uri.file('/p/main.tex') } as any, { contents: [card] } as any);
-    assert.deepEqual(card.isTrusted, { enabledCommands: ['satex.openDialog', 'satex.openView', 'satex.applyEdit'] });
+    assert.ok(card.isTrusted.enabledCommands.includes('satex.applyEdit'));
     const before = seen.edits.length;
     for (const other of ['file:///home/me/.bashrc', 'file:///p/../home/me/.bashrc', 'file:///p/other.tex']) {
         assert.equal(await applyLink(other, at, 'x'), false);
@@ -108,23 +109,27 @@ test('a hover link edits the hovered document and no other file', async () => {
 
 /**
  * Intuition: every command a card links must be one the card may run, else the link does nothing.
- * Bug pinned: the managers' and the history's links (`satex.openView`) were not among them.
+ * Bug pinned: the managers' and the history's links (`satex.openView`) were not among them. The
+ * server builds every link from the commands it sends (src/lsp/registry.rs), so the card trusts
+ * exactly those, and nothing before a server said which.
  */
 test('a card may run every command the server links in a hover', () => {
-    const lsp = '../../src/lsp/';
-    const linked = readdirSync(lsp, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.rs'))
-        .flatMap(f => [...readFileSync(lsp + f, 'utf8').matchAll(/\]\(command:(satex\.\w+|\{OPEN\})/g)].map(m => m[1] === '{OPEN}' ? 'satex.openDialog' : m[1]));
-    const card = new (vscode.MarkdownString as any)('');
-    trust({ uri: vscode.Uri.file('/p/main.tex') } as any, { contents: [card] } as any);
-    assert.deepEqual([...new Set(linked)].sort(), [...card.isTrusted.enabledCommands].sort());
+    const card = () => new (vscode.MarkdownString as any)('');
+    const shown = (c: any) => { trust({ uri: vscode.Uri.file('/p/main.tex') } as any, { contents: [c] } as any); return c.isTrusted.enabledCommands; };
+    adopt(undefined);
+    assert.deepEqual(shown(card()), []);
+    adopt({ experimental: { satex: registry } });
+    assert.deepEqual(shown(card()), registry.commands);
+    assert.ok(registry.commands.length >= 3, 'the registry lists the cards\' commands');
 });
 
 /** Intuition: the managers offered are the plugins that have one. Bug pinned: the accessibility manager was in no list. */
 test('every manager of the server is offered', () => {
-    const at = '../../src/lsp/plugins/';
-    const managed = readdirSync(at).filter(f => f !== 'mod.rs').map(f => readFileSync(at + f, 'utf8')).filter(t => t.includes('fn manage('))
-        .map(t => { const m = /fn name\(&self\)[^"]*"(\w+)"|meta!\(\s*(\w+),/.exec(t)!; return m[1] ?? m[2]; });
-    assert.deepEqual(Object.keys(MANAGERS).sort(), managed.sort());
+    adopt({ experimental: { satex: registry } });
+    const managed = registry.plugins.filter(p => p.features.includes('manage')).map(p => p.name);
+    assert.ok(managed.length > 0, 'the registry names the managers');
+    assert.deepEqual(managers().map(([name]) => name), managed);
+    assert.ok(managers().every(([, label]) => label.length > 0));
 });
 
 /** Intuition: an entry reads as one command. Bug pinned: "Open Edit colour brand…", "Open Compile only frame 3…". */

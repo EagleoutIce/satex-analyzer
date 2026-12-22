@@ -27,19 +27,15 @@ fn generated_docs_are_up_to_date() {
     );
 }
 
-/// Every generated page `satex-doc` writes, so a page added to `TEMPLATES`
-/// there needs no separate addition here to be covered.
-const GENERATED_PAGES: &[&str] = &[
-    "README.md",
-    "doc/wiki/lints.md",
-    "doc/wiki/queries.md",
-    "doc/wiki/configuration.md",
-    "doc/wiki/lsp.md",
-    "doc/wiki/how-satex-works.md",
-    "doc/wiki/domains.md",
-    "doc/chktex-coverage.md",
-    "doc/wiki/primitive-coverage.md",
-];
+#[path = "../../src/bin/satex-doc/pages.rs"]
+mod pages;
+
+/// Every generated Markdown page, from `satex-doc`'s own table: a page added there is covered here.
+fn generated_pages() -> Vec<&'static str> {
+    let pages: Vec<_> = pages::TEMPLATES.iter().map(|(_, page)| *page).filter(|p| p.ends_with(".md")).collect();
+    assert!(pages.contains(&"README.md"), "the table lists the pages");
+    pages
+}
 
 /// Replaces every match of `re` with spaces (newlines kept as newlines), so
 /// a later scan sees the same offsets and line numbers as the original text
@@ -115,7 +111,7 @@ fn generated_docs_have_no_bare_citations() {
     let name_res: Vec<Regex> =
         distinctive_sources.iter().map(|name| Regex::new(&format!(r"\b{}\b", regex::escape(name))).unwrap()).collect();
 
-    for page in GENERATED_PAGES {
+    for page in generated_pages() {
         let text = fs::read_to_string(page).unwrap_or_else(|e| panic!("{page}: {e}"));
         let masked = mask(&text, &fence_re);
         let masked = mask(&masked, &link_re);
@@ -160,7 +156,7 @@ fn generated_docs_have_no_machine_specific_paths() {
     let user = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).ok();
 
     let mut violations = Vec::new();
-    for page in GENERATED_PAGES {
+    for page in generated_pages() {
         let text = fs::read_to_string(page).unwrap_or_else(|e| panic!("{page}: {e}"));
         for (n, line) in text.lines().enumerate() {
             if line.contains(&checkout) {
@@ -204,7 +200,7 @@ fn prose_has_no_semicolons_or_em_dashes() {
         Regex::new(r"\]\([^)\s]*\)").unwrap(),
     ];
     let joined = Regex::new(r"(?m);(\s|$)|—").unwrap();
-    let mut pages: Vec<String> = GENERATED_PAGES.iter().map(|p| p.to_string()).collect();
+    let mut pages: Vec<String> = generated_pages().into_iter().map(String::from).collect();
     pages.extend(
         ["src/data/knowledge.md", "editors/vscode/README.md", "editors/vscode/package.json", "satex.schema.json"]
             .map(String::from),

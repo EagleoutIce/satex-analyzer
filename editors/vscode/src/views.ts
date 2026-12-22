@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
-import { apply, Edits, inlineJson, locate, offline, page, panel, RootLoad } from './web';
+import { apply, Edits, inlineJson, locate, managers, offline, page, panel, RootLoad } from './web';
 
 /** A type plugin's view as `satex/view` returns it (src/lsp/plugins); `media/views.js` renders it. */
 export interface View { plugin: string; title: string; sections: unknown[] }
@@ -142,10 +142,7 @@ satexViews.render(view, box, { apply: (edits) => vscode.postMessage({ edits }), 
     });
 }
 
-/** The managers (`satex/view` without a position, each plugin with the `manage` feature) and what each lists. */
-export const MANAGERS: Record<string, string> = { glossary: 'glossary', bibliography: 'bibliography', index: 'index', theorem: 'theorem-like environments', tagging: 'accessibility', information: 'document information' };
-
 export async function manage(context: vscode.ExtensionContext, client: LanguageClient | undefined, pick?: string): Promise<void> {
-    pick ??= (await vscode.window.showQuickPick(Object.entries(MANAGERS).map(([plugin, label]) => ({ label, plugin })), { placeHolder: 'Manage' }))?.plugin;
+    pick ??= (await vscode.window.showQuickPick(managers().map(([plugin, label]) => ({ label, plugin })), { placeHolder: 'Manage' }))?.plugin;
     if (pick) { await openView(context, client, undefined, undefined, pick, true); }
 }

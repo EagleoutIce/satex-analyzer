@@ -27,6 +27,9 @@ impl TypePlugin for Tagged {
         // only where the document asks for PDF management: every other document would get a lens
         Some((&["DocumentMetadata"], TITLE))
     }
+    fn manages(&self) -> Option<&'static str> {
+        Some("accessibility")
+    }
     fn manage(&self, cx: &Cx) -> Option<Json> {
         let text = cx.doc.body();
         // the main file: its `\documentclass` is where `\DocumentMetadata` goes

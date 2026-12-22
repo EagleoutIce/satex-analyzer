@@ -59,10 +59,7 @@ impl TypePlugin for Page {
         let at = cx.doc.offset(cx.pos)?;
         let inside = |(_, g, _): &(usize, Vec<Group>, usize)| g.iter().any(|g| g.inner.contains(&at));
         let keys = parts.geometry_calls(cx.doc.body()).iter().any(inside);
-        keys.then(|| {
-            let args = json!([cx.uri(), super::super::handlers::to_lsp(cx.doc, cx.pos), "page"]);
-            format!("[{LENS}](command:satex.openView?{})", crate::util::url::encode(&args.to_string()))
-        })
+        keys.then(|| super::open_link(cx, LENS, "page"))
     }
 
     fn view(&self, cx: &Cx, _hit: &Hit) -> Option<Json> {

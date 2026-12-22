@@ -5835,16 +5835,14 @@
 
   const past = self.satexStore.get('console-history', []).filter((x) => typeof x === 'string'); // the command line's history, kept
   let back = past.length;
-  /** The managers and what each lists: the type plugins with the `manage` feature. */
-  const MANAGED = [['glossary', 'glossary entries and acronyms'], ['bibliography', 'the databases the run read'], ['index', 'index terms'],
-    ['theorem', 'theorem-like environments'], ['tagging', 'accessibility: PDF title, language, alt texts'],
-    ['information', 'document information: title, author, date, PDF properties, language']];
+  /** The managers and what each lists, as the server's `initialize` names them (`experimental.satex`). */
+  let MANAGED = [];
   /** The playground's own commands, next to satex's: language server edits in the editor. */
   const LOCAL = {
     rename: { about: 'rename the command or label at the cursor, in every file', run: (rest) => rest[0] ? renameTo(rest[0].replace(/^\\/, '')) : renameBox() },
     fix: { about: 'apply the safe fixes, of one rule if given', run: (rest) => fixAll(rest[0], false) },
     'reset-view': { about: 'forget the kept view (panels, tabs, cursor places, zoom, PDF toggles, dialog places); edits, the theme and satex.yaml stay', run: resetView },
-    manage: { about: `open a manager: ${MANAGED.map(([m]) => m).join(', ')}`, run: (rest) => manage(rest[0] ?? 'glossary') },
+    manage: { get about() { return `open a manager: ${MANAGED.map(([m]) => m).join(', ')}`; }, run: (rest) => manage(rest[0] ?? 'glossary') },
   };
   /** A type plugin's manager: `satex/view` without a position. */
   /** `kept`: the search and open record a manager had before an Apply; `target` the file it manages. */
@@ -5892,7 +5890,7 @@
   // no processes, no network and no machine here: `compile` starts tools, `updates` asks the package index, `new` writes to a folder the tree does not show, `gui` is the server itself
   const HIDE = new Set(['lsp', 'completions', 'install', 'cache', 'help', 'gui', 'compile', 'updates', 'new']);
   const top = { ...tree.command, subcommands: [...tree.command.subcommands.filter((c) => !HIDE.has(c.name)),
-    ...Object.entries(LOCAL).map(([name, c]) => ({ name, about: c.about, args: [], subcommands: [], local: true }))] };
+    ...Object.entries(LOCAL).map(([name, c]) => ({ name, get about() { return c.about; }, args: [], subcommands: [], local: true }))] };
   let choices = [], chosen = 0, asking = 0;
   async function suggest() {
     const ticket = ++asking;
@@ -6100,6 +6098,7 @@
     const started = await Promise.race([lsp('initialize', { processId: null, rootUri: `file://${state.dir}`, capabilities: {} }),
       new Promise((done) => setTimeout(() => done(null), START_MS))]);
     if (stale()) return false;
+    MANAGED = (started?.capabilities?.experimental?.satex?.plugins ?? []).filter((p) => p.manages).map((p) => [p.name, p.manages]);
     if (!started) {
       following = false;
       idle();

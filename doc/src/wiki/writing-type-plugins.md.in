@@ -28,10 +28,10 @@ A plugin implements only the features it has. The others keep their default, whi
 | `actions` | code actions. Those of all plugins are collected, a repeated title once |
 | `view` | a dialog, see [Views](#views). Each plugin is asked once per position |
 | `lenses`, `colors`, `inlays` | whole-document features: code lenses, color swatches, inlay hints |
-| `opened_by`, `use_lines`, `manage`, `has_manager` | a manager of all names of one kind, as the glossary. `opened_by` names the commands that get its lens and hover link. `manage` builds the view without a position. `has_manager` must agree with `manage(cx).is_some()` |
+| `opened_by`, `use_lines`, `manages`, `manage`, `has_manager` | a manager of all names of one kind, as the glossary. `opened_by` names the commands that get its lens and hover link. `manages` names what it lists, as menus show it: without it the manager never opens. `manage` builds the view without a position. `has_manager` must agree with `manage(cx).is_some()` |
 | `reuse` | for an `incremental` plugin only, see below |
 
-`features()` must list exactly the methods you implement, by these names: `hover`, `complete`, `actions`, `view`, `colors`, `inlay`, `lens`, `dialog` and `manage`. The editor support table is built from it, and a test fails for a name it does not know.
+`features()` must list exactly the methods you implement, by these names: `hover`, `complete`, `actions`, `view`, `colors`, `inlay`, `lens`, `dialog` and `manage`. The editor support table is built from it, and a test fails for a name it does not know. Clients take each plugin's name, features and `manages` from the server (`initialize`'s `experimental.satex`), never from lists of their own.
 
 `Cx` holds the run (`analysis`), the document (`doc`), the file's `path`, the position `pos` and the types found there (`at`). `Hit` is one of those types: `ty`, the `prefix` and `suffix` the code adds to form the name, whether the code reads a `file` so named, whether the text `defines` the name, and whether it is a key's `value`. The typed text is `hit.typed`, else `cx.at.item.typed`.
 

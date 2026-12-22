@@ -3,7 +3,8 @@
 // the Library and the Settings.
 import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
-import { entry, MANAGERS, views } from './views';
+import { entry, views } from './views';
+import { managers } from './web';
 
 interface Pick extends vscode.QuickPickItem { run: () => Thenable<unknown> }
 
@@ -14,7 +15,7 @@ export async function widgets(client: LanguageClient | undefined): Promise<void>
     const run = (command: string, ...args: unknown[]) => () => vscode.commands.executeCommand(command, ...args);
     const project: Pick[] = [
         { label: '', kind: vscode.QuickPickItemKind.Separator, run: async () => undefined },
-        ...Object.entries(MANAGERS).map(([plugin, what]) => ({ label: `Manage ${what}`, run: run('satex.manage', plugin) })),
+        ...managers().map(([plugin, what]) => ({ label: `Manage ${what}`, run: run('satex.manage', plugin) })),
         { label: 'Library', description: 'the names in force', run: run('satex.library') },
         { label: 'Settings', description: 'satex.yaml', run: run('satex.projectSettings') },
     ];

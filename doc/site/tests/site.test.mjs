@@ -104,14 +104,19 @@ test("dev mode", async () => {
   assert.ok(stateHtml(null).includes('without dev mode'));
 });
 
-// The typeset view's notation (site.js, loaded on a page with nothing on it: every lookup finds nothing)
-test("The typeset view's notation (site.js, loaded on a page with nothing on it", async () => {
+/** site.js on a page with nothing on it, once: the page's own wiring fails without a page, its tables and cards are set before it. */
+function loadSite() {
+  if (self.satexCards) return;
   const inert = new Proxy(function () {}, { get: (t, k) => (k === Symbol.iterator ? [][Symbol.iterator] : k === 'length' ? 0 : inert), apply: () => inert });
   globalThis.document ??= { documentElement: { dataset: {} }, getElementById: () => null, querySelector: () => ({ dataset: {} }), querySelectorAll: () => [], addEventListener() {}, createElement: () => inert, head: inert, body: inert };
   globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
   globalThis.location ??= { href: 'http://localhost/' };
-  // the page's own wiring fails without a page; the cards are set before it
   try { load('./site.js'); } catch {}
+}
+
+// The typeset view's notation (site.js, loaded on a page with nothing on it: every lookup finds nothing)
+test("The typeset view's notation (site.js, loaded on a page with nothing on it", async () => {
+  loadSite();
   const { notation, typesetView, withKeys, keyTitle } = self.satexCards;
   const N = (s) => `${s}`, M = (m) => N(`\u0003${m}`);
   // booktabs: the rule after the last row borders that row across every column; a cell of leaders alone is a rule over that column
@@ -500,15 +505,15 @@ test('sketchSvg: an arrow tip is solid, a node frame tinted, rectangles and circ
 
 // Every landing claim's effect marks a word its text has: the ligature claim lost its "fi" and acted out nothing.
 test('landing claims: each effect finds its word', () => {
-  const html = readFileSync(new URL('../home.html', import.meta.url), 'utf8'), src = readFileSync(new URL('../site.ts', import.meta.url), 'utf8');
-  const block = src.slice(src.indexOf('const WRAPS'), src.indexOf('};', src.indexOf('const WRAPS')));
+  loadSite();
+  const html = readFileSync(new URL('../home.html', import.meta.url), 'utf8');
   // a claim runs to the next one (its text may hold tags of its own)
   const claims = new Map([...html.matchAll(/data-effect="(\w+)">([^]*?)(?=<span data-knows|<\/span><\/p>)/g)].map((m) => [m[1], m[2].replace(/Tik(?=Z|$)/g, 'Ti<i class="tk">k</i>')]));  // site.ts `tikz` runs first
   let checked = 0;
-  for (const [, name, body] of block.matchAll(/^\s+(\w+): (\[\[[^\n]*)$/gm)) {
-    for (const [, re] of body.matchAll(/\[\/((?:\\.|[^/\\])+)\/,/g)) {
-      assert.ok(claims.has(name), `no claim with effect ${name}`);
-      assert.match(claims.get(name), new RegExp(re), `claim ${name} has no match for /${re}/`);
+  for (const [name, wraps] of Object.entries(self.satexClaimWraps)) {
+    assert.ok(claims.has(name), `no claim with effect ${name}`);
+    for (const [re] of wraps) {
+      assert.match(claims.get(name), re, `claim ${name} has no match for ${re}`);
       checked++;
     }
   }

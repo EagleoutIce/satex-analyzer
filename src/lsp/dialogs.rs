@@ -6,15 +6,13 @@ use lsp_types::{CodeLens, Command, Position, Range};
 use serde_json::{Value as Json, json};
 
 use super::handlers::{to_lsp, to_pos};
+use super::registry::Cmd;
 use super::snapshot::{self, Arg, Key, Package};
 use super::{graphic, tabular, tblr};
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::text::{Pos, Text};
 use crate::util::markdown::{code, prose};
-
-/// The command a client opens a dialog with: `{uri, position}`.
-pub const OPEN: &str = "satex.openDialog";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -187,7 +185,7 @@ fn open_command(t: &Target, uri: &str, at: Position) -> Command {
         Kind::Image => "Edit image…",
         Kind::Float => "Edit placement…",
     };
-    Command { title: title.into(), command: OPEN.into(), arguments: Some(vec![json!({ "uri": uri, "position": at })]) }
+    Cmd::OpenDialog.command(title, vec![json!({ "uri": uri, "position": at })])
 }
 
 /// A code lens above each table or figure of `kind`: the dialog's entry.
@@ -217,9 +215,8 @@ pub fn hover_link(analysis: &Analysis, doc: &Text, path: &str, uri: &str, pos: P
     let first = to_lsp(doc, doc.pos(t.start)).line;
     (first == pos.line).then(|| {
         let c = open_command(&t, uri, to_lsp(doc, doc.pos(t.start)));
-        let args = c.arguments.unwrap_or_default();
-        let q = crate::util::url::encode(&serde_json::to_string(&args).unwrap_or_default());
-        let link = format!("[{}](command:{OPEN}?{q} \"Open the {} dialog\")", c.title, t.kind.name());
+        let tip = format!("Open the {} dialog", t.kind.name());
+        let link = Cmd::OpenDialog.link_tip(&c.title, c.arguments.unwrap_or_default(), &tip);
         match t.kind {
             Kind::Float => format!("{}\n\n{link}", float_card(analysis, doc, uri, &t)),
             _ => link,
@@ -295,12 +292,9 @@ fn float_card(analysis: &Analysis, doc: &Text, uri: &str, t: &Target) -> String 
         let on = shown.contains(*c);
         let next = toggled(&shown, *c);
         let text = if next.is_empty() { String::new() } else { format!("[{next}]") };
-        let args = json!([uri, range, text, null]);
+        let args = vec![json!(uri), json!(range), json!(text), Json::Null];
         let (mark, state) = if on { ("✓", "**on**") } else { ("○", "off") };
-        md.push_str(&format!(
-            "- [{mark} `{c}`](command:satex.applyEdit?{}) {state}: {what}\n",
-            crate::util::url::encode(&args.to_string())
-        ));
+        md.push_str(&format!("- {} {state}: {what}\n", Cmd::ApplyEdit.link(&format!("{mark} `{c}`"), args)));
     }
     for c in shown.chars().filter(|c| !known.iter().any(|(k, _)| k == c)) {
         md.push_str(&format!("- {}: unknown: LaTeX reports an error and uses `p`\n", code(&c.to_string())));

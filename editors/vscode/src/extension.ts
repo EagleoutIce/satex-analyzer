@@ -17,7 +17,7 @@ import { library } from './library';
 import { BuildFile, parseBuild, within } from './project';
 import { settings } from './settings';
 import { lightBulb, manage, openView } from './views';
-import { applyLink, offline, trust } from './web';
+import { adopt, applyLink, offline, trust } from './web';
 import { widgets } from './widgets';
 
 const RELEASES = 'https://github.com/EagleoutIce/satex-analyzer/releases';
@@ -408,6 +408,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         // the client gives up on a server that closed five times in three minutes: try again after a minute
         client.onDidChangeState(e => {
             const stopped = e.newState === State.Stopped;
+            if (e.newState === State.Running) { adopt(client?.initializeResult?.capabilities); }
             bar.down(stopped, launcher.problem);
             // a failed initialize stops the client without `closed`: a dropped cap starts again at once
             if (stopped && launcher.takeDropped()) { void client?.start().catch(error => log(`satex: ${String(error)}`)); return; }

@@ -62,10 +62,20 @@ esac
 
 NEW_VERSION="${MAJOR}.${MINOR}.${PATCH}"
 
+# `sed s/$1/$2/` in each file, failing on a file without a match: its text moved, and the old version would stay
+swap() {
+    local from=$1 to=$2 file
+    shift 2
+    for file in "$@"; do
+        grep -q -- "$from" "$file" || { echo "$file: no line matches $from" >&2; exit 1; }
+        sed -i "s/$from/$to/" "$file"
+    done
+}
+
 # Unreleased becomes the new version in CHANGELOG.md (fails when it is empty)
 awk '/^## Unreleased/ { u = 1; next } u && /^## / { exit } u && NF { found = 1 } END { exit !found }' CHANGELOG.md \
     || { echo "CHANGELOG.md: Unreleased is empty" >&2; exit 1; }
-sed -i "s/^## Unreleased\$/## Unreleased\n\n## v${NEW_VERSION} ($(date +%Y-%m-%d))/" CHANGELOG.md
+swap '^## Unreleased$' "## Unreleased\n\n## v${NEW_VERSION} ($(date +%Y-%m-%d))" CHANGELOG.md
 
 # The lint numbers given so far are released: a mark with their hash pins them (rule_numbers_are_stable)
 python3 - "v${NEW_VERSION}" <<'PY'
@@ -106,11 +116,10 @@ $COMMITS
 EOF
 
 # Update Cargo.toml
-sed -i "s/^version = \"${CURRENT_VERSION}\"/version = \"${NEW_VERSION}\"/" Cargo.toml
-sed -i "s/^version: ${CURRENT_VERSION}$/version: ${NEW_VERSION}/" CITATION.cff
-sed -i "s/^version = \"${CURRENT_VERSION}\"/version = \"${NEW_VERSION}\"/" editors/intellij/build.gradle.kts
-sed -i "s/satex-intellij-${CURRENT_VERSION}\.zip/satex-intellij-${NEW_VERSION}.zip/" doc/src/wiki/intellij.md.in doc/wiki/intellij.md
-sed -i "s/^Current version: ${CURRENT_VERSION}\./Current version: ${NEW_VERSION}./; s/^satex ${CURRENT_VERSION}$/satex ${NEW_VERSION}/" README.md
+swap "^version = \"${CURRENT_VERSION}\"" "version = \"${NEW_VERSION}\"" Cargo.toml editors/intellij/build.gradle.kts
+swap "^version: ${CURRENT_VERSION}$" "version: ${NEW_VERSION}" CITATION.cff
+swap "^Current version: ${CURRENT_VERSION}\." "Current version: ${NEW_VERSION}." README.md
+swap "^satex ${CURRENT_VERSION}$" "satex ${NEW_VERSION}" README.md
 (cd editors/vscode && npm version --no-git-tag-version --allow-same-version "$NEW_VERSION" > /dev/null)
 
 # Update Cargo.lock

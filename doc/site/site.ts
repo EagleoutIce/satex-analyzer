@@ -51,6 +51,7 @@ declare global {
     satexRule: { named(name: string): Promise<any>; link(code: string): string };
     satexTiles: (data: Rec[], switches?: Record<string, any> | null) => string;
     satexTileIcon(name: string): string;
+    satexClaimWraps: Record<string, [RegExp, string | ((w: string) => string)][]>;
   }
 }
 /** CodeMirror's stream and the language states the tokenizers keep. */
@@ -1353,6 +1354,23 @@ interface Stream {
     return sections(main) + (more ? `<details class="more"><summary>More definitions</summary>${sections(more)}</details>` : '');
   };
 
+  // each landing claim acts out its words in a few classes: the pip is the shared mark for "noticed", the rest is CSS
+  const CLAIM_WRAPS: Record<string, [RegExp, string | ((w: string) => string)][]> = (() => {
+    const tag = (cls: string, mark: string) => (w: string) => `<span class="claim-tag ${cls}" data-tag="${mark}">${w}</span>`;
+    const arm = (cls: string) => `<span class="claim-arm ${cls}" aria-hidden="true">branches</span>`;
+    const peek = '<span class="claim-peek" aria-hidden="true"><code>Ti<i class="tk">k</i>Zpingus</code><span>written by the author of SaTeX</span></span>';
+    return {
+      peek: [[/(<a [^>]*>Ti<i class="tk">k<\/i>Zpingus<\/a>)/, `<span class="claim-host">$1${peek}</span>`]],
+      branch: [[/branches/, `<span class="claim-fork">${arm('up')}<span class="claim-base">branches</span>${arm('down')}</span>`]],
+      // the card hangs under the word: the option, the switch it sets, what that changes
+      options: [[/options/, '<span class="claim-anchor">options</span>']],
+      // the word a hover card opens on: where a command comes from, what changed it, the line that loads that
+      origin: [[/command/, '<span class="claim-hov claim-anchor">command</span>']],
+      diff: [[/yesterday/, tag('claim-ok', '✓')], [/today/, tag('claim-bad', '✗')]],
+      ligatures: [[/fi/, '<span class="claim-lig" title="f and i set as one glyph, ﬁ"><span class="lig-f">f</span><span class="lig-i">i</span><span class="lig-fi">ﬁ</span></span>']],
+    };
+  })();
+  self.satexClaimWraps = CLAIM_WRAPS;
   self.satexCards = { sketchSvg, keyTitle, chipList, explain, brief, signature, slots, usage, tex, inline, markdown, ruleCard, placeLink, upstream, csChip, csName, value, esc, notation, withKeys, typesetView, typesetWire, hover: hoverCard, useOf, duration };
   // A rule named anywhere on the site, as a link into the rules page or its code or number in a
   // code span, shows its card. The cards' data is the rules the build wrote, fetched once.
@@ -2148,20 +2166,6 @@ interface Stream {
       let n = 0;
       for (const c of line.querySelectorAll<HTMLElement>('.cc')) c.style.setProperty('--i', String(n++));
     };
-    // each claim acts out its words in a few classes: the pip is the shared mark for "noticed", the rest is CSS
-    const tag = (cls: string, mark: string) => (w: string) => `<span class="claim-tag ${cls}" data-tag="${mark}">${w}</span>`;
-    const arm = (cls: string) => `<span class="claim-arm ${cls}" aria-hidden="true">branches</span>`;
-    const peek = '<span class="claim-peek" aria-hidden="true"><code>Ti<i class="tk">k</i>Zpingus</code><span>written by the author of SaTeX</span></span>';
-    const WRAPS: Record<string, [RegExp, string | ((w: string) => string)][]> = {
-      peek: [[/(<a [^>]*>Ti<i class="tk">k<\/i>Zpingus<\/a>)/, `<span class="claim-host">$1${peek}</span>`]],
-      branch: [[/branches/, `<span class="claim-fork">${arm('up')}<span class="claim-base">branches</span>${arm('down')}</span>`]],
-      // the card hangs under the word: the option, the switch it sets, what that changes
-      options: [[/options/, '<span class="claim-anchor">options</span>']],
-      // the word a hover card opens on: where a command comes from, what changed it, the line that loads that
-      origin: [[/command/, '<span class="claim-hov claim-anchor">command</span>']],
-      diff: [[/yesterday/, tag('claim-ok', '✓')], [/today/, tag('claim-bad', '✗')]],
-      ligatures: [[/fi/, '<span class="claim-lig" title="f and i set as one glyph, ﬁ"><span class="lig-f">f</span><span class="lig-i">i</span><span class="lig-fi">ﬁ</span></span>']],
-    };
     // `satex trace` of `\def\twice#1{#1#1}\twice{ab}`: expand \twice, then its replacement `#1#1` with #1 = ab, then the tokens it hands on
     const STEPS: [string, string[]][] = [['expand', ['\\twice', '{ab}']], ['replace', ['#1', '#1']], ['read', ['a', 'b', 'a', 'b']]];
     const stepper = () => {
@@ -2191,8 +2195,8 @@ interface Stream {
         return true;
       }
       if (effects[shown] === 'catcodes') { annotate(); return true; }
-      const wrapped = !!WRAPS[effects[shown]];
-      for (const [re, wrap] of WRAPS[effects[shown]] ?? []) line.innerHTML = line.innerHTML.replace(re, wrap as string);
+      const wrapped = !!CLAIM_WRAPS[effects[shown]];
+      for (const [re, wrap] of CLAIM_WRAPS[effects[shown]] ?? []) line.innerHTML = line.innerHTML.replace(re, wrap as string);
       // the sketch hangs under the word its effect marked, else under the first code
       const chip = (line.querySelector('.claim-anchor') ?? line.querySelector('code')) as HTMLElement | null;
       const mock = effects[shown] === 'complete' && offered.length

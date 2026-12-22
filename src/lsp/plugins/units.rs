@@ -327,8 +327,7 @@ fn bar(cx: &Cx, num: Num) -> Option<String> {
 /// A hover link that writes `text` over `range` (`satex.applyEdit`); `exact` tells the
 /// client the new text reads back as the same value.
 pub(super) fn apply_link(cx: &Cx, range: lsp_types::Range, shown: &str, text: &str, exact: bool) -> String {
-    let args = json!([cx.uri(), range, text, exact]);
-    format!("[{shown}](command:satex.applyEdit?{})", crate::util::url::encode(&args.to_string()))
+    crate::lsp::registry::Cmd::ApplyEdit.link(shown, vec![json!(cx.uri()), json!(range), json!(text), json!(exact)])
 }
 
 /// The fonts a length at `col` was read in, each with its name, size, and `em` and `ex`

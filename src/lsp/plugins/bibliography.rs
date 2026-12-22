@@ -45,6 +45,9 @@ impl TypePlugin for Bibliography {
     fn has_manager(&self, cx: &Cx) -> bool {
         !crate::linter::bibdb::databases(cx.analysis, &Sources::default()).1.is_empty() || thebibliography(cx).is_some()
     }
+    fn manages(&self) -> Option<&'static str> {
+        Some("bibliography")
+    }
     fn manage(&self, cx: &Cx) -> Option<Json> {
         let (loads, dbs) = crate::linter::bibdb::databases(cx.analysis, &Sources::default());
         let list = thebibliography(cx);

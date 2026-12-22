@@ -41,6 +41,9 @@ impl TypePlugin for Index {
     fn has_manager(&self, cx: &Cx) -> bool {
         !uses(cx).is_empty()
     }
+    fn manages(&self) -> Option<&'static str> {
+        Some("index terms")
+    }
     fn manage(&self, cx: &Cx) -> Option<Json> {
         let uses = uses(cx);
         if uses.is_empty() {

@@ -11,8 +11,6 @@ use satex::engine::builtins::catalog;
 use satex::engine::tex::Interner;
 use satex::project::config::Engine;
 
-const ENGINES: [Engine; 4] = [Engine::Tex, Engine::PdfTeX, Engine::XeTeX, Engine::LuaTeX];
-
 fn repo(path: &str) -> String {
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path);
     std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
@@ -39,9 +37,10 @@ fn rows() -> Vec<Row> {
         .collect()
 }
 
+/// Every name `catalog` registers for some engine: what each engine leaves out, another has.
 fn known() -> BTreeSet<String> {
     let mut it = Interner::default();
-    let syms: Vec<_> = ENGINES.iter().flat_map(|e| catalog(&mut it, *e).into_keys()).collect();
+    let syms: Vec<_> = Engine::ALL.iter().flat_map(|e| catalog(&mut it, *e).into_keys()).collect();
     syms.into_iter().map(|s| it.name(s).to_string()).collect()
 }
 
@@ -53,22 +52,6 @@ fn every_primitive_has_a_semantics_row() {
     assert!(missing.is_empty(), "primitives without a row in semantics/primitives.tsv: {missing:?}");
     let stale: Vec<_> = table.difference(&known).collect();
     assert!(stale.is_empty(), "rows for names no engine has: {stale:?}");
-}
-
-/// Every name `catalog` registers by literal has a row, without depending on the engine tables.
-#[test]
-fn every_registered_literal_has_a_semantics_row() {
-    let source = repo("src/engine/builtins.rs");
-    let start = source.find("pub fn catalog").expect("catalog");
-    let end = start + source[start..].find("\npub fn ").expect("end of catalog");
-    let table: BTreeSet<String> = rows().into_iter().map(|r| r.name).collect();
-    let missing: Vec<&str> = source[start..end]
-        .split("put(it, \"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
-        .filter(|name| !table.contains(*name))
-        .collect();
-    assert!(missing.is_empty(), "registered in builtins.rs without a semantics row: {missing:?}");
 }
 
 /// The constructors of `inductive <name>` in the Lean source, also several on one line.

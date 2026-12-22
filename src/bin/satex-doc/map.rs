@@ -157,6 +157,7 @@ mod tests {
         let shown: std::collections::BTreeSet<&str> =
             shown.captures_iter(&page).map(|c| c.get(1).expect("a group").as_str()).collect();
         let steps = spec.lines().filter_map(|l| l.strip_prefix("step ")?.split(' ').next()).collect();
+        assert!(!shown.is_empty(), "the page names no stage: the pattern no longer matches its links");
         assert_eq!(shown, steps);
         let svg = super::svg(&spec).expect("a picture");
         assert!(svg.contains("<view id=\"s3\"/>") && svg.matches("class=\"mp-read\"").count() > 12);

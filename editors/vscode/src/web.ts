@@ -57,11 +57,23 @@ export async function apply(uri: vscode.Uri, edits: Edits, roots: RootLoad[] = [
 /** The document the last hover card belongs to: the only file a card's link may edit. */
 let hovered: vscode.Uri | undefined;
 
-/** `hover` over `document`, its links free to run the commands satex's cards need (src/lsp) and no other. */
+/** What the server says instead of lists of our own (`initialize`'s `experimental.satex`): the commands its cards link and each type plugin. */
+export interface Registry { commands: string[]; plugins: { name: string; features: string[]; manages?: string }[] }
+let registry: Registry = { commands: [], plugins: [] };
+
+/** Takes the registry of a started server's capabilities; none trusts no link and offers no manager. */
+export function adopt(capabilities: { experimental?: { satex?: Registry } } | undefined): void {
+    registry = capabilities?.experimental?.satex ?? { commands: [], plugins: [] };
+}
+
+/** The managers (`satex/view` without a position), each plugin's name and what it lists. */
+export const managers = (): [string, string][] => registry.plugins.flatMap(p => p.manages ? [[p.name, p.manages] as [string, string]] : []);
+
+/** `hover` over `document`, its links free to run the commands satex's cards link and no other. */
 export function trust(document: vscode.TextDocument, hover: vscode.Hover | null | undefined): void {
     hovered = document.uri;
     for (const c of hover?.contents ?? []) {
-        if (c instanceof vscode.MarkdownString) { c.isTrusted = { enabledCommands: ['satex.openDialog', 'satex.openView', 'satex.applyEdit'] }; }
+        if (c instanceof vscode.MarkdownString) { c.isTrusted = { enabledCommands: [...registry.commands] }; }
     }
 }
 

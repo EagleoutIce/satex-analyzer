@@ -71,11 +71,8 @@ impl TypePlugin for Labelled {
 
 /// The completion item of a reference's key that opens the browser at `pos` (LSP), keeping `typed`.
 pub(super) fn browse(uri: &str, pos: lsp_types::Position, typed: &str) -> lsp_types::CompletionItem {
-    let command = lsp_types::Command {
-        title: "Browse labels…".into(),
-        command: "satex.openView".into(),
-        arguments: Some(vec![json!(uri), json!(pos), json!("labels")]),
-    };
+    let command =
+        crate::lsp::registry::Cmd::OpenView.command("Browse labels…", vec![json!(uri), json!(pos), json!("labels")]);
     lsp_types::CompletionItem {
         label: "Browse all labels…".into(),
         kind: Some(lsp_types::CompletionItemKind::FOLDER),

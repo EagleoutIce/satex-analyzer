@@ -7,7 +7,11 @@ import { test } from './harness.mjs';
 
 const SRC = readFileSync(new URL('../playground.js', import.meta.url), 'utf8');
 /** The source from `from` up to the line that closes its function. */
-const cut = (from) => { const a = SRC.indexOf(from); assert.ok(a >= 0, from); return SRC.slice(a, SRC.indexOf('\n  }\n', a) + 4); };
+const cut = (from) => {
+  const a = SRC.indexOf(from), b = SRC.indexOf('\n  }\n', a);
+  assert.ok(a >= 0 && b > a, `playground.js has no \`${from}\` closed at the function's indent`);
+  return SRC.slice(a, b + 4);
+};
 
 /** A compile worker and the page's end of it: `build(synctex, words)` gives the lists the page has after it and what came. */
 function rig() {

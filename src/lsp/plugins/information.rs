@@ -43,6 +43,9 @@ impl TypePlugin for Information {
     fn has_manager(&self, cx: &Cx) -> bool {
         places(cx).is_some()
     }
+    fn manages(&self) -> Option<&'static str> {
+        Some("document information")
+    }
     fn manage(&self, cx: &Cx) -> Option<Json> {
         let (class, begin) = places(cx)?;
         let mut items = vec![title_page(cx, begin)?, properties(cx, begin)];

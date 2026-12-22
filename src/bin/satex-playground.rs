@@ -387,16 +387,22 @@ fn emscripten_path(root: &Path) -> Result<String, String> {
     Ok(format!("{}:{}:{path}", compiler.display(), emsdk.display()))
 }
 
+/// The Emscripten version the site's workflow sets up: its `setup-emsdk` step's `with.version`.
+fn emsdk_version(root: &Path) -> Result<String, String> {
+    let path = root.join(".github/workflows/pages.yml");
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let workflow: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let jobs = workflow["jobs"].as_mapping().into_iter().flatten();
+    jobs.flat_map(|(_, job)| job["steps"].as_sequence().into_iter().flatten())
+        .find(|step| step["uses"].as_str().is_some_and(|u| u.starts_with("mymindstorm/setup-emsdk@")))
+        .and_then(|step| step["with"]["version"].as_str().map(str::to_string))
+        .ok_or_else(|| format!("{}: no setup-emsdk step with a version", path.display()))
+}
+
 /// The Emscripten SDK of `.github/workflows/pages.yml`, in `target/emsdk`.
 fn install_emsdk(root: &Path) -> Result<PathBuf, String> {
-    let workflow = std::fs::read_to_string(root.join(".github/workflows/pages.yml")).map_err(|e| e.to_string())?;
-    let version = workflow
-        .split("setup-emsdk")
-        .nth(1)
-        .and_then(|rest| rest.lines().find_map(|line| line.trim().strip_prefix("version:")))
-        .map(str::trim)
-        .ok_or("the site's workflow names no Emscripten version")?
-        .to_string();
+    let version = emsdk_version(root)?;
     let emsdk = root.join("target/emsdk");
     if !emsdk.join("emsdk").exists() {
         println!("playground: installing the Emscripten SDK {version} into {}", emsdk.display());
@@ -416,4 +422,15 @@ fn install_emsdk(root: &Path) -> Result<PathBuf, String> {
 fn step(command: &mut Command) -> Result<(), String> {
     let status = command.status().map_err(|e| format!("cannot run {:?}: {e}", command.get_program()))?;
     status.success().then_some(()).ok_or_else(|| format!("{:?} failed ({status})", command.get_program()))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The local playground build installs the Emscripten the site's CI uses: the workflow's step
+    /// must still be found, and name a version, not some other line's text.
+    #[test]
+    fn the_workflow_names_the_emscripten_version() {
+        let version = super::emsdk_version(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        assert!(version.split('.').all(|n| n.parse::<u32>().is_ok()), "{version}");
+    }
 }

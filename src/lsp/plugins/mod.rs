@@ -60,13 +60,14 @@ mod tikz;
 mod units;
 pub(super) use units::register_value;
 
+use super::registry::Cmd;
 use super::type_at::{At, Hit};
 use crate::analysis::facts::Occurrence;
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::Ty;
 use crate::project::config::TypePlugins;
 use crate::text::{Pos, Text};
-use lsp_types::{CodeAction, CodeLens, ColorInformation, Command, CompletionItem, InlayHint, Range, TextEdit};
+use lsp_types::{CodeAction, CodeLens, ColorInformation, CompletionItem, InlayHint, Range, TextEdit};
 use serde_json::{Value as Json, json};
 
 /// What a feature sees: the run, the document and the types at the position.
@@ -137,6 +138,11 @@ pub(super) trait TypePlugin: Sync {
     /// The lines of the open file that use a name this manager lists: each gets the manager's lens.
     fn use_lines(&self, _cx: &Cx) -> Vec<u32> {
         Vec::new()
+    }
+    /// What its manager lists, as menus name it: `Some` exactly for a plugin with a manager,
+    /// the only ones [`manager`] opens and clients offer ([`registry`]).
+    fn manages(&self) -> Option<&'static str> {
+        None
     }
     /// A manager of the whole document's names of its kind, opened without a position (a sidebar).
     fn manage(&self, _cx: &Cx) -> Option<Json> {
@@ -284,7 +290,7 @@ pub(super) fn actions(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> 
                 continue;
             }
             let args = vec![json!(cx.uri().as_str()), json!(super::handlers::to_lsp(doc, pos)), json!(p.name())];
-            let command = Command { title: title.into(), command: "satex.openView".into(), arguments: Some(args) };
+            let command = Cmd::OpenView.command(title, args);
             out.push(CodeAction { title: title.into(), command: Some(command), ..Default::default() });
         }
     }
@@ -321,7 +327,7 @@ fn no_types() -> At {
 pub(super) fn manager(analysis: &Analysis, doc: &Text, path: &str, name: &str) -> Option<Json> {
     let at = no_types();
     let cx = context(analysis, doc, path, Pos::new(1, 1), &at);
-    let mut v = on(analysis).find(|p| p.name() == name)?.manage(&cx)?;
+    let mut v = on(analysis).find(|p| p.name() == name && p.manages().is_some())?.manage(&cx)?;
     v["plugin"] = json!(name);
     Some(v)
 }
@@ -361,8 +367,7 @@ pub(super) fn lenses(analysis: &Analysis, doc: &Text, path: &str) -> Vec<CodeLen
 
 /// The link that opens `plugin`'s view at `cx`.
 pub(super) fn open_link(cx: &Cx, title: &str, plugin: &str) -> String {
-    let args = json!([cx.uri(), super::handlers::to_lsp(cx.doc, cx.pos), plugin]);
-    format!("[{title}](command:satex.openView?{})", crate::util::url::encode(&args.to_string()))
+    Cmd::OpenView.link(title, vec![json!(cx.uri()), json!(super::handlers::to_lsp(cx.doc, cx.pos)), json!(plugin)])
 }
 
 /// The `\begin` and `\end` occurrences of each `name` environment the run met in `path`,
@@ -521,11 +526,8 @@ pub(super) fn env_lenses(
 /// A lens `title` on `line`, opening `plugin`'s view at its column `col`.
 pub(super) fn lens(doc: &Text, path: &str, (line, col): (u32, u32), title: &str, plugin: &str) -> CodeLens {
     let at = super::handlers::to_lsp(doc, Pos::new(line, col));
-    let command = Command {
-        title: title.into(),
-        command: "satex.openView".into(),
-        arguments: Some(vec![json!(super::handlers::path_uri(path).as_str()), json!(at), json!(plugin)]),
-    };
+    let args = vec![json!(super::handlers::path_uri(path).as_str()), json!(at), json!(plugin)];
+    let command = Cmd::OpenView.command(title, args);
     CodeLens { range: Range { start: at, end: at }, command: Some(command), data: None }
 }
 
@@ -586,9 +588,60 @@ pub fn works_in(features: &[&str]) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// A plugin's identity, known without a run; `plugin` is none for the build plugin `l3build`.
+struct Ident {
+    name: &'static str,
+    category: &'static str,
+    features: &'static [&'static str],
+    about: &'static str,
+    manages: Option<&'static str>,
+    plugin: Option<&'static dyn TypePlugin>,
+}
+
+/// Every plugin's identity, the build plugins (`plugins.l3build`) last.
+fn idents() -> impl Iterator<Item = Ident> {
+    let of = |p: &'static dyn TypePlugin| Ident {
+        name: p.name(),
+        category: p.category(),
+        features: p.features(),
+        about: p.about(),
+        manages: p.manages(),
+        plugin: Some(p),
+    };
+    let l3build = Ident {
+        name: "l3build",
+        category: "build",
+        features: &["build"],
+        about: "the bundle's build.lua: module, test files and engines",
+        manages: None,
+        plugin: None,
+    };
+    PLUGINS.iter().copied().map(of).chain([l3build])
+}
+
+impl Ident {
+    /// Its record: what clients take instead of lists of their own, and what `list` extends.
+    fn record(&self) -> crate::queries::query::Record {
+        let mut r = crate::queries::query::Record::new();
+        r.insert("name".into(), json!(self.name));
+        r.insert("category".into(), json!(self.category));
+        r.insert("features".into(), json!(self.features));
+        r.insert("about".into(), json!(self.about));
+        if let Some(m) = self.manages {
+            r.insert("manages".into(), json!(m));
+        }
+        r
+    }
+}
+
 /// Each plugin's name and features, as `list` reports them, without a run.
 pub fn plugin_features() -> Vec<(&'static str, &'static [&'static str])> {
-    PLUGINS.iter().map(|p| (p.name(), p.features())).chain([("l3build", &["build"][..])]).collect()
+    idents().map(|i| (i.name, i.features)).collect()
+}
+
+/// Each plugin's identity record, for [`super::registry`].
+pub(super) fn registry() -> Vec<crate::queries::query::Record> {
+    idents().map(|i| i.record()).collect()
 }
 
 /// `satex query type-plugins`: one record per plugin, grouped by category, then the build
@@ -598,27 +651,19 @@ pub fn list(analysis: &Analysis) -> Vec<crate::queries::query::Record> {
     let cfg = &analysis.settings;
     let path = analysis.file_name(analysis.main_file);
     let doc = crate::project::overlay::read_to_string(std::path::Path::new(path)).ok().map(Text::new);
-    let record =
-        |name: &str, category: &str, enabled: bool, types: Vec<String>, features: &[&str], about: &str, places| {
-            let mut r = crate::queries::query::Record::new();
-            r.insert("name".into(), json!(name));
-            r.insert("category".into(), json!(category));
-            let purpose = CATEGORIES.iter().find(|(c, _)| *c == category).map(|(_, p)| *p);
+    let mut out: Vec<_> = idents()
+        .map(|i| {
+            let mut r = i.record();
+            let purpose = CATEGORIES.iter().find(|(c, _)| *c == i.category).map(|(_, p)| *p);
             r.insert("purpose".into(), json!(purpose));
-            r.insert("enabled".into(), json!(enabled));
-            r.insert("types".into(), json!(types));
-            r.insert("features".into(), json!(features));
-            r.insert(
-                "works_in".into(),
-                json!(works_in(features).into_iter().collect::<std::collections::BTreeMap<_, _>>()),
-            );
-            r.insert("about".into(), json!(about));
-            r.insert("places".into(), json!(places));
-            r
-        };
-    let mut out: Vec<_> = PLUGINS
-        .iter()
-        .map(|p| {
+            let works: std::collections::BTreeMap<_, _> = works_in(i.features).into_iter().collect();
+            r.insert("works_in".into(), json!(works));
+            let Some(p) = i.plugin else {
+                r.insert("enabled".into(), json!(cfg.l3build.enabled));
+                r.insert("types".into(), json!([]));
+                r.insert("places".into(), json!(0));
+                return r;
+            };
             let mut types: Vec<String> = p.types().iter().map(Ty::to_string).collect();
             if types.is_empty() && p.category() != "incremental" {
                 types.push("environment the run met".into());
@@ -628,12 +673,12 @@ pub fn list(analysis: &Analysis) -> Vec<crate::queries::query::Record> {
                     + p.colors(analysis, d, path).len()
                     + p.inlays(analysis, d, path).len()
             });
-            let on = p.enabled(&cfg.type_plugins);
-            record(p.name(), p.category(), on, types, p.features(), p.about(), places)
+            r.insert("enabled".into(), json!(p.enabled(&cfg.type_plugins)));
+            r.insert("types".into(), json!(types));
+            r.insert("places".into(), json!(places));
+            r
         })
         .collect();
-    let about = "the bundle's build.lua: module, test files and engines";
-    out.push(record("l3build", "build", cfg.l3build.enabled, Vec::new(), &["build"], about, 0));
     let rank = |r: &crate::queries::query::Record| {
         CATEGORIES.iter().position(|(c, _)| r.get("category").and_then(Json::as_str) == Some(c))
     };
@@ -921,6 +966,16 @@ mod tests {
             for f in ["lens", "hover", "manage"] {
                 assert!(p.features().contains(&f), "{} does not list {f}", p.name());
             }
+        }
+    }
+
+    /// A plugin lists the `manage` feature exactly when it names what its manager lists: clients
+    /// build their manager menus from that label, so a manager without one is offered nowhere.
+    /// The accessibility manager once was in no client's menu.
+    #[test]
+    fn a_manager_names_what_it_lists() {
+        for p in PLUGINS {
+            assert_eq!(p.features().contains(&"manage"), p.manages().is_some(), "{}", p.name());
         }
     }
 

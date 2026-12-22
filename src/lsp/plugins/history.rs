@@ -12,7 +12,7 @@ use crate::analysis::facts::Definition;
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::Ty;
 use crate::engine::tex::{Meaning, Sym, Token, detokenize};
-use lsp_types::{CodeAction, Command};
+use lsp_types::CodeAction;
 use serde_json::{Value as Json, json};
 use std::rc::Rc;
 
@@ -33,7 +33,7 @@ impl TypePlugin for History {
         let Some(_) = name(cx, hit) else { return Vec::new() };
         let args =
             vec![json!(cx.uri().as_str()), json!(super::super::handlers::to_lsp(cx.doc, cx.pos)), json!("history")];
-        let command = Command { title: TITLE.into(), command: "satex.openView".into(), arguments: Some(args) };
+        let command = crate::lsp::registry::Cmd::OpenView.command(TITLE, args);
         vec![CodeAction { title: TITLE.into(), command: Some(command), ..Default::default() }]
     }
     fn view(&self, cx: &Cx, hit: &Hit) -> Option<Json> {

@@ -1,0 +1,302 @@
+{
+  "commands": [
+    "satex.openDialog",
+    "satex.openView",
+    "satex.applyEdit"
+  ],
+  "plugins": [
+    {
+      "about": "key list completion, family continuation and key docs on hover",
+      "category": "completion",
+      "features": [
+        "hover",
+        "complete",
+        "view"
+      ],
+      "name": "keys"
+    },
+    {
+      "about": "a length in every unit, each value a click that writes it, and a converter view",
+      "category": "hover",
+      "features": [
+        "hover",
+        "complete",
+        "view"
+      ],
+      "name": "units"
+    },
+    {
+      "about": "swatches, colors defined at the position, conversions between models and a picker",
+      "category": "widget",
+      "features": [
+        "hover",
+        "complete",
+        "view",
+        "colors"
+      ],
+      "name": "color"
+    },
+    {
+      "about": "listings languages and Pygments lexers, where each is defined",
+      "category": "completion",
+      "features": [
+        "hover",
+        "complete"
+      ],
+      "name": "language"
+    },
+    {
+      "about": "a listing's literate sequences outside its escapes, LaTeX inside them",
+      "category": "completion",
+      "features": [
+        "complete"
+      ],
+      "name": "listing"
+    },
+    {
+      "about": "change one environment to another, both ends and its arguments",
+      "category": "widget",
+      "features": [
+        "view"
+      ],
+      "name": "environment"
+    },
+    {
+      "about": "a grid dialog for each tabular, booktabs and siunitx rewrites",
+      "category": "widget",
+      "features": [
+        "lens",
+        "actions",
+        "dialog"
+      ],
+      "name": "table"
+    },
+    {
+      "about": "a crop, rotate and size dialog for each figure, written as graphicx options",
+      "category": "widget",
+      "features": [
+        "lens",
+        "actions",
+        "dialog"
+      ],
+      "name": "image"
+    },
+    {
+      "about": "a float's placement: what each letter lets LaTeX do, completion and a dialog of toggles",
+      "category": "widget",
+      "features": [
+        "lens",
+        "hover",
+        "complete",
+        "dialog"
+      ],
+      "name": "float"
+    },
+    {
+      "about": "a canvas for a tikzpicture's nodes and arrows, Mermaid flowcharts in and out",
+      "category": "widget",
+      "features": [
+        "lens",
+        "actions",
+        "view"
+      ],
+      "name": "tikz"
+    },
+    {
+      "about": "a tree dialog for a forest environment, indented outlines in and out",
+      "category": "widget",
+      "features": [
+        "lens",
+        "actions",
+        "view"
+      ],
+      "name": "forest"
+    },
+    {
+      "about": "store an environment in a saved box in the preamble, refused where it reads its position",
+      "category": "widget",
+      "features": [
+        "hover",
+        "actions"
+      ],
+      "name": "savebox"
+    },
+    {
+      "about": "each redefinition and augment of a command, newest first, with \\let copies and definitions on other paths",
+      "category": "widget",
+      "features": [
+        "actions",
+        "view",
+        "hover"
+      ],
+      "name": "history"
+    },
+    {
+      "about": "manage declared keys (glossary entries, acronyms): search, edit, add, delete, uses",
+      "category": "widget",
+      "features": [
+        "complete",
+        "view",
+        "manage",
+        "lens",
+        "hover"
+      ],
+      "manages": "glossary entries and acronyms",
+      "name": "glossary"
+    },
+    {
+      "about": "a reference manager: entries filtered by type and status, fields checked by the style's data model, types converted, @string constants, imports (DOI, arXiv, RIS, EndNote, CSL-JSON, Zotero) and dblp sync, thebibliography's items edited and converted to .bib",
+      "category": "widget",
+      "features": [
+        "view",
+        "manage",
+        "lens",
+        "hover"
+      ],
+      "manages": "bibliography",
+      "name": "bibliography"
+    },
+    {
+      "about": "manage index terms: edit levels, sort keys, page formats and see, add, delete, jump to uses",
+      "category": "widget",
+      "features": [
+        "view",
+        "manage",
+        "lens",
+        "hover"
+      ],
+      "manages": "index terms",
+      "name": "index"
+    },
+    {
+      "about": "manage theorem-like environments: kinds, counters, instances, rename, numbering",
+      "category": "widget",
+      "features": [
+        "view",
+        "manage",
+        "lens"
+      ],
+      "manages": "theorem-like environments",
+      "name": "theorem"
+    },
+    {
+      "about": "browse every label: kind, number, caption or title, place and references. A choice writes it into the reference",
+      "category": "widget",
+      "features": [
+        "view",
+        "complete"
+      ],
+      "name": "labels"
+    },
+    {
+      "about": "the slides of its frame the material shows on, completion of the frame's steps",
+      "category": "hover",
+      "features": [
+        "hover",
+        "complete"
+      ],
+      "name": "overlay"
+    },
+    {
+      "about": "compile only this frame: \\includeonlyframes with its label, one added when it has none",
+      "category": "build",
+      "features": [
+        "actions",
+        "view",
+        "lens"
+      ],
+      "name": "frame"
+    },
+    {
+      "about": "the page geometry to scale: margins, paper, header and footer, for the document or a part",
+      "category": "widget",
+      "features": [
+        "lens",
+        "hover",
+        "view"
+      ],
+      "name": "page"
+    },
+    {
+      "about": "the document's font and base size: a class option, a font package or fontspec",
+      "category": "widget",
+      "features": [
+        "lens",
+        "actions",
+        "view"
+      ],
+      "name": "font"
+    },
+    {
+      "about": "a definition's replacement text, one statement per line, groups and conditionals indented",
+      "category": "hover",
+      "features": [
+        "hover"
+      ],
+      "name": "pretty"
+    },
+    {
+      "about": "PDF tagging: on or off, the standard, language and title, figures' alternative text, tables' header rows",
+      "category": "widget",
+      "features": [
+        "lens",
+        "manage",
+        "hover"
+      ],
+      "manages": "accessibility",
+      "name": "tagging"
+    },
+    {
+      "about": "the document's title, author and date, the PDF's properties, its language and standard",
+      "category": "widget",
+      "features": [
+        "lens",
+        "manage",
+        "hover"
+      ],
+      "manages": "document information",
+      "name": "information"
+    },
+    {
+      "about": "the class's options as its code declares them, a template's common choices first, the header line to copy",
+      "category": "widget",
+      "features": [
+        "lens",
+        "view"
+      ],
+      "name": "class"
+    },
+    {
+      "about": "an edit inside text every read of its line skipped as a comment, no \\satex@ directive or magic comment",
+      "category": "incremental",
+      "features": [
+        "reuse"
+      ],
+      "name": "comment_edit"
+    },
+    {
+      "about": "spaces added beside a space every read skipped, and white space past the last line the run read",
+      "category": "incremental",
+      "features": [
+        "reuse"
+      ],
+      "name": "whitespace_edit"
+    },
+    {
+      "about": "letters typed into a control word the run met undefined: the last results stand until typing pauses",
+      "category": "incremental",
+      "features": [
+        "reuse"
+      ],
+      "name": "typing"
+    },
+    {
+      "about": "the bundle's build.lua: module, test files and engines",
+      "category": "build",
+      "features": [
+        "build"
+      ],
+      "name": "l3build"
+    }
+  ]
+}

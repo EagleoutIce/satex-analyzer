@@ -8,7 +8,7 @@ use super::{Cx, Hit, TypePlugin, closing, edit_of, key_values, put, rewrite};
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::text::{Pos, Text};
-use lsp_types::{CodeAction, CodeLens, Command, Range, TextEdit};
+use lsp_types::{CodeAction, CodeLens, TextEdit};
 use serde_json::{Value as Json, json};
 
 pub(super) struct Frame;
@@ -51,18 +51,9 @@ impl TypePlugin for Frame {
         if !defined(analysis) || super::pairs(analysis, path, "document").is_empty() {
             return Vec::new();
         }
-        let uri = super::super::handlers::path_uri(path);
         frames(analysis, doc, path)
             .into_iter()
-            .map(|(b, _)| {
-                let at = super::super::handlers::to_lsp(doc, Pos::new(b.span.line, 1));
-                let command = Command {
-                    title: TITLE.into(),
-                    command: "satex.openView".into(),
-                    arguments: Some(vec![json!(uri.as_str()), json!(at), json!("frame")]),
-                };
-                CodeLens { range: Range { start: at, end: at }, command: Some(command), data: None }
-            })
+            .map(|(b, _)| super::lens(doc, path, (b.span.line, 1), TITLE, "frame"))
             .collect()
     }
 }

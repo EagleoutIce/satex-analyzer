@@ -37,6 +37,8 @@
 mod film;
 #[path = "satex-doc/map.rs"]
 mod map;
+#[path = "satex-doc/pages.rs"]
+mod pages;
 #[path = "satex-doc/steps.rs"]
 mod steps;
 
@@ -55,36 +57,7 @@ use satex::engine::tex::{Interner, Meaning};
 use satex::linter::cite::{anchor, linkify_citations};
 use satex::project::config::{Engine, Limits};
 
-const TEMPLATES: &[(&str, &str)] = &[
-    ("doc/src/README.md.in", "README.md"),
-    ("doc/src/wiki/lints.md.in", "doc/wiki/lints.md"),
-    ("doc/src/wiki/queries.md.in", "doc/wiki/queries.md"),
-    ("doc/src/wiki/configuration.md.in", "doc/wiki/configuration.md"),
-    ("doc/src/wiki/lsp.md.in", "doc/wiki/lsp.md"),
-    ("doc/src/wiki/debugging.md.in", "doc/wiki/debugging.md"),
-    ("doc/src/wiki/type-plugins.md.in", "doc/wiki/type-plugins.md"),
-    ("doc/src/wiki/writing-type-plugins.md.in", "doc/wiki/writing-type-plugins.md"),
-    ("doc/src/wiki/intellij.md.in", "doc/wiki/intellij.md"),
-    ("doc/src/wiki/vscode.md.in", "doc/wiki/vscode.md"),
-    ("doc/src/wiki/how-satex-works.md.in", "doc/wiki/how-satex-works.md"),
-    ("doc/src/wiki/tlver.md.in", "doc/wiki/tlver.md"),
-    ("doc/src/wiki/how/run.film", "doc/wiki/img/how-run.svg"),
-    ("doc/src/wiki/how/codes.film", "doc/wiki/img/how-codes.svg"),
-    ("doc/src/wiki/how/size.film", "doc/wiki/img/how-size.svg"),
-    ("doc/src/wiki/how/parity.film", "doc/wiki/img/how-parity.svg"),
-    ("doc/src/wiki/how/count.film", "doc/wiki/img/how-count.svg"),
-    ("doc/src/wiki/how/loop.film", "doc/wiki/img/how-loop.svg"),
-    ("doc/src/wiki/how/grow.film", "doc/wiki/img/how-grow.svg"),
-    ("doc/src/wiki/how/edit.film", "doc/wiki/img/how-edit.svg"),
-    ("doc/src/wiki/how/arch.map", "doc/wiki/img/how-arch.svg"),
-    ("doc/src/wiki/how/stages.map", "doc/wiki/img/how-stages.svg"),
-    ("doc/src/wiki/types.md.in", "doc/wiki/types.md"),
-    ("doc/src/wiki/other-tools.md.in", "doc/wiki/other-tools.md"),
-    ("doc/src/wiki/domains.md.in", "doc/wiki/domains.md"),
-    ("doc/src/wiki/challenges.md.in", "doc/wiki/challenges.md"),
-    ("doc/src/chktex-coverage.md.in", "doc/chktex-coverage.md"),
-    ("doc/src/wiki/primitive-coverage.md.in", "doc/wiki/primitive-coverage.md"),
-];
+use pages::TEMPLATES;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -153,8 +126,9 @@ fn current(bin: &str) -> Result<(), String> {
     }
 }
 
-/// Records the installation the checked-in output came from.
 const SCHEMA: &str = "satex.schema.json";
+const REGISTRY: &str = satex::lsp::registry::FILE;
+/// Records the installation the checked-in output came from.
 const STAMP: &str = "doc/src/.installation";
 
 /// What the sample output depends on besides satex: the kernel and loaded packages, which differ per
@@ -423,16 +397,19 @@ fn run(check: bool) -> Result<(), String> {
     }
     // The schema the `# yaml-language-server: $schema=` line of a satex.yaml names.
     let documented = fs::read_to_string("satex.yaml").map_err(|e| format!("satex.yaml: {e}"))?;
-    let schema =
-        serde_json::to_string_pretty(&satex::project::config::schema(&documented)).map_err(|e| e.to_string())? + "\n";
-    if fs::read_to_string(SCHEMA).unwrap_or_default() != schema {
-        match check {
-            true => stale.push(SCHEMA),
-            false => {
-                fs::write(SCHEMA, &schema).map_err(|e| format!("{SCHEMA}: {e}"))?;
-                written.push(SCHEMA);
-            }
+    // the program's own tables the clients' tests import: no client test reads the Rust source
+    let jsons = [(SCHEMA, satex::project::config::schema(&documented)), (REGISTRY, satex::lsp::registry::registry())];
+    for (dst, json) in jsons {
+        let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())? + "\n";
+        if fs::read_to_string(dst).unwrap_or_default() == text {
+            continue;
         }
+        if check {
+            stale.push(dst);
+            continue;
+        }
+        fs::write(dst, &text).map_err(|e| format!("{dst}: {e}"))?;
+        written.push(dst);
     }
     if check {
         if !stale.is_empty() {

@@ -23,34 +23,46 @@ fn layer(module: &str) -> Option<usize> {
     LAYERS.iter().position(|names| names.contains(&module))
 }
 
-/// The modules named by `crate::` on a line: `crate::m::x` and `crate::{m, n::x}`.
-fn used(line: &str) -> Vec<&str> {
+/// The modules named by `crate::` in `text`: `crate::m::x`, and each item of a group
+/// `crate::{m, n::{x, y}}`, also one written over several lines.
+fn used(text: &str) -> Vec<&str> {
     let ident = |s: &str| s.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(s.len());
     let mut out = Vec::new();
-    let mut rest = line;
-    while let Some(at) = rest.find("crate::") {
-        rest = &rest[at + 7..];
-        if let Some(group) = rest.strip_prefix('{') {
-            let end = group.find('}').unwrap_or(group.len());
-            let mut depth = 0;
-            let mut start = 0;
-            for (i, c) in group[..end].char_indices().chain([(end, ',')]) {
-                match c {
-                    '{' => depth += 1,
-                    '}' => depth -= 1,
-                    ',' if depth == 0 => {
-                        let item = group[start..i].trim();
-                        out.push(&item[..ident(item)]);
-                        start = i + 1;
-                    }
-                    _ => {}
-                }
-            }
-        } else {
+    for (at, _) in text.match_indices("crate::") {
+        let rest = &text[at + 7..];
+        let Some(group) = rest.strip_prefix('{') else {
             out.push(&rest[..ident(rest)]);
+            continue;
+        };
+        let (mut depth, mut start) = (0, 0);
+        for (i, c) in group.char_indices() {
+            let item = || group[start..i].trim();
+            match c {
+                '{' => depth += 1,
+                '}' if depth > 0 => depth -= 1,
+                ',' | '}' if depth == 0 => {
+                    let item = item();
+                    if !item.is_empty() {
+                        out.push(&item[..ident(item)]);
+                    }
+                    start = i + 1;
+                    if c == '}' {
+                        break;
+                    }
+                }
+                _ => {}
+            }
         }
     }
     out
+}
+
+/// A group's every item counts, over lines and nested braces: a line-wise scan saw only the
+/// first line of `use crate::{\n    lsp::x,\n    queries::y,\n};`, so such uses went unchecked.
+#[test]
+fn a_use_group_names_each_module() {
+    let text = "use crate::{\n    fixed::A,\n    lsp::{x, y},\n    queries::z,\n};\nlet v = crate::cli::run();";
+    assert_eq!(used(text), ["fixed", "lsp", "queries", "cli"]);
 }
 
 fn files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
@@ -70,20 +82,22 @@ fn modules_use_only_their_own_layer_or_below() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = Vec::new();
     files(&src, &mut paths);
-    let mut found = BTreeSet::new();
+    let (mut found, mut uses) = (BTreeSet::new(), 0);
     for path in paths {
         let rel = path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
         let top = rel.split('/').next().unwrap().trim_end_matches(".rs");
         let Some(own) = layer(top) else { panic!("src/{rel}: top-level module `{top}` has no layer in LAYERS") };
         let text = std::fs::read_to_string(&path).unwrap();
-        for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
-            for module in used(line) {
-                if layer(module).is_some_and(|l| l > own) {
-                    found.insert(format!("{rel} {module}"));
-                }
+        let code: String = text.lines().filter(|l| !l.trim_start().starts_with("//")).flat_map(|l| [l, "\n"]).collect();
+        for module in used(&code) {
+            uses += 1;
+            if layer(module).is_some_and(|l| l > own) {
+                found.insert(format!("{rel} {module}"));
             }
         }
     }
+    // the scan sees the code: thousands of `crate::` paths, not none
+    assert!(uses > 1000, "only {uses} uses of `crate::` found");
     let known: BTreeSet<String> = KNOWN.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect();
     let new: Vec<_> = found.difference(&known).collect();
     let fixed: Vec<_> = known.difference(&found).collect();

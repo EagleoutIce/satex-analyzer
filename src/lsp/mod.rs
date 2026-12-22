@@ -24,6 +24,7 @@ pub use disk::Configure;
 pub mod knowledge;
 mod labels;
 pub(crate) mod plugins;
+pub mod registry;
 mod search;
 pub(crate) mod snapshot;
 pub mod templates;
@@ -245,6 +246,7 @@ fn server_capabilities() -> ServerCapabilities {
             commands: vec![EXECUTE_COMMAND.to_string(), STYLE_COMMAND.to_string(), NEW_COMMAND.to_string()],
             ..Default::default()
         }),
+        experimental: Some(serde_json::json!({ "satex": registry::registry() })),
         ..Default::default()
     }
 }

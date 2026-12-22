@@ -34,6 +34,9 @@ impl TypePlugin for Theorem {
         v["sections"][0]["focus"] = json!(name);
         Some(v)
     }
+    fn manages(&self) -> Option<&'static str> {
+        Some("theorem-like environments")
+    }
     fn manage(&self, cx: &Cx) -> Option<Json> {
         render(cx, &kinds(cx))
     }
