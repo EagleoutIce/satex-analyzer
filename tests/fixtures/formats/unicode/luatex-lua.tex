@@ -1,0 +1,9 @@
+% !TeX program = luatex
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\font\x=cmr10 \x
+\def\twice#1{\directlua{tex.print("#1#1")}}
+\edef\s{\luaescapestring{a\string\b}}
+\directlua{texio.write_nl("LUA=" .. 6*7)}
+\message{[\twice{ab}]}
+\twice{xy}
+\end

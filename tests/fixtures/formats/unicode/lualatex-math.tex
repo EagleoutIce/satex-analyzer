@@ -1,0 +1,13 @@
+% !TeX program = lualatex
+\documentclass{article}
+\usepackage{fontspec}
+\usepackage{unicode-math}
+\usepackage{luacode}
+\setmainfont{Latin Modern Roman}
+\setmathfont{Latin Modern Math}
+\begin{document}
+\begin{luacode}
+tex.sprint("Value " .. 6*7)
+\end{luacode}
+\par $\symbf{x}\mathbin{\cdot}\sum_{i=1}^{n} \alpha_i \le \infty$
+\end{document}

@@ -85,6 +85,7 @@ mod format_flags;
 mod formats_latex;
 mod formats_macros;
 mod formats_plain;
+mod formats_unicode;
 mod gui;
 mod incremental;
 mod install;
