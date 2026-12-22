@@ -160,8 +160,8 @@ impl<'a> Machine<'a> {
 
     /// The parameter an ambient character's `tag` stands for: its code.
     pub(crate) fn ambient_leaf(&mut self, tag: u32) -> Sym {
-        let (source, i) = (tag as usize / AMBIENT_SPAN, tag as usize % AMBIENT_SPAN);
-        self.intern(&format!("{} {i}", AMBIENT[source.min(AMBIENT.len() - 1)]))
+        let i = tag as usize % AMBIENT_SPAN;
+        self.intern(&format!("{} {i}", ambient_name(tag)))
     }
 
     /// An ambient character `t` is read. Moved along (a macro argument, a `\def` body, no
@@ -177,7 +177,7 @@ impl<'a> Machine<'a> {
         };
         let leaf = match moved {
             true => {
-                let name = AMBIENT[(tag as usize / AMBIENT_SPAN).min(AMBIENT.len() - 1)];
+                let name = ambient_name(tag);
                 self.intern(&format!("{name} shape"))
             }
             false => self.ambient_leaf(tag),
@@ -203,7 +203,7 @@ impl<'a> Machine<'a> {
         let mut holes = Vec::new();
         let mut k = 0;
         while let Some(&(at, tag)) = tags.get(k) {
-            let source = AMBIENT[(tag as usize / AMBIENT_SPAN).min(AMBIENT.len() - 1)];
+            let source = ambient_name(tag);
             let sym = self.intern(source);
             let len = self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map_or(0, |m| m.replacement_text.len());
             let whole = (tag as usize).is_multiple_of(AMBIENT_SPAN)
@@ -372,6 +372,8 @@ impl<'a> Machine<'a> {
         };
         let cache_dir = self.cache_dir();
         let roots = self.cache_roots();
+        let engine = self.out.plugins.engine.as_str();
+        let cache_file = |dir: &Path, key| crate::caches::format::cache_file(dir, &source, engine, key, &roots);
 
         // A missing or stale cache is rebuilt below. It is no finding about the document, only a
         // notice on stderr. One build at a time, across processes: runs that miss wait and read it.
@@ -388,13 +390,7 @@ impl<'a> Machine<'a> {
             crate::util::progress::phase("loading the kernel");
             let mut cached = self.load_format(directory, &source, keys);
             if cached.is_err() {
-                let target = crate::caches::format::cache_file(
-                    directory,
-                    &source,
-                    self.out.plugins.engine.as_str(),
-                    keys[0],
-                    &roots,
-                );
+                let target = cache_file(directory, keys[0]);
                 building = crate::caches::format::building(&target);
                 _building = Some(building.lock().unwrap_or_else(|e| e.into_inner()));
                 // The background builder takes none: no run waits on it.
@@ -440,30 +436,18 @@ impl<'a> Machine<'a> {
                     let deltas = cached.install(&mut self.out.interner, &mut self.env);
                     self.typed_syms = self.out.interner.typed.clone();
                     *self.catcodes = self.format_catcodes(&deltas);
-                    self.out.format = Some(built.unwrap_or_else(|| {
-                        FormatInfo {
-                            source: source.display().to_string(),
-                            definitions,
-                            cached: true,
-                            cache: Some(
-                                crate::caches::format::cache_file(
-                                    directory,
-                                    &source,
-                                    self.out.plugins.engine.as_str(),
-                                    key,
-                                    &roots,
-                                )
-                                .display()
-                                .to_string(),
-                            ),
-                            reached: 0,
-                            lines: 0,
-                            steps: 0,
-                            fast: 0,
-                            rebuilt: None,
-                            definers,
-                            catcodes: deltas,
-                        }
+                    self.out.format = Some(built.unwrap_or_else(|| FormatInfo {
+                        source: source.display().to_string(),
+                        definitions,
+                        cached: true,
+                        cache: Some(cache_file(directory, key).display().to_string()),
+                        reached: 0,
+                        lines: 0,
+                        steps: 0,
+                        fast: 0,
+                        rebuilt: None,
+                        definers,
+                        catcodes: deltas,
                     }));
                     return false;
                 }
@@ -482,15 +466,7 @@ impl<'a> Machine<'a> {
         self.catcodes.at_letter(true);
         let id = self.register_file(source.display().to_string(), LoadKind::Input);
         let below = self.input.len();
-        self.input.push(Frame::File {
-            mouth: Rc::new(Mouth::file(&text, id)),
-            package: None,
-            depth: 0,
-            conds: 0,
-            eof_seen: false,
-            ends_at: None,
-            calls: 0,
-        });
+        self.input.push(Frame::file(Mouth::file(&text, id)));
         // The kernel runs under its own configuration, the one its cache is keyed by. The preloaded
         // format below is the document's again.
         let cfg = self.cfg.as_ref().clone().kernel(self.checks_lookups());
@@ -664,10 +640,7 @@ will look undefined",
         let shared = captured.as_ref().is_some_and(Format::shared) && self.unusual(&read).is_none();
         let preload_key = keys[usize::from(!shared)];
         if let (Some(format), Some(dir)) = (&mut self.out.format, &cache_dir) {
-            let engine = self.out.plugins.engine.as_str();
-            format.cache = Some(
-                crate::caches::format::cache_file(dir, &source, engine, preload_key, &roots).display().to_string(),
-            );
+            format.cache = Some(cache_file(dir, preload_key).display().to_string());
         }
         // A run that built the kernel starts over from its cache, and one that keeps none goes on from
         // the captured format. A cache never changes an answer: cold, warm and uncached runs start the
@@ -849,15 +822,7 @@ will look undefined",
             return;
         }
         let id = self.register_file("<load.expect>".to_string(), LoadKind::Input);
-        self.input.push(Frame::File {
-            mouth: Rc::new(Mouth::file(&text, id)),
-            package: None,
-            depth: 0,
-            conds: 0,
-            eof_seen: false,
-            ends_at: None,
-            calls: 0,
-        });
+        self.input.push(Frame::file(Mouth::file(&text, id)));
     }
 
     pub(super) fn run_preload(&mut self) -> bool {
@@ -880,15 +845,7 @@ will look undefined",
         self.halted = false;
         self.input.push(Frame::Boundary);
         let base = self.input.len();
-        self.input.push(Frame::File {
-            mouth: Rc::new(Mouth::file(&text, id)),
-            package: None,
-            depth: 0,
-            conds: 0,
-            eof_seen: false,
-            ends_at: None,
-            calls: 0,
-        });
+        self.input.push(Frame::file(Mouth::file(&text, id)));
         self.budget = Some(self.cfg.limits.format_steps);
         self.run();
         self.budget = None;

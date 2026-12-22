@@ -17,15 +17,7 @@ impl<'a> Machine<'a> {
         let (input, conds, groups) = (self.input.len(), self.conds.len(), self.env.group_level());
         self.catcodes.set('@', Catcode::Letter);
         self.line_defined = Some(Vec::new());
-        self.input.push(Frame::File {
-            mouth: Rc::new(Mouth::new(text, file)),
-            package: None,
-            depth: 0,
-            conds: 0,
-            eof_seen: false,
-            ends_at: None,
-            calls: 0,
-        });
+        self.input.push(Frame::file(Mouth::new(text, file)));
         self.halted = false;
         self.out.exhausted = false;
         self.out.steps = 0;
@@ -89,15 +81,7 @@ impl<'a> Machine<'a> {
         // the call's own budget: what ran before (`\begin{document}`) is not its
         (self.out.steps, self.halted, self.out.exhausted) = (0, false, false);
         self.probe = Some(Box::new(crate::analysis::probe::Watch::new(file, sym)));
-        self.input.push(Frame::File {
-            mouth: Rc::new(Mouth::new(text, file)),
-            package: None,
-            depth: 0,
-            conds: 0,
-            eof_seen: false,
-            ends_at: None,
-            calls: 0,
-        });
+        self.input.push(Frame::file(Mouth::new(text, file)));
         let call = Token { tok: Tok::Cs(sym), span: Span::default() };
         // what it writes and the names it reads are this call's, whose text is the probe file
         self.file_call = Some((sym, Span::new(file, 1, 1)));

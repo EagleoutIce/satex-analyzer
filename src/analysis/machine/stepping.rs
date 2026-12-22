@@ -400,6 +400,15 @@ impl<'a> Machine<'a> {
         self.pressure = stage;
         let base = &self.cfg.limits;
         let half = |n: u16| (n >> stage).max(1);
+        // A zero limit (off) stays zero; others shrink by `s` bits, to at least 1.
+        macro_rules! shrink {
+            ($n:expr, $s:expr) => {
+                match $n {
+                    0 => 0,
+                    n => (n >> $s).max(1),
+                }
+            };
+        }
         let limits = &mut self.limits;
         limits.paths = half(base.paths);
         limits.alike = half(base.alike);
@@ -408,27 +417,15 @@ impl<'a> Machine<'a> {
         limits.meaning_splits = base.meaning_splits >> stage;
         limits.widen_after = half(base.widen_after);
         limits.recursion_depth = half(base.recursion_depth);
-        limits.call_summary_after = match base.call_summary_after {
-            0 => 0,
-            n => half(n),
-        };
+        limits.call_summary_after = shrink!(base.call_summary_after, stage);
         limits.meaning_set = half(base.meaning_set);
         limits.value_set = half(base.value_set);
         limits.interval_set = half(base.interval_set);
         limits.join_arms = half(base.join_arms);
         // The budgets halve twice as fast: they bound work, not precision.
-        limits.site_forks = match base.site_forks {
-            0 => 0,
-            n => (n >> (2 * stage)).max(1),
-        };
-        limits.line_steps = match base.line_steps {
-            0 => 0,
-            n => (n >> (2 * stage)).max(1),
-        };
-        limits.text_line_steps = match base.text_line_steps {
-            0 => 0,
-            n => (n >> (2 * stage)).max(1),
-        };
+        limits.site_forks = shrink!(base.site_forks, 2 * stage);
+        limits.line_steps = shrink!(base.line_steps, 2 * stage);
+        limits.text_line_steps = shrink!(base.text_line_steps, 2 * stage);
         self.env.sets = set_limits(limits);
         // Reported when the run ends: a replayed command rolls back what it
         // diagnosed, and this must not be rolled back with it.
@@ -727,7 +724,7 @@ impl<'a> Machine<'a> {
         let full = self.name(name);
         let rest = full.strip_prefix(['l', 'g', 'c']).and_then(|r| r.strip_prefix('_'))?;
         let kind = rest.rsplit_once('_')?.1;
-        let kind = crate::analysis::roles::VarKind::ALL.into_iter().find(|k| k.as_str() == kind)?.as_str();
+        let kind = crate::analysis::roles::VarKind::parse(kind)?.as_str();
         let suffix = format!("_{kind}");
         let interner = &self.out.interner;
         let (seen, names) = &mut self.kind_constants;
@@ -786,16 +783,10 @@ impl<'a> Machine<'a> {
             && !self.own_file(opener.file)
     }
 
-    /// A fault opened by library code at `opener` (a runaway scan) on an arm over unknown text. Under
-    /// `analysis.assume_compiles` the arm is refuted, whatever error it raised: dropped while another path
-    /// continues, or kept with TeX's recovery if it is the last. Each drop is reported (`assumed-compiles`).
-    /// Returns whether it was refuted.
-    pub(crate) fn refute_library_fault(&mut self, text: &str, opener: Span) -> bool {
-        let unknown_arm = self.took_unknown_arm();
-        self.refute_if(unknown_arm, text, opener)
-    }
-
-    /// [`Self::refute_library_fault`] on a path known to rest on an approximation.
+    /// A fault opened by library code at `opener` (a runaway scan) on a path that rests on an approximation
+    /// (an arm over unknown text). Under `analysis.assume_compiles` the path is refuted, whatever error it
+    /// raised: dropped while another path continues, or kept with TeX's recovery if it is the last. Each
+    /// drop is reported (`assumed-compiles`). Returns whether it was refuted.
     pub(crate) fn refute_if(&mut self, approximated: bool, text: &str, opener: Span) -> bool {
         let refuted = self.may_refute(opener) && approximated;
         if refuted {
@@ -810,7 +801,7 @@ impl<'a> Machine<'a> {
     /// file. Refuted on an arm over unknown text, else a possible library
     /// error that [`Machine::certain_error`] judges.
     pub(super) fn library_runaway(&mut self, text: &str, at: Span) {
-        if !self.refute_library_fault(text, at) {
+        if !self.refute_if(self.took_unknown_arm(), text, at) {
             self.certain_error(text, false, at);
             self.dropping_breaks |= self.dropping_possible;
         }

@@ -1093,18 +1093,17 @@ impl<'a> Machine<'a> {
     /// entries the document cites, as satex writes it: where it goes and
     /// its text. None without a bibliography database or a citation.
     pub(super) fn virtual_bbl(analysis: &Analysis, base: &Path, path: &Path) -> Option<(PathBuf, Option<String>)> {
-        let mut keys: Vec<&str> = Vec::new();
-        for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite) {
-            if !keys.contains(&o.key.as_str()) {
-                keys.push(&o.key);
+        // The keys of `kind`, each once, in first-use order.
+        let distinct = |kind: OccKind| {
+            let mut keys: Vec<&str> = Vec::new();
+            for o in analysis.facts.occurrences.iter().filter(|o| o.kind == kind) {
+                if !keys.contains(&o.key.as_str()) {
+                    keys.push(&o.key);
+                }
             }
-        }
-        let mut databases: Vec<&str> = Vec::new();
-        for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Bibliography) {
-            if !databases.contains(&o.key.as_str()) {
-                databases.push(&o.key);
-            }
-        }
+            keys
+        };
+        let (keys, databases) = (distinct(OccKind::Cite), distinct(OccKind::Bibliography));
         let texts: Vec<String> = databases
             .iter()
             .filter_map(|name| crate::plugins::bib::resolve(analysis, name))
@@ -1338,15 +1337,7 @@ impl<'a> Machine<'a> {
             }
             None => (code, id),
         };
-        m.input.push(Frame::File {
-            mouth: Rc::new(Mouth::file(text, file)),
-            package: None,
-            depth: 0,
-            conds: 0,
-            eof_seen: false,
-            ends_at: None,
-            calls: 0,
-        });
+        m.input.push(Frame::file(Mouth::file(text, file)));
         if around.is_none() {
             m.push_expected(kind);
         }
@@ -1492,32 +1483,26 @@ impl<'a> Machine<'a> {
     /// Render one metadata field, if this name is one.
     /// `copied`: made by `\let`, as `\maketitle` empties `\@title` once it has set it.
     pub(super) fn record_metadata(&mut self, sym: Sym, copied: bool) {
-        let Some((field, _)) = Self::METADATA.iter().find(|(_, name)| self.name(sym) == *name) else {
+        let Some(&(field, _)) = Self::METADATA.iter().find(|(_, name)| self.name(sym) == *name) else {
             return;
         };
-        self.render_metadata(field, sym, copied);
-    }
-
-    pub(super) fn render_metadata(&mut self, field: &'static str, sym: Sym, copied: bool) {
-        {
-            let Some(macro_def) = self.env.meaning(sym).as_macro().cloned() else { return };
-            let source = crate::engine::tex::detokenize(&macro_def.replacement_text, &self.out.interner);
-            let source = squeeze(&source);
-            let tokens = macro_def.replacement_text.to_vec();
-            // A field the run never set holds the format's default. Its own
-            // definitions stand where the field was set (`\gdef\@title`).
-            let Some(at) = self.out.facts.defs.iter().rev().find(|d| d.name == sym).map(|d| d.span) else { return };
-            let expanded = self.aside(|m| m.expand_as_pdf_string(&tokens, at));
-            let text = squeeze(&self.pdf_string_text(&expanded));
-            // `\maketitle` empties `\@title` by `\let` once it has set it: the title is what it
-            // held before. `\title{}` sets no title.
-            if text.is_empty() && copied {
-                return;
-            }
-            self.out.metadata.retain(|entry| entry.field != field);
-            if !text.is_empty() {
-                self.out.metadata.push(Metadata { field, text, source });
-            }
+        let Some(macro_def) = self.env.meaning(sym).as_macro().cloned() else { return };
+        let source = crate::engine::tex::detokenize(&macro_def.replacement_text, &self.out.interner);
+        let source = squeeze(&source);
+        let tokens = macro_def.replacement_text.to_vec();
+        // A field the run never set holds the format's default. Its own
+        // definitions stand where the field was set (`\gdef\@title`).
+        let Some(at) = self.out.facts.defs.iter().rev().find(|d| d.name == sym).map(|d| d.span) else { return };
+        let expanded = self.aside(|m| m.expand_as_pdf_string(&tokens, at));
+        let text = squeeze(&self.pdf_string_text(&expanded));
+        // `\maketitle` empties `\@title` by `\let` once it has set it: the title is what it
+        // held before. `\title{}` sets no title.
+        if text.is_empty() && copied {
+            return;
+        }
+        self.out.metadata.retain(|entry| entry.field != field);
+        if !text.is_empty() {
+            self.out.metadata.push(Metadata { field, text, source });
         }
     }
 

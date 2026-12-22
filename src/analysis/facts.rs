@@ -709,30 +709,20 @@ impl Text {
     }
 }
 
-/// How sure the interpreter is about what it saw, carried by [`Diagnostic::severity`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-pub enum Severity {
-    Info,
-    Warning,
-    /// The analysis widened here. Widening and undecided conditionals keep satex sound; they are not failures.
-    Imprecision,
-    /// A construct satex cannot follow yet (an unknown primitive, a scan past its end, a missed budget).
-    /// What follows may be wrong.
-    Unsupported,
-    /// An assumption the run made where it could not follow every run (a loop ends, a file closes its groups).
-    /// Sound if it holds.
-    Assumption,
-}
-
-impl Severity {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Severity::Info => "info",
-            Severity::Unsupported => "unsupported",
-            Severity::Warning => "warning",
-            Severity::Imprecision => "imprecision",
-            Severity::Assumption => "assumption",
-        }
+named_enum! {
+    /// How sure the interpreter is about what it saw, carried by [`Diagnostic::severity`].
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+    pub enum Severity {
+        Info => "info",
+        Warning => "warning",
+        /// The analysis widened here. Widening and undecided conditionals keep satex sound; they are not failures.
+        Imprecision => "imprecision",
+        /// A construct satex cannot follow yet (an unknown primitive, a scan past its end, a missed budget).
+        /// What follows may be wrong.
+        Unsupported => "unsupported",
+        /// An assumption the run made where it could not follow every run (a loop ends, a file closes its groups).
+        /// Sound if it holds.
+        Assumption => "assumption",
     }
 }
 

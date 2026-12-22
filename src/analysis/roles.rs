@@ -67,57 +67,27 @@ pub enum KeyKind {
     Any,
 }
 
-/// What an expl3 variable holds, by the module of the function that made or
-/// set it (`\tl_set:Nn`, `\seq_new:N`). Register-backed kinds are registers instead.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum VarKind {
-    Tl,
-    Str,
-    Clist,
-    Seq,
-    Prop,
-    Fp,
-    Bool,
-    Regex,
-    Coffin,
-    Flag,
-    Intarray,
-    Cctab,
+named_enum! {
+    /// What an expl3 variable holds, by the module of the function that made or
+    /// set it (`\tl_set:Nn`, `\seq_new:N`). Register-backed kinds are registers instead.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+    pub enum VarKind {
+        Tl => "tl",
+        Str => "str",
+        Clist => "clist",
+        Seq => "seq",
+        Prop => "prop",
+        Fp => "fp",
+        Bool => "bool",
+        Regex => "regex",
+        Coffin => "coffin",
+        Flag => "flag",
+        Intarray => "intarray",
+        Cctab => "cctab",
+    }
 }
 
 impl VarKind {
-    pub const ALL: [VarKind; 12] = [
-        VarKind::Tl,
-        VarKind::Str,
-        VarKind::Clist,
-        VarKind::Seq,
-        VarKind::Prop,
-        VarKind::Fp,
-        VarKind::Bool,
-        VarKind::Regex,
-        VarKind::Coffin,
-        VarKind::Flag,
-        VarKind::Intarray,
-        VarKind::Cctab,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            VarKind::Tl => "tl",
-            VarKind::Str => "str",
-            VarKind::Clist => "clist",
-            VarKind::Seq => "seq",
-            VarKind::Prop => "prop",
-            VarKind::Fp => "fp",
-            VarKind::Bool => "bool",
-            VarKind::Regex => "regex",
-            VarKind::Coffin => "coffin",
-            VarKind::Flag => "flag",
-            VarKind::Intarray => "intarray",
-            VarKind::Cctab => "cctab",
-        }
-    }
-
     /// The kind whose variable an expl3 function takes as its first
     /// argument: `\tl_set:Nn`, `\seq_gput_right:cn`. None for another
     /// module or a function of no variable (`\tl_if_empty:nTF`).
@@ -127,7 +97,7 @@ impl VarKind {
         if !sig.starts_with(['N', 'c']) {
             return None;
         }
-        VarKind::ALL.into_iter().find(|k| k.as_str() == module)
+        VarKind::parse(module)
     }
 }
 
@@ -276,7 +246,7 @@ impl Ty {
             Top, Quantity, Number, Dimen, Glue, MuGlue, Box, Register, Cs, Switch, Options, Date, Text, Name, Body,
             Overlay,
         ];
-        out.extend(VarKind::ALL.map(Var));
+        out.extend(VarKind::ALL.iter().map(|k| Var(*k)));
         out.extend(regs.clone().map(Reg));
         out.extend(regs.map(Named));
         out.extend(keys.map(Key));
@@ -561,12 +531,17 @@ pub fn roles_probed(analysis: &Analysis, cmd: &str) -> Vec<Role> {
 pub fn optional_types(analysis: &Analysis, cmd: &str) -> Vec<(usize, Ty)> {
     let mut out: Vec<(usize, Ty)> = Vec::new();
     for (_, arg, ty, _) in sources(analysis).typed.iter().filter(|(c, .., optional)| c == cmd && *optional) {
-        match out.iter_mut().find(|(a, _)| a == arg) {
-            Some((_, t)) => *t = t.join(*ty),
-            None => out.push((*arg, *ty)),
-        }
+        join_at(&mut out, *arg, *ty);
     }
     out
+}
+
+/// Joins `ty` into `arg`'s type in `types`, or adds it.
+fn join_at(types: &mut Vec<(usize, Ty)>, arg: usize, ty: Ty) {
+    match types.iter_mut().find(|(a, _)| *a == arg) {
+        Some((_, t)) => *t = t.join(ty),
+        None => types.push((arg, ty)),
+    }
 }
 
 /// The roles of each of `cmds`, the run's typed tokens read once.
@@ -642,10 +617,7 @@ pub fn arg_types(roles: &[Role]) -> Vec<(usize, Ty)> {
     };
     let mut out: Vec<(usize, Ty)> = Vec::new();
     for r in roles.iter().filter(read) {
-        match out.iter_mut().find(|(arg, _)| *arg == r.arg) {
-            Some((_, t)) => *t = t.join(r.ty()),
-            None => out.push((r.arg, r.ty())),
-        }
+        join_at(&mut out, r.arg, r.ty());
     }
     // a message or a tool's line naming the argument types nothing
     out.retain(|(_, t)| *t != Ty::Bottom);
@@ -1094,10 +1066,7 @@ fn assigned(analysis: &Analysis, body: &[Token]) -> (ParamTypes, Vec<(usize, usi
     }
     let mut joined: Vec<(usize, Ty)> = Vec::new();
     for (i, t) in out {
-        match joined.iter_mut().find(|(j, _)| *j == i) {
-            Some((_, u)) => *u = u.join(t),
-            None => joined.push((i, t)),
-        }
+        join_at(&mut joined, i, t);
     }
     (joined, pairs)
 }
@@ -1171,8 +1140,7 @@ pub fn yields(analysis: &Analysis, mac: &crate::engine::tex::MacroDef) -> Option
     use crate::engine::builtins::{Primitive as P, TextOf};
     let toks = &mac.replacement_text;
     let quantity = |k: RegKind| match k {
-        RegKind::Count => Some(Ty::Number),
-        k if k.is_constant() => Some(Ty::Number),
+        k if k == RegKind::Count || k.is_constant() => Some(Ty::Number),
         RegKind::Dimen => Some(Ty::Dimen),
         RegKind::Skip => Some(Ty::Glue),
         RegKind::MuSkip => Some(Ty::MuGlue),

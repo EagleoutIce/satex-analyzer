@@ -104,7 +104,7 @@ fn scope(report: &mut Report) {
 fn types(report: &mut Report) {
     for (span, name, kind, by) in uses(report) {
         let Some(suffix) = name.rsplit('_').next() else { continue };
-        let named = VarKind::ALL.into_iter().find(|k| k.as_str() == suffix);
+        let named = VarKind::parse(suffix);
         let register = matches!(suffix, "int" | "dim" | "skip" | "muskip" | "box" | "ior" | "iow");
         let compatible = |a: VarKind, b: VarKind| {
             let up = |k: VarKind| if matches!(k, VarKind::Str | VarKind::Clist) { VarKind::Tl } else { k };

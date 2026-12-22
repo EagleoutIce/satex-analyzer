@@ -129,6 +129,11 @@ pub fn plain(value: &Json) -> String {
 }
 
 /// The page a record's `documentation` names, for the link on it.
+/// `key`'s value in `record` as plain text, empty when it has none.
+fn field(record: &Record, key: &str) -> String {
+    record.get(key).map(plain).unwrap_or_default()
+}
+
 fn reference(record: &Record) -> &str {
     record.get("reference").and_then(Json::as_str).unwrap_or_default()
 }
@@ -156,7 +161,7 @@ fn cell(column: &str, record: &Record, links: Links) -> (String, String) {
     }
     let style = match column {
         "severity" => severity_style(&text),
-        "step" => Step::named(&text).map_or_else(Style::new, step_style),
+        "step" => Step::parse(&text).map_or_else(Style::new, step_style),
         _ => column_style(column),
     };
     let shown = match column {
@@ -293,7 +298,7 @@ pub fn csv(records: &[Record]) -> String {
     let mut out = present.join(",");
     out.push('\n');
     for record in records {
-        let row: Vec<String> = present.iter().map(|c| escape(&record.get(*c).map(plain).unwrap_or_default())).collect();
+        let row: Vec<String> = present.iter().map(|c| escape(&field(record, c))).collect();
         out.push_str(&row.join(","));
         out.push('\n');
     }
@@ -309,8 +314,7 @@ pub fn markdown(records: &[Record]) -> String {
     let mut out = format!("| {} |\n", present.join(" | "));
     out.push_str(&format!("|{}\n", present.iter().map(|_| " --- |").collect::<String>()));
     for record in records {
-        let row: Vec<String> =
-            present.iter().map(|c| record.get(*c).map(plain).unwrap_or_default().replace('|', "\\|")).collect();
+        let row: Vec<String> = present.iter().map(|c| field(record, c).replace('|', "\\|")).collect();
         out.push_str(&format!("| {} |\n", row.join(" | ")));
     }
     out
@@ -364,7 +368,7 @@ pub fn fields(records: &[Record], links: Links) -> String {
         if index > 0 {
             out.push('\n');
         }
-        let name = record.get("name").map(plain).unwrap_or_default();
+        let name = field(record, "name");
         let _ = writeln!(out, "{NAME}{name}{NAME:#} {}", position(record));
         let present: Vec<&str> = COLUMNS
             .iter()
@@ -403,11 +407,11 @@ pub fn fields(records: &[Record], links: Links) -> String {
                     Some(n) => format!("{n} times, in this run"),
                     None => plain(&record[column]),
                 },
-                _ => record.get(column).map(plain).unwrap_or_default(),
+                _ => field(record, column),
             };
             let style = match column {
                 "severity" => severity_style(&text),
-                "step" => Step::named(&text).map_or_else(Style::new, step_style),
+                "step" => Step::parse(&text).map_or_else(Style::new, step_style),
                 _ => column_style(column),
             };
             for (line, part) in wrap(&text, room).into_iter().enumerate() {
@@ -434,7 +438,7 @@ pub fn fields(records: &[Record], links: Links) -> String {
 fn path_of(record: &Record) -> String {
     let path = match record.get("path").and_then(Json::as_str) {
         Some(path) => std::fs::canonicalize(path).map(|p| p.display().to_string()).unwrap_or_else(|_| path.to_string()),
-        None => record.get("file").map(plain).unwrap_or_default(),
+        None => field(record, "file"),
     };
     match record.get("line").and_then(Json::as_u64).filter(|line| *line > 0) {
         Some(line) => format!("{path}:{line}"),
@@ -541,8 +545,7 @@ pub fn table(records: &[Record], links: Links) -> String {
             *slot = (*slot).max(width(text));
         }
     }
-    let suffix = records.iter().map(|record| width(&position(record))).max().unwrap_or(0);
-    fit(&present, &mut widths, terminal_width().saturating_sub(suffix));
+    fit(&present, &mut widths, terminal_width().saturating_sub(position_width));
 
     let mut out = String::new();
     for (column, slot) in present.iter().zip(&widths) {
@@ -571,7 +574,7 @@ pub fn table(records: &[Record], links: Links) -> String {
 /// `file:line:col`, or just the file for a record with no place (a widened
 /// recursion, say, which has none).
 fn place_text(record: &Record) -> String {
-    let file = record.get("file").map(plain).unwrap_or_default();
+    let file = field(record, "file");
     match record.get("line").and_then(Json::as_u64).filter(|line| *line > 0) {
         Some(line) => format!("{file}:{line}:{}", record.get("col").and_then(Json::as_u64).unwrap_or(0)),
         None => file,
@@ -580,7 +583,7 @@ fn place_text(record: &Record) -> String {
 
 fn place_key(record: &Record) -> (String, u64, u64) {
     (
-        record.get("file").map(plain).unwrap_or_default(),
+        field(record, "file"),
         record.get("line").and_then(Json::as_u64).unwrap_or(0),
         record.get("col").and_then(Json::as_u64).unwrap_or(0),
     )
@@ -648,7 +651,7 @@ fn snippet(out: &mut String, sources: &mut Sources, record: &Record, style: Styl
     let (text, col) = sources.line(path, number, record.get("col").and_then(Json::as_u64).unwrap_or(1))?;
     let chars: Vec<char> = text.trim_end().chars().collect();
     let col = col.min(chars.len());
-    let len = marked(&chars, col, &record.get("name").map(plain).unwrap_or_default());
+    let len = marked(&chars, col, &field(record, "name"));
     let gutter = number.to_string().len();
     let room = terminal_width().saturating_sub(SNIPPET + gutter + 3).max(MIN_COLUMN * 4);
     // A window of `room` characters that holds the mark.
@@ -675,7 +678,7 @@ const SNIPPET: usize = 6;
 /// source line it points at, and the fix (dimmed) with how
 /// `satex lint --fix` applies it.
 fn finding(out: &mut String, sources: &mut Sources, record: &Record, links: Links) {
-    let message = record.get("message").map(plain).unwrap_or_default();
+    let message = field(record, "message");
     let place = place_text(record);
     let indent = 4 + width(&place) + 2;
     let room = terminal_width().saturating_sub(indent).max(MIN_COLUMN);
@@ -685,7 +688,7 @@ fn finding(out: &mut String, sources: &mut Sources, record: &Record, links: Link
     for line in lines {
         let _ = writeln!(out, "{:indent$}{line}", "");
     }
-    let style = severity_style(&record.get("severity").map(plain).unwrap_or_default());
+    let style = severity_style(&field(record, "severity"));
     // The fix stands under the gutter's bar, or where the source line would.
     let bar = match snippet(out, sources, record, style) {
         Some(gutter) => SNIPPET + gutter + 1,
@@ -728,11 +731,11 @@ fn findings_section(
     if records.is_empty() {
         return;
     }
-    let code = |r: &&Record| r.get("code").map(plain).unwrap_or_default();
+    let code = |r: &&Record| field(r, "code");
     let margin = if on_terminal() { "  " } else { "" };
     let _ = writeln!(out, "{margin}{}", heading(&format!("{title} ({})", records.len())));
     for rule in records.chunk_by(|a, b| code(a) == code(b)) {
-        let severity = rule[0].get("severity").map(plain).unwrap_or_default();
+        let severity = field(rule[0], "severity");
         let style = severity_style(&severity);
         let symbol = severity_symbol(&severity);
         let _ = writeln!(
@@ -745,7 +748,7 @@ fn findings_section(
         // An error unlike every one shown is never folded away: `raised-error` holds all of TeX's.
         // Alike are messages that differ in quoted names and numbers only.
         let shape = |r: &&Record| {
-            let message = r.get("message").map(plain).unwrap_or_default();
+            let message = field(r, "message");
             message.split('`').step_by(2).flat_map(str::chars).filter(|c| !c.is_ascii_digit()).collect::<String>()
         };
         let mut seen: std::collections::HashSet<String> = rule[..shown].iter().map(shape).collect();
@@ -768,7 +771,7 @@ fn findings_section(
 /// What the analysis could not resolve, one count per rule rather than per site: a widened recursion, a reached budget,
 /// or a finding the analysis may cause (an error on an approximated path, an absence in an unread part). Never a defect.
 fn precision_line(records: &[&Record]) -> String {
-    let mut codes: Vec<String> = records.iter().map(|r| r.get("code").map(plain).unwrap_or_default()).collect();
+    let mut codes: Vec<String> = records.iter().map(|r| field(r, "code")).collect();
     codes.sort();
     let rules: Vec<String> = codes.chunk_by(|a, b| a == b).map(|c| format!("{} {}", c[0], c.len())).collect();
     if on_terminal() {
@@ -807,15 +810,14 @@ pub fn early_line(records: &[Record]) -> String {
     let counts = if counts.is_empty() { String::new() } else { format!(": {counts}") };
     let found = plural(records.len(), "early finding");
     let mut out = format!("  {found}{counts}{}", label(&format!(" · press {BOLD}l{BOLD:#}{DIM} to list")));
-    let text = |r: &Record, key: &str| r.get(key).map(plain).unwrap_or_default();
-    let rank = |r: &&Record| ["error", "warning"].iter().position(|s| *s == text(r, "severity")).unwrap_or(2);
+    let rank = |r: &&Record| ["error", "warning"].iter().position(|s| *s == field(r, "severity")).unwrap_or(2);
     let mut worst: Vec<&Record> = records.iter().collect();
     worst.sort_by_key(rank);
     for r in worst.into_iter().take(EARLY_SHOWN) {
         let style = [ERROR, WARNING, BOLD][rank(&r)];
-        let message = text(r, "message");
+        let message = field(r, "message");
         let message = message.lines().next().unwrap_or_default();
-        let _ = write!(out, "\n    {style}{}{style:#} {} {}", text(r, "code"), label(&place_text(r)), message);
+        let _ = write!(out, "\n    {style}{}{style:#} {} {}", field(r, "code"), label(&place_text(r)), message);
     }
     terminal_safe(&out)
 }
@@ -850,13 +852,13 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     }
     // One section per category, most important first. Inside one: errors, then warnings, then notes, each rule in source
     // order. The rule whose error comes first leads: the others may follow from it.
-    let severity = |r: &Record| r.get("severity").map(plain).unwrap_or_default();
+    let severity = |r: &Record| field(r, "severity");
     let weight = |r: &Record| match severity(r).as_str() {
         "error" => 0,
         "warning" => 1,
         _ => 2,
     };
-    let code = |r: &Record| r.get("code").map(plain).unwrap_or_default();
+    let code = |r: &Record| field(r, "code");
     let mut first = std::collections::HashMap::new();
     for r in document.iter().filter(|r| weight(r) == 0) {
         let at = first.entry(code(r)).or_insert_with(|| place_key(r));
@@ -1357,12 +1359,14 @@ pub fn timings(analysis: &crate::analysis::machine::Analysis, links: Links) -> S
         }
     }
 
+    // a file's name without its directory
+    let base =
+        |file| analysis.files.get(usize::from(file)).map_or("", |f| f.path.rsplit('/').next().unwrap_or_default());
     let sites = analysis.timings.top_sites(15);
     if !sites.is_empty() {
         let _ = writeln!(out, "{}", heading("costliest lines (tokens read until the next own line)"));
         for ((file, line), tokens) in sites {
-            let path = analysis.files.get(usize::from(file)).map(|f| f.path.as_str()).unwrap_or_default();
-            let name = path.rsplit('/').next().unwrap_or(path);
+            let name = base(file);
             let _ = writeln!(out, "  {tokens:>12}  {name}:{line}");
         }
     }
@@ -1371,8 +1375,7 @@ pub fn timings(analysis: &crate::analysis::machine::Analysis, links: Links) -> S
     if !written.is_empty() {
         let _ = writeln!(out, "{}", heading("costliest written lines (tokens to run them where they are read back)"));
         for ((file, line), (tokens, lines, text)) in written {
-            let path = analysis.files.get(usize::from(file)).map(|f| f.path.as_str()).unwrap_or_default();
-            let name = path.rsplit('/').next().unwrap_or(path);
+            let name = base(file);
             let _ = writeln!(out, "  {tokens:>12}  {name}:{line} ×{lines}  {}", label(&terminal_safe(&text)));
         }
     }
@@ -1552,13 +1555,13 @@ pub fn shown(mut out: Vec<Record>) -> Vec<Record> {
     if out.iter().all(|r| r.contains_key("severity") && r.contains_key("code")) {
         let mut files: Vec<String> = Vec::new();
         for r in &out {
-            let path = r.get("path").map(plain).unwrap_or_default();
+            let path = field(r, "path");
             if !files.contains(&path) {
                 files.push(path);
             }
         }
         let num = |r: &Record, k: &str| r.get(k).and_then(Json::as_u64).unwrap_or(0);
-        let file = |r: &Record| files.iter().position(|f| *f == r.get("path").map(plain).unwrap_or_default());
+        let file = |r: &Record| files.iter().position(|f| *f == field(r, "path"));
         out.sort_by_cached_key(|r| (file(r), num(r, "line"), num(r, "col")));
     }
     out
@@ -1595,14 +1598,10 @@ pub fn github(records: &[Record]) -> String {
     let data = |t: &str| t.replace('%', "%25").replace('\n', "%0A").replace('\r', "%0D");
     let property = |t: &str| data(t).replace(':', "%3A").replace(',', "%2C");
     for record in records {
-        let level = match record.get("severity").and_then(Json::as_str) {
-            Some("error") => "error",
-            Some("warning") => "warning",
-            _ => "notice",
-        };
-        let message = plain(record.get("message").unwrap_or(&Json::Null));
-        let title = crate::linter::label(&plain(record.get("code").unwrap_or(&Json::Null)));
-        let file = plain(record.get("path").unwrap_or(&Json::Null));
+        let level = level(record, "notice");
+        let message = field(record, "message");
+        let title = crate::linter::label(&field(record, "code"));
+        let file = field(record, "path");
         let line = record.get("line").and_then(Json::as_u64).unwrap_or(1);
         let column = record.get("col").and_then(Json::as_u64).unwrap_or(1);
         let (file, title) = (property(&repository_path(&file).unwrap_or(file)), property(&title));
@@ -1620,7 +1619,7 @@ pub fn compact(records: &[Record], links: Links) -> String {
     }
     let mut out = String::new();
     for record in records {
-        let field = |name: &str| record.get(name).map(plain).unwrap_or_default();
+        let field = |name: &str| field(record, name);
         let message = field("message").split_whitespace().collect::<Vec<_>>().join(" ");
         let _ = writeln!(out, "{}: {} {} {message}", place_text(record), field("severity"), field("code"));
     }
@@ -1634,7 +1633,7 @@ pub fn texlog(records: &[Record]) -> String {
     let mut out = String::new();
     let sources = crate::linter::fix::Sources::default();
     for record in records {
-        let text = |key: &str| plain(record.get(key).unwrap_or(&Json::Null)).replace('\n', " ");
+        let text = |key: &str| field(record, key).replace('\n', " ");
         let line = record.get("line").and_then(Json::as_u64).unwrap_or(1);
         let (path, code, message) = (text("path"), crate::linter::label(&text("code")), text("message"));
         // TeX opens a file as `(./name.tex`.
@@ -1661,7 +1660,7 @@ pub fn texlog(records: &[Record]) -> String {
 
 pub fn sarif(records: &[Record], version: &str) -> String {
     let rules: Vec<serde_json::Value> = {
-        let mut codes: Vec<String> = records.iter().map(|r| plain(r.get("code").unwrap_or(&Json::Null))).collect();
+        let mut codes: Vec<String> = records.iter().map(|r| field(r, "code")).collect();
         codes.sort();
         codes.dedup();
         codes.into_iter().map(|code| sarif_rule(&code)).collect()
@@ -1669,17 +1668,13 @@ pub fn sarif(records: &[Record], version: &str) -> String {
     let results: Vec<serde_json::Value> = records
         .iter()
         .map(|record| {
-            let path = plain(record.get("path").unwrap_or(&Json::Null));
+            let path = field(record, "path");
             let line = record.get("line").and_then(Json::as_u64).unwrap_or(1);
             let column = record.get("col").and_then(Json::as_u64).unwrap_or(1);
             let mut result = serde_json::json!({
-                "ruleId": rule_id(&plain(record.get("code").unwrap_or(&Json::Null))),
-                "level": match record.get("severity").and_then(Json::as_str) {
-                    Some("error") => "error",
-                    Some("warning") => "warning",
-                    _ => "note",
-                },
-                "message": { "text": plain(record.get("message").unwrap_or(&Json::Null)) },
+                "ruleId": rule_id(&field(record, "code")),
+                "level": level(record, "note"),
+                "message": { "text": field(record, "message") },
                 "locations": [{
                     "physicalLocation": {
                         "artifactLocation": { "uri": artifact_uri(&path) },
@@ -1742,7 +1737,7 @@ fn sarif_fixes(record: &Record) -> Option<Json> {
             serde_json::json!({ "artifactLocation": { "uri": artifact_uri(&path) }, "replacements": replacements })
         })
         .collect();
-    let description = serde_json::json!({ "text": record.get("fix").map(plain).unwrap_or_default() });
+    let description = serde_json::json!({ "text": field(record, "fix") });
     let applicability = serde_json::json!({ "applicability": record.get("applicability") });
     (!changes.is_empty()).then(
         || serde_json::json!([{ "description": description, "artifactChanges": changes, "properties": applicability }]),
@@ -1763,6 +1758,15 @@ fn sarif_rule(code: &str) -> Json {
 }
 
 /// LSP severities (`DiagnosticSeverity`): 1 error, 2 warning, 3 information, 4 hint.
+/// A finding's severity as a CI annotation level: errors and warnings by name, else `other`.
+fn level(record: &Record, other: &'static str) -> &'static str {
+    match record.get("severity").and_then(Json::as_str) {
+        Some("error") => "error",
+        Some("warning") => "warning",
+        _ => other,
+    }
+}
+
 fn lsp_severity(record: &Record) -> u8 {
     match record.get("severity").and_then(Json::as_str) {
         Some("error") => 1,
@@ -1835,18 +1839,18 @@ pub fn lsp_with(records: &[Record], uri: impl Fn(&str) -> String) -> String {
     };
     let mut files: Vec<(String, Vec<Json>, Vec<Json>)> = Vec::new();
     for record in records {
-        let path = plain(record.get("path").unwrap_or(&Json::Null));
+        let path = field(record, "path");
         let line = record.get("line").and_then(Json::as_u64).unwrap_or(1);
         let col = record.get("col").and_then(Json::as_u64).unwrap_or(1);
         let at = position(&path, line, col);
         let end = sources.get(&path).map_or(col, |text| call_end(text.line(line.max(1) as u32), col as u32) as u64);
-        let code = plain(record.get("code").unwrap_or(&Json::Null));
+        let code = field(record, "code");
         let mut diagnostic = serde_json::json!({
             "range": { "start": at, "end": position(&path, line, end) },
             "severity": lsp_severity(record),
             "code": rule_id(&code),
             "source": "satex",
-            "message": plain(record.get("message").unwrap_or(&Json::Null)),
+            "message": field(record, "message"),
             "data": { "rule": code, "category": record.get("category"), "fix": record.get("fix"), "applicability": record.get("applicability"), "group": record.get("group") },
         });
         if crate::linter::settled(&code) {
@@ -1901,7 +1905,7 @@ pub fn lsp_with(records: &[Record], uri: impl Fn(&str) -> String) -> String {
                 continue;
             }
             let mut action = serde_json::json!({
-                "title": plain(fix.get("fix").unwrap_or(&Json::Null)),
+                "title": field(fix, "fix"),
                 "kind": "quickfix",
                 "diagnostics": [diagnostic.clone()],
                 "isPreferred": !alternative && fix.get("applicability").and_then(Json::as_str) == Some("safe"),
@@ -2024,9 +2028,9 @@ pub fn gaps(analysis: &crate::analysis::machine::Analysis) -> String {
     let mut out = format!("{}\n", heading("recognized gaps"));
     for record in records.iter().take(SHOWN) {
         let count = record.get("count").and_then(Json::as_u64).unwrap_or(0);
-        let code = record.get("code").map(plain).unwrap_or_default();
+        let code = field(record, "code");
         let line = record.get("line").and_then(Json::as_u64).unwrap_or(0);
-        let file = record.get("file").map(plain).unwrap_or_default();
+        let file = field(record, "file");
         let _ = writeln!(out, "  {} {count}× first at {file}:{line}", label(&code));
     }
     if records.len() > SHOWN {

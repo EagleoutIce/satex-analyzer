@@ -78,59 +78,22 @@ pub use package_cache::served as cache_served;
 pub use package_cache::{TreeSize, tree_sizes};
 pub use stream::{PREFIX, Stream, streaming};
 
-/// One kind of interpreter action, recorded as an [`Event`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-pub enum Step {
-    Expand,
-    Execute,
-    Define,
-    Assign,
-    OpenGroup,
-    CloseGroup,
-    Condition,
-    Branch,
-    OpenFile,
-    CloseFile,
-    Widen,
-    Undefined,
-}
-
-impl Step {
-    pub const ALL: [Step; 12] = [
-        Step::Expand,
-        Step::Execute,
-        Step::Define,
-        Step::Assign,
-        Step::OpenGroup,
-        Step::CloseGroup,
-        Step::Condition,
-        Step::Branch,
-        Step::OpenFile,
-        Step::CloseFile,
-        Step::Widen,
-        Step::Undefined,
-    ];
-
-    /// The step a record's `step` field names.
-    pub fn named(name: &str) -> Option<Step> {
-        Step::ALL.into_iter().find(|s| s.as_str() == name)
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Step::Expand => "expand",
-            Step::Execute => "execute",
-            Step::Define => "define",
-            Step::Assign => "assign",
-            Step::OpenGroup => "open-group",
-            Step::CloseGroup => "close-group",
-            Step::Condition => "condition",
-            Step::Branch => "branch",
-            Step::OpenFile => "open-file",
-            Step::CloseFile => "close-file",
-            Step::Widen => "widen",
-            Step::Undefined => "undefined",
-        }
+named_enum! {
+    /// One kind of interpreter action, recorded as an [`Event`].
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+    pub enum Step {
+        Expand => "expand",
+        Execute => "execute",
+        Define => "define",
+        Assign => "assign",
+        OpenGroup => "open-group",
+        CloseGroup => "close-group",
+        Condition => "condition",
+        Branch => "branch",
+        OpenFile => "open-file",
+        CloseFile => "close-file",
+        Widen => "widen",
+        Undefined => "undefined",
     }
 }
 
@@ -1265,6 +1228,21 @@ pub(crate) enum Frame {
     /// Nothing is read across this: it ends a token list run to completion on its own, such as
     /// an option body or a conditional arm.
     Boundary,
+}
+
+impl Frame {
+    /// A top-level file: opened outside any group, conditional or call.
+    pub(crate) fn file(mouth: Mouth) -> Frame {
+        Frame::File {
+            mouth: Rc::new(mouth),
+            package: None,
+            depth: 0,
+            conds: 0,
+            eof_seen: false,
+            ends_at: None,
+            calls: 0,
+        }
+    }
 }
 
 /// The input stack (tex.web § 300). Frames are small and kept by value: a token list's text
@@ -3576,12 +3554,6 @@ impl<T: ?Sized> Refresh for Option<Rc<T>> {
     }
 }
 
-impl Refresh for CatcodeTable {
-    fn refresh(&mut self, live: &CatcodeTable) {
-        CatcodeTable::refresh(self, live);
-    }
-}
-
 impl<T: Clone> Refresh for crate::engine::mode::Looked<T> {
     /// A saved value at the live count was taken from the live one and nothing looked since:
     /// every write counts, and a restore goes above both counts.
@@ -4775,6 +4747,11 @@ pub(crate) const AMBIENT: [&str; 2] = [CREATION_DATE, JOB_NAME];
 /// Tags per ambient input: a longer text is read exactly.
 pub(crate) const AMBIENT_SPAN: usize = 4096;
 
+/// The engine input an ambient character's `tag` comes from.
+fn ambient_name(tag: u32) -> &'static str {
+    AMBIENT[(tag as usize / AMBIENT_SPAN).min(AMBIENT.len() - 1)]
+}
+
 /// tex.web § 241: the parameters a job sets from the clock, each with its part of the date and
 /// its calendar range. Unknown, each still lies in its range, so a test on it (expl3's
 /// `\int_const:Nn`) decides alike for every date. Years run from the Unix epoch to four digits.
@@ -5429,7 +5406,7 @@ impl Machine<'_> {
         let continues = match prev {
             None => true,
             Some(None) => false,
-            Some(Some(p)) => delimiter[..delimiter.len() - 1].contains(&p.tok) || self.may_hold(p, delimiter).is_some(),
+            Some(Some(p)) => delimiter_prefix(delimiter).contains(&p.tok) || self.may_hold(p, delimiter).is_some(),
         };
         delimiter.len() > 1 && continues && self.may_hold(t, &delimiter[1..]) != Some(false)
     }
