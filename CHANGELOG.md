@@ -70,6 +70,8 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Unknown text.** `satex query typeset` shows text the analysis cannot know as `⟨?⟩`, never as nothing. [`bb9bf2e`](https://github.com/EagleoutIce/satex-analyzer/commit/bb9bf2e)
+- `fix` **Unicode ligatures.** Under LuaLaTeX and XeLaTeX, typeset text shows the quotes and dashes the font's TeX ligatures make. [`bb9bf2e`](https://github.com/EagleoutIce/satex-analyzer/commit/bb9bf2e)
 - `fix` **LuaLaTeX build files.** Under LuaLaTeX, `\IfFileExists` sees the `.bbl`, `.aux` and `.toc` satex models, so citations, references and the contents are no longer definite placeholders. [`97ecde1`](https://github.com/EagleoutIce/satex-analyzer/commit/97ecde1)
 - `fix` **Bibliography labels.** The modelled `.bbl` follows biber's name order and turns `and others` into et al. [`97ecde1`](https://github.com/EagleoutIce/satex-analyzer/commit/97ecde1)
 - `fix` **Text symbols.** `\textendash` and T1 quotes are set with hyperref loaded, where they were dropped. [`97ecde1`](https://github.com/EagleoutIce/satex-analyzer/commit/97ecde1)
