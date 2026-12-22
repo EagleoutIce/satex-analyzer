@@ -1,0 +1,15 @@
+% pgfkeys handlers: choice, if, forward, store, initial, required, search also, keys made in a loop
+% (\@for, no group: a \foreach body is a group, so its local \pgfkeys definitions end with it)
+\RequirePackage{pgfkeys}
+\newif\ifpgk@draft
+\pgfkeys{/pgk/.is family, /pgk/.cd,
+  mode/.is choice, mode/fast/.code={}, mode/slow/.code={},
+  draft/.is if=pgk@draft,
+  size/.store in=\pgk@size, size/.value required,
+  sep/.initial=2pt,
+  colour/.forward to=/pgk/color, color/.code={},
+  .search also={/pgkx},
+}
+\pgfkeys{/pgkx/extra/.code={}}
+\@for\pgk@k:=north,south\do{\edef\pgk@do{\noexpand\pgfkeys{/pgk/\pgk@k/.code={}}}\pgk@do}
+\newcommand\pgk[1][]{\pgfkeys{/pgk/.cd,#1}}

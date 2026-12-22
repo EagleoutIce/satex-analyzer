@@ -324,7 +324,7 @@ impl Query {
         ("definitions", Query::Definitions, "Names", "0.1.0", "every macro, environment and register the document or its packages define"),
         ("letters", Query::Letters, "Names", "0.2.6", "where a punctuation character becomes a letter or stops being one: what names are typeable where", ),
         ("options", Query::Options, "Names", "0.1.0", "the keys an environment or command's optional argument accepts"),
-        ("pgfkeys", Query::Pgfkeys, "Names", "0.1.0", "pgfkeys defined at the end of the run and what each does"),
+        ("pgfkeys", Query::Pgfkeys, "Names", "0.1.0", "every key defined at the end of the run (pgfkeys, l3keys, keyval) and what each does"),
         ("exports", Query::Exports, "Names", "0.2.5", "the names installed packages define, each with the package or library to load", ),
         ("library", Query::Library, "Names", "0.2.10", "every installed name and the run's keys, with their documentation", ),
         ("scope", Query::Scope, "Names", "0.2.11", "the control sequences visible at `--at` for completion", ),
@@ -2453,7 +2453,7 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         | Query::Clones
         | Query::Tlver => Vec::new(),
         Query::Gaps => gaps(analysis),
-        Query::Pgfkeys => pgfkeys(analysis, None),
+        Query::Pgfkeys => all_keys(analysis, None),
         Query::Library => crate::queries::library::library(analysis),
         // `--for` arrives too late for `run`: `cmd::query` calls `options` directly.
         Query::Options => Vec::new(),
@@ -4079,6 +4079,8 @@ pub fn switches(analysis: &Analysis, all: bool) -> Vec<Record> {
         record.insert("name".into(), json!(load.name.clone()));
         record.insert("by".into(), json!(load.kind.as_str()));
         record.insert("value".into(), json!(load.options.join(", ")));
+        // what the load passed: a later `\KOMAoptions`/`\hypersetup` can change a key option, so no value in effect
+        record.insert("detail".into(), json!("given at load"));
         out.push(record);
     }
     out.extend(offered_options(analysis, all));
@@ -4100,43 +4102,18 @@ const OFFERED_SHOWN: usize = 8;
 /// How many paths a `project` row names before it is cut short.
 const FOUND_SHOWN: usize = 8;
 
-/// What each package accepts: its `\DeclareOption` and `\define@key` names,
-/// the ones the document passes first.
+/// What each package accepts, as [`package_options`] gives it (the options it passes on included),
+/// the ones the document passes first, and `*` where its `\DeclareOption*` takes any other option.
 fn offered_options(analysis: &Analysis, all: bool) -> Vec<Record> {
-    let mut by_package: BTreeMap<String, (Vec<String>, Span)> = BTreeMap::new();
-    for def in &analysis.facts.defs {
-        let Some(subject) = def.subject else { continue };
-        // A key in the family named after the package that declares it is a
-        // package option: kvoptions' family is `\@currname` and xkeyval's
-        // `\DeclareOptionX` uses `\@currname.\@currext` (their manuals).
-        let own_key = def.tag == "key"
-            && def.package.is_some_and(|package| {
-                let package = analysis.interner.name(package);
-                let name = analysis.interner.name(def.name);
-                let key = analysis.interner.name(subject);
-                ["", ".sty", ".cls"].iter().any(|ext| name == format!("KV@{package}{ext}@{key}"))
-            });
-        if def.tag != "option" && !own_key {
-            continue;
+    // every package the run read, at its first `\DeclareOption`, else where it was loaded
+    let mut by_package: BTreeMap<String, Span> = BTreeMap::new();
+    for def in analysis.facts.defs.iter().filter(|d| d.tag == "option") {
+        if let Some(package) = def.package.map(|p| analysis.interner.name(p)) {
+            by_package.entry(package.to_string()).or_insert(def.span);
         }
-        let name = analysis.interner.name(subject);
-        // `\DeclareOption*` and the keys a package declares for itself are
-        // not options a document can pass.
-        let internal = name.is_empty()
-            || analysis.settings.conventions.is_internal(name)
-            || !name.starts_with(|c: char| c.is_ascii_alphanumeric());
-        if internal && !all {
-            continue;
-        }
-        let package = def
-            .package
-            .map(|sym| analysis.interner.name(sym).to_string())
-            .unwrap_or_else(|| analysis.file_name(def.span.file).to_string());
-        let entry = by_package.entry(package).or_insert_with(|| (Vec::new(), def.span));
-        let name = analysis.interner.name(subject).to_string();
-        if !entry.0.contains(&name) {
-            entry.0.push(name);
-        }
+    }
+    for load in &analysis.facts.loads {
+        by_package.entry(load.name.clone()).or_insert(load.span);
     }
     // What the package switches on by itself, before the document says
     // anything (`\ExecuteOptions`).
@@ -4150,7 +4127,12 @@ fn offered_options(analysis: &Analysis, all: bool) -> Vec<Record> {
     }
 
     let mut out = Vec::new();
-    for (package, (mut names, span)) in by_package {
+    for (package, span) in by_package {
+        let mut names: Vec<String> = package_options(analysis, &package).into_iter().map(|(name, _)| name).collect();
+        let open = takes_any_option(analysis, &package);
+        if names.is_empty() && !open {
+            continue;
+        }
         let passed: Vec<String> = analysis
             .facts
             .loads
@@ -4161,7 +4143,7 @@ fn offered_options(analysis: &Analysis, all: bool) -> Vec<Record> {
         let empty = Vec::new();
         let default = defaults.get(&package).unwrap_or(&empty);
         names.sort_by_key(|name| (!passed.contains(name), !default.contains(name), name.clone()));
-        let names: Vec<String> = names
+        let mut names: Vec<String> = names
             .iter()
             .map(|name| match (passed.contains(name), default.contains(name)) {
                 (true, _) => format!("{name} (given)"),
@@ -4169,6 +4151,9 @@ fn offered_options(analysis: &Analysis, all: bool) -> Vec<Record> {
                 _ => name.clone(),
             })
             .collect();
+        if open {
+            names.push("* (any other)".into());
+        }
         let shown = if all { names.len() } else { names.len().min(OFFERED_SHOWN) };
         let mut value = names[..shown].join(", ");
         if shown < names.len() {
@@ -4182,6 +4167,27 @@ fn offered_options(analysis: &Analysis, all: bool) -> Vec<Record> {
         out.push(record);
     }
     out
+}
+
+/// Whether `package`'s `\DeclareOption*` code takes options it does not name, other than by handing
+/// them to a key family or another package ([`option_handler`]): inputenc's `\inputencoding{\CurrentOption}`
+/// reads any encoding there is a file for. The kernel's own handlers (`\OptionNotUsed`,
+/// `\@unknownoptionerror`) take none.
+fn takes_any_option(analysis: &Analysis, package: &str) -> bool {
+    let body = |name: &str| analysis.interner.lookup(name).and_then(|s| analysis.env.meaning(s).as_macro().cloned());
+    let refusers = [body("OptionNotUsed"), body("@unknownoptionerror")];
+    let handler = analysis.facts.defs.iter().rev().find(|d| {
+        // the package's own `\DeclareOption*`, not the kernel's `\let` resetting the handler at each load
+        analysis.interner.name(d.name) == "default@ds"
+            && d.package.is_some_and(|p| analysis.interner.name(p) == package)
+            && !(d.tag == "alias" && is_kernel_file(analysis, d.span.file))
+    });
+    let Some(mac) = handler.and_then(|d| d.mac.as_ref()) else { return false };
+    let (families, passed) = option_handler(analysis, package);
+    families.is_empty()
+        && passed.is_empty()
+        && option_families(analysis, package).is_empty()
+        && !refusers.iter().flatten().any(|r| r.replacement_text == mac.replacement_text)
 }
 
 /// The values a load option `key=` takes, read off the code of the package and of the packages it
@@ -4248,13 +4254,20 @@ fn handler_values(analysis: &Analysis, body: &str) -> BTreeSet<String> {
     static CASES: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     static SELECT: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     static CS: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let compared = COMPARED.get_or_init(|| Regex::new(r"\{#1\}\s*\{([A-Za-z][\w.-]*)\}").expect("valid regex"));
+    let compared = COMPARED.get_or_init(|| Regex::new(r"\{#1\}\s*\{([^{}\\#]*)\}").expect("valid regex"));
     let cases = CASES.get_or_init(|| Regex::new(r"SwitchCases\s*\{#+\d\}\s*\{").expect("valid regex"));
     let select = SELECT.get_or_init(|| {
         Regex::new(r"\\csname\s*((?:[^#\\{}]|\\[A-Za-z@]+\s?)*)#+\d\s*\\endcsname").expect("valid regex")
     });
     let cs = CS.get_or_init(|| Regex::new(r"\\([A-Za-z@]+)\s?").expect("valid regex"));
-    let mut out: BTreeSet<String> = compared.captures_iter(body).map(|c| c[1].to_string()).collect();
+    // one word, or the list xkeyval's `\XKV@checkchoice{#1}{a,b,c}` (`\define@choicekey`, `\define@boolkey`) takes
+    let word = |w: &&str| {
+        w.starts_with(|c: char| c.is_ascii_alphabetic()) && w.chars().all(|c| c.is_alphanumeric() || "_.-".contains(c))
+    };
+    let mut out: BTreeSet<String> = compared
+        .captures_iter(body)
+        .flat_map(|c| c[1].split(',').map(str::trim).filter(word).map(str::to_string).collect::<Vec<_>>())
+        .collect();
     for m in cases.find_iter(body) {
         let (mut depth, rest) = (1, &body[m.end()..]);
         let end = rest.char_indices().find_map(|(i, c)| {
@@ -4334,14 +4347,59 @@ fn options_into(
     }
     let (families, passed) = option_handler(analysis, package);
     let own = ["", ".sty", ".cls"].map(|ext| format!("{package}{ext}"));
-    for family in own.into_iter().chain(families).chain(member_families(analysis, package)) {
+    // the families its `\DeclareOption*` hands options to say it; only without them the families the run
+    // saw it declare or set options in (biblatex's entry options `blx@opt@ent` are no package options)
+    let found = if families.is_empty() { option_families(analysis, package) } else { BTreeSet::new() };
+    let families = own.into_iter().chain(families).chain(member_families(analysis, package));
+    for family in families.chain(found) {
         for (key, _, default) in keyval_keys(analysis, &format!("KV@{family}@")) {
             out.entry(key).or_insert(default);
+        }
+    }
+    // `\ProcessKeyOptions` reads the l3keys module named after the package (clsguide § 4.6)
+    let module = format!("{package}/");
+    for key in l3keys(analysis, Some(&module)) {
+        let Some(name) = key.get("key").and_then(Json::as_str).and_then(|k| k.strip_prefix(&module)) else { continue };
+        if !name.contains('/') && !analysis.settings.conventions.is_internal(name) {
+            out.entry(name.to_string()).or_insert(key.get("default").and_then(Json::as_str).map(str::to_string));
         }
     }
     for target in passed {
         options_into(analysis, &target, seen, out);
     }
+}
+
+/// The keyval families the run saw `package` use for its options: one it declared keys in through an
+/// option-declaring command (kvoptions' `\DeclareBoolOption`, xkeyval's `\DeclareOptionX`), or one whose
+/// key named like a given option ran while it loaded (`\ProcessKeyvalOptions{Hyp}` setting `colorlinks`),
+/// and of which it declared the most keys.
+fn option_families(analysis: &Analysis, package: &str) -> BTreeSet<String> {
+    let family = |name: Sym| {
+        let (family, key) = analysis.interner.name(name).strip_prefix("KV@")?.rsplit_once('@')?;
+        (!key.is_empty() && key != "default" && !family.is_empty()).then(|| family.to_string())
+    };
+    let ours = |p: Option<Sym>| p.is_some_and(|p| analysis.interner.name(p) == package);
+    let declared =
+        analysis.facts.defs.iter().filter(|d| ours(d.package) && analysis.interner.name(d.by).contains("Option"));
+    // a key named like an option the document passed, run while the package loaded
+    let given: BTreeSet<&str> = (analysis.facts.loads.iter().filter(|l| l.name == package))
+        .flat_map(|l| l.options.iter().map(|o| o.split('=').next().unwrap_or_default().trim()))
+        .collect();
+    let named = |name: Sym| analysis.interner.name(name).rsplit_once('@').is_some_and(|(_, k)| given.contains(k));
+    let ran = analysis.facts.expansions.iter().filter(|e| ours(e.package) && named(e.name));
+    let found: BTreeSet<String> = declared.map(|d| d.name).chain(ran.map(|e| e.name)).filter_map(family).collect();
+    // a family is the options of the package that declared most of its keys: bookmark adds keys to
+    // hyperref's `Hyp` and sets them while it loads, yet `Hyp` stays hyperref's
+    let mut counts: BTreeMap<(String, Sym), usize> = BTreeMap::new();
+    for d in analysis.facts.defs.iter() {
+        if let (Some(f), Some(p)) = (family(d.name).filter(|f| found.contains(f)), d.package) {
+            *counts.entry((f, p)).or_default() += 1;
+        }
+    }
+    let count = |f: &String, p: Sym| counts.get(&(f.clone(), p)).copied().unwrap_or(0);
+    let most = |f: &String| counts.iter().filter(|((g, _), _)| g == f).map(|(_, n)| *n).max().unwrap_or(0);
+    let me = analysis.interner.lookup(package);
+    found.into_iter().filter(|f| me.is_some_and(|me| count(f, me) > 0 && count(f, me) == most(f))).collect()
 }
 
 /// The keyval families of a family `package` is a member of: scrbase's
@@ -4404,7 +4462,7 @@ fn option_handler(analysis: &Analysis, package: &str) -> (Vec<String>, Vec<Strin
         .iter()
         .filter(|d| d.package.is_some_and(|p| analysis.interner.name(p) == package))
         .collect();
-    let reads_options = !own.iter().any(|d| d.tag == "option");
+    let reads_options = !own.iter().any(|d| d.tag == "option") && option_families(analysis, package).is_empty();
     let mut out: Vec<String> = Vec::new();
     if reads_options {
         for d in &own {
@@ -4467,7 +4525,14 @@ pub fn controls(analysis: &Analysis, name: &str) -> Vec<Record> {
         let (_, how) = wanted.iter().find(|(w, _)| w == switch).filter(|(_, how)| !how.is_empty())?;
         Some(format!("\\{switch}, {how}"))
     };
-    let mut out = Vec::new();
+    // the switch itself, as `controls` without a name lists it, so a switch nothing was seen to depend on
+    // still answers with its value and place
+    let named = |r: &Record| {
+        let name = r.get("name").and_then(Json::as_str).map(crate::engine::tex::bare_name);
+        name.is_some_and(|n| wanted.iter().any(|(w, _)| w == n))
+    };
+    let mut out: Vec<Record> =
+        switches(analysis, true).into_iter().filter(|r| r["tag"] == "switch" && named(r)).collect();
     for def in &analysis.facts.defs {
         let Some(branch) = governed(&def.cds) else { continue };
         let mut record = place(analysis, def.span);
@@ -7376,12 +7441,7 @@ pub fn pgfkeys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
         }
         // `\newif\ifpgfk@/a/familyactive` makes the setters
         // `\pgfk@/a/familyactivetrue` and `…false`, which are not keys.
-        let setter = ["true", "false"].iter().any(|suffix| {
-            stored.strip_suffix(suffix).is_some_and(|stem| {
-                analysis.interner.lookup(&format!("if{STORE}{stem}")).is_some_and(|s| analysis.env.is_defined(s))
-            })
-        });
-        if setter {
+        if is_if_setter(analysis, STORE, stored) {
             continue;
         }
         let (path, part) = match stored.rsplit_once("/.@") {
@@ -7408,7 +7468,14 @@ pub fn pgfkeys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
         Some(m) => json!(detokenize(&m.replacement_text, &analysis.interner)),
         None => Json::Null,
     };
-    keys.into_iter()
+    // A choice's values are the keys stored one level below it (`/tcb/halign/left`, pgfmanual `.is choice`).
+    let below = |path: &str| -> Vec<String> {
+        let stem = format!("{path}/");
+        let rest = keys.range(stem.clone()..).take_while(|(p, _)| p.starts_with(&stem));
+        let rest = rest.filter(|(_, k)| k.code.is_some()).map(|(p, _)| &p[stem.len()..]);
+        rest.filter(|r| !r.contains('/') && !r.starts_with('.') && *r != "unknown").map(str::to_string).collect()
+    };
+    keys.iter()
         .filter(|(_, key)| key.value.is_some() || key.code.is_some())
         .map(|(path, key)| {
             let code = key.code.and_then(body);
@@ -7441,8 +7508,8 @@ pub fn pgfkeys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
             let site = sym.map_or(Span::default(), |sym| defined_at(analysis, sym));
             let mut record = place(analysis, site);
             // where the key's code itself is defined, in the library: what go-to-definition opens
-            if let Some(def) = sym.and_then(|sym| analysis.facts.defs.iter().rev().find(|d| d.name == sym)) {
-                record.insert("defined".into(), json!(place(analysis, def.span)));
+            if let Some(site) = sym.and_then(|sym| declared_at(analysis, sym, "pgfkeys")) {
+                record.insert("defined".into(), json!(place(analysis, site)));
             }
             record.insert("key".into(), json!(path));
             record.insert("kind".into(), json!(handler));
@@ -7456,6 +7523,31 @@ pub fn pgfkeys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
             // A key with code can hold a value as well, as `.is family` does.
             record.insert("detail".into(), if handler == "initial" { Json::Null } else { text(key.value) });
             record.insert("default".into(), text(key.default));
+            // the value the key was declared with, before the document set it (`regular polygon sides/.initial=5`)
+            if let Some(first) = key.value.and_then(|v| analysis.facts.defs.iter().find(|d| d.name == v)) {
+                let first = first.mac.as_ref().map(|m| detokenize(&m.replacement_text, &analysis.interner));
+                record.insert("initial".into(), first.map_or(Json::Null, |f| json!(f)));
+            }
+            let choices = match handler {
+                "is choice" => below(path),
+                // `\pgfkeys@handle@boolean` takes these two words and errs on others
+                "is if" => vec!["true".into(), "false".into()],
+                _ => Vec::new(),
+            };
+            if !choices.is_empty() {
+                record.insert("choices".into(), json!(choices));
+            }
+            // `.value required` stores `\pgfkeysvaluerequired` as the default, `.value forbidden` adds a check to the code
+            let spelled = |sym: Option<Sym>| text(sym).as_str().map(str::to_string).unwrap_or_default();
+            let argument = match () {
+                _ if spelled(key.default).trim() == "\\pgfkeysvaluerequired" => Json::from("required"),
+                _ if spelled(key.code).contains("/errors/value forbidden/") => Json::from("forbidden"),
+                _ => Json::Null,
+            };
+            record.insert("argument".into(), argument);
+            if let Some(sym) = sym {
+                key_facts(analysis, &mut record, sym, path, "pgfkeys");
+            }
             record
         })
         .collect()
@@ -7469,18 +7561,40 @@ fn l3keys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
         let m = analysis.env.meaning(sym).as_macro()?.clone();
         Some(detokenize(&m.replacement_text, &analysis.interner))
     };
-    (0..analysis.interner.len() as u32)
+    let keys: BTreeMap<&str, Sym> = (0..analysis.interner.len() as u32)
         .map(Sym)
-        .filter_map(|sym| {
-            let path = analysis.interner.name(sym).strip_prefix("key code > ")?;
-            if prefix.is_some_and(|p| !path.starts_with(p)) || analysis.env.meaning(sym).as_macro().is_none() {
-                return None;
-            }
+        .filter_map(|sym| Some((analysis.interner.name(sym).strip_prefix("key code > ")?, sym)))
+        .filter(|(path, sym)| {
+            prefix.is_none_or(|p| path.starts_with(p)) && analysis.env.meaning(*sym).as_macro().is_some()
+        })
+        .collect();
+    // `.value_required:n` and `.value_forbidden:n` let `key check > ⟨path⟩` mean l3keys' own checker
+    let checkers = ["required", "forbidden"].map(|rule| {
+        (rule, analysis.interner.lookup(&format!("__keys_check_{rule}:")).map(|s| analysis.env.meaning(s)))
+    });
+    keys.iter()
+        .map(|(&path, &sym)| {
             let mut record = place(analysis, defined_at(analysis, sym));
+            if let Some(site) = declared_at(analysis, sym, "keys_define:nn") {
+                record.insert("defined".into(), json!(place(analysis, site)));
+            }
             record.insert("key".into(), json!(path));
-            record.insert("kind".into(), json!(text("type", path).unwrap_or_else(|| "code".into())));
+            let kind = text("type", path).unwrap_or_else(|| "code".into());
+            // a choice's values are the keys one level below it (`.choices:nn`, `.bool_set:N`'s `true` and `false`)
+            if kind == "choice" {
+                let stem = format!("{path}/");
+                let below = keys.range(stem.as_str()..).take_while(|(p, _)| p.starts_with(&stem));
+                let choices: Vec<&str> =
+                    below.map(|(p, _)| &p[stem.len()..]).filter(|c| !c.contains('/') && *c != "unknown").collect();
+                record.insert("choices".into(), json!(choices));
+            }
+            record.insert("kind".into(), json!(kind));
             record.insert("default".into(), text("default", path).map_or(Json::Null, |d| json!(d)));
-            Some(record)
+            let check = analysis.interner.lookup(&format!("key check > {path}")).map(|s| analysis.env.meaning(s));
+            let argument = checkers.iter().find(|(_, m)| check.is_some() && *m == check).map(|(rule, _)| *rule);
+            record.insert("argument".into(), argument.map_or(Json::Null, |a| json!(a)));
+            key_facts(analysis, &mut record, sym, path, "l3keys");
+            record
         })
         .collect()
 }
@@ -7491,6 +7605,68 @@ pub fn stored_keys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
     let mut keys = pgfkeys(analysis, prefix);
     keys.extend(l3keys(analysis, prefix));
     keys
+}
+
+/// Every key the run defined, whichever system stores it: pgfkeys and l3keys ([`stored_keys`]) and the
+/// keyval stores (`⟨store⟩⟨family⟩@⟨key⟩`, as `family/key`), each row with its `dialect`. What the
+/// `pgfkeys` and `library` queries list.
+pub fn all_keys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
+    let mut keys = stored_keys(analysis, prefix);
+    // `KV@` is keyval's store; a private one (enumitem's `enitkv@`, xkeyval's `\define@key[⟨prefix⟩]`)
+    // shows by the `⟨store⟩⟨family⟩@⟨key⟩@default` a key with a default value keeps beside its code
+    let names: BTreeSet<&str> = analysis.facts.defs.iter().map(|d| analysis.interner.name(d.name)).collect();
+    let stores: BTreeSet<(String, String)> = names
+        .iter()
+        .filter_map(|name| {
+            let code = name.strip_suffix("@default").filter(|code| names.contains(code));
+            let (store, key) = code.or(name.strip_prefix("KV@").map(|_| *name))?.rsplit_once('@')?;
+            // keyval's family is all between `KV@` and the key (biblatex's `blx@opt@pre`)
+            let (prefix, family) = store.strip_prefix("KV@").map(|f| ("KV", f)).or(store.rsplit_once('@'))?;
+            (!prefix.is_empty() && !family.is_empty() && !key.is_empty() && key != "default")
+                .then(|| (format!("{store}@"), family.to_string()))
+        })
+        .collect();
+    for (store, family) in stores {
+        let family = family.as_str();
+        for mut row in keyval_rows(analysis, &store, family) {
+            let path = format!("{family}/{}", row.get("key").and_then(Json::as_str).unwrap_or_default());
+            if prefix.is_none_or(|p| path.starts_with(p)) {
+                row.insert("key".into(), json!(path));
+                keys.push(row);
+            }
+        }
+    }
+    // a choice's values (`graphics/draft/true`) are values, no keys
+    let choosers: BTreeSet<String> = keys
+        .iter()
+        .filter(|r| r.get("choices").is_some_and(|c| c.as_array().is_some_and(|c| !c.is_empty())))
+        .filter_map(|r| Some(r.get("key")?.as_str()?.to_string()))
+        .collect();
+    for row in &mut keys {
+        let up = row.get("key").and_then(Json::as_str).and_then(|k| k.rsplit_once('/')).map(|(up, _)| up.to_string());
+        if let Some(up) = up.filter(|up| choosers.contains(up)) {
+            row.insert("value_of".into(), json!(up));
+        }
+    }
+    keys
+}
+
+/// Whether a key's path names something a document cannot set: a handler (`/.unknown`, `.cd`) or an
+/// internal part (`@`, expl3 `__`, the conventions' `internal` patterns). The one rule every key query uses.
+pub(crate) fn internal_key(analysis: &Analysis, path: &str) -> bool {
+    // l3keys answers a key it lacks with `⟨module⟩/unknown`, pgfkeys with `/.unknown`
+    path.rsplit('/').next() == Some("unknown")
+        || path.split('/').any(|part| part.starts_with('.') || analysis.settings.conventions.is_internal(part))
+}
+
+/// The fields every key row carries: its system, the package whose load declared it, whether it is
+/// internal ([`internal_key`]), and `may` where every definition of it stands on an undecided path only.
+fn key_facts(analysis: &Analysis, record: &mut Record, sym: Sym, path: &str, dialect: &str) {
+    let defs: Vec<_> = analysis.facts.defs.iter().filter(|d| d.name == sym).collect();
+    record.insert("dialect".into(), json!(dialect));
+    record.insert("package".into(), symbol(analysis, defs.first().and_then(|d| d.package)));
+    record.insert("internal".into(), json!(internal_key(analysis, path)));
+    record.insert("may".into(), json!(!defs.is_empty() && defs.iter().all(|d| !d.certain)));
 }
 
 /// Whether a called name is a key dispatcher, and the prefix its keys are stored under. pgfkeys and
@@ -7563,6 +7739,10 @@ fn key_family(analysis: &Analysis, sym: Sym) -> Vec<(KeyDialect<'_>, Vec<String>
                 let at = body.find(&spelled)? + spelled.len();
                 Some(body[at..].split('}').next()?.to_string())
             });
+            // The calls made on the way here, and the document's own (`\@testopt` re-invokes a command with
+            // no enclosing macro), not those a package made while it loaded (kvoptions' `\kvsetkeys{KVO}`).
+            let calls =
+                calls.into_iter().filter(|e| e.within.is_some_and(|w| seen.contains(&w)) || e.package.is_none());
             let texts = calls.into_iter().filter_map(|e| Some(detokenize(e.arguments.first()?, &analysis.interner)));
             let mut found: Vec<String> = texts
                 .chain(from_body)
@@ -7759,7 +7939,11 @@ fn family_keys(analysis: &Analysis, dialect: KeyDialect<'_>, families: Vec<Strin
                             }
                         }
                     }
-                    if key[path.len()..].contains("/.")
+                    // internals (`/tcb/@title code`) and handlers are no keys a list can set
+                    let internal = internal_key(analysis, &key[path.len()..]);
+                    key[path.len()..].split('/').any(|part| analysis.settings.conventions.is_internal(part));
+                    if internal
+                        || key[path.len()..].contains("/.")
                         || key[path.len()..].starts_with('.')
                         || key.ends_with("/unknown")
                         || choices.iter().any(|c| key.starts_with(c.as_str()))
@@ -7781,27 +7965,45 @@ fn family_keys(analysis: &Analysis, dialect: KeyDialect<'_>, families: Vec<Strin
         KeyDialect::Keyval(prefix) => families
             .iter()
             .flat_map(|family| {
-                keyval_keys(analysis, &format!("{prefix}{family}@")).into_iter().map(move |k| (family, k))
+                // A setter named after its own prefix (`\enitkv@setkeys`) stores there; a wrapper of keyval's
+                // (`\kvsetkeys`, xkeyval's `\setkeys`) stores where `\define@key` does, under `KV@`.
+                let stores = [prefix, "KV@"].into_iter().map(|p| format!("{p}{family}@"));
+                let found = stores.map(|s| (keyval_keys(analysis, &s), s)).find(|(k, _)| !k.is_empty());
+                found.map_or_else(Vec::new, |(_, store)| keyval_rows(analysis, &store, family))
             })
-            .map(|(family, (key, def, default))| {
-                let mut record = place(analysis, def.span);
-                record.insert("family".into(), json!(family));
-                record.insert("key".into(), json!(key));
-                record.insert("store".into(), json!(format!("{prefix}{family}@")));
-                record.insert(
-                    "type".into(),
-                    json!(crate::analysis::roles::Ty::Key(crate::analysis::roles::KeyKind::Option).to_string()),
-                );
-                record.insert("default".into(), default.map_or(Json::Null, |d| json!(d)));
-                // the key's code, as pgfkeys records carry theirs
-                let code = def.mac.as_ref().map(|m| detokenize(&m.replacement_text, &analysis.interner));
-                record.insert("value".into(), code.map_or(Json::Null, |c| json!(c)));
-                record.insert("package".into(), symbol(analysis, def.package));
-                record
-            })
+            .filter(|r| r.get("internal") != Some(&Json::Bool(true)))
             .collect(),
     };
     out
+}
+
+/// The rows of the keys stored under `store` for `family`, as pgfkeys rows carry them: the key's code,
+/// its default, the words its code picks among (`choices`), and the [`key_facts`].
+fn keyval_rows(analysis: &Analysis, store: &str, family: &str) -> Vec<Record> {
+    keyval_keys(analysis, store)
+        .into_iter()
+        .map(|(key, def, default)| {
+            let mut record = place(analysis, def.span);
+            record.insert("family".into(), json!(family));
+            record.insert("key".into(), json!(key));
+            record.insert("store".into(), json!(store));
+            record.insert(
+                "type".into(),
+                json!(crate::analysis::roles::Ty::Key(crate::analysis::roles::KeyKind::Option).to_string()),
+            );
+            record.insert("default".into(), default.map_or(Json::Null, |d| json!(d)));
+            let code = def.mac.as_ref().map(|m| detokenize(&m.replacement_text, &analysis.interner));
+            // the words its code selects the value among, as a pgf or l3keys choice lists its values
+            let choices = code.as_deref().map(|c| handler_values(analysis, c)).unwrap_or_default();
+            if !choices.is_empty() {
+                record.insert("choices".into(), json!(choices));
+            }
+            record.insert("value".into(), code.map_or(Json::Null, |c| json!(c)));
+            // the document writes the key alone: a family named `blx@opt@pre` does not hide `sorting`
+            key_facts(analysis, &mut record, def.name, &key, "keyval");
+            record
+        })
+        .collect()
 }
 
 /// The keys a keyval-style family holds: every macro defined as
@@ -7823,11 +8025,39 @@ pub fn keyval_keys<'a>(
             if let (Some(a), Some(b)) = (body.find('{'), body.rfind('}')) {
                 defaults.insert(base, body[a + 1..b].to_string());
             }
-        } else if !key.contains('@') {
+        } else if !key.contains('@') && !is_if_setter(analysis, store, key) {
             keys.insert(key, def);
         }
     }
     keys.into_iter().map(|(key, def)| (key.to_string(), def, defaults.get(key).cloned())).collect()
+}
+
+/// Where the key stored as `sym` was declared: its first definition (a later `key=value` in the document
+/// redefines an `.initial` value), at the first place outside the file of the key system's own `engine`
+/// macro (`pgfkeys`, `keys_define:nn`): a token of the stored text, else the definition's site. A handler
+/// (`.store in`, `.initial`, `.style`) defines and adds tokens in pgfkeys' own code, while the rest of the
+/// stored text (`\kvtcb@title`, `5`, `thick`) comes from the line that declared the key.
+fn declared_at(analysis: &Analysis, sym: Sym, engine: &str) -> Option<Span> {
+    let def = analysis.facts.defs.iter().find(|d| d.name == sym)?;
+    let home = analysis.interner.lookup(engine).and_then(|e| {
+        let def = analysis.facts.defs.iter().find(|d| d.name == e).map(|d| d.span);
+        def.or_else(|| analysis.kernel_sites.get(&e).copied()).map(|s| s.file)
+    });
+    let text = def.mac.as_ref().map(|m| m.replacement_text.clone());
+    let tokens = text.iter().flat_map(|t| t.iter()).map(|t| t.span);
+    let mut sites = tokens.chain(std::iter::once(def.span)).filter(|s| *s != Span::default());
+    Some(sites.find(|s| Some(s.file) != home).unwrap_or(def.span))
+}
+
+/// Whether `⟨store⟩⟨name⟩` is the `true` or `false` setter `\newif` made for the switch
+/// `\if⟨store⟩⟨stem⟩`, not a key: xkeyval's `\define@boolkey` makes `\ifKV@fam@key` beside
+/// `\KV@fam@key`, pgfkeys' `.is if` the same under `\pgfk@`.
+fn is_if_setter(analysis: &Analysis, store: &str, name: &str) -> bool {
+    ["true", "false"].iter().any(|suffix| {
+        name.strip_suffix(suffix).is_some_and(|stem| {
+            analysis.interner.lookup(&format!("if{store}{stem}")).is_some_and(|s| analysis.env.is_defined(s))
+        })
+    })
 }
 
 /// Where a control sequence built by a library's own code was asked for: the

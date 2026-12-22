@@ -1,0 +1,9 @@
+% family keys made by a declaring wrapper (as KOMA's \DefineFamilyKey), read as options and by a setter
+\RequirePackage{keyval}
+\newcommand\FamKey[2]{\define@key{FAM.\@currname.\@currext}{#1}{#2}}
+\FamKey{paper}{\def\fam@paper{#1}\ifx\fam@paper\fam@afour\else\ifx\fam@paper\fam@letter\else\PackageError{fam}{bad paper}{}\fi\fi}
+\def\fam@afour{a4}\def\fam@letter{letter}
+\FamKey{size}{\def\fam@size{#1}}
+\DeclareOption*{\edef\fam@do{\noexpand\setkeys{FAM.fam.sty}{\CurrentOption}}\fam@do}
+\ProcessOptions\relax
+\newcommand\famoptions[1]{\setkeys{FAM.fam.sty}{#1}}

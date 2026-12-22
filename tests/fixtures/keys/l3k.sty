@@ -1,0 +1,14 @@
+% l3keys package options (\ProcessKeyOptions) and a document command reading the same module
+\ProvidesExplPackage{l3k}{2026/01/01}{1}{l3keys options}
+\keys_define:nn {l3k}
+  {
+    draft .bool_set:N = \l_lk_draft_bool,
+    mode .choices:nn = {fast,slow}{\tl_set:Nn \l_lk_mode_tl {#1}},
+    mode .initial:n = fast,
+    width .dim_set:N = \l_lk_width_dim,
+    width .value_required:n = true,
+    level .int_set:N = \l_lk_level_int,
+    level .default:n = 3,
+  }
+\ProcessKeyOptions[l3k]
+\NewDocumentCommand\lk{O{}}{\keys_set:nn{l3k}{#1}}

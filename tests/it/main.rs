@@ -90,6 +90,7 @@ mod gui;
 mod incremental;
 mod install;
 mod join;
+mod keys_corpus;
 mod l3build;
 mod latex;
 mod layering;

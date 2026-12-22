@@ -38,7 +38,7 @@ The token stream the mouth produces under the LaTeX category codes, before anyth
 
 ### options
 
-`--for NAME` lists the keys an environment's or command's optional argument accepts. SaTeX follows what the command's code calls until it reaches a key-setting call (keyval, xkeyval, pgfkeys, l3keys, or a package's own copy such as enumitem's) and lists the keys of the family it used. An optional argument that takes no keys (enumerate's label template) is reported as `positional`.
+`--for NAME` lists the keys an environment's or command's optional argument accepts. SaTeX follows what the command's code calls until it reaches a key-setting call (keyval, xkeyval, pgfkeys, l3keys, or a package's own copy such as enumitem's) and lists the keys of the family it used, with their `choices` where the code picks among values. Internal keys (with `@`) are left out. An optional argument that takes no keys (enumerate's label template) is reported as `positional`.
 
 This needs call arguments recorded (`record_arguments`). `satex query options` and an `options` entry in a [request](#json-requests) turn that on. So does a `trace` entry.
 
@@ -48,7 +48,7 @@ This needs call arguments recorded (`record_arguments`). `satex query options` a
 
 ### pgfkeys
 
-The pgfkeys keys defined at the end of the run and what each does (`initial`, `code`, `code args`, `is family`, `is choice`, `is if`). `--prefix PATH` narrows to one path, e.g. `/tikz/pingu`.
+Every key defined at the end of the run, whichever system stores it (`dialect`: `pgfkeys`, `l3keys`, or `keyval` for `\define@key`, kvoptions and xkeyval, as `family/key`), and what each does (`initial`, `code`, `code args`, `style`, `is family`, `is choice`, `is if`, l3keys' `choice`). A choice lists its values in `choices` (the values' own rows carry `value_of`), `argument` says when a key needs a value (`required`) or takes none (`forbidden`), `defined` is the line that declared it, `package` the package whose load did, `may` that it was defined on undecided paths only, and `internal` that no key list can set it (a part with `@` or `__`, a handler such as `.unknown`). `--prefix PATH` narrows to one path, e.g. `/tikz/pingu`, `siunitx/round-mode` or `Hyp/`.
 
 {{run(6): satex query pgfkeys -f samples/keys.tex}}
 
@@ -367,7 +367,7 @@ The scratch document is the root's preamble as written, the body definitions the
 
 # Controls
 
-`satex query controls NAME…` shows what a switch, package option or conditional governs. With several names, the `for` column says which. Without a name it lists the switches and options in effect (`--all` includes the kernel's and packages'). That analyzes the document's own switches as undecided and is slower. The kernel's and the packages' switches keep their values.
+`satex query controls NAME…` shows what a switch, package option or conditional governs. With several names, the `for` column says which. Without a name it lists the switches in effect, the options each load passed (`given at load`: a later `\KOMAoptions` or `\hypersetup` can change them) and the options each package offers (`--all` includes the kernel's and packages'). That analyzes the document's own switches as undecided and is slower. The kernel's and the packages' switches keep their values.
 
 {{run(8): satex query controls my@draft my@wide -f samples/mypackage.sty}}
 

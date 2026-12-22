@@ -1,0 +1,4 @@
+% options declared in a loop (as babel's language options)
+\@for\lng@x:=english,ngerman,french\do{\expandafter\DeclareOption\expandafter{\lng@x}{\edef\lng@main{\CurrentOption}}}
+\DeclareOption{main}{}
+\ProcessOptions\relax

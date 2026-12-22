@@ -1,0 +1,9 @@
+% kvoptions package options, set later through \kvsetkeys (as hyperref and bookmark do)
+\RequirePackage{kvoptions}
+\SetupKeyvalOptions{family=KVX,prefix=KVX@}
+\DeclareBoolOption{draft}
+\DeclareStringOption[red]{color}
+\DeclareComplementaryOption{final}{draft}
+\DeclareVoidOption{hide}{\KVX@drafttrue}
+\ProcessKeyvalOptions*
+\newcommand\kvosetup[1]{\kvsetkeys{KVX}{#1}}

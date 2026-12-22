@@ -215,3 +215,217 @@ fn the_pgfkeys_query_lists_every_key_with_its_handler() {
     assert_eq!(color["line"], 3);
     assert!(keys.iter().all(|r| !r["key"].as_str().unwrap().ends_with("activetrue")));
 }
+
+/// A feature model of a pgfkeys family needs each choice key's values and whether a key takes a
+/// value at all. `.is choice` keeps its values as keys one level below it, `.is if` takes `true` and
+/// `false`, `.value required`/`.value forbidden` constrain the argument. Pins choice keys listed with
+/// no values while their values showed up as unrelated keys.
+#[test]
+fn a_pgf_choice_key_lists_its_values_and_its_argument_rule() {
+    if satex::project::paths::which("kpsewhich").is_err() {
+        return;
+    }
+    let source = r"\makeatletter\input pgfkeys.code.tex
+\newif\ifdraft
+\pgfkeys{/demo/.cd, draft/.is if=draft, mode/.is choice, mode/fast/.code={}, mode/slow/.code={},
+  size/.code={}, size/.value required, flag/.code={}, flag/.value forbidden, plain/.code={}}
+";
+    let cfg = Config { load: Load { inputs: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(source, None, &cfg);
+    let keys = satex::queries::query::stored_keys(&analysis, Some("/demo"));
+    let field = |key: &str, field: &str| {
+        let row = keys.iter().find(|r| r["key"] == key).unwrap_or_else(|| panic!("{key} missing from {keys:?}"));
+        row.get(field).cloned().unwrap_or_default()
+    };
+    assert_eq!(field("/demo/mode", "choices"), serde_json::json!(["fast", "slow"]));
+    assert_eq!(field("/demo/draft", "choices"), serde_json::json!(["true", "false"]));
+    assert_eq!(field("/demo/size", "argument"), "required");
+    assert_eq!(field("/demo/flag", "argument"), "forbidden");
+    assert!(field("/demo/plain", "argument").is_null());
+}
+
+/// l3keys keep a choice's values as `key code > ⟨path⟩/⟨value⟩`, booleans included, and the value rule
+/// as the checker `key check > ⟨path⟩` means. The `pgfkeys` query lists these keys as pgf's. Pins
+/// l3keys missing from the query and their choices missing from the rows.
+#[test]
+fn l3keys_show_their_choices_default_and_argument_rule() {
+    let analysis = analyze_kernel(
+        r"\documentclass{article}
+\ExplSyntaxOn
+\keys_define:nn {lk} { a .bool_set:N = \l_lk_a_bool, b .choices:nn = {x,y}{}, c .tl_set:N = \l_lk_c_tl,
+  c .value_required:n = true, d .code:n = {}, d .default:n = 3 }
+\ExplSyntaxOff
+\begin{document}\end{document}",
+    );
+    let keys = satex::queries::query::stored_keys(&analysis, Some("lk/"));
+    let field = |key: &str, field: &str| {
+        let row = keys.iter().find(|r| r["key"] == key).unwrap_or_else(|| panic!("{key} missing from {keys:?}"));
+        row.get(field).cloned().unwrap_or_default()
+    };
+    assert_eq!(field("lk/a", "choices"), serde_json::json!(["false", "true"]));
+    assert_eq!(field("lk/b", "choices"), serde_json::json!(["x", "y"]));
+    assert_eq!(field("lk/c", "argument"), "required");
+    assert_eq!(field("lk/d", "default"), "3");
+}
+
+/// A package's options include those its `\DeclareOption*` passes to another package (graphicx hands
+/// `draft` to graphics), and a handler that takes any other option (inputenc's encodings) shows as `*`.
+/// Pins `controls` listing graphicx with only its one own option, inputenc with only `utf8x`, and amsmath
+/// (loaded by a class) with no `*`.
+#[test]
+fn offered_options_follow_passed_options_and_show_an_open_handler() {
+    let directory = crate::support::tmp_root().join(format!("satex-offers-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(directory.join(name), text).unwrap();
+    write(
+        "pa.sty",
+        "\\DeclareOption{one}{}\\DeclareOption*{\\PassOptionsToPackage{\\CurrentOption}{pb}}\\ProcessOptions\\relax\\RequirePackage{pb}\n",
+    );
+    write("pb.sty", "\\DeclareOption{two}{}\\DeclareOption{three}{}\\ProcessOptions\\relax\n");
+    write("pc.sty", "\\DeclareOption{x}{}\\DeclareOption*{\\def\\pcany{\\CurrentOption}}\\ProcessOptions\\relax\n");
+    // a class without `\\DeclareOption*`: the kernel's own reset of the handler takes nothing
+    write("pk.cls", "\\DeclareOption{y}{}\\ProcessOptions\\relax\\LoadClass{article}\n");
+    let source = "\\documentclass{pk}\\usepackage{pa}\\usepackage{pc}\\begin{document}\\end{document}\n";
+    let document = directory.join("doc.tex");
+    write("doc.tex", source);
+    let cfg = Config {
+        load: Load { packages: true, format: true, ..Default::default() },
+        texmf: Texmf { kpsewhich: true, ..Default::default() },
+        ..bare()
+    };
+    let analysis = Machine::analyze(source, Some(&document), &cfg);
+    let rows = satex::queries::query::controls_of(&analysis, &[], true);
+    let offers = |package: &str| {
+        let row = rows.iter().find(|r| r["tag"] == "offers" && r["name"] == package);
+        row.unwrap_or_else(|| panic!("{package} missing from {rows:?}"))["value"].as_str().unwrap().to_string()
+    };
+    assert_eq!(offers("pa"), "one, three, two");
+    assert_eq!(offers("pc"), "x, * (any other)");
+    assert_eq!(offers("pk"), "y");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// xkeyval's `\define@choicekey` and `\define@boolkey` keep their values in the list their code
+/// hands `\XKV@checkchoice`, and `\define@boolkey` also makes the switch `\ifKV@fam@key`, whose
+/// setters `\KV@fam@keytrue`/`…false` share the key store's prefix. Pins choice keys with no values
+/// and those setters listed as keys `frametrue` and `framefalse`.
+#[test]
+fn xkeyval_choice_and_bool_keys_list_their_values_and_no_setters() {
+    let source = r"\documentclass{article}\usepackage{xkeyval}
+\makeatletter
+\define@choicekey{fx}{align}{left,center,right}{}
+\define@boolkey{fx}{frame}[true]{}
+\newcommand\fx[1][]{\setkeys{fx}{#1}}
+\makeatother
+\begin{document}\fx[align=left]\end{document}
+";
+    let cfg = Config {
+        record_arguments: true,
+        load: Load { packages: true, format: true, ..Default::default() },
+        texmf: Texmf { kpsewhich: true, ..Default::default() },
+        ..bare()
+    };
+    let analysis = Machine::analyze(source, None, &cfg);
+    let rows = satex::queries::query::options(&analysis, "fx");
+    let keys: Vec<&str> = rows.iter().filter_map(|r| r["key"].as_str()).collect();
+    assert_eq!(keys, ["align", "frame"], "{rows:?}");
+    let choices = |key: &str| rows.iter().find(|r| r["key"] == key).unwrap()["choices"].clone();
+    assert_eq!(choices("align"), serde_json::json!(["center", "left", "right"]));
+    assert_eq!(choices("frame"), serde_json::json!(["false", "true"]));
+}
+
+/// `\kvsetkeys` (hyperref's `\hypersetup`) sets keys keyval's `\define@key` stored under `KV@`, not
+/// under a prefix spelled after the setter's name. Pins `options --for hypersetup` answering no keys.
+#[test]
+fn a_keyval_wrapper_finds_the_keys_under_kv() {
+    let source = r"\documentclass{article}\usepackage{keyval,kvsetkeys}
+\makeatletter
+\define@key{hy}{color}{}\define@key{hy}{title}{}
+\newcommand\hy[1]{\kvsetkeys{hy}{#1}}
+\makeatother
+\begin{document}\hy{color=red}\end{document}
+";
+    let cfg = Config {
+        record_arguments: true,
+        load: Load { packages: true, format: true, ..Default::default() },
+        texmf: Texmf { kpsewhich: true, ..Default::default() },
+        ..bare()
+    };
+    let analysis = Machine::analyze(source, None, &cfg);
+    let rows = satex::queries::query::options(&analysis, "hy");
+    let keys: Vec<&str> = rows.iter().filter_map(|r| r["key"].as_str()).collect();
+    assert_eq!(keys, ["color", "title"], "{rows:?}");
+}
+
+/// A key belongs where it was declared: `.initial` and `.store in` define through pgfkeys' own code,
+/// and a later `n=7` in the document redefines the value. The declaring file (a TikZ library) is what
+/// the `library` query and go-to-definition name, and `initial` keeps the declared value. Pins keys
+/// placed at pgfkeys.code.tex or at the document's use, with the declared value lost.
+#[test]
+fn a_pgf_key_is_placed_where_it_was_declared() {
+    if satex::project::paths::which("kpsewhich").is_err() {
+        return;
+    }
+    let directory = crate::support::tmp_root().join(format!("satex-keysite-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("fk.tex"), "\\pgfkeys{/fk/.cd,\n  n/.initial=5,\n  t/.store in=\\fkt}\n").unwrap();
+    let source = "\\makeatletter\\input pgfkeys.code.tex\n\\input fk.tex\n\\pgfkeys{/fk/n=7}\n";
+    let document = directory.join("doc.tex");
+    std::fs::write(&document, source).unwrap();
+    let cfg = Config { load: Load { inputs: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(source, Some(&document), &cfg);
+    let keys = satex::queries::query::stored_keys(&analysis, Some("/fk"));
+    let row = |key: &str| keys.iter().find(|r| r["key"] == key).unwrap_or_else(|| panic!("{key} missing: {keys:?}"));
+    for (key, line) in [("/fk/n", 2), ("/fk/t", 3)] {
+        assert_eq!(row(key)["defined"]["file"], "fk.tex", "{key}: {:?}", row(key));
+        assert_eq!(row(key)["defined"]["line"], line, "{key}");
+    }
+    assert_eq!(row("/fk/n")["initial"], "5");
+    assert_eq!(row("/fk/n")["value"], "7");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// A switch nothing in the run was seen to depend on still answers `controls` by any spelling of its
+/// name (`my@x`, `ifmy@x`, `\ifmy@x`) with its value, as `controls` without a name lists it. Pins
+/// `controls Gin@draft` and `controls if@twoside` answering no rows while the list showed the switch.
+#[test]
+fn a_named_switch_answers_controls_by_any_spelling() {
+    let analysis = analyze_kernel("\\makeatletter\\newif\\ifmy@x \\my@xtrue\n");
+    for name in ["my@x", "ifmy@x", "\\ifmy@x"] {
+        let rows = satex::queries::query::controls_of(&analysis, &[name.to_string()], false);
+        let row = rows.iter().find(|r| r["tag"] == "switch").unwrap_or_else(|| panic!("{name}: {rows:?}"));
+        assert_eq!(row["value"], "true", "{name}");
+    }
+}
+
+/// The value `controls` gives a switch is the one after `\ProcessOptions` on this run: the options given
+/// flip their switches, the others keep the package's initial value. pdflatex prints `TFT` for
+/// `\ifflip@utf`, `\ifflip@color`, `\ifflip@keep` with `[utf8,nocolor]`.
+#[test]
+fn switch_values_follow_the_options_given() {
+    let directory = crate::support::tmp_root().join(format!("satex-flip-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("flip.sty"),
+        "\\newif\\ifflip@utf \\flip@utffalse\n\\newif\\ifflip@color \\flip@colortrue\n\\newif\\ifflip@keep \\flip@keeptrue\n\
+         \\DeclareOption{utf8}{\\flip@utftrue}\n\\DeclareOption{nocolor}{\\flip@colorfalse}\n\\DeclareOption{nokeep}{\\flip@keepfalse}\n\
+         \\ProcessOptions\n",
+    )
+    .unwrap();
+    let source = "\\documentclass{article}\n\\usepackage[utf8,nocolor]{flip}\n\\begin{document}x\\end{document}\n";
+    let document = directory.join("doc.tex");
+    std::fs::write(&document, source).unwrap();
+    let cfg = Config {
+        load: Load { packages: true, format: true, ..Default::default() },
+        texmf: Texmf { kpsewhich: true, ..Default::default() },
+        ..bare()
+    };
+    let analysis = Machine::analyze(source, Some(&document), &cfg);
+    let rows = satex::queries::query::controls_of(&analysis, &[], true);
+    let value = |name: &str| {
+        let row = rows.iter().find(|r| r["tag"] == "switch" && r["name"] == name);
+        row.unwrap_or_else(|| panic!("{name} missing"))["value"].as_str().unwrap().to_string()
+    };
+    assert_eq!([value("\\ifflip@utf"), value("\\ifflip@color"), value("\\ifflip@keep")], ["true", "false", "true"]);
+    let _ = std::fs::remove_dir_all(&directory);
+}

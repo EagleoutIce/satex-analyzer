@@ -10,7 +10,7 @@ use serde_json::{Value as Json, json};
 use crate::analysis::footprint::writable;
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::{Meaning, Sym};
-use crate::queries::query::{Record, defined_at, stored_keys};
+use crate::queries::query::{Record, all_keys, defined_at};
 
 /// One row: the name, its kind, the files that define it (the one to load first) and its documentation.
 #[derive(Default)]
@@ -95,14 +95,16 @@ pub fn library(analysis: &Analysis) -> Vec<Record> {
     document(analysis, roots, &mut rows);
     let mut out: Vec<Record> = rows.into_iter().map(|(name, row)| record(&name, row)).collect();
     // the run's keys, by path: `/tikz/draw`, `/pingu/hat`
-    let mut keys: Vec<Record> = stored_keys(analysis, None)
+    let mut keys: Vec<Record> = all_keys(analysis, None)
         .into_iter()
         .filter_map(|k| {
             let path = k.get("key")?.as_str()?;
-            if path.contains('@') || path.split('/').any(|p| p.starts_with('.')) {
+            if k.get("internal") == Some(&Json::Bool(true)) || k.contains_key("value_of") {
                 return None;
             }
-            let file = k.get("file").and_then(Json::as_str).map(file_name).unwrap_or_default();
+            // the file that declared the key (a TikZ library), else the call that asked for it
+            let at = k.get("defined").unwrap_or(&Json::Null);
+            let file = at.get("file").or(k.get("file")).and_then(Json::as_str).map(file_name).unwrap_or_default();
             Some(record(path, Row { kind: "key", files: vec![file], doc: None }))
         })
         .collect();

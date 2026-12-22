@@ -61,7 +61,7 @@ pub fn run(
     };
     match (query, text, for_) {
         (Query::Produces, Some(text), _) => return kept(query::produces(context.analysis, context.source, text)),
-        (Query::Pgfkeys, ..) => return kept(query::pgfkeys(context.analysis, prefix)),
+        (Query::Pgfkeys, ..) => return kept(query::all_keys(context.analysis, prefix)),
         (Query::Options, _, Some(for_)) => return kept(query::options(context.analysis, for_)),
         _ => {}
     }
@@ -493,7 +493,7 @@ fn answer(analysis: &crate::analysis::machine::Analysis, source: &str, entry: &J
             Some(text) => query::produces(analysis, source, text),
             None => return error("`produces` needs `text`".into()),
         },
-        "pgfkeys" => query::pgfkeys(analysis, entry.get("prefix").and_then(Json::as_str)),
+        "pgfkeys" => query::all_keys(analysis, entry.get("prefix").and_then(Json::as_str)),
         "providers" => query::providers(analysis, &strings("names")),
         "docs" => query::docs(analysis),
         other => match Query::parse(other) {
