@@ -846,6 +846,7 @@ impl<'a> Machine<'a> {
                 if self.building.as_ref().is_some_and(|(file, ..)| *file == mouth.file) {
                     self.building = None;
                 }
+                self.watch_end(mouth.file);
             }
         }
     }

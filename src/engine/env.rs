@@ -253,6 +253,12 @@ pub struct Env {
     /// While a package cache is captured: every slot read, as a bit set.
     tracking: std::cell::Cell<bool>,
     reads: std::cell::RefCell<Reads>,
+    /// Whether a read or write is noted at all: by `tracking`, or for a load's footprint (`watch`).
+    noting: std::cell::Cell<bool>,
+    /// The loads being read, innermost last ([`Env::watch_begin`]). Clones share them, so a path
+    /// rewound keeps what it read.
+    #[serde(skip)]
+    watch: Rc<std::cell::RefCell<Vec<Watch>>>,
     /// Which logs run: the bits of [`Row::seen`] that count.
     #[serde(default, serialize_with = "names_half")]
     logs: std::cell::Cell<u64>,
@@ -720,8 +726,106 @@ pub enum ReadKind {
 }
 
 impl ReadKind {
-    fn bit(self) -> u8 {
+    pub const fn bit(self) -> u8 {
         1 << self as u8
+    }
+
+    /// Whether a load that wrote the parts `written` of a name reads this part as its own.
+    /// Every part but the value is a view of the meaning.
+    fn covered(self, written: u8) -> bool {
+        match self {
+            ReadKind::Value => written & ReadKind::Value.bit() != 0,
+            _ => written & ReadKind::Meaning.bit() != 0,
+        }
+    }
+}
+
+/// The parts of a name that are views of its meaning ([`ReadKind::covered`]).
+const MEANING_PARTS: u8 = !ReadKind::Value.bit();
+
+/// What one load read and wrote ([`Env::watch_begin`]): the parts ([`ReadKind::bit`]) per name.
+#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Touched {
+    /// Read while the load had not written them for good.
+    pub reads: Vec<(Sym, u8)>,
+    pub writes: Vec<(Sym, u8)>,
+    /// The parts of `writes` written for good: they hide the load's later reads.
+    #[serde(default)]
+    pub kept: Vec<(Sym, u8)>,
+}
+
+impl Touched {
+    pub fn is_empty(&self) -> bool {
+        self.reads.is_empty() && self.writes.is_empty()
+    }
+
+    /// Both, each list sorted by name.
+    pub fn add(&mut self, more: &Touched) {
+        let merged = |a: &[(Sym, u8)], b: &[(Sym, u8)]| {
+            let mut all: std::collections::BTreeMap<Sym, u8> = a.iter().copied().collect();
+            b.iter().for_each(|(sym, bits)| *all.entry(*sym).or_insert(0) |= bits);
+            all.into_iter().collect::<Vec<_>>()
+        };
+        if !more.reads.is_empty() {
+            self.reads = merged(&self.reads, &more.reads);
+        }
+        if !more.writes.is_empty() {
+            self.writes = merged(&self.writes, &more.writes);
+        }
+        if !more.kept.is_empty() {
+            self.kept = merged(&self.kept, &more.kept);
+        }
+    }
+}
+
+#[derive(Default, Clone)]
+struct Watch {
+    /// Since the last [`Env::watch_take`].
+    read: LookupMap<u32, u8>,
+    wrote: LookupMap<u32, u8>,
+    /// Parts written for good since the load began: outside every group and path, or globally.
+    kept: LookupMap<u32, u8>,
+    /// Those of `kept` since the last take.
+    held: LookupMap<u32, u8>,
+    /// Nothing is noted: a cache is serving the load, and its own reads and writes are not the load's.
+    quiet: bool,
+    /// Read parts a `\csname` added that a whole overwrite makes moot, as the recording's.
+    moot: LookupMap<u32, u8>,
+}
+
+impl Watch {
+    fn reads(&mut self, sym: u32, bits: u8) {
+        if self.quiet {
+            return;
+        }
+        self.moot.remove(&sym);
+        let kept = self.kept.get(&sym).copied().unwrap_or(0);
+        let own = if kept & ReadKind::Meaning.bit() != 0 { MEANING_PARTS } else { 0 } | kept & ReadKind::Value.bit();
+        if bits & !own != 0 {
+            *self.read.entry(sym).or_insert(0) |= bits & !own;
+        }
+    }
+
+    fn writes(&mut self, sym: u32, bits: u8, kept: bool) {
+        if self.quiet {
+            return;
+        }
+        *self.wrote.entry(sym).or_insert(0) |= bits;
+        if kept {
+            *self.kept.entry(sym).or_insert(0) |= bits;
+            *self.held.entry(sym).or_insert(0) |= bits;
+        }
+    }
+
+    fn take(&mut self) -> Touched {
+        self.moot.clear();
+        let sorted = |map: &mut LookupMap<u32, u8>| {
+            let taken = std::mem::take(map).into_iter().filter(|(_, bits)| *bits != 0);
+            let mut out: Vec<(Sym, u8)> = taken.map(|(sym, bits)| (Sym(sym), bits)).collect();
+            out.sort();
+            out
+        };
+        Touched { reads: sorted(&mut self.read), writes: sorted(&mut self.wrote), kept: sorted(&mut self.held) }
     }
 }
 
@@ -1141,7 +1245,7 @@ impl Env {
     /// The whole binding: its meaning and its value.
     pub fn get(&self, sym: Sym) -> Option<&Binding> {
         self.log_read(sym);
-        if self.tracking.get() {
+        if self.noting.get() {
             self.note_read(sym, ReadKind::Meaning);
             self.note_read(sym, ReadKind::Value);
         }
@@ -1200,6 +1304,21 @@ impl Env {
     /// Records a read of `kind` of `sym`, unless the load already overwrote that part.
     #[cold]
     pub fn note_read(&self, sym: Sym, kind: ReadKind) {
+        if !self.noting.get() || self.reads.borrow().paused {
+            return;
+        }
+        if let Some(watch) = self.watch.borrow_mut().last_mut() {
+            // The meaning of an undefined name says only that it is undefined.
+            let undefined = || self.peek(sym.0).is_none_or(|b| matches!(b.meaning, Meaning::Undefined));
+            let kind = if kind != ReadKind::Value && undefined() { ReadKind::Defined } else { kind };
+            watch.reads(sym.0, kind.bit());
+        }
+        self.note_seen(sym, kind);
+    }
+
+    /// A read the analysis makes for itself, which TeX's code does not make: a recording keys on
+    /// it, a load's footprint does not hold it.
+    fn note_seen(&self, sym: Sym, kind: ReadKind) {
         if !self.tracking.get() {
             return;
         }
@@ -1224,21 +1343,23 @@ impl Env {
             kind => kind,
         };
         let written = reads.written.get(&sym.0).copied().unwrap_or(0);
-        let covered = match kind {
-            ReadKind::Kept | ReadKind::Defined | ReadKind::Skip | ReadKind::Defs | ReadKind::Shape => {
-                written & ReadKind::Meaning.bit() != 0
-            }
-            ReadKind::Meaning | ReadKind::Copy => {
-                written & ReadKind::Meaning.bit() != 0 && !reads.carrying.contains(&sym.0)
-            }
-            kind => written & kind.bit() != 0,
-        };
+        let covered = kind.covered(written)
+            && !(matches!(kind, ReadKind::Meaning | ReadKind::Copy) && reads.carrying.contains(&sym.0));
         if !covered {
             *reads.read.entry(sym.0).or_insert(0) |= kind.bit();
         }
     }
 
     fn drop_moot(&self, sym: u32) {
+        if !self.noting.get() {
+            return;
+        }
+        if let Some(watch) = self.watch.borrow_mut().last_mut()
+            && let Some(bits) = watch.moot.remove(&sym)
+            && let Some(read) = watch.read.get_mut(&sym)
+        {
+            *read &= !bits;
+        }
         if !self.tracking.get() {
             return;
         }
@@ -1252,18 +1373,28 @@ impl Env {
         }
     }
 
-    /// The parts of `sym` read so far, for [`Env::moot_reads`].
-    pub fn read_parts(&self, sym: Sym) -> u8 {
-        if !self.tracking.get() {
-            return 0;
+    /// The parts of `sym` read so far, for [`Env::moot_reads`]: by the recording, by the load watched.
+    pub fn read_parts(&self, sym: Sym) -> (u8, u8) {
+        if !self.noting.get() {
+            return (0, 0);
         }
-        self.reads.borrow().read.get(&sym.0).copied().unwrap_or(0)
+        let watched = self.watch.borrow().last().and_then(|w| w.read.get(&sym.0).copied()).unwrap_or(0);
+        (self.reads.borrow().read.get(&sym.0).copied().unwrap_or(0), watched)
     }
 
     /// Drops the parts of `sym` read since `before` ([`Env::read_parts`]) if its meaning is
     /// overwritten for good (globally or outside every group) before any read.
-    pub fn moot_reads(&self, sym: Sym, before: u8) {
-        if !self.tracking.get() || self.paths > 0 {
+    pub fn moot_reads(&self, sym: Sym, (before, watched): (u8, u8)) {
+        if !self.noting.get() || self.paths > 0 {
+            return;
+        }
+        if let Some(watch) = self.watch.borrow_mut().last_mut() {
+            let added = watch.read.get(&sym.0).copied().unwrap_or(0) & !watched;
+            if added != 0 {
+                watch.moot.insert(sym.0, added);
+            }
+        }
+        if !self.tracking.get() {
             return;
         }
         let mut reads = self.reads.borrow_mut();
@@ -1274,6 +1405,12 @@ impl Env {
     }
 
     fn note_write(&self, sym: u32, bits: u8) {
+        if !self.noting.get() {
+            return;
+        }
+        if let Some(watch) = self.watch.borrow_mut().last_mut() {
+            watch.writes(sym, bits, self.paths == 0 && self.marks.is_empty());
+        }
         if !self.tracking.get() {
             return;
         }
@@ -1530,6 +1667,7 @@ impl Env {
     /// Stop recording and forget what was recorded.
     pub fn end_tracking(&self) {
         self.tracking.set(false);
+        self.noting.set(!self.watch.borrow().is_empty());
         *self.reads.borrow_mut() = Reads::default();
     }
 
@@ -1694,7 +1832,7 @@ impl Env {
             self.kind_touched.note(sym as usize);
             self.memo_log_kind(sym);
         }
-        if self.tracking.get() {
+        if self.noting.get() {
             for (sym, value) in memo.clone() {
                 self.note_read(Sym(sym), ReadKind::Meaning);
                 if value {
@@ -1998,7 +2136,75 @@ impl Env {
     }
 
     pub fn track_reads(&self, on: bool) -> bool {
+        self.noting.set(on || !self.watch.borrow().is_empty());
         self.tracking.replace(on)
+    }
+
+    /// Nothing is noted until [`Env::resume_noting`] takes what this returns.
+    pub fn stop_noting(&self) -> (bool, bool) {
+        (self.tracking.replace(false), self.noting.replace(false))
+    }
+
+    pub fn resume_noting(&self, (tracking, noting): (bool, bool)) {
+        self.tracking.set(tracking);
+        self.noting.set(noting);
+    }
+
+    /// A load begins: its reads and writes are noted apart from those of the load around it.
+    pub fn watch_begin(&self) {
+        self.watch.borrow_mut().push(Watch::default());
+        self.noting.set(true);
+    }
+
+    /// What the innermost load read and wrote since the last call.
+    pub fn watch_take(&self) -> Touched {
+        self.watch.borrow_mut().last_mut().map(Watch::take).unwrap_or_default()
+    }
+
+    /// The innermost load did `touched` too, in this order: a stretch a cache served, or a load inside it.
+    pub fn watch_add(&self, touched: &Touched) {
+        let mut watch = self.watch.borrow_mut();
+        let Some(watch) = watch.last_mut() else { return };
+        let quiet = std::mem::replace(&mut watch.quiet, false);
+        touched.reads.iter().for_each(|(sym, bits)| watch.reads(sym.0, *bits));
+        touched.writes.iter().for_each(|(sym, bits)| watch.writes(sym.0, *bits, false));
+        touched.kept.iter().for_each(|(sym, bits)| watch.writes(sym.0, *bits, true));
+        watch.quiet = quiet;
+    }
+
+    /// Whether the innermost load notes nothing from here ([`Env::watch_add`] aside): what serves
+    /// it from a cache is no read or write of its own. Returns what held before.
+    pub fn watch_quiet(&self, on: bool) -> bool {
+        self.watch.borrow_mut().last_mut().is_some_and(|watch| std::mem::replace(&mut watch.quiet, on))
+    }
+
+    /// The innermost load ended: what is left of it since the last take.
+    pub fn watch_end(&self) -> Touched {
+        let left = self.watch.borrow_mut().pop().map(|mut w| w.take()).unwrap_or_default();
+        self.noting.set(self.tracking.get() || !self.watch.borrow().is_empty());
+        left
+    }
+
+    /// A copy of the run reads on by itself: its loads are its own from here.
+    pub fn watch_apart(&mut self) {
+        let own = self.watch.borrow().clone();
+        self.watch = Rc::new(own.into());
+    }
+
+    /// No load is watched any more.
+    pub fn watch_reset(&mut self) {
+        self.watch = Rc::default();
+        self.noting.set(self.tracking.get());
+    }
+
+    /// How many loads are watched.
+    pub fn watching(&self) -> usize {
+        self.watch.borrow().len()
+    }
+
+    /// Whether the name is defined, as [`Env::is_defined`] says it, noted by no load as read.
+    pub fn defined_unread(&self, sym: Sym) -> bool {
+        !matches!(self.slot_kind(sym).map(|b| &b.meaning), None | Some(Meaning::Undefined))
     }
 
     #[inline]
@@ -2013,7 +2219,7 @@ impl Env {
     #[inline]
     pub fn read_meaning(&self, sym: Sym) -> Option<&Binding> {
         self.log_meaning_read(sym);
-        if self.tracking.get() {
+        if self.noting.get() {
             self.note_read(sym, ReadKind::Meaning);
         }
         self.peek(sym.0)
@@ -2022,16 +2228,14 @@ impl Env {
     /// The meaning as the analysis watches it, not as TeX code reads it. Kept call effects depend on it.
     pub fn observed_meaning(&self, sym: Sym) -> Meaning {
         self.memo_read(sym.0, false);
-        if self.tracking.get() {
-            self.note_read(sym, ReadKind::Meaning);
-        }
+        self.note_seen(sym, ReadKind::Meaning);
         self.peek(sym.0).map_or(Meaning::Undefined, |b| b.meaning.clone())
     }
 
     /// The meaning, for a reader that only tells macros from other meanings. A macro's text is not read.
     pub fn shape(&self, sym: Sym) -> Meaning {
         self.log_meaning_read(sym);
-        if self.tracking.get() {
+        if self.noting.get() {
             self.note_read(sym, ReadKind::Shape);
         }
         self.peek(sym.0).map_or(Meaning::Undefined, |b| b.meaning.clone())
@@ -2046,7 +2250,7 @@ impl Env {
 
     /// The primitive, as skipped text sees it: only whether it is a conditional, `\else`, `\or` or `\fi` is read.
     pub fn skip_prim(&self, sym: Sym) -> Option<crate::engine::builtins::Primitive> {
-        if self.tracking.get() {
+        if self.noting.get() {
             self.note_read(sym, ReadKind::Skip);
         }
         self.kind_touched.note(sym.0 as usize);
@@ -2076,18 +2280,18 @@ impl Env {
 
     /// The definition sites. Reading them matters only when something depends on whether there are any.
     pub fn defs(&self, sym: Sym) -> Defs {
-        if self.tracking.get() {
+        if self.noting.get() {
             self.note_read(sym, ReadKind::Defs);
         }
         self.slot(sym).map(|b| Defs::from_slice(&b.defs)).unwrap_or_default()
     }
 
     pub fn is_defined(&self, sym: Sym) -> bool {
-        if self.tracking.get() {
+        if self.noting.get() {
             self.note_read(sym, ReadKind::Defined);
         }
         // Its kind says whether it is defined.
-        !matches!(self.slot_kind(sym).map(|b| &b.meaning), None | Some(Meaning::Undefined))
+        self.defined_unread(sym)
     }
 
     /// Whether `sym` is defined on every path. A join that left it undefined on one path, or whose
@@ -2338,6 +2542,12 @@ impl Env {
                 self.memo.get_mut().globals.push(sym.0);
             }
             self.note_write(sym.0, writes);
+            if self.noting.get()
+                && self.paths == 0
+                && let Some(watch) = self.watch.borrow_mut().last_mut()
+            {
+                watch.writes(sym.0, writes, true);
+            }
             binding.global = true;
             self.level[i] = 0;
             self.slots[i] = Some(binding);
@@ -2376,7 +2586,7 @@ impl Env {
     #[inline]
     pub fn read_value(&self, sym: Sym) -> Option<&Binding> {
         self.log_read(sym);
-        if self.tracking.get() {
+        if self.noting.get() {
             self.note_read(sym, ReadKind::Value);
         }
         self.slot_again(sym)
@@ -2385,7 +2595,7 @@ impl Env {
     /// The abstract number a register holds: exact when known, `None` if not a number.
     pub fn num(&self, sym: Sym) -> Option<(crate::engine::value::Quantity, crate::engine::value::Num)> {
         self.log_read(sym);
-        if self.tracking.get() {
+        if self.noting.get() {
             self.note_read(sym, ReadKind::Value);
         }
         self.slot_again(sym)?.value.num()
@@ -2410,7 +2620,7 @@ impl Env {
     pub fn set_value(&mut self, sym: Sym, value: Value, global: bool) {
         self.effective += 1;
         self.slot_changes += 1;
-        if self.tracking.get() {
+        if self.noting.get() {
             self.note_read(sym, ReadKind::Kept);
         }
         self.memo_read(sym.0, false);

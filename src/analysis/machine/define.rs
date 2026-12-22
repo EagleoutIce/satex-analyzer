@@ -62,12 +62,6 @@ impl<'a> Machine<'a> {
             }
         }
 
-        // `\renewcommand` and friends test that the name exists (latex.ltx, `\@ifundefined`), so they read the definition they replace. `\def` and `\newcommand` do not.
-        if mode == DefMode::Renew {
-            let defs = self.env.link_defs(name);
-            self.link_reads(node, name, &defs);
-        }
-
         let certain = self.def_certain(mac.as_deref());
         let environment = (&*spelled == "@currenvir").then(|| crate::analysis::observe::current_environment(self));
         // One of several names was defined: each may now mean it, as may each name typed text lists.

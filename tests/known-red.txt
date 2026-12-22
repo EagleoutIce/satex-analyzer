@@ -8,6 +8,9 @@
 # One or two comment lines per entry: owner, root guess, MWE. S = target/scratch.
 
 # == precision ==
+# pa (footprint agent 2026-12-22): a call replayed from its summary (Env::replay_reads) notes every read as a read of the text and no test,
+# so a footprint is coarser where a summary stood for the call. Root: the summary keeps no read parts. MWE the test, design in S/gen1222/pa/memo-parts.txt.
+footprint::a_run_without_a_package_cache_gives_the_same_footprint
 # main (testdef agent 2026-12-11): an arm that fires the output routine waits at its end (passed(): at_output) until the other arm ends the document,
 # so the rest runs per arm. Releasing the wait joins page-builder states unsoundly (label page {2}, truth 1|2). MWE S/r1211/testdef/t2.tex, rejected-release-output-wait.patch.
 join::a_path_waiting_at_an_output_routines_end_joins_the_one_that_passed

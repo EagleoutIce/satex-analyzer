@@ -39,7 +39,7 @@ use crate::analysis::facts::{
 use crate::analysis::graph::{CallEvent, ControlDep, EdgeKind, Vertex, VertexTag};
 use crate::caches::format::{Digest, SEVERITIES, leak};
 use crate::engine::builtins::{DefMode, LoadKind, OccKind};
-use crate::engine::env::{Amb, Binding, Expr, Guard, Hole, NodeId, ReadKind, Src};
+use crate::engine::env::{Amb, Binding, Expr, Guard, Hole, NodeId, ReadKind, Src, Touched};
 use crate::engine::tex::codec::{self, Mode, Packed, Packer, Unpacker};
 use crate::engine::tex::{
     CatcodeTable, EndLineChar, FileId, LineMark, MacroDef, Meaning, Mouth, RegKind, Span, Sym, Texts, Token,
@@ -834,6 +834,9 @@ struct Effect {
     /// Nested loads served whole inside the segment: name and cache, said
     /// `cached` again where the segment is replayed.
     children: Vec<(String, String)>,
+    /// What the load read and wrote in the segment, and each load that ended in it, by a place
+    /// in its file ([`crate::analysis::facts::Facts::touched`]).
+    touched: (Touched, Vec<(Span, Touched)>),
 }
 
 /// An [`Effect`] with its bulk lists cut into chunks, so a replay decodes them in parallel.
@@ -1217,6 +1220,7 @@ struct Marks {
     items: usize,
     label_counters: usize,
     skips: usize,
+    touched: usize,
     quantities: usize,
     text: usize,
     ends: [usize; 4],
@@ -1924,6 +1928,7 @@ impl Machine<'_> {
         let crate::analysis::facts::Facts {
             // Stored by [`Machine::encode_segment`] itself, or logged with the recording.
             defs: _,
+            touched: _,
             expansions: _,
             loads: _,
             occurrences,
@@ -2358,6 +2363,7 @@ impl Machine<'_> {
             command_text: _,
             // Used at next step, never across load.
             cacheable_load: _,
+            watched: _,
             served_inside: _,
             building: _,
             par_kept: _,
@@ -2544,9 +2550,9 @@ impl Machine<'_> {
 
     /// `f` with reads not tracked at all ([`Env::track_reads`]).
     pub(crate) fn untracked<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let tracking = self.env.track_reads(false);
+        let noting = self.env.stop_noting();
         let r = f(self);
-        self.env.track_reads(tracking);
+        self.env.resume_noting(noting);
         r
     }
 
@@ -2722,6 +2728,16 @@ impl Machine<'_> {
     /// (first those that resume on `resume`), then record the rest. Where
     /// the file stands now, if anything was installed.
     fn replay_from(&mut self, load: Suspended, resume: Option<u32>, lines: u64) -> Option<(LineMark, bool)> {
+        // Serving runs none of the load's code: its footprint gets what the segments hand back, and
+        // nothing of what the cache reads to choose them or writes to install them.
+        self.watch_flush();
+        let quiet = self.env.watch_quiet(true);
+        let end = self.replay_chain(load, resume, lines);
+        self.env.watch_quiet(quiet);
+        end
+    }
+
+    fn replay_chain(&mut self, load: Suspended, resume: Option<u32>, lines: u64) -> Option<(LineMark, bool)> {
         let Suspended {
             file: id,
             frame,
@@ -3336,6 +3352,10 @@ impl Machine<'_> {
         // Segment's files registered above (in order read); unread files stay unread.
         let files = self.lookup_files(&node.paths);
         let mut st = decode_effect(&node.effect, &syms, &files, moved).ok_or(("a segment cannot be decoded", false))?;
+        // What the segment's read noted is the load's; what installs it is not ([`Machine::replay_from`]).
+        self.env.watch_add(&st.touched.0);
+        self.watch_flush();
+        self.out.facts.touched.extend(std::mem::take(&mut st.touched.1).into_iter().map(|(at, t)| (at.file, t)));
         // A segment over nested loads served whole ends them as their reads did.
         if !st.children.is_empty() {
             self.leave_load();
@@ -4132,6 +4152,7 @@ impl Machine<'_> {
             items: self.out.facts.items.len(),
             label_counters: self.out.facts.label_counters.len(),
             skips: self.out.facts.skips.len(),
+            touched: self.out.facts.touched.len(),
             quantities: self.out.facts.quantities.len(),
             text: self.out.facts.text.len() + self.out.facts.text.marks(),
             ends: ends(&self.out.facts.text),
@@ -4144,6 +4165,7 @@ impl Machine<'_> {
         // Counted as vertices made: a rerun makes the last run's out of their numbers' order.
         let seg_vertices = NodeId::at(self.out.graph.made());
         let seg_call = self.call_shape.as_deref().map(|(sym, span, ..)| (*sym, *span));
+        self.watch_flush();
         let _ = self.env.take_read_marks();
         let dirty = self.env.take_dirty();
         self.env.begin_segment();
@@ -4204,7 +4226,7 @@ impl Machine<'_> {
         if self.package_capture.is_some() && !self.env.meaning_written(name) {
             return (defined, true);
         }
-        (self.env.is_defined(name) && defined, false)
+        (self.env.defined_unread(name) && defined, false)
     }
 
     /// Texts copied into `meaning`, where old text goes (so replay can re-make the definition).
@@ -4461,7 +4483,7 @@ impl Machine<'_> {
         if index == crate::engine::tex::UNNUMBERED {
             return;
         }
-        let tracking = self.env.track_reads(false);
+        let noting = self.env.stop_noting();
         let mut holders: Vec<u8> = Vec::new();
         for (counter, before) in &rec.before.counters {
             if !allocates(*counter).contains(&kind) {
@@ -4472,7 +4494,7 @@ impl Machine<'_> {
                 holders.push(*counter);
             }
         }
-        self.env.track_reads(tracking);
+        self.env.resume_noting(noting);
         // Multiple holders: the first to hand out this kind is the primary.
         if holders.len() > 1
             && let Some(primary) = holders.iter().copied().find(|c| allocates(*c).first() == Some(&kind))
@@ -4698,6 +4720,7 @@ impl Machine<'_> {
 
     /// Segment from last checkpoint to `mark`, encoded against its own tables.
     fn encode_segment(&mut self, mark: LineMark) -> Option<Node<'static>> {
+        let touched = self.watch_flush();
         let roots = self.cache_roots();
         let dirty = self.env.take_dirty();
         self.pin_stray_ambient(&dirty);
@@ -5185,6 +5208,8 @@ impl Machine<'_> {
             });
             i += 1;
         }
+        let ended = self.out.facts.touched[m.touched..].iter();
+        let ended = ended.map(|(file, t)| (Span { file: *file, line: 0, col: 0 }, t.clone())).collect();
         let effect = Effect {
             names: self.out.interner.touches()[m.names..].to_vec(),
             files: self.out.files[m.files..]
@@ -5243,6 +5268,7 @@ impl Machine<'_> {
             lists: lists.clone(),
             carried: self.carried.delta(&before.carried),
             children: rec.log.children[m.children..].to_vec(),
+            touched: (touched, ended),
         };
 
         // Reads against initial state (allocation counters are no dependencies; replay uses its own).

@@ -10,10 +10,10 @@ use crate::project::config::Engine;
 
 named_enum! {
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
+    /// `New`: an allocation (`\newcount`). What a definition knew of its name is no mode of the
+    /// defining command: the run notes it ([`crate::analysis::footprint::Guard`]).
     pub enum DefMode {
         New => "new",
-        Renew => "renew",
-        Provide => "provide",
         Declare => "declare",
     }
 }

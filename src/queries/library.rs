@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value as Json, json};
 
+use crate::analysis::footprint::writable;
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::{Meaning, Sym};
 use crate::queries::query::{Record, defined_at, stored_keys};
@@ -22,21 +23,12 @@ struct Row {
 /// How many of a name's defining files a row lists.
 const FILES: usize = 4;
 
-/// Whether a name is one a document or a package author writes: no `@` internals, no expl3 `__` privates,
-/// no name with spaces or other characters only `\csname` reaches.
-fn public(name: &str) -> bool {
-    !name.is_empty()
-        && !name.contains(['@', ' '])
-        && !name.contains("__")
-        && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '*'))
-}
-
 /// The library index: a record per name and key ([`Row`]), names before keys, each sorted.
 pub fn library(analysis: &Analysis) -> Vec<Record> {
     let roots = &analysis.distribution.roots;
     let mut rows: BTreeMap<String, Row> = BTreeMap::new();
     if let Some(exports) = crate::linter::shared::exports(analysis) {
-        for (name, files) in exports.every().filter(|(n, _)| public(n)) {
+        for (name, files) in exports.every().filter(|(n, _)| writable(n)) {
             // the package to load first, then the others that define it (a class's `\chapter`, a shim's copy)
             let first = exports.package_for(name).map(|p| format!("{p}.sty"));
             let mut all: Vec<String> = first.into_iter().collect();
@@ -55,7 +47,7 @@ pub fn library(analysis: &Analysis) -> Vec<Record> {
     for index in 0..analysis.interner.len() as u32 {
         let sym = Sym(index);
         let name = analysis.interner.name(sym);
-        if !public(name) || !analysis.env.is_defined(sym) {
+        if !writable(name) || !analysis.env.is_defined(sym) {
             continue;
         }
         let meaning = analysis.env.meaning(sym);
@@ -196,7 +188,9 @@ mod tests {
     /// Pins `\@title` or `\__tl_tmp:w` offered by the search.
     #[test]
     fn only_public_names() {
-        assert!(public("section") && public("tl_set:Nn") && public("l_tmpa_tl") && public("FancyQrLoad"));
-        assert!(!public("@title") && !public("__tl_tmp:w") && !public("pgfk@/tikz/x") && !public("key code > x"));
+        assert!(writable("section") && writable("tl_set:Nn") && writable("l_tmpa_tl") && writable("FancyQrLoad"));
+        assert!(
+            !writable("@title") && !writable("__tl_tmp:w") && !writable("pgfk@/tikz/x") && !writable("key code > x")
+        );
     }
 }

@@ -1,0 +1,25 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{fpwrites}[2026/01/01 v0.1 footprint fixture]
+\DeclareOption{loud}{\def\fpwloud{1}}
+\ProcessOptions\relax
+\def\fpwblind{blind}
+\newcommand\fpwnew{new}
+\providecommand\fpwprovide{provide}
+\let\fpwold\textbf
+\def\textbf#1{\fpwold{[#1]}}
+\newcount\fpwcount
+\fpwcount=3
+\parindent=0pt
+\ifdim\parskip>0pt \def\fpwskip{}\fi
+\AtBeginDocument{\def\fpwlater{\fpwhelper}}
+\AddToHook{cmd/footnote/before}{\fpwhooked}
+\def\fpwbody{\fpwundefinedhelper\textit{x}}
+\newcommand\fpwa{a}
+\newcommand\fpwb{b}
+\newcommand\fpwc{c}
+\newcommand\fpwd{d}
+\newcommand\fpwe{e}
+\newcommand\fpwf{f}
+\newcommand\fpwg{g}
+\newcommand\fpwh{h}
+\endinput

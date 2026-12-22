@@ -349,6 +349,7 @@ impl<'a> Machine<'a> {
             scanning: 0,
             scan_undecided: false,
             cacheable_load: None,
+            watched: Vec::new(),
             served_inside: None,
             building: None,
             par_kept: false,

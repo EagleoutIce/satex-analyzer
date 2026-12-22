@@ -335,7 +335,7 @@ impl Machine<'_> {
         // tex.web § 1224: the name means \relax while the number is scanned. Only a macro or an undefined name
         // reads differently, and an unknown meaning already covers \relax.
         self.redefines_hint = Some((name, self.redefines(name)));
-        if matches!(self.env.meaning(name), Meaning::Macro(_) | Meaning::Undefined) {
+        if matches!(self.env.observed_meaning(name), Meaning::Macro(_) | Meaning::Undefined) {
             let relax = crate::engine::env::Binding::builtin(Meaning::Primitive(Primitive::Relax));
             self.env.set(name, relax, self.prefixes.global);
         }

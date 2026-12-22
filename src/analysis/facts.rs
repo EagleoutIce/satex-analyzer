@@ -858,6 +858,10 @@ impl Placed for Occurrence {
 pub struct Facts {
     #[serde(with = "crate::fixed::flat")]
     pub defs: crate::fixed::Chunked<Definition>,
+    /// What each package or class file read and wrote while it was loaded, in the order they ended
+    /// ([`crate::analysis::footprint`]). A file loaded inside another has its own row, before it.
+    #[serde(default)]
+    pub touched: Vec<(crate::engine::tex::FileId, crate::engine::env::Touched)>,
     /// The files `\write` handed lines to, as `\openout` named them.
     pub written_files: std::collections::BTreeSet<String>,
     /// The files `\openin` or `\pdffilesize` looked for and did not find: what an installation that has them would read.

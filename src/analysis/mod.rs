@@ -2,6 +2,7 @@
 pub mod alloc_sites;
 pub mod budget;
 pub mod facts;
+pub mod footprint;
 pub mod graph;
 pub mod machine;
 pub mod observe;

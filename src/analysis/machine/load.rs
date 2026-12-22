@@ -92,7 +92,11 @@ impl<'a> Machine<'a> {
     /// `\input` has named a file: read it next. latex.ltx loads packages and classes this way too,
     /// with `\@currname`, `\@currext` and `\opt@⟨name⟩.⟨ext⟩` (ltclass.dtx).
     pub fn load(&mut self, name: &str, kind: LoadKind, span: Span, options: Vec<String>, required: Option<String>) {
-        let copy = self.rehearsable().then(|| Box::new(self.clone()));
+        let mut copy = self.rehearsable().then(|| Box::new(self.clone()));
+        // The copy reads on by itself: what it notes is its own.
+        if let Some(copy) = &mut copy {
+            copy.env.watch_apart();
+        }
         let asked = copy.is_some().then(|| (name.to_string(), kind, span, options.clone(), required.clone()));
         self.load_file(name, kind, span, options, required);
         if let (Some(copy), Some(asked)) = (copy, asked) {
@@ -326,6 +330,9 @@ impl<'a> Machine<'a> {
         // An `\endinput` still waiting on the opening line belongs to this file now (tex.web § 362),
         // so the file ends after its first line. The package cache replays whole files, so a
         // pending flag makes the file read itself.
+        if kind.is_package() {
+            self.watch_load(id);
+        }
         let mut mouth = match self.pending_eof() || about.is_some() {
             true => Mouth::file(&source, id),
             false => self.open_package(&source, id, name, kind, span),
@@ -339,6 +346,44 @@ impl<'a> Machine<'a> {
         }
         let calls = self.within.len();
         self.input.push(Frame::File { mouth: Rc::new(mouth), package, depth, conds, eof_seen: false, ends_at, calls });
+    }
+
+    /// A package or class file opens: what its load reads and writes is noted from here, apart
+    /// from the load around it.
+    fn watch_load(&mut self, file: FileId) {
+        // A run cut off inside a load left its levels behind.
+        if self.env.watching() != self.watched.len() {
+            self.watched.clear();
+            self.env.watch_reset();
+        }
+        self.watched.push((file, Default::default()));
+        self.env.watch_begin();
+    }
+
+    /// What the innermost load read and wrote since the last call: kept with the load, and returned.
+    pub(super) fn watch_flush(&mut self) -> crate::engine::env::Touched {
+        let touched = self.env.watch_take();
+        if let Some((_, all)) = self.watched.last_mut() {
+            all.add(&touched);
+        }
+        touched
+    }
+
+    /// The file ended: what its own lines read and wrote becomes a fact. A file loaded inside has its own.
+    pub(super) fn watch_end(&mut self, file: FileId) {
+        // A path rewound out of a load left the load's level open: it ends with the file around it.
+        let Some(at) = self.watched.iter().rposition(|(f, _)| *f == file) else { return };
+        if self.env.watching() != self.watched.len() {
+            return;
+        }
+        while self.watched.len() > at + 1 {
+            self.env.watch_end();
+            self.watched.pop();
+        }
+        self.watch_flush();
+        self.env.watch_end();
+        let Some((_, touched)) = self.watched.pop() else { return };
+        self.out.facts.touched.push((file, touched));
     }
 
     /// A `\documentclass`, `\usepackage` or `\RequirePackage` whose file was not found. Its

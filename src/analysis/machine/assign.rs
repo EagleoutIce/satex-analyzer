@@ -68,9 +68,9 @@ impl<'a> Machine<'a> {
         }
         // Assigning a register reads nothing of the value it held. A package
         // cache counts it as a read only when the name means something else.
-        let tracking = self.env.track_reads(false);
+        let noting = self.env.stop_noting();
         let mut binding = self.env.kept(name).cloned().unwrap_or_else(|| Binding::builtin(Meaning::Unknown));
-        self.env.track_reads(tracking);
+        self.env.resume_noting(noting);
         self.env.note_read(name, crate::engine::env::ReadKind::Kept);
         if derived {
             let defs = binding.defs.clone();

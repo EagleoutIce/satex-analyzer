@@ -2904,6 +2904,9 @@ pub struct Machine<'a> {
     /// The cacheable package or class being loaded: its end forgets what a
     /// replay of it would not bring ([`Machine::end_cacheable_load`]).
     cacheable_load: Option<FileId>,
+    /// The package and class files being read, innermost last, each with what its load read and
+    /// wrote so far ([`Machine::watch_load`]).
+    watched: Vec<(FileId, crate::engine::env::Touched)>,
     /// A nested load served whole inside a recording, and the recorded load its end hands
     /// back to ([`Machine::open_package`]).
     pub(super) served_inside: Option<(FileId, FileId)>,

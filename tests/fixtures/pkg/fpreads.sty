@@ -1,0 +1,12 @@
+\ProvidesPackage{fpreads}[2026/01/01 v0.1 footprint fixture]
+\RequirePackage[deep]{fpinner}[2025/01/01]
+\@ifpackageloaded{fpwrites}{\def\fprwith{yes}}{\def\fprwith{no}}
+\edef\fprcopy{\fpinner}
+\g@addto@macro\@title{!}
+\catcode`\|=\active
+\def|{\fprbar}
+\begingroup
+\def\fprlocal{local}
+\endgroup
+\ifx\fprlocal\undefined \def\fprafter{}\fi
+\endinput

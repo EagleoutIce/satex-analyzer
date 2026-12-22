@@ -78,6 +78,7 @@ mod fast_oracle;
 mod files;
 mod fix;
 mod fonts;
+mod footprint;
 mod format_flags;
 mod gui;
 mod incremental;

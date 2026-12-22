@@ -464,6 +464,30 @@ A package cache stores a load in segments. Each segment is a function of the sta
 - **A request line is stored once per context.** Other packages loaded before change what the line does, not what follows it. Where the stored line does not fit, it alone is recorded again, and the chain goes on after it.
 - **Ambient texts are parameters character by character.** In a recorded load, `\pdfcreationdate` and `\jobname` give tokens tagged with their place in the text (`Span::TAG`). Each character is a leaf of its own (its code), and the text's length and spaces another. Where a tagged token is read, the segment reads its leaf exactly. Two reads only move it and depend on the shape alone: a macro argument whose delimiters hold no character of its category, and a `\def` body. A definition or `\let` that stores tagged tokens keeps them as holes, filled from the leaves where it is served. Expanding such a macro moves them on (`Env::meaning_to_move`). Any other read of its text reads every leaf it holds. A tagged token a segment stores elsewhere (a token register) is read exactly at the segment's end. A call that meets a tagged token keeps no effect. So datetime2, which takes the date apart by macro arguments, is served at every date: the year and day it stores are the serving date's, and its test on the zone keys on the zone's characters alone.
 
+### Footprints
+
+The footprint of a package or class file is what loading it did to the state, as sets over names. Two loads commute when neither writes a name the other reads or writes (Bernstein's conditions). So a question about a conflict, an interface or a dependency is a question about footprints, and none of them reads a command's spelling.
+
+The run notes the footprint itself. While a file is loaded, the environment keeps for each name the parts the file read before it wrote them for good, and the parts it wrote. A file loaded inside another has its own record. The file's `\input` files and the kernel commands it calls belong to its record.
+
+| The file | Noted as | Example |
+| --- | --- | --- |
+| writes a name it never looked at | a blind write: the last load wins | `\def\x`, `\let\x`, `\gdef\x` |
+| asks whether the name is defined, or what kind of thing it is, then writes it | a tested write: on a defined name it errors, skips or goes another way | `\newcommand\x`, `\providecommand\x`, `\@ifundefined{x}` |
+| reads the name's text or value, then writes it | a patch | `\let\old\x \def\x{…\old…}`, `\patchcmd\x`, `\g@addto@macro\x` |
+| writes it after the load, from a hook or a command's body | a later write: what it had read is not noted | `\AtBeginDocument{\def\x{…}}` |
+| reads a name it does not write | a read, with the parts read | a call at load time, `\@ifpackageloaded{q}` (`\ver@q.sty`) |
+| names a command in a body or in hook code | a mention: read when the body runs, not at load | `\def\y{\x}` |
+
+- **A write hides later reads only if it lasts.** A global write does, and so does one outside every group and off every undecided path. A read after a local write inside a group still counts as a read of what was there before. This over-approximates the reads, so a blind write may be noted as tested or as a patch, never the other way round.
+- **Which of the two a tested write does is not known from one run.** `\newcommand` errors on a defined name and `\providecommand` skips, and both only ask whether it is defined. A run of both packages together says which.
+- **A package cache stores the record with each segment.** A served segment hands back what its read noted and wrote for good, so a cold and a served run give the same footprint. What the cache reads to choose a segment and writes to install it is not the load's. The record is no cache key.
+- **What the analysis reads for itself is not the file's.** The run looks at the old meaning of a name being defined and at the current environment, which TeX's code does not.
+- **Allocation is an effect.** `\newcount` reads no name: the allocation counters are not part of a footprint, and a numbered register (`\count286`) is no name. The registers a file allocates are counted per kind.
+- **Settled.** A footprint says what is absent only if the run reached the end, read the whole kernel and met nothing it could not follow in the file. Otherwise it lists what was seen, and what it lacks is unknown.
+- Not noted: what deferred code reads when it runs (only its mentions), names formed from arguments at use time (only their prefix and suffix, as a pattern), and the names in text a conditional skips.
+- Coarser inside a call that a kept effect stands for (call summaries): the reads the call made are noted as reads of the text, and its tests of definedness are not noted.
+
 ### The step limit of a line
 
 One check bounds every run, whatever the precision: `Machine::check_budget` charges every step (token read, driver pass, replay) to the source line being read, summed over all paths. A replayed package charges no line.
