@@ -5534,6 +5534,26 @@ fn with_text(meaning: &Meaning, f: impl FnOnce(&[Token]) -> Option<Rc<[Token]>>)
     Some(Meaning::Macro(Rc::new(m)))
 }
 
+/// The fields a load set or cleared, as `(field, text, source)`; an empty text clears the field.
+fn metadata_changes(before: &[Metadata], after: &[Metadata]) -> Vec<(String, String, String)> {
+    let of = |list: &[Metadata], field: &str| {
+        list.iter().rfind(|x| x.field == field).map(|x| (x.text.clone(), x.source.clone()))
+    };
+    let mut fields: Vec<&str> = before.iter().chain(after).map(|x| x.field).collect();
+    fields.sort_unstable();
+    fields.dedup();
+    fields
+        .into_iter()
+        .filter_map(|field| {
+            let now = of(after, field);
+            (now != of(before, field)).then(|| {
+                let (text, source) = now.unwrap_or_default();
+                (field.to_string(), text, source)
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -6092,24 +6112,4 @@ mod tests {
         assert!(served > 0 && read == 0, "{served} served, {read} read");
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
-
-/// The fields a load set or cleared, as `(field, text, source)`; an empty text clears the field.
-fn metadata_changes(before: &[Metadata], after: &[Metadata]) -> Vec<(String, String, String)> {
-    let of = |list: &[Metadata], field: &str| {
-        list.iter().rfind(|x| x.field == field).map(|x| (x.text.clone(), x.source.clone()))
-    };
-    let mut fields: Vec<&str> = before.iter().chain(after).map(|x| x.field).collect();
-    fields.sort_unstable();
-    fields.dedup();
-    fields
-        .into_iter()
-        .filter_map(|field| {
-            let now = of(after, field);
-            (now != of(before, field)).then(|| {
-                let (text, source) = now.unwrap_or_default();
-                (field.to_string(), text, source)
-            })
-        })
-        .collect()
 }
