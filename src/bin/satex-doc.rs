@@ -2163,6 +2163,8 @@ fn fields_text(name: &str, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("no `{key}` in Config::default()"))?;
     let mut out = String::new();
     for (field, doc) in struct_doc_fields(&source, name)? {
+        // a struct with `rename_all = "kebab-case"` writes `inline_verbatim` as `inline-verbatim`
+        let field = if block.get(&field).is_none() { field.replace('_', "-") } else { field };
         let value = block.get(&field).map(|v| format!(" (default `{}`)", flow(v))).unwrap_or_default();
         if doc.is_empty() {
             return Err(format!("`{name}::{field}` has no doc comment"));

@@ -37,7 +37,7 @@ So the code has four layers, from bottom to top:
 `src/analysis/graph.rs` is the dependency graph, `facts.rs` is what the run saw, `roles.rs` is the type of each command argument, and `budget.rs` bounds every run.
 
 Two kinds of "plugin" exist, and they are unrelated.
-`src/plugins` are environment plugins: what surrounds the document. `Plugins::resolve` picks them from `satex.yaml` and the document, and they sit in `analysis.plugins`.
+`src/plugins` are environment plugins: what surrounds the document. `Plugins::resolve` picks them from `satex.yaml` and the document, and the analysis keeps them in its `plugins` field.
 `src/lsp/plugins` are type plugins: editor features triggered by the type of the lattice at the cursor ([types](wiki/types.md), [writing one](wiki/writing-type-plugins.md)).
 
 The other directories:
@@ -108,7 +108,7 @@ cargo test --profile fast --test it -- latex::cloud   # tests whose name contain
 
 | tier | runs | use it |
 | --- | --- | --- |
-| `changed` | the tests `tests/changed-map.txt` maps `git diff HEAD` and untracked files to (`tests/it/<m>.rs` to `<m>::`), last failures first, cheap before dear; a `src/` path without a rule adds `quick` | after every edit |
+| `changed` | the tests `tests/changed-map.txt` maps `git diff HEAD` and untracked files to (`tests/it/<m>.rs` to `<m>::`), last failures first, cheap before dear. A `src/` path without a rule adds `quick` | after every edit |
 | `quick` | tests under 1 s, the cheapest test of every module, tests not measured yet | when nothing maps, or a broad check |
 | `fast` | all but `tests/slow.txt` and `tests/known-red.txt`, plus the unit tests | before a commit |
 | `slow` | `tests/slow.txt` | before a push |
@@ -252,14 +252,14 @@ SaTeX has four plugin mechanisms. None has a shared trait. Each is a list of ent
 
 | Mechanism | What it does | Where | Add one by |
 | --- | --- | --- | --- |
-| Environment | Decides the provider, platform, engine, kernel, output, build system, tools and preloaded format before the document is read | `src/plugins/mod.rs`, `Plugins::resolve` (line 209) and the `read_*` methods | a module under `src/plugins/`, a `Kind` and a `Plugins` field, a `plugins.<name>` switch in `PluginSwitches` (`src/project/config.rs`) |
-| Package augmentation | Lets one package veto or reword a lint finding | `src/plugins/augment/mod.rs`, `MODULES` (line 37) | a file with a `Module { package, review }` |
-| Typesetting | Answers one language server request from the run's end state | `src/plugins/typeset/mod.rs`, `PLUGINS` (line 35) | a `Plugin { name, request, enabled, answer }` and a switch in `TypesetSwitches` |
-| Doc convention | Mines a package's manual for what its commands do | `src/plugins/docs/mod.rs`, trait `DocPlugin` (line 62), `PLUGINS` (line 70) | a type that implements `mine` or `link` |
+| Environment | Decides the provider, platform, engine, kernel, output, build system, tools and preloaded format before the document is read | `src/plugins/mod.rs`, `Plugins::resolve` and the `read_*` methods | a module under `src/plugins/`, a `Kind` and a `Plugins` field, a `plugins.<name>` switch in `PluginSwitches` (`src/project/config.rs`) |
+| Package augmentation | Lets one package veto or reword a lint finding | `src/plugins/augment/mod.rs`, `MODULES` | a file with a `Module { package, review }` |
+| Typesetting | Answers one language server request from the run's end state | `src/plugins/typeset/mod.rs`, `PLUGINS` | a `Plugin { name, request, enabled, answer }` and a switch in `TypesetSwitches` |
+| Doc convention | Mines a package's manual for what its commands do | `src/plugins/docs/mod.rs`, trait `DocPlugin`, `PLUGINS` | a type that implements `mine` or `link` |
 
 Editor plugins are a fifth, separate mechanism with a trait of its own: see [writing an editor plugin](wiki/writing-type-plugins.md).
 
-An environment plugin runs once per run. `Plugins::resolve` takes configuration first, then build files, then the machine. The source is read afterwards (`Machine::read_plugins`, `src/analysis/machine/drive.rs:157`): build files per file, magic comments, shell escape, kernel. `Plugins::sources` records what decided each value, and `satex query plugins` prints it. A plugin switched off under `plugins:` in `satex.yaml` keeps its default and never reads the document.
+An environment plugin runs once per run. `Plugins::resolve` takes configuration first, then build files, then the machine. The source is read afterwards (`Machine::read_plugins`, `src/analysis/machine/drive.rs`): build files per file, magic comments, shell escape, kernel. `Plugins::sources` records what decided each value, and `satex query plugins` prints it. A plugin switched off under `plugins:` in `satex.yaml` keeps its default and never reads the document.
 
 ## Documentation
 

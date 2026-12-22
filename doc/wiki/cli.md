@@ -29,7 +29,7 @@ Every command reads the same layers: built-in defaults, the global config, each 
 - `--format` names what a command prints. A command given a format it cannot print stops with an error that names the ones it can. `satex cache` and its subcommands print text or json. `completions`, `lsp` and `gui` print text only.
 - Progress shows only in text format, on a terminal.
 - Names link to their source position on terminals that support it. `--links` and `--no-links` override the detection.
-- `--stats` prints one line of resource accounting and `--timings` the time of each phase, both to stderr. `--stats-json` prints both as one JSON object to stderr.
+- `--stats` prints the resource accounting (time, memory, counts, hottest steps, paths) and `--timings` the time of each phase, both to stderr. `--stats-json` prints both as one JSON object to stderr.
 - `-v` reports the files read, `-vv` every 100k tokens, `-vvv` every expansion and `-vvvv` every hotspot line. [Debugging](debugging.md) says when each helps. `-v` also prints one line per round of the build ([how SaTeX works, stage 9](how-satex-works.md#9-files-and-repeated-runs)).
 - `--color auto|always|never` decides when the output is colored.
 - A note on why an answer is empty goes to stderr in every format, so stdout stays what a program reads.

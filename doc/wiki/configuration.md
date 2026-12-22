@@ -698,7 +698,7 @@ A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) list
 
 `lints.early.verbatim` (default `[verbatim, verbatim*, Verbatim, lstlisting, minted, comment]`): Environments assumed to read their bodies verbatim.
 
-`lints.early.inline_verbatim`: Commands assumed to read verbatim up to their delimiter, as `\verb` does.
+`lints.early.inline-verbatim` (default `[verb, lstinline, mintinline]`): Commands assumed to read verbatim up to their delimiter, as `\verb` does.
 
 `lints.early.labels` (default `[label]`): Commands assumed to define the label their argument names.
 
@@ -712,7 +712,7 @@ A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) list
 
 `lints.early.graphics` (default `[includegraphics]`): Commands assumed to include the graphic file their argument names, as graphicx's.
 
-`lints.early.graphic_extensions`: The extensions graphics tries for a name given without one, as `\Gin@extensions` lists them.
+`lints.early.graphic-extensions` (default `[pdf, png, jpg, jpeg, mps, eps]`): The extensions graphics tries for a name given without one, as `\Gin@extensions` lists them.
 
 `lints.clones.enabled` (default `true`): Whether the rule looks for clones at all.
 
