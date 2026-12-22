@@ -70,6 +70,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Sharp s in messages.** A message quoting T1 text shows `ß` where it showed `ÿ`. [`1a0e896`](https://github.com/EagleoutIce/satex-analyzer/commit/1a0e896)
 - `fix` **Roman labels.** A list label from `cd` (400) up reads as TeX writes it, so `cccc` is no number. [`5f7cc36`](https://github.com/EagleoutIce/satex-analyzer/commit/5f7cc36)
 - `fix` **Parallel cache writes.** Two satex processes writing one cache no longer share a temporary file, and `satex cache` no longer counts `koma` caches as `koma-script` ones. [`dd041b7`](https://github.com/EagleoutIce/satex-analyzer/commit/dd041b7)
 - `fix` **Status lines.** A build elsewhere in the process no longer silences the editor's status line. [`c5fba8b`](https://github.com/EagleoutIce/satex-analyzer/commit/c5fba8b)
