@@ -689,6 +689,11 @@ fn finding(out: &mut String, sources: &mut Sources, record: &Record, links: Link
         let _ = writeln!(out, "{:indent$}{line}", "");
     }
     let style = severity_style(&field(record, "severity"));
+    for place in record.get("related").and_then(Json::as_array).into_iter().flatten() {
+        let note = place.get("note").and_then(Json::as_str).unwrap_or("see");
+        let at = format!("{}:{}:{}", plain(&place["file"]), place["line"], place["col"]);
+        let _ = writeln!(out, "{:indent$}{DIM}{note}: {at}{DIM:#}", "");
+    }
     // The fix stands under the gutter's bar, or where the source line would.
     let bar = match snippet(out, sources, record, style) {
         Some(gutter) => SNIPPET + gutter + 1,
@@ -1706,6 +1711,20 @@ pub fn sarif(records: &[Record], version: &str) -> String {
             if let Some(fixes) = sarif_fixes(record) {
                 result["fixes"] = fixes;
             }
+            if let Some(related) = record.get("related").and_then(Json::as_array) {
+                let place = |r: &Json| {
+                    let line = r["line"].as_u64().unwrap_or(1);
+                    let text = r.get("note").and_then(Json::as_str).unwrap_or("related");
+                    serde_json::json!({
+                        "physicalLocation": {
+                            "artifactLocation": { "uri": artifact_uri(&plain(r.get("path").unwrap_or(&Json::Null))) },
+                            "region": { "startLine": line, "startColumn": r["col"].as_u64().unwrap_or(1) }
+                        },
+                        "message": { "text": text },
+                    })
+                };
+                result["relatedLocations"] = related.iter().map(place).collect();
+            }
             result
         })
         .collect();
@@ -1887,7 +1906,8 @@ pub fn lsp_with(records: &[Record], uri: impl Fn(&str) -> String) -> String {
                 let path = plain(r.get("path").unwrap_or(&Json::Null));
                 let (line, col) = (r["line"].as_u64().unwrap_or(1), r["col"].as_u64().unwrap_or(1));
                 let at = position(&path, line, col);
-                serde_json::json!({ "location": { "uri": uri(&path), "range": { "start": at, "end": at } }, "message": "repeated here" })
+                let note = r.get("note").and_then(Json::as_str).unwrap_or("repeated here");
+                serde_json::json!({ "location": { "uri": uri(&path), "range": { "start": at, "end": at } }, "message": note })
             };
             diagnostic["relatedInformation"] = related.iter().map(place).collect();
         }

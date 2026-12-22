@@ -56,6 +56,7 @@ fn occurrence(kind: OccKind, key: &str, detail: Option<&str>, span: Span) -> Occ
         expanded: None,
         call: None,
         site: None,
+        written: Box::default(),
         package: None,
         node: crate::engine::env::NodeId(0),
         section: None,

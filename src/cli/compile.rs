@@ -3217,6 +3217,36 @@ mod tests {
         assert!(why("Citation `knuth84' on page 1 undefined").is_some_and(|w| !w.contains("TeX")));
     }
 
+    /// BibTeX's error stands at its database's line ([`placed`]), and the finding about that entry stands there
+    /// too, so it explains the message: one error with the tool's words and the finding's advice. Pins the
+    /// finding at the `\cite` line, leaving the message with only the rule's summary.
+    #[test]
+    fn a_finding_in_the_database_explains_the_tools_error() {
+        let dir = std::env::temp_dir().join(format!("satex-explain-bib-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bib = dir.join("r.bib");
+        std::fs::write(&bib, "@article{bad,\n author = {B}\n title = {X}\n}\n").unwrap();
+        let found = record(
+            &bib,
+            Some(3),
+            true,
+            "malformed-bibliography-entry",
+            "`bad` breaks off".into(),
+            Some("add the comma".into()),
+        );
+        let logged = Logged {
+            path: Some(bib.clone()),
+            line: Some(3),
+            col: None,
+            error: true,
+            message: "bibtex: I was expecting a `,' or a `}'".into(),
+        };
+        let (got, by) = explain(&logged, &[found], &[], &dir.join("main.tex"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(by, Some(0));
+        assert_eq!(got["fix"], "`bad` breaks off. add the comma");
+    }
+
     /// A dumped preamble logs a missing package with no line. The analysis's finding about the same file
     /// still explains it: one error, not that message and the finding beside it. Pins a second `satex
     /// compile` that listed one missing package twice.

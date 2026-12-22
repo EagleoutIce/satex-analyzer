@@ -471,6 +471,8 @@ pub struct OccContext {
     pub cds: Vec<crate::analysis::graph::ControlDep>,
     pub section: Option<std::rc::Rc<str>>,
     pub certain: bool,
+    /// [`Occurrence::written`].
+    pub written: Box<[Span]>,
 }
 
 /// The element biber reads a database from in the `.bcf`.

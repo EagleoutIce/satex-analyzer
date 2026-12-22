@@ -507,6 +507,18 @@ impl<'a> Machine<'a> {
     /// Named things get a vertex too, so that a label, a citation or a section heading can be a slicing criterion. The caller
     /// wires the returned vertex to what the name stands for.
     pub fn occurrence(&mut self, kind: OccKind, key: String, detail: Option<String>, span: Span) -> Option<NodeId> {
+        self.occurrence_written(kind, key, detail, span, Box::default())
+    }
+
+    /// [`Machine::occurrence`] of a text written at `written` ([`Occurrence::written`]).
+    pub fn occurrence_written(
+        &mut self,
+        kind: OccKind,
+        key: String,
+        detail: Option<String>,
+        span: Span,
+        written: Box<[Span]>,
+    ) -> Option<NodeId> {
         // A command that has acted has read its arguments.
         self.finish_shape();
         // A call recording the same key twice made one occurrence, but every literal it hands the PDF writer is content of its
@@ -519,7 +531,7 @@ impl<'a> Machine<'a> {
         if seen.is_some() {
             return seen;
         }
-        let context = self.occurrence_context();
+        let context = crate::analysis::observe::OccContext { written, ..self.occurrence_context() };
         let node = self.occurrence_in(kind, key, detail, span, &context);
         Some(node)
     }
@@ -552,6 +564,7 @@ impl<'a> Machine<'a> {
             cds: self.cds.to_vec(),
             section: self.section.clone(),
             certain: self.exact(),
+            written: Box::default(),
         }
     }
 
@@ -588,6 +601,7 @@ impl<'a> Machine<'a> {
             node,
             section: context.section.clone(),
             certain: context.certain,
+            written: context.written.clone(),
         });
         node
     }

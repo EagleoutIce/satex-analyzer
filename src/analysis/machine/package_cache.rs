@@ -542,6 +542,7 @@ struct CachedOccurrence {
     expanded: Option<Span>,
     call: Option<(Sym, Span)>,
     site: Option<(Sym, Span)>,
+    written: Box<[Span]>,
 }
 
 /// What one segment read from the initial state.
@@ -3792,6 +3793,7 @@ impl Machine<'_> {
                 expanded: o.expanded.map(|s| span_in(s, site)),
                 call: o.call.map(|(c, s)| (c, span_in(s, site))),
                 site: o.site.map(|(c, s)| (c, span_in(s, site))),
+                written: o.written.iter().map(|s| span_in(*s, site)).collect(),
                 package: o.package,
                 node: node_id,
                 section: o.section.as_deref().map(Rc::from),
@@ -5035,6 +5037,7 @@ impl Machine<'_> {
                 expanded: o.expanded.map(|s| span_out(s, site)),
                 call: o.call.map(|(c, s)| (c, span_out(s, site))),
                 site: o.site.map(|(c, s)| (c, span_out(s, site))),
+                written: o.written.iter().map(|s| span_out(*s, site)).collect(),
             })
             .collect();
         let colors: Vec<CachedColorDef> = self

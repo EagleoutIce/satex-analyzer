@@ -508,9 +508,28 @@ impl Machine<'_> {
         if self.probe.is_none() {
             self.note_missing_file_error(&text, at);
         }
-        if let Some(node) = self.occurrence(OccKind::Message, text, Some(name), at) {
+        // Tokens stored earlier and run later raise errors at the later place: the text says where it was written.
+        let written = self.written_runs(&expanded);
+        if let Some(node) = self.occurrence_written(OccKind::Message, text, Some(name), at, written) {
             self.reads_value(node, &raw);
         }
+    }
+
+    /// Where each run of `text`'s tokens read from a project file starts, one place per line.
+    fn written_runs(&self, text: &[Token]) -> Box<[Span]> {
+        /// Runs kept: a message quoting more is quoting no one place.
+        const RUNS: usize = 4;
+        let mut runs: Vec<Span> = Vec::new();
+        let mut inside = false;
+        for t in text {
+            let mine = self.project_file(t.span.file);
+            if mine && !inside && !runs.iter().any(|r| (r.file, r.line) == (t.span.file, t.span.line)) {
+                runs.push(t.span);
+            }
+            inside = mine;
+        }
+        runs.truncate(RUNS);
+        runs.into()
     }
 
     /// Attribute `text` to every name whose doing it still is: the macro call

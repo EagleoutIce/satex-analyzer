@@ -929,6 +929,9 @@ fn raised_errors(report: &mut Report) {
         let pgf = ["Package pgf", "Package tikz"].iter().any(|p| headline.starts_with(p));
         let named = single_quoted(&message).filter(|_| pgf).map(|q| q.rsplit('/').next().unwrap_or(q).to_string());
         let library = named.as_deref().and_then(|n| crate::linter::shared::providing_library(analysis, n));
+        // Tokens written earlier and run later raise the error where TeX stops: the text's origin is related.
+        let written = o.written.iter().filter(|w| (w.file, w.line) != (span.file, span.line));
+        report.about(written.map(|w| report.at(*w).noted("the text was written here")).collect());
         // Raised on one of several paths, or where the mode is unknown: a possible
         // error, reported with less weight, never dropped.
         if !o.certain {

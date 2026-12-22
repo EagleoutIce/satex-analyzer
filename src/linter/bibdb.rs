@@ -11,7 +11,7 @@ use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
 use crate::fixed::HashMap;
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, Sources, Text};
-use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
+use crate::linter::{Category, Place, Ref, Report, Rule, Severity, Source};
 use crate::plugins::bib::{Entry, convert, model::Model};
 
 /// The calls that name databases: BibTeX's and biblatex's.
@@ -756,7 +756,8 @@ fn duplicate_work(report: &mut Report) {
 
 /// A finding about one entry, before those of one site are joined.
 struct Found {
-    span: Span,
+    at: Place,
+    related: Vec<Place>,
     key: String,
     severity: Severity,
     message: String,
@@ -774,8 +775,8 @@ pub(crate) fn verdict(severity: Severity, message: String, advice: impl Into<Str
 }
 
 /// Runs `check` on the entries the reader reads in full (the cited ones, or every one with `all`) and
-/// reports what it says. A finding stands at the entry's first citation, else at its database's load. A site
-/// keeps one finding per rule, so those of one site (a `\cite` of two keys, `\nocite{*}`'s load) are joined.
+/// reports what it says. A finding stands in the database, at the entry's fault else its first line, and
+/// names the entry's first citation, else its database's load, as related. Findings at one place are joined.
 pub(crate) fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &Entry) -> Vec<Verdict>) {
     let bib = report.bib();
     let (keys, every) = cited(report.analysis, report.edits().sources);
@@ -792,17 +793,23 @@ pub(crate) fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &E
         if verdicts.is_empty() {
             continue;
         }
-        let site = first.get(e.key.as_str()).map(|o| report.site(o).0);
-        let Some(span) = site.or_else(|| at_load(&bib.loads, &e.file).map(|l| l.span)) else { continue };
+        let used = first.get(e.key.as_str()).map(|o| (report.site(o).0, "cited here"));
+        let used = used.or_else(|| at_load(&bib.loads, &e.file).map(|l| (l.span, "loaded here")));
+        let related: Vec<Place> = used.map(|(s, note)| report.at(s).noted(note)).into_iter().collect();
+        // a reader at the file's end gives up on its last line
+        let from = e.fault.map_or(e.span.0, |(at, _)| at.min(db.text.body().trim_end().len()));
+        let pos = db.text.pos(from);
+        let at = Place::new(&db.path, pos.line, pos.col);
         let editable = report.edits().sources.editable(report.analysis, &db.path);
         for (severity, message, advice, edits, applicability) in verdicts {
-            let message = format!("`{}` ({}:{}) {message}", e.key, file_name(&e.file), e.line);
+            let message = format!("`{}` {message}", e.key);
             let edits = if editable { edits } else { Vec::new() };
-            found.push(Found { span, key: e.key.clone(), severity, message, advice, edits, applicability });
+            let (at, related) = (at.clone(), related.clone());
+            found.push(Found { at, related, key: e.key.clone(), severity, message, advice, edits, applicability });
         }
     }
-    while let Some(first) = found.first().map(|f| f.span) {
-        let (here, rest): (Vec<Found>, Vec<Found>) = found.into_iter().partition(|f| f.span == first);
+    while let Some(first) = found.first().map(|f| f.at.clone()) {
+        let (here, rest): (Vec<Found>, Vec<Found>) = found.into_iter().partition(|f| f.at == first);
         found = rest;
         let rank = |s: Severity| [Severity::Error, Severity::Warning, Severity::Info].iter().position(|x| *x == s);
         let severity = here.iter().map(|f| f.severity).min_by_key(|s| rank(*s)).unwrap_or(Severity::Warning);
@@ -814,15 +821,16 @@ pub(crate) fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &E
         let message = join(here.iter().map(|f| f.message.as_str()).collect());
         let key = here[0].key.clone();
         let fixed: Vec<&Found> = here.iter().filter(|f| !f.edits.is_empty()).collect();
-        if fixed.is_empty() {
-            let advice = join(here.iter().map(|f| f.advice.as_str()).collect());
-            report.add_as(severity, first, &key, message, Some(advice));
+        let related = here[0].related.clone();
+        let fix = if fixed.is_empty() {
+            Fix::new(join(here.iter().map(|f| f.advice.as_str()).collect()), Applicability::Safe, None)
         } else {
             let advice = join(fixed.iter().map(|f| f.advice.as_str()).collect());
             let applicability = fixed.iter().map(|f| f.applicability).max().unwrap_or(Applicability::Unsafe);
             let edits = fixed.iter().flat_map(|f| f.edits.iter().cloned()).collect();
-            report.add_fix_as(severity, first, &key, message, Fix::new(advice, applicability, Some(edits)));
-        }
+            Fix::new(advice, applicability, Some(edits))
+        };
+        report.add_at(severity, &first, &related, &key, message, fix);
     }
 }
 
@@ -1220,10 +1228,8 @@ fn ignored(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
 fn malformed_entry(report: &mut Report) {
     judge(report, true, |bib, db, e| {
         let (body, tool) = (db.text.body(), reader(&bib.model));
-        // a reader at the file's end gives up on its last line
-        let line = |at: usize| db.text.pos(at.min(body.trim_end().len())).line;
         if let Some((at, expected)) = e.fault {
-            let message = format!("breaks off at line {}, where {tool} expects {expected}", line(at));
+            let message = format!("breaks off, where {tool} expects {expected}");
             let mut v =
                 verdict(Severity::Error, message, "repair the entry: a missing comma, an unclosed brace or quote");
             // a field after a key or a value without the comma between: the fix adds it

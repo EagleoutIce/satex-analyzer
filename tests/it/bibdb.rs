@@ -37,13 +37,13 @@ fn cite(keys: &[&str]) -> String {
     keys.iter().map(|k| format!("\\cite{{{k}}}\n")).collect()
 }
 
-/// The messages of `code`, each without its `` `key` (refs.bib:n) `` head: (key, what is said).
+/// The messages of `code`, each without its `` `key` `` head: (key, what is said).
 fn said(found: &[Record], code: &str) -> Vec<(String, String)> {
     let of = |r: &&Record| r["code"] == code;
     let split = |r: &Record| {
         let m = r["message"].as_str().unwrap_or_default().to_string();
-        let (head, rest) = m.split_once(") ").unwrap_or(("", &m));
-        (head.split('`').nth(1).unwrap_or_default().to_string(), rest.to_string())
+        let (head, rest) = m.split_once("` ").unwrap_or(("", &m));
+        (head.trim_start_matches('`').to_string(), rest.to_string())
     };
     found.iter().filter(of).map(split).collect()
 }
@@ -169,10 +169,11 @@ fn a_crossref_parent_hands_fields_down() {
     );
 }
 
-/// Intuition: a site keeps one finding per rule, so the entries of one `\cite{a,b}` share
-/// one finding that names each. Pins the second entry's finding lost.
+/// Intuition: a finding stands where its text was written, so the entries of one `\cite{a,b}` each
+/// have their own, in the database at their own line, and name the citation as related. Pins both
+/// findings collapsed onto the `\cite` line, the database named only in the message.
 #[test]
-fn one_cite_of_two_broken_entries_names_both() {
+fn one_cite_of_two_broken_entries_has_a_finding_in_the_database_each() {
     let bib = "@article{a, author={A. Uthor}, title={T}, journal={J}}\n\
                @article{b, author={A. Uthor}, title={T}, year=2000}\n";
     let found = lint("two-keys", false, "\\cite{a,b}\n", bib);
@@ -180,12 +181,18 @@ fn one_cite_of_two_broken_entries_names_both() {
         return;
     }
     let lacks: Vec<&Record> = found.iter().filter(|r| r["code"] == MISSING).collect();
-    assert_eq!(lacks.len(), 1, "{lacks:?}");
-    let message = lacks[0]["message"].as_str().unwrap();
+    assert_eq!(lacks.len(), 2, "{lacks:?}");
+    let at = |r: &Record| (r["file"].as_str().unwrap().to_string(), r["line"].as_u64().unwrap());
     assert_eq!(
-        message,
-        "`a` (refs.bib:1) lacks `year`, required for `@article`. `b` (refs.bib:2) lacks `journal`, required for `@article`"
+        lacks.iter().map(|r| at(r)).collect::<Vec<_>>(),
+        [("refs.bib".to_string(), 1), ("refs.bib".to_string(), 2)]
     );
+    assert_eq!(lacks[0]["message"], "`a` lacks `year`, required for `@article`");
+    assert_eq!(lacks[1]["message"], "`b` lacks `journal`, required for `@article`");
+    for r in &lacks {
+        let related = r["related"].as_array().unwrap();
+        assert_eq!((related[0]["file"].as_str(), related[0]["line"].as_u64()), (Some("doc.tex"), Some(3)));
+    }
 }
 
 /// Intuition: an entry that breaks the grammar loses what follows the break, cited or not.
@@ -207,19 +214,27 @@ fn a_malformed_entry_is_reported_where_the_reader_gives_up() {
         return;
     }
     let message = |found: &[Record]| {
-        found.iter().find(|r| r["code"] == code).map(|r| r["message"].as_str().unwrap().to_string()).unwrap_or_default()
+        let of = |r: &&Record| r["code"] == code;
+        found.iter().filter(of).map(|r| r["message"].as_str().unwrap().to_string()).collect::<Vec<_>>().join(". ")
     };
-    assert_eq!(
-        message(&bst),
-        "`nocomma` (refs.bib:2) breaks off at line 2, where BibTeX expects `,` or the entry's close. \
-         `open` (refs.bib:3) breaks off at line 4, where BibTeX expects `,` or the entry's close"
-    );
-    assert!(message(&bl).ends_with("`lone` (refs.bib:5) has no comma after its key, which biber takes as an error"));
+    let expects = "breaks off, where BibTeX expects `,` or the entry's close";
+    let said_by = |found: &[Record]| -> Vec<(u64, String)> {
+        let of = |r: &&Record| r["code"] == code;
+        found
+            .iter()
+            .filter(of)
+            .map(|r| (r["line"].as_u64().unwrap(), r["message"].as_str().unwrap().to_string()))
+            .collect()
+    };
+    // each stands in the database where the reader gives up: line 2, and line 4 for the brace never closed
+    assert_eq!(said_by(&bst), [(2, format!("`nocomma` {expects}")), (4, format!("`open` {expects}"))]);
+    assert!(message(&bl).ends_with("`lone` has no comma after its key, which biber takes as an error"));
     assert!(message(&bl).contains("where biber expects"), "{}", message(&bl));
     assert!(bst.iter().chain(&bl).filter(|r| r["code"] == code).all(|r| r["severity"] == "error"));
     let (after, claims) = fixed(&bl, code, bib);
     assert!(after.ends_with("@misc{lone,}\n"), "{after}");
-    assert_eq!(claims, ["safe"]);
+    // one finding per broken entry, each with its own fix
+    assert_eq!(claims, ["safe", "safe"]);
     // the comma a field lacks before it is added, after a value or a key; an open brace is not guessed at
     let (after, _) = fixed(&bst, code, bib);
     assert!(after.contains("author={A. Uthor}, title={T}, journal") && after.contains("{A. {Uthor}, title"), "{after}");
@@ -248,7 +263,12 @@ fn a_broken_entry_lacks_no_field() {
         let broken = said(&found, "malformed-bibliography-entry");
         assert_eq!(broken.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["lone", "cut", "open"], "{biblatex}");
         // an entry open at the file's end breaks off on its last line, not one past it
-        assert!(broken[2].1.starts_with("breaks off at line 16,"), "{broken:?}");
+        assert!(broken[2].1.starts_with("breaks off,"), "{broken:?}");
+        let open = found.iter().find(|r| {
+            r["code"] == "malformed-bibliography-entry"
+                && r["message"].as_str().is_some_and(|m| m.starts_with("`open`"))
+        });
+        assert_eq!(open.map(|r| r["line"].as_u64().unwrap()), Some(16), "{biblatex}");
         assert_eq!(keys(&found, MISSING), Vec::<String>::new(), "{biblatex}");
     }
 }
@@ -426,7 +446,7 @@ fn a_field_the_style_never_reads_of_the_type() {
         said(&bl, code),
         [own(
             "art",
-            "has `booktitle`, which the style never reads of an `@article`. `art` (refs.bib:1) has `isbn`, which the style never reads of an `@article`"
+            "has `booktitle`, which the style never reads of an `@article`. `art` has `isbn`, which the style never reads of an `@article`"
         )]
     );
     assert!(bst.iter().chain(&bl).filter(|r| r["code"] == code).all(|r| r["severity"] == "info"));

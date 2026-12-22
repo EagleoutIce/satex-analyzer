@@ -228,6 +228,10 @@ pub struct Occurrence {
     pub section: Option<Rc<str>>,
     /// Whether every run reaches it: not on one of several paths, nor after a mode widening.
     pub certain: bool,
+    /// Where a message's text was written: the start of each run of its tokens read from a project file, one
+    /// per line. An error that tokens stored earlier raise later (a key list `\pgfkeys` runs at the group's
+    /// end) points back there.
+    pub written: Box<[Span]>,
 }
 
 /// A number and the letters set right after it, as the run typeset them
@@ -846,8 +850,12 @@ impl Placed for Diagnostic {
 
 impl Placed for Occurrence {
     fn places(&mut self, f: &mut dyn FnMut(&mut Span)) {
-        let Occurrence { span, expanded, call, site, .. } = self;
-        (std::iter::once(span).chain(expanded).chain(call.iter_mut().chain(site).map(|c| &mut c.1))).for_each(f);
+        let Occurrence { span, expanded, call, site, written, .. } = self;
+        (std::iter::once(span)
+            .chain(expanded)
+            .chain(written.iter_mut())
+            .chain(call.iter_mut().chain(site).map(|c| &mut c.1)))
+        .for_each(f);
     }
 }
 
