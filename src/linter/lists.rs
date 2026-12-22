@@ -154,6 +154,8 @@ fn value(style: &str, s: &str) -> Option<u32> {
             'x' => Some(10),
             'l' => Some(50),
             'c' => Some(100),
+            'd' => Some(500),
+            'm' => Some(1000),
             _ => None,
         };
         let digits: Option<Vec<u32>> = s.chars().map(digit).collect();
@@ -162,7 +164,7 @@ fn value(style: &str, s: &str) -> Option<u32> {
             if digits.get(k + 1).is_some_and(|&next| next > d) { n - i64::from(d) } else { n + i64::from(d) }
         });
         // only the canonical spelling: `iiii` and `vx` are no numbers
-        (n > 0 && to_roman(n as u32) == s).then_some(n as u32)
+        (n > 0 && crate::engine::exec::roman(n) == s).then_some(n as u32)
     };
     let alph = |s: &str| {
         let mut c = s.chars();
@@ -176,17 +178,6 @@ fn value(style: &str, s: &str) -> Option<u32> {
         "alph" => alph(s),
         _ => s.chars().all(|c| c.is_ascii_uppercase()).then(|| alph(&s.to_ascii_lowercase())).flatten(),
     }
-}
-
-fn to_roman(mut n: u32) -> String {
-    let mut out = String::new();
-    for (v, s) in [(100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")] {
-        while n >= v {
-            out.push_str(s);
-            n -= v;
-        }
-    }
-    out
 }
 
 /// Labels that count: the same text around a counter of one style, one up from the last.
@@ -362,6 +353,15 @@ mod tests {
         assert_eq!(counted(&["1.", "3."]), None);
         assert_eq!(counted(&["1.", "2)"]), None);
         assert_eq!(counted(&["Pro", "Con"]), None);
+    }
+
+    /// A roman label reads as `\romannumeral` writes it: `cd` is 400, so `cccc` counts nothing. A second
+    /// spelling of the numerals had no `d` or `m`, and read every label from 400 up wrong.
+    #[test]
+    fn roman_labels_past_four_hundred_read_as_tex_writes_them() {
+        assert_eq!(value("roman", "cdxcix"), Some(499));
+        assert_eq!(value("roman", "mcm"), Some(1900));
+        assert_eq!(value("roman", "cccc"), None);
     }
 
     #[test]
