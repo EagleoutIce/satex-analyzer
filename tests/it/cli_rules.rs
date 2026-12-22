@@ -744,3 +744,30 @@ fn lint_exits_nonzero_on_what_fail_on_names() {
     }
     assert_eq!(lint_exit("cut-incomplete", &clean, cut, &["--fail-on", "incomplete"]), 1);
 }
+
+/// Intuition: bytes that are no UTF-8 are the letters of an 8-bit encoding, which TeX reads: a Russian text in
+/// KOI8-R is mostly such bytes. Compressed data is told from it by its control bytes. Bug pinned: the text was
+/// refused as "not a text file" where pdflatex builds it.
+#[test]
+fn a_text_in_an_8_bit_encoding_is_read() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("koi8-input"));
+    // "Привет, мир " in KOI8-R
+    let words = b"\xF0\xD2\xC9\xD7\xC5\xD4, \xCD\xC9\xD2 ".repeat(40);
+    let text = [b"\\documentclass{article}\n\\begin{document}\n".as_slice(), &words, b"\n\\end{document}\n"].concat();
+    assert!(std::str::from_utf8(&text).is_err(), "the text is no UTF-8");
+    std::fs::write(dir.join("koi8.tex"), &text).unwrap();
+    // every byte value in turn, as compressed data has them
+    let noise: Vec<u8> = (0..text.len()).map(|i| (i * 167 % 256) as u8).collect();
+    std::fs::write(dir.join("noise.tex"), noise).unwrap();
+    let refused = |name: &str| {
+        let out = crate::support::satex()
+            .args(["lint", "-f", name])
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).contains("not a text file")
+    };
+    assert!(!refused("koi8.tex"), "an 8-bit text is read");
+    assert!(refused("noise.tex"), "bytes of every value are no text");
+}

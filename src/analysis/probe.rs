@@ -114,14 +114,6 @@ pub(crate) fn abandon_if_stale() {
     }
 }
 
-/// A catch of all panics lets an [`Abandoned`] question's unwinding through.
-pub(crate) fn pass_abandoned(payload: Box<dyn std::any::Any + Send>) -> Box<dyn std::any::Any + Send> {
-    if payload.is::<Abandoned>() {
-        std::panic::resume_unwind(payload);
-    }
-    payload
-}
-
 /// `f`, a request answered in another work's pause: that work's background, deadline and cancellation do not apply.
 pub fn apart<T>(f: impl FnOnce() -> T) -> T {
     within(|c| *c = Context::default(), f)

@@ -521,7 +521,9 @@ fn package_after_preamble(report: &mut Report) {
     let analysis = report.analysis();
     let Some(end) = report.index().document_start() else { return };
     for load in &analysis.facts.loads {
-        if !load.kind.is_package() || load.span.file != end.file || load.span.before(end.line, end.col) {
+        // A load at `\begin{document}` itself ran in its hooks, where LaTeX still takes one.
+        let within = load.span == end || load.span.before(end.line, end.col);
+        if !load.kind.is_package() || load.span.file != end.file || within {
             continue;
         }
         let edits = report.edits().move_before(load, end);

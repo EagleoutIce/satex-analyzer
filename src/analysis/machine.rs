@@ -11,32 +11,6 @@ use crate::fixed::{HashMap, HashSet, LookupMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-thread_local! {
-    /// Where a panic inside [`Machine::run_guarded`] happened; `None` outside it.
-    static PANIC_AT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Panics inside a guarded run are reported as a gap, not printed.
-fn guard_panics() {
-    static HOOK: std::sync::Once = std::sync::Once::new();
-    HOOK.call_once(|| {
-        let printed = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            let guarded = PANIC_AT.with(|cell| {
-                let mut cell = cell.borrow_mut();
-                let guarded = cell.is_some();
-                if guarded {
-                    *cell = Some(info.location().map(|l| l.to_string()).unwrap_or_default());
-                }
-                guarded
-            });
-            if !guarded || std::env::var_os("RUST_BACKTRACE").is_some() {
-                printed(info);
-            }
-        }));
-    });
-}
-
 use crate::analysis::facts::Placed;
 use crate::analysis::facts::{
     Definition, Diagnostic, Expansion, Facts, Load, LoadStatus, MeaningKind, Occurrence, Severity,

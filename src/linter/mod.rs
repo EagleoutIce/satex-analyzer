@@ -406,6 +406,18 @@ impl<'a> Report<'a> {
         self.add_as(self.rule.severity, span, name, message, fix);
     }
 
+    /// Runs the report's rule. A bug in it costs its later findings only, and is said: a finding of the gap
+    /// rule at the document's start.
+    fn check(&mut self) {
+        const GAP: &str = "unread-document";
+        let Err(bug) = crate::util::guard::caught(|| (self.rule.run)(self)) else { return };
+        let gap = explanation(GAP).expect("the gap rule");
+        let own = (std::mem::replace(&mut self.rule, gap), std::mem::replace(&mut self.reference, cites(gap)));
+        let start = Span { file: self.analysis.main_file, line: 1, col: 1 };
+        self.add(start, GAP, bug.message(&format!("in rule `{}`", own.0.code)), None);
+        (self.rule, self.reference) = own;
+    }
+
     /// Adds `draft` once the package augmentations ([`crate::plugins::augment`]) keep it.
     pub fn add_reviewed(&mut self, span: Span, name: &str, mut draft: crate::plugins::augment::Draft) {
         if crate::plugins::augment::review(self.analysis, &mut draft) {
@@ -415,7 +427,21 @@ impl<'a> Report<'a> {
 
     /// The same finding at lower severity: a defect the run never reaches cannot break the build.
     pub fn add_as(&mut self, severity: Severity, span: Span, name: &str, message: String, fix: Option<String>) {
-        self.push(severity, span, name, message, fix, None);
+        self.push(severity, (span, span), name, message, fix, None);
+    }
+
+    /// [`Report::add_as`] at `span` for a fact that stands at `fact`, in a file `span` asks for. How sure the
+    /// finding is, is the fact's: a gap's own report does not rest on the gap.
+    pub fn add_lifted(
+        &mut self,
+        fact: Span,
+        severity: Severity,
+        span: Span,
+        name: &str,
+        message: String,
+        fix: Option<String>,
+    ) {
+        self.push(severity, (span, fact), name, message, fix, None);
     }
 
     /// A finding whose fix carries edits. [`Report::edits`] builds them.
@@ -425,7 +451,7 @@ impl<'a> Report<'a> {
 
     pub fn add_fix_as(&mut self, severity: Severity, span: Span, name: &str, message: String, fix: fix::Fix) {
         let edits = (!fix.edits.is_empty()).then_some((fix.applicability, fix.edits));
-        self.push(severity, span, name, message, Some(fix.description), edits);
+        self.push(severity, (span, span), name, message, Some(fix.description), edits);
     }
 
     /// [`Report::add_fix`] with other repairs: an editor offers each (`alternatives`); `--fix` applies the first only.
@@ -505,7 +531,8 @@ impl<'a> Report<'a> {
     fn push(
         &mut self,
         severity: Severity,
-        span: Span,
+        // where the finding stands, and where the fact it reports does
+        (span, fact): (Span, Span),
         name: &str,
         message: String,
         fix: Option<String>,
@@ -519,7 +546,7 @@ impl<'a> Report<'a> {
         let fix = fix.map(|f| crate::linter::shared::readable(&f));
         // An error holds in every run. Where the facts there are unsure ([`Index::unsure`]), it is a possible
         // error and says why.
-        let unsure = self.index.unsure(span).filter(|_| severity == Severity::Error);
+        let unsure = self.index.unsure(fact).filter(|_| severity == Severity::Error);
         let (severity, message) = match unsure {
             Some(unsure) => (unsure.severity(), format!("{message}{}", unsure.note())),
             None => (severity, message),
@@ -892,7 +919,7 @@ fn lint_kept(
             }
             None => {
                 sources.read();
-                (rule.run)(&mut report);
+                report.check();
                 sources.read()
             }
         };
@@ -1254,6 +1281,52 @@ pub fn explanation(code: &str) -> Option<&'static Rule> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Intuition: a bug in one rule must not cost the user every other finding. The rule's findings up to the
+    /// panic stand, and one finding of the gap rule names the rule and the place of the bug.
+    #[test]
+    fn a_rule_s_bug_is_one_finding() {
+        use super::*;
+        fn buggy(report: &mut Report) {
+            let start = Span { file: report.analysis.main_file, line: 1, col: 1 };
+            report.add(start, "unused-label", "found before the bug".into(), None);
+            panic!("a rule's bug");
+        }
+        let cfg = crate::project::config::Config {
+            load: crate::project::config::Load {
+                packages: false,
+                classes: false,
+                inputs: false,
+                format: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let analysis = crate::analysis::machine::Machine::analyze("a\\bye\n", None, &cfg);
+        let (sources, index) = (fix::Sources::default(), Index::of(&analysis));
+        let text = text::View::of(&analysis, &sources);
+        let rule: &'static Rule =
+            Box::leak(Box::new(Rule { run: buggy, ..*explanation("unused-label").expect("a rule") }));
+        let mut report = Report {
+            analysis: &analysis,
+            sources: &sources,
+            text: &text,
+            index: &index,
+            rule,
+            reference: String::new(),
+            document: false,
+            out: Vec::new(),
+        };
+        report.check();
+        let said: Vec<(&str, &str)> = (report.out.iter())
+            .map(|r| (r["code"].as_str().unwrap_or_default(), r["message"].as_str().unwrap_or_default()))
+            .collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said[0], ("unused-label", "found before the bug"));
+        assert_eq!(said[1].0, "unread-document");
+        assert!(said[1].1.contains("in rule `unused-label`") && said[1].1.contains("a rule's bug"), "{said:?}");
+        assert!(said[1].1.contains(file!()), "the bug's place is named: {said:?}");
+    }
 
     /// Intuition: [`super::NEEDS`] is the early tier, so a typo there would silently put a rule
     /// back into the run's tier. Every code it names is a rule's.

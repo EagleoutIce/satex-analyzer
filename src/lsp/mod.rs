@@ -2318,12 +2318,8 @@ impl Engine {
     /// One message. A panic ends that message, not the server: it is reported, the asker gets an error (its reply
     /// channel is dropped), and the next message is served from the engine's state.
     fn step(&mut self, msg: EngineMsg) {
-        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.serve(msg)));
-        if let Err(payload) = run {
-            let payload = crate::analysis::probe::pass_abandoned(payload);
-            let what = payload.downcast_ref::<&str>().map(|s| s.to_string());
-            let what = what.or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_default();
-            eprintln!("satex hit a bug serving a message and goes on ({what}). Please report it");
+        if let Err(bug) = crate::util::guard::caught(|| self.serve(msg)) {
+            eprintln!("{}", bug.message("serving a message"));
         }
     }
 

@@ -160,6 +160,81 @@ This file was generated from demo.dtx; \endinput is not read here.
     assert_eq!(satex::queries::query::identity(&analysis).kind, "docstrip installation script (.ins)");
 }
 
+/// Intuition: docstrip's `\endbatchfile` ends the job in the batch file TeX was started on, so a batch file
+/// needs no document's end. Bug pinned: it was read as `\endinput`, and a batch file that tests
+/// `\documentclass` to send plain TeX away was told to append `\end{document}`.
+#[test]
+fn a_batch_file_ends_the_job_itself() {
+    if !installed() {
+        return;
+    }
+    let directory = scratch("batch-end");
+    let source = "\\ifx\\documentclass\\undefined\n\\message{Use LaTeX}\\expandafter\\end\n\\else\n\\input docstrip\n\\keepsilent\n\\fi\n\\endbatchfile\n";
+    let analysis = analyze(&directory, "guarded.ins", source);
+    assert_eq!(crate::support::diagnosed(&analysis, "missing-end"), Vec::<String>::new());
+}
+
+/// Intuition: TeX started on a batch file waits at the terminal once the file ends without `\endbatchfile`,
+/// and stops where it cannot ask. Bug pinned: a batch file cut short had no finding at all.
+#[test]
+fn a_batch_file_without_its_end_never_ends_the_job() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(&scratch("batch-cut"), "cut.ins", "\\input docstrip\n\\keepsilent\n");
+    let said = crate::support::diagnosed(&analysis, "missing-end");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("\\endbatchfile"), "{said:?}");
+}
+
+/// Intuition: docstrip loaded with `\batchfile` defined reads that file itself and then ends the job, so the
+/// old form of a batch file needs no `\endbatchfile`. Bug pinned: such a file was said to never end.
+#[test]
+fn a_batch_file_docstrip_runs_itself_ends_with_docstrip() {
+    if !installed() {
+        return;
+    }
+    let source = "\\def\\batchfile{old.ins}\n\\input docstrip\n\\keepsilent\n";
+    let analysis = analyze(&scratch("batch-old"), "old.ins", source);
+    assert_eq!(crate::support::diagnosed(&analysis, "missing-end"), Vec::<String>::new());
+    // named only after the load, docstrip never ran it
+    let late = "\\input docstrip\n\\def\\batchfile{late.ins}\n\\keepsilent\n";
+    let analysis = analyze(&scratch("batch-late"), "late.ins", late);
+    assert_eq!(crate::support::diagnosed(&analysis, "missing-end").len(), 1);
+}
+
+/// Intuition: docstrip reads a preamble as one argument up to `\endpreamble`, so a file that ends first is a
+/// runaway argument to TeX. Bug pinned: the model read on to the end of the input and said nothing.
+#[test]
+fn a_preamble_that_never_ends_is_an_error() {
+    if !installed() {
+        return;
+    }
+    let source = "\\input docstrip\n\\preamble\nA line of the preamble.\n";
+    let analysis = analyze(&scratch("batch-preamble"), "open.ins", source);
+    let raised: Vec<&str> = analysis.facts.raised.iter().map(|e| e.text.as_str()).collect();
+    assert!(raised.iter().any(|text| text.contains("File ended while scanning")), "{raised:?}");
+}
+
+/// Intuition: a batch file another one runs by `\batchinput` ends only itself (docstrip's
+/// `\iftopbatchfile`), so what the outer one generates after it still counts.
+#[test]
+fn a_nested_batch_file_ends_only_itself() {
+    if !installed() {
+        return;
+    }
+    let directory = scratch("batch-nested");
+    let inner = "\\generate{\\file{inner.sty}{\\from{inner.dtx}{package}}}\n\\endbatchfile\n";
+    std::fs::write(directory.join("inner.ins"), inner).expect("the inner batch file");
+    let outer = "\\input docstrip\n\\batchinput{inner.ins}\n\\generate{\\file{outer.sty}{\\from{outer.dtx}{package}}}\n\\endbatchfile\n";
+    let analysis = analyze(&directory, "outer.ins", outer);
+    let generated: Vec<String> = (occurrences(&analysis).into_iter())
+        .filter(|record| record["kind"] == "generate")
+        .filter_map(|record| record["key"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(generated, ["inner.sty", "outer.sty"]);
+}
+
 /// What docstrip itself writes, for the comparison below.
 fn unpacked(directory: &Path, dtx: &Path, options: &str) -> Option<String> {
     let name = dtx.file_stem()?.to_str()?.to_string();

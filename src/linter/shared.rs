@@ -65,6 +65,25 @@ pub fn is_error(analysis: &Analysis, o: &crate::analysis::facts::Occurrence) -> 
             == Some(crate::engine::builtins::Primitive::Message { error: true })
 }
 
+/// Where the document asked for what stands at `span`, and the file it reads there that led to it: up the loads
+/// from a library file to the document's request. A load no file's text asks for (a hook's code runs it) stands
+/// in library code: the document's call it ran under is where its errors are the author's.
+/// Where no text of the author asked (the document made for a package alone, what `load.expect` reads first), it
+/// stays where it stands: such a file is the job's or one a load reads, never one the run made up.
+pub fn requested_at<'a>(analysis: &'a Analysis, view: &super::text::View, at: Span) -> (Span, Option<&'a str>) {
+    let written = |file| file == analysis.main_file || analysis.facts.loads.iter().any(|l| l.file == Some(file));
+    let (mut span, mut via) = (at, None);
+    for _ in 0..64 {
+        if view.document(span.file) {
+            return if written(span.file) { (span, via) } else { (at, None) };
+        }
+        let Some(load) = analysis.facts.loads.iter().find(|l| l.file == Some(span.file)) else { break };
+        via = Some(load.name.as_str());
+        span = load.call.filter(|_| !view.document(load.span.file)).unwrap_or(load.span);
+    }
+    (at, None)
+}
+
 /// Why a finding is not in every run of the document.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Unsure {

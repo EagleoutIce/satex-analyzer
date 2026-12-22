@@ -3,6 +3,7 @@ pub(crate) mod names;
 pub mod color;
 pub(crate) mod digest;
 pub mod equiv;
+pub mod guard;
 pub mod keys;
 pub(crate) mod markdown;
 pub(crate) mod nearest;

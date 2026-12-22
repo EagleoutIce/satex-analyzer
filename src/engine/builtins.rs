@@ -671,6 +671,9 @@ pub enum DocstripOp {
     Preamble { named: bool, post: bool },
     /// `\batchinput{file}`: another batch file, run from this one.
     BatchInput,
+    /// `\endbatchfile`: the end of the job in the batch file TeX was started on, of the file alone in one
+    /// another reads (docstrip.dtx, `\iftopbatchfile`).
+    EndBatch,
     /// A setting that does not change which files are generated, with the
     /// arguments it reads: `\keepsilent`, `\usepreamble⟨cs⟩`.
     Setting { arguments: u8 },
@@ -2287,7 +2290,7 @@ pub fn docstrip_meanings(it: &mut Interner) -> Vec<(Sym, Meaning)> {
     {
         put(it, n, D::Setting { arguments: 0 });
     }
-    table.push((it.intern("endbatchfile"), Meaning::Primitive(P::Endinput)));
+    put(it, "endbatchfile", D::EndBatch);
     table.push((it.intern("Msg"), Meaning::Primitive(P::Message { error: false })));
     table
 }

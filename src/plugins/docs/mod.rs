@@ -131,15 +131,16 @@ pub fn mine(plugins: &[&dyn DocPlugin], config: &DocsConfig, dirs: &Dirs) -> Has
         for plugin in plugins {
             // A plugin that fails on one file loses only that file.
             let mut found = Vec::new();
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plugin.mine(config, &file, &text, &mut found)))
-                .is_ok()
-            {
-                entries.append(&mut found);
+            match crate::util::guard::caught(|| plugin.mine(config, &file, &text, &mut found)) {
+                Ok(()) => entries.append(&mut found),
+                Err(bug) => eprintln!("satex: {}", bug.message(&format!("reading {}", file.display()))),
             }
         }
     }
     for plugin in plugins {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plugin.link(config, dirs, &mut entries)));
+        if let Err(bug) = crate::util::guard::caught(|| plugin.link(config, dirs, &mut entries)) {
+            eprintln!("satex: {}", bug.message("linking the documentation"));
+        }
     }
     // A file implements a name where its code documents it (`\begin{macro}`):
     // its own manual speaks for it, not another that only mentions it.

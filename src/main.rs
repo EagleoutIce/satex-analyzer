@@ -184,7 +184,9 @@ fn main() {
         let args: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(satex::cli::snap::wrap(&args));
     }
-    // a reader that went away (`satex compile | head`) ends the run as SIGPIPE would, not as a panic
+    // a reader that went away (`satex compile | head`) ends the run as SIGPIPE would, not as a panic:
+    // set after the guard's hook, which would keep a panic inside a guard from this one
+    satex::util::guard::install();
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let text = info.payload().downcast_ref::<String>().map_or("", String::as_str);
@@ -219,8 +221,17 @@ fn main() {
     #[cfg(not(target_os = "emscripten"))]
     let run = || {
         let stack = Config::default().limits.stack.as_u64() as usize;
-        let run = std::thread::Builder::new().stack_size(stack).spawn(run).map_err(|e| e.to_string())?;
-        run.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        let run = std::thread::Builder::new().stack_size(stack).spawn(|| satex::util::guard::caught(run));
+        match run.map_err(|e| e.to_string())?.join() {
+            Ok(Ok(done)) => done,
+            // a bug outside the run and the rules, which report theirs as findings: said once, the exit code a panic's
+            Ok(Err(bug)) => {
+                satex::util::progress::finish();
+                eprintln!("satex: {}", bug.message("in this command"));
+                std::process::exit(101);
+            }
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
     };
     if let Err(message) = run().and_then(|()| satex::cli::out::written()) {
         // no message glued to a live row

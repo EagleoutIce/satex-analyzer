@@ -224,21 +224,49 @@ impl<'a> Machine<'a> {
     /// (`\bye`, `\end{document}`): TeX stops with "*** (job aborted, no
     /// legal \end found)" (tex.web § 360). A file that is no document of its
     /// own (a chapter, a package) ends that way by design.
+    /// Whether docstrip itself ran the batch file and ended the job: loaded with `\batchfile` defined, it
+    /// inputs that file and calls `\endbatchfile` (docstrip.dtx, `\process@first@batchfile`), so the file TeX
+    /// was started on is never read past its `\input docstrip`.
+    fn docstrip_ran_the_batch(&mut self) -> bool {
+        let batchfile = self.intern("batchfile");
+        let facts = &self.out.facts;
+        let program = |l: &&crate::analysis::facts::Load| {
+            l.status == crate::analysis::facts::LoadStatus::NotFollowed
+                && matches!(&*l.name, "docstrip" | "docstrip.tex")
+        };
+        facts.loads.iter().filter(program).any(|l| {
+            let earlier = |d: &crate::analysis::facts::Definition| {
+                d.name == batchfile && (d.span.file != l.span.file || d.span.before(l.span.line, l.span.col))
+            };
+            facts.defs.iter().any(earlier)
+        })
+    }
+
     pub(super) fn report_missing_end(&mut self, source: &str) {
         // only a kernel satex reads says how a document ends (ConTeXt's `\\stoptext` is not read)
         let read =
             self.out.plugins.kernel.source().is_some() || self.out.plugins.kernel == crate::plugins::Kernel::None;
+        let batch = self.out.literate == Some(crate::project::literate::Literate::Ins);
         if self.job_ended
+            || batch && self.docstrip_ran_the_batch()
             || self.halted
             || self.out.exhausted
             || !read
-            // an empty main file is run as a document too: TeX aborts on it the same way
-            || !(crate::plugins::discovery::is_document(source) || source.trim().is_empty() || self.inputs_document())
+            // an empty main file is run as a document too: TeX aborts on it the same way.
+            // A batch file is the job TeX was started on: docstrip's `\endbatchfile` is its end.
+            || !(crate::plugins::discovery::is_document(source)
+                || source.trim().is_empty()
+                || self.inputs_document()
+                || batch)
         {
             return;
         }
         let latex = self.out.plugins.kernel == crate::plugins::Kernel::Latex;
-        let end = if latex { "`\\end{document}`" } else { "`\\bye`" };
+        let (file, end) = match (batch, latex) {
+            (true, _) => ("batch file", "`\\endbatchfile`"),
+            (false, true) => ("document", "`\\end{document}`"),
+            (false, false) => ("document", "`\\bye`"),
+        };
         // A scan of library code ran past the document's end, which was read as text, not run: that is the
         // analysis' end. Never silent.
         if let Some(opener) = self.ran_off {
@@ -284,7 +312,7 @@ impl<'a> Machine<'a> {
             Severity::Warning,
             "missing-end",
             span,
-            format!("the document ends without {end}: TeX stops with \"*** (job aborted, no legal \\end found)\""),
+            format!("the {file} ends without {end}: TeX stops with \"*** (job aborted, no legal \\end found)\""),
         );
     }
 
@@ -883,7 +911,7 @@ impl<'a> Machine<'a> {
 
     /// Raises one of the engine's own errors, `text` as TeX prints it, at the
     /// document command that led to it, like `\errmessage`.
-    pub(super) fn tex_error(&mut self, text: &str, span: Span) {
+    pub(crate) fn tex_error(&mut self, text: &str, span: Span) {
         self.tex_error_at(text, self.raised_at(span));
     }
 

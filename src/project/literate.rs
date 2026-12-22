@@ -255,16 +255,23 @@ pub fn docstrip(m: &mut Machine, op: DocstripOp, span: Span) {
                 false => "endpreamble",
             });
             // The preamble is text, not TeX to run: it goes into every generated file.
-            while let Some(token) = m.next_token() {
-                if token.cs() == Some(stop) {
-                    break;
-                }
+            let closed = std::iter::from_fn(|| m.next_token()).any(|token| token.cs() == Some(stop));
+            // docstrip reads it as a macro argument up to the stop (tex.web § 338)
+            if !closed {
+                let stop = m.out.interner.name(stop).to_string();
+                m.tex_error(&format!("File ended while scanning text that `\\{stop}` ends"), span);
             }
         }
         DocstripOp::BatchInput => {
             let name = m.read_text();
             m.load(&name, crate::engine::builtins::LoadKind::Input, span, Vec::new(), None);
         }
+        // A batch file the main one reads by `\input`, not `\batchinput`, ends the job too: here the
+        // main one is read on.
+        DocstripOp::EndBatch => match m.innermost_file() == Some(m.out.main_file) {
+            true => m.end_job(),
+            false => m.end_input(span),
+        },
         DocstripOp::Setting { arguments } => {
             for _ in 0..arguments {
                 m.read_undelimited();

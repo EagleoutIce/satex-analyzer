@@ -101,12 +101,12 @@ pub fn read_text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| char::from(b)).collect())
 }
 
-/// Whether `bytes` are no text: a quarter of them control bytes or no UTF-8, as an image or archive named by mistake.
-/// A stray NUL or Latin-1 byte in a text is TeX's to report.
+/// Whether `bytes` are no text: an image or archive named by mistake. Compressed data holds a control byte in
+/// every ninth place, a text none, so a sixteenth of them decides. Bytes that are no UTF-8 say nothing: they are
+/// the letters of an 8-bit encoding (KOI8-R, Latin-1), which TeX reads. A stray NUL in a text is TeX's to report.
 pub fn binary(bytes: &[u8]) -> bool {
-    let control = |&b: &u8| b == 0x7F || b < b' ' && !b"\t\n\x0c\r".contains(&b);
-    let odd: usize = bytes.utf8_chunks().map(|c| c.invalid().len() + c.valid().bytes().filter(control).count()).sum();
-    odd * 4 > bytes.len()
+    let control = |&&b: &&u8| b == 0x7F || b < b' ' && !b"\t\n\x0c\r".contains(&b);
+    bytes.iter().filter(control).count() * 16 > bytes.len()
 }
 
 /// The bytes of the document piped in on stdin, which has no path to read them again from.

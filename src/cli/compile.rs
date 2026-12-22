@@ -260,15 +260,15 @@ pub fn watch(
         super::board::build_started();
         super::board::set(|v| v.watch = format!("building, build {builds}"));
         // a build that cannot run says why; the next edit may fix it
-        let done = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build_only(context, system, false))) {
+        let done = match crate::util::guard::caught(|| build_only(context, system, false)) {
             Ok(Ok(done)) => done,
             Ok(Err(e)) => {
                 board.say("failed", &e);
                 super::board::build_ended("failed");
                 continue;
             }
-            Err(_) => {
-                board.say("failed", "the build crashed, waiting for the next change");
+            Err(bug) => {
+                board.say("failed", &bug.message("building"));
                 super::board::build_ended("crashed");
                 continue;
             }

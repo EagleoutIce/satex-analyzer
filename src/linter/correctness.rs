@@ -846,7 +846,9 @@ fn missing_end(report: &mut Report) {
         .filter(|d| d.code == "missing-end")
         .map(|d| (d.span, d.message.clone(), d.severity == crate::analysis::facts::Severity::Warning))
         .collect();
+    let batch = analysis.literate == Some(crate::project::literate::Literate::Ins);
     let ending = match analysis.plugins.kernel == crate::plugins::Kernel::Latex {
+        _ if batch => "\\endbatchfile",
         true => "\\end{document}",
         false => "\\bye",
     };
@@ -913,16 +915,7 @@ fn raised_errors(report: &mut Report) {
         if own.iter().any(|(at, _)| at.file == o.span.file && at.line == o.span.line) {
             continue;
         }
-        let mut span = o.span;
-        let mut via = None;
-        for _ in 0..64 {
-            if view.document(span.file) {
-                break;
-            }
-            let Some(load) = analysis.facts.loads.iter().find(|l| l.file == Some(span.file)) else { break };
-            via = Some(load.name.clone());
-            span = load.span;
-        }
+        let (span, via) = crate::linter::shared::requested_at(analysis, view, o.span);
         // The headline: what follows the first empty line is help.
         let headline = o.key.split("\n\n").next().unwrap_or_default();
         let text = headline.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1184,15 +1177,19 @@ fn missing_file(
     message: String,
     hint: Option<String>,
 ) {
+    let analysis = report.analysis;
+    // a file library code asks for is missing where the document asked for that code
+    let fact = span;
+    let (span, via) = crate::linter::shared::requested_at(analysis, report.text(), span);
+    let message = via.map_or_else(|| message.clone(), |via| format!("reading {via}: {message}"));
     // the request stands at `span` even where the run recorded no load: `\usepackage`, not `\input`
     let package = name.ends_with(".sty") || !name.contains('.');
     let edits = report.edits();
-    let analysis = report.analysis;
     let loads = |(_, _, scan, cs): (_, _, crate::linter::fix::Scan, _)| {
         let name = scan.name(&cs).and_then(|n| analysis.interner.lookup(n));
         name.is_some_and(|n| crate::linter::shared::requests_packages(analysis, n))
     };
-    let request = edits.command(span).is_some_and(loads);
+    let request = via.is_none() && edits.command(span).is_some_and(loads);
     let delete =
         (severity == Severity::Error && package && request).then(|| edits.delete_load_at(span, name)).flatten();
     match (delete, hint) {
@@ -1200,7 +1197,7 @@ fn missing_file(
             let fix = Fix::new(format!("{hint}, or delete the load"), Applicability::Unsafe, Some(edits));
             report.add_fix_as(severity, span, name, message, fix)
         }
-        (_, hint) => report.add_as(severity, span, name, message, hint),
+        (_, hint) => report.add_lifted(fact, severity, span, name, message, hint),
     }
 }
 
@@ -1264,9 +1261,11 @@ fn new_redefines(report: &mut Report) {
         // Made inside that call: a plain `\\def` after it is the document's, and
         // while a class loads every definition runs inside some macro.
         let inside = def.via.map(|v| analysis.interner.name(v)).is_some_and(|v| v == command || v == "e@alloc");
-        // A register declared again as one of its kind loses nothing but a register.
+        // A register or switch declared again as one of its kind loses nothing but a register or a
+        // truth value: by the same command, or as what the run tags alike (`\newif` on iftex's `\ifpdf`).
         let before = same_name(def).filter(|d| d.node < def.node).max_by_key(|d| d.node);
-        let same_kind = before.is_some_and(|d| d.by == def.by && d.mac.is_none() && def.mac.is_none());
+        let alike = |d: &crate::analysis::facts::Definition| d.by == def.by || !d.tag.is_empty() && d.tag == def.tag;
+        let same_kind = before.is_some_and(|d| alike(d) && d.mac.is_none() && def.mac.is_none());
         if !command.starts_with("new") || !inside || same_kind || !seen.insert((span, def.name)) {
             continue;
         }

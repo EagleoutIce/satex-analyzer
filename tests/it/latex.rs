@@ -5782,6 +5782,10 @@ fn a_new_declaration_that_redefines_a_command_is_reported() {
     // fresh register.
     let again = "\\documentclass{article}\n\\newcount\\rows\n\\newcount\\rows\n\\newcount\\section\n\\begin{document}\nx\n\\end{document}\n";
     assert_eq!(named(again), ["section"]);
+    // A switch declared again as a switch (a class's `\newif\ifpdf` after iftex made `\ifpdf` by `\let`): only its
+    // truth value is lost. Pinned by the icml template, whose build has no error.
+    let switch = "\\documentclass{article}\n\\def\\draftfalse{\\let\\ifdraft\\iffalse}\n\\draftfalse\n\\newif\\ifdraft\n\\begin{document}\nx\n\\end{document}\n";
+    assert!(named(switch).is_empty(), "{:?}", named(switch));
 }
 
 /// A heading written to the table of contents is a sectioning unit, a part

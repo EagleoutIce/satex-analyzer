@@ -465,26 +465,10 @@ impl<'a> Machine<'a> {
     /// [`Machine::run`], where a bug in satex ends the run with a gap
     /// instead of a crash: what was read so far is still reported.
     pub(super) fn run_guarded(&mut self) {
-        guard_panics();
-        // Nested runs (package caches) restore the outer run's guard.
-        let outer = PANIC_AT.with(|cell| cell.replace(Some(String::new())));
-        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run()));
-        let at = PANIC_AT.with(|cell| cell.replace(outer)).unwrap_or_default();
-        let Err(payload) = run else { return };
-        let payload = crate::analysis::probe::pass_abandoned(payload);
-        let what = payload
-            .downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_default();
+        let Err(bug) = crate::util::guard::caught(|| self.run()) else { return };
         self.out.exhausted = true;
         let span = self.position_span();
-        self.diagnose(
-            Severity::Unsupported,
-            "internal-error",
-            span,
-            format!("satex hit a bug here and stopped ({what} at {at}). Please report it"),
-        );
+        self.diagnose(Severity::Unsupported, "internal-error", span, bug.message("here"));
     }
 
     /// [`Machine::analyze_expecting`], or what the document cache

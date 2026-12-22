@@ -646,3 +646,91 @@ fn index_and_glossary_lines_are_no_sections() {
     assert!(sections.contains(&"Terms"), "{sections:?}");
     assert!(!sections.contains(&"page"), "{sections:?}");
 }
+
+/// The document's findings for `source`, which reads `package` from a tree outside the project, as an installed
+/// package is.
+fn with_library_package(tag: &str, package: (&str, &str), source: &str) -> Vec<satex::queries::query::Record> {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(tag));
+    let (project, library) = (dir.join("project"), dir.join("library/tex/latex").join(package.0));
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&library).unwrap();
+    std::fs::write(project.join("latexmkrc"), "ensure_path('TEXINPUTS', '../library//');\n").unwrap();
+    std::fs::write(library.join(format!("{}.sty", package.0)), package.1).unwrap();
+    let main = project.join("main.tex");
+    std::fs::write(&main, source).unwrap();
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(source, Some(&main), &cfg);
+    satex::linter::lint(&analysis).into_iter().filter(|r| r["origin"] == "document").collect()
+}
+
+/// The one error among `found`: its rule, line and message.
+fn only_error(found: &[satex::queries::query::Record]) -> (String, u64, String) {
+    let errors: Vec<_> = found.iter().filter(|r| r["severity"] == "error").collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let text = |key: &str| errors[0][key].as_str().unwrap_or_default().to_string();
+    (text("code"), errors[0]["line"].as_u64().unwrap_or_default(), text("message"))
+}
+
+/// The line of `source` that starts with `text`, counted from one.
+fn line_of(source: &str, text: &str) -> u64 {
+    source.lines().position(|line| line.starts_with(text)).expect("the line") as u64 + 1
+}
+
+/// Intuition: an error is the author's wherever the document's own code caused it. A package loaded by
+/// `\AtBeginDocument` code is read while the kernel's `\begin{document}` runs: no line of the document asks for
+/// it there, so its load stands in latex.ltx. Bug pinned (hyperref loaded from the hook, nameref's "Sorting rule
+/// applied too late"): the error counted as library code's and the list was clean where LaTeX stops. Such a load
+/// is none after the preamble either: LaTeX still takes it there.
+#[test]
+fn an_error_of_a_package_a_hook_loads_stands_at_the_document_s_call() {
+    if !installed() || !crate::support::kernel_has("DeclareHookRule") {
+        return;
+    }
+    let package = "\\ProvidesPackage{zzrule}\n\\DeclareHookRule{begindocument}{zzrule}{before}{other}\n";
+    let source = "\\documentclass{article}\n\\AtBeginDocument{\\RequirePackage{zzrule}}\n\\begin{document}\nText.\n\\end{document}\n";
+    let (code, line, message) = only_error(&with_library_package("hook-load", ("zzrule", package), source));
+    assert_eq!((code.as_str(), line), ("raised-error", line_of(source, "\\begin{document}")));
+    assert!(message.contains("applied too late"), "{message}");
+}
+
+/// Intuition: LaTeX stops at a missing file whoever asks for it, so a file an installed package needs and the
+/// installation lacks is the document's error, at the line that loads the package. Bug pinned (a class whose
+/// helper package was not installed): the finding stood in the library file and the list showed no error.
+#[test]
+fn a_file_a_package_misses_is_missing_at_the_document_s_load() {
+    if !installed() {
+        return;
+    }
+    let package = "\\ProvidesPackage{zzneeds}\n\\RequirePackage{zzabsentfromanytree}\n\\def\\zzneeded{}\n";
+    let source = "\\documentclass{article}\n\\usepackage{zzneeds}\n\\begin{document}\nText.\n\\end{document}\n";
+    let (code, line, message) = only_error(&with_library_package("needs-missing", ("zzneeds", package), source));
+    assert_eq!((code.as_str(), line), ("unresolved-file", line_of(source, "\\usepackage")));
+    assert!(message.starts_with("reading zzneeds: ") && message.contains("zzabsentfromanytree"), "{message}");
+}
+
+/// Intuition: what `load.expect` reads first is no request the file's text makes, so an error raised in it has no
+/// line of the author's to stand at. Bug pinned (a `.dtx` whose detected class needs another engine): the error
+/// stood at a line of the document satex makes for a package alone, a file that does not exist.
+#[test]
+fn an_error_of_what_the_file_expects_is_not_the_file_s() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("expects-missing"));
+    let (project, library) = (dir.join("project"), dir.join("library/tex/latex/zzneeds"));
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&library).unwrap();
+    std::fs::write(project.join("latexmkrc"), "ensure_path('TEXINPUTS', '../library//');\n").unwrap();
+    let package = "\\ProvidesPackage{zzneeds}\n\\RequirePackage{zzabsentfromanytree}\n\\def\\zzneeded{}\n";
+    std::fs::write(library.join("zzneeds.sty"), package).unwrap();
+    std::fs::write(project.join("mine.sty"), "\\ProvidesPackage{mine}\n\\def\\mine{\\zzneeded}\n").unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "-f", "mine.sty", "--no-config", "--set", "load.expect=[zzneeds]", "--format", "json"])
+        .current_dir(&project)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let found: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("the findings as JSON");
+    let made_up: Vec<_> = found.iter().filter(|f| f["file"] != "mine.sty").collect();
+    assert!(made_up.is_empty(), "{made_up:?}");
+}

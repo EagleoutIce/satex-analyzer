@@ -603,7 +603,7 @@ impl<'a> Machine<'a> {
         !self.may_have_ended.is_empty() && self.innermost_file().is_some_and(|f| self.may_have_ended.contains(&f))
     }
 
-    pub(super) fn innermost_file(&self) -> Option<FileId> {
+    pub(crate) fn innermost_file(&self) -> Option<FileId> {
         self.input.iter().rev().find_map(|f| match f {
             Frame::File { mouth, .. } => Some(mouth.here().file),
             _ => None,
