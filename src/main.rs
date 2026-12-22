@@ -1159,7 +1159,7 @@ fn run_on(
         // `-vvvv` shows every line, for grouping by file.
         let hot = analysis.hotspots(if cli.verbose >= 4 { usize::MAX } else { 10 });
         if hot.is_empty() {
-            let why = "satex: no hot steps or paths: this run was served from the stored run, which counted none";
+            let why = "satex: no hot steps or paths: this run was served from the stored run, which counted none (`--set cache.document=false` counts)";
             anstream::eprintln!("{}", render::report(why));
         }
         for line in hot {

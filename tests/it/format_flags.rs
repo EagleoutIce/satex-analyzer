@@ -205,8 +205,12 @@ fn stats_json_says_whether_the_run_was_counted() {
     run(&[]);
     let (said, json) = run(&[]);
     assert_eq!(json["counted"], false, "{said}");
-    // `--stats` measures instead of serving: its hot lines are there
+    // `--stats` is served too (document_cache::stats_is_served_from_the_stored_run) and says how to count
     let (said, json) = run(&["--stats"]);
+    assert_eq!(json["counted"], false, "{said}");
+    assert!(said.contains("cache.document=false"), "{said}");
+    // a run that steps counts: its hot lines are there
+    let (said, json) = run(&["--stats", "--set", "cache.document=false"]);
     assert_eq!(json["counted"], true, "{said}");
     assert!(said.contains("hot steps"), "{said}");
 }
