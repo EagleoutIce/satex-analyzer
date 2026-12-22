@@ -141,10 +141,15 @@ impl<'a> Machine<'a> {
                 if let Some(k) = source_at.filter(|_| self.runaway == Runaway::FileEnded) {
                     let span = out[k].span;
                     // A file ended inside the scan on TeX's own path (a `frame` never closed): TeX says so at
-                    // the call (tex.web § 338), no approximation to refute. A probe reads to the end on
+                    // the call (tex.web § 338), with nothing approximated before it to refute. A probe reads to the end on
                     // purpose, to learn what the command takes. Past a refused fork (`fuzzy`) the argument may have ended
                     // sooner: no TeX path.
-                    if !behind_cut && fuzzy.is_none() && !self.took_unknown_arm() && self.probe.is_none() {
+                    if !behind_cut
+                        && fuzzy.is_none()
+                        && self.surely_run()
+                        && !self.took_unknown_arm()
+                        && self.probe.is_none()
+                    {
                         break;
                     }
                     // An argument the document began (`\cite[p.~3` never closed): TeX stops there (tex.web § 338).
