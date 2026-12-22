@@ -65,7 +65,7 @@ if [ -n "$engine" ]; then
     echo "pre-push: checking that the analyzer runs in the browser build..."
     wasm=$(ls -t target/site/play/satex-*.wasm 2>/dev/null | head -n 1)
     if [ -z "$wasm" ] || [ -n "$(find src build.rs Cargo.toml Cargo.lock .cargo -type f -newer "$wasm" | head -n 1)" ]; then
-        echo "pre-push: target/site is older than the engine, run \`cargo playground\` first" >&2
+        echo "pre-push: target/site is older than the engine, run \`cargo playground --build-only\` first" >&2
         exit 1
     fi
     node doc/site/e2e/smoke.mjs target/site

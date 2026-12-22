@@ -35,7 +35,7 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let (mut port, mut out, mut profile) = ("8000".to_string(), PathBuf::from("target/site"), "playground");
-    let mut dev = false;
+    let (mut dev, mut serving) = (false, true);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--port" => port = args.next().ok_or("--port needs a number")?,
@@ -43,14 +43,21 @@ fn run() -> Result<(), String> {
             // What the published site ships: slower to build, faster to run.
             "--release" => profile = "release",
             "--dev" => dev = true,
+            // The whole build, then exit: for scripts and the pre-push check. A running server keeps its port.
+            "--build-only" => serving = false,
             _ => {
                 return Err(format!(
-                    "unknown argument `{arg}`. Usage: cargo playground [--port N] [--out DIR] [--release] [--dev]"
+                    "unknown argument `{arg}`. Usage: cargo playground [--port N] [--out DIR] [--release] [--dev] [--build-only]"
                 ));
             }
         }
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if !serving {
+        let site = root.join(&out);
+        let lock = build(root, &site, profile)?;
+        return finish(root, &site, profile, &lock);
+    }
     let dev = dev.then(|| root.join("doc/site"));
     take_over(&port);
     let port: u16 = port.parse().map_err(|_| format!("`{port}` is no port"))?;
@@ -69,33 +76,39 @@ fn run() -> Result<(), String> {
         println!("playground: serving the last build at {url} while rebuilding. Ctrl+C stops");
         let next = site.clone();
         std::thread::spawn(move || match build(root, &next, profile) {
-            Ok(lock) => finish(root, &next, profile, &lock),
+            Ok(lock) => finished(finish(root, &next, profile, &lock)),
             Err(message) => eprintln!("playground: {message}. The last build stays"),
         });
         return serve(&site, listener, dev);
     }
     let lock = build(root, &site, profile)?;
     let next = site.clone();
-    std::thread::spawn(move || finish(root, &next, profile, &lock));
+    std::thread::spawn(move || finished(finish(root, &next, profile, &lock)));
     println!("playground: serving {url}. Ctrl+C stops");
     serve(&site, listener, dev)
 }
 
 /// After the fast build: the whole one, swapped in when done. `_lock` keeps other builds out.
-fn finish(root: &Path, site: &Path, profile: &str, _lock: &std::fs::File) {
+/// A failed satex-doc still lets the site build run; the first failure is the result.
+fn finish(root: &Path, site: &Path, profile: &str, _lock: &std::fs::File) -> Result<(), String> {
     let examples = root.join("doc/site/examples");
     compile::warm(&compile::root(site), &examples);
     say("built without the slow steps. Reload the page to load it. The rest follows");
-    if let Err(message) = docs(root, profile) {
-        eprintln!("playground: {message}. The pages satex-doc could not write stay as they are");
-    }
-    match site_build(root, site, profile, false).and_then(|()| swap(site)) {
-        Ok(()) => {
-            compile::warm(&compile::root(site), &examples);
-            satex::cli::gui::built(site);
-            say("built whole. Reload the page to load this build");
-        }
-        Err(message) => eprintln!("playground: {message}. The fast build stays"),
+    let docs = docs(root, profile)
+        .map_err(|message| format!("{message}. The pages satex-doc could not write stay as they are"));
+    site_build(root, site, profile, false)
+        .and_then(|()| swap(site))
+        .map_err(|message| format!("{message}. The fast build stays"))?;
+    compile::warm(&compile::root(site), &examples);
+    satex::cli::gui::built(site);
+    say("built whole. Reload the page to load this build");
+    docs
+}
+
+/// A background build's end, said on stderr when it failed: the server keeps running.
+fn finished(result: Result<(), String>) {
+    if let Err(message) = result {
+        eprintln!("playground: {message}");
     }
 }
 
