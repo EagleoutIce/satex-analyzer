@@ -100,10 +100,11 @@ runs:
       run: |
         tl=none
         if command -v tex >/dev/null; then tl=$(tex --version | head -n1 | tr -c 'A-Za-z0-9.\n' '-' | tr -s -); fi
-        cfg=$(cat satex.yaml 2>/dev/null | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16)
+        cfg=nocfg
+        if [ -f satex.yaml ]; then cfg=$({ sha256sum satex.yaml 2>/dev/null || shasum -a 256 satex.yaml; } | cut -c1-16); fi
         sat="${SATEX_VERSION_USED:-$(satex --version | head -n1 | tr -c 'A-Za-z0-9.\n' '-' | tr -s -)}"
         echo "family=satex-$RUNNER_OS-$RUNNER_ARCH-$sat-$tl-" >> "$GITHUB_OUTPUT"
-        echo "prefix=satex-$RUNNER_OS-$RUNNER_ARCH-$sat-$tl-${cfg:-nocfg}" >> "$GITHUB_OUTPUT"
+        echo "prefix=satex-$RUNNER_OS-$RUNNER_ARCH-$sat-$tl-$cfg" >> "$GITHUB_OUTPUT"
         echo "SATEX_CACHE=$RUNNER_TEMP/satex-cache" >> "$GITHUB_ENV"
 
     - name: Restore the satex cache
