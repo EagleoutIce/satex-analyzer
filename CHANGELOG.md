@@ -70,6 +70,8 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ### Command line
 
+- `fix` **Parallel cache writes.** Two satex processes writing one cache no longer share a temporary file, and `satex cache` no longer counts `koma` caches as `koma-script` ones. [`dd041b7`](https://github.com/EagleoutIce/satex-analyzer/commit/dd041b7)
+- `fix` **Status lines.** A build elsewhere in the process no longer silences the editor's status line. [`c5fba8b`](https://github.com/EagleoutIce/satex-analyzer/commit/c5fba8b)
 - `fix` **Unknown text.** `satex query typeset` shows text the analysis cannot know as `⟨?⟩`, never as nothing. [`bb9bf2e`](https://github.com/EagleoutIce/satex-analyzer/commit/bb9bf2e)
 - `fix` **Unicode ligatures.** Under LuaLaTeX and XeLaTeX, typeset text shows the quotes and dashes the font's TeX ligatures make. [`bb9bf2e`](https://github.com/EagleoutIce/satex-analyzer/commit/bb9bf2e)
 - `fix` **LuaLaTeX build files.** Under LuaLaTeX, `\IfFileExists` sees the `.bbl`, `.aux` and `.toc` satex models, so citations, references and the contents are no longer definite placeholders. [`97ecde1`](https://github.com/EagleoutIce/satex-analyzer/commit/97ecde1)
