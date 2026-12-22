@@ -841,7 +841,8 @@ will look undefined",
         let text = crate::plugins::preload::dumped_part(&text).to_string();
         let id = self.register_file(source.display().to_string(), LoadKind::Input);
         // A run of its own: the preamble inherits neither the kernel's spent steps nor input-stack leftovers.
-        (self.out.steps, self.out.load_steps, self.out.served_steps) = (0, 0, 0);
+        self.rebase_steps(0);
+        (self.out.load_steps, self.out.served_steps) = (0, 0);
         self.halted = false;
         self.input.push(Frame::Boundary);
         let base = self.input.len();
@@ -903,7 +904,8 @@ will look undefined",
         // A cached kernel run has not learnt the counter namespace yet either. Both learn it alike.
         self.counter_namespace = None;
         self.out.exhausted = false;
-        (self.out.steps, self.out.load_steps, self.out.served_steps) = (0, 0, 0);
+        self.rebase_steps(0);
+        (self.out.load_steps, self.out.served_steps) = (0, 0);
         // A cached kernel brings no charged lines: the guard starts as it does there.
         self.guard = LineGuard {
             tally: std::mem::take(&mut self.guard.tally),

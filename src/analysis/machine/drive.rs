@@ -20,7 +20,7 @@ impl<'a> Machine<'a> {
         self.input.push(Frame::file(Mouth::new(text, file)));
         self.halted = false;
         self.out.exhausted = false;
-        self.out.steps = 0;
+        self.rebase_steps(0);
         self.budget = Some(budget);
         self.run();
         self.budget = None;
@@ -79,7 +79,8 @@ impl<'a> Machine<'a> {
     pub fn run_call(&mut self, sym: Sym, args: &[Token], text: &str) -> crate::analysis::probe::Watch {
         let file = self.register_file("\u{2}probe".into(), LoadKind::Input);
         // the call's own budget: what ran before (`\begin{document}`) is not its
-        (self.out.steps, self.halted, self.out.exhausted) = (0, false, false);
+        self.rebase_steps(0);
+        (self.halted, self.out.exhausted) = (false, false);
         self.probe = Some(Box::new(crate::analysis::probe::Watch::new(file, sym)));
         self.input.push(Frame::file(Mouth::new(text, file)));
         let call = Token { tok: Tok::Cs(sym), span: Span::default() };

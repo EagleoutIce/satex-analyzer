@@ -119,6 +119,7 @@ impl<'a> Machine<'a> {
                 trace: Vec::new(),
                 typeset: String::new(),
                 steps: 0,
+                step_epoch: 0,
                 load_steps: 0,
                 served_steps: 0,
                 limits: Vec::new(),
@@ -1348,7 +1349,7 @@ impl<'a> Machine<'a> {
             && !toks.is_empty()
         {
             m.run_tokens(toks);
-            m.out.steps = 0;
+            m.rebase_steps(0);
         }
         let cfg = m.base_cfg;
         if !cfg.pretex.is_empty() {

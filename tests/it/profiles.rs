@@ -224,3 +224,18 @@ fn a_package_command_failing_on_every_call_is_reported() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("\\\\bad") && found[0].contains("Undefined control sequence"), "{found:?}");
 }
+
+/// Intuition: the package check runs each command in one probe machine, each call with steps from
+/// zero. A call recorded for a kept effect (`\inner`'s second run, long enough to keep) that the probe
+/// left open at a prompt must not count its steps against the next call's: the count went down in
+/// between. Pins: a panic (step underflow) in `satex lint` on l3doc.dtx.
+#[test]
+fn a_call_left_open_by_one_probe_ends_in_the_next() {
+    let source = "\\def\\inner#1{\\count1=0 \\loop\\advance\\count1 1 \\ifnum\\count1<300 \\repeat\n\
+                  \\advance\\count2 1 \\ifnum\\count2>1 \\read16 to\\x\\fi #1}\n\
+                  \\def\\outer#1{\\inner{a}\\inner{a}#1}\n\\def\\other#1{\\inner{a}#1}\n\
+                  \\def\\bad#1{\\undefinedthing #1}\n";
+    let analysis = analyze_as(Profile::Package, source, "open.sty");
+    let findings = satex::linter::lint(&analysis);
+    assert!(findings.iter().any(|r| r["code"] == "package-call-error"), "{findings:?}");
+}

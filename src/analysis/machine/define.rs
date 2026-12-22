@@ -596,7 +596,7 @@ impl<'a> Machine<'a> {
         m.output_sym = m.out.interner.intern("output");
         m.sync_par();
         m.halted = false;
-        m.out.steps = 0;
+        m.rebase_steps(0);
         // Nobody answers, but a terminal read (a file the probe named that does not exist) must not end the run.
         let mode = m.intern("interactionmode");
         m.env.set_value(mode, crate::engine::value::Value::Unknown, true);

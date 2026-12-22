@@ -595,7 +595,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     // Kept as the run's end has them: its clock and the caches filled after it.
     let Analysis { interner, graph, calls, observed, files, main_file, literate, project, plugins, distribution,
         document_depth, preamble_cost, justified_text, entry, format, config, settings, metadata, kernel_sites, fonts,
-        font_states, env, catcodes, facts, trace, typeset, steps, load_steps, served_steps, limits, lines, exhausted, stopped,
+        font_states, env, catcodes, facts, trace, typeset, steps, step_epoch, load_steps, served_steps, limits, lines, exhausted, stopped,
         journal_size, held_tokens_left, loop_heads, peak_paths, peak_output_paths, forks, output_forks, call_memo, call_memo_carried,
         joined_slots, memory_reported, untyped, package_caches, written, written_runs, build_runs, class_caches,
         cached_files, preamble, kernel, timings: _, started: _, caching: _, hot: _, probes: _, context_probes: _, takes: _, run: _, since: _,
@@ -680,6 +680,8 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (joined_slots, new.joined_slots, at.joined_slots), (untyped, new.untyped, at.untyped)] {
         *end = end.saturating_sub(at) + new;
     }
+    // The steps were set, not counted on.
+    *step_epoch = (*step_epoch).max(new.step_epoch) + 1;
     for ((end, at), new) in call_memo.iter_mut().chain(call_memo_carried).zip(at.call_memo.into_iter().chain(at.call_memo_carried)).zip(new.call_memo.into_iter().chain(new.call_memo_carried)) {
         *end = end.saturating_sub(at) + new;
     }

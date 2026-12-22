@@ -3952,7 +3952,7 @@ impl Machine<'_> {
         let excess = recent.len().saturating_sub(RECENT_FILE_SPANS);
         recent.drain(..excess);
         *self.recent_file_spans = recent;
-        self.out.steps = before.steps + s.steps;
+        self.rebase_steps(before.steps + s.steps);
         self.out.forks = before.forks + s.forks;
         self.names_in(before, &s.names, site);
         self.skip_replayed_steps(s.steps);

@@ -171,6 +171,8 @@ pub(crate) struct MemoStart {
     /// TeX's steps at the start ([`super::Analysis::tex_steps`]). A run counts what
     /// the replays inside it stood for, so a replay stands for all it takes.
     steps: u64,
+    /// [`super::Analysis::step_epoch`] at the start: a run across a rebase has no step count.
+    epoch: u64,
     counts: Counts,
     stand: Stand,
     /// [`Machine::natural`]'s looks at the start.
@@ -206,6 +208,14 @@ pub(crate) struct MemoStart {
     /// it raises at, the file call's command and the package.
     #[allow(clippy::type_complexity)]
     occ: (Raise, Option<Span>, Option<(Sym, Span)>, Option<Sym>),
+}
+
+impl MemoStart {
+    /// The steps run since the start at `clock` ([`Machine::step_clock`]); none when they were set
+    /// anew in between (another run, a replayed load): the run is not one.
+    fn ran(&self, (now, epoch): (u64, u64)) -> Option<u64> {
+        (epoch == self.epoch).then(|| now - self.steps)
+    }
 }
 
 /// A site whose fact a run met, which a replay needs: it adds to an expansion's count, and a
@@ -1538,9 +1548,9 @@ impl Machine<'_> {
     /// A run past `limits.call_memo_longest` steps or `limits.call_memo_uses` uses keeps
     /// nothing: what it said, read and met grows with it, and its log costs every read.
     pub(super) fn drop_long_records(&mut self) {
-        let (now, longest) = (self.out.tex_steps(), self.limits.call_memo_longest);
+        let (now, longest) = (self.step_clock(), self.limits.call_memo_longest);
         let (end, most) = (self.memo_uses_count.0, self.limits.call_memo_uses as usize);
-        let over = |m: &MemoStart| now - m.steps > longest || end - m.count > most;
+        let over = |m: &MemoStart| m.ran(now).is_none_or(|s| s > longest) || end - m.count > most;
         if self.forget_memos(|r| r.memo.as_deref().is_some_and(over)) {
             self.refloor();
         }
@@ -1649,6 +1659,7 @@ impl Machine<'_> {
                         mark: self.env.memo_open(),
                         assignments: self.env.assignments,
                         steps: self.out.tex_steps(),
+                        epoch: self.out.step_epoch,
                         counts: self.memo_counts(),
                         stand: self.stand(),
                         looks: self.natural.looks().into(),
@@ -2602,7 +2613,7 @@ impl Machine<'_> {
     pub(crate) fn end_calls_at_text(&mut self, token: Token) {
         let least = u64::from(self.limits.call_memo_steps);
         let Some(first) = self.call_recs.iter().find_map(|r| r.memo.clone()) else { return };
-        if self.memo_steps(&first, true) < least || !self.exact() {
+        if self.memo_steps(&first, true).is_none_or(|s| s < least) || !self.exact() {
             return;
         }
         let from = self.frames_of(least as usize, is_text);
@@ -2659,7 +2670,7 @@ impl Machine<'_> {
         let below = rec.base.checked_sub(1).and_then(|i| self.input.get(i)).map(frame_mark);
         let steps = self.memo_steps(&start, closer.is_none());
         let mut rest: Option<Vec<Token>> = (plain
-            && steps >= u64::from(self.limits.call_memo_steps)
+            && steps.is_some_and(|s| s >= u64::from(self.limits.call_memo_steps))
             && self.step_depth == 1
             && below == rec.below
             && self.env.logged_since(rec.assigned)
@@ -2673,7 +2684,9 @@ impl Machine<'_> {
                 _ => rest = None,
             }
         }
-        let kept = rest.is_some_and(|rest| self.keep_memo(&rec, &start, steps, Some((closer, rest.into()))));
+        let kept = rest
+            .zip(steps)
+            .is_some_and(|(rest, steps)| self.keep_memo(&rec, &start, steps, Some((closer, rest.into()))));
         self.memo_verdict(&rec.code, kept, self.learn_forks != rec.forks_at);
         kept
     }
@@ -3018,8 +3031,8 @@ impl Machine<'_> {
     /// effect is kept when it ran `limits.call_memo_steps`, did nothing but
     /// assignments, and left everything else as it found it.
     fn end_memo_run(&mut self, rec: &CallRec, start: &MemoStart, clean: bool) {
-        let steps = self.memo_steps(start, true);
-        let kept = clean && steps >= u64::from(self.limits.call_memo_steps) && self.keep_memo(rec, start, steps, None);
+        let steps = self.memo_steps(start, true).filter(|&s| clean && s >= u64::from(self.limits.call_memo_steps));
+        let kept = steps.is_some_and(|steps| self.keep_memo(rec, start, steps, None));
         self.memo_verdict(&rec.code, kept, self.learn_forks != rec.forks_at);
     }
 
@@ -3027,8 +3040,19 @@ impl Machine<'_> {
     /// replay reads that token again (`again`): the caller's token past its text, or the hop of
     /// its rest. A group's closer is not read again: the replay closes the group. So TeX's steps
     /// ([`super::Analysis::tex_steps`]) are the same whichever calls replayed.
-    fn memo_steps(&self, start: &MemoStart, again: bool) -> u64 {
-        (self.out.tex_steps() - start.steps).saturating_sub(u64::from(again))
+    fn memo_steps(&self, start: &MemoStart, again: bool) -> Option<u64> {
+        start.ran(self.step_clock()).map(|s| s.saturating_sub(u64::from(again)))
+    }
+
+    /// TeX's steps and their epoch ([`MemoStart::ran`]).
+    fn step_clock(&self) -> (u64, u64) {
+        (self.out.tex_steps(), self.out.step_epoch)
+    }
+
+    /// Sets TeX's steps rather than counting on ([`super::Analysis::step_epoch`]).
+    pub(super) fn rebase_steps(&mut self, steps: u64) {
+        self.out.steps = steps;
+        self.out.step_epoch += 1;
     }
 
     /// Counts a recorded run of `code` as kept or missed ([`Self::memo_records`]).

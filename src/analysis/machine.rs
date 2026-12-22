@@ -483,6 +483,10 @@ pub struct Analysis {
     /// The characters typeset from the lines a filtered trace covers.
     pub typeset: String,
     pub steps: u64,
+    /// Bumped whenever `steps` is set rather than counted on ([`Machine::rebase_steps`]):
+    /// steps from different epochs do not subtract.
+    #[serde(default)]
+    pub step_epoch: u64,
     /// The part of `steps` spent in outermost class and package loads, read or replayed.
     pub load_steps: u64,
     /// The part of `steps` replayed from package caches, not run.
