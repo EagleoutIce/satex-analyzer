@@ -105,13 +105,14 @@ fn a_unicode_engine_chardefs_the_largest_code_point() {
 
 #[test]
 fn pdftex_reads_a_two_byte_character_as_two_tokens_of_category_twelve() {
-    // pdftex -ini: `\the\catcode206` and `\the\catcode164` are both 12.
+    // pdftex -ini: `\the\catcode206` and `\the\catcode164` are both 12. Columns count code points,
+    // as every command shows them, so both bytes stand at the character's column.
     let read = tokens(&format!("a{TAU}b"), Engine::PdfTeX);
     assert_eq!(read.len(), 4);
     assert_eq!(read[0], ('a', Catcode::Letter as u8, 1));
     assert_eq!(read[1], ('\u{ce}', Catcode::Other as u8, 2));
-    assert_eq!(read[2], ('\u{a4}', Catcode::Other as u8, 3));
-    assert_eq!(read[3], ('b', Catcode::Letter as u8, 4));
+    assert_eq!(read[2], ('\u{a4}', Catcode::Other as u8, 2));
+    assert_eq!(read[3], ('b', Catcode::Letter as u8, 3));
 }
 
 #[test]
@@ -120,9 +121,9 @@ fn pdftex_reads_a_three_byte_character_as_three_tokens_of_category_twelve() {
     assert_eq!(read.len(), 5);
     assert_eq!(read[0], ('a', Catcode::Letter as u8, 1));
     assert_eq!(read[1], ('\u{e2}', Catcode::Other as u8, 2));
-    assert_eq!(read[2], ('\u{80}', Catcode::Other as u8, 3));
-    assert_eq!(read[3], ('\u{94}', Catcode::Other as u8, 4));
-    assert_eq!(read[4], ('b', Catcode::Letter as u8, 5));
+    assert_eq!(read[2], ('\u{80}', Catcode::Other as u8, 2));
+    assert_eq!(read[3], ('\u{94}', Catcode::Other as u8, 2));
+    assert_eq!(read[4], ('b', Catcode::Letter as u8, 3));
 }
 
 #[test]

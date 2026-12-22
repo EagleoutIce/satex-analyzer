@@ -334,8 +334,12 @@ pub fn unified(path: &str, old: &str, new: &str) -> String {
     let b: Vec<&str> = new.split_inclusive('\n').collect();
     let ops = script(&a, &b);
     // Named as git does: from the working directory, else as `git diff --no-index` names it.
-    let here = std::env::current_dir().ok().and_then(|d| Path::new(path).strip_prefix(d).ok().map(Path::to_path_buf));
-    let shown = here.as_deref().and_then(Path::to_str).unwrap_or(path).trim_start_matches('/');
+    // The file itself, however it was reached (`../chap/c1.tex` from `chap`, `./x.tex`): `patch` refuses a name with `..`.
+    let real =
+        |p: &Path| p.canonicalize().unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
+    let file = real(Path::new(path));
+    let here = std::env::current_dir().ok().and_then(|d| file.strip_prefix(real(&d)).ok().map(Path::to_path_buf));
+    let shown = here.as_deref().or(Some(&file)).and_then(Path::to_str).unwrap_or(path).trim_start_matches('/');
     let mut out = format!("--- a/{shown}\n+++ b/{shown}\n");
     // Positions in `ops`, and the line of each file they start at.
     let mut at_a = Vec::with_capacity(ops.len() + 1);
@@ -398,6 +402,10 @@ mod tests {
         let here = std::env::current_dir().unwrap().join("x.tex");
         assert!(unified(here.to_str().unwrap(), "a\n", "b\n").starts_with("--- a/x.tex\n+++ b/x.tex\n"));
         assert!(unified("/elsewhere/x.tex", "a\n", "b\n").starts_with("--- a/elsewhere/x.tex\n"));
+        // An existing file reached through a detour has the same name: `patch -p1` refuses one with `..`.
+        let dir = here.parent().unwrap();
+        let detour = format!("{}/../{}/./Cargo.toml", dir.display(), dir.file_name().unwrap().display());
+        assert!(unified(&detour, "a\n", "b\n").starts_with("--- a/Cargo.toml\n+++ b/Cargo.toml\n"), "{detour}");
     }
 
     #[test]

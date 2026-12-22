@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
+import { utf16Character } from './columns';
 
 /** One event of `satex trace --format json`. */
 export interface TraceEvent { index: number; step: string; name: string; file: string; path: string; line: number; col: number }
@@ -65,7 +66,7 @@ export class Steps implements vscode.Disposable {
             return;
         }
         vscode.window.visibleTextEditors.forEach(e => e.setDecorations(this.mark, []));
-        const position = new vscode.Position(Math.max(0, event.line - 1), Math.max(0, event.col - 1));
+        const position = new vscode.Position(Math.max(0, event.line - 1), utf16Character(editor.document.lineCount >= event.line ? editor.document.lineAt(Math.max(0, event.line - 1)).text : undefined, event.col));
         editor.setDecorations(this.mark, [{
             range: new vscode.Range(position, position),
             renderOptions: { after: { contentText: `${this.at + 1}/${this.events.length} ${event.step} ${event.name}` } },

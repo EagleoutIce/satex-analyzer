@@ -72,3 +72,13 @@ fn a_unicode_character_declared_as_a_non_ascii_letter_does_not_crash_the_decoder
     );
     assert_eq!(typeset_of("declared-letter", &source), ["Schnee ö und Größe, a – b."]);
 }
+
+/// Intuition: a document without text ships no page, so its typeset text is empty. The body was taken
+/// for a picture holding no character, as an empty `tikzpicture` is, and the query answered a paragraph
+/// "▢ document" that no PDF has. A real empty picture inside the body still shows as its box.
+#[test]
+fn an_empty_document_typesets_nothing() {
+    assert_eq!(typeset_of("empty-body", &document("", "\\relax")), Vec::<String>::new());
+    let boxed = typeset_of("empty-picture", &document("", "\\begin{picture}(1,1)\\end{picture}"));
+    assert_eq!(boxed, ["▢ picture"]);
+}

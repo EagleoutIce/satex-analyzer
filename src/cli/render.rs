@@ -282,8 +282,12 @@ fn shown_columns(records: &[Record], links: Links) -> Vec<&'static str> {
 
 /// RFC 4180: a field with a comma, quote or newline is quoted, and quotes inside are doubled.
 /// The columns a CSV or Markdown table carries: the text table's, and the `@ file:line:col` place.
-fn data_columns(records: &[Record]) -> Vec<&'static str> {
-    let mut present = present_columns(records);
+/// A table of columns the text table does not know (`compat`'s releases) carries its records' own, in their order.
+fn data_columns(records: &[Record]) -> Vec<&str> {
+    let mut present: Vec<&str> = present_columns(records);
+    if present.is_empty() {
+        return records.first().map_or_else(Vec::new, |r| r.keys().map(String::as_str).collect());
+    }
     let at = present.iter().position(|c| *c == "file").map_or(present.len(), |i| i + 1);
     let place = ["line", "col"].into_iter().filter(|c| records.iter().any(|r| r.get(*c).is_some_and(Json::is_u64)));
     present.splice(at..at, place);
@@ -305,7 +309,7 @@ pub fn csv(records: &[Record]) -> String {
     out
 }
 
-/// A GitHub-flavoured Markdown table.
+/// A GitHub-flavoured Markdown table. A pipe is escaped, and a backslash before one too (`\|`): it would unescape it.
 pub fn markdown(records: &[Record]) -> String {
     let present = data_columns(records);
     if present.is_empty() {
@@ -314,7 +318,8 @@ pub fn markdown(records: &[Record]) -> String {
     let mut out = format!("| {} |\n", present.join(" | "));
     out.push_str(&format!("|{}\n", present.iter().map(|_| " --- |").collect::<String>()));
     for record in records {
-        let row: Vec<String> = present.iter().map(|c| field(record, c).replace('|', "\\|")).collect();
+        let row: Vec<String> =
+            present.iter().map(|c| field(record, c).replace("\\|", "\\\\|").replace('|', "\\|")).collect();
         out.push_str(&format!("| {} |\n", row.join(" | ")));
     }
     out
@@ -363,8 +368,8 @@ fn by_context(records: &[Record]) -> Vec<Grouped> {
 
 /// One block per record instead of a row, with nothing cut: the detail views, whose fields are too wide for a table.
 pub fn fields(records: &[Record], links: Links) -> String {
-    let mut out = String::new();
-    for (index, (record, contexts)) in by_context(records).iter().enumerate() {
+    let (mut out, records) = (String::new(), shown(records.to_vec()));
+    for (index, (record, contexts)) in by_context(&records).iter().enumerate() {
         if index > 0 {
             out.push('\n');
         }
@@ -957,7 +962,12 @@ fn coverage(analysis: &crate::analysis::machine::Analysis, unchecked: usize, ter
         line => format!(" at {}:{line}", analysis.short_name(hit.at.file)),
     };
     if let Some(crate::analysis::machine::Gap::Fatal(at)) = analysis.coverage().first() {
-        let at = format!("{}:{}:{}", analysis.short_name(at.file), at.line, at.col);
+        let at = format!(
+            "{}:{}:{}",
+            analysis.short_name(at.file),
+            at.line,
+            shown_col(analysis.file_name(at.file), at.line, at.col)
+        );
         return match terminal {
             true => (WARNING, format!("incomplete: TeX stops at {at}")),
             false => (WARNING, format!("incomplete: TeX's fatal stop at {at} ended the run")),
@@ -1607,6 +1617,16 @@ pub fn shown(mut out: Vec<Record>) -> Vec<Record> {
         out.sort_by_cached_key(|r| (file(r), num(r, "line"), num(r, "col"), field(r, "code"), field(r, "message")));
     }
     out
+}
+
+/// The column [`shown`] gives one place.
+pub fn shown_col(path: &str, line: u32, col: u32) -> u32 {
+    let at = shown(vec![Record::from_iter([
+        ("path".into(), path.into()),
+        ("line".into(), line.into()),
+        ("col".into(), col.into()),
+    ])]);
+    at[0]["col"].as_u64().map_or(col, |c| c as u32)
 }
 
 /// Where a tool outside satex looks for `path`: below the repository satex runs in (below the working

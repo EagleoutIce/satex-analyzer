@@ -66,3 +66,31 @@ fn query_project_lists_the_unreachable_files() {
     assert!(!row("unreachable").contains("shared") && !row("documents").contains("ignored"), "{rows:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A CI job lints the whole project with one call and a line-per-finding format: each root's lines follow
+/// the other's and stay one valid output. Only text ran every root. `compact`, `github` and `texlog` gave
+/// "are each a root: name one with -f", so a project with two documents had no annotations at all.
+#[test]
+fn line_formats_lint_every_root() {
+    let dir = project("line-formats");
+    for root in ["a.tex", "b.tex"] {
+        std::fs::write(dir.join(root), "\\documentclass{article}\n\\begin{document}\n\\nowhere\n\\end{document}\n")
+            .unwrap();
+    }
+    for format in ["compact", "github", "texlog"] {
+        let out = crate::support::satex()
+            .args(["--no-config", "--color", "never", "lint", "--format", format])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        // a TeX log names the file on a line of its own
+        let found =
+            |root: &str| said.split(root).skip(1).any(|rest| rest.lines().take(2).any(|l| l.contains("undefined")));
+        assert!(found("a.tex") && found("b.tex"), "{format}: a root has no finding in {said}");
+    }
+    // one JSON document per run stays the rule
+    let json =
+        crate::support::satex().args(["--no-config", "lint", "--format", "json"]).current_dir(&dir).output().unwrap();
+    assert!(!json.status.success() && String::from_utf8_lossy(&json.stderr).contains("name one with -f"));
+}

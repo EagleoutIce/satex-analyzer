@@ -156,8 +156,11 @@ impl Guess {
                     self.graphics_path
                         .extend(arg.split(['{', '}']).filter(|d| !d.trim().is_empty()).map(str::to_string));
                 } else if early.inputs.iter().any(|n| n == name) {
-                    let path = dir.join(arg.trim());
-                    let path = if path.extension().is_none() { path.with_extension("tex") } else { path };
+                    // the name as the kernel's error spells it: as written, with the default extension
+                    let asked = Path::new(arg.trim());
+                    let asked =
+                        if asked.extension().is_none() { asked.with_extension("tex") } else { asked.to_path_buf() };
+                    let path = dir.join(&asked);
                     if self.files.iter().any(|(p, _)| *p == path) {
                         continue;
                     }
@@ -165,8 +168,7 @@ impl Guess {
                         Ok(text) => self.files.push((path, text)),
                         // `\@missingfileerror`; `\include` only warns
                         Err(_) if name == "input" => {
-                            let file = path.file_name().map(|f| f.to_string_lossy()).unwrap_or_default();
-                            self.inputs.push((span, file.into_owned()));
+                            self.inputs.push((span, asked.to_string_lossy().into_owned()));
                         }
                         Err(_) => {}
                     }

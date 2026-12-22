@@ -3767,6 +3767,8 @@ impl Config {
         }
         match (append, slot, parsed) {
             (true, Value::Sequence(list), Value::Sequence(more)) => list.extend(more),
+            // one more entry, written without its brackets
+            (true, Value::Sequence(list), one) => list.push(one),
             (true, ..) => return Err(format!("{migrated}: only a list takes `+`")),
             (false, slot, parsed) => *slot = parsed,
         }

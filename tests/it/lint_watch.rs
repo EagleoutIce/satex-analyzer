@@ -313,6 +313,23 @@ fn an_invalid_settings_file_keeps_the_watch() {
     assert_eq!(watch.interrupt(), Some(0));
 }
 
+/// A `satex.yaml` created while the watch runs is a change like an edit of one: the next round reads
+/// it. Only settings files that existed at the start were watched, so a rule switched off in a new
+/// file stayed on until the watch was started again.
+#[test]
+fn a_settings_file_created_later_is_a_round() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("settings-new", &doc("Broken \\undefinedcommand."));
+    let mut watch = Watch::with(&dir, &[], &["--format", "json"]);
+    assert!(count(&watch.wait_rounds(true, 1)[0]) > 0, "no settings yet");
+    std::fs::write(dir.join("satex.yaml"), "lint_off: [undefined-control-sequence]\n").unwrap();
+    let rounds = watch.wait_rounds(true, 2);
+    assert_eq!(count(&rounds[1]), 0, "the new file's setting applies: {rounds:?}");
+    assert_eq!(watch.interrupt(), Some(0));
+}
+
 /// A file read during round 1 and edited before the round ends is a round of its own: the run's
 /// record of its reads says the file moved. Pins an edit that waits for the next change.
 #[test]

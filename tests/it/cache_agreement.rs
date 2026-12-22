@@ -796,8 +796,11 @@ fn own_kernel_by(defs: &str, piece: &str, n: usize, used: &str, uses: usize, fas
         piece.repeat(n),
         used.repeat(uses)
     );
-    std::fs::write(dir.join("plain.tex"), kernel).expect("plain.tex");
-    let cfg = Config { kernel: Some(satex::plugins::Kernel::Plain), fast, ..config(&dir) };
+    let tree = dir.join("texmf-dist");
+    std::fs::create_dir_all(tree.join("tex/plain")).expect("the tree");
+    std::fs::write(tree.join("tex/plain/plain.tex"), kernel).expect("plain.tex");
+    let mut cfg = Config { kernel: Some(satex::plugins::Kernel::Plain), fast, ..config(&dir) };
+    (cfg.texmf.roots, cfg.texmf.kpsewhich) = (vec![tree], false);
     let format = analyze(&dir, "\\relax\n", &cfg).format.filter(|f| !f.cached).expect("a kernel built here");
     let _ = std::fs::remove_dir_all(dir);
     (format.steps - format.fast, format.fast)

@@ -11,7 +11,7 @@ Every `satex` command follows the same rules for its input, its configuration an
 - `-f FILE` names the document. `-f -` reads it from stdin.
 - Without `-f`, each root document in the current directory is analyzed in turn, and stdin is left unread, as in ruff. An open pipe from an editor or CI never holds the run.
 - Without `-f` and with no root document there, a document piped in is read. An empty stdin (`</dev/null`) counts as nothing piped.
-- A format for programs (`json`, `sarif`, `github`) holds one document, so with several roots name one with `-f`. Files no root reads are named on stderr.
+- A format of lines that each stand alone (`text`, `compact`, `github`, `texlog`) runs every root in turn. The others (`json`, `sarif`, `csv`, `markdown`, `lsp`) hold one document, so with several roots name one with `-f`. Files no root reads are named on stderr.
 - `explain` and `scope` with no root, or several, analyze the smallest LaTeX document instead and say so on stderr.
 - A stdin that is read and stays open and silent for two seconds gets one note on stderr.
 - `satex cache` and its subcommands never read stdin or a project's document. `-f` still names one for `satex cache`.

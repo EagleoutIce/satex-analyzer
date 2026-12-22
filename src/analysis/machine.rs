@@ -1024,8 +1024,13 @@ impl Analysis {
         // the headline is the whole command; its phases add up to it with what the others leave (output)
         let took = |lint: bool| -> f64 {
             let phases = self.timings.phases().into_iter();
-            phases.filter(|(p, _)| (*p == crate::util::timing::Phase::Lint) == lint).map(|(_, d)| d.as_secs_f64()).sum()
+            phases
+                .filter(|(p, _)| (*p == crate::util::timing::Phase::Lint) == lint)
+                .map(|(_, d)| d.as_secs_f64())
+                .sum::<f64>()
+                + 0.0
         };
+        // an empty sum is -0.0, which prints as `-0.000s`: adding zero makes it positive
         let (lint, run) = (took(true), took(false));
         let write = (elapsed.as_secs_f64() - lint - run).max(0.0);
         [

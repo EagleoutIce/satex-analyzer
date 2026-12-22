@@ -71,7 +71,12 @@ pub fn run(
         return Ok(Output::Records(lint::chktex::coverage()));
     }
     if let Some(code) = explain {
-        let rule = lint::explanation(code).ok_or_else(|| format!("no rule called `{code}`"))?;
+        let rule = lint::explanation(code).ok_or_else(|| {
+            let codes: Vec<String> = lint::all().map(|r| r.code.to_string()).collect();
+            let near =
+                crate::util::nearest::closest(code, &codes).map_or(".".into(), |n| format!(": did you mean `{n}`?"));
+            format!("no rule called `{code}`{near} `satex lint --rules` lists them")
+        })?;
         let text = match context.format {
             Format::Json => serde_json::to_string_pretty(&serde_json::json!({
                 "code": rule.code,

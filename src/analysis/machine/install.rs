@@ -349,13 +349,14 @@ impl<'a> Machine<'a> {
             .load
             .format
             .then(|| {
-                // The document is never its own kernel (a user's `plain.tex`): a document is no format's source.
+                // A format is dumped from the installation's file: a project's own `plain.tex` is a document, and TeX
+                // never reads it for the format. Only without an installed one (the playground's files) the project's serves.
                 let base = self.base.clone();
                 let doc = document.and_then(|d| std::fs::canonicalize(d).ok());
-                self.resolver
-                    .resolve(kernel_file, LoadKind::Input, &base)
-                    .filter(|p| doc.is_none() || std::fs::canonicalize(p).ok() != doc)
-                    .or_else(|| crate::caches::distribution::tex_file(&self.out.distribution.roots, kernel_file))
+                crate::caches::distribution::tex_file(&self.out.distribution.roots, kernel_file).or_else(|| {
+                    let local = self.resolver.resolve(kernel_file, LoadKind::Input, &base);
+                    local.filter(|p| doc.is_none() || std::fs::canonicalize(p).ok() != doc)
+                })
             })
             .flatten();
         let Some(source) = source else {

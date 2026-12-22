@@ -134,7 +134,7 @@ pub enum Command {
     // One listing instead of the findings, or one way to fix: a flag another one overrides is refused.
     #[command(group(clap::ArgGroup::new("listing")), group(clap::ArgGroup::new("fixing")))]
     Lint {
-        /// Filter expression, for example `tag=switch and package~^my`.
+        /// Filter expression, for example `severity=warning and code~^unused`.
         #[arg(long, value_name = "EXPR", help_heading = "Selection")]
         filter: Option<String>,
         /// Include the packages and the kernel, not just the input file.
@@ -270,7 +270,7 @@ pub enum Command {
     Dependencies,
     /// The execution trace, step by step.
     Trace {
-        /// Filter expression, for example `tag=switch and package~^my`.
+        /// Filter expression, for example `step=expand and name~^\\my`.
         #[arg(long, value_name = "EXPR")]
         filter: Option<String>,
         /// Only these lines of the main file (or of `FILE:`), with everything
@@ -761,7 +761,9 @@ impl Command {
                 (matches!(format, Format::Text | Format::Json), "text or json")
             }
             // a script, a protocol, a server: no records to format
-            Command::Completions { .. } | Command::Lsp { .. } | Command::Gui { .. } => (format == Format::Text, "text"),
+            Command::Completions { .. } | Command::Lsp { .. } | Command::Gui { .. } | Command::Tlver { .. } => {
+                (format == Format::Text, "text")
+            }
             Command::Dependencies => (matches!(format, Format::Text | Format::Json | Format::Dot), "text, json or dot"),
             Command::Trace { .. } => (generic || format == Format::Compact, "text, json, csv, markdown or compact"),
             _ => (generic, "text, json, csv or markdown"),

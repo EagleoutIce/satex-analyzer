@@ -72,7 +72,7 @@ pub fn run(
     super::known_fields(&filter, &all, "record")?;
     let records: Vec<Record> = all.into_iter().filter(|r| filter.accepts(r)).collect();
     if query == Query::Typeset && context.format.is_text() {
-        for r in &records {
+        for r in &super::render::shown(records) {
             let field = |k: &str| r.get(k).and_then(Json::as_str).unwrap_or("");
             let (kind, detail) = (field("kind"), field("detail"));
             // A library's own line says nothing about the document.
@@ -226,7 +226,7 @@ fn step_through(
             paint(crate::cli::render::step_style(event.kind), event.kind.as_str()),
             r.text("file"),
             event.span.line,
-            event.span.col,
+            crate::cli::render::shown_col(path, event.span.line, event.span.col),
             event.depth
         );
         if let Some((head, tail)) = window(&mut sources, path, event.span.line, event.span.col, name.chars().count()) {

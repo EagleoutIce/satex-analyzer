@@ -28,7 +28,9 @@
   "activationEvents": [
     "onLanguage:latex",
     "onLanguage:tex",
-    "onLanguage:bibtex"
+    "onLanguage:bibtex",
+    "onLanguage:doctex",
+    "workspaceContains:**/*.{dtx,ins}"
   ],
   "capabilities": {
     "untrustedWorkspaces": {

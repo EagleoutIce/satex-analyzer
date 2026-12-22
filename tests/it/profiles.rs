@@ -352,3 +352,22 @@ fn a_plain_display_before_bye_is_closed() {
     let codes: Vec<&str> = findings.iter().filter_map(|r| r["code"].as_str()).collect();
     assert!(!codes.iter().any(|c| matches!(*c, "math-still-open" | "math-shift-dollars")), "{codes:?}");
 }
+
+/// A format is dumped from the installation's `plain.tex`, so a document of that name beside the one
+/// analyzed is no kernel. Taken as one, its few lines were "the format": every plain macro was undefined,
+/// the paragraph came out unknown, and the run said `format-incomplete`.
+#[test]
+fn a_sibling_document_named_like_the_kernel_is_no_kernel() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-sibling-plain"));
+    std::fs::write(dir.join("plain.tex"), "\\def\\hello{Hello}\n\\hello\n\\bye\n").unwrap();
+    let path = dir.join("doc.tex");
+    let source = "Text \\TeX\n\\bye\n";
+    std::fs::write(&path, source).unwrap();
+    let cfg =
+        satex::project::config::Config { kernel: Some(satex::plugins::Kernel::Plain), ..crate::support::config() };
+    let a = satex::analysis::machine::Machine::analyze(source, Some(&path), &cfg);
+    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+    assert!(!codes.contains(&"format-incomplete") && !crate::support::undefined(&a, "TeX"), "{codes:?}");
+    let format = a.format.as_ref().map(|f| f.source.clone()).unwrap_or_default();
+    assert!(!std::path::Path::new(&format).starts_with(&dir), "{format}");
+}

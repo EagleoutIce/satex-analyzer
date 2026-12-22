@@ -90,6 +90,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **File dates.** `\pdffilemoddate` gives a file's real date, so an EPS with an up-to-date PDF no longer raises "Division by 0".
 - `fix` **Learned effects.** A call cut short keeps a value from earlier calls only where it read what they read, which ends false "Extra alignment tab" errors in a second longtable.
 - `fix` **Missing packages.** A package that is not installed is an error also where SaTeX names a near or installable one.
+- `fix` **Command line slips.** Columns count characters in every format, line formats lint every root, and `--explain c015` gets an answer.
 
 ### Editors
 
@@ -104,6 +105,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### VS Code and IntelliJ
 
+- `fix` **Unsaved files.** VS Code asks to save an unsaved document, serves `.dtx` and `.ins`, and counts columns in characters.
 - `fix` **VS Code widgets.** Hover links and listed uses open, and widgets in `\input` files load their package in place. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)
 - `fix` **IntelliJ settings.** A new path or memory limit applies without a restart, and server threads default to 2. [`23ff7d0`](https://github.com/EagleoutIce/satex-analyzer/commit/23ff7d0)
 - `feat` **Accessibility manager.** `satex: Manage…` and `satex: Open Widget…` open it in VS Code. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)

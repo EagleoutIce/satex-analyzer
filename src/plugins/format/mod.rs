@@ -44,6 +44,11 @@ impl Format {
         self == Format::Text
     }
 
+    /// Whether the output of several runs, one after the other, is still one output of this format: lines that each stand alone.
+    pub fn concatenates(self) -> bool {
+        matches!(self, Format::Text | Format::Compact | Format::Github | Format::Texlog)
+    }
+
     pub fn render(self, records: &[Record], links: Links, version: &str) -> String {
         self.render_owned(records.to_vec(), links, version)
     }

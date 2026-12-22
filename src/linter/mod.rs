@@ -1539,7 +1539,7 @@ pub fn rule_markdown(rule: &Rule) -> String {
 
 /// The rule named by its code or its number.
 pub fn explanation(code: &str) -> Option<&'static Rule> {
-    all().find(|rule| rule.code == code || rule.number() == code)
+    all().find(|rule| rule.code == code || rule.number().eq_ignore_ascii_case(code))
 }
 
 #[cfg(test)]

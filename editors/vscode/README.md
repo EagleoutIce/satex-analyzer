@@ -1,10 +1,10 @@
 # satex for VS Code
 
-Static analysis for LaTeX and TeX documents, powered by [satex](https://github.com/EagleoutIce/satex-analyzer) and its built-in language server (`satex lsp`): diagnostics, lints and navigation for `.tex`, `.sty`, `.cls` and `.bib` files.
+Static analysis for LaTeX and TeX documents, powered by [satex](https://github.com/EagleoutIce/satex-analyzer) and its built-in language server (`satex lsp`): diagnostics, lints and navigation for `.tex`, `.sty`, `.cls`, `.dtx`, `.ins` and `.bib` files.
 
 ## Features
 
-- Starts `satex lsp` over stdio for LaTeX, TeX and BibTeX files, at a lower priority and with a memory limit (`satex.server.maxMemory`).
+- Starts `satex lsp` over stdio for LaTeX, TeX, DocTeX (`.dtx`, `.ins`) and BibTeX files, at a lower priority and with a memory limit (`satex.server.maxMemory`).
 - A satex view in the activity bar with the actions: widgets, Library, project settings, findings, caches, compile, trace and restart.
 - A status bar entry: what satex caches or analyzes (`caching pdftex kernel`), then its errors and warnings. A click shows the cache report while satex works, else the Problems view. The kernel cache is built once on first use.
 - Hovers are kept and answered at once, also while an edit is analyzed. The names a document uses most are prepared while satex is idle.
@@ -14,7 +14,13 @@ Static analysis for LaTeX and TeX documents, powered by [satex](https://github.c
 - `satex: Library` (`satex.library`): the names in force at the end of the document and what the loaded packages' manuals document. Search them, and a click inserts one at the cursor.
 - `satex: Project Settings` (`satex.projectSettings`): every key of `satex.yaml`, with its description and default. An edit writes the key in place. With the YAML extension, `satex.yaml` also completes and checks against the schema.
 - With another copy of SaTeX installed, it warns once and offers to uninstall the other copy (`code --uninstall-extension <id>`). Two copies start two servers and two status items.
-- `satex: Compile` (`satex.compile`): builds the root document, streams the build output to the "satex build" channel and shows the findings as diagnostics.
+- `satex: Compile` (`satex.compile`): builds the root document, streams the build output to the "satex build" channel and shows the findings as diagnostics. An unsaved document has no file for satex: compile and trace ask to save it first.
+- `satex: Open Picker, Converter or Drawing Here` (`satex.openView`): opens the picker, converter or drawing for the text at the cursor beside the editor.
+- `satex: Manage Glossary, Bibliography, Index, Theorems or Accessibility` (`satex.manage`): opens the manager for the whole document.
+- `satex: Show Findings` (`satex.focus`): shows the Problems view.
+- `satex: Show Caches` (`satex.caches`): lists the caches the document reused or rebuilt.
+- `satex: Restart Server` (`satex.restart`): starts the language server again.
+- `satex: Show Server Output` (`satex.showOutput`): opens the "satex" output channel.
 
 ## Requirements
 
@@ -33,7 +39,7 @@ The platform-specific packages bundle the matching `satex` binary. The universal
 | `satex.server.niceness` | Scheduling priority of the server (`10`). Higher yields more to the editor. |
 | `satex.server.cgroup` | On Linux, enforce the memory and core limits in a systemd user scope (`true`). Without a user bus (containers, WSL) `ulimit -d` caps the memory instead. |
 | `satex.findings.whileAnalyzing` | What the Problems view shows while an analysis runs. `hide` (default): only findings no pass can change, the rest once the run ends, and the status bar says it runs. `keep`: the last complete findings. `mark`: those, saying they may change. |
-| `satex.rootFile` | Root document, relative to the workspace folder. Empty: the active file. Used by the trace and compile commands. |
+| `satex.rootFile` | Root document, relative to the workspace folder (without one, to the active file's folder). Empty: the active file. Used by the trace and compile commands. |
 | `satex.trace.server` | `off`, `messages` or `verbose`: trace the language server communication. |
 
 ## When the server does not start

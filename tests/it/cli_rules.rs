@@ -916,3 +916,23 @@ fn the_dependencies_and_tlver_commands_name_their_replacements() {
     assert!(String::from_utf8_lossy(&old.stderr).contains("`satex cache tlver`"));
     assert!(!String::from_utf8_lossy(&run(&["cache", "tlver", "report"]).stderr).contains("is now"));
 }
+
+/// Intuition: a small slip in what is typed still gets an answer or the next step. `--explain c015`
+/// (the number in lower case) said "no rule called", a misspelled code named no near one, and
+/// `--set lint_off+=unused-label` refused a single entry because it was not written as a list.
+#[test]
+fn small_slips_get_an_answer() {
+    let explain = |code: &str| {
+        let out = crate::support::satex().args(["--no-config", "lint", "--explain", code]).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    assert!(explain("c015").0 && explain("C015").0);
+    let (ok, said) = explain("unused-labl");
+    assert!(!ok && said.contains("did you mean `unused-label`?") && said.contains("--rules"), "{said}");
+    let mut cfg = satex::project::config::Config::default();
+    let before = cfg.lint_off.len();
+    cfg.set("lint_off+", "unused-label").unwrap();
+    cfg.set("lint_off+", "[unused-definition]").unwrap();
+    assert_eq!(cfg.lint_off.len(), before + 2);
+    assert!(cfg.set("limits.seconds+", "1").is_err(), "only a list takes `+`");
+}

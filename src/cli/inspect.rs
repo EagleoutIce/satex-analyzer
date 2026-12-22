@@ -6,6 +6,13 @@ use crate::queries::query;
 
 pub fn scope(context: &Context, at: Option<&str>, filter: Option<&str>, all: bool) -> Result<Output, String> {
     let place = at.map(parse_place).transpose()?;
+    // a place past the main file's end names nothing: said, as `--inject` says it
+    if let Some(p) = place
+        .as_ref()
+        .filter(|p| p.file.is_none() && !(1..=context.source.lines().count().max(1) as u32).contains(&p.line))
+    {
+        return Err(format!("the file has no line {}", p.line));
+    }
     let position = match &place {
         Some(place) => Some((
             place.file(context.analysis).ok_or_else(|| format!("no file {place} was read"))?,

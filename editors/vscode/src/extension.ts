@@ -3,6 +3,7 @@ import { execFile, spawn } from 'child_process';
 import { existsSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { codePointColumn, onDisk, resolveRoot } from './columns';
 import { CloseAction, ErrorHandler, ExecuteCommandRequest, LanguageClient, ResponseError, State, StreamInfo } from 'vscode-languageclient/node';
 import { openDialog } from './dialogs';
 import { Revive } from './revive';
@@ -91,8 +92,14 @@ async function checkTeX(): Promise<void> {
 function rootFile(editor: vscode.TextEditor): { root: string; dir: string } {
     const configured = vscode.workspace.getConfiguration('satex').get<string>('rootFile');
     const folder = vscode.workspace.getWorkspaceFolder(editor.document.uri)?.uri.fsPath;
-    const root = configured ? path.resolve(folder ?? '', configured) : editor.document.uri.fsPath;
+    const root = resolveRoot(configured, folder, editor.document.uri.fsPath);
     return { root, dir: path.dirname(root) };
+}
+
+/** False (with a hint) for a document with no file on disk, which the CLI cannot read. */
+function saved(document: vscode.TextDocument): boolean {
+    if (!onDisk(document.uri)) { void vscode.window.showWarningMessage('satex: save the file first.'); }
+    return onDisk(document.uri);
 }
 
 function runTrace(args: string[]): Promise<TraceEvent[]> {
@@ -107,12 +114,13 @@ async function traceAtCursor(): Promise<void> {
     const editor = vscode.window.activeTextEditor;
     if (!editor || !binaryPath) { return offline(!binaryPath); }
     const { selection, document } = editor;
+    if (!saved(document)) { return; }
     const range = selection.isEmpty ? document.getWordRangeAtPosition(selection.active, /\\([a-zA-Z@]+|.)/) : selection;
     const text = await vscode.window.showInputBox({ prompt: 'Text to inject at the cursor', value: range ? document.getText(range) : '' });
     if (!text) { return; }
     const { root, dir } = rootFile(editor);
     await saveProject(dir);
-    const at = `${path.relative(dir, document.uri.fsPath)}:${selection.start.line + 1}:${selection.start.character + 1}`;
+    const at = `${path.relative(dir, document.uri.fsPath)}:${selection.start.line + 1}:${codePointColumn(document.lineAt(selection.start.line).text, selection.start.character)}`;
     try {
         const events = await runTrace(['trace', '-f', root, '--inject', text, '--at', at, '--format', 'json']);
         const rows = events.map(e => `| ${e.index} | ${e.step} | \`${e.name}\` | ${e.file}:${e.line} |`);
@@ -143,6 +151,7 @@ async function compile(): Promise<void> {
         void vscode.window.showWarningMessage('satex: compile runs the project\'s latexmkrc; trust this workspace to build it.');
         return;
     }
+    if (!saved(editor.document)) { return; }
     const { root, dir } = rootFile(editor);
     compiling = true;
     buildDiagnostics.clear();
@@ -350,7 +359,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     client = new LanguageClient(
         'satex', 'satex', () => startServer(binary),
         {
-            documentSelector: ['latex', 'tex', 'bibtex'].map(language => ({ language })),
+            documentSelector: [...['latex', 'tex', 'bibtex', 'doctex'].map(language => ({ language })), { pattern: '**/*.{dtx,ins}' }],
             outputChannel: serverLog,
             errorHandler,
             // A dead server is explained by the launcher when it exits; the client would only say

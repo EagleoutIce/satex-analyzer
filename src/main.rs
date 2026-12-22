@@ -587,9 +587,8 @@ fn run() -> Result<(), String> {
         if roots.len() < 2 {
             return run_on(&mut cli, roots.into_iter().next(), explaining, None, false);
         }
-        // One machine-readable document per run: several roots would
-        // concatenate them.
-        if !cli.format.is_text() {
+        // One document (JSON, SARIF, a table with its header) per run: several roots would concatenate them.
+        if !cli.format.concatenates() {
             let names: Vec<String> = roots.iter().map(|p| p.display().to_string()).collect();
             return Err(format!("{} are each a root: name one with -f", names.join(", ")));
         }

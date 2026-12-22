@@ -267,6 +267,8 @@ pub fn lint(
         };
         let layers: Vec<PathBuf> = layers.into_iter().filter_map(|l| l.canonicalize().ok()).collect();
         settings.extend(layers.iter().cloned());
+        // and where one may appear: a settings file created during the watch is a change too
+        settings.extend(dir.ancestors().map(|d| d.join(crate::project::config::FILE_NAME)));
         let mut checkpoints = Checkpoints::new(&cfg);
         loop {
             // Until the round reports more, wait on the document, the settings and the last round's files.

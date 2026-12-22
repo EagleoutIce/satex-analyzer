@@ -687,3 +687,42 @@ fn an_error_quoting_stored_text_names_where_it_was_written() {
     let lines: Vec<u64> = found["related"].as_array().unwrap().iter().map(|r| r["line"].as_u64().unwrap()).collect();
     assert!(lines.contains(&3) && !lines.contains(&5), "{found}");
 }
+
+/// Every command places a token at the column the editor shows, also where its text output is not the
+/// generic table. `explain`'s header, `tokens` and `query typeset` printed the engine's byte column after
+/// non-ASCII letters (pdfTeX reads bytes), while their JSON and `query definitions` gave code points: one
+/// macro had two columns.
+#[test]
+fn every_command_counts_columns_alike() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-columns-every-command"));
+    let line = "Grüße „ä“ \\def\\foo{bar}\\foo\\par";
+    std::fs::write(dir.join("main.tex"), format!("{line}\n\nÜber \\foo\n\\bye\n")).unwrap();
+    let run = |args: &[&str]| {
+        let out = crate::support::satex()
+            .args(["--no-config", "--profile", "plain", "--color", "never", "-f"])
+            .arg(dir.join("main.tex"))
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let col = |needle: &str| line.find(needle).map(|at| line[..at].chars().count() + 1).unwrap();
+    let (defined, used) = (col("\\foo"), col("\\foo") + "\\foo{bar}".len());
+    let json = |args: &[&str]| serde_json::from_str::<Vec<serde_json::Value>>(&run(args)).unwrap();
+    let (explained, place) = (run(&["explain", "\\foo"]), &json(&["explain", "\\foo", "--format", "json"])[0]);
+    assert!(place["col"].as_u64().is_some_and(|c| c as usize <= defined), "{place}");
+    assert!(explained.contains(&format!("main.tex:{}:{}\n", place["line"], place["col"])), "{explained}");
+    let tokens = run(&["tokens"]);
+    let places: Vec<&str> =
+        tokens.lines().filter(|l| l.contains("\\foo")).filter_map(|l| l.rsplit("@ ").next()).collect();
+    assert_eq!(
+        places.iter().map(|p| p.trim()).collect::<Vec<_>>()[..2],
+        [format!("1:{defined}"), format!("1:{used}")],
+        "{tokens}"
+    );
+    // a paragraph's row is where it ends: the same place in text and JSON
+    let typeset = run(&["query", "typeset"]);
+    for r in json(&["query", "typeset", "--format", "json"]).iter().filter(|r| r["kind"] == "paragraph") {
+        assert!(typeset.lines().any(|l| l.starts_with(&format!("{}:{}  ", r["line"], r["col"]))), "{r} in {typeset}");
+    }
+}

@@ -1269,7 +1269,9 @@ fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
                         true => crate::queries::picture::draw(analysis, from, end).unwrap_or(Json::Null),
                         false => Json::Null,
                     };
-                    if from.file == o.span.file && own && (empty(from, end) || !sketch.is_null()) {
+                    // The document body is the page stream itself, no box on it: an empty document sets nothing.
+                    let body = open.is_empty() && name == "document";
+                    if from.file == o.span.file && own && !body && (empty(from, end) || !sketch.is_null()) {
                         // An empty one holding others (a figure of one picture) stands for them.
                         out.retain(|d: &Drawn| !(key(d.0) > key(from) && key(d.3) < key(o.span)));
                         // a picture drawn at its `\end` (a tree) sets its text there
@@ -5389,8 +5391,8 @@ fn takes_of(
                     p.body || p.complete && !(p.spec.items.is_empty() && (p.error.is_some() || hands_on(reader)));
                 high = seen.then_some(arguments.count() as u8);
             }
-            // what its body reads on is not known
-            None => (low, high) = (mac.parameter_text.arity, None),
+            // unprobed: only a body ending in a command reads on past its own parameters
+            None => (low, high) = (mac.parameter_text.arity, (!hands_on(mac)).then_some(mac.parameter_text.arity)),
         }
         // A call that was seen to read more than that settles it.
         if let Some((seen_low, seen_high)) = analysis.facts.shapes.get(&sym).map(|s| shape_bounds(s)) {
@@ -6535,8 +6537,7 @@ impl std::fmt::Display for ExplainAt {
     }
 }
 
-/// Where `explain --at` asks: `preamble`, `document`, a line of the main
-/// file, `FILE:LINE`, or `after:PACKAGE`.
+/// Where `explain --at` asks: `preamble`, `document`, `[FILE:]LINE[:COL]`, or `after:PACKAGE`.
 pub fn parse_explain_at(loc: &str) -> Result<ExplainAt, String> {
     let at = match loc {
         "document" | "doc" => Some(ExplainAt::Doc),
@@ -6545,14 +6546,21 @@ pub fn parse_explain_at(loc: &str) -> Result<ExplainAt, String> {
         _ if !loc.is_empty() && loc.chars().all(|c| c.is_ascii_digit()) => {
             loc.parse().ok().map(|line| ExplainAt::At(At { file: None, line, col: u32::MAX, end: None }))
         }
-        _ => loc.rsplit_once(':').and_then(|(file, line)| {
-            (!file.is_empty())
-                .then(|| line.parse().ok())
-                .flatten()
-                .map(|line| ExplainAt::At(At { file: Some(file.to_string()), line, col: u32::MAX, end: None }))
-        }),
+        // `[FILE:]LINE[:COL]` as every `--at` reads it: two numbers are a line and a column, never a file named by a number
+        _ => {
+            let num = |t: &str| t.parse::<u32>().ok();
+            let place = |file: Option<&str>, line, col| {
+                ExplainAt::At(At { file: file.map(str::to_string), line, col, end: None })
+            };
+            match loc.rsplitn(3, ':').collect::<Vec<_>>()[..] {
+                [col, line, file] if !file.is_empty() => num(line).zip(num(col)).map(|(l, c)| place(Some(file), l, c)),
+                [col, line] if num(line).is_some() => num(col).map(|c| place(None, num(line).unwrap_or(0), c)),
+                [line, file] if !file.is_empty() => num(line).map(|l| place(Some(file), l, u32::MAX)),
+                _ => None,
+            }
+        }
     };
-    at.ok_or_else(|| format!("`{loc}` is no place: use preamble, document, LINE, FILE:LINE or after:PACKAGE"))
+    at.ok_or_else(|| format!("`{loc}` is no place: use preamble, document, [FILE:]LINE[:COL] or after:PACKAGE"))
 }
 
 /// The graph node a location names: every definition at or before it is in
@@ -6965,8 +6973,14 @@ pub fn explain_at(
                     }
                     out.push(record);
                 }
-                // No definition at that point: the kernel's own meaning is
-                // constant throughout the run, so it still answers.
+                // No definition at that point. A name the run never defines keeps its kernel meaning throughout, so that
+                // still answers. One the run defines later has no meaning yet: the last meaning is not the kernel's.
+                None if total > 0 && !analysis.kernel_sites.contains_key(&sym) => {
+                    hints.push(format!(
+                        "`\\{name}` has no meaning at {at}: defined {}",
+                        redefinitions(analysis, sym, total)
+                    ));
+                }
                 None => {
                     if let Some(mut record) = record_for_kernel(analysis, sym, window) {
                         record.insert("when".into(), json!(at.to_string()));
@@ -7080,7 +7094,8 @@ pub fn explain_at(
         let bare = crate::engine::tex::bare_name(raw);
         let name = format!("\\{bare}");
         let named = |r: &Record| r.get("name").and_then(|n| n.as_str()).is_some_and(|n| n == name || n == bare);
-        if !out.iter().any(named) {
+        // once per name, however it was spelled (`x` and `\\x`), and not after a more exact answer
+        if !out.iter().any(named) && !hints.iter().any(|h| h.starts_with(&format!("`{name}` has no meaning"))) {
             hints.push(format!("`{name}` has no meaning the run gave it"));
         }
     }

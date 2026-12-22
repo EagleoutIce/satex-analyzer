@@ -531,3 +531,23 @@ fn control_characters_stay_out_of_everything_printed() {
     }
     assert!(String::from_utf8_lossy(&run.stderr).contains("early findings"), "{run:?}");
 }
+
+/// Intuition: an early finding the run confirms reads the same before and after, so nothing changes under
+/// the reader's eyes. Bug pinned: the sketch cut `\input{chapters/missing}` to `missing.tex`. It then
+/// said another name than the run (`chapters/missing.tex`), and a `missing.tex` beside the document,
+/// which TeX never opens for that name, silenced the early finding.
+#[test]
+fn an_input_in_a_folder_is_missing_early_under_its_written_name() {
+    if !crate::support::installed() {
+        return;
+    }
+    let project =
+        project("folder", &[("doc.tex", &document("\\input{chapters/missing}\n")), ("missing.tex", "Another file.\n")]);
+    let (early, _, analysis) = both(&project, &config());
+    let last = satex::linter::lint_document(&analysis);
+    let of = |records: &[Record]| {
+        messages(records).into_iter().filter(|m| m.contains("unresolved-file")).collect::<Vec<_>>()
+    };
+    assert!(of(&early).iter().any(|m| m.contains("`chapters/missing.tex`")), "{:?}", messages(&early));
+    assert_eq!(of(&early), of(&last));
+}
