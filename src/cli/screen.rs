@@ -952,11 +952,11 @@ fn run(term: &mut Term) {
             Act::Stop => {
                 restore();
                 board::stop_engine();
-                std::process::exit(130);
+                crate::cli::exit::Exit::Interrupted.exit();
             }
             Act::Quit if board::busy() => {
                 restore();
-                std::process::exit(0);
+                crate::cli::exit::Exit::Ok.exit();
             }
             Act::Quit => QUIT.store(true, std::sync::atomic::Ordering::SeqCst),
             Act::Open(n) => open(term, &mut ui, n),

@@ -6648,6 +6648,16 @@
           },
           "type": "object"
         },
+        "fail-on": {
+          "default": "error",
+          "enum": [
+            "error",
+            "warning",
+            "incomplete",
+            "never"
+          ],
+          "type": "string"
+        },
         "foreign-read": {
           "description": "what a document may read outside its project unreported",
           "properties": {

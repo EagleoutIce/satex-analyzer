@@ -38,8 +38,8 @@ Every command reads the same layers: built-in defaults, the global config, each 
 
 ### Exit codes
 
-- `0`: the command ran. Findings still exit 0.
-- `1`: the command could not run, a `compile` build failed, or a file asked for with `--output` could not be written, is one the document reads, or was named twice. The message on stderr is `satex: MESSAGE`, on a terminal `error MESSAGE`.
+- `0`: the command ran. For `lint`, nothing over the threshold `--fail-on` or `lints.fail-on` names was found.
+- `1`: `lint` found what `--fail-on` (default `error`) fails on, the command could not run, a `compile` build failed, or a file asked for with `--output` could not be written, is one the document reads, or was named twice. The message on stderr is `satex: MESSAGE`, on a terminal `error MESSAGE`.
 - `2`: the command line did not parse.
 
 ## The build view of `satex compile`

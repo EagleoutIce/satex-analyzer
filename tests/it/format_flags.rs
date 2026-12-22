@@ -23,7 +23,7 @@ fn every_command_honors_format_json() {
         &["query", "definitions", "-f", SAMPLE],
         &["query", "--list"],
         &["trace", "-f", SAMPLE],
-        &["lint", "-f", SAMPLE],
+        &["lint", "-f", SAMPLE, "--fail-on", "never"],
         &["lint", "--rules"],
         &["lint", "-f", SAMPLE, "--explain", "unguarded-recursion"],
         &["summary", "-f", SAMPLE],
@@ -85,7 +85,7 @@ fn inapplicable_formats_error_clearly() {
 fn diagnostics_formats_are_accepted_by_lint() {
     for command in ["lint"] {
         for format in ["github", "sarif"] {
-            let output = run(&[command, "-f", SAMPLE, "--format", format]);
+            let output = run(&[command, "-f", SAMPLE, "--format", format, "--fail-on", "never"]);
             assert!(
                 output.status.success(),
                 "{command} --format {format} failed: {}",

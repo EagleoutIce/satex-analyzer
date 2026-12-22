@@ -240,6 +240,10 @@ They apply to every output format and to `--fix`. A finding is matched by its fi
 
 `satex lint --style` lists the rules the project breaks so often that they may be its style, as an editor asks about them (`lints.style-prompt` in `satex.yaml`, see the [style prompt](lsp.md)).
 
+## Exit status
+
+`satex lint` exits 1 when it found what `--fail-on LEVEL` (else `lints.fail-on`) names, after printing the findings, and 0 otherwise. The same holds for every `--format`. `error` (the default) fails on an error finding only, so warnings and an incomplete run still exit 0. `warning` fails on a warning too. `incomplete` fails on an error finding or on a run that did not read the whole document (a fatal stop, an unread file, a limit that cut the run, a budget), because no finding from such a run proves the document clean. `\includeonly` does not count as incomplete. `never` always exits 0. `--watch` and `lsp` keep their own exit codes.
+
 ## Assertions
 
 A comment can state a property for satex to check. TeX skips the comment. satex runs it where it reads it, on every path.

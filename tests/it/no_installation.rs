@@ -65,7 +65,7 @@ const FILE: [&str; 2] = ["-f", "tests/fixtures/project/paper.tex"];
 #[test]
 fn every_command_survives_with_no_installation() {
     for args in [
-        &["lint"][..],
+        &["lint", "--fail-on", "never"][..],
         &["summary"],
         &["explain", "highlight"],
         &["query", "definitions"],
@@ -136,7 +136,7 @@ fn version_reports_no_installation() {
 /// With no kernel, `\section` is unknown, yet the document's own structure (a lone `\section`) must still be reported, not dropped.
 #[test]
 fn document_still_analyzes_as_initex() {
-    let out = run(&["lint", "-f", "tests/fixtures/project/paper.tex"]);
+    let out = run(&["lint", "--fail-on", "never", "-f", "tests/fixtures/project/paper.tex"]);
     assert!(out.status.success(), "stderr: {}", out.stderr);
     // The missing kernel is reported once, as precision, not once per undefined command.
     let mentions = out.stdout.matches("no-format").count();

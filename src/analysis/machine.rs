@@ -297,6 +297,11 @@ impl<'a> Coverage<'a> {
         !self.0.iter().any(Gap::ends)
     }
 
+    /// Whether the run left out something the user did not ask to leave out (`\includeonly` is asked).
+    pub fn partial(&self) -> bool {
+        self.0.iter().any(|g| !matches!(g, Gap::IncludeOnly))
+    }
+
     pub fn first(&self) -> Option<Gap<'a>> {
         self.0.first().copied()
     }

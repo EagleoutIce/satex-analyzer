@@ -115,7 +115,7 @@ fn a_piped_document_is_judged_as_its_file() {
     std::fs::write(dir.join("r.tex"), text).unwrap();
     let of = |name: &str, stdin: Stdio| {
         let out = crate::support::satex()
-            .args(["lint", "--format", "json", "-f", name])
+            .args(["lint", "--format", "json", "--fail-on", "never", "-f", name])
             .current_dir(&dir)
             .stdin(stdin)
             .output()
@@ -696,4 +696,51 @@ fn a_binary_file_is_refused() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && stderr.contains("not a text file"), "{stderr}");
+}
+
+/// What `satex lint` exits with for `source`, under `args`, in a project whose `satex.yaml` holds `yaml`.
+fn lint_exit(tag: &str, source: &str, yaml: &str, args: &[&str]) -> i32 {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("cli-exit-{tag}")));
+    std::fs::write(dir.join("main.tex"), source).unwrap();
+    std::fs::write(dir.join("satex.yaml"), yaml).unwrap();
+    let out = crate::support::satex()
+        .args(["lint", "-f", "main.tex"])
+        .args(args)
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    out.status.code().unwrap_or(-1)
+}
+
+/// Intuition: a check that cannot fail a build is not one. `lint` exits 1 on an error finding, and when asked on
+/// warnings or on an incomplete run (silence from a run that stopped early proves nothing); `never` restores 0.
+/// Bug pinned: findings exited 0, so CI could not gate on them.
+#[test]
+fn lint_exits_nonzero_on_what_fail_on_names() {
+    if !crate::support::installed() {
+        return;
+    }
+    let doc = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    let (clean, warning, error) = (doc("Hello."), doc("See \\ref{nolabel}. \\label{unused}"), doc("\\undefinedmacro"));
+    let cut = "limits:\n  steps: 200\nlint_off: [unread-document]\n";
+    let cases: [(&str, &str, &str, &[&str], i32); 13] = [
+        ("clean", &clean, "", &[], 0),
+        ("clean-warning", &clean, "", &["--fail-on", "warning"], 0),
+        ("warn", &warning, "", &[], 0),
+        ("warn-warning", &warning, "", &["--fail-on", "warning"], 1),
+        ("warn-yaml", &warning, "lints:\n  fail-on: warning\n", &[], 1),
+        ("warn-flag-over-yaml", &warning, "lints:\n  fail-on: warning\n", &["--fail-on", "never"], 0),
+        ("error", &error, "", &[], 1),
+        ("error-never", &error, "", &["--fail-on", "never"], 0),
+        ("error-incomplete", &error, "", &["--fail-on", "incomplete"], 1),
+        ("error-json", &error, "", &["--format", "json"], 1),
+        ("cut", &clean, cut, &[], 0),
+        ("cut-error", &clean, "limits:\n  steps: 200\n", &[], 1),
+        ("cut-never", &clean, cut, &["--fail-on", "never"], 0),
+    ];
+    for (tag, source, yaml, args, expected) in cases {
+        assert_eq!(lint_exit(tag, source, yaml, args), expected, "case {tag}");
+    }
+    assert_eq!(lint_exit("cut-incomplete", &clean, cut, &["--fail-on", "incomplete"]), 1);
 }

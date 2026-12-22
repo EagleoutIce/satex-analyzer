@@ -5,6 +5,7 @@ pub mod cache;
 pub mod clones;
 pub mod compat;
 pub mod compile;
+pub mod exit;
 mod graph;
 #[cfg(not(target_os = "emscripten"))]
 pub mod group;
@@ -12,7 +13,7 @@ pub mod group;
 pub mod gui;
 mod inspect;
 pub mod install;
-mod lint;
+pub mod lint;
 pub mod lsp;
 pub mod new;
 pub mod out;
@@ -146,6 +147,12 @@ pub enum Command {
         /// `2019,2022`. Replaces `texlive.min`, `max` and `years` of satex.yaml.
         #[arg(long, value_name = "RANGE", help_heading = "Rules")]
         texlive: Option<String>,
+        /// What makes the exit status 1: `error` (an error finding), `warning` (a warning too),
+        /// `incomplete` (an error finding or an incomplete run), `never`. Default: `lints.fail-on`
+        /// in satex.yaml, else `error`.
+        #[arg(long, value_name = "LEVEL", value_parser = fail_on, help_heading = "Output",
+            conflicts_with_all = ["rules", "explain", "chktex", "style"])]
+        fail_on: Option<crate::project::config::FailOn>,
     },
     /// Which TeX Live releases have the commands, packages, options and
     /// package dates the document uses: `ok`, `no` or `?` per release. Exits
@@ -527,6 +534,13 @@ const FINDINGS: [Format; 9] = [
     Format::Texlog,
 ];
 const FINDINGS_HINT: &str = "text, compact, json, csv, markdown, github, sarif, lsp or texlog";
+
+/// `--fail-on LEVEL`.
+fn fail_on(name: &str) -> Result<crate::project::config::FailOn, String> {
+    use crate::project::config::FailOn;
+    let all = FailOn::ALL.iter().map(|f| f.as_str()).collect::<Vec<_>>().join(", ");
+    FailOn::parse(name).ok_or_else(|| format!("unknown level `{name}`, expected one of {all}"))
+}
 
 /// `--output FORMAT=FILE`: a format `lint` prints, and where.
 fn output_spec(spec: &str) -> Result<(Format, std::path::PathBuf), String> {

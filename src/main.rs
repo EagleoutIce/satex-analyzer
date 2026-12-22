@@ -189,7 +189,7 @@ fn main() {
     std::panic::set_hook(Box::new(move |info| {
         let text = info.payload().downcast_ref::<String>().map_or("", String::as_str);
         if text.contains("Broken pipe") {
-            std::process::exit(141);
+            satex::cli::exit::Exit::Pipe.exit();
         }
         report(info)
     }));
@@ -233,7 +233,7 @@ fn main() {
             }
             false => eprintln!("satex: {message}"),
         }
-        std::process::exit(1);
+        satex::cli::exit::Exit::Failed.exit();
     }
 }
 
@@ -1068,6 +1068,13 @@ fn run_on(
         Output::Lint(_) if text && written.is_ok() => render::lint_end(&analysis),
         _ => String::new(),
     };
+    // `lint` is a check: what `lints.fail-on` names fails the run after the findings are shown
+    if let (Output::Lint(records), Some(Command::Lint { fail_on, .. })) = (&output, &cli.command)
+        && written.is_ok()
+        && let Some(why) = satex::cli::lint::failure(records, &analysis, fail_on.unwrap_or(cfg.lints.fail_on))
+    {
+        written = Err(why);
+    }
     // on a terminal the findings' summary and the verdict are one line
     let tidy = |body: String| match end.is_empty() || !satex::util::progress::terminal(io::stdout()) {
         true => body,

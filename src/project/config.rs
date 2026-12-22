@@ -2690,11 +2690,31 @@ impl Default for Profiles {
     }
 }
 
+named_enum! {
+    /// What makes `satex lint` exit 1 (`lints.fail-on`, `--fail-on`).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize, Default)]
+    #[serde(rename_all = "lowercase")]
+    pub enum FailOn {
+        /// An error finding.
+        #[default]
+        Error => "error",
+        /// A warning or an error finding.
+        Warning => "warning",
+        /// An error finding, or a run that did not read the whole document.
+        Incomplete => "incomplete",
+        /// Nothing: exit 0 whatever the run found.
+        Never => "never",
+    }
+}
+
 /// `lints:` in `satex.yaml`: what one rule reads, under its own code.
 /// `lint_off`, which every rule obeys, stays a general setting.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Lints {
+    /// What makes `satex lint` exit 1: `error` (an error finding, the default), `warning` (a warning
+    /// too), `incomplete` (an error finding or a run that did not read the whole document) or `never`.
+    pub fail_on: FailOn,
     pub unused_definition: UnusedDefinition,
     pub wrong_dash: WrongDash,
     pub user_pattern: UserPattern,
@@ -4271,6 +4291,7 @@ fn choices(path: &str) -> Option<Vec<&'static str>> {
         "shell_escape" => names(&ShellEscape::ALL.iter().map(|s| s.as_str()).collect::<Vec<_>>()),
         "bib.backend" => names(&crate::plugins::bib::Backend::ALL.iter().map(|b| b.as_str()).collect::<Vec<_>>()),
         "interaction" => names(&Interaction::ALL.iter().map(|i| i.as_str()).collect::<Vec<_>>()),
+        "lints.fail-on" => names(&FailOn::ALL.iter().map(|f| f.as_str()).collect::<Vec<_>>()),
         _ => None,
     }
 }

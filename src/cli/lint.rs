@@ -4,6 +4,7 @@ use super::{Context, Format, Output, parse_filter};
 use crate::cli::render;
 use crate::linter as lint;
 use crate::linter::apply::{self, Outcome};
+use crate::project::config::FailOn;
 use crate::queries::query::Record;
 
 /// What `satex lint` does with the fixes: `--fix` writes them, `--diff`
@@ -26,6 +27,31 @@ pub struct Selection<'a> {
     pub explain: Option<&'a str>,
     pub chktex: bool,
     pub style: bool,
+}
+
+/// Why `satex lint` fails under `fail_on`, or `None`: the findings it shows and whether the run read
+/// the document, the two facts a CI job cares about.
+pub fn failure(records: &[Record], analysis: &crate::analysis::machine::Analysis, fail_on: FailOn) -> Option<String> {
+    let count = |severities: &[&str]| {
+        records
+            .iter()
+            .filter(|r| r.get("severity").and_then(|v| v.as_str()).is_some_and(|v| severities.contains(&v)))
+            .count()
+    };
+    let found = match fail_on {
+        FailOn::Never => return None,
+        FailOn::Error | FailOn::Incomplete => (count(&["error"]), "error"),
+        FailOn::Warning => (count(&["error", "warning"]), "error or warning"),
+    };
+    match (found, fail_on == FailOn::Incomplete && analysis.coverage().partial()) {
+        ((0, _), false) => None,
+        ((0, _), true) => Some("the run did not read the whole document".into()),
+        ((n, what), _) => Some(format!(
+            "{n} finding{} of severity {what} (lints.fail-on: {})",
+            if n == 1 { "" } else { "s" },
+            fail_on.as_str()
+        )),
+    }
 }
 
 pub fn run(
