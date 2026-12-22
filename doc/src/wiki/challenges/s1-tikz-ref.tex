@@ -3,11 +3,14 @@
 \usetikzlibrary{positioning}
 \usepackage{hyperref}
 \begin{document}
+\begin{enumerate}
+  \item\label{cell:B-a} first
+  \item\label{cell:B-b} second
+\end{enumerate}
 \begin{tikzpicture}
   \node (a) {$B_{\ref{cell:B-a}}$};
-  \node[below=of a] (c) {$B_{\ref{cell:B-c}}$};
-  \node[below right=of a] (d) {$B_{\ref{cell:B-d}}$};
   \node[below left=of a] (b) {$B_{\ref{cell:B-b}}$};
+  \node[below right=of a] (c) {$B_{\ref{cell:B-c}}$};
   \draw[->] (a) -- (b);
 \end{tikzpicture}
 \end{document}

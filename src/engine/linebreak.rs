@@ -288,7 +288,13 @@ impl Machine<'_> {
         let chars = self.kp_chars(p.items?);
         let b = line_break(items.clone(), start, fit0, last, &params, self)?;
         let text = &self.out.facts.text;
-        let base = if first { text.par_starts.last().map(|s| s.0) } else { text.lines.last().map(|l| l.0) };
+        // The paragraph's own start: the count before its first item, wherever the paragraph stands (a node's).
+        let lead = |k: &Kp| match *k {
+            Kp::Box { chr: Some((_, c)), lig, .. } => letters(c, lig).map(|l| l.len() as u32),
+            _ => Some(0),
+        };
+        let own = || chars.first().zip(items.first()).and_then(|(&c, k)| c.checked_sub(lead(k)?));
+        let base = if first { own() } else { text.lines.last().map(|l| l.0) };
         let ends = base.and_then(|base| line_ends(&items, &chars, &b, base, at));
         self.note_line_ends(ends);
         Some((b.lines, b.fit))

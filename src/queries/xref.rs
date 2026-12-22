@@ -169,3 +169,79 @@ impl Kin {
         self.names.contains(&sym) || self.means.contains(&analysis.env.meaning(sym))
     }
 }
+
+/// A reference whose value goes round: its place, its text (`\pageref{x}`) and the values in turn.
+pub(crate) struct Unsettled {
+    pub span: Span,
+    pub reads: String,
+    pub values: Vec<String>,
+}
+
+impl Unsettled {
+    /// What a finding and a typeset cause say.
+    pub fn message(&self) -> String {
+        let (last, rest) = self.values.split_last().expect("a cycle has two values");
+        format!("the build never settles: `{}` alternates between {} and {last}", self.reads, rest.join(", "))
+    }
+}
+
+/// The references of a build that never settles. A run that writes the very files an earlier run
+/// wrote, with other files between, starts a cycle: a run is a function of the files it reads, so
+/// the next runs repeat the ones after that earlier run for ever. Every reader of a key whose line
+/// differs round the cycle, with the values the line takes. Only runs that wrote known text count.
+pub(crate) fn unsettled(analysis: &Analysis) -> Vec<Unsettled> {
+    use crate::engine::tex::written_join;
+    let runs = &analysis.written_runs;
+    let known = |r: &[(String, Option<String>)]| {
+        r.iter().all(|(_, t)| t.as_ref().is_some_and(|t| !t.chars().any(written_join)))
+    };
+    let cycle = (2..runs.len()).find_map(|r| {
+        let from = (0..r - 1).rev().take_while(|&k| known(&runs[k])).find(|&k| runs[k] == runs[r])?;
+        (known(&runs[r]) && runs[r - 1] != runs[r] && (from..r).all(|k| known(&runs[k]))).then_some(&runs[from..r])
+    });
+    let Some(cycle) = cycle else { return Vec::new() };
+    // each line key's lines round the cycle, in turn
+    let mut turns: Vec<(&str, Vec<&str>)> = Vec::new();
+    for line in cycle.iter().flat_map(|run| run.iter().filter_map(|(_, t)| t.as_deref())).flat_map(str::lines) {
+        let key = crate::analysis::machine::line_key(line);
+        match turns.iter_mut().find(|t| t.0 == key) {
+            Some(t) if !t.1.contains(&line) => t.1.push(line),
+            Some(_) => {}
+            None => turns.push((key, vec![line])),
+        }
+    }
+    let mut out = Vec::new();
+    for (key, lines) in turns.into_iter().filter(|t| t.1.len() > 1) {
+        let values = differing(&lines);
+        let reads = analysis.facts.occurrences.iter().filter(|o| {
+            matches!(o.kind, OccKind::Ref | OccKind::KeyUse | OccKind::Cite) && key.contains(&format!("{{{}}}", o.key))
+        });
+        for o in reads.filter(|o| crate::queries::query::origin(analysis, o.span.file) == "document") {
+            let name = o.call.map_or("", |(s, _)| analysis.interner.name(s));
+            let reads = format!("\\{name}{{{}}}", o.key);
+            if !out.iter().any(|u: &Unsettled| u.span == o.span) {
+                out.push(Unsettled { span: o.span, reads, values: values.clone() });
+            }
+        }
+    }
+    out
+}
+
+/// What differs among `lines`: each without the prefix and suffix all share, cut at a word's edge.
+fn differing(lines: &[&str]) -> Vec<String> {
+    let chars: Vec<Vec<char>> = lines.iter().map(|l| l.chars().collect()).collect();
+    let short = chars.iter().map(Vec::len).min().unwrap_or(0);
+    let same = |f: &dyn Fn(&Vec<char>, usize) -> char| {
+        (0..short).take_while(|&i| chars.iter().all(|c| f(c, i) == f(&chars[0], i))).count()
+    };
+    let (mut head, mut tail) = (same(&|c, i| c[i]), same(&|c, i| c[c.len() - 1 - i]));
+    let word = |c: char| c.is_alphanumeric();
+    while head > 0 && word(chars[0][head - 1]) {
+        head -= 1;
+    }
+    while tail > 0 && word(chars[0][chars[0].len() - tail]) {
+        tail -= 1;
+    }
+    let tail = tail.min(short - head);
+    chars.iter().map(|c| c[head..c.len() - tail].iter().collect()).collect()
+}

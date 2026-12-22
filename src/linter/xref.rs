@@ -129,9 +129,39 @@ Fix by naming the type after `\\usepackage{cleveref}`:
         engines: &[],
         run: undefined_cref_format,
     },
+    Rule {
+        code: "build-never-settles",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "reference changes on every run",
+        explanation: "\
+Each run reads the `.aux` file the run before wrote.  Where what a reference
+prints moves the label it names (a `\\pageref` whose text decides a page
+break), a run can write the very file an earlier run wrote.  The runs after
+it then repeat for ever, and the text depends on how many ran: latexmk stops
+after `$max_repeat` runs and says the build did not settle.
+
+The finding is at each reference that takes turns, with the values it takes.
+SaTeX runs the build itself and sees the repeated file.
+
+Fix by breaking the cycle: make the decision not depend on the reference's
+own value, or fix the page break by hand.",
+        references: &[Ref { source: Source::Latexmk, at: "$max_repeat" }],
+        fixes: &[],
+        engines: &[],
+        run: build_never_settles,
+    },
 ];
 
 pub(crate) use crate::queries::xref::label_text;
+
+/// [`crate::queries::xref::unsettled`] at each reference.
+fn build_never_settles(report: &mut Report) {
+    for u in crate::queries::xref::unsettled(report.analysis()) {
+        report.add(u.span, &u.reads, u.message(), None);
+    }
+}
 
 /// What each `\label` of the document prints, read once per run.
 fn label_texts(analysis: &Analysis) -> HashMap<&str, String> {

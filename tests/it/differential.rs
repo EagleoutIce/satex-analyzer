@@ -671,10 +671,12 @@ fn box_dimensions_never_disagree_with_the_engine() {
 }
 
 /// The text satex computes for a challenge equals or covers what one pdflatex run set (`.pdflatex.txt`).
-/// `DIFFERS` is unsound.
-fn typeset_covers(stem: &str) {
+/// `DIFFERS` is unsound. With `exact`, only `equal` passes.
+fn typeset_covers(stem: &str, exact: bool) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("doc/src/wiki/challenges");
     let engine = std::fs::read_to_string(dir.join(format!("{stem}.pdflatex.txt"))).expect("kept pdflatex text");
+    // the first of the texts a build that never settles takes in turn
+    let engine = engine.split("\n---\n").next().unwrap_or_default();
     let engine: Vec<&str> = engine.lines().filter(|l| !l.starts_with("! ")).collect();
     // One at a time: racing cold runs on one kernel cache lose the kernel.
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -702,6 +704,7 @@ fn typeset_covers(stem: &str) {
         let c = computed[range].iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(" ");
         let verdict = satex::queries::query::typeset_verdict(&c, &e);
         assert_ne!(verdict, "DIFFERS", "{stem}: pdflatex sets {e:?}, satex computes {c:?} (all: {computed:?})");
+        assert!(!exact || verdict == "equal", "{stem}: pdflatex sets {e:?}, satex only covers it with {c:?}");
     }
 }
 
@@ -969,8 +972,9 @@ fn rules_are_typeset_between_the_text() {
     assert_eq!(marks, ["begin", "cell", "row", "end"]);
 }
 
-/// Capability: typesetting feedback. The hyphenation points marked are those `\\showhyphens` shows (tex.web § 923),
-/// from the format's own `\\patterns` and `\\hyphenation`.
+/// Capability: typesetting feedback. The hyphenation points are those `\\showhyphens` shows (tex.web § 923), from
+/// the format's own `\\patterns` and `\\hyphenation`. The lines are known, so the text has the hyphens TeX's
+/// breaker took (§ 903) and no other point stays open.
 #[test]
 fn hyphenation_points_match_showhyphens() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hyphenation");
@@ -989,8 +993,8 @@ fn hyphenation_points_match_showhyphens() {
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");
     let text: Vec<&str> =
         rows.iter().filter(|r| r["kind"] == "paragraph").filter_map(|r| r["detail"].as_str()).collect();
-    // pdflatex: de-pen-den-cies hy-phen-ation type-set-ting para-graph anal-y-sis Un-cer-tainty as-so-ciate
-    assert_eq!(text, ["de·pen·den·cies hy·phen·ation type·set·ting para·graph anal·y·sis Un·cer·tainty as·so·ciate"]);
+    // pdflatex's lines: dependencies | hyphen- | ation type- | setting | paragraph | analysis | Uncer- | tainty as- | sociate
+    assert_eq!(text, ["dependencies hyphen-ation type-setting paragraph analysis Uncer-tainty as-sociate"]);
 }
 
 /// Each arm of an undecided conditional is a word of its own: `odd` and `even` side by side were hyphenated as one
@@ -1124,7 +1128,7 @@ macro_rules! challenges {
     ($($test:ident: $stem:literal,)*) => {
         $(#[test]
         fn $test() {
-            typeset_covers($stem);
+            typeset_covers($stem, false);
         })*
     };
 }
@@ -1149,6 +1153,20 @@ challenges! {
     typeset_termination_merge_cost: "r7-merge-cost",
     typeset_typesetting_feedback_hyphenation: "s2-rounded-paragraph",
     typeset_fixpoint: "11-fixpoint",
+}
+
+/// A paragraph in a tikz node with `text width` has known items, metrics and parameters, so its lines
+/// are TeX's and its one hyphen is sure. Bug pinned: every hyphenation point stayed open (`de·pen·den·cies`).
+#[test]
+fn typeset_node_paragraph_breaks_exactly() {
+    typeset_covers("s2-rounded-paragraph", true);
+}
+
+/// `\ref`s in a tikz node's math to labels of a list resolve through the build's runs, and the one
+/// without a label prints `??`, as pdflatex sets them.
+#[test]
+fn typeset_references_in_nodes_resolve() {
+    typeset_covers("s1-tikz-ref", true);
 }
 
 /// `\quad` after a section number is space on the page: the computed text

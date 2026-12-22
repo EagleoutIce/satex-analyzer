@@ -159,3 +159,20 @@ fn engine_commands_need_their_placeholders_and_may_want_more_options() {
     let found = findings("options-given", rc, PLAIN_DOCUMENT);
     assert!(found.is_empty(), "{found:?}");
 }
+
+/// A `\pageref` whose own value decides a page break moves its label each run: page 1 breaks the
+/// page, page 2 does not. The build never settles, and its text depends on how many runs it took.
+/// Bug pinned: satex joined the runs' pages into `⟨1 or 2⟩` without a word.
+#[test]
+fn a_reference_that_moves_its_own_label_never_settles() {
+    if !installed() {
+        return;
+    }
+    let cycle = "\\documentclass{article}\n\\usepackage{refcount}\n\\begin{document}\nOn page \\pageref{x}.\n\\ifnum\\getpagerefnumber{x}=1 \\newpage\\fi\n\\label{x}Here.\n\\end{document}\n";
+    let found = findings("never-settles", "", cycle);
+    assert!(has(&found, "build-never-settles@main.tex:4"), "{found:?}");
+    // the same reference, settled on its second run
+    let settles = "\\documentclass{article}\n\\begin{document}\nOn page \\pageref{x}.\n\\newpage\n\\label{x}Here.\n\\end{document}\n";
+    let found = findings("settles", "", settles);
+    assert!(!found.iter().any(|f| f.starts_with("build-never-settles")), "{found:?}");
+}

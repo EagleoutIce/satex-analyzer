@@ -1147,9 +1147,15 @@ fn stem(path: &str) -> Result<&str, String> {
 const DRAWS: u32 = 24;
 
 /// The texts pdflatex ships over the [`DRAWS`] runs, each once: all a random document can come out as, as far
-/// as those draws show. Kept beside the example like [`typeset_text`].
-fn outcomes(path: &str, name: &str, dir: &Path, first: &[String]) -> Vec<Vec<String>> {
-    let mut seen = vec![first.to_vec()];
+/// as those draws show. With the texts a build that never settles takes in turn ([`turns`]). Kept beside the
+/// example like [`turns`]' texts.
+fn outcomes(path: &str, name: &str, dir: &Path, turns: &[(Vec<String>, String)]) -> Vec<Vec<String>> {
+    let mut seen: Vec<Vec<String>> = Vec::new();
+    for (text, _) in turns {
+        if !seen.contains(text) {
+            seen.push(text.clone());
+        }
+    }
     if !fs::read_to_string(path).is_ok_and(|t| t.contains("\\pdfuniformdeviate")) {
         return seen;
     }
@@ -1167,6 +1173,35 @@ fn outcomes(path: &str, name: &str, dir: &Path, first: &[String]) -> Vec<Vec<Str
     }
     let _ = fs::write(&kept, seen.iter().map(|r| r.join("\n")).collect::<Vec<_>>().join(APART) + "\n");
     seen
+}
+
+/// The runs of the build from the `.aux` in `dir` on, as latexmk runs it, each with its text and the `.aux` it
+/// read: until a run reads what an earlier one read. The runs from that one on repeat: one where the build
+/// settles, more where it never does. Kept beside the example as
+/// `<name>.pdflatex.txt`, so the docs build without pdflatex, which then gives no `.aux`.
+fn turns(path: &str, name: &str, dir: &Path) -> Vec<(Vec<String>, String)> {
+    let aux = dir.join(format!("{name}.aux"));
+    let kept = Path::new(path).with_extension("pdflatex.txt");
+    const APART: &str = "\n---\n";
+    let mut runs: Vec<(Vec<String>, String)> = Vec::new();
+    // latexmk's `$max_repeat`: past it, the last run stands
+    let mut from = 4;
+    for _ in 0..5 {
+        let read = fs::read_to_string(&aux).unwrap_or_default();
+        if let Some(at) = runs.iter().position(|r| r.1 == read) {
+            from = at;
+            break;
+        }
+        let Some(text) = pdflatex(name, dir, 7) else {
+            let old = fs::read_to_string(&kept).unwrap_or_else(|_| "(pdflatex output not available)".into());
+            return old.split(APART).map(|t| (t.lines().map(String::from).collect(), String::new())).collect();
+        };
+        runs.push((text, read));
+    }
+    let runs = runs.split_off(from.min(runs.len() - 1));
+    let texts: Vec<String> = runs.iter().map(|r| r.0.join("\n")).collect();
+    let _ = fs::write(&kept, texts.join(APART) + "\n");
+    runs
 }
 
 /// The texts a computed paragraph stands for, if listable: its choices only. `marked` sets satex's signs
@@ -1197,14 +1232,21 @@ fn texts_of(marked: &str) -> Option<Vec<String>> {
 }
 
 /// The first page pdflatex makes of an example, cut to its content. Without the tools the kept picture
-/// stays. Returns its size in points.
-fn page_picture(name: &str, dir: &Path) -> Option<(f32, f32)> {
-    let kept = format!("doc/wiki/img/page-{name}.svg");
+/// stays. The `turn`th of a build that never settles reads its `.aux` ([`turns`]). Returns the picture's name
+/// and its width in points.
+fn page_picture(name: &str, dir: &Path, aux: Option<&str>, turn: usize) -> Option<(String, f32)> {
+    let shown = if turn == 0 { name.to_string() } else { format!("{name}-{}", turn + 1) };
+    let kept = format!("doc/wiki/img/page-{shown}.svg");
     let run = |command: &str, args: &[&str]| {
         Command::new(command).current_dir(dir).args(args).output().is_ok_and(|o| o.status.success())
     };
     let tex = format!("\\AddToHook{{begindocument}}{{\\pagestyle{{empty}}}}\\pdfsetrandomseed 7 \\input{{{name}.tex}}");
     let (page, cut, svg) = (format!("{name}-page"), format!("{name}-cut.pdf"), format!("{name}-page.svg"));
+    // the `.aux` the text's run read, not the one the last page run left
+    let _ = match aux {
+        Some(aux) => fs::write(dir.join(format!("{page}.aux")), aux),
+        None => fs::remove_file(dir.join(format!("{page}.aux"))),
+    };
     // an example with an error of its own still makes a page
     let _ = run("pdflatex", &["-interaction=nonstopmode", &format!("-jobname={page}"), &tex]);
     let drawn = run("pdfcrop", &["--margins", "6", &format!("{page}.pdf"), &cut])
@@ -1218,8 +1260,8 @@ fn page_picture(name: &str, dir: &Path) -> Option<(f32, f32)> {
         ); // not prose
     }
     let text = fs::read_to_string(&kept).ok()?;
-    let size = |key: &str| text.split_once(key)?.1.split("pt").next()?.parse().ok();
-    Some((size("width=\"")?, size("height=\"")?))
+    let width = text.split_once("width=\"")?.1.split("pt").next()?.parse().ok()?;
+    Some((shown, width))
 }
 
 /// A document, then one row per paragraph: the text pdflatex ships, the text satex computes, and how they
@@ -1236,7 +1278,9 @@ fn example(path: &str) -> Result<String, String> {
         let _ = if kept.exists() { fs::copy(&kept, &staged).map(drop) } else { fs::remove_file(&staged) };
     };
     aux();
-    let shipped = typeset_text(path, name, dir);
+    // The build's runs from the kept `.aux` on: the text is the first that repeats, the pictures are theirs.
+    let turns = turns(path, name, dir);
+    let shipped = turns[0].0.clone();
     aux();
     let file = format!("{name}.tex");
     let json = |args: &[&str]| -> Vec<serde_json::Value> {
@@ -1266,7 +1310,7 @@ fn example(path: &str) -> Result<String, String> {
         .map(|(e, range)| (e, &paragraphs[range]))
         .collect();
     // What the paragraph is in other runs, and whether satex lists exactly those texts.
-    let runs = outcomes(path, name, dir, &shipped);
+    let runs = outcomes(path, name, dir, &turns);
     let start = |c: &[&serde_json::Value]| c.first().map(|r| std::ptr::from_ref(*r));
     let seen = |e: &str, c: &[&serde_json::Value]| {
         let mut all = vec![e.to_string()];
@@ -1342,8 +1386,9 @@ fn example(path: &str) -> Result<String, String> {
                     .filter_map(|r| r.as_str())
                     .map(|r| format!("`{r}`"))
                     .collect();
-                let parted = cause["parted"].as_str().unwrap_or("");
+                let (parted, cycle) = (cause["parted"].as_str().unwrap_or(""), cause["cycle"].as_str().unwrap_or(""));
                 why.push(match (test.is_empty(), reads.is_empty()) {
+                    _ if !cycle.is_empty() => format!("- `{mark}`: l.{line}, {cycle}."),
                     _ if !parted.is_empty() => format!("- `{mark}`: l.{line} is set on paths parted at {parted}."),
                     (true, _) => format!("- `{mark}`: l.{line} sets a character the run could not compute."),
                     (false, true) => format!("- `{mark}`: l.{line} `{test}` is undecided."),
@@ -1393,10 +1438,15 @@ fn example(path: &str) -> Result<String, String> {
         false => format!("<p>It assumes {}.</p>\n", esc_text(&assumed.join(", "))),
     };
     why.truncate(5);
-    let page = page_picture(name, dir).map_or(String::new(), |(w, _)| {
-        let width = (w * 1.6).round();
-        format!("<p><img class=\"page\" src=\"img/page-{name}.svg\" width=\"{width}\" alt=\"The page pdflatex makes\"></p>\n") // not prose
-    });
+    // A build that never settles shows each page it takes in turn.
+    let auxes: Vec<Option<&str>> = turns.iter().map(|(_, a)| Some(a.as_str()).filter(|a| !a.is_empty())).collect();
+    let page: String = (auxes.iter().enumerate())
+        .filter_map(|(k, a)| page_picture(name, dir, *a, k))
+        .map(|(shown, w)| {
+            let width = (w * 1.6).round();
+            format!("<p><img class=\"page\" src=\"img/page-{shown}.svg\" width=\"{width}\" alt=\"The page pdflatex makes\"></p>\n") // not prose
+        })
+        .collect();
     let mut out = format!("<div class=\"ran-both agree-{kind}\">\n\n{source}\n{verdict}{page}{assumes}\n");
     if wrong.is_some() {
         out.insert_str(0, WRONG);
@@ -1430,21 +1480,6 @@ fn example(path: &str) -> Result<String, String> {
     }
     out.push_str("```\n\n</details>\n\n</div>\n");
     Ok(out)
-}
-
-/// The text one pdflatex run ships from `path`, one entry per paragraph, read from the `\tracingoutput`
-/// boxes in the log (font char codes, not glyph names). Kept beside the example as `<name>.pdflatex.txt`,
-/// so the docs build without pdflatex.
-fn typeset_text(path: &str, name: &str, dir: &Path) -> Vec<String> {
-    let kept = Path::new(path).with_extension("pdflatex.txt");
-    let Some(lines) = pdflatex(name, dir, 7) else {
-        return match fs::read_to_string(&kept) {
-            Ok(k) => k.lines().map(String::from).collect(),
-            Err(_) => vec!["(pdflatex output not available)".into()],
-        };
-    };
-    let _ = fs::write(&kept, lines.join("\n") + "\n");
-    lines
 }
 
 /// The paragraphs one run of pdflatex ships with these random numbers.
@@ -1497,8 +1532,14 @@ fn shipped(log: &str) -> Vec<String> {
     let mut paragraphs = vec![String::new()];
     // The depth of the line being read, and of the last line read.
     let (mut line, mut last_line) = (None::<usize>, None::<usize>);
+    // A discretionary's pre- and post-break text is set only where a line broke, and then moved into the line (§ 882).
+    let mut disc = None::<usize>;
     for (depth, item) in box_nodes(log) {
+        if disc.is_some_and(|d| depth > d) {
+            continue;
+        }
         let (head, rest) = item.split_once(' ').unwrap_or((item, ""));
+        disc = (head == "\\discretionary").then_some(depth);
         let starts_line = head.starts_with("\\hbox") && line.is_none_or(|d| depth <= d);
         if line.is_some_and(|d| depth <= d) && !starts_line {
             line = None;

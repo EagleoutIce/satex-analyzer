@@ -103,7 +103,8 @@ fn a_crossref_child_inherits_its_parents_fields() {
     let got = typeset("crossref-bibtex", &bibtex("\\cite{a}", "plain"), CROSSREF);
     assert!(got[2].contains("Engine Conf") && got[2].contains("1843"), "{got:?}");
     let got = typeset("crossref-biber", &biber("\\cite{a}", "numeric"), CROSSREF);
-    let want = "[1] Ada Lovelace. “Notes on Engines”. In: Proc Engines. Ed. by Charles Babbage. Analytical Press, 1843, pp. 1–9.";
+    // pdflatex ends the first line at `Bab-` (pdftotext of its PDF), so the set hyphen stays.
+    let want = "[1] Ada Lovelace. “Notes on Engines”. In: Proc Engines. Ed. by Charles Bab-bage. Analytical Press, 1843, pp. 1–9.";
     assert_eq!(got[2], want, "{got:?}");
 }
 

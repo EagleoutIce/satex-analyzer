@@ -8245,13 +8245,14 @@ fn verbatim_text_is_neither_definition_nor_use() {
 
 /// `satex/hyphenate` (the PDF echo's hyphenation of typed words): each word's points are those the run's
 /// `mark_hyphens` marks in a set paragraph (the `·` of its typeset row), from the same patterns, exceptions and
-/// hyphen mins. Pins a client hyphenating differently from pdfTeX: the build then lands with a jump.
+/// hyphen mins. Pins a client hyphenating differently from pdfTeX: the build then lands with a jump. The width is
+/// unknown, so no line is known and every point stays marked (known lines show only the hyphens they set).
 #[test]
 fn hyphenate_gives_the_points_the_run_marks() {
     let words =
         ["cassowary", "lyrebird,", "kookaburra", "Uncertainty", "associate", "emu", "dependencies", "(bandicoot)"];
     let text = format!(
-        "\\documentclass{{article}}\n\\begin{{document}}\n\\hsize=1cm\n{}\n\\end{{document}}\n",
+        "\\documentclass{{article}}\n\\begin{{document}}\n\\hsize=\\dimexpr 1cm+\\pdfuniformdeviate 2sp\\relax\n{}\n\\end{{document}}\n",
         words.join(" ")
     );
     let (mut server, uri, dir) = open_set("hyphenate", &text, &[]);

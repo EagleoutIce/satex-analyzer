@@ -395,7 +395,7 @@ The float loops of LaTeX's output routine then run at the end, where unknown box
 
 The height of a node with `text width` depends on the line breaker, and pgf's rounded corners read it. satex marks each possible hyphen (`·`) but does not choose the breaks, so the height stays unknown, and pgf's math then meets many boxes of unknown height.
 
-<div class="ran-both agree-covers">
+<div class="ran-both agree-equal">
 
 ```tex
 \documentclass{article}
@@ -407,10 +407,7 @@ The height of a node with `text width` depends on the line breaker, and pgf's ro
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
-<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>⊇</td><td><code>files, de-pen-den-cies, more</code></td><td><code>files, de<b>·</b>pen<b>·</b>den<b>·</b>cies, more</code></td></tr>
-</table>
+<p>✓ pdflatex and SaTeX agree: <code>files, depen-dencies, more</code></p>
 <p><img class="page" src="img/page-s2-rounded-paragraph.svg" width="168" alt="The page pdflatex makes"></p>
 
 <details><summary>Step through the run</summary>
@@ -426,7 +423,7 @@ $ satex trace --format compact -f s2-rounded-paragraph.tex --set limits.seconds=
 l.4 \tikzpicture ⇒ \begingroup \tikz@startup@env \tikz@coll… (defines ; : | … 327 more)
 l.5 \node ⇒ \tikz@path@overlay {node} (defines \tikz@signal@path \pgfutil@reserved@d \pgfutil@reserved@a … 587 more)
 $ satex query typeset -f s2-rounded-paragraph.tex --set limits.seconds=60
-5:64  paragraph  files, de·pen·den·cies, more
+5:64  paragraph  files, depen-dencies, more
 7:15  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
@@ -518,7 +515,7 @@ Hehe
 
 Why:
 
-- `⟨?⟩`: l.5 sets a character the run could not compute.
+- `⟨0 to 99⟩`: l.5 sets a character the run could not compute.
 
 <details><summary>Step through the run</summary>
 
@@ -610,18 +607,21 @@ A `\ref` to an unknown label in math in a tikz node, with the nodes placed by `p
 \usetikzlibrary{positioning}
 \usepackage{hyperref}
 \begin{document}
+\begin{enumerate}
+  \item\label{cell:B-a} first
+  \item\label{cell:B-b} second
+\end{enumerate}
 \begin{tikzpicture}
   \node (a) {$B_{\ref{cell:B-a}}$};
-  \node[below=of a] (c) {$B_{\ref{cell:B-c}}$};
-  \node[below right=of a] (d) {$B_{\ref{cell:B-d}}$};
   \node[below left=of a] (b) {$B_{\ref{cell:B-b}}$};
+  \node[below right=of a] (c) {$B_{\ref{cell:B-c}}$};
   \draw[->] (a) -- (b);
 \end{tikzpicture}
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>B?? B?? B?? B??</code></p>
-<p><img class="page" src="img/page-s1-tikz-ref.svg" width="222" alt="The page pdflatex makes"></p>
+<p>✓ pdflatex and SaTeX agree: <code>1. first</code> ¶ <code>2. second</code> ¶ <code>B1 B2 B??</code></p>
+<p><img class="page" src="img/page-s1-tikz-ref.svg" width="200" alt="The page pdflatex makes"></p>
 
 <details><summary>Step through the run</summary>
 
@@ -634,16 +634,18 @@ A `\ref` to an unknown label in math in a tikz node, with the nodes placed by `p
 ```sh
 $ satex trace --format compact -f s1-tikz-ref.tex --set limits.seconds=60
 l.3 \usetikzlibrary ⇒ \pgfutil@ifnextchar [{\use@tikzlibrary }… (defines \pgfutil@reserved@d \pgfutil@reserved@a \pgfutil@reserved@b … 16 more)
-l.6 \tikzpicture ⇒ \begingroup \tikz@startup@env \tikz@coll… (defines ; : | … 327 more)
-l.7 \node ⇒ \tikz@path@overlay {node} (defines \tikz@signal@path \pgfutil@reserved@d \pgfutil@reserved@a … 487 more)
-l.7 \ref ⇒ \__cmd_start:nNNnnn {s}\ref  \ref code {… (defines \l__cmd_environment_bool \l__cmd_args_tl \l__cmd_fn_tl … 71 more)
-l.8 \node ⇒ \tikz@path@overlay {node} (defines \tikz@signal@path \pgfutil@reserved@d \pgfutil@reserved@a … 474 more)
-l.8 \ref ⇒ \__cmd_start:nNNnnn {s}\ref  \ref code {… (defines \l__cmd_environment_bool \l__cmd_args_tl \l__cmd_fn_tl … 51 more)
-l.9 \node ⇒ \tikz@path@overlay {node} (defines \tikz@signal@path \pgfutil@reserved@d \pgfutil@reserved@a … 474 more)
-… 2 more
+l.6 \enumerate ⇒ \ifnum \@enumdepth >\thr@@ \@toodeep \el… (defines \@enumctr \@itemlabel \makelabel … 7 more)
+l.7 \item ⇒ \@hyper@itemfalse \if@nmbrlist \@hyper@i… (defines \if@hyper@item \reserved@d \reserved@a … 31 more)
+l.7 \label ⇒ \@bsphack \begingroup \UseHookWithArgume… (defines \label@name \@currentlabelname \thepage … 2 more)
+l.8 \item ⇒ \@hyper@itemfalse \if@nmbrlist \@hyper@i… (defines \if@hyper@item \reserved@d \reserved@a … 31 more)
+l.8 \label ⇒ \@bsphack \begingroup \UseHookWithArgume… (defines \label@name \@currentlabelname \thepage … 2 more)
+l.10 \tikzpicture ⇒ \begingroup \tikz@startup@env \tikz@coll… (defines ; : | … 327 more)
+… 6 more
 $ satex query typeset -f s1-tikz-ref.tex --set limits.seconds=60
-7:16  paragraph  B??B??B??B??
-13:15  page  page 1
+7:14  paragraph  1. first
+8:14  paragraph  2. second
+11:16  paragraph  B1B2B??
+16:15  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
 ```
@@ -979,14 +981,15 @@ The label was on page \pageref{x}.
 
 <p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
 <table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>⊇</td><td><code>The label was on page 1.</code></td><td><code>The label was on page <b>⟨1 or 2⟩</b>.</code></td></tr>
+<tr><td>⊇</td><td><code>The label was on page 1.</code> or <code>The label was on page 2. Here.</code></td><td><code>The label was on page <b>⟨1 or 2⟩</b>.</code></td></tr>
 <tr><td>✓</td><td><code>Here.</code></td><td><code>Here.</code></td></tr>
 </table>
 <p><img class="page" src="img/page-11-fixpoint.svg" width="192" alt="The page pdflatex makes"></p>
+<p><img class="page" src="img/page-11-fixpoint-2.svg" width="235" alt="The page pdflatex makes"></p>
 
 Why:
 
-- `⟨?⟩`: l.4 sets a character the run could not compute.
+- `⟨1 or 2⟩`: l.4, the build never settles: `\pageref{x}` alternates between 1 and 2.
 
 <details><summary>Step through the run</summary>
 

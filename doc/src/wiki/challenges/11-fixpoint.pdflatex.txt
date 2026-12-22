@@ -1,2 +1,4 @@
 The label was on page 1.
 Here.
+---
+The label was on page 2. Here.

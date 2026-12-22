@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Map, Value as Json, json};
 
-use crate::analysis::facts::{Load, LoadStatus, Rule};
+use crate::analysis::facts::{LineEnd, Load, LoadStatus, Rule};
 use crate::analysis::graph::EdgeKind;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::{LoadKind, OccKind};
@@ -828,13 +828,21 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         let unknown = crate::engine::tex::is_unknown_char(c);
         let mut c = if unknown { note(&text.unknown_at(i as u32)) } else { glyphs[i].clone() };
         if unknown {
-            causes.push(Cause::Unknown(site));
+            causes.push(Cause::Unknown(site, c.clone()));
         }
         if text.repeats.binary_search(&(i as u32)).is_ok() {
             c = format!("{c}{}", note("…"));
         }
         if text.hyphens.binary_search(&(i as u32)).is_ok() {
-            c = format!("{}{c}", note("·"));
+            // a line the breaker ended here sets the hyphen: plain text
+            let at = text.lines.partition_point(|l| (l.0 as usize) < i);
+            let set = text.lines[at..].iter().take_while(|l| l.0 as usize == i).any(|l| l.1 == LineEnd::Hyphen);
+            let passed = text.passed.binary_search(&(i as u32)).is_ok();
+            c = match (set, passed) {
+                (true, _) => format!("-{c}"),
+                (_, true) => c,
+                _ => format!("{}{c}", note("·")),
+            };
         }
         if text.math.binary_search_by_key(&(i as u32), |m| m.0).is_ok() && c_is_space(&c) {
             c.clear();
@@ -1049,7 +1057,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             analysis,
             Span::default(),
             &note("⟨?⟩"),
-            vec![Cause::Unknown(Span::default())],
+            vec![Cause::Unknown(Span::default(), "⟨?⟩".into())],
             &mut Default::default(),
         );
         rest.insert("cut".into(), json!(if kernel_cut { "kernel" } else { "run" }));
@@ -1218,8 +1226,8 @@ enum Cause {
     /// conditional or a split), first set at this place in the user's files,
     /// with the text of the first arm and of the others.
     Choice(crate::engine::env::NodeId, Span, [String; 2]),
-    /// A character the run could not compute, set here.
-    Unknown(Span),
+    /// A character the run could not compute, set here, as shown.
+    Unknown(Span, String),
 }
 
 /// A picture or graphic: where it begins, its label, its sketch (or `null`), where it ends, and
@@ -2242,7 +2250,7 @@ fn paragraph(analysis: &Analysis, at: Span, marked: &str, causes: Vec<Cause>, ke
     let mut seen: Vec<(String, u32)> = Vec::new();
     let mut why = Vec::new();
     for cause in causes {
-        let mut switch = None;
+        let (mut switch, mut cycle) = (None, None);
         let (mark, line, test, reads, parted) = match cause {
             Cause::Choice(on, set, arms) => {
                 let mark = format!("{{{}|{}}}", arms[0], arms[1]);
@@ -2264,13 +2272,25 @@ fn paragraph(analysis: &Analysis, at: Span, marked: &str, causes: Vec<Cause>, ke
                     }
                 }
             }
-            Cause::Unknown(site) => ("⟨?⟩".to_string(), site.line, String::new(), Vec::new(), String::new()),
+            Cause::Unknown(site, shown) => {
+                // a value the build's runs take in turn ([`crate::queries::xref::unsettled`])
+                let turn = crate::queries::xref::unsettled(analysis)
+                    .into_iter()
+                    .find(|u| (u.span.file, u.span.line) == (site.file, site.line));
+                if let Some(u) = turn {
+                    cycle = Some(u.message());
+                }
+                (shown, site.line, String::new(), Vec::new(), String::new())
+            }
         };
         if !seen.contains(&(mark.clone(), line)) {
             seen.push((mark.clone(), line));
             let mut cause = json!({"mark": clip(&strip_private(&mark)), "line": line, "test": clip(&strip_private(&test)), "reads": reads});
             if !parted.is_empty() {
                 cause["parted"] = json!(strip_private(&parted));
+            }
+            if let Some(cycle) = cycle {
+                cause["cycle"] = json!(cycle);
             }
             if let Some((on, arms)) = switch {
                 cause["on"] = json!(on.to_string());

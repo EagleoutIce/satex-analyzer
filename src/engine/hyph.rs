@@ -1,6 +1,7 @@
 //! TeX's hyphenation (tex.web §§ 919-965): `\patterns` and `\hyphenation` store
 //! text per `\language`. A paragraph's end marks where each word may hyphenate.
 
+use crate::analysis::facts::LineEnd;
 use crate::analysis::machine::Machine;
 use crate::engine::builtins::CodeTable;
 use crate::engine::tex::{Catcode, Tok, Token};
@@ -92,6 +93,7 @@ impl Machine<'_> {
 
     /// A paragraph ends (§ 891): marks the hyphenation points of its words in
     /// [`crate::analysis::facts::Text::hyphens`], unless it is one line. Unknown text marks every gap.
+    /// Where the lines are known, the points the breaker did not take go to [`crate::analysis::facts::Text::passed`].
     pub(crate) fn mark_hyphens(&mut self, one_line: bool) {
         let from = std::mem::replace(&mut self.out.facts.text.hyphenated, self.out.facts.text.at.len() as u32) as usize;
         if one_line {
@@ -151,8 +153,16 @@ impl Machine<'_> {
             marks[first..].sort_unstable();
         }
         marks.dedup();
-        self.out.facts.text.arms = arms;
-        self.out.facts.text.hyphens.extend(marks);
+        // Lines the breaker set (§ 903): the points it did not take set no hyphen.
+        let text = &mut self.out.facts.text;
+        let lines = &text.lines[text.lines.partition_point(|l| l.0 as usize <= from)..];
+        if lines.last().is_some_and(|l| l.0 as usize == text.at.len()) && lines.iter().all(|l| l.1 != LineEnd::Unknown)
+        {
+            let passed = marks.iter().filter(|m| !lines.contains(&(**m, LineEnd::Hyphen)));
+            text.passed.extend(passed.collect::<Vec<_>>());
+        }
+        text.arms = arms;
+        text.hyphens.extend(marks);
     }
 
     /// § 1091 `norm_min`: `\lefthyphenmin` and `\righthyphenmin`.

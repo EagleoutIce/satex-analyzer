@@ -133,6 +133,8 @@ pub struct BuildPending {
     pub files: Vec<(PathBuf, String)>,
     pub widened: Vec<PathBuf>,
     pub written: Vec<(PathBuf, Vec<String>)>,
+    /// The runs of the finished build that left `files` ([`Analysis::written_runs`]).
+    pub runs: Vec<Vec<(String, Option<String>)>>,
 }
 
 /// A build run kept while the next one runs, for the report should a budget stop that one.
@@ -6330,7 +6332,7 @@ fn line_changes(old: &str, new: &str) -> HashSet<String> {
 
 /// What a written line sets: its command with the first braced argument
 /// (`\newlabel{x}`), or its text before the first brace.
-fn line_key(l: &str) -> &str {
+pub(crate) fn line_key(l: &str) -> &str {
     let Some(open) = l.find('{') else { return l };
     let head = l[..open].trim();
     let close = l[open..].find('}').map(|c| open + c + 1);

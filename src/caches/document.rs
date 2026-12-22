@@ -96,6 +96,8 @@ struct Head {
     /// The files a finished build left: where a build of the document starts once this one
     /// is no longer served (an edit), so it settles in one run where a build from nothing takes three.
     files: Vec<(PathBuf, String)>,
+    /// The finished build's runs ([`Analysis::written_runs`]), handed on with `files`.
+    runs: Vec<Vec<(String, Option<String>)>>,
     /// How long each phase of the storing run took: what `--stats` shows of a served run.
     phases: Vec<(crate::util::timing::Phase, std::time::Duration)>,
 }
@@ -110,7 +112,16 @@ pub(crate) struct Recording {
     document: Option<PathBuf>,
 }
 
-type BuildFiles = Vec<(PathBuf, String)>;
+/// Why a stored run is not served, with what its build left for the next one.
+type Refused = Box<(String, BuildPending)>;
+
+/// The files a stored build left for the next build of the document, with the finished build's runs.
+fn left(head: Head) -> BuildPending {
+    match head.pending {
+        Some(p) => BuildPending { files: p.files, ..Default::default() },
+        None => BuildPending { files: head.files, runs: head.runs, ..Default::default() },
+    }
+}
 
 pub(crate) enum Lookup {
     Served(Box<Analysis>),
@@ -280,13 +291,14 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
                 analysis.limits.retain(|hit| hit.key != "seconds" || hit.at.line != 0);
                 pending = Some((Some(Box::new(analysis)), build));
             }
-            Err((why, files)) => {
+            Err(refused) => {
+                let (why, left) = *refused;
                 if cfg.verbose >= 1 {
-                    let from = if files.is_empty() { "" } else { ", the build starts from the last one's files" };
+                    let from = if left.files.is_empty() { "" } else { ", the build starts from the last one's files" };
                     crate::util::progress::note!("satex: document cache not used: {why}{from}");
                 }
-                if !files.is_empty() {
-                    pending = Some((None, BuildPending { files, ..Default::default() }));
+                if !left.files.is_empty() {
+                    pending = Some((None, left));
                 }
             }
         }
@@ -303,9 +315,9 @@ fn serve(
     (key, text): (u64, u64),
     cfg: &Config,
     named: bool,
-) -> Result<(Analysis, Option<BuildPending>), (String, BuildFiles)> {
+) -> Result<(Analysis, Option<BuildPending>), Refused> {
     use std::io::Read as _;
-    let none = |why: String| (why, Vec::new());
+    let none = |why: String| Box::new((why, BuildPending::default()));
     // The head first: a text that changed is refused without reading the analysis behind it.
     let mut stored = std::fs::File::open(file).map_err(|_| none("none stored".into()))?;
     let mut bytes = Vec::new();
@@ -343,7 +355,7 @@ fn serve(
     let by_comments = same && changed && named && head.pending.is_none();
     let edited = by_comments.then(|| comment_edits(&head, &stale)).flatten();
     if let Some(why) = why.filter(|_| edited.is_none()) {
-        return Err((why, head.pending.map_or(head.files, |p| p.files)));
+        return Err(Box::new((why, left(head))));
     }
     stored.read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;
     let pending = head.pending.clone();
@@ -355,7 +367,7 @@ fn serve(
             JUDGE.get().is_some_and(|judge| judge(&analysis, Path::new(path), old, new))
         };
         if !edits.iter().all(fresh) {
-            return Err(("a change outside comments".into(), head.pending.map_or(head.files, |p| p.files)));
+            return Err(Box::new(("a change outside comments".into(), left(head))));
         }
         if cfg.verbose >= 1 {
             let names: Vec<&str> = edits.iter().map(|(p, ..)| p.as_str()).collect();
@@ -529,6 +541,7 @@ impl Recording {
             reads,
             pending: pending.clone(),
             files: std::mem::take(&mut analysis.build_files),
+            runs: analysis.written_runs.clone(),
             phases: analysis.timings.phases(),
         };
         let label = Label { version: VERSION, document: self.document.clone() };
@@ -613,6 +626,7 @@ mod tests {
             reads: vec![read_of(&part, old)],
             pending: None,
             files: Vec::new(),
+            runs: Vec::new(),
             phases: Vec::new(),
         };
         std::fs::write(&part, judged).expect("part");

@@ -448,6 +448,9 @@ pub struct Text {
     pub numbers: Vec<(u32, crate::engine::value::Num)>,
     /// Characters a discretionary hyphen may precede (tex.web § 923), ascending.
     pub hyphens: Vec<u32>,
+    /// Of `hyphens`, those of a paragraph whose lines are known where no line ends, ascending.
+    #[serde(default)]
+    pub passed: Vec<u32>,
     /// How many characters [`crate::engine::hyph`] has looked at.
     pub hyphenated: u32,
     /// One per character: the innermost place in the user's files that read it (the call site, not the macro body).

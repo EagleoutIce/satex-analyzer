@@ -630,10 +630,15 @@ impl<'a> Machine<'a> {
         // The files of a finished build before this one, until run 1 says which it writes too.
         let mut left: Vec<PathBuf> = Vec::new();
         let mut leftovers = false;
+        // The finished build that left them: its files and runs.
+        let mut before = BuildPending::default();
         // A build an earlier process left between two runs goes on from there. One it finished
         // left its files, as latexmk finds the last build's on disk: run 1 reads them.
         if let Some((earlier, pending)) = checkpoints.pending.take() {
             run = (pending.run + 1).min(runs);
+            if pending.run == 0 {
+                before = BuildPending { files: pending.files.clone(), runs: pending.runs, ..Default::default() };
+            }
             for (at, text) in pending.files {
                 given.extend(crate::project::overlay::text(&at).map(|t| (at.clone(), t)));
                 crate::project::overlay::set(&at, text);
@@ -957,9 +962,17 @@ impl<'a> Machine<'a> {
         if !analysis.stopped() {
             analysis.build_files = Machine::build_files(&mut placed);
         }
+        // A build whose runs wrote the last one's files as they found them, not joined into them,
+        // is at that one's fixpoint: the runs that led there, a cycle among them, stand for its own.
+        let found = |name: &String, text: &String| before.files.iter().any(|(at, t)| at.ends_with(name) && t == text);
+        let same =
+            |run: &Vec<(String, Option<String>)>| run.iter().all(|(n, t)| t.as_ref().is_some_and(|t| found(n, t)));
+        if !before.runs.is_empty() && !analysis.stopped() && history.iter().all(same) {
+            history = before.runs;
+        }
         if keep {
             let files = Machine::build_files(&mut placed);
-            checkpoints.pending = Some((None, BuildPending { files, ..Default::default() }));
+            checkpoints.pending = Some((None, BuildPending { files, runs: history.clone(), ..Default::default() }));
         }
         placed.iter().for_each(|p| crate::project::overlay::remove(p));
         given.into_iter().for_each(|(at, text)| crate::project::overlay::set(&at, text));
@@ -1033,7 +1046,7 @@ impl<'a> Machine<'a> {
         written.sort();
         let mut widened: Vec<_> = widened.iter().cloned().collect();
         widened.sort();
-        BuildPending { run, files: Machine::build_files(placed), widened, written }
+        BuildPending { run, files: Machine::build_files(placed), widened, written, runs: Vec::new() }
     }
 
     /// The build's files in the overlay, by path.
