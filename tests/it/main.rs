@@ -82,6 +82,7 @@ mod fix;
 mod fonts;
 mod footprint;
 mod format_flags;
+mod formats_macros;
 mod formats_plain;
 mod gui;
 mod incremental;
