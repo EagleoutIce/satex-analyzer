@@ -1,0 +1,142 @@
+name: SaTeX
+description: Lint a LaTeX project with SaTeX, a static analyzer that runs the document's macros. Annotates pull requests and can feed code scanning.
+author: EagleoutIce
+branding:
+  icon: check-circle
+  color: gray-dark
+
+inputs:
+  files:
+    description: Root documents to lint, separated by whitespace. Empty discovers every root document in the working directory, as `satex lint` does.
+    default: ''
+  args:
+    description: Extra arguments for `satex lint`, for example `--texlive 2022..` or `--set lint_off+=[unused-label]`.
+    default: ''
+  format:
+    description: "`github` (annotations), `sarif` (files in `sarif-dir`), or any other output format of `satex lint`."
+    default: github
+  fail-on:
+    description: Passed as `satex lint --fail-on` (`error`, `warning`, `incomplete`, `never`). Empty keeps satex's default, which fails on errors.
+    default: ''
+  upload-sarif:
+    description: With `format` sarif, upload the files to code scanning. The job needs `security-events` write permission.
+    default: 'false'
+  sarif-dir:
+    description: Directory that receives the SARIF files.
+    default: satex-sarif
+  version:
+    description: Release tag such as `v1.2.3`, or `latest`. Empty uses this action's own tag when it is a release tag, else latest.
+    default: ''
+  binary:
+    description: Path of a satex binary to use instead of a release download.
+    default: ''
+  texlive:
+    description: "`auto` installs TeX Live when the runner has none, `true` always installs it, `false` never does. Without a TeX tree satex reads no packages or classes."
+    default: auto
+  texlive-version:
+    description: TeX Live release to install, a year or `latest`.
+    default: latest
+  texlive-packages:
+    description: Extra TeX Live packages to install, one per line.
+    default: ''
+  cache:
+    description: Reuse satex's package caches between runs.
+    default: 'true'
+  working-directory:
+    description: Directory of the project.
+    default: .
+
+outputs:
+  version:
+    description: The satex release in use, empty for a given binary.
+    value: ${{ steps.install.outputs.version }}
+  sarif-dir:
+    description: Directory of the SARIF files, with `format` sarif.
+    value: ${{ inputs.sarif-dir }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install satex
+      id: install
+      shell: bash
+      env:
+        SATEX_VERSION: ${{ inputs.version }}
+        SATEX_BINARY: ${{ inputs.binary }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: '"${{ github.action_path }}/scripts/action/install.sh"'
+
+    - name: Look for TeX Live
+      id: tex
+      shell: bash
+      env:
+        WANT: ${{ inputs.texlive }}
+      run: |
+        have=false
+        if command -v kpsewhich >/dev/null && [ -n "$(kpsewhich article.cls)" ]; then have=true; fi
+        case "$WANT" in
+          true) install=true ;;
+          false) install=false ;;
+          *) if [ "$have" = true ]; then install=false; else install=true; fi ;;
+        esac
+        echo "install=$install" >> "$GITHUB_OUTPUT"
+
+    - name: Install TeX Live
+      if: steps.tex.outputs.install == 'true'
+      uses: teatimeguest/setup-texlive-action@v3
+      with:
+        version: ${{ inputs.texlive-version }}
+        packages: |
+          scheme-small
+          ${{ inputs.texlive-packages }}
+
+    - name: Cache key
+      id: key
+      if: inputs.cache == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SATEX_VERSION_USED: ${{ steps.install.outputs.version }}
+      run: |
+        tl=none
+        if command -v tex >/dev/null; then tl=$(tex --version | head -n1 | tr -c 'A-Za-z0-9.\n' '-' | tr -s -); fi
+        cfg=$(cat satex.yaml 2>/dev/null | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16)
+        sat="${SATEX_VERSION_USED:-$(satex --version | head -n1 | tr -c 'A-Za-z0-9.\n' '-' | tr -s -)}"
+        echo "family=satex-$RUNNER_OS-$RUNNER_ARCH-$sat-$tl-" >> "$GITHUB_OUTPUT"
+        echo "prefix=satex-$RUNNER_OS-$RUNNER_ARCH-$sat-$tl-${cfg:-nocfg}" >> "$GITHUB_OUTPUT"
+        echo "SATEX_CACHE=$RUNNER_TEMP/satex-cache" >> "$GITHUB_ENV"
+
+    - name: Restore the satex cache
+      if: inputs.cache == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/satex-cache
+        key: ${{ steps.key.outputs.prefix }}-${{ github.run_id }}
+        restore-keys: |
+          ${{ steps.key.outputs.prefix }}-
+          ${{ steps.key.outputs.family }}
+
+    - name: Lint
+      id: lint
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_FILES: ${{ inputs.files }}
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SARIF_DIR: ${{ inputs.sarif-dir }}
+      run: '"${{ github.action_path }}/scripts/action/lint.sh"'
+
+    - name: Save the satex cache
+      if: always() && inputs.cache == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/satex-cache
+        key: ${{ steps.key.outputs.prefix }}-${{ github.run_id }}
+
+    - name: Upload SARIF
+      if: always() && inputs.format == 'sarif' && inputs.upload-sarif == 'true'
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.working-directory }}/${{ inputs.sarif-dir }}

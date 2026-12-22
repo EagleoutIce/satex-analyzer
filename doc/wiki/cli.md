@@ -42,6 +42,8 @@ Every command reads the same layers: built-in defaults, the global config, each 
 - `1`: `lint` found what `--fail-on` (default `error`) fails on, the command could not run, a `compile` build failed, or a file asked for with `--output` could not be written, is one the document reads, or was named twice. The message on stderr is `satex: MESSAGE`, on a terminal `error MESSAGE`.
 - `2`: the command line did not parse.
 
+In CI, the [GitHub Action](ci.md) fails the step with `fail-on`.
+
 ## The build view of `satex compile`
 
 `satex compile` builds the PDF with the build system `compile.system` names. `--system NAME` picks another one: `latexmk`, `arara`, `tectonic`, `make`, `l3build`, `engine` or `satex`. `--incremental` (`-i`) is `--system satex`, which reruns the engine only while the auxiliary files change. `--view` opens the PDF in `compile.viewer` after the build.

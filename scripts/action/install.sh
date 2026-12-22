@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Puts `satex` on PATH for the GitHub Action: a given binary, or a release download verified against SHA256SUMS.
+# Inputs by environment: SATEX_VERSION (tag, `latest` or empty), SATEX_BINARY, ACTION_REF, RUNNER_OS, RUNNER_ARCH.
+set -euo pipefail
+repo=EagleoutIce/satex-analyzer
+bindir="${RUNNER_TEMP:-$PWD}/satex-bin"
+mkdir -p "$bindir"
+
+if [ -n "${SATEX_BINARY:-}" ]; then
+  cp "$SATEX_BINARY" "$bindir/"
+else
+  version="${SATEX_VERSION:-}"
+  if [ -z "$version" ] || [ "$version" = action ]; then
+    case "${ACTION_REF:-}" in v[0-9]*.[0-9]*.[0-9]*) version="$ACTION_REF" ;; *) version=latest ;; esac
+  fi
+  if [ "$version" = latest ]; then
+    version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
+    version="${version##*/}"
+  fi
+  case "$version" in v*) ;; *) version="v$version" ;; esac
+  case "$RUNNER_OS-$RUNNER_ARCH" in
+    Linux-X64) target=x86_64-unknown-linux-gnu ext=tar.gz ;;
+    Linux-ARM64) target=aarch64-unknown-linux-gnu ext=tar.gz ;;
+    macOS-X64) target=x86_64-apple-darwin ext=tar.gz ;;
+    macOS-ARM64) target=aarch64-apple-darwin ext=tar.gz ;;
+    Windows-X64) target=x86_64-pc-windows-msvc ext=zip ;;
+    *) echo "::error::no satex release for $RUNNER_OS $RUNNER_ARCH"; exit 1 ;;
+  esac
+  asset="satex-${version#v}-$target.$ext"
+  base="https://github.com/$repo/releases/download/$version"
+  work=$(mktemp -d)
+  curl -fsSL --retry 3 -o "$work/$asset" "$base/$asset"
+  if curl -fsSL --retry 3 -o "$work/SHA256SUMS" "$base/SHA256SUMS"; then
+    want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$work/SHA256SUMS")
+    [ -n "$want" ] || { echo "::error::$asset is not in SHA256SUMS"; exit 1; }
+    if command -v sha256sum >/dev/null; then got=$(sha256sum "$work/$asset" | cut -d' ' -f1); else got=$(shasum -a 256 "$work/$asset" | cut -d' ' -f1); fi
+    [ "$got" = "$want" ] || { echo "::error::checksum mismatch for $asset"; exit 1; }
+  else
+    echo "::warning::$version publishes no SHA256SUMS, the download is not verified"
+  fi
+  if [ "$ext" = zip ]; then
+    powershell -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$work/$asset")' -DestinationPath '$(cygpath -w "$work/x")'"
+  else
+    mkdir "$work/x" && tar -xzf "$work/$asset" -C "$work/x"
+  fi
+  cp "$(find "$work/x" -type f \( -name satex -o -name satex.exe \) | head -n1)" "$bindir/"
+  echo "version=$version" >> "${GITHUB_OUTPUT:-/dev/null}"
+fi
+chmod +x "$bindir"/satex* 2>/dev/null || true
+echo "$bindir" >> "$GITHUB_PATH"

@@ -123,7 +123,7 @@ Fix by adding the test that stops it, or by removing the self-reference.
 Findings marked `[fix]` are repaired by `satex lint --fix`, those marked `[unsafe fix]` by `--fix --unsafe-fixes` (these may change the resulting document).
 You can use `--diff` to show the specific edits. See [quick-fixes](doc/wiki/lints.md#quick-fixes).
 
-For CI, `satex lint` exits 1 on an error finding (`--fail-on warning|incomplete|never` or `lints.fail-on` change that), whatever `--format` says. Output formats include `--format github` (GitHub Actions annotations) and `--format sarif` (code scanning).
+For CI, `satex lint` exits 1 on an error finding (`--fail-on warning|incomplete|never` or `lints.fail-on` change that), whatever `--format` says. Output formats include `--format github` (GitHub Actions annotations) and `--format sarif` (code scanning). The [CI page](doc/wiki/ci.md) shows the GitHub Action that runs SaTeX in a workflow, with cache reuse.
 
 <details>
 <summary>Show the GitHub Actions with <code>--format github</code></summary>

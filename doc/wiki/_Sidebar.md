@@ -2,6 +2,7 @@
 
 **🚀 Use SaTeX**
 - [Command line](Cli)
+  - [In CI (GitHub Action)](Ci)
 - [In your editor](Lsp)
   - [VS Code](Vscode)
   - [IntelliJ](Intellij)

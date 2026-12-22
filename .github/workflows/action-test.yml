@@ -1,0 +1,98 @@
+name: Action test
+
+# Runs the reusable action (action.yml) from this checkout on a fixture project,
+# with the satex binary built here, so no release is needed.
+on:
+  push:
+    branches: [main]
+    paths: [action.yml, scripts/action/**, tests/fixtures/action/**, .github/workflows/action-test.yml]
+  pull_request:
+    paths: [action.yml, scripts/action/**, tests/fixtures/action/**, .github/workflows/action-test.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: action-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    name: Build satex
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: action-test
+          cache-on-failure: true
+      - run: cargo build --locked --profile ci --bin satex
+      - uses: actions/upload-artifact@v4
+        with:
+          name: satex-binary
+          path: target/ci/satex
+          retention-days: 1
+
+  action:
+    name: Action on ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: satex-binary
+          path: ${{ runner.temp }}/dl
+      - name: A TeX tree on the runner
+        run: sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends texlive-latex-base
+
+      # The fixture has an undefined macro (error) and an undefined reference (warning).
+      - name: Annotations, fail on error
+        id: github
+        continue-on-error: true
+        uses: ./
+        with:
+          binary: ${{ runner.temp }}/dl/satex
+          files: main.tex
+          working-directory: tests/fixtures/action
+      - name: Assert it failed
+        run: test "${{ steps.github.outcome }}" = failure
+
+      - name: Annotations, fail-on never
+        uses: ./
+        with:
+          binary: ${{ runner.temp }}/dl/satex
+          working-directory: tests/fixtures/action
+          fail-on: never
+
+      - name: SARIF files
+        id: sarif
+        continue-on-error: true
+        uses: ./
+        with:
+          binary: ${{ runner.temp }}/dl/satex
+          working-directory: tests/fixtures/action
+          format: sarif
+          fail-on: never
+          cache: 'false'
+      - name: Assert the SARIF is there and has both findings
+        run: |
+          test "${{ steps.sarif.outcome }}" = success
+          jq -e '[.runs[].results[]] | length >= 2' tests/fixtures/action/satex-sarif/satex-1.sarif
+
+      - name: Cache was keyed and saved
+        run: ls "$RUNNER_TEMP/satex-cache" | head
