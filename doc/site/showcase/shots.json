@@ -347,8 +347,8 @@
    "viewport": [1100, 800],
    "steps": [
     {"do": {"press": {"sel": "[data-panel=play-pdf]"}}},
-    {"do": {"press": {"sel": "#pdf-compile"}}, "until": {"sel": "#pdf-views [role=tab]"}, "ms": 120000, "wait": 1500},
-    {"do": {"press": {"sel": "#pdf-views [role=tab]", "match": "[Ll]og"}}, "wait": 1200},
+    {"do": {"press": {"sel": "#pdf-compile"}}, "until": {"sel": "#pdf-views-sel option[value=log]"}, "ms": 120000, "wait": 1500},
+    {"do": {"choose": {"sel": "#pdf-views-sel", "value": "log"}}, "wait": 1200},
     {"snap": "before", "wait": 300},
     {"do": {"press": {"sel": "[data-panel=play-findings]"}}},
     {"hover": {"src": "\\textbf{Note", "k": 2}},

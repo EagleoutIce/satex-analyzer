@@ -403,7 +403,7 @@ export default [
   // user 2026-12-15: the cursor's place in the PDF, from the menu and by Alt+click, with Follow off
   ...[['menu', [{ right: 'On the last page', k: 4 }, { click: { sel: '.ctx [role=menuitem]', starts: 'Locate in PDF' } }]], ['altclick', [{ right: 'On the last page', k: 4, alt: true }]]].map(([how, steps]) => ({
     kind: 'user', name: `u-locate-${how}`, pdf: true, word: { word: 'First' }, source: '\\documentclass{article}\n\\begin{document}\nFirst page.\n\\newpage\nSecond page.\n\\newpage\nOn the last page.\n\\end{document}\n',
-    do: [{ settle: true }, { js: "document.getElementById('pdf-follow').getAttribute('aria-pressed') === 'true' && document.getElementById('pdf-follow').click()" }, { do: { press: { sel: '#pdf-views [data-view=log]' } } }, ...steps,
+    do: [{ settle: true }, { js: "document.getElementById('pdf-follow').getAttribute('aria-pressed') === 'true' && document.getElementById('pdf-follow').click()" }, { do: { choose: { sel: '#pdf-views-sel', value: 'log' } } }, ...steps,
       { until: { sel: '#pdf-body > .pdf-pages:not([hidden]) .pdf-page[data-page="3"] .pdf-mark.word' }, ms: 5000 }, { wait: 300 },
       { js: "(() => { const a = document.querySelector('.pdf-mark.word').getBoundingClientRect(), b = document.querySelector('.pdf-pages').getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom ? 'in view' : 'out of view'; })()" }],
     expect: [{ js: /^in view$/ }],

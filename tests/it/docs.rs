@@ -56,6 +56,21 @@ fn mask(text: &str, re: &Regex) -> String {
     out
 }
 
+/// A showcase capture the site build could not take is only marked `failed` in its keys and the old picture stays:
+/// the build goes on, so a UI change that broke a shot's steps (the PDF views became a menu, the shot still pressed a
+/// hidden tab) went unseen. Every shot must have been taken from the current UI.
+#[test]
+fn every_showcase_capture_was_taken() {
+    let keys = fs::read_to_string("doc/site/showcase/img/keys.json").unwrap();
+    let keys: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&keys).unwrap();
+    let failed: Vec<_> =
+        keys.iter().filter(|(_, k)| k.as_str().is_some_and(|k| k.starts_with("failed"))).map(|(n, _)| n).collect();
+    assert!(
+        failed.is_empty(),
+        "showcase captures that failed in the last site build (doc/site/showcase/shots.json): {failed:?}"
+    );
+}
+
 /// `linkify_citations` links every citation of an authoritative source (`tex.web § 211`,
 /// `[LuaTeX manual, "Macros"]`, `Source: ChkTeX 1.7.9 manual, § 8`). This catches a citation
 /// form the linker misses and leaves as bare text. Code blocks, code spans and link labels are
