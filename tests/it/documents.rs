@@ -658,6 +658,17 @@ fn floats_of_unknown_height_keep_their_boxes() {
     assert!(raised(&a).is_empty(), "{:?}", raised(&a));
 }
 
+/// tabularx sets its table once per trial width and stops when the box is as wide as asked. A
+/// `\multicolumn` row left that width unknown, so the trials became a loop no test decided, and
+/// xcolor's row colours then forked in every row of every pass (99M steps for 21 rows, false
+/// errors from the cut). With the spanned cell's width followed (tex.web §§ 801-803) the trials
+/// are counted as TeX counts them.
+#[test]
+fn tabularx_with_a_spanned_row_decides_its_trials() {
+    let Some(a) = check("tabularx_spanned_row", "main.tex", &[]) else { return };
+    assert_eq!(a.forks, 0, "the trial widths are known");
+}
+
 #[test]
 fn repeated_undecided_ifx_stays_within_the_path_limit() {
     let Some(a) = check("crowd_ifx_unknown", "main.tex", &[]) else { return };

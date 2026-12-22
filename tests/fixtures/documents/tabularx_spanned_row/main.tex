@@ -1,0 +1,32 @@
+% tabularx sets its table once per trial width and compares the box widths. The last row spans both columns.
+\documentclass{article}
+\usepackage[table]{xcolor}
+\usepackage{tabularx}
+\makeindex
+\begin{document}
+\rowcolors{3}{gray}{}
+\begin{tabularx}{\linewidth}{lX}
+\texttt{a1}\index{a1} & some text of row 1\\
+\texttt{a2}\index{a2} & some text of row 2\\
+\texttt{a3}\index{a3} & some text of row 3\\
+\texttt{a4}\index{a4} & some text of row 4\\
+\texttt{a5}\index{a5} & some text of row 5\\
+\texttt{a6}\index{a6} & some text of row 6\\
+\texttt{a7}\index{a7} & some text of row 7\\
+\texttt{a8}\index{a8} & some text of row 8\\
+\texttt{a9}\index{a9} & some text of row 9\\
+\texttt{a10}\index{a10} & some text of row 10\\
+\texttt{a11}\index{a11} & some text of row 11\\
+\texttt{a12}\index{a12} & some text of row 12\\
+\texttt{a13}\index{a13} & some text of row 13\\
+\texttt{a14}\index{a14} & some text of row 14\\
+\texttt{a15}\index{a15} & some text of row 15\\
+\texttt{a16}\index{a16} & some text of row 16\\
+\texttt{a17}\index{a17} & some text of row 17\\
+\texttt{a18}\index{a18} & some text of row 18\\
+\texttt{a19}\index{a19} & some text of row 19\\
+\texttt{a20}\index{a20} & some text of row 20\\
+\multicolumn2{c}{A note under the table.}\\
+\end{tabularx}
+\gdef\SatexReachedEnd{}
+\end{document}

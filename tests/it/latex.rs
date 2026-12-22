@@ -3979,12 +3979,19 @@ fn an_align_is_measured_on_one_path() {
     assert_eq!(some, none);
 }
 
+/// The macro that holds case `i`'s sizes, its name all letters: `Saa`, `Sab`, …
+fn name(i: usize) -> String {
+    let letters = usize::from(b'z' - b'a') + 1;
+    format!("S{}{}", (b'a' + (i / letters) as u8) as char, (b'a' + (i % letters) as u8) as char)
+}
+
 /// tex.web §§ 777-801: every cell of an alignment holds its template, `u_j`
 /// before and `v_j` after its text, so a `\unskip` in `v_j` reaches only the
 /// cell's own text (array's `\hskip1sp`). Columns are as wide as their widest
-/// cell, rows as high and deep as their cells. Sizes as `pdflatex` prints.
-/// What satex does not follow (spans, `\cline`, several lines in a `p` cell)
-/// stays unknown, never another size.
+/// cell or as a spanned cell makes its last one (§§ 801-803: tabularx measures
+/// such tables to set its `X` columns), rows as high and deep as their cells.
+/// Sizes as `pdflatex` prints. What satex does not follow (`\cline`, several
+/// lines in a `p` cell) stays unknown, never another size.
 #[test]
 fn alignment_cells_hold_their_templates() {
     if !installed() {
@@ -4005,13 +4012,34 @@ fn alignment_cells_hold_their_templates() {
         (r"\begin{tabular}{ll}a&\\&b\\\end{tabular}", "34.55562pt/14.5pt/9.5pt"),
         (r"\begin{tabular}{c}\omit x\\yy\end{tabular}", "22.55562pt/10.65277pt/5.65277pt"),
         (r"\begin{tabular}{l@{ -- }l}a&b\end{tabular}", "34.22229pt/8.5pt/3.5pt"),
+        // §§ 801-803: a spanned cell widens its last column by what the columns before it lack, whatever
+        // the order of the rows; a narrow one widens nothing.
+        (r"\begin{tabular}{ll}\multicolumn{2}{c}{wide header}\\a&b\end{tabular}", "64.25009pt/14.5pt/9.5pt"),
+        (r"\begin{tabular}{ll}a&b\\\multicolumn{2}{c}{a wide spanning cell}\end{tabular}", "100.38905pt/14.5pt/9.5pt"),
+        (r"\begin{tabular}{ll}a&b\\\multicolumn{2}{c}{x}\end{tabular}", "34.55562pt/14.5pt/9.5pt"),
+        (
+            r"\begin{tabular}{lll}a&b&c\\\multicolumn{2}{c}{a wide spanning cell}&d\\e&\multicolumn{2}{c}{another wide spanning cell}\end{tabular}",
+            "145.75026pt/20.5pt/15.5pt",
+        ),
+        (r"\vbox{\halign{#&#\cr a&b\cr wide\span wide\cr}}", "40.00006pt/18.94444pt/0.0pt"),
+        (
+            r"\vbox{\halign{#\tabskip3pt&#&#\cr wide\span wide\span wide\cr a&b&c\cr long cell\span x\cr}}",
+            "63.00009pt/30.94444pt/1.94444pt",
+        ),
+        // § 802: a column no cell ended in has no glue after it.
+        (r"\vbox{\halign{#&#\cr a\cr wide\span wide\cr}}", "40.00006pt/16.30554pt/0.0pt"),
+        // § 803: the span's last column takes what is left, also less than nothing.
+        (r"\vbox{\halign{#&#\cr wider than the span\cr x\span y\cr}}", "10.5556pt/18.94444pt/1.94444pt"),
+        (
+            r"\begin{tabular}{lp{3cm}}a&b\\\multicolumn{2}{c}{a spanning cell much wider than both of the columns}\end{tabular}",
+            "245.47267pt/14.5pt/9.5pt",
+        ),
     ];
     let covered = [
         (
             r"\begin{tabular}{|l|c|r|}\hline a&bb&ccc\\\hline\hline d&&f\\\cline{1-2}\end{tabular}",
             "67.60007pt/16.09999pt/11.09999pt",
         ),
-        (r"\begin{tabular}{ll}\multicolumn{2}{c}{wide header}\\a&b\end{tabular}", "64.25009pt/14.5pt/9.5pt"),
         (r"\begin{tabular}{p{2cm}l}some longer words in a cell&x\\y&z\end{tabular}", "86.18332pt/26.5pt/21.5pt"),
         // tex.web §§ 796, 889, 1076: `\vadjust` material follows the line, the row or
         // the box on the vertical list.
@@ -4023,15 +4051,12 @@ fn alignment_cells_hold_their_templates() {
     let all: Vec<_> = exact.iter().chain(covered.iter()).collect();
     let mut src = String::from("\\documentclass{article}\n\\usepackage{array}\n\\begin{document}\n");
     for (i, (f, _)) in all.iter().enumerate() {
-        src.push_str(&format!(
-            "\\setbox0\\hbox{{{f}}}\\xdef\\S{}{{\\the\\wd0/\\the\\ht0/\\the\\dp0}}\n",
-            (b'a' + i as u8) as char
-        ));
+        src.push_str(&format!("\\setbox0\\hbox{{{f}}}\\xdef\\{}{{\\the\\wd0/\\the\\ht0/\\the\\dp0}}\n", name(i)));
     }
     src.push_str("\\end{document}");
     let analysis = analyze(&src);
     for (i, (f, want)) in all.iter().enumerate() {
-        let got = body(&analysis, &format!("S{}", (b'a' + i as u8) as char));
+        let got = body(&analysis, &name(i));
         if i < exact.len() {
             assert_eq!(got, *want, "{f}");
         } else {

@@ -473,7 +473,7 @@ impl Machine<'_> {
         // A `&&` before the `\cr` makes nothing periodic.
         local(self, "period", Value::Int(period.filter(|p| *p < columns.len()).map_or(-1, |p| p as i64)));
         local(self, "m", Value::Int(columns.len() as i64));
-        for what in ["col", "incell", "omit", "vdone", "cdepth", "spans", "moved", "udepth"] {
+        for what in ["col", "incell", "omit", "vdone", "cdepth", "spans", "nspan", "spanned", "moved", "udepth"] {
             local(self, what, Value::Int(0));
         }
         local(self, "start", Value::Unknown);
@@ -555,7 +555,9 @@ impl Machine<'_> {
         if spans {
             // § 791: a `\span` packs nothing; the cell goes on in the next
             // column, and its width counts toward the columns it spans.
-            self.tpl_set("spans", Value::Int(1));
+            let spans = self.tpl_int("spans") + 1;
+            self.tpl_set("spans", Value::Int(spans));
+            self.tpl_set("spanned", Value::Int(1));
             self.tpl_set("vdone", Value::Int(0));
             return false;
         }
@@ -570,15 +572,32 @@ impl Machine<'_> {
             (Some(a), Some(s)) => Some(a - s),
             _ => None,
         };
-        let key = self.tpl_col("w", j);
-        // § 801: a spanned cell widens its last column by what the columns
-        // it spans lack, which is not followed.
-        let width = width.filter(|_| self.tpl_int("spans") == 0);
-        let widest = match (self.env.value(key), width) {
+        let widest = |old: Value| match (old, width) {
             (Value::Int(-1), Some(w)) => Value::Dimen(w),
             (Value::Dimen(b), Some(w)) => Value::Dimen(b.max(w)),
             _ => Value::Unknown,
         };
+        // § 798: a spanned cell is kept as the widest of its first and last column, for [`Self::column_widths`].
+        let key = match self.tpl_int("spans") {
+            0 => self.tpl_col("w", j),
+            n => {
+                let pair = Value::Int((j - n) << 16 | j);
+                let count = self.tpl_int("nspan");
+                let k = (0..count).find(|&k| {
+                    let q = self.tpl_col("sq", k);
+                    self.env.value(q) == pair
+                });
+                let k = k.unwrap_or(count);
+                let (q, w) = (self.tpl_col("sq", k), self.tpl_col("sw", k));
+                if k == count {
+                    self.env.set_value_in_place(q, pair);
+                    self.env.set_value_in_place(w, Value::Int(-1));
+                    self.tpl_set("nspan", Value::Int(count + 1));
+                }
+                w
+            }
+        };
+        let widest = widest(self.env.value(key));
         self.env.set_value_in_place(key, widest);
         for what in ["incell", "vdone", "spans"] {
             self.tpl_set(what, Value::Int(0));
@@ -755,6 +774,7 @@ impl Machine<'_> {
         }
         self.tpl_set("col", Value::Int(0));
         self.tpl_set("moved", Value::Int(0));
+        self.tpl_set("spanned", Value::Int(0));
         self.template_cell_start(0, t, true);
     }
 
@@ -902,20 +922,9 @@ impl Machine<'_> {
                 // columns and the glue after each used one (§ 801).
                 let [_, h, d] = size;
                 let lost = self.natural.is_some_and(|n| n.para.lost);
-                let mut sum = align.tabskip.known();
                 let mut sizes = vec![0, h.known().unwrap_or_default(), d.known().unwrap_or_default()];
-                for j in 0..self.tpl_int("m") {
-                    let (w, t) = (self.tpl_col("w", j), self.template_of(j));
-                    let t = self.tpl_col("t", t);
-                    let w = self.env.value(w);
-                    // § 801: a column no cell reached is 0pt wide.
-                    sizes.push(if let Value::Dimen(w) = w { w } else { 0 });
-                    sum = match (sum, w, self.env.value(t)) {
-                        (s, Value::Int(-1), _) => s,
-                        (Some(s), Value::Dimen(w), Value::Dimen(t)) => Some(s + w + t),
-                        _ => None,
-                    };
-                }
+                let (widths, sum) = self.column_widths(align.tabskip.known());
+                sizes.extend(widths);
                 align.exact = sum.map(Dim::exact);
                 align.widest = Some(Dim::ANY);
                 let skips = self.interline();
@@ -926,6 +935,8 @@ impl Machine<'_> {
                     sizes[0] = width;
                     self.row_shape(&sizes)
                 });
+                // A spanned cell is one box over its columns: such a row's boxes are not followed.
+                let shape = shape.filter(|_| self.tpl_int("spanned") == 0);
                 let row = match (self.tpl_int("moved"), u16::try_from(self.tpl_int("col") + 1)) {
                     (0, Ok(cols)) => Last::HBox(Some(Row { cols, shape })),
                     _ => Last::Other,
@@ -965,6 +976,45 @@ impl Machine<'_> {
         nest.align = Some(align);
         self.mode = ALIGN_MODES;
         *self.natural = Some(Natural::started());
+    }
+
+    /// tex.web §§ 801-803: each column's width, 0pt where unknown, and their sum with the `\tabskip` glue from
+    /// `first` on. A column no cell ended in is 0pt wide and has no glue after it. A spanned cell widens its last
+    /// column by what the columns before it and their glue lack.
+    fn column_widths(&mut self, first: Option<Scaled>) -> (Vec<Scaled>, Option<Scaled>) {
+        let spans: Vec<(i64, i64, Value)> = (0..self.tpl_int("nspan"))
+            .map(|k| {
+                let (q, w) = (self.tpl_col("sq", k), self.tpl_col("sw", k));
+                let q = self.env.value(q).as_int().unwrap_or(0);
+                (q >> 16, q & 0xffff, self.env.value(w))
+            })
+            .collect();
+        // Per column: where it begins, measured from the first one's left edge.
+        let (mut widths, mut begins, mut at) = (Vec::new(), Vec::new(), Some(0));
+        for j in 0..self.tpl_int("m") {
+            let (w, t) = (self.tpl_col("w", j), self.template_of(j));
+            let t = self.tpl_col("t", t);
+            begins.push(at);
+            let mut width = match self.env.value(w) {
+                Value::Int(-1) => Some(None),
+                Value::Dimen(w) => Some(Some(w)),
+                _ => None,
+            };
+            for (i, _, w) in spans.iter().filter(|s| s.1 == j) {
+                let rest = match (w, at, usize::try_from(*i).ok().and_then(|i| *begins.get(i)?)) {
+                    (Value::Dimen(w), Some(at), Some(from)) => Some(w - (at - from)),
+                    _ => None,
+                };
+                width = width.zip(rest).map(|(old, rest)| Some(old.map_or(rest, |old: Scaled| old.max(rest))));
+            }
+            widths.push(width.flatten().unwrap_or(0));
+            at = match (at, width, self.env.value(t)) {
+                (at, Some(None), _) => at,
+                (Some(at), Some(Some(w)), Value::Dimen(t)) => Some(at + w + t),
+                _ => None,
+            };
+        }
+        (widths, first.zip(at).map(|(first, at)| first + at))
     }
 
     /// tex.web §§ 800-812 `fin_align`: every row is as wide as the
