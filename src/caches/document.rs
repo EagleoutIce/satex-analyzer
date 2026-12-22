@@ -129,9 +129,10 @@ pub static JUDGE: std::sync::OnceLock<Judge> = std::sync::OnceLock::new();
 fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Option<PathBuf>, Digest)> {
     use crate::project::overlay;
     // `satex cache build` prepares packages; another run's files in the overlay
-    // (`lint --fix`, the language server) are no input a key holds. `--stats`
-    // reports a run's phases, which the stored run keeps.
-    let off = !cfg.cache.enabled || !cfg.cache.document || cfg.cache.index.building || cfg.trace;
+    // (`lint --fix`, the language server) are no input a key holds. `--timings` reports a run's phases,
+    // which the stored run keeps. `--stats` counts hot lines, which only a run that steps has.
+    let hot = crate::analysis::machine::HOT.load(std::sync::atomic::Ordering::Relaxed);
+    let off = !cfg.cache.enabled || !cfg.cache.document || cfg.cache.index.building || cfg.trace || hot;
     if off || !overlay::is_empty() {
         return None;
     }

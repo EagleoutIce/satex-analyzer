@@ -1621,7 +1621,7 @@ fn tools(job: &str, dir: &Path, at: &Path, keep: &Path) -> Result<(Vec<String>, 
             let stale = missing || std::fs::read_to_string(&stamp).ok().as_deref() != Some(&hash);
             // a failure of this very input, kept by an earlier run
             let broke = std::fs::read_to_string(stamp.with_extension("failed")).ok();
-            let broke = broke.and_then(|b| Some(b.split_once('\n')?.1.to_string()).filter(|_| b.starts_with(&hash)));
+            let broke = broke.filter(|b| b.starts_with(&hash)).and_then(|b| Some(b.split_once('\n')?.1.to_string()));
             (t, stamp, hash, missing, stale && broke.is_none(), broke)
         })
         .collect();
@@ -2898,8 +2898,9 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
     let same = |p: &str| Path::new(p).canonicalize().ok() == path.canonicalize().ok();
     let code = code_of(&logged.message);
     // A finding explains the message only when it is about the same thing:
-    // the same rule, and the key the message quotes (`` `knuth84' ``).
-    let key = logged.message.split_once('`').and_then(|(_, rest)| rest.split_once('\'')).map(|(key, _)| key);
+    // the same rule, and the key the message quotes (`` `knuth84' ``). Only a rule's message quotes a key:
+    // a tool's own quotes are its punctuation (BibTeX's `` `,' ``).
+    let key = code.and(logged.message.split_once('`')).and_then(|(_, rest)| rest.split_once('\'')).map(|(key, _)| key);
     // A message with no line (a file a dumped preamble looked for) is placed by its key alone.
     let near = |r: &&Record| {
         r.get("path").and_then(|p| p.as_str()).is_some_and(same)

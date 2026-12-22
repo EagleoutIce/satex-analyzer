@@ -342,7 +342,11 @@ fn stats_name_the_limit_that_ended_a_build_between_two_runs() {
     let cut = stats(&analyze(&doc, source, &cfg));
     satex::analysis::machine::BUILD_CUT.set(0);
     assert!(whole["runs"].as_u64() > Some(1) && whole["stopped"].is_null(), "{whole}");
-    assert_eq!((cut["runs"].as_u64(), cut["stopped"].as_str()), (Some(1), Some("seconds")), "{cut}");
+    assert_eq!(cut["runs"].as_u64(), Some(1), "{cut}");
+    assert!(
+        cut["stopped"].as_str().is_some_and(|s| s.contains("limits.seconds")),
+        "the verdict names its limit: {cut}"
+    );
 }
 
 /// A build `limits.seconds` cut between two runs is kept with the files its next run reads. The next

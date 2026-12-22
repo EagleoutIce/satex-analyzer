@@ -4425,7 +4425,7 @@ mod tests {
             trace_col trace_file trace_end_col trace_steps trace_stop opaque_conditionals arm_joins call_rows fast \
             keep_freed record_arguments depp magic bib lua lsp stream compile watch docs slice templates updates \
             clones playground type_plugins l3build analysis at_letter clock engine gaps interaction kernel \
-            latex_alternatives lint_off output platform project provider shell_escape";
+            latex_alternatives lint_off output platform project provider shell_escape answer";
         let value = serde_json::to_value(Config::default()).expect("settings");
         let mut have: Vec<&str> = value.as_object().expect("a map").keys().map(String::as_str).collect();
         let mut named: Vec<&str> = KEYED.split_whitespace().chain(OUTPUT_ONLY).collect();

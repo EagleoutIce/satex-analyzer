@@ -1017,7 +1017,13 @@ mod probe_tests {
         cfg.limits.provider_steps = 1;
         let analysis = crate::analyze(doc, None, &cfg);
         let cut = super::probe(&analysis, &[], "tikz", call);
-        assert!(!cut.clean && !cut.absent, "cut by steps: tried, and it did not take the call");
+        // a probe a limit stopped is untried: no verdict, and the cut names the steps, not the clock
+        assert!(!cut.clean && cut.absent && !cut.timed, "cut by steps: untried, not refused");
+        assert!(
+            cut.cut.as_deref().is_some_and(|c| c.contains("provider_steps")),
+            "the cut names its limit: {:?}",
+            cut.cut
+        );
     }
 }
 

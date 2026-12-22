@@ -134,6 +134,9 @@ pub struct Lexeme {
     pub end: Pos,
 }
 
+/// A call in a file's text: the file, its text, the command's name and its argument.
+pub type Call = (String, Rc<Text>, String, Group);
+
 /// `{…}` or `[…]`: where the delimiters are, and the tokens between them.
 pub struct Group {
     pub start: Pos,
@@ -538,7 +541,7 @@ impl<'a> Edits<'a> {
     /// of the run, or a `\\usetikzlibrary` there no load), and the text's calls of the command's kind: each
     /// call's file, name and list, top-level ones before `\\begin{document}` in the files the run's preamble
     /// spans, in order. A library is had under either command, `\\usetikzlibrary` reads pgf's too.
-    pub fn unloaded(&self, cmd: &str, items: &[&str]) -> (Vec<String>, Vec<(String, Rc<Text>, String, Group)>) {
+    pub fn unloaded(&self, cmd: &str, items: &[&str]) -> (Vec<String>, Vec<Call>) {
         let kinds: &[&str] = match cmd {
             "usepackage" => &["usepackage", "RequirePackage"],
             _ => &["usetikzlibrary", "usepgflibrary"],

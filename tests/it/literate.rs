@@ -354,6 +354,11 @@ fn a_nested_batch_file_ends_only_itself() {
         return;
     }
     let directory = scratch("batch-nested");
+    // real docstrip writes nothing from a source it cannot find: both sources are there
+    for name in ["inner", "outer"] {
+        std::fs::write(directory.join(format!("{name}.dtx")), "%<*package>\n\\def\\x{1}\n%</package>\n")
+            .expect("a source");
+    }
     let inner = "\\generate{\\file{inner.sty}{\\from{inner.dtx}{package}}}\n\\endbatchfile\n";
     std::fs::write(directory.join("inner.ins"), inner).expect("the inner batch file");
     let outer = "\\input docstrip\n\\batchinput{inner.ins}\n\\generate{\\file{outer.sty}{\\from{outer.dtx}{package}}}\n\\endbatchfile\n";
