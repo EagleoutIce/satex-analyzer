@@ -1380,12 +1380,7 @@ const PROBED: &str = "done";
 
 /// What `probe` wrote to `absent.txt` in an INITEX run of `binary`, if it ran to its end.
 fn ask_engine(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<Vec<String>> {
-    // The cache directory, not the system temp directory (memory-backed, shared with other users).
-    let dir = crate::caches::format::default_cache_dir()?.join("probe").join(format!(
-        "primitives-{}-{}",
-        engine.as_str(),
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("satex-primitives-{}-{}", engine.as_str(), std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
     let ran = std::fs::write(dir.join("probe.tex"), probe).ok().and_then(|()| {
         let mut command = std::process::Command::new(binary);
