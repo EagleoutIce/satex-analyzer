@@ -542,6 +542,16 @@ fn sites_of(
     Ok(Plan { key, keyed, sites, names })
 }
 
+/// Whether `c` is a letter where `site` stands: an ASCII letter, or a character the last `\makeatletter` or `\catcode`
+/// of the site's file before it made one.
+fn letter_at(analysis: &Analysis, site: &Site, c: char) -> bool {
+    c.is_ascii_alphabetic()
+        || (analysis.facts.letters.iter())
+            .filter(|(at, ch, _)| *ch == c && analysis.file_name(at.file) == site.path && Pos::of(*at) <= site.start)
+            .max_by_key(|(at, ..)| Pos::of(*at))
+            .is_some_and(|l| l.2)
+}
+
 /// The edits the plan carries out, once `new_name` is known to be free.
 pub fn edits(plan: &Plan, analysis: &Analysis, new_name: &str) -> Result<Vec<Edit>, String> {
     let new_key = crate::engine::tex::bare_name(new_name);
@@ -549,7 +559,7 @@ pub fn edits(plan: &Plan, analysis: &Analysis, new_name: &str) -> Result<Vec<Edi
         !new_key.is_empty()
             && !new_key.chars().any(|c| c.is_whitespace() || matches!(c, '{' | '}' | ',' | '%' | '\\' | '#'))
     } else {
-        !new_key.is_empty() && new_key.chars().all(|c| c.is_ascii_alphabetic() || c == '@')
+        !new_key.is_empty() && new_key.chars().all(|c| plan.sites.iter().all(|site| letter_at(analysis, site, c)))
     };
     if !valid {
         return Err(format!("`{new_key}` is not a valid name here"));

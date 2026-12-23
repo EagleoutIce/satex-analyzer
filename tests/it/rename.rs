@@ -221,3 +221,16 @@ fn a_rename_stays_in_its_namespace_and_reaches_the_database() {
     let plan = rename::plan(&fixture.analysis, &sources, &entry, Pos::new(1, 7), "item", false).expect("a rename");
     assert_eq!(plan.sites.len(), 3, "the same from the database");
 }
+
+/// Intuition: `\a@b` outside `\makeatletter` is `\a` and the text `@b`, so a name with an `@` is a command name only
+/// where `@` is a letter at every site. Bug pinned: any `@` was accepted and the rename broke the document.
+#[test]
+fn a_name_with_an_at_needs_it_to_be_a_letter_at_every_site() {
+    let fixture = plain("at", "\\def\\one{x}\\one\n\\catcode`\\@=11 \\def\\two{y}\\two\n\\catcode`\\@=12 \\two\n");
+    let error = rename(&fixture, 2, 6, "one", true, "a@b").expect_err("`@` is no letter there");
+    assert!(error.contains("not a valid name"), "{error}");
+    let error = rename(&fixture, 3, 28, "two", true, "a@b").expect_err("one use is outside the letters");
+    assert!(error.contains("not a valid name"), "{error}");
+    let inside = plain("at-inside", "\\catcode`\\@=11 \\def\\two{y}\\two\n");
+    assert!(rename(&inside, 2, 29, "two", true, "a@b").is_ok(), "`@` is a letter at both sites");
+}

@@ -128,10 +128,15 @@ pub fn uri_to_path(uri: &Uri) -> Option<std::path::PathBuf> {
     crate::project::paths::from_file_url(uri.as_str())
 }
 
-/// A `place`d record (`path`/`line`/`col`) as an LSP [`Location`]: a zero-width range,
-/// as [`crate::cli::render::lsp`] points a diagnostic at one place.
-fn record_location(record: &Record, sources: &Sources) -> Option<Location> {
+/// A `place`d record (`path`/`line`/`col`) as an LSP [`Location`]: the span of the `word` (a name, whether it is a
+/// command) it stands at ([`site_range`], as highlights have it), else a zero-width range at the place.
+fn record_location(record: &Record, sources: &Sources, word: Option<(&str, bool)>) -> Option<Location> {
     let path = record.get("path").and_then(Json::as_str)?;
+    if let Some((name, is_command)) = word
+        && let Some((_, range)) = site_range(record, sources, name, is_command)
+    {
+        return Some(Location { uri: path_uri(path), range });
+    }
     let line = record.get("line").and_then(Json::as_u64)? as u32;
     let col = record.get("col").and_then(Json::as_u64).unwrap_or(1) as u32;
     let position = match sources.get(path) {
@@ -1243,7 +1248,7 @@ pub(super) fn load_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) 
 /// `\definecolor`), a column type of a tabular's preamble (its `\newcolumntype`).
 fn typed_target(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, word: &str) -> Option<Location> {
     let sources = Sources::default();
-    let at = |span: crate::engine::tex::Span| record_location(&query::place(analysis, span), &sources);
+    let at = |span: crate::engine::tex::Span| record_location(&query::place(analysis, span), &sources, None);
     let line = doc.line(pos.line);
     let before = &line[..crate::engine::source::byte_of_col(line, pos.col).min(line.len())];
     let arg = argument_at(before);
@@ -1364,7 +1369,7 @@ pub fn definition(analysis: &Analysis, doc: &Text, path: &str, position: Positio
             })
         });
         if let Some(at) =
-            found.as_ref().and_then(|r| r.get("defined")?.as_object()).and_then(|d| record_location(d, &sources))
+            found.as_ref().and_then(|r| r.get("defined")?.as_object()).and_then(|d| record_location(d, &sources, None))
         {
             return Some(GotoDefinitionResponse::Array(vec![at]));
         }
@@ -1401,7 +1406,7 @@ pub fn definition(analysis: &Analysis, doc: &Text, path: &str, position: Positio
         records.retain(|r| !build(r));
     }
     let mut locations: Vec<Location> = Vec::new();
-    for at in records.iter().filter_map(|r| record_location(r, &sources)) {
+    for at in records.iter().filter_map(|r| record_location(r, &sources, Some((&name, is_command)))) {
         if !locations.contains(&at) {
             locations.push(at);
         }
@@ -1500,7 +1505,7 @@ pub fn references(
     let sources = Sources::default();
     let locations: Vec<Location> = bound_sites(analysis, path, position, &name, is_command, declarations)
         .iter()
-        .filter_map(|r| record_location(r, &sources))
+        .filter_map(|r| record_location(r, &sources, Some((&name, is_command))))
         .collect();
     (!locations.is_empty()).then_some(locations)
 }
@@ -1609,7 +1614,7 @@ pub fn workspace_symbols(analysis: &Analysis, query_text: &str) -> Vec<SymbolInf
     let mut add = |record: &Record, name: &str, kind: SymbolKind| {
         if !name.is_empty()
             && name.to_lowercase().contains(&needle)
-            && let Some(location) = record_location(record, &sources)
+            && let Some(location) = record_location(record, &sources, None)
         {
             out.push(SymbolInformation {
                 name: name.to_string(),
@@ -2892,7 +2897,8 @@ fn loader(analysis: &Analysis, ext: &str, stem: &str) -> Option<String> {
 /// relative, without a listed extension, as `\input` and `\includegraphics`
 /// take them.
 fn project_files(analysis: &Analysis, exts: &[&str]) -> Vec<String> {
-    let root = &analysis.project.root;
+    // Names resolve from the root document's directory, as the run reads them.
+    let root = &crate::project::paths::dir_of(Path::new(analysis.file_name(analysis.main_file)));
     let mut out = Vec::new();
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {

@@ -491,3 +491,174 @@ fn settings_that_do_not_apply_are_told_in_the_editor() {
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// A document whose run takes a while after its first definitions, a use of one, and the start of another name.
+fn slow_first_run() -> String {
+    format!(
+        "{CATCODES}\\def\\greet#1{{Hi #1}}\\greet{{a}}\n\\count1=0 \\def\\again{{\\advance\\count1 1 \
+         \\ifnum\\count1<200000 \\expandafter\\again\\fi}}\\again\n\\gre"
+    )
+}
+
+/// Intuition: a request about a run that is not there yet is answered once it is, not with `null` or an empty list
+/// an editor takes for the truth. Bug pinned: hover, definition and completion asked during a document's first run
+/// answered at once from no analysis.
+#[test]
+fn requests_asked_during_the_first_run_wait_for_it() {
+    let dir = folder("first-run");
+    let main = dir.join("main.tex");
+    let text = slow_first_run();
+    std::fs::write(&main, &text).unwrap();
+    let mut server = begun(&dir, json!({}));
+    server.open_text(&main, &text);
+    // the first findings go out as the run begins
+    server.notification("satex/settled");
+    let doc = json!({ "uri": fixture_uri(&main) });
+    let col = text.lines().nth(1).unwrap().find("greet").unwrap() as u32 + 2;
+    let asks = [("textDocument/hover", 1, col), ("textDocument/definition", 1, col), ("textDocument/completion", 3, 4)];
+    let ids: Vec<i64> = asks
+        .iter()
+        .map(|(m, line, character)| {
+            let at = json!({ "line": line, "character": character });
+            server.request(m, json!({ "textDocument": doc, "position": at }))
+        })
+        .collect();
+    let answers: Vec<Value> = ids.into_iter().map(|id| server.response(id)["result"].clone()).collect();
+    let [hover, definition, completion] = &answers[..] else { unreachable!() };
+    assert!(hover_md(hover).contains("greet"), "{hover}");
+    assert!(definition.as_array().is_some_and(|d| !d.is_empty()), "{definition}");
+    let items = completion_items(completion);
+    assert!(items.iter().any(|i| i["label"] == "greet"), "{completion}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Intuition: `\input{` completes the files TeX would find, which are the root document's, wherever the server was
+/// started. Bug pinned: it listed the server's working directory.
+#[test]
+fn file_names_complete_beside_the_root_document() {
+    let dir = folder("files");
+    let (project, elsewhere) = (dir.join("project"), dir.join("elsewhere"));
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(project.join("chapter.tex"), "x\n").unwrap();
+    std::fs::write(elsewhere.join("decoy.tex"), "x\n").unwrap();
+    let main = project.join("main.tex");
+    let text = format!("{CATCODES}\\input{{");
+    std::fs::write(&main, &text).unwrap();
+    let mut server = Server::start_with(&dir.join(".cache"), &elsewhere, &FAST);
+    let id = server
+        .request("initialize", json!({ "processId": null, "rootUri": fixture_uri(&project), "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    server.open_text(&main, &text);
+    let id = server.request(
+        "textDocument/completion",
+        json!({ "textDocument": { "uri": fixture_uri(&main) }, "position": { "line": 1, "character": 7 } }),
+    );
+    let labels: Vec<String> = completion_items(&server.response(id)["result"])
+        .iter()
+        .filter_map(|i| i["label"].as_str().map(str::to_string))
+        .collect();
+    assert!(labels.iter().any(|l| l == "chapter") && !labels.iter().any(|l| l == "decoy"), "{labels:?}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Intuition: a code action is for the place the editor asks about. Bug pinned: every fix and every "ignore" of the
+/// file came with any request, so the menu of a clean line listed findings elsewhere.
+#[test]
+fn code_actions_are_those_of_the_range_asked() {
+    let dir = folder("actions");
+    let main = dir.join("main.tex");
+    let text = format!("{CATCODES}\\def\\y#1.{{}}\\y a\n\\input{{chap}}\n\\end\n");
+    std::fs::write(&main, &text).unwrap();
+    let mut server = begun(&dir, json!({}));
+    server.open_text(&main, &text);
+    server.settles(&main, &["C013 2", "C047 4"], "the findings");
+    let mut titles = |line: u32, only: Value| -> Vec<String> {
+        let at = json!({ "line": line, "character": 0 });
+        let end = json!({ "line": line, "character": 200 });
+        let context = json!({ "diagnostics": [], "only": only });
+        let params = json!({ "textDocument": { "uri": fixture_uri(&main) }, "range": { "start": at, "end": end }, "context": context });
+        let id = server.request("textDocument/codeAction", params);
+        let all = server.response(id)["result"].clone();
+        all.as_array().unwrap().iter().map(|a| a["title"].as_str().unwrap_or_default().to_string()).collect()
+    };
+    let none = |t: &[String]| !t.iter().any(|t| t.contains("Ignore") || t.contains("Fix all"));
+    assert!(none(&titles(0, Value::Null)), "nothing is found on the first line");
+    let there = titles(1, Value::Null);
+    let here = |t: &[String]| t.iter().filter(|t| t.starts_with("Ignore") && t.ends_with("here")).count();
+    assert_eq!(here(&there), 1, "the one finding of the line: {there:?}");
+    assert!(none(&titles(1, json!(["refactor"]))), "only refactors were asked for");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Intuition: a jump or a reference list shows the name's span, as the highlight of the same name does. Bug pinned:
+/// definition and references answered ranges of no width.
+#[test]
+fn locations_span_the_name_as_highlights_do() {
+    let dir = folder("spans");
+    let main = dir.join("main.tex");
+    let text = format!("{CATCODES}\\def\\greet#1{{Hi}}\\greet{{a}}\n\\greet{{b}}\n");
+    std::fs::write(&main, &text).unwrap();
+    let mut server = begun(&dir, json!({}));
+    server.open_text(&main, &text);
+    server.published();
+    let at = json!({ "line": 2, "character": 2 });
+    let doc = json!({ "uri": fixture_uri(&main) });
+    let id = server.request("textDocument/documentHighlight", json!({ "textDocument": doc, "position": at }));
+    let marked: Vec<Value> =
+        server.response(id)["result"].as_array().unwrap().iter().map(|h| h["range"].clone()).collect();
+    let context = json!({ "includeDeclaration": true });
+    let id =
+        server.request("textDocument/references", json!({ "textDocument": doc, "position": at, "context": context }));
+    let found: Vec<Value> =
+        server.response(id)["result"].as_array().unwrap().iter().map(|l| l["range"].clone()).collect();
+    assert_eq!(found, marked, "the same spans");
+    let id = server.request("textDocument/definition", json!({ "textDocument": doc, "position": at }));
+    let defined = server.response(id)["result"][0]["range"].clone();
+    assert!(marked.contains(&defined) && defined["start"] != defined["end"], "{defined}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Intuition: a rename the document cannot take is the request's failure, not the server's. Bug pinned: the answer
+/// was an internal error.
+#[test]
+fn a_refused_rename_is_a_failed_request() {
+    let dir = folder("refused");
+    let main = dir.join("main.tex");
+    let text = format!("{CATCODES}\\def\\greet#1{{Hi}}\\greet{{a}}\n");
+    std::fs::write(&main, &text).unwrap();
+    let mut server = begun(&dir, json!({}));
+    server.open_text(&main, &text);
+    server.published();
+    let params = json!({
+        "textDocument": { "uri": fixture_uri(&main) }, "position": { "line": 2, "character": 2 }, "newName": "a b"
+    });
+    let id = server.request("textDocument/rename", params);
+    let answer = server.response(id);
+    assert_eq!(answer["error"]["code"], -32803, "{answer}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Intuition: a file nothing else is in sight of is its own root, which is what `satex lint` takes it as. Bug pinned:
+/// the editor called it unreachable.
+#[test]
+fn a_lone_file_is_no_orphan() {
+    let dir = folder("lone");
+    let path = dir.join("lone.tex");
+    std::fs::write(&path, "no root here\n").unwrap();
+    let mut server = begun(&dir, json!({}));
+    server.open_text(&path, "no root here\n");
+    let published = server.published();
+    assert!(
+        !findings(&published["params"]["diagnostics"]).iter().any(|f| f.starts_with("unreachable-file")),
+        "{published}"
+    );
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}

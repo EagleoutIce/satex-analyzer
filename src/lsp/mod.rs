@@ -831,8 +831,9 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
             let p: RenameParams = params_of(params)?;
             let uri = p.text_document_position.text_document.uri;
             let pos = p.text_document_position.position;
-            let edit = ask(engine_tx, |reply| EngineMsg::Rename(uri, pos, p.new_name, reply))??;
-            Ok(serde_json::to_value(edit).unwrap())
+            let edit = ask(engine_tx, |reply| EngineMsg::Rename(uri, pos, p.new_name, reply))?;
+            // a name that cannot be renamed is the client's request that fails, not the server
+            Ok(serde_json::to_value(edit.map_err(|why| Failure(ErrorCode::RequestFailed, why))?).unwrap())
         }
         "workspace/symbol" => {
             call(engine_tx, params, |p: lsp_types::WorkspaceSymbolParams, r| EngineMsg::WorkspaceSymbol(p.query, r))
@@ -840,10 +841,10 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
         "textDocument/codeAction" => {
             let p: CodeActionParams = params_of(params)?;
             let uri = p.text_document.uri;
-            let mut actions = ask(engine_tx, |reply| EngineMsg::CodeAction(uri.clone(), p.range.start, reply))?;
+            let actions = ask(engine_tx, |reply| EngineMsg::CodeAction(uri.clone(), p.range.start, reply))?;
             let dialogs = ask(engine_tx, |reply| EngineMsg::Dialog(Ask::Actions(uri, p.range), reply))??;
-            actions.extend(dialogs.as_array().cloned().unwrap_or_default());
-            Ok(Json::Array(actions))
+            let actions = actions.into_iter().chain(dialogs.as_array().cloned().unwrap_or_default());
+            Ok(Json::Array(actions.filter_map(|a| offered(a, &p.range, &p.context)).collect()))
         }
         // The table and image dialogs (`dialogs.rs`): their state, the text they write.
         "satex/dialog" => {
@@ -882,6 +883,33 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
         }
         _ => Err(Failure(ErrorCode::MethodNotFound, "this server has no such method".into())),
     }
+}
+
+/// `action` as a request for `range` with `context` gets it, or `None`. A fix is offered where a finding it answers
+/// touches the range or the client lists it. A fix-all (`data.scope`) names the findings it fixes, so it follows the
+/// same rule, and is a `source.fixAll` where the client asks for source actions. One without findings (a refactor at
+/// the cursor) is offered as is.
+fn offered(mut action: Json, range: &lsp_types::Range, context: &lsp_types::CodeActionContext) -> Option<Json> {
+    let only = context.only.as_deref().unwrap_or_default();
+    if action["data"]["scope"].is_string() && only.iter().any(|k| k.as_str().starts_with("source")) {
+        action["kind"] = "source.fixAll".into();
+        return Some(action);
+    }
+    let listed = |d: &Json| {
+        let at = serde_json::from_value::<lsp_types::Range>(d["range"].clone()).ok()?;
+        let listed = |c: &lsp_types::Diagnostic| {
+            c.range == at && serde_json::to_value(&c.code).ok().as_ref() == Some(&d["code"])
+        };
+        (at.start <= range.end && range.start <= at.end || context.diagnostics.iter().any(listed)).then_some(())
+    };
+    if action["diagnostics"].as_array().is_some_and(|found| !found.iter().any(|d| listed(d).is_some())) {
+        return None;
+    }
+    let kind = action["kind"].as_str().unwrap_or_default();
+    let wanted = |k: &lsp_types::CodeActionKind| {
+        kind == k.as_str() || kind.strip_prefix(k.as_str()).is_some_and(|r| r.starts_with('.'))
+    };
+    (only.is_empty() || only.iter().any(wanted)).then_some(action)
 }
 
 /// The engine message for a notification, `None` if ignored. Edits arrive as ranges (incremental sync), applied to
@@ -1867,7 +1895,10 @@ impl Engine {
                 Some(root) => self.unreached.insert(key.clone(), root),
                 None => self.unreached.remove(&key),
             };
-            self.orphans.insert(key);
+            // With no root in sight the file is the project's only one, as `lint -f` takes it.
+            if !tried.is_empty() {
+                self.orphans.insert(key);
+            }
         }
         // A part of a package the project provides is read where the package puts it: after loading it, as its own
         // code.
@@ -2040,6 +2071,7 @@ impl Engine {
                         );
                         waiting.borrow_mut().push_back(msg);
                     }
+                    msg if awaits_run(&docs, &msg) => waiting.borrow_mut().push_back(msg),
                     msg => {
                         let answered = crate::analysis::probe::apart(|| answer(&docs, &hovers, blank.as_deref(), msg));
                         if let Some(msg) = answered {
@@ -2416,12 +2448,10 @@ impl Engine {
             | EngineMsg::Links(..)
             | EngineMsg::Presentation(..)
             | EngineMsg::WorkspaceSymbol(..)) => {
-                // Completions never wait for a run: they answer from the last one. Nor do views and decorations, which
-                // had none before a first run either.
+                // Views and decorations never wait for a run: they had none before a first run either.
                 if !matches!(
                     msg,
-                    EngineMsg::Completion(..)
-                        | EngineMsg::Holds(..)
+                    EngineMsg::Holds(..)
                         | EngineMsg::Typesetting(..)
                         | EngineMsg::View(..)
                         | EngineMsg::Colors(..)
@@ -2537,6 +2567,23 @@ fn held_query(docs: &HashMap<Uri, Doc>, body: &Json) -> Option<Vec<Json>> {
     let file = body.get("file").and_then(Json::as_str).map(PathBuf::from);
     let (uri, _) = docs.iter().find(|(_, d)| file.as_ref().is_none_or(|f| *f == d.path))?;
     with_doc(docs, uri, |a, text| crate::cli::query::answer_request(body, a, text.body()))?
+}
+
+/// Whether `msg` reads the run of a document that has none yet (the first one is under way): it waits for it, as it
+/// does when asked while the engine is idle, not answering `null` or an empty list. A file another document read is
+/// answered from that document's run.
+fn awaits_run(docs: &HashMap<Uri, Doc>, msg: &EngineMsg) -> bool {
+    matches!(
+        msg,
+        EngineMsg::Hover(..)
+            | EngineMsg::Definition(..)
+            | EngineMsg::References(..)
+            | EngineMsg::SignatureHelp(..)
+            | EngineMsg::Completion(..)
+            | EngineMsg::DocumentSymbol(..)
+    ) && msg
+        .uri()
+        .is_some_and(|uri| docs.get(uri).is_some_and(|d| d.analysis.is_none()) && readers(docs, uri).next().is_none())
 }
 
 /// Answers `msg` from the analyses in `docs` if it only reads; any other message comes back.

@@ -143,6 +143,12 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `perf` **Idle server.** Hovers are computed ahead for at most 15 seconds, set by `lsp.ahead_ms`. [`36eada3`](https://github.com/EagleoutIce/satex-analyzer/commit/36eada3) [`80f6778`](https://github.com/EagleoutIce/satex-analyzer/commit/80f6778)
 - `fix` **Long lists.** Edits print a `{…}` list over 100 characters one key per line. [`2e8caf4`](https://github.com/EagleoutIce/satex-analyzer/commit/2e8caf4)
 - `fix` **Information lens.** The document information lens sits at the right place. [`2c9ac63`](https://github.com/EagleoutIce/satex-analyzer/commit/2c9ac63)
+- `fix` **Early requests.** Hover, definition and completion asked during a document's first run wait for it.
+- `fix` **File completion.** `\input{` lists the files beside the root document, not the server's folder.
+- `fix` **Code actions.** An editor gets the fixes of the range it asks about.
+- `fix` **Location spans.** Definition and references span the name like highlights do.
+- `fix` **Rename names.** A name with an at sign needs it to be a letter at every site, and refusals are failed requests.
+- `fix` **Lone files.** A file with no other root in sight is no longer called unreachable.
 
 ### VS Code and IntelliJ
 
