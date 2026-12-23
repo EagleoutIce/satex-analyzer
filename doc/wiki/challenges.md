@@ -1122,7 +1122,7 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** The tokens put aside are part of the [state](how-satex-works.md#what-satex-knows-at-a-point), and the end of the group or the assignment reads them. So a finding there can still name the command that put them aside.
+**What SaTeX does.** The tokens put aside are part of the [state](how-satex-works.md#the-state-of-a-path), and the end of the group or the assignment reads them. So a finding there can still name the command that put them aside.
 
 ### 14. An error does not end the run
 

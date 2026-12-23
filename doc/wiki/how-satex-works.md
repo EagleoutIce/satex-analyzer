@@ -10,6 +10,157 @@ SaTeX runs a document the way TeX does, but on values that may be unknown. The f
 
 A **run** reads the document once, from its first line to its end. It leaves a **record**: which use read which definition, and the facts, such as labels, typeset text and errors. Lints, queries and the editor read their answers from that record. [Why TeX is hard to analyze](challenges.md) says why it takes a run, and the [comparison page](other-tools.md) what other tools do.
 
+## The core ideas
+
+SaTeX rests on seven ideas. They stand in order of importance, and each needs the ones before it. The numbered [stages](#1-characters-and-category-codes) further down show how each one works.
+
+| Idea | Guarantee |
+|---|---|
+| [Run the installed code](#run-the-installed-code) | a command means what its code does, for any package |
+| [A state stands for many runs](#a-state-stands-for-many-runs) | soundness: every real run is covered |
+| [Arms join at `\fi`](#arms-join-at-fi) | few paths, and none is dropped |
+| [Loops end by force](#loops-end-by-force) | every run ends, whatever the precision |
+| [Typesetting as far as code reads it](#typesetting-as-far-as-code-reads-it) | tests on sizes are decided or covered |
+| [An effect is kept with what it read](#an-effect-is-kept-with-what-it-read) | the run after an edit gives the answer of a full run |
+| [One record answers every question](#one-record-answers-every-question) | lints, queries and the editor agree |
+
+One contract holds for all of them. A construct is followed exactly, or its result is over-approximated and reported, or a named assumption stands in and is reported ([soundness invariant](domains.md#soundness-invariant)). The places where the code does not reach it yet are the [known limits](domains.md#known-limits).
+
+### Run the installed code
+
+```tex
+\documentclass{article}
+\let\old\section \def\section#1{\old{#1!}}
+\begin{document}\section{Intro}\end{document}
+```
+
+**Why it is hard.** No table says what `\section` does. The class defines it, line 2 changes it, and a package may change it again. A changed category code changes how the next line is read at all.
+
+**What SaTeX does.** It is a TeX machine. The primitives of TeX, e-TeX, pdfTeX, XeTeX and LuaTeX are written by hand, after [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) and the engines' manuals ([`src/engine/builtins.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs), [primitive coverage](primitive-coverage.md)). All other code is run from the installed files: `latex.ltx`, the class, the packages ([`src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs)). The heading here is set as `1 Intro!`.
+
+**Alternatives.** A parser needs a fixed syntax, and TeX has none. A table of commands per package covers the packages someone described, in one version, until a document redefines a command. A run of pdfLaTeX answers for one date, one random seed and one set of `.aux` files, and its log gives no reasons.
+
+**Guarantee.** A package needs no support from SaTeX. The run takes what a command does from the code of this installation alone.
+
+**Limits.** Programs outside TeX are not run. SaTeX writes the `.bbl` itself from the `.bib` files and the style ([`src/plugins/bib`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/plugins/bib/mod.rs)), and a `\write18` program may write any file. Lua chunks run in a Lua state without `io` and `os`. A [stub](../../SEMANTICS.md#16-stubs) replaces a macro by a summary where `satex.yaml` asks for one. None is set by default.
+
+### A state stands for many runs
+
+```tex
+\newcount\n \n=\pdfuniformdeviate 4
+\ifnum\n<9 small\else large\fi
+\bye
+```
+
+**Why it is hard.** A document reads what is not in it: random numbers, the date, the job name, files that may be missing. An analysis answers for every run, so it cannot pick one value.
+
+**What SaTeX does.** A value may be unknown, and it still has a type and a range. `\n` is 0..3 here, so `\n<9` is decided and the run sets `small`. Numbers are intervals or small sets, text is a class of characters, a name holds a set of meanings ([`src/engine/value.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/value.rs), [`src/engine/env.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/env.rs)). One state $`D`$ then stands for a set $`\gamma(D)`$ of real TeX states, and each command is run so that its result covers what TeX does in every one of them ([the condition](#the-state-of-a-path)).
+
+**Alternatives.** Runs on sample values cover the samples. A single "unknown" without type makes every later test undecided, and the analysis says nothing.
+
+**Guarantee.** Every real run lies in the result. An error SaTeX calls certain happens in every run, and a printed range holds every value a run can give.
+
+**Limits.** The Lean model proves the condition for the commands in [PROOF-STATUS](../../semantics/PROOF-STATUS.md). It is a proof about a model, not about the Rust code. The tests compare end states with pdfTeX runs under several random seeds ([`src/oracle/mod.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/oracle/mod.rs)).
+
+### Arms join at `\fi`
+
+```tex
+\ifodd\pdfuniformdeviate 2 \def\way{up}\else \def\way{down}\fi
+Go \way.
+\bye
+```
+
+**Why it is hard.** A test on an unknown value has two arms, and a real run takes either. Ten such tests in a row have 1024 ways through.
+
+**What SaTeX does.** It runs both arms, and at their common `\fi` the two states join into one path ([`src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/explore.rs)). A value both arms left alike stays exact. A name they defined differently holds both meanings. A name only one arm defined is that definition or undefined. Line 2 is set as `Go {down|up}.`.
+
+**Alternatives.** Symbolic execution keeps one path per way through the tests, so the paths double at each test. Following one arm misses every run of the other.
+
+**Guarantee.** The number of paths goes by the tests open at a point, not by the tests passed. The join covers both arms, so no run is dropped.
+
+**Limits.** A join forgets which values came together. Names that differ stay paired per arm only up to `limits.join_arms` ([arms kept paired](domains.md#arms-kept-paired)). Past `limits.choices` a conditional is skipped with one unknown token for both arms, and past `limits.paths` the two paths furthest back are joined early. Both are reported. Paths in different modes joined at `\fi` can lose text ([known limits](domains.md#known-limits)).
+
+### Loops end by force
+
+```tex
+\newcount\n \n=\pdfuniformdeviate 1000
+\def\row{\ifnum\n>0 .\advance\n-1 \expandafter\row\fi}
+\row\bye
+```
+
+**Why it is hard.** TeX loops by recursion, and no syntax marks a loop. With an unknown count the passes never run out. A precise fixpoint of a real package, such as a number parser, may not be reached in useful time.
+
+**What SaTeX does.** The end of a run does not depend on its precision. Three bounds see to it, each a fixed count:
+
+- **A loop.** A loop head whose state still grows after `limits.widen_after` passes is widened ([`explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/explore.rs)).
+- **A call.** A call site that ran `limits.call_summary_after` times on unknown arguments is summarized. The join of what those runs wrote stands for the next call ([`calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/calls.rs)).
+- **A line.** Every step is charged to the source line being read. Past `limits.line_steps` the expansion is cut, what it wrote becomes unknown of its type, and reading goes on (`Machine::check_budget`, [`stepping.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/stepping.rs)).
+
+`\row` is set as `{.…|}`: any number of dots, or none.
+
+**Alternatives.** Unrolling until nothing changes never ends on an unknown count. Unrolling a fixed number of times and stopping misses the runs with more passes. A timeout leaves the rest of the file without an answer.
+
+**Guarantee.** Every run ends, and the lines after a cut are analyzed too. Each cut is a row of [`satex query diagnostics`](queries.md#diagnostics) (`undecided-loop`, `call-summarized`, `line-budget-cut`), and a finding after it is weakened.
+
+**Limits.** A cut recursion is covered only under named assumptions: the lines it would still write to open files count as not written (`region-writes`). An effect learned from other runs of a definition is an assumption too (`call-learned-effect`). The total budgets (`limits.steps`, `limits.seconds`, `limits.memory`) and the `limits.line_overruns`th overrun end a run early, with `budget-exhausted`. The build is bounded the same way, in rounds ([stage 9](#9-files-and-repeated-runs)).
+
+### Typesetting as far as code reads it
+
+```tex
+\setbox0\hbox{Hello}
+\ifdim\wd0>1cm wide\else narrow\fi
+\bye
+```
+
+**Why it is hard.** TeX code reads what typesetting made: the width of a box, the last item of a list, how full the page is. Tables, floats and many packages decide by it.
+
+**What SaTeX does.** It keeps of the typeset material what code can read back. A box has a width, a height and a depth, each an interval. A list keeps its size and its last items. A paragraph is broken by TeX's own algorithm where all its items are known, and has a range of line counts otherwise. The page builder fires the output routine. No glyph is placed, and no PDF is written ([`src/engine/mode.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs), [`src/engine/linebreak.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/linebreak.rs)). `Hello` is narrower than 1cm, so the run sets `narrow`.
+
+**Alternatives.** Without sizes every `\ifdim` on a box is undecided and parts the paths. Typesetting in full needs every character known, and gives one PDF of one run.
+
+**Guarantee.** A test on a size is decided where the material is known, and covered by an interval where it is not.
+
+**Limits.** Where a float lands and where a mark sits on its page are assumed, not followed (`page-one-arm`, `position-assumed`, [pages past a budget](domains.md#pages-past-a-budget)). Both are reported.
+
+### An effect is kept with what it read
+
+```tex
+% a line of mine.sty
+\@ifpackageloaded{xcolor}{\let\paint\textcolor}{\let\paint\@secondoftwo}
+```
+
+**Why it is hard.** Reading `latex.ltx` alone takes ten seconds or more, and an editor asks again after every key. But the same file does not always do the same: this line does one thing with `xcolor` loaded and another without.
+
+**What SaTeX does.** An [effect](#modeling-a-commands-effect) is stored with every name its code read and the value read. It is replayed only where the state agrees with those reads. The machine notes the reads as the code runs. They are never taken from the text. One rule serves three sizes:
+
+- a call in the body of the document ([kept effects](domains.md#kept-effects), [`calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/calls.rs)),
+- a stretch of a package ([package caches](domains.md#package-caches), [`package_cache.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/package_cache.rs)),
+- the rest of a run after an edit, which is the last run's rest from the line on where both states are equal ([after an edit](domains.md#after-an-edit), [`checkpoint.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/checkpoint.rs)).
+
+**Alternatives.** A cache keyed on the file's text replays the wrong arm of this line. A cache keyed on the whole state never hits. Running everything again is right and too slow for an editor.
+
+**Guarantee.** A replay leaves the state a run would leave. So the answer after an edit is the answer of a full run, and no cache has to be cleared by hand.
+
+**Limits.** An edit that adds a label or a command does not meet the last run again, and the run goes on to the end.
+
+### One record answers every question
+
+```tex
+\documentclass{article}
+\newcommand\see[1]{\ref{#1}}
+\begin{document}\see{sec:outro}\end{document}
+```
+
+**Why it is hard.** Line 3 refers to a label, and no `\ref` stands on it. A tool that reads the text has to be told about `\see`, and so has every other tool.
+
+**What SaTeX does.** A run leaves one record: which use read which definition, and the facts, such as references, labels, typeset text and errors ([`src/analysis/graph.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/graph.rs), [`src/analysis/facts.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/facts.rs)). A fact carries whether it holds on every path. Lint rules and queries read the record, and the language server is a front end to both. The analysis knows none of them ([`tests/it/layering.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/it/layering.rs)). The reference on line 3 is a fact of the run, so the linter reports `undefined-reference` on that line.
+
+**Alternatives.** A check of the source text per rule sees `\see`, not the reference, and two such checks can disagree.
+
+**Guarantee.** The linter, `satex query` and the editor give the same answer. A finding is an error only where its facts are certain ([when a finding is certain](domains.md#when-a-finding-is-certain)).
+
+**Limits.** Three readers do more than read. Early lints report from a sketch of the text before the run ends, under the assumption `early-standard-names`, and the run confirms or retracts each one ([`src/linter/early.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/linter/early.rs)). A command's signature comes from running it on probe characters in a copy of the machine ([`src/analysis/probe.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/probe.rs)). `satex compile` calls the installed engine.
+
 ## The whole run
 
 ![The architecture of SaTeX, from the files on disk to the editor](img/how-arch.svg)
@@ -99,7 +250,7 @@ SaTeX has no list of what LaTeX commands do. It knows TeX's primitives, and lear
 | manuals and commented sources (`.dtx`) | what a command is for, and the page that documents it | hover, [`satex query explain`](queries.md#explain) |
 | the `.bib` files of the project | keys and fields | citation lints and completion |
 
-Only the primitives, the installed code, the fonts and the file database decide which path the run takes. The rest explains or suggests.
+Only the primitives, the installed code, the fonts and the file database decide which path the run takes, together with `satex.yaml` and the named assumptions, each of which is reported. The rest explains or suggests.
 
 ### Documented sources
 
@@ -121,12 +272,12 @@ Reading the character $`c`$ at the front of the input $`I = c \cdot I'`$ gives t
 
 ## 2. Tokens
 
-A token is a control sequence or a character with its code. The rest of the run works with tokens. Only `\input` and `\scantokens` read characters again, and they do so through the mouth as well.
+A token is a control sequence or a character with its code. The rest of the run works with tokens. Characters are read again only from a file (`\input`, `\read`) and by `\scantokens`, through the mouth as well.
 A token remembers where it was read, so every later result can name its file, line and column. Each step of the film shows that place.
 
 ## 3. Macro expansion
 
-**Why it is hard.** Most of LaTeX is macros, and packages are programs that define more of them ([packages are interpreters](challenges.md#5-packages-are-interpreters)). What a call means depends on the definition in force when it runs, not on where it stands ([code is data](challenges.md#2-code-is-data)).
+**Why it is hard.** Most of LaTeX is macros, and packages are programs that define more of them ([packages are interpreters](challenges.md#5-packages-are-interpreters)). The meaning of a call depends on the definition in force when it runs, not on where it stands ([code is data](challenges.md#2-code-is-data)).
 
 **What SaTeX does.** A call is replaced by the macro's body, with the arguments put in ([SEMANTICS § 8](../../SEMANTICS.md#8-the-gullet)). The body goes in front of the rest of the input. SaTeX runs the real code of the kernel, the class and the packages: [step 2](#run-2) runs `article.cls`, and "Step inside" in the film shows its first steps.
 
@@ -176,7 +327,7 @@ In Lean: [`AState.assign`](../../semantics/lean/Satex/Abstract.lean#Satex.Abstra
 
 **Why it is hard.** A TeX run takes one **arm** of each test. An analysis must answer for every run, also for tests on values it does not know ([unknown inputs everywhere](challenges.md#6-unknown-inputs-everywhere)).
 
-**What SaTeX does.** Line 6 tests a random number. SaTeX takes both arms, each on a path of its own ([step 7](#run-7) to [step 9](#run-9)). The start of the second path is a **fork** (`limits.site_forks`, [`src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/explore.rs)). At `\fi` the paths **join** into one state ([step 10](#run-10)). A value both arms left alike stays exact. A value they left different becomes a set: `\parity` is `odd` or `even`.
+**What SaTeX does.** Line 6 tests a random number. SaTeX takes both arms, each on a path of its own ([step 7](#run-7) to [step 9](#run-9)). The start of the second path is a **fork** (`limits.site_forks`, [`src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/explore.rs)). At `\fi` the paths **join** into one state ([step 10](#run-10)). `\parity` is then `odd` or `even`.
 
 ```text
 $ satex query typeset -f doc/src/wiki/how/example.tex
@@ -207,9 +358,7 @@ In Lean: [`branch_sound`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundn
 
 ## 6. Unknown values
 
-**Why it is hard.** Random numbers, the date, the job name and files that may be missing are not in the document. Treated as "anything", one of them makes every later test undecided.
-
-**What SaTeX does.** An unknown value keeps a type and a range. Line 7 stores a number from 0 to 3 in `\stars` ([step 11](#run-11)). A test on it is decided where the range allows. An arm that is taken narrows the range: in the true arm of `\stars>0` it is 1..3 ([step 15](#run-15)).
+**What SaTeX does.** An unknown value keeps a type and a range ([a state stands for many runs](#a-state-stands-for-many-runs)). Line 7 stores a number from 0 to 3 in `\stars` ([step 11](#run-11)). A test on it is decided where the range allows. An arm that is taken narrows the range: in the true arm of `\stars>0` it is 1..3 ([step 15](#run-15)).
 
 | `\stars` before | test | true arm | false arm |
 |---|---|---|---|
@@ -223,7 +372,7 @@ Numbers are intervals or small sets, text is a class of characters, a name may h
 
 ## 7. Loops and recursion
 
-**Why it is hard.** TeX loops by recursion, and nothing in the syntax bounds it ([termination is not structural](challenges.md#7-termination-is-not-structural)). With an unknown count, following every pass would never end.
+**Why it is hard.** TeX loops by recursion, and nothing in the syntax bounds it ([termination is not structural](challenges.md#7-termination-is-not-structural)).
 
 **What SaTeX does.** `\rate` calls itself while `\stars` is positive ([step 13](#run-13) to [step 17](#run-17)). SaTeX follows a loop for a few passes and joins them. The loop ends when a pass adds nothing new. The result covers every number of passes, and the run reports the place:
 
@@ -262,15 +411,15 @@ After `limits.widen_after` passes that grew, a bound that still moves is given u
 D_{n+1} = \begin{cases} D_n \sqcup \mathbb{A}⟦b⟧(D_n) & \text{in the first passes} \\ D_n \mathbin{\nabla} \mathbb{A}⟦b⟧(D_n) & \text{after } \texttt{limits.widen\_after} \text{ passes that grew} \end{cases}
 ```
 
-Two more limits end what widening does not. A call seen twice with unknown arguments is summarized by its effect ([call summaries](domains.md#call-summaries)). And every step is charged to the source line being read: past `limits.line_steps` the line's effect is over-approximated, reported, and reading goes on. So every run ends. In Lean: [`loopHead_sound`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.loopHead_sound), [`widen_chain_changes_le_two`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.widen_chain_changes_le_two).
+Call summaries and the step limit of a line end what widening does not ([loops end by force](#loops-end-by-force)). In Lean: [`loopHead_sound`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.loopHead_sound), [`widen_chain_changes_le_two`](../../semantics/lean/Satex/Soundness.lean#Satex.Soundness.widen_chain_changes_le_two).
 
 **More:** [the step limit of a line](domains.md#the-step-limit-of-a-line), [learned effects](domains.md#learned-effects).
 
 ## 8. Typesetting
 
-**Why it is hard.** A document can ask how wide its text came out and how full the page is. Packages do so all the time: a table measures its columns, a float looks for room. So typesetting decides tests, and the analysis cannot leave it out ([typesetting feeds back into control flow](challenges.md#4-typesetting-feeds-back-into-control-flow)).
+**Why it is hard.** Typesetting decides tests, so the analysis cannot leave it out ([typesetting feeds back into control flow](challenges.md#4-typesetting-feeds-back-into-control-flow)).
 
-**What SaTeX does.** It sets boxes, breaks paragraphs and fills pages with TeX's rules, as far as a later command reads the result. It draws nothing and writes no PDF. This document measures a word and decides by its width:
+**What SaTeX does.** It sets boxes, breaks paragraphs and fills pages with TeX's rules, and keeps of the result what a command can read back: sizes, the last items of a list, line counts, how full the page is. It places no glyph and writes no PDF. This document measures a word and decides by its width:
 
 ```tex
 \documentclass{article}
@@ -343,7 +492,7 @@ A [slice](queries.md#slice) of a name is everything one reaches from it over the
 
 ## 11. Results read off the run
 
-Nothing here runs the document again. Each reader is a view of the record one run left.
+Nothing here runs the document again. Each reader is a view of the record one run left. The [exceptions](#one-record-answers-every-question) are early lints, probed signatures and `satex compile`.
 
 ```text
 $ satex lint --format compact -f doc/src/wiki/how/example.tex
@@ -356,7 +505,7 @@ example.tex:9:25: warning undefined-reference the run defines no label `sec:outr
 
 - **Lints** are rules over the facts ([lint rules](lints.md)). Each rule has a severity. An error stays an error only if it holds on every path. A finding on an undecided path or after an assumption is a warning. A finding after a [gap](queries.md#gaps), where SaTeX lost a value, is info ([when a finding is certain](domains.md#when-a-finding-is-certain)). On line 9 `sec:outro` has no label on any path, so this warning is certain.
 - **Queries** print the facts as records ([queries](queries.md)). A **diagnostic** is an engine message, or a place where SaTeX approximated or assumed.
-- **Editor features** are the language server, a front end to the lints and queries ([language server](lsp.md)). What it offers at a place follows the type the run gave the text there ([editor plugins](type-plugins.md)).
+- **Editor features** are the language server, a front end to the lints and queries ([language server](lsp.md)). Its offers at a place follow the type the run gave the text there ([editor plugins](type-plugins.md)).
 - **The PDF side.** SaTeX computes the text a document typesets and a range for its pages. `satex compile` builds with the installed engine and explains the log by what the run found ([command line](cli.md)).
 
 ## 12. Caches and the run after an edit
@@ -365,7 +514,7 @@ Running the kernel and the packages costs time, and an editor asks again after e
 
 ![The caches, what each one is keyed on, when it is stale and how a run uses it](img/how-caches.svg)
 
-A cache is a note that says "when you see this, the answer is that". The **key** is the "this". Every cache file is keyed on the SaTeX build, the analysis settings and the installation, the clock and the job name. Each cache adds what its own answer depends on.
+A cache is a note that says "when you see this, the answer is that". The **key** is the "this". Every cache file is keyed on the SaTeX build, the analysis settings and the installation with the environment variables that find it. Each cache adds what its own answer depends on. The date and the job name are no key: a package segment reads them like any other value, so one cache file serves every date and every job. A stored document run under `clock: now` keeps the date it was made on, and its `clock-assumed` row names that date.
 
 | Cache | Holds | Used as |
 |---|---|---|

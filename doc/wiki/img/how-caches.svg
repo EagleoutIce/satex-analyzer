@@ -1,6 +1,6 @@
 <!-- generated from doc/src/wiki/how/caches.map by satex-doc; do not edit -->
 
-<svg class="map" width="900" height="508" style="--w:900" viewBox="0 0 900 508" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The caches of SaTeX. Every cache file is keyed on the SaTeX build, the analysis settings and the ambient environment. The kernel format, the exports index, the package segments, the saved states and the document run each hold something else, are stale for another reason, and answer a run in another way: replayed, resumed or served.">
+<svg class="map" width="900" height="508" style="--w:900" viewBox="0 0 900 508" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The caches of SaTeX. Every cache file is keyed on the SaTeX build, the analysis settings and the installation. The kernel format, the exports index, the package segments, the saved states and the document run each hold something else, are stale for another reason, and answer a run in another way: replayed, resumed or served.">
 <style>
 .map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}
 @media(prefers-color-scheme:dark){.map{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-data:#2dd4bf}}
@@ -16,7 +16,7 @@
 <rect class="mp-zone" x="8" y="8" width="884" height="70" rx="8"/><text class="mp-h" x="18" y="24">what every cache file is keyed on</text>
 <g class="mp-box mp-data"><rect x="30" y="28" width="250" height="36" rx="4"/><text class="mp-t" x="155" y="43">the SaTeX build</text><text class="mp-u" x="155" y="58">digest of its source</text></g>
 <g class="mp-box mp-data"><rect x="325" y="28" width="250" height="36" rx="4"/><text class="mp-t" x="450" y="43">analysis settings</text><text class="mp-u" x="450" y="58">engine, limits, load.*</text></g>
-<g class="mp-box mp-data"><rect x="620" y="28" width="250" height="36" rx="4"/><text class="mp-t" x="745" y="43">ambient environment</text><text class="mp-u" x="745" y="58">installation, clock, job name</text></g>
+<g class="mp-box mp-data"><rect x="620" y="28" width="250" height="36" rx="4"/><text class="mp-t" x="745" y="43">installation</text><text class="mp-u" x="745" y="58">its trees and search variables</text></g>
 <path class="mp-arrow" d="M270 64L270 112" marker-end="url(#mp-tip)"/>
 <path class="mp-arrow" d="M450 64L450 112" marker-end="url(#mp-tip)"/>
 <path class="mp-arrow" d="M850 64L850 112" marker-end="url(#mp-tip)"/>

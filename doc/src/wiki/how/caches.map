@@ -1,9 +1,9 @@
 size 900 508
-alt The caches of SaTeX. Every cache file is keyed on the SaTeX build, the analysis settings and the ambient environment. The kernel format, the exports index, the package segments, the saved states and the document run each hold something else, are stale for another reason, and answer a run in another way: replayed, resumed or served.
+alt The caches of SaTeX. Every cache file is keyed on the SaTeX build, the analysis settings and the installation. The kernel format, the exports index, the package segments, the saved states and the document run each hold something else, are stale for another reason, and answer a run in another way: replayed, resumed or served.
 zone 8 8 884 70 what every cache file is keyed on
 box k1 data 30 28 250 36 - the SaTeX build | digest of its source
 box k2 data 325 28 250 36 - analysis settings | engine, limits, load.*
-box k3 data 620 28 250 36 - ambient environment | installation, clock, job name
+box k3 data 620 28 250 36 - installation | its trees and search variables
 arrow 270 64 270 112
 arrow 450 64 450 112
 arrow 850 64 850 112

@@ -126,6 +126,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 ### Site and docs
 
 - `docs` **How SaTeX works.** The wiki page steps through one example run, with a sidebar map and challenge labels. [`e309716`](https://github.com/EagleoutIce/satex-analyzer/commit/e309716)
+- `docs` **Core ideas.** How SaTeX works opens with seven core ideas, each with an example and its limits.
 - `docs` **Pages checked.** Docs are checked for flags the program lacks and for paragraphs repeated on two pages. [`e66665b`](https://github.com/EagleoutIce/satex-analyzer/commit/e66665b) [`4fdbe42`](https://github.com/EagleoutIce/satex-analyzer/commit/4fdbe42)
 - `fix` **Docs pages.** Debugger films hold still until hovered, long table cells wrap and the docs build fits its memory. [`e17d228`](https://github.com/EagleoutIce/satex-analyzer/commit/e17d228) [`29f0909`](https://github.com/EagleoutIce/satex-analyzer/commit/29f0909) [`99e5dd2`](https://github.com/EagleoutIce/satex-analyzer/commit/99e5dd2)
 - `fix` **Benchmark times.** Published times were up to 45% too high and now match normal runs. [`9aa0de1`](https://github.com/EagleoutIce/satex-analyzer/commit/9aa0de1) [`2c72a11`](https://github.com/EagleoutIce/satex-analyzer/commit/2c72a11)
