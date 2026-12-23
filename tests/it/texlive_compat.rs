@@ -157,11 +157,49 @@ fn no_database_is_silent() {
     assert!(satex::linter::lint(&analysis).iter().all(|r| r["code"] != "texlive-compat"));
 }
 
-/// The rule must stay cheap on the lint path: a document using 200
-/// package commands, checked against 8 releases, costs under 10 ms once
-/// the run is done. No TeX run per release, one database lookup per name.
+/// Counts the lookups the rule makes of the database it wraps: the rule's cost, as the work it does, the same on
+/// any machine (a wall-clock bound failed on a loaded CI runner: 12.8 ms of 10).
+struct Counted<'a> {
+    db: &'a dyn TlDb,
+    lookups: std::cell::Cell<usize>,
+}
+
+impl Counted<'_> {
+    fn count(&self) {
+        self.lookups.set(self.lookups.get() + 1);
+    }
+}
+
+impl TlDb for Counted<'_> {
+    fn versions(&self) -> &[satex::tlver::VersionInfo] {
+        self.db.versions()
+    }
+    fn name(&self, cs: &str) -> &[satex::tlver::NameFact] {
+        self.count();
+        self.db.name(cs)
+    }
+    fn package(&self, file: &str) -> Option<&satex::tlver::PackageFact> {
+        self.count();
+        self.db.package(file)
+    }
+    fn readers(&self, cs: &str) -> &[satex::tlver::LinkFact] {
+        self.count();
+        self.db.readers(cs)
+    }
+    fn loads(&self, file: &str) -> &[satex::tlver::LinkFact] {
+        self.count();
+        self.db.loads(file)
+    }
+    fn runs(&self) -> &[satex::tlver::Runs] {
+        self.db.runs()
+    }
+}
+
+/// The rule must stay cheap on the lint path: a document using 200 package commands, checked against
+/// 8 releases once the run is done, costs no TeX run per release and a few lookups per name, as many as
+/// against 2 releases.
 #[test]
-fn two_hundred_names_against_eight_releases_in_ten_ms() {
+fn two_hundred_names_against_eight_releases_cost_lookups_per_name() {
     if !crate::support::installed_file_has("amssymb.sty", "") {
         return;
     }
@@ -186,24 +224,33 @@ fn two_hundred_names_against_eight_releases_in_ten_ms() {
     names.dedup();
     names.truncate(200);
     assert!(names.len() >= 150, "{}", names.len());
-    let mut db = Mem::new();
-    for year in [2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026] {
-        db = db.version(year, &format!("{year}-06-01"));
-    }
-    for name in &names {
-        db = db.name(name, "tex/latex/amsfonts/amssymb.sty", NameKind::Macro, &[2021, 2022, 2023, 2024, 2025, 2026]);
-    }
-    let db = db.build();
+    let db = |years: &[u16]| {
+        let mut db = Mem::new();
+        for &year in years {
+            db = db.version(year, &format!("{year}-06-01"));
+        }
+        let present: Vec<u16> = years.iter().copied().filter(|&y| y >= 2021).collect();
+        for name in &names {
+            db = db.name(name, "tex/latex/amsfonts/amssymb.sty", NameKind::Macro, &present);
+        }
+        db.build()
+    };
     let body: String = names.iter().map(|n| format!("${n}$\n")).collect();
     let document =
         format!("\\documentclass{{article}}\n\\usepackage{{amssymb}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
     let analysis = Machine::analyze(&document, None, &cfg);
-    let set = db.select(None, None, &[]);
-    let start = std::time::Instant::now();
-    let found = rows(&analysis, &db).iter().filter_map(|r| message(&db, r, set)).count();
-    let took = start.elapsed();
+    let cost = |years: &[u16]| {
+        let db = db(years);
+        let counted = Counted { db: &db, lookups: Default::default() };
+        let set = counted.select(None, None, &[]);
+        let found = rows(&analysis, &counted).iter().filter_map(|r| message(&counted, r, set)).count();
+        (found, counted.lookups.get())
+    };
+    let (found, lookups) = cost(&[2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026]);
     assert!(found >= names.len() * 3 / 4, "{found} of {}", names.len());
-    assert!(took < std::time::Duration::from_millis(10), "{took:?}");
+    eprintln!("lookups {lookups} for {} names", names.len());
+    assert!(lookups <= 4 * names.len(), "{lookups} lookups for {} names", names.len());
+    assert_eq!(cost(&[2020, 2026]).1, lookups, "the releases checked cost no lookups of their own");
 }
 
 /// The rule against real compilations (h5: pdflatex on the TeX Live 2019 and 2025 images). Where the
