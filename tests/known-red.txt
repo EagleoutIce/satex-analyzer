@@ -47,6 +47,16 @@ documents::tikz_bend_to_a_point_of_unknown_width_closes_the_picture
 # up limits.line_steps and limits.seconds there. luaotfload and `status.safer_option` are fine now. MWE S/hunt1220/work/main/sound/lua.tex, lualatex warns "The package unicode-math is missing".
 tagging::lualatex_without_unicode_math_writes_no_mathml
 
+# owner cx (ConTeXt buffers 2026-12-23): \startbuffer stores its body in ConTeXt's Lua layer (buff-ini.lua, \clf_pickupbuffer) and \getbuffer sets it later, so satex
+# sets the body where it stands. Root: the kernel is not read: context.mkiv loads on LuaTeX but stops at Lua (tex.extraprimitives, callbacks, mkvi preprocessing), see S/gen1222/cx/STATE.md.
+context::a_buffer_is_set_where_it_is_called_not_where_it_is_defined
+
+# owner cx (LaTeX buffers 2026-12-23): the typeset text sets a \sbox or lrbox body where the box is stored, not at \usebox, and shows the lrbox environment's name. MWE the test.
+# Root: the text facts are appended as characters are set, and a box use replays none. pdflatex's page: `Then Buffered text end.`
+chktex::a_saved_box_is_typeset_where_it_is_used
+# owner cx (pgf layers 2026-12-23): same root, a pgfonlayer's nodes are emitted at the picture's end in \pgfsetlayers order, the typeset text keeps source order. MWE the test.
+chktex::a_pgf_layer_is_typeset_in_layer_order
+
 # == ux ==
 # owner formats (fm4 2026-12-22): OpTeX is its own format (`% !TeX program = optex`): satex loads no optex.fmt sources, so `\fontfam`, `\chap`, `\maketoc` are reported never defined and `\b{..}` raises missing-$ where optex is clean. MWE S/gen1222/fm4/optex-doc.tex.
 formats_unicode::an_optex_document_agrees_with_the_real_engine

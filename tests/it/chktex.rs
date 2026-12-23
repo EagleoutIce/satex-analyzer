@@ -2876,3 +2876,31 @@ fn a_typed_numeric_argument_is_code_to_the_prose_rules() {
     let doc = on_disk("cline", source, true).expect("kernel");
     assert_eq!(findings(&doc.analysis, "wrong-dash"), Vec::<String>::new());
 }
+
+/// Intuition: `\sbox` and `lrbox` store text in a box register (LaTeX's buffer), and `\usebox` sets it where it is
+/// called, so pdflatex's page reads `Then Buffered text end.` Pins (red, owner cx, tests/known-red.txt): the text is
+/// set where the box is stored (`Buffered textThen end.`), `\usebox` adds nothing, and the `lrbox` environment's name
+/// shows as text (`▢ lrboxBuffered text`).
+#[test]
+fn a_saved_box_is_typeset_where_it_is_used() {
+    for (name, store) in
+        [("sbox", "\\sbox{\\mybuf}{Buffered text}"), ("lrbox", "\\begin{lrbox}{\\mybuf}Buffered text\\end{lrbox}")]
+    {
+        let source = format!(
+            "\\documentclass{{article}}\n\\newsavebox{{\\mybuf}}\n\\begin{{document}}\n{store}\nThen \\usebox{{\\mybuf}} end.\n\\end{{document}}\n"
+        );
+        assert_eq!(typeset_of(&format!("savebox-{name}"), &source), ["Then Buffered text end."], "{name}");
+    }
+}
+
+/// Intuition: pgf collects what a `pgfonlayer` draws and emits the layers in the order `\pgfsetlayers` names at the
+/// end of the picture, so pdflatex's page shows the `back` node before the `main` one although it comes later in
+/// the source. Pins (red, owner cx, tests/known-red.txt): the typeset text keeps source order, `Main layer textBack
+/// layer text`, the same replay gap as the saved boxes.
+#[test]
+fn a_pgf_layer_is_typeset_in_layer_order() {
+    let source = "\\documentclass{article}\n\\usepackage{tikz}\n\\usetikzlibrary{backgrounds}\n\\pgfdeclarelayer{back}\n\\pgfsetlayers{back,main}\n\\begin{document}\n\\begin{tikzpicture}\n\\node at (0,1) {Main layer text};\n\\begin{pgfonlayer}{back}\\node {Back layer text};\\end{pgfonlayer}\n\\end{tikzpicture}\n\\end{document}\n";
+    let text = typeset_of("pgf-layers", source).join(" ");
+    let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("{s:?} in {text:?}"));
+    assert!(at("Back layer text") < at("Main layer text"), "{text:?}");
+}

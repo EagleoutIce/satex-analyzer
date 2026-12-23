@@ -159,6 +159,8 @@ t.getcount = function(k) return satex.register_get("count", k) end
 t.getdimen = function(k) return satex.register_get("dimen", k) end
 t.setcount, t.setdimen, t.settoks = setter("count"), setter("dimen"), setter("toks")
 t.hashtokens = function() return partly() end
+-- LuaTeX 1.24: lets a format use the obsolete math primitives; satex never refuses them.
+t.permitmathobsolete = function() end
 t.getmodevalues = function() return listed("tex.getmodevalues") end
 t.runtoks = function(f)
   if type(f) ~= "function" then unknown() end

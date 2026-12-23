@@ -378,6 +378,7 @@ const OPS: &[(&str, Op)] = &[
     ("tex.getcatcode", get_catcode),
     ("tex.setcatcode", set_catcode),
     ("tex.enableprimitives", enable_primitives),
+    ("tex.extraprimitives", extra_primitives),
     ("kpse.find_file", find_file),
     ("os.date", os_date),
     ("status.luatex_engine", luatex_engine),
@@ -1915,6 +1916,10 @@ fn set_catcode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue
 fn enable_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let prefix = text(lua, &arg(&args, 0))?;
     let LV::Table(names) = arg(&args, 1) else { return unknown(lua) };
+    // Every primitive is known unprefixed from the start (see `Machine`), so the empty prefix enables nothing new.
+    if prefix.is_empty() {
+        return ret(lua, ());
+    }
     let mut run = run.borrow_mut();
     for name in names.sequence_values::<LV>() {
         let name = text(lua, &name?)?;
@@ -1924,6 +1929,20 @@ fn enable_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: Mult
         run.m.env.set(target, crate::engine::env::Binding::builtin(Meaning::Primitive(p)), true);
     }
     ret(lua, ())
+}
+
+/// `tex.extraprimitives(sets…)` (LuaTeX manual, "tex.extraprimitives"): the primitives of the named sets. SaTeX keeps no
+/// sets, so a request that covers all four of `core`, `tex`, `etex` and `luatex` (ConTeXt's, syst-ini.mkiv) or names none
+/// is answered with every primitive of the engine, and any other is unknown.
+fn extra_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let sets = args.iter().map(|a| text(lua, a)).collect::<R<Vec<_>>>()?;
+    if !(sets.is_empty() || ["core", "tex", "etex", "luatex"].iter().all(|s| sets.iter().any(|x| x == s))) {
+        return unknown(lua);
+    }
+    let engine = run.borrow().m.out.plugins.engine;
+    let mut names: Vec<&str> = crate::engine::builtins::primitive_names(engine).keys().map(String::as_str).collect();
+    names.sort_unstable();
+    ret(lua, lua.create_sequence_from(names)?)
 }
 
 /// `status.ini_version`: true in an `-ini` run, which is what reading the

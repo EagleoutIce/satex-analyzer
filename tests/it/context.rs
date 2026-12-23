@@ -105,3 +105,104 @@ fn a_context_document_is_built_by_context() {
     assert_eq!(rows[0]["code"], "undefined-control-sequence");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The paragraphs `satex query typeset` shows for a fixture, spaces collapsed and joined by a space.
+fn typeset_text(name: &str) -> String {
+    let path = fixtures().join(name);
+    let analysis = run(&path, &std::fs::read_to_string(&path).unwrap());
+    let mut rows = Vec::new();
+    satex::queries::query::typeset_each(&analysis, &mut |r| rows.push(r));
+    let paragraphs = rows.iter().filter(|r| r["kind"] == "paragraph").map(|r| r["detail"].as_str().unwrap_or(""));
+    paragraphs
+        .map(|p| p.replace('·', "").split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The text `context` puts on the page for a fixture (`pdftotext -raw` of its PDF), `None` where `context` or
+/// `pdftotext` is missing. ConTeXt's file database goes to a scratch directory, not the user's.
+fn page_text(name: &str) -> Option<String> {
+    // One build at a time: the file database and the format are made by the first, and every other reads them.
+    static BUILDING: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    let (context, mtxrun) =
+        (satex::project::paths::which("context").ok()?, satex::project::paths::which("mtxrun").ok()?);
+    satex::project::paths::which("pdftotext").ok()?;
+    let mut generated = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
+    let root = crate::support::tmp_root().join("satex-context-text");
+    let dir = root.join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(root.join("var")).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(fixtures().join(name), dir.join(name)).unwrap();
+    let ctx = |program: PathBuf, args: &[&str]| {
+        std::process::Command::new(satex::cli::compile::at_home(Some(program)))
+            .args(args)
+            .envs(["TEXMFCACHE", "TEXMFVAR"].map(|v| (v, root.join("var"))))
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+    if !std::mem::replace(&mut *generated, true) {
+        let _ = ctx(mtxrun, &["--generate"]);
+    }
+    let built = ctx(context, &["--batchmode", name]);
+    let pdf = dir.join(name).with_extension("pdf");
+    assert!(pdf.is_file(), "{}", String::from_utf8_lossy(&built.stdout));
+    let text = ctx(PathBuf::from("pdftotext"), &["-raw", pdf.to_str().unwrap(), "-"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    Some(String::from_utf8_lossy(&text.stdout).split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// ConTeXt's own catcodes (`\ctxcatcodes`, `catc-ctx.mkiv`) rule from the first line: `{…}` groups, and `&`, `_` and
+/// `^` are ordinary characters, as the page of `context` shows. Pins: the run started under INITEX's table, where
+/// braces were text (`{g}` typeset as `{g}`) and `&` an unread alignment character.
+#[test]
+fn a_context_document_starts_under_its_own_catcodes() {
+    let text = typeset_text("characters.tex");
+    assert_eq!(text, "To a & b _ c ^ d g x.");
+    if let Some(page) = page_text("characters.tex") {
+        assert!(page.ends_with(&text), "context: {page:?}, satex: {text:?}");
+    }
+}
+
+/// The text in the braces of a layer or an overlay is text: what `context` puts on the page of a fixture stands in the
+/// text satex typesets, and the braces of the unread commands around it do not show. Pins: `\setlayer{Layer text}`
+/// was typeset with its braces, as INITEX's catcodes read them as characters.
+#[test]
+fn layer_and_overlay_text_is_typeset_text() {
+    for (name, shown) in [("layers.tex", "Layer text"), ("overlays.tex", "Overlay stamp")] {
+        let text = typeset_text(name);
+        assert!(text.contains(shown) && !text.contains(['{', '}', '\\']), "{name}: {text:?}");
+        if let Some(page) = page_text(name) {
+            assert!(page.contains(shown), "{name}: {page:?}");
+        }
+    }
+}
+
+/// A name of ConTeXt's unread kernel is unknown, not undefined: the kernel may have defined it, and satex has not
+/// looked. `\ifdefined\startbuffer` is true in ConTeXt (`context` sets `Known`), so the text keeps both arms. Pins: the
+/// name was undefined, the test false, and the page said `Unknown` with nothing to say it was a guess.
+#[test]
+fn a_name_of_the_unread_kernel_is_not_undefined() {
+    let text = typeset_text("defined.tex");
+    assert!(text.contains("Known") && text.contains("Unknown"), "{text:?}");
+    if let Some(page) = page_text("defined.tex") {
+        assert!(page.contains("Known") && !page.contains("Unknown"), "{page:?}");
+    }
+}
+
+/// `\startbuffer` stores its body (read under verbatim catcodes by ConTeXt's Lua layer, `buff-ini.lua`) and
+/// `\getbuffer` sets it where it is called: `context` sets `Raw 100` after `Before.`, not where the buffer is
+/// defined. satex does not run that Lua, so it sets the body where it stands: red until ConTeXt's kernel runs
+/// (tests/known-red.txt, owner cx).
+#[test]
+fn a_buffer_is_set_where_it_is_called_not_where_it_is_defined() {
+    let text = typeset_text("buffers.tex");
+    let first = |s: &str| text.find(s).unwrap_or_else(|| panic!("{s:?} in {text:?}"));
+    assert!(first("Before.") < first("Raw"), "{text:?}");
+    if let Some(page) = page_text("buffers.tex") {
+        assert!(page.find("Before.") < page.find("Raw"), "{page:?}");
+    }
+}

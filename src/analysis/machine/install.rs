@@ -331,12 +331,16 @@ impl<'a> Machine<'a> {
         let kernel = self.out.plugins.kernel;
         let Some(kernel_file) = kernel.source() else {
             if kernel == crate::plugins::Kernel::Context {
+                // As for a kernel that is not cached ([`Machine::without_kernel`]): every name may be
+                // the unread kernel's, so none is undefined, and the document starts under its table.
+                self.wild = Wild::any();
+                *self.catcodes = crate::engine::tex::CatcodeTable::context();
                 self.diagnose(
                     Severity::Unsupported,
                     "context-kernel",
                     Span::default(),
-                    "ConTeXt's kernel is not interpreted: what its commands do, which characters are \
-                     special and what the document defines are unknown here"
+                    "ConTeXt's kernel is not interpreted: what its commands do, what they store and set later, \
+                     which characters are special and what the document defines are unknown here"
                         .into(),
                 );
                 return false;

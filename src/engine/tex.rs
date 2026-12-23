@@ -1550,6 +1550,25 @@ impl CatcodeTable {
         table
     }
 
+    /// ConTeXt's `\ctxcatcodes`, the table a document starts under (`catc-ctx.mkiv`): TeX's braces, `$` and `#`, with
+    /// `_`, `^` and `&` ordinary characters and `~` and `|` active.
+    pub fn context() -> Self {
+        let mut table = Self::initex();
+        for (c, cat) in [
+            ('{', Catcode::Begin),
+            ('}', Catcode::End),
+            ('$', Catcode::Math),
+            ('#', Catcode::Param),
+            ('\t', Catcode::Space),
+            ('\x0c', Catcode::Eol),
+            ('~', Catcode::Active),
+            ('|', Catcode::Active),
+        ] {
+            table.set(c, cat);
+        }
+        table
+    }
+
     /// The categories of the codes below 128, as [`CatcodeTable::get`] gives them, as bytes:
     /// two compare as one block.
     pub fn ascii_low(&self) -> [u8; 128] {

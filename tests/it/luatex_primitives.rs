@@ -192,3 +192,27 @@ fn math_by_name() {
         ],
     );
 }
+
+/// `tex.extraprimitives` names the primitives of the sets asked for, and ConTeXt's first Lua chunk (syst-ini.mkiv) asks
+/// for `core`, `tex`, `etex` and `luatex`, enables them under two prefixes, replaces `tex.enableprimitives` and calls
+/// `tex.permitmathobsolete`, all of which luatex 1.24 has (`hbox`, `directlua` and `protected` are in the set). Pins:
+/// the call and `tex.permitmathobsolete` were unknown, so that chunk, and every `\ctxlua` after it, ran as unknown output.
+/// A set the answer cannot name by itself (`etex` alone) stays unknown.
+#[test]
+fn the_primitives_of_the_sets_are_named() {
+    if !installed() {
+        return;
+    }
+    let chunk = r#"\directlua{
+    local primitives = tex.extraprimitives("core","tex","etex","luatex")
+    local t = { } for _, n in ipairs(primitives) do t[n] = true end
+    tex.enableprimitives("", primitives)
+    tex.enableprimitives("normal", primitives)
+    function tex.enableprimitives() end
+    if tex.permitmathobsolete then tex.permitmathobsolete(true) end
+    tex.sprint(tostring(t.hbox) .. tostring(t.directlua) .. tostring(t.protected))
+}"#;
+    reads(&[("", chunk, "truetruetrue")]);
+    let some = r#"\directlua{local p = tex.extraprimitives("etex") tex.sprint(rawlen(p))}"#;
+    assert_ne!(read("", some), "0");
+}
