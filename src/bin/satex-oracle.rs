@@ -97,7 +97,7 @@ fn main_files(path: &std::path::Path) -> Vec<PathBuf> {
     let starts = |p: &std::path::Path| {
         let text = std::fs::read_to_string(p).unwrap_or_default();
         text.contains("\\documentclass")
-            || satex::plugins::Kernel::detect(&text) == Some(satex::plugins::Kernel::Plain)
+            || satex::plugins::Kernel::detect(&text).is_some_and(satex::plugins::Kernel::is_plain_family)
             || text.contains("program = tex")
     };
     if path.is_file() {

@@ -2534,7 +2534,7 @@ impl Engine {
     /// derivative (ConTeXt "LMTX" documentation). satex models the LuaTeX primitives for both,
     /// so ConTeXt is experimental. The ConTeXt kernel itself is not interpreted. See
     /// [`crate::plugins::Kernel`].
-    pub const PROGRAMS: [(&'static str, Engine); 16] = [
+    pub const PROGRAMS: [(&'static str, Engine); 17] = [
         ("pdflatex", Engine::PdfTeX),
         ("lualatex", Engine::LuaTeX),
         ("xelatex", Engine::XeTeX),
@@ -2544,6 +2544,8 @@ impl Engine {
         ("xetex", Engine::XeTeX),
         ("tex", Engine::Tex),
         ("etex", Engine::PdfTeX),
+        // pdfTeX with the AMS-TeX format (`fmtutil.cnf`: `amstex pdftex`)
+        ("amstex", Engine::PdfTeX),
         ("lualatex-dev", Engine::LuaTeX),
         ("dvilualatex", Engine::LuaTeX),
         ("dviluatex", Engine::LuaTeX),
@@ -2561,11 +2563,11 @@ impl Engine {
             Engine::XeTeX => "xelatex",
         }
     }
-    /// Whether a program writes DVI rather than PDF: `latex`, `etex` and
+    /// Whether a program writes DVI rather than PDF: `latex`, `etex`, `amstex` and
     /// `dvilualatex` run pdfTeX or LuaTeX with `\pdfoutput` (`\outputmode`)
     /// zero, and Knuth's `tex` knows no other output.
     pub fn writes_dvi(program: &str) -> bool {
-        matches!(program_name(program).as_str(), "tex" | "latex" | "etex" | "dvilualatex" | "dviluatex")
+        matches!(program_name(program).as_str(), "tex" | "latex" | "etex" | "amstex" | "dvilualatex" | "dviluatex")
     }
     /// ε-TeX's extensions: in every engine but Knuth's TeX, which is
     /// `tex` (doc/primitive-facts.md).
@@ -2652,6 +2654,13 @@ impl Profile {
             return profile;
         }
         let lines = || source.lines().map(uncommented);
+        // `\documentstyle{amsppt}` after `\input amstex` (or run by `amstex`) is AMS-TeX, not LaTeX 2.09
+        let named = crate::plugins::magic::scan(source)
+            .iter()
+            .any(|m| m.key.eq_ignore_ascii_case("TeX program") && m.value.trim().eq_ignore_ascii_case("amstex"));
+        if named || crate::plugins::Kernel::detect(source) == Some(crate::plugins::Kernel::Amstex) {
+            return Profile::Plain;
+        }
         for line in lines().take(200).map(str::trim).filter(|l| !l.is_empty()) {
             if line.contains("\\ProvidesClass") {
                 return Profile::Class;

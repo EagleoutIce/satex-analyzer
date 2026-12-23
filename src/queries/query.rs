@@ -5822,7 +5822,7 @@ fn shape_of(
     let primitive = analysis.env.meaning(sym).prim().filter(|_| mac.is_none());
     // plain TeX reads an undelimited argument as a token or a group: its usage shows no braces
     let bare = std::cell::Cell::new(0);
-    let undelimited = |n: u8| match named.is_some() && analysis.plugins.kernel == crate::plugins::Kernel::Plain {
+    let undelimited = |n: u8| match named.is_some() && analysis.plugins.kernel.is_plain_family() {
         true => {
             bare.set(bare.get() + 1);
             slot(n, '{')

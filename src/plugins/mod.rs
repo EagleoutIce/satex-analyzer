@@ -59,6 +59,8 @@ named_enum! {
         Latex => "latex2e",
         /// `plain.tex`: Knuth's macros, interpreted like the LaTeX kernel since they are ordinary TeX (The TeXbook, appendix B).
         Plain => "plain",
+        /// `amstex.ini`: plain TeX with AMS-TeX loaded (`\input plain \input amstex \dump`), the format `amstex` runs.
+        Amstex => "amstex",
         Context => "context",
         /// No kernel at all: the engine's primitives and nothing else.
         None => "none",
@@ -76,8 +78,14 @@ impl Kernel {
         match self {
             Kernel::Latex => Some("latex.ltx"),
             Kernel::Plain => Some("plain.tex"),
+            Kernel::Amstex => Some("amstex.ini"),
             Kernel::Context | Kernel::None => None,
         }
+    }
+
+    /// Whether the kernel is plain TeX or a format built on it, which `\bye`, `\end` and bare arguments belong to.
+    pub fn is_plain_family(self) -> bool {
+        matches!(self, Kernel::Plain | Kernel::Amstex)
     }
 
     /// The kernel a source asks for, `None` where it names none. ConTeXt commands (`\starttext`, `\usemodule`, ConTeXt
@@ -86,6 +94,11 @@ impl Kernel {
     pub fn detect(source: &str) -> Option<Kernel> {
         if Self::opening(source).is_some_and(|name| name != LATEX_OPENING) {
             return Some(Kernel::Context);
+        }
+        // AMS-TeX is loaded by `\input amstex`, also in a file that opens with `\documentstyle{amsppt}`, which no LaTeX does.
+        if code_words(source).iter().any(|&(w, rest)| w == "input" && input_name(rest).trim_end_matches(".tex") == "amstex")
+        {
+            return Some(Kernel::Amstex);
         }
         // `\bye` ends plain TeX (The TeXbook, chapter 23) and is no LaTeX2e command. `\input plain` loads the format.
         // `\end` with no `{` is TeX's own end: LaTeX's `\end` takes an environment's name. Only code counts, not comments.
@@ -451,6 +464,7 @@ impl Plugins {
             Some("context" | "contextjit" | "luametatex" | "mtxrun") => (Kernel::Context, "magic comment"),
             // An engine started under its own name loads plain TeX's format, not LaTeX's.
             Some("tex" | "etex" | "pdftex" | "luatex" | "xetex") => (Kernel::Plain, "magic comment"),
+            Some("amstex") => (Kernel::Amstex, "magic comment"),
             _ => match Kernel::detect_job(source, base) {
                 Some(kernel) => (kernel, "read from the source"),
                 None => return,
@@ -610,6 +624,7 @@ mod kernel_tests {
             "\\global\\let\\byebye = \\end\n",
             "\\input plain.tex\n",
         ];
+        let amstex = ["\\input amstex\n\\documentstyle{amsppt}\n\\document\n\\enddocument\n", "\\input amstex.tex\n\\end"];
         let latex = ["\\documentclass{article}\n\\begin{document}\\bye\\end{document}\n", "\\begin {document}\\end\n"];
         let none = [
             "\\section{A}\n% end with \\bye\n",
@@ -619,7 +634,7 @@ mod kernel_tests {
             "\\begin{itemize}\\item A\\end {itemize}\n",
         ];
         for lead in ["", "% a comment\n", "\n\n", "Grüße.\n"] {
-            for (texts, kernel) in [(&plain[..], Some(Kernel::Plain)), (&latex, Some(Kernel::Latex)), (&none, None)] {
+            for (texts, kernel) in [(&plain[..], Some(Kernel::Plain)), (&amstex, Some(Kernel::Amstex)), (&latex, Some(Kernel::Latex)), (&none, None)] {
                 for s in texts {
                     assert_eq!(Kernel::detect(&format!("{lead}{s}")), kernel, "{lead:?}{s:?}");
                 }

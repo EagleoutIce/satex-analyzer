@@ -505,7 +505,7 @@ impl<'a> Machine<'a> {
             self.pop_frame();
         }
         // tex.web § 1335: `\dump` ended the format's job, not the document's.
-        self.job_ended = false;
+        let dumped = std::mem::take(&mut self.job_ended);
         let kernel_steps = self.out.steps;
         self.budget = None;
         // The kernel build has a clock of its own; the document's starts after it.
@@ -516,8 +516,20 @@ impl<'a> Machine<'a> {
         // Stopped by anything but its own step budget (a newer text, time, memory): no job without
         // a loaded format (tex.web § 1337 `final_end`), else the document finds kernel names undefined.
         let stopped = truncated && kernel_steps < self.cfg.limits.format_steps;
-        let reached =
-            self.out.facts.defs.iter().filter(|def| def.span.file == id).map(|def| def.span.line).max().unwrap_or(0);
+        // A format that reached `\dump` was read to its end, also when it is a driver (`amstex.ini`) whose own lines
+        // define nothing and only `\input` the files that do.
+        let reached = match dumped {
+            true => lines,
+            false => self
+                .out
+                .facts
+                .defs
+                .iter()
+                .filter(|def| def.span.file == id)
+                .map(|def| def.span.line)
+                .max()
+                .unwrap_or(0),
+        };
         // latex.ltx's own loops set the codes it dumps: `^^@` 15, `^^L` and 1-31 active on
         // pdfTeX, the bytes 128-255 too, which utf8.def reads characters from.
         let bytes = !crate::engine::source::reads_unicode();

@@ -97,7 +97,7 @@ pub fn is_document(text: &str) -> bool {
         "documentclass" => true,
         "begin" => after.trim_start().starts_with("{document}"),
         _ => false,
-    }) || crate::plugins::Kernel::detect(text) == Some(crate::plugins::Kernel::Plain)
+    }) || crate::plugins::Kernel::detect(text).is_some_and(crate::plugins::Kernel::is_plain_family)
         || crate::plugins::Kernel::is_context_document(text)
         || crate::plugins::magic::scan(text).iter().any(|m| m.key.eq_ignore_ascii_case("TeX program"))
 }

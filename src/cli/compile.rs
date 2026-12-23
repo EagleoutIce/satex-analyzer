@@ -558,7 +558,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let engine = analysis.plugins.engine;
     // latexmk runs LaTeX: a plain TeX file (`% !TeX program = tex`) runs its own program.
     let latex = analysis.plugins.kernel == crate::plugins::Kernel::Latex;
-    let plain = analysis.plugins.kernel == crate::plugins::Kernel::Plain;
+    let plain = analysis.plugins.kernel.is_plain_family();
     let program = match latex || analysis.plugins.program.is_empty() {
         true => engine.program(),
         false => analysis.plugins.program.as_str(),

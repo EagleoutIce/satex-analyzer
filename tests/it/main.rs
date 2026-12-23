@@ -84,6 +84,7 @@ mod fix;
 mod fonts;
 mod footprint;
 mod format_flags;
+mod formats_amstex;
 mod formats_latex;
 mod formats_macros;
 mod formats_plain;
