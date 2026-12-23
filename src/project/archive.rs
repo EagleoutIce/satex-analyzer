@@ -36,6 +36,10 @@ pub fn open(path: &Path, cfg: &Config) -> Result<Option<Package>, String> {
     let root = if path.is_dir() {
         path.to_path_buf()
     } else {
+        // A pipe is no archive: opening one waits for its writer, reading one takes the text from the run.
+        if !path.is_file() {
+            return Ok(None);
+        }
         let Ok(bytes) = std::fs::read(path) else { return Ok(None) };
         if Format::sniff(&bytes).is_none() {
             return Ok(None);
