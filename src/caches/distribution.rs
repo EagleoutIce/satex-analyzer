@@ -836,6 +836,9 @@ mod tests {
         // Written anew with the same bytes, and a file that came and went: new times, same content.
         std::fs::remove_file(listed.join("ls-R")).unwrap();
         std::fs::write(listed.join("ls-R"), "./tex/latex/x:\nx.sty\n").unwrap();
+        // A coarse clock (Windows) may give the new file the old one's time.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options().write(true).open(listed.join("ls-R")).unwrap().set_modified(later).unwrap();
         std::fs::write(walked.join("tex/latex/y/z.sty"), "").unwrap();
         std::fs::remove_file(walked.join("tex/latex/y/z.sty")).unwrap();
         assert_ne!(stamp(&listed.join("ls-R")), Some(stamps[0].ls_r.stamp), "the stamp did change");
