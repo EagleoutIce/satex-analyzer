@@ -2346,6 +2346,8 @@ warning: see [tex.web § 211](https://github.com/TeX-Live/texlive-source/blob/{s
     fn a_section_right_after_a_link_cites_its_work() {
         let got = linkify_citations("marks ([csquotes](https://ctan.org/pkg/csquotes) § 3.1).\n");
         assert_eq!(got, "marks ([csquotes](https://ctan.org/pkg/csquotes) [§ 3.1](https://ctan.org/pkg/csquotes)).\n");
+        let got = linkify_citations("The [SI brochure](https://bipm.org/si) (9th ed., § 5.4.3) asks.\n");
+        assert_eq!(got, "The [SI brochure](https://bipm.org/si) (9th ed., [§ 5.4.3](https://bipm.org/si)) asks.\n");
     }
 
     /// A bare `§` after a non-tex.web link is still tex.web's (audit B 17): `[machine.rs](…) … § 1352`.

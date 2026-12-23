@@ -249,7 +249,12 @@ fn linkify_prose(text: &str, master: &Regex, aliases: &[Alias], last_url: &mut O
         let m = caps.get(0).expect("regex match always has group 0");
         out.push_str(&text[last..m.start()]);
         last = m.end();
-        let after_link = linked.take().filter(|(end, _)| text[*end..m.start()].trim().is_empty()).map(|(_, url)| url);
+        // Between them only space, or an edition in parentheses: `[SI brochure](…) (9th ed., § 5.4.3)`.
+        let cites = |gap: &str| {
+            let gap = gap.trim();
+            gap.is_empty() || gap.starts_with('(') && gap.ends_with(',') && !gap[1..].contains(['(', ')', '[', ']'])
+        };
+        let after_link = linked.take().filter(|(end, _)| cites(&text[*end..m.start()])).map(|(_, url)| url);
         if let Some(link) = caps.name("link") {
             linked = link_href(link.as_str()).map(|url| (link.end(), url.to_string()));
             // Only a link into tex.web is a citation a bare `§` continues;
