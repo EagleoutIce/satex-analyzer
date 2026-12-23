@@ -1695,7 +1695,9 @@ pub enum Scanner {
 /// `outer_call` and report their own error (§§ 336-338). `Cut` is satex's own: an argument met
 /// a `}` in text a cut left after its `\unknown` ([`Machine::after_cut`]), whose `{` the
 /// summarized code may have taken. The call is dropped as TeX's recovery would, but no error
-/// is TeX's there.
+/// is TeX's there. `Ended` too: a text run on its own ([`Frame::Boundary`]) ended inside the
+/// arguments, which TeX reads on in what follows the text. That is not known there, so the call
+/// is dropped and what the text stood for is unknown ([`Machine::list_ended`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Runaway {
     #[default]
@@ -1704,6 +1706,7 @@ pub enum Runaway {
     Outer,
     FileEnded,
     Cut,
+    Ended,
     /// tex.web § 398: a token that is not the parameter text's.
     Mismatch,
 }
@@ -2147,9 +2150,15 @@ type Outputs = Rc<std::collections::BTreeMap<String, Option<String>>>;
 #[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Whatsit {
     Open(Option<i64>, String),
-    Write { stream: Option<i64>, text: Rc<[Token]>, span: Span },
+    Write {
+        stream: Option<i64>,
+        text: Rc<[Token]>,
+        span: Span,
+    },
     Close(Option<i64>),
     Lost(Vec<Whatsit>),
+    /// A node pdfTeX ends the run at, with its message.
+    Fatal(String, Span),
 }
 
 /// The whatsits waiting for the next shipout, one list per alternative the joined paths left
@@ -2392,6 +2401,10 @@ pub(crate) struct Scratch {
     pub(crate) owning: Option<(Sym, u64)>,
     /// The macro being called goes by a name of unknown spelling.
     pub(crate) family_call: bool,
+    /// How many calls read past the end of a text run on its own ([`Machine::list_ended`]), and
+    /// whether one of several texts is expanded now, which is unknown text then.
+    pub(crate) lists_ended: u32,
+    pub(crate) member: bool,
     /// The undelimited parameters of the macro being read that it puts back together
     /// ([`Machine::rejoined_params`]), and whether the one read now is such.
     pub(crate) rejoined: (u32, bool),
@@ -5035,7 +5048,7 @@ impl Machine<'_> {
     }
 
     /// What the unknown part of a name [`Machine::name_pattern`] reads may hold.
-    fn name_gap_class(&self, sym: Sym) -> TextClass {
+    pub(crate) fn name_gap_class(&self, sym: Sym) -> TextClass {
         let name = self.out.interner.name(sym).strip_prefix(UNKNOWN_NAME).unwrap_or_default();
         name.chars().find_map(gap_class).unwrap_or(TextClass::ANY)
     }
@@ -5708,7 +5721,7 @@ impl Machine<'_> {
 
     /// [`Machine::bound_shaped`] one by one, for a reader that stops at a bound: a family with no
     /// known part is every bound name, listed as far as read and not swept.
-    fn bound_names<'s>(&'s self, prefix: &str, suffix: &str) -> Box<dyn Iterator<Item = Sym> + 's> {
+    pub(crate) fn bound_names<'s>(&'s self, prefix: &str, suffix: &str) -> Box<dyn Iterator<Item = Sym> + 's> {
         if prefix.is_empty() && suffix.is_empty() {
             // Every name is walked as far as read: paid like a walk.
             let names = (0..self.out.interner.len() as u32).map(Sym).inspect(|_| self.env.walked.add(1));

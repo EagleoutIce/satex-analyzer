@@ -119,6 +119,7 @@ impl Machine<'_> {
 
     /// tex.web § 1091 `new_graf`.
     pub(super) fn new_graf(&mut self, span: Span, indented: bool) {
+        self.set_engine("par.shrink", Value::Int(0), true);
         let on_page = self.mode == Modes::VERTICAL;
         if on_page {
             // the letter that began it, else the call read from the user's file that set it
@@ -447,6 +448,19 @@ impl Machine<'_> {
     /// else one line per breakpoint, each `hpack`ed (§ 889) between zero and the line's height and depth.
     pub(super) fn set_line(&mut self, n: &mut Natural, last: bool) {
         use std::hash::{Hash, Hasher};
+        // § 826, once per paragraph, after § 816 dropped a last glue.
+        if last && let Some(k) = self.fixed_engine_int("par.shrink") {
+            let dropped = match n.tail[0] {
+                Last::Glue(_, Some(g), _) => i64::from(super::lists::infinite_shrink(&g)),
+                last => i64::from(matches!(last, Last::Unknown(_))),
+            };
+            if k > dropped {
+                let at = self.file_call.map_or_else(|| self.position_span(), |(_, at)| at);
+                let message = "Infinite glue shrinkage found in a paragraph";
+                self.diagnose(Severity::Warning, "infinite-shrinkage", at, message.into());
+            }
+            self.set_engine("par.shrink", Value::Int(0), true);
+        }
         let width = self.line_width();
         let left = self.glue_natural("leftskip");
         let right = self.glue_natural("rightskip");
@@ -486,6 +500,9 @@ impl Machine<'_> {
             self.scratch.lines = lines.iter().map(|b| (b.height, b.depth, b.natural, b.disc)).collect();
         }
         self.note_lines(broken.as_ref().map(|b| &b.0[..]), n.para.wide);
+        // No visit undoes it: a visit that proves nothing says nothing of another.
+        let stuck = self.stuck_part(n).filter(|s| !n.para.wide && self.reported(s.0) == Some(true));
+        self.note_overfull(Wide::Part, stuck.map(|(excess, width)| (1, excess, width)), true);
         if let Some((lines, fit)) = broken {
             for b in lines {
                 n.stack_lines((1, 1), Dim::exact(b.height), Dim::exact(b.depth), skips);
@@ -547,10 +564,7 @@ impl Machine<'_> {
     /// the line width), unless margin kerns or expanded fonts change them;
     /// none where wide content set in it is reported instead (`covered`).
     pub(super) fn note_lines(&mut self, lines: Option<&[crate::engine::linebreak::Broken]>, covered: bool) {
-        let plain = ["pdfprotrudechars", "pdfadjustspacing", "protrudechars", "adjustspacing", "XeTeXprotrudechars"]
-            .iter()
-            .all(|p| self.int_parameter(p).is_some_and(|v| v <= 0));
-        let width = self.line_width().known().filter(|_| plain);
+        let width = self.line_width().known().filter(|_| self.breaks_plainly());
         let over = lines.zip(width).and_then(|(lines, w)| {
             let mut over = (0, 0, w);
             for b in lines {
@@ -561,6 +575,13 @@ impl Machine<'_> {
             Some(over)
         });
         self.note_overfull(Wide::Line, over.filter(|o| o.0 > 0 && !covered), over.is_some());
+    }
+
+    /// Whether neither margin kerns nor expanded fonts change the lines.
+    pub(crate) fn breaks_plainly(&mut self) -> bool {
+        ["pdfprotrudechars", "pdfadjustspacing", "protrudechars", "adjustspacing", "XeTeXprotrudechars"]
+            .iter()
+            .all(|p| self.int_parameter(p).is_some_and(|v| v <= 0))
     }
 
     /// A box or rule set in a paragraph: wider than its lines, it sticks

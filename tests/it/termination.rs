@@ -2854,3 +2854,39 @@ fn input_levels_end_where_tex_ends_them() {
         }
     }
 }
+
+/// Intuition: a scan that walks unknown text delimiter by delimiter and counts in an argument
+/// (`\s{#1+1}`, expl3's quote scan of every file name) has no last pass the run could find: the text
+/// may hold any number of delimiters. After a few passes the count is a number of unknown size and the
+/// scan is over, in few steps. A guard, green before: it holds the plain form of the walk that
+/// `an_input_of_an_unknown_name_ends_in_few_steps` pins under the kernel.
+#[test]
+fn a_counting_scan_over_unknown_text_converges() {
+    let source = r##"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+      \count1=\pdfuniformdeviate 9 \read\count1 to\x
+      \def\s#1#2"{\ifx\tail#2\e\fi #2\s{#1+1}}
+      \def\e\fi#1\s#2\stop#3{\fi\ifodd\numexpr#2\relax\def\odd{}\fi}
+      \expandafter\s\expandafter{\expandafter0\expandafter}\x"\tail"\stop{}\def\R{done}"##;
+    let analysis = Machine::analyze(source, None, &cfg(2_000_000));
+    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    assert!(!codes.contains(&"limit-reached"), "{codes:?}");
+    assert!(crate::support::definition(&analysis, "R").is_some(), "{codes:?}");
+    assert!(analysis.steps < LOOP_STEPS, "{} steps", analysis.steps);
+}
+
+/// Intuition: a file name is any text, and LaTeX's `\input` walks it for quotes with a counting loop
+/// (expl3's `\__file_name_strip_quotes:nw`). Where the run takes the walk's next call alone (one of the
+/// texts the loop's summary stands for), its arguments lie past that text's end: the call is dropped,
+/// not run with empty arguments. Bug pinned: run so, it called itself 11000 times without a test to
+/// stop at, copying its growing counter each time, and spent the whole `limits.line_steps` of the
+/// `\input` line (128M steps).
+#[test]
+fn an_input_of_an_unknown_name_ends_in_few_steps() {
+    let analysis = crate::support::analyze_kernel(
+        "\\count1=\\pdfuniformdeviate 9 \\read\\count1 to\\x\n\\input{mt-\\x.cfg}\n\\def\\R{done}",
+    );
+    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    assert!(!codes.contains(&"limit-reached"), "{codes:?}");
+    assert!(crate::support::definition(&analysis, "R").is_some(), "{codes:?}");
+    assert!(analysis.steps < 3_000_000, "{} steps", analysis.steps);
+}

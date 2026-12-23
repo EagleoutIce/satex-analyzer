@@ -227,11 +227,14 @@ impl Machine<'_> {
                         _ => None,
                     };
                     let one = known.is_none();
+                    let mut class = TextClass::PRINTED;
                     if let Some((prefix, _)) = &known {
                         tokens.extend(escape(self));
                         tokens.extend(self.text_tokens(prefix, token.span));
+                        // The gap prints what it holds: digits stay digits, which hold no quote or dot to scan for.
+                        class = token.cs().map_or(class, |sym| self.name_gap_class(sym).printed());
                     }
-                    tokens.push(self.unknown_text(Unk::Class(TextClass::PRINTED, one, None, &[]), token.span));
+                    tokens.push(self.unknown_text(Unk::Class(class, one, None, &[]), token.span));
                     if let Some((_, suffix)) = &known {
                         tokens.extend(self.text_tokens(suffix, token.span));
                     }
@@ -881,7 +884,45 @@ impl Machine<'_> {
     /// Token for a `\csname` name with unknown digits: one of the names they
     /// make, each possibly made `\relax`.
     pub(super) fn one_of_names(&mut self, name: &str, at: Span) -> Token {
-        self.one_of_spelled(&number_spellings(name), name, at)
+        if let Some(names) = number_spellings(name, usize::from(self.limits.name_spellings)) {
+            return self.one_of_spelled(&names, name, at);
+        }
+        // Too many to spell out: the names with a meaning that fit, and `\relax` for the others.
+        let (prefix, suffix) = crate::engine::exec::around_unknown(name).unwrap_or_default();
+        let fits = |n: &str| {
+            let fit = |(c, p): (char, char)| {
+                c == p || crate::engine::tex::unknown_number_chars(p).is_some_and(|cs| cs.contains(c))
+            };
+            n.chars().count() == name.chars().count() && n.chars().zip(name.chars()).all(fit)
+        };
+        let mut meanings = self.wild.overlap_meanings(prefix, suffix);
+        let fitting: Vec<Sym> = self.bound_names(prefix, suffix).filter(|&s| fits(self.name(s))).collect();
+        for s in fitting {
+            let Some((ms, b)) = meanings.as_mut().zip(self.env.slot(s)) else { break };
+            for m in b.may.as_deref().unwrap_or(std::slice::from_ref(&b.meaning)) {
+                if *m != Meaning::Undefined && !ms.contains(m) {
+                    ms.push(m.clone());
+                }
+            }
+        }
+        let mut binding = Binding::builtin(Meaning::Unknown);
+        binding.may = meanings.filter(|ms| !ms.contains(&Meaning::Unknown)).map(|mut ms| {
+            ms.insert(0, Meaning::Primitive(Primitive::Relax));
+            ms.into()
+        });
+        let sym = self.intern(name);
+        self.env.set(sym, binding, true);
+        Token::new(Tok::Cs(sym), at)
+    }
+
+    /// An unknown part makes a name a family: `\relax` or a meaning of a name it may be (tex.web § 372).
+    fn family_binding(&self, prefix: &str, suffix: &str, gap: TextClass) -> Binding {
+        let mut b = Binding::builtin(Meaning::Unknown);
+        b.may = self.family_meanings(prefix, suffix, gap, None).map(|mut ms| {
+            ms.insert(0, Meaning::Primitive(Primitive::Relax));
+            ms.into()
+        });
+        b
     }
 
     /// Token `name` for a `\csname` that is one of `candidates`: it holds
@@ -897,23 +938,12 @@ impl Machine<'_> {
             let sym = self.intern(candidate);
             let binding = match self.env.meaning(sym) {
                 Meaning::Undefined if self.may_be_real(sym) => self.wild_binding(sym),
-                // An unknown character makes the name a family: `\relax` or
-                // a meaning of a name it may be (tex.web § 372).
-                Meaning::Undefined
-                    if let Some((prefix, rest)) = candidate.split_once(crate::engine::tex::is_unknown_char) =>
-                {
-                    let suffix = rest.rsplit_once(crate::engine::tex::is_unknown_char).map_or(rest, |(_, s)| s);
+                Meaning::Undefined if let Some((prefix, suffix)) = crate::engine::exec::around_unknown(candidate) => {
                     let letters = candidate
                         .chars()
                         .filter(|c| crate::engine::tex::is_unknown_char(*c))
                         .all(|c| c == crate::engine::tex::UNKNOWN_LETTER);
-                    let gap = if letters { TextClass::LETTER } else { TextClass::ANY };
-                    let mut b = Binding::builtin(Meaning::Unknown);
-                    b.may = self.family_meanings(prefix, suffix, gap, None).map(|mut ms| {
-                        ms.insert(0, Meaning::Primitive(Primitive::Relax));
-                        ms.into()
-                    });
-                    b
+                    self.family_binding(prefix, suffix, if letters { TextClass::LETTER } else { TextClass::ANY })
                 }
                 Meaning::Undefined => {
                     if let Some((prefix, suffix)) =

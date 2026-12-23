@@ -427,7 +427,7 @@ impl Machine<'_> {
         one_macro
     }
 
-    pub(super) fn meaning_of(&mut self, token: Token) -> Meaning {
+    pub(crate) fn meaning_of(&mut self, token: Token) -> Meaning {
         if let [Token { tok: Tok::Chr(c, cat), .. }] = self.settled(&[token])[..] {
             return Meaning::Char(c, cat);
         }

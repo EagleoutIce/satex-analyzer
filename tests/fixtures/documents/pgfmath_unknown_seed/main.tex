@@ -1,7 +1,10 @@
 \documentclass{article}
 \usepackage{pgfmath}
-% pgfmath on an unknown integer.
-\pgfmathparse{\pdfrandomseed+1}
+% pgfmath on an unknown integer. It was the bare `\pdfrandomseed`, which pdflatex refuses twice: pgfmath
+% executes the token ("You can't use `\pdfrandomseed' in vertical mode"), and a seed is too large for a
+% dimension. A register holding a draw is unknown the same way and runs clean in pdflatex.
+\newcount\seed \seed=\pdfuniformdeviate 1000
+\pgfmathparse{\seed+1}
 \global\let\ParseResult\pgfmathresult
 \gdef\AfterParse{}
 \begin{document}

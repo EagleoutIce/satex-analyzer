@@ -838,7 +838,8 @@ impl<'a> Machine<'a> {
 /// `message` as TeX prints one: with a capital.
 fn capitalized(message: &str) -> String {
     let mut text = message.to_string();
-    if let Some(first) = text.get(..1) {
+    // a name such as `pdfTeX` keeps its case
+    if let Some(first) = text.get(..1).filter(|_| !message.starts_with("pdfTeX")) {
         text.replace_range(..1, &first.to_uppercase());
     }
     text

@@ -549,6 +549,14 @@ impl Machine<'_> {
             }
             if nest.part == 3 {
                 match (natural, *self.natural) {
+                    // § 1120: the replacement text is flushed.
+                    (Some(inner), _)
+                        if !nest.mode.is_empty()
+                            && nest.mode.within(Modes::ANY_MATH)
+                            && !matches!(inner.tail[0], Last::Empty | Last::Unknown(_)) =>
+                    {
+                        self.mode_error(span, "Illegal math \\discretionary".into());
+                    }
                     (Some(inner), Some(outer)) => {
                         let dims = [inner.along, inner.height.max(Dim::exact(0)), inner.depth.max(Dim::exact(0))];
                         self.append_item(Item::Box(dims));
@@ -598,6 +606,7 @@ impl Machine<'_> {
             }
         } else if nest.part == LEADERS {
             self.leader_size(dims.map(Some));
+            self.leader_glue();
         } else if kind == BoxState::Unknown {
             *self.natural = None;
         }
@@ -768,14 +777,23 @@ impl Machine<'_> {
 
     /// A command the mode governs (tex.web § 1045). tex.web § 1048 `report_illegal_case`: whether `by`, read as
     /// `token`, is dropped or read again here, where only the `legal` modes allow it.
-    fn illegal_case(&mut self, token: Token, by: Sym, legal: Modes) -> bool {
+    pub(crate) fn illegal_case(&mut self, token: Token, by: Sym, legal: Modes) -> bool {
         if !self.mode.is_empty() && !self.mode.meets(legal) {
-            let (name, mode) = (self.name(self.env.identity(by)), self.mode.names().join(" or "));
-            let msg = format!("You can't use `\\{name}' in {mode} mode");
-            self.diagnose(Severity::Warning, "illegal-in-mode", token.span, msg);
+            self.you_cant(by, token.span);
             return true;
         }
         self.mode != self.mode.and(legal) && self.split_mode(token, self.mode.and(legal))
+    }
+
+    /// tex.web § 1049 `you_cant`.
+    pub(crate) fn you_cant(&mut self, by: Sym, span: Span) {
+        let (name, mode) = (self.name(self.env.identity(by)), self.mode.names().join(" or "));
+        self.mode_error(span, format!("You can't use `\\{name}' in {mode} mode"));
+    }
+
+    /// An error of a command where it stands.
+    pub(crate) fn mode_error(&mut self, span: Span, message: String) {
+        self.diagnose(Severity::Warning, "illegal-in-mode", span, message);
     }
 
     pub(crate) fn mode_command(&mut self, cmd: ModeCmd, by: Sym, span: Span) {
@@ -809,7 +827,7 @@ impl Machine<'_> {
             ModeCmd::Horizontal(Material::Boundary { .. })
                 if self.mode.meets(Modes::ANY_MATH) && self.split_mode(token, Modes::ANY_MATH) => {}
             ModeCmd::Horizontal(material) => {
-                if !self.horizontal_material(token) {
+                if !self.horizontal_material(token) && !(material == Material::LR && self.lr_disabled(by, span)) {
                     self.scan_material(material, span);
                 }
             }
@@ -824,13 +842,7 @@ impl Machine<'_> {
                 }
             }
             ModeCmd::Box(kind) => self.begin_box(kind, BoxContext::Direct, span),
-            ModeCmd::Shift { vertical } => {
-                // tex.web §§ 1048-1049, 1073: `\raise` and `\lower` move a box in a horizontal list or in math,
-                // `\moveleft` and `\moveright` in a vertical one; elsewhere an error, ignored.
-                let legal = if vertical { Modes::ANY_HORIZONTAL.union(Modes::ANY_MATH) } else { Modes::ANY_VERTICAL };
-                if self.illegal_case(token, by, legal) {
-                    return;
-                }
+            ModeCmd::Shift { .. } => {
                 // tex.web § 1073: `\raise` and `\moveleft` shift the other
                 // way round from `\lower` and `\moveright`.
                 let back = {
@@ -859,9 +871,6 @@ impl Machine<'_> {
             }
             // tex.web § 1099 `begin_insert_or_adjust`.
             ModeCmd::Insert { vadjust } => {
-                if vadjust && self.illegal_case(token, by, Modes::ANY_HORIZONTAL.union(Modes::ANY_MATH)) {
-                    return;
-                }
                 if !vadjust {
                     if self.scan_named(Names::Insert, span) == Some(255) {
                         // tex.web § 1099
@@ -957,9 +966,6 @@ impl Machine<'_> {
             }
             // tex.web § 1142 `start_eq_no`: only in display math.
             ModeCmd::EqNo => {
-                if self.illegal_case(token, by, Modes::DISPLAY_MATH) {
-                    return;
-                }
                 if self.mode == Modes::DISPLAY_MATH
                     && matches!(self.env.group_kind(), Some(GroupKind::Math { display: true }))
                 {

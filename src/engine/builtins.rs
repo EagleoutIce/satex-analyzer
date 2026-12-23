@@ -5,6 +5,7 @@ use crate::fixed::HashMap;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 
+use crate::engine::mode::Modes;
 use crate::engine::tex::{Interner, Meaning, RegKind, Sym};
 use crate::project::config::Engine;
 
@@ -328,6 +329,7 @@ pub enum Syntax {
     Limits,
     Number,
     Dimen,
+    Glue,
     /// `\over`, `\atop`, `\above` and their `withdelims` forms (tex.web
     /// § 1181): two delimiters for these, then for `\above…` a dimension.
     Fraction {
@@ -2111,10 +2113,14 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
         }
         put(it, "pdfendlink", P::Command(Syntax::Whatsit));
         put(it, "pdfendthread", P::Command(Syntax::Whatsit));
-        for n in "pdfrefobj pdfrefxform pdfrefximage pdfsetrandomseed".split_whitespace() {
+        put(it, "pdfsnaprefpoint", P::Command(Syntax::Whatsit));
+        put(it, "pdfsnapy", P::Command(Syntax::Glue));
+        for n in "pdfrefobj pdfrefxform pdfrefximage pdfsetrandomseed pdfsnapycomp".split_whitespace() {
             put(it, n, P::Command(Syntax::Number));
         }
-        for n in "pdfmapfile pdfmapline pdftrailer pdftrailerid pdfinfo pdfnames pdfsetmatrix".split_whitespace() {
+        for n in "pdfmapfile pdfmapline pdftrailer pdftrailerid pdfinfo pdfnames pdfsetmatrix pdfspacefont"
+            .split_whitespace()
+        {
             put(it, n, P::Command(Syntax::GeneralText));
         }
         put(it, "pdfglyphtounicode", P::Command(Syntax::TwoTexts));
@@ -2624,9 +2630,34 @@ pub fn math_material(name: &str) -> Option<bool> {
         | "Uskewedwithdelims" | "Uleft" | "Umiddle" | "Uright" | "Usuperscript" | "Usubscript" | "Unosuperscript"
         | "Unosubscript" => Some(true),
         "par" | "end" | "dump" | "vskip" | "vfil" | "vfill" | "vss" | "vfilneg" | "unvbox" | "unvcopy"
-        | "pagediscards" | "splitdiscards" | "valign" | "hrule" | "nohrule" => Some(false),
+        | "pagediscards" | "splitdiscards" | "valign" | "beginL" | "endL" | "beginR" | "endR" | "hrule" | "nohrule" => {
+            Some(false)
+        }
         _ => None,
     }
+}
+
+/// tex.web § 1048: the modes that take `p`, where `report_illegal_case` drops it in the others. `None`: every mode
+/// takes it, or puts a token in front of it.
+pub fn legal_modes(p: Primitive) -> Option<Modes> {
+    use Primitive as P;
+    Some(match p {
+        // § 1048 `any_mode(last_item)`: internal quantities are only read; e-TeX's expressions are such.
+        P::LastItem(_) | P::Expr(_) => Modes::NONE,
+        // §§ 1073, 1097, 1112
+        P::Mode(ModeCmd::Shift { vertical: false }) => Modes::ANY_VERTICAL,
+        P::Mode(ModeCmd::Shift { .. } | ModeCmd::Insert { vadjust: true }) | P::Command(Syntax::ItalicCorrection) => {
+            Modes::ANY_HORIZONTAL.union(Modes::ANY_MATH)
+        }
+        // §§ 1130, 1140 `privileged`
+        P::Mode(ModeCmd::Vertical(Material::Align)) => {
+            Modes::ANY_VERTICAL.union(Modes::ANY_HORIZONTAL).union(Modes::DISPLAY_MATH)
+        }
+        P::Mode(ModeCmd::EqNo) => Modes::DISPLAY_MATH,
+        // § 1377
+        P::Command(Syntax::SetLanguage) => Modes::ANY_HORIZONTAL,
+        _ => return None,
+    })
 }
 
 /// Whether some primitive of `p`'s kind has [`math_material`]. If none does, the main loop asks no name for it.

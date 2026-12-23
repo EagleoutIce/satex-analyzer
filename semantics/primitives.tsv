@@ -755,6 +755,10 @@ pdfsavepos	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	o
 pdfsetmatrix	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
 pdfsetrandomseed	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
 pdfshellescape	Internal.constant,Exec.illegal	pdfTeX manual	exact
+pdfsnaprefpoint	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
+pdfsnapy	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
+pdfsnapycomp	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
+pdfspacefont	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
 pdfstartlink	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
 pdfstartthread	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
 pdfstrcmp	Expand.convertOther	pdfTeX/XeTeX/LuaTeX manuals	over

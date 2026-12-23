@@ -51,6 +51,23 @@ fn everyeof_is_read_before_an_input_file_ends() {
     assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "file-ended"));
 }
 
+/// Intuition: `\ifodd` asks the parity of the value it scans (tex.web § 504), and a register drawn from
+/// several values has both. The number that names the register is not that value. Bug pinned: the last
+/// digit read decided the test, so `\ifodd\count1` was true and `\ifodd\count2` false for any unknown
+/// content and the other arm was never analyzed (unsound). pdfTeX takes each arm on some runs.
+#[test]
+fn the_parity_of_an_unknown_register_is_not_its_numbers() {
+    for register in ["\\count1", "\\count2", "\\numexpr\\count1\\relax"] {
+        let source = format!(
+            "{PRELUDE}\\count1=\\pdfuniformdeviate 4\\relax\\count2=\\count1 \\ifodd{register} \\def\\odd{{}}\\else\\def\\even{{}}\\fi\n"
+        );
+        let analysis = run(&source, None, Some(Engine::PdfTeX));
+        for arm in ["odd", "even"] {
+            assert!(crate::support::maybe_defined(&analysis, arm) && !defined(&analysis, arm), "{register}: {arm}");
+        }
+    }
+}
+
 #[test]
 fn a_name_from_unknown_text_keeps_its_prefix_and_suffix() {
     // `\pdfuniformdeviate` is unknown to satex, so the name begins `MT@inh@`

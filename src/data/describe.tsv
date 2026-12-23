@@ -996,6 +996,10 @@ pdfsavepos	Records the current position on the page.
 pdfsetmatrix	Sets the transformation matrix.
 pdfsetrandomseed	Sets the seed of the random generator.
 pdfshellescape	Whether shell commands may be run.
+pdfsnaprefpoint	Sets the reference point of the snapping grid.
+pdfsnapy	Snaps the next line to a vertical grid.
+pdfsnapycomp	Sets how much of the snapping glue is undone.
+pdfspacefont	Names the font of the fake spaces.
 pdfstartlink	Starts a link annotation.
 pdfstartthread	Starts an article thread.
 pdfstrcmp	Compares two strings.

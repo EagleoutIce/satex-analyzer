@@ -74,7 +74,16 @@ impl<'a> Machine<'a> {
         names.extend(typed.iter().map(|&cs| self.name(cs).to_string()));
         // A name over unknown digits stands for the names they spell.
         if !spelled.is_ascii() && spelled.contains(|c| crate::engine::tex::unknown_number_chars(c).is_some()) {
-            names.extend(crate::engine::exec::number_spellings(&spelled));
+            match crate::engine::exec::number_spellings(&spelled, usize::from(self.limits.name_spellings)) {
+                Some(spellings) => names.extend(spellings),
+                // Too many to reach each: every name of its family may mean it.
+                None => {
+                    let (prefix, suffix) = crate::engine::exec::around_unknown(&spelled).unwrap_or_default();
+                    self.may_reach(prefix, suffix, crate::engine::tex::TextClass::ANY, (0, None), &meaning, global);
+                    self.wild.add(prefix.to_string(), suffix.to_string(), false, Some(meaning.clone()));
+                    self.widen_wild();
+                }
+            }
         }
         for n in names {
             let sym = self.intern(&n);

@@ -556,7 +556,11 @@ impl Machine<'_> {
             Tok::Chr('\'', Catcode::Other) => (self.scan_digits(OCTAL, None).0, false),
             Tok::Chr('"', Catcode::Other) => (self.scan_digits(HEXADECIMAL, None).0, false),
             _ => match self.scan_internal(token) {
-                Some((_, value)) => (value.and_then(|v| v.as_int()), false),
+                Some((_, value)) => {
+                    // The digits read on the way (the `1` of `\count1`) are not the value's.
+                    self.abs_odd = None;
+                    (value.and_then(|v| v.as_int()), false)
+                }
                 None => self.scan_digits(DECIMAL, Some(token)),
             },
         }

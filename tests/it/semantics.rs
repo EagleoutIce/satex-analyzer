@@ -2094,6 +2094,24 @@ fn one_unknown_digit_names_one_of_ten_names() {
     assert!(defined.contains(&"yes".to_string()) && !defined.contains(&"no".to_string()), "{defined:?}");
 }
 
+/// Intuition: a name over unknown digits is one of the names they spell. Few are looked up one by one;
+/// five digits spell 100000, so the name is one of its family instead (the names around the digits), and
+/// a definition through it reaches every one of them. Bugs pinned: only the first 10000 spellings were
+/// looked up and defined (a definition of `d@?????` never reached `d@12345`), and each `\csname` built
+/// and interned all of them outside every budget, so a paper with nested such names ran past
+/// `limits.seconds` without end.
+#[test]
+fn a_name_over_many_unknown_digits_is_one_of_its_family() {
+    let analysis = analyze(
+        r"\setbox0\hbox{x}\dimen1=\wd0 \def\new{new}\expandafter\def\csname d@12345\endcsname{known}
+          \def\a#1#2\stop{\expandafter\def\csname d@\string#1\string#1\string#1\string#1\string#1\endcsname{new}}
+          \ifdim\dimen1<0pt \else\edef\t{\the\dimen1}\expandafter\a\t\stop
+          \expandafter\ifx\csname d@12345\endcsname\new\def\yes{}\else\def\no{}\fi\fi",
+    );
+    let defined = names(&analysis);
+    assert!(defined.contains(&"yes".to_string()) && defined.contains(&"no".to_string()), "{defined:?}");
+}
+
 /// A test that narrowed unknown digits to one number leaves that
 /// number's digits: `\ifx` of a macro holding them against `0` is true.
 #[test]
@@ -2363,6 +2381,34 @@ fn the_string_of_an_unknown_name_holds_no_control_sequence() {
     assert!(diagnosed(&analysis, "argument-ends-in-unknown").is_empty());
     assert!(body(&analysis, "got").starts_with("\\a"), "{}", body(&analysis, "got"));
     assert!(definition(&analysis, "R").is_some());
+}
+
+/// Intuition: `\string` prints a name's characters, so a name spelled around a number's unknown digits
+/// prints those digits and nothing else between its known parts. A scan for a character digits cannot be
+/// (the quote and the dot expl3 looks for in every file name) then passes over them in one step. Bug
+/// pinned: the digits printed as any printed text, so `\input{part-\the\count0}` looped on quotes the
+/// name could not hold until `limits.line_steps` and never reached the end of the document.
+#[test]
+fn the_string_of_a_name_around_unknown_digits_prints_digits() {
+    let analysis = analyze(
+        r##"\count0=\pdfuniformdeviate 9 \edef\u{\the\count0}
+          \edef\x{\expandafter\string\csname a\u b\endcsname}
+          \def\g#1"#2\stop{\def\got{#1}}\expandafter\g\x"c\stop\def\R{done}"##,
+    );
+    assert_eq!(analysis.forks, 0, "a quote was looked for in digits");
+    assert!(body(&analysis, "got").ends_with('b'), "{}", body(&analysis, "got"));
+    assert!(definition(&analysis, "R").is_some());
+}
+
+/// Intuition: in math `\/` is a kern of 0 whatever stands before it (tex.web § 1112), not the italic
+/// correction of a character, so a formula with it has a known size. Bug pinned: the kern was unknown, so
+/// a URL with a hyphen (url.sty sets `-` as `\mathchar\sb{\/}`) made the title box of a class unknown and
+/// every later size test on the page forked (a paper's e-mail address cost 20 times the forks).
+#[test]
+fn an_italic_correction_in_math_is_a_kern_of_zero() {
+    let analysis = analyze_kernel(r"\setbox0\hbox{$\/$}\ifdim\wd0>0pt \def\wide{}\else\def\none{}\fi");
+    let defined = names(&analysis);
+    assert!(defined.contains(&"none".to_string()) && !defined.contains(&"wide".to_string()), "{defined:?}");
 }
 
 /// etex.ch: `\unless` before a name of unknown meaning may still open a

@@ -93,12 +93,15 @@ impl Machine<'_> {
         }
     }
 
-    /// tex.web § 1113 `append_italic_correction`: a kern of the last character's italic
-    /// correction, nothing where the tail is no character or ligature.
+    /// tex.web §§ 1112, 1113 `append_italic_correction`: a kern of the last character's italic
+    /// correction, nothing where the tail is no character or ligature. In math it is a kern of 0.
     pub(super) fn italic_correction(&mut self) {
         crate::analysis::observe::close_overhang(self);
         self.material = MATERIAL | BOXED;
         self.end_word();
+        if self.mode.within(Modes::ANY_MATH) {
+            return self.append_item(Item::Kern(Some(0)));
+        }
         let Some(n) = *self.natural else { return };
         match n.tail[0] {
             Last::Char(Some((font, c))) => {
@@ -317,6 +320,8 @@ impl Machine<'_> {
                 // `\penalty`, `\kern` and `\vskip` append their own item, which sets the tail,
                 // and may read the one before (`\vskip-\lastskip`, § 1017).
                 | P::Typeset(crate::engine::builtins::Typeset::Number | crate::engine::builtins::Typeset::Dimen)
+                // `\lastbox` asks for the tail first
+                | P::Mode(ModeCmd::Box(BoxCmd::LastBox))
                 | P::Mode(ModeCmd::Vertical(crate::engine::builtins::Material::Glue | crate::engine::builtins::Material::Fil(_)))
             );
         if !quiet && !self.appends_nothing(p) {
@@ -326,6 +331,11 @@ impl Machine<'_> {
     }
 
     pub(crate) fn remove_item(&mut self, removed: Removed) {
+        if let (Removed::Glue, Some(Last::Glue(_, Some(g), _))) = (removed, self.natural.map(|n| n.tail[0]))
+            && super::lists::infinite_shrink(&g)
+        {
+            self.count_shrink(-1);
+        }
         if removed == Removed::Glue {
             self.taken_space = self.open_spaces.pop();
         }

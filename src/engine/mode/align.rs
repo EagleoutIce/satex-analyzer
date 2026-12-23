@@ -16,6 +16,14 @@ impl Machine<'_> {
             // tex.web § 1110: `\unhbox` and `\unvbox` empty the register; `copy` does not.
             Material::Unpackage { take } => {
                 let n = self.scan_box_number();
+                let fits = match n.map(|k| self.box_state(k)) {
+                    Some(BoxState::HBox) => Modes::ANY_HORIZONTAL,
+                    Some(BoxState::VBox) => Modes::ANY_VERTICAL,
+                    _ => self.mode,
+                };
+                if !self.mode.is_empty() && !self.mode.meets(fits) {
+                    return self.mode_error(span, "Incompatible list can't be unboxed".into());
+                }
                 let mut dims = self.box_dims(n);
                 let first = self.box_dim_slot(n, "first");
                 // A vbox gives back its list at its natural size (§ 1110), unknown where its size is not followed.
@@ -266,14 +274,19 @@ impl Machine<'_> {
             // etex.ch: `new_math(0, cur_chr)` where TeX--XeT is on (state
             // above zero); in math it is "Missing $" (tex.web § 1046).
             Material::LR => {
-                let sym = self.intern("TeXXeTstate");
-                match (self.mode.within(Modes::ANY_HORIZONTAL), self.env.value(sym)) {
-                    (true, Value::Int(s)) if s <= 0 => {}
-                    (true, Value::Int(_)) => self.append_item(Item::Node(10)),
-                    _ => self.append_item(Item::Unknown),
-                }
+                let on = self.mode.within(Modes::ANY_HORIZONTAL) && self.int_parameter("TeXXeTstate").is_some();
+                self.append_item(if on { Item::Node(10) } else { Item::Unknown });
             }
         }
+    }
+
+    /// etex.ch `eTeX_enabled`: whether `\beginL` or a relative is an error, as TeX--XeT is off.
+    pub(super) fn lr_disabled(&mut self, by: Sym, span: Span) -> bool {
+        let off = self.mode.within(Modes::ANY_HORIZONTAL) && self.int_parameter("TeXXeTstate").is_some_and(|s| s <= 0);
+        if off {
+            self.mode_error(span, format!("Improper \\{}", self.name(self.env.identity(by))));
+        }
+        off
     }
 
     /// tex.web § 645 `scan_spec`: `to` or `spread` and a dimension, or neither.
@@ -293,6 +306,14 @@ impl Machine<'_> {
     /// turned: vertical cells, columns. The preamble is read (§ 777), then `\everycr` and the
     /// first row follow (§ 785).
     pub(super) fn begin_align(&mut self, span: Span, vertical: bool) {
+        // tex.web § 776: a display holds nothing before it, else that is flushed.
+        if self.mode == Modes::DISPLAY_MATH
+            && let Some(n) = &mut *self.natural
+            && !matches!(n.tail[0], Last::Empty | Last::Unknown(_))
+        {
+            n.emptied();
+            self.mode_error(span, "Improper \\halign inside $$'s".into());
+        }
         let to = self.scan_spec();
         let cells = if vertical { Modes::INTERNAL_VERTICAL } else { Modes::RESTRICTED_HORIZONTAL };
         self.open_list(Some(group::ALIGN), cells, 0, span);
@@ -1094,7 +1115,8 @@ impl Machine<'_> {
                     let w = size(w, vrule.then_some(DEFAULT_RULE));
                     let h = size(h, (!vrule).then_some(DEFAULT_RULE));
                     let d = size(d, (!vrule).then_some(0));
-                    return self.leader_size([w, h, d]);
+                    self.leader_size([w, h, d]);
+                    return self.leader_glue();
                 }
                 _ => {
                     self.diagnose(Severity::Warning, "missing-box", span, "a <box> was supposed to be here".into());
@@ -1120,6 +1142,14 @@ impl Machine<'_> {
             // current list, and void where the tail is no box. The list
             // loses what it gives.
             BoxCmd::LastBox => {
+                if !self.mode.is_empty() && self.mode.within(Modes::ANY_MATH) || self.page_took_all() {
+                    let by = self.intern("lastbox");
+                    self.you_cant(by, span);
+                    return self.box_end(context, BoxState::Void, [Dim::ANY; 3]);
+                }
+                if self.mode.meets(Modes::VERTICAL) {
+                    self.main_tail = Last::UNKNOWN;
+                }
                 let tail = self.natural.map(|n| n.tail[0]);
                 let state = match tail {
                     Some(Last::Glue(..) | Last::Kern(_) | Last::Penalty(_) | Last::Char(_) | Last::Empty) => {

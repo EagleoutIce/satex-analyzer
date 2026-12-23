@@ -436,16 +436,17 @@ impl Machine<'_> {
         if level > 1 {
             return false;
         }
-        // On a join's unknown arm the stream may be closed: not certain TeX behavior.
-        let severity = if self.took_unknown_arm() { Severity::Imprecision } else { Severity::Warning };
-        self.diagnose(
-            severity,
-            "terminal-read-fatal",
-            span,
-            "*** (cannot \\read from terminal in nonstop modes)".into(),
-        );
-        self.halted = true;
+        let text = "*** (cannot \\read from terminal in nonstop modes)".into();
+        self.fatal_error("terminal-read-fatal", text, span);
         true
+    }
+
+    /// tex.web § 93: the run ends here.
+    pub(crate) fn fatal_error(&mut self, code: &'static str, message: String, span: Span) {
+        // On a join's unknown arm the state may differ (a stream closed): not certain TeX behavior.
+        let severity = if self.took_unknown_arm() { Severity::Imprecision } else { Severity::Warning };
+        self.diagnose(severity, code, span, message);
+        self.halted = true;
     }
 
     pub(crate) fn read_file_name(&mut self) -> String {

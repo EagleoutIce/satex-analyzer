@@ -23,9 +23,12 @@ has shrunk sticks out into the right margin, and TeX writes
 satex runs TeX's own line breaker (§§ 813-890) on the paragraph, so it
 reports exactly the lines TeX reports, at the user's line that ended the
 paragraph, by the same amount. It stays silent where any width, font or
-parameter is not known, where character protrusion or font expansion
-(microtype) is on, and where the paragraph may be set differently on
-another path.
+parameter is not known and where the paragraph may be set differently on
+another path. Where character protrusion or font expansion (microtype) is
+on, pdfTeX breaks the lines differently, and satex reports only a part of
+the paragraph without a breakpoint (a long word of a font that does not
+hyphenate) that is wider than the line however far its font shrinks and
+its ends hang into the margins: by at least the amount it names.
 
 Fix the text, not the measure: allow a hyphenation point in the long word
 (`\\-`, or `\\hyphenation{…}`), let the paragraph space out
@@ -110,6 +113,16 @@ fn overfull_line(report: &mut Report) {
             }
         };
         let hint = "allow a hyphenation point (`\\-`), set the paragraph in `sloppypar`, or rephrase it";
+        report.add(span, "overfull-line", message, Some(hint.to_string()));
+    }
+    for (span, o) in sure(report, Wide::Part) {
+        let message = format!(
+            "a line of the paragraph ending here is at least {} too wide for its {} line: a part of it has no \
+             breakpoint, and font expansion and margin kerning gain less",
+            render_dimen(o.excess),
+            render_dimen(o.target)
+        );
+        let hint = "allow a break in the long part (`\\-`, `\\allowbreak`, `\\url`), or rephrase it";
         report.add(span, "overfull-line", message, Some(hint.to_string()));
     }
 }

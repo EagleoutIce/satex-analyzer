@@ -474,9 +474,16 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-fn skip_space(s: &[u8]) -> &[u8] {
-    let n = s.iter().take_while(|c| c.is_ascii_whitespace()).count();
-    &s[n..]
+/// PDF 1.7 § 7.2.3: white space between tokens, a comment (`%` to the line's end) included.
+fn skip_space(mut s: &[u8]) -> &[u8] {
+    loop {
+        let n = s.iter().take_while(|c| c.is_ascii_whitespace()).count();
+        s = &s[n..];
+        match s.first() {
+            Some(b'%') => s = &s[s.iter().position(|c| matches!(c, b'\n' | b'\r')).unwrap_or(s.len())..],
+            _ => return s,
+        }
+    }
 }
 
 /// The numbers after each `key`, bracketed or one alone.
@@ -828,6 +835,19 @@ mod tests {
         assert_eq!((w, h), ((486.0f64 * 65781.76).round() as i64, (720.0f64 * 65781.76).round() as i64));
         let cropped = format!("{pdf} << /Type /Page /CropBox [0 0 100 100] >>");
         assert_eq!(super::page_box(cropped.as_bytes(), "crop", 1), None);
+    }
+
+    /// Intuition: a comment in a PDF is white space wherever it stands (PDF 1.7 § 7.2.3), and cairo writes
+    /// one into every page object (`/Type /Page % 1`). Bug pinned: the comment ended the page's dictionary
+    /// for the reader, so the page had no box and every picture drawn with Inkscape or cairo had an unknown
+    /// size (the licence logo of each acmart paper: a false "Division by 0" and a fork per size test).
+    #[test]
+    fn a_comment_in_a_page_object_is_white_space() {
+        let pdf = "%PDF-1.5\n2 0 obj\n<< /Type /Page % 1\n   /Parent 1 0 R\n   /MediaBox [ 0 0 90 31.5 ]\n>>\nendobj\n\
+                   1 0 obj\n<< /Type /Pages % the tree\n /Kids [ 2 0 R ]\n /Count 1\n>>\nendobj\n\
+                   7 0 obj\n<< /Type /Catalog\n /Pages 1 0 R\n>>\nendobj\ntrailer\n<< /Size 8 % all\n /Root 7 0 R >>\n";
+        let size = super::page_box(pdf.as_bytes(), "crop", 1);
+        assert_eq!(size, Some((super::bp_to_sp(90.0), super::bp_to_sp(31.5))));
     }
 
     /// Objects in an object stream written without spaces between tokens

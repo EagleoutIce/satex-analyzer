@@ -91,6 +91,18 @@ impl<'a> Machine<'a> {
         None
     }
 
+    /// An argument scan found no token. Where the text is run on its own, the argument goes on in
+    /// what follows it, which is not there: the call is dropped ([`Runaway::Ended`]) and counted,
+    /// so the run of the text knows it read past its end. Never an empty argument, with which a
+    /// recursion that walks to a delimiter would call itself for ever.
+    pub(super) fn list_ended(&mut self) {
+        let unread = |f: &&Frame| !matches!(f, Frame::Tokens { toks, pos, .. } if *pos >= toks.len());
+        if matches!(self.input.iter().rev().find(unread), Some(Frame::Boundary)) && self.runaway == Runaway::No {
+            self.runaway = Runaway::Ended;
+            self.scratch.lists_ended += 1;
+        }
+    }
+
     /// tex.web § 392/396: a non-`\long` macro may not take `\par` in an argument.
     /// TeX reports "Paragraph ended before … was complete" and abandons the call,
     /// so nothing is substituted and the tokens read are dropped. After an `\outer`
@@ -273,7 +285,10 @@ impl<'a> Machine<'a> {
 
     pub(super) fn read_argument(&mut self) -> Vec<Token> {
         match self.next_non_space() {
-            None => Vec::new(),
+            None => {
+                self.list_ended();
+                Vec::new()
+            }
             Some(t) if t.is_cat(Catcode::Begin) => {
                 self.note_shape(t.span, "{}");
 

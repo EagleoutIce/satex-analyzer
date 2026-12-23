@@ -240,6 +240,106 @@ impl Machine<'_> {
         out
     }
 
+    /// The recorded list of the segment of `n` ending here and where its first line starts
+    /// (§ 879), where the list is the one the segment's summary counts.
+    fn segment(&self, n: &Natural) -> Option<(Vec<Kp>, usize)> {
+        let items = self.kp_list(n.para.items?);
+        let start = if n.para.lines == (0, 0) { 0 } else { skip_discardable(&items, 0) };
+        let (w, h, d) = items[start..].iter().fold((0, 0, 0), |(w, h, d), k| {
+            let (kh, kd) = if let Kp::Box { h, d, .. } = k { (*h, *d) } else { (0, 0) };
+            (w + k.width(), h.max(kh), d.max(kd))
+        });
+        let summary = [n.along, n.height.at_least_zero(), n.depth.at_least_zero()].map(|x| x.known());
+        (summary == [Some(w), Some(h), Some(d)]).then_some((items, start))
+    }
+
+    /// pdfTeX with margin kerning or font expansion breaks lines satex does not follow. Each line
+    /// still holds whole every part of the list that has no breakpoint (§ 866), so the widest part
+    /// bounds a line from below: its characters and font kerns shrunk as far as `\pdffontexpand`
+    /// lets any font, a character hung into each margin as far as any `\lpcode` and `\rpcode`
+    /// of the list's, and nothing else on the line narrower than nothing. By how much that is
+    /// still wider than the line, with the line's width; `None` where it is not or is not known.
+    pub(crate) fn stuck_part(&mut self, n: &Natural) -> Option<(Scaled, Scaled)> {
+        let p = n.para;
+        // What moves or adds glue and kerns (`\pdfadjustinterwordglue`) is not in the list.
+        let spaced = ["pdfadjustinterwordglue", "pdfprependkern", "pdfappendkern"];
+        if p.lost
+            || p.rough
+            || self.breaks_plainly()
+            || !self.out.plugins.engine.has_pdftex()
+            || !spaced.iter().all(|s| self.int_parameter(s).is_some_and(|v| v <= 0))
+        {
+            return None;
+        }
+        let width = self.line_width().known()?;
+        let shrink = self.fixed_engine_int("fontexpand")?.clamp(0, 1000);
+        let (items, start) = self.segment(n)?;
+        let uchyph = self.int_parameter("uchyph")?;
+        let (items, _) = hyphenate(self, &items, start, uchyph)?;
+        // A glue at its least: with it nothing on a line is below zero wide.
+        let least = |w: Scaled, sh: Scaled, order: u8| (order == 0 || sh == 0).then_some(w - sh).filter(|l| *l >= 0);
+        let mut around = 0;
+        for (name, on_each) in [("leftskip", true), ("rightskip", true), ("parfillskip", false)] {
+            let g = self.glue_parameter(name)?;
+            around += least(g.width, g.shrink.amount, g.shrink.order)? * Scaled::from(on_each);
+        }
+        // A part: what shrinks with its font, and its negative kerns.
+        let (mut widest, mut part, mut chars) = (0, (0, 0), std::collections::BTreeSet::new());
+        // How many items a break before them takes away (§ 882), and whether a break sets
+        // characters the list does not name.
+        let (mut replaced, mut reset) = (0u8, false);
+        for (i, k) in items[start..].iter().enumerate() {
+            let gone = replaced > 0;
+            replaced = replaced.saturating_sub(1);
+            let ends = match *k {
+                Kp::Box { w: 0.., chr: Some(c), .. } => {
+                    chars.insert(c);
+                    false
+                }
+                // The paragraph's indent: an empty box hangs no character out.
+                Kp::Box { w: 0.., h: 0, d: 0, chr: None, .. } if i == 0 && p.lines == (0, 0) => false,
+                Kp::Kern { explicit: false, .. } | Kp::Whatsit | Kp::Mark(..) => false,
+                Kp::Kern { w: 0.., .. } | Kp::Penalty(_) => true,
+                Kp::Glue { w, sh, sho, .. } => {
+                    least(w, sh, sho)?;
+                    true
+                }
+                Kp::Disc(pre, r, post) => {
+                    (replaced, reset) = (r, reset || r > 0 || post.is_some());
+                    [pre, post].iter().flatten().all(|b| b.0 >= 0).then_some(true)?
+                }
+                _ => return None,
+            };
+            match k.width() {
+                _ if ends => {}
+                w @ 0.. if !gone => part.0 += w,
+                0.. => {}
+                w => part.1 += w,
+            }
+            if ends || i + 1 == items.len() - start {
+                let at_least = part.0 * (1000 - shrink) / 1000 + part.1;
+                // Below zero, it would make room for the others on its line.
+                (at_least >= 0).then_some(())?;
+                (widest, part) = (widest.max(at_least), (0, 0));
+            }
+        }
+        let mut hang = [0; 2];
+        let mut fonts = std::collections::BTreeSet::new();
+        for (font, c) in chars {
+            // A break in a word of the font sets its hyphen at the margin (§ 903).
+            let hyphen =
+                fonts.insert(font).then(|| self.hyphen_char(font)).flatten().and_then(|h| u32::try_from(h).ok());
+            let quad = self.font_dimen(font, 6)?.as_dimen().filter(|q| *q >= 0)?;
+            for c in [Some(c), hyphen].into_iter().flatten() {
+                let codes = if reset { [1000; 2] } else { self.margin_codes(font, c)? };
+                // pdfTeX `char_pw`: the code is thousandths of the quad, at most 1000, rounded.
+                hang = [0, 1].map(|side| hang[side].max(quad * codes[side].clamp(0, 1000) / 1000 + 1));
+            }
+        }
+        let excess = widest + around - hang[0] - hang[1] - width;
+        (excess > 0).then_some((excess, width))
+    }
+
     /// The lines the segment of `n` ending here breaks into, with the last line's fitness class,
     /// where all is known. `last`: at `\par` (§ 816), else at a forced break.
     pub(crate) fn break_lines(&mut self, n: &Natural, last: bool) -> Option<(Vec<Broken>, u8)> {
@@ -260,27 +360,18 @@ impl Machine<'_> {
         if breaks.last() != Some(&(at, params)) {
             breaks.push((at, params));
         }
-        let mut items = self.kp_list(p.items?);
+        p.items?;
         // § 826: reported once per paragraph; the break goes on with the shrink made finite.
-        let infinite = items.iter_mut().filter_map(|k| finite_shrink(k).then_some(())).count();
-        if (infinite > 0 || skips[0] || skips[1] || last && skips[2])
+        // Glue in the list is counted as it comes (`Machine::shrink_found`).
+        if (skips[0] || skips[1] || last && skips[2])
             && let Some((_, at)) = self.file_call
         {
             let message = "Infinite glue shrinkage found in a paragraph";
             self.diagnose(crate::analysis::facts::Severity::Warning, "infinite-shrinkage", at, message.into());
         }
+        let (mut items, start) = self.segment(n)?;
         let first = p.lines == (0, 0);
-        let start = if first { 0 } else { skip_discardable(&items, 0) };
-        // The summary must match the recorded list.
-        let (w, h, d) = items[start..].iter().fold((0, 0, 0), |(w, h, d), k| {
-            let (kh, kd) = if let Kp::Box { h, d, .. } = k { (*h, *d) } else { (0, 0) };
-            (w + k.width(), h.max(kh), d.max(kd))
-        });
-        if [n.along, n.height.at_least_zero(), n.depth.at_least_zero()].map(|x| x.known())
-            != [Some(w), Some(h), Some(d)]
-        {
-            return None;
-        }
+        items.iter_mut().for_each(|k| _ = finite_shrink(k));
         if p.fit == UNFIT && params.dem[1] != 0 {
             return None;
         }

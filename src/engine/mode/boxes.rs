@@ -44,8 +44,33 @@ impl Machine<'_> {
                 self.fetched.clear();
                 if state != BoxState::Void {
                     self.leader_size(dims.map(Some));
+                    self.leader_glue();
                 }
             }
+        }
+    }
+
+    /// tex.web § 1078: after a leaders box or rule comes glue along the list, else the leaders go.
+    pub(super) fn leader_glue(&mut self) {
+        let token = loop {
+            let Some(t) = self.next_nonblank_x_token() else { return };
+            if self.meaning_of(t) != Meaning::Primitive(Primitive::Relax) {
+                break t;
+            }
+        };
+        let along = match self.meaning_of(token) {
+            Meaning::Unknown => None,
+            Meaning::Primitive(Primitive::Mode(ModeCmd::Horizontal(Material::Glue | Material::Fil(_)))) => {
+                self.mode.test(Modes::ANY_VERTICAL).map(|v| !v)
+            }
+            Meaning::Primitive(Primitive::Mode(ModeCmd::Vertical(Material::Glue | Material::Fil(_)))) => {
+                self.mode.test(Modes::ANY_VERTICAL)
+            }
+            _ => Some(false),
+        };
+        self.unread(token);
+        if along == Some(false) && !self.mode.is_empty() {
+            self.mode_error(token.span, "Leaders not followed by proper glue".into());
         }
     }
 
@@ -241,6 +266,13 @@ impl Machine<'_> {
     /// (after a box, penalty, `\par`, or paragraph start). Only then is the
     /// page frozen.
     pub(crate) fn take_contributions(&mut self) {
+        // § 1004
+        if self.fixed_engine_int("page.shrink").is_some_and(|n| n > 0) {
+            self.set_engine("page.shrink", Value::Int(0), true);
+            let at = self.file_call.map_or_else(|| self.position_span(), |(_, at)| at);
+            let message = "Infinite glue shrinkage found on current page";
+            self.diagnose(Severity::Warning, "infinite-shrinkage", at, message.into());
+        }
         if self.fixed_engine_int("page.rule") != Some(0) {
             self.touch_page();
         }
@@ -499,6 +531,15 @@ impl Machine<'_> {
     }
 
     /// Whether the page builder has certainly not frozen the page (tex.web § 986).
+    /// tex.web §§ 1080, 1105: whether the page builder surely took all of the main vertical list,
+    /// so nothing can be taken off its end.
+    pub(crate) fn page_took_all(&mut self) -> bool {
+        self.mode == Modes::VERTICAL
+            && matches!(self.main_tail, Last::HBox(_) | Last::VBox | Last::Box | Last::Penalty(_))
+            && self.page_wait() == Some(None)
+            && self.fixed_engine_int("page.rule") == Some(0)
+    }
+
     pub(crate) fn page_empty(&self) -> bool {
         !self.page_touched
     }

@@ -108,3 +108,88 @@ fn plain_documents_agree_with_the_engine() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A plain TeX document's body and the first error pdfTeX raises in it, if any.
+const MODE_ERRORS: &[(&str, Option<&str>)] = &[
+    // an internal quantity stands only where a value is read (tex.web § 1048)
+    (r"x\par\lastpenalty", Some("You can't use `\\lastpenalty' in vertical mode")),
+    (r"$\badness$", Some("You can't use `\\badness' in math mode")),
+    (r"\count1=\lastpenalty", None),
+    // commands of other modes (§§ 1048, 1054, 1110, 1120, 1130, 1165, 776)
+    (r"x\par\/", Some("You can't use `\\/' in vertical mode")),
+    (r"\setbox1\vbox{\end}", Some("You can't use `\\end' in internal vertical mode")),
+    (r#"$\accent"7F a$"#, Some("Please use \\mathaccent for accents in math mode")),
+    (r"$\discretionary{a}{b}{c}$", Some("Illegal math \\discretionary")),
+    (r"$\discretionary{a}{b}{}$", None),
+    (r"$$\halign{#\cr a\cr}$$", None),
+    (r"$\halign{}$", Some("You can't use `\\halign' in math mode")),
+    (r"\setbox1\hbox{a}$\unhbox1$", Some("Incompatible list can't be unboxed")),
+    (r"\setbox1\vbox{a}x\unhbox1", Some("Incompatible list can't be unboxed")),
+    (r"$\unhbox1$", None),
+    (r"$a\over b\over c$", Some("Ambiguous; you need another { and }")),
+    (r"$$a\over{b\over c}$$", None),
+    // § 776: only an empty display takes an alignment
+    (r"A $$y\halign{#\cr a\cr}$$ B", Some("Improper \\halign inside $$'s")),
+    (r"A $${}\halign{#\cr a\cr}$$ B", Some("Improper \\halign inside $$'s")),
+    (r"A $$\kern1pt\halign{#\cr a\cr}$$ B", Some("Improper \\halign inside $$'s")),
+    (r"A $$\hbox{}\halign{#\cr a\cr}$$ B", Some("Improper \\halign inside $$'s")),
+    (r"A $$\penalty5\halign{#\cr a\cr}$$ B", Some("Improper \\halign inside $$'s")),
+    (r"A $$\relax\halign{#\cr a\cr}$$ B", None),
+    // the page builder took the list (§§ 1080, 1105), or something still waits for it
+    (r"x\par\unkern", Some("You can't use `\\unkern' in vertical mode")),
+    (r"x\par\setbox1\lastbox", Some("You can't use `\\lastbox' in vertical mode")),
+    (r"x\par\kern1pt\unkern", None),
+    // § 1078
+    (r"x\par\leaders\hrule\hskip1pt", Some("Leaders not followed by proper glue")),
+    (r"x\leaders\hrule\hfil y", None),
+    // infinite shrink in a line (§ 826) and on the page (§ 1004); `\par` removes a last glue (§ 816)
+    (r"x $y\hss$ z", Some("Infinite glue shrinkage found in a paragraph")),
+    (r"x\par\vss", Some("Infinite glue shrinkage found on current page")),
+    (r"x\par\vss\unskip", None),
+    (r"x\hss\par", None),
+    // TeX--XeT is off unless asked for
+    (r"x\beginL", Some("Improper \\beginL")),
+    (r"\TeXXeTstate=1 x\beginL a\endL", None),
+    // pdfTeX ends the run
+    (r"x\par\pdfstartlink user{/A}", Some("pdfTeX error (ext1): \\pdfstartlink cannot be used in vertical mode")),
+    (r"x\pdfendlink", Some("pdfTeX error (ext4): pdf_link_stack empty")),
+    (r"x\pdfstartlink user{/A}a\pdfendlink", None),
+    (r"\setbox1\hbox{\pdfendlink}x", None),
+    (r"x\pdfstartthread num 1", Some("pdfTeX error (ext4): \\pdfstartthread ended up in hlist")),
+    (r"\pdfstartthread num 1 x\par\pdfendthread", None),
+    (r"x\pdfsnaprefpoint\par\pdfsnapy 2pt plus 1pt\pdfsnapycomp5 \pdfspacefont{cmr10}", None),
+    // §§ 937, 1252
+    (r"\hyphenation{a1b}", Some("Not a letter")),
+    (r"\patterns{ab1c}", Some("Patterns can be loaded only by INITEX")),
+];
+
+/// Intuition: most of TeX's commands work in some modes only, and TeX says so and goes on. A silent run
+/// hides an error the build prints, and an error at a legal use sends the reader after nothing. Each row is
+/// what pdfTeX prints first.
+#[test]
+fn commands_are_errors_in_the_modes_the_engine_refuses() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("formats-plain-modes"));
+    let mut wrong = Vec::new();
+    for (body, expected) in MODE_ERRORS {
+        std::fs::write(dir.join("m.tex"), format!("{body}\n\\bye\n")).unwrap();
+        let out = crate::support::satex()
+            .current_dir(&dir)
+            .args(["lint", "--format", "json", "-f", "m.tex", "--set", "engine=pdftex"])
+            .output()
+            .expect("satex runs");
+        let findings: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        let errors: Vec<&str> =
+            findings.iter().filter(|f| f["severity"] == "error").filter_map(|f| f["message"].as_str()).collect();
+        let agrees = match expected {
+            Some(text) => errors.iter().any(|e| e.contains(text)),
+            None => errors.is_empty(),
+        };
+        if !agrees {
+            wrong.push(format!("{body}: pdfTeX says {expected:?}, satex {errors:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

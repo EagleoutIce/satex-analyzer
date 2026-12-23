@@ -14,8 +14,24 @@ impl Machine<'_> {
 
     pub(crate) fn obey(&mut self, p: Primitive, by: Sym, span: Span) {
         self.drop_prefixes(Some((p, by)), span);
+        let unlist = matches!(p, Primitive::Typeset(crate::engine::builtins::Typeset::Plain));
+        let taken = unlist && self.page_took_all();
+        // § 1105: `\unskip` takes waiting glue back before the page builder sees it (§ 1004).
+        if let (true, crate::engine::mode::Last::Glue(_, Some(g), _)) = (unlist, self.main_tail)
+            && self.mode == crate::engine::mode::Modes::VERTICAL
+            && crate::engine::mode::infinite_shrink(&g)
+            && self.name(self.env.identity(by)) == "unskip"
+            && let Some(n @ 1..) = self.fixed_engine_int("page.shrink")
+        {
+            self.set_engine("page.shrink", Value::Int(n - 1), true);
+        }
         self.forget_main_tail(p);
         self.align_peek(p, by);
+        if let Some(legal) = crate::engine::builtins::legal_modes(p)
+            && self.illegal_case(Token::new(Tok::Cs(by), span), by, legal)
+        {
+            return;
+        }
         if matches!(
             p,
             // `\unskip`, `\unkern`, `\unpenalty` only remove an item.
@@ -62,6 +78,10 @@ impl Machine<'_> {
                 "unkern" => crate::engine::mode::Removed::Kern,
                 _ => crate::engine::mode::Removed::Penalty,
             };
+            // § 1105: `\unskip` is an error only past glue, which is not followed.
+            if removed != crate::engine::mode::Removed::Glue && taken {
+                return self.you_cant(by, span);
+            }
             self.remove_item(removed);
         }
         self.scoped(p, span, |m| m.execute_command(p, by, span));
@@ -375,21 +395,6 @@ impl Machine<'_> {
             P::RegisterDef(kind) => self.register_def(by, span, kind),
             P::FontDef => self.font_def(by, span),
             P::Write => self.write_stream(span),
-            P::Expr(kind) => {
-                let value = self.scan_expr(kind, span);
-                let tokens = match value {
-                    Value::Num { quantity: crate::engine::value::Quantity::Int, num, .. } => self.digits_in(num, span),
-                    Value::Num { .. } => {
-                        vec![self.unknown_text(
-                            Unk::Class(TextClass::NUMBER.union(TextClass::LETTER), true, None, &[]),
-                            span,
-                        )]
-                    }
-                    Value::Unknown => vec![self.unknown_text(Unk::Any, span)],
-                    value => self.text_tokens(&value.render(), span),
-                };
-                self.unread_all(&tokens);
-            }
             P::OpenIn => self.open_in(by, span),
             P::CloseIn => {
                 let stream = self.scan_stream(by, Names::Stream, span);
@@ -469,7 +474,7 @@ impl Machine<'_> {
                     return;
                 }
                 match self.mode.within(crate::engine::mode::Modes::INTERNAL_VERTICAL) && !self.mode.is_empty() {
-                    true => self.certain_error("You can't use `\\end' in internal vertical mode", true, span),
+                    true => self.you_cant(by, span),
                     false => self.end_job(),
                 }
             }
@@ -478,7 +483,11 @@ impl Machine<'_> {
             P::Lua(op) => crate::plugins::lua::primitive(self, op, by, span),
             P::LuaCall { id, .. } => crate::plugins::lua::call(self, Some(id.into()), false, by, span),
             P::Accent => {
-                if !self.horizontal_material(Token::new(Tok::Cs(by), span)) {
+                if !self.mode.is_empty() && self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
+                    // tex.web § 1165: read as `\mathaccent`.
+                    self.mode_error(span, "Please use \\mathaccent for accents in math mode".into());
+                    self.accent_or_radical(true, span);
+                } else if !self.horizontal_material(Token::new(Tok::Cs(by), span)) {
                     let code = crate::analysis::observe::accent(self, span);
                     self.make_accent(code);
                 }
@@ -545,7 +554,8 @@ impl Machine<'_> {
                 }
             }
             P::Pdf(op) => crate::analysis::observe::pdf(self, op, by, span),
-            P::Relax | P::Typeset(_) => {}
+            // The first two are illegal in every mode ([`crate::engine::builtins::legal_modes`]).
+            P::LastItem(_) | P::Expr(_) | P::Relax | P::Typeset(_) => {}
             // LuaTeX's `\aligntab` is an `&` (§ 785).
             P::AlignTab => {
                 if !self.template_cell_end(Token::new(Tok::Cs(by), span), false) {
@@ -562,7 +572,6 @@ impl Machine<'_> {
             }
             P::GlueParameter { .. }
             | P::TokensParameter
-            | P::LastItem(_)
             | P::Special(_)
             | P::FontParam(_)
             | P::FontIdent(_)

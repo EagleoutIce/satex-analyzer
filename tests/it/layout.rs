@@ -10,10 +10,15 @@ const CODES: [&str; 3] = ["overfull-line", "overfull-box", "wider-than-line"];
 
 /// The layout findings of an article with `body`.
 fn records(name: &str, body: &str) -> Vec<Record> {
+    records_with(name, "", body)
+}
+
+/// [`records`] with `preamble` on the line of the packages.
+fn records_with(name: &str, preamble: &str, body: &str) -> Vec<Record> {
     let directory = crate::support::tmp_root().join("satex-layout").join(format!("{name}-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let document = format!(
-        "\\documentclass{{article}}\n\\usepackage{{graphicx}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        "\\documentclass{{article}}\n\\usepackage{{graphicx}}{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
     );
     let main = directory.join("main.tex");
     std::fs::write(&main, &document).unwrap();
@@ -195,4 +200,30 @@ fn a_too_wide_picture_gets_linewidth() {
         let pic = turned.iter().find(|r| r["code"] == "wider-than-line").expect("reported");
         assert!(pic.get("edits").is_none(), "{options}: {pic:?}");
     }
+}
+
+/// Intuition: with microtype pdfTeX breaks lines its own way, which satex does not follow, but no
+/// way of breaking splits a word that has no breakpoint. A typewriter word wider than the line
+/// stays too wide however far font expansion shrinks it (`\pdffontexpand`, 2% here) and its ends
+/// hang into the margins (`\lpcode`, `\rpcode`): at least that much is reported (pdflatex:
+/// 374.55951pt too wide, the words before it being on the line too). Bug pinned: any margin
+/// kerning or expansion silenced every overfull line. A word that fits a line of its own proves
+/// nothing, and neither does a paragraph without microtype, which is reported exactly.
+#[test]
+fn a_word_wider_than_the_line_is_overfull_under_microtype_too() {
+    if !installed() {
+        return;
+    }
+    let word = "averyveryverylongidentifierwithoutanybreakpointsinsideofitthatgoesonandonandonpastthemargin";
+    let body = format!("Some words of ordinary text and then a long identifier\n\\texttt{{{word}}} follows.\n");
+    let wide = records_with("stuck", "\\usepackage{microtype}", &body);
+    let [one] = &wide[..] else { panic!("{wide:?}") };
+    let message = one["message"].as_str().unwrap();
+    assert!(one["code"] == "overfull-line" && message.contains("is at least "), "{message}");
+    // 91 characters of 5.24998pt, 2% narrower, less what hangs out, on a 345pt line: about 123pt.
+    let least: f64 = message.split("at least ").nth(1).and_then(|m| m.split("pt").next()).unwrap().parse().unwrap();
+    assert!((90.0..374.55951).contains(&least), "{message}");
+    let short = "Some words and \\texttt{averyveryverylongidentifierwithoutanybreakpoints} follows.\n";
+    assert!(records_with("fits", "\\usepackage{microtype}", short).is_empty());
+    assert_eq!(found("exact", &body).len(), 1, "without microtype the line is reported exactly");
 }

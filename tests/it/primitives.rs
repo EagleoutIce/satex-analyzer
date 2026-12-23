@@ -632,11 +632,19 @@ fn facts(engine: Engine) -> Vec<Fact> {
 }
 
 /// Names satex registers that the TeX Live 2023 engines lack: TeX Live 2025
-/// added them, and satex targets the newer engines.
+/// added them, and satex targets the newer engines. pdfTeX's grid snapping and fake space font the
+/// Debian build measured lacks, and TeX Live 2025 and 2026 have.
 fn newer_than_the_facts(engine: Engine) -> &'static [&'static str] {
     match engine {
         Engine::Tex => &[],
-        Engine::PdfTeX => &["ignoreprimitiveerror", "pdfptexuseunderscore"],
+        Engine::PdfTeX => &[
+            "ignoreprimitiveerror",
+            "pdfptexuseunderscore",
+            "pdfsnaprefpoint",
+            "pdfsnapy",
+            "pdfsnapycomp",
+            "pdfspacefont",
+        ],
         Engine::XeTeX => &["ignoreprimitiveerror"],
         Engine::LuaTeX => &["ignoreprimitiveerror", "mathemptydisplaymode"],
     }

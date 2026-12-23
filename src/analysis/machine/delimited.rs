@@ -503,6 +503,7 @@ impl<'a> Machine<'a> {
         self.probe_wants(&out, delimiter, crate::analysis::probe::Want::Until);
         // A file that ended the scan has consumed them (tex.web § 396).
         if self.runaway == Runaway::No {
+            self.list_ended();
             self.unread_all(&out);
         }
         Vec::new()

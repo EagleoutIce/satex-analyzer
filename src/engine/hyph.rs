@@ -68,6 +68,11 @@ impl Machine<'_> {
                     c
                 }
                 Tok::Chr(c, Catcode::Letter | Catcode::Other) => match self.char_code_known(CodeTable::Lower, c) {
+                    // § 937: skipped. LuaTeX takes any character.
+                    Some(0) if !patterns && !self.out.plugins.engine.has_luatex() => {
+                        self.mode_error(t.span, "Not a letter".into());
+                        continue;
+                    }
                     Some(lc) if lc > 0 => char::from_u32(lc as u32).unwrap_or(crate::engine::tex::UNKNOWN_CHAR),
                     _ => crate::engine::tex::UNKNOWN_CHAR,
                 },

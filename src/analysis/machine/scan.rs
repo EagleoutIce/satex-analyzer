@@ -180,7 +180,9 @@ impl<'a> Machine<'a> {
                 | crate::engine::builtins::Syntax::Limits
                 | crate::engine::builtins::Syntax::Fraction { .. }
                 | crate::engine::builtins::Syntax::UMath(_)
-                | crate::engine::builtins::Syntax::Deferred,
+                | crate::engine::builtins::Syntax::Deferred
+                // tex.web § 1112: `\/` in math is a kern of 0.
+                | crate::engine::builtins::Syntax::ItalicCorrection,
             )) => true,
             // Glue, kerns, `\mskip` and `\mkern` are no atoms: `append_item` adds their width (tex.web §§ 732, 761).
             // A penalty has no width (§ 730). `\unskip`, `\unkern` and `\unpenalty` take an item away (or nothing),
@@ -217,6 +219,11 @@ impl<'a> Machine<'a> {
             // other unpacking in math loses the size where it runs (§ 1110).
             Meaning::Primitive(P::Mode(crate::engine::builtins::ModeCmd::Horizontal(
                 crate::engine::builtins::Material::Unpackage { .. },
+            ))) => true,
+            // An `\halign` in a display is no atom: `begin_align` asks what the list holds before it and
+            // starts its own (tex.web §§ 774-776, 1130).
+            Meaning::Primitive(P::Mode(crate::engine::builtins::ModeCmd::Vertical(
+                crate::engine::builtins::Material::Align,
             ))) => true,
             // A rule's size, which `append_item` adds (tex.web § 730).
             Meaning::Primitive(P::Mode(crate::engine::builtins::ModeCmd::Horizontal(
@@ -867,7 +874,8 @@ impl<'a> Machine<'a> {
     /// parting paths: unknown text where it reads past its end.
     fn expand_member(&mut self, text: Rc<[Token]>) -> Vec<Token> {
         let Some(at) = text.first().map(|t| t.span) else { return Vec::new() };
-        let gaps = self.gaps_raised;
+        let gaps = (self.gaps_raised, self.scratch.lists_ended);
+        let outer = std::mem::replace(&mut self.scratch.member, true);
         self.input.push(Frame::Boundary);
         let base = self.input.len();
         self.push_tokens(text);
@@ -885,7 +893,8 @@ impl<'a> Machine<'a> {
         while self.input.len() >= base {
             self.pop_frame();
         }
-        if self.gaps_raised != gaps {
+        self.scratch.member = outer;
+        if (self.gaps_raised, self.scratch.lists_ended) != gaps {
             return vec![self.unknown_text(Unk::Any, at)];
         }
         out

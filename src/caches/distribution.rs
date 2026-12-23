@@ -772,6 +772,19 @@ fn kpse_roots(locator: &str, cache: Option<&Path>, env: &[(String, String)]) -> 
 /// that change between releases (`\pdftexrevision`, `\XeTeXrevision`,
 /// LuaTeX's math modes). `None` without that engine on `PATH`.
 pub fn engine_banner(program: &'static str) -> Option<String> {
+    engine_says(program)?.lines().next().map(str::to_string)
+}
+
+/// `\pdftexbanner` (pdftex.web `pdftex_banner`): pdfTeX's release and its kpathsea's, as `pdftex --version`
+/// prints them on its first two lines.
+pub fn pdftex_banner() -> Option<String> {
+    let said = engine_says("pdftex")?;
+    let (release, library) = said.split_once('\n')?;
+    Some(format!("This is pdfTeX, Version {} {}", release.strip_prefix("pdfTeX ")?, library.lines().next()?))
+}
+
+/// What `program --version` prints, asked once per process.
+fn engine_says(program: &'static str) -> Option<String> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static BANNERS: OnceLock<Mutex<HashMap<&'static str, Option<String>>>> = OnceLock::new();
@@ -786,7 +799,7 @@ pub fn engine_banner(program: &'static str) -> Option<String> {
                 .stderr(std::process::Stdio::null())
                 .output()
                 .ok()?;
-            String::from_utf8_lossy(&output.stdout).lines().next().map(str::to_string)
+            Some(String::from_utf8_lossy(&output.stdout).into_owned()).filter(|said| !said.is_empty())
         })
         .clone()
 }

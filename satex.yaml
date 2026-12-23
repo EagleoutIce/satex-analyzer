@@ -1646,6 +1646,9 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   loop_watch_after: 1000  # how many steps a lone path on known values may run while no source is read before the loop checks watch it. 0 = always
     #! affects: speed
     #! example: a `\loop` over known counters runs unwatched, and `\def\a{\a}\a` is ended after 1000 steps
+  name_spellings: 100  # how many names a `\csname` over unknown digits is looked up as one by one before it is one of the names around the digits
+    #! affects: precision, speed
+    #! example: `\csname c@\the\count0\endcsname` with a five-digit unknown number is one of the `c@…` names, not 100000 lookups
   meaning_set: 8  # how many possible meanings a name keeps after branches merge before it becomes unknown
     #! affects: precision, speed
     #! example: `\x` defined in 3 branches keeps all 3 meanings

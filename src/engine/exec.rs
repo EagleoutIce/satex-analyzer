@@ -696,15 +696,23 @@ fn reach(params: &ParameterText, get: &mut impl FnMut(usize) -> Option<Token>) -
 }
 
 /// The names a name with unknown number characters may be: each such character one it may equal ([`crate::engine::tex::unknown_number_chars`]).
-/// A `\csname` over it looks them up, a definition through it reaches them.
-pub(crate) fn number_spellings(name: &str) -> Vec<String> {
+/// A `\csname` over it looks them up, a definition through it reaches them. `None` past `most` names
+/// (`limits.name_spellings`): the name is then one of its family, the names around its unknown part.
+pub(crate) fn number_spellings(name: &str, most: usize) -> Option<Vec<String>> {
+    let options = |c: char| crate::engine::tex::unknown_number_chars(c);
+    let count = name.chars().filter_map(options).try_fold(1usize, |n, cs| n.checked_mul(cs.len()))?;
     let mut candidates = vec![String::new()];
-    for c in name.chars() {
-        let options: Vec<char> = crate::engine::tex::unknown_number_chars(c).map_or(vec![c], |cs| cs.chars().collect());
-        candidates =
-            candidates.iter().flat_map(|p| options.iter().map(move |o| format!("{p}{o}"))).take(10_000).collect();
+    for c in name.chars().filter(|_| count <= most) {
+        let options: Vec<char> = options(c).map_or(vec![c], |cs| cs.chars().collect());
+        candidates = candidates.iter().flat_map(|p| options.iter().map(move |o| format!("{p}{o}"))).collect();
     }
-    candidates
+    (count <= most).then_some(candidates)
+}
+
+/// The known text before the first and after the last unknown character of a name.
+pub(crate) fn around_unknown(name: &str) -> Option<(&str, &str)> {
+    let (prefix, rest) = name.split_once(crate::engine::tex::is_unknown_char)?;
+    Some((prefix, rest.rsplit_once(crate::engine::tex::is_unknown_char).map_or(rest, |(_, s)| s)))
 }
 
 // The methods of this impl, by what they do.

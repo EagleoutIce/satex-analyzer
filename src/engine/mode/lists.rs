@@ -2,7 +2,23 @@
 
 use super::*;
 
+/// tex.web §§ 826, 1004: an infinite shrink component, an error in a paragraph or on a page.
+pub(crate) fn infinite_shrink(g: &GlueHull) -> bool {
+    g.glue().is_some_and(|g| g.shrink.order > 0 && g.shrink.amount != 0)
+}
+
 impl Machine<'_> {
+    /// tex.web § 826: glue of infinite shrink in the paragraph's own list, or at the top of a formula in it, which
+    /// `line_break` meets (`par.shrink` counts them).
+    pub(super) fn count_shrink(&mut self, by: i64) {
+        let top = self.mode == Modes::HORIZONTAL
+            || self.mode == Modes::MATH
+                && self.env.nest().is_some_and(|n| n.code == Some(group::MATH_SHIFT) && n.mode == Modes::HORIZONTAL);
+        if top && let Some(n) = self.fixed_engine_int("par.shrink") {
+            self.set_engine("par.shrink", Value::Int((n + by).max(0)), true);
+        }
+    }
+
     /// Adds an item to the current list (tex.web §§ 651-656 `hpack`, 669-670 `vpack`).
     pub(crate) fn append_item(&mut self, item: Item) {
         // § 796: a cell's marks and insertions move out after its row.
@@ -18,6 +34,9 @@ impl Machine<'_> {
             _ => {}
         }
         let fresh = self.page_empty();
+        if matches!(item, Item::Glue(_, Some(g)) if infinite_shrink(&g)) {
+            self.count_shrink(1);
+        }
         // Glue or a kern after a paragraph on the page's list: marks and writes may come between.
         if self.mode.meets(Modes::ANY_VERTICAL) && matches!(item, Item::Glue(..) | Item::Kern(_)) {
             self.par_kept = false;
@@ -39,6 +58,11 @@ impl Machine<'_> {
         if self.mode.meets(Modes::VERTICAL) {
             self.page_so_far_moved(false);
             self.contribute(&item);
+            // § 1004: waits for the page builder, which drops it on an empty page.
+            if matches!(item, Item::Glue(_, Some(g)) if infinite_shrink(&g)) && self.mode == Modes::VERTICAL && !fresh {
+                let waiting = self.fixed_engine_int("page.shrink").unwrap_or(0);
+                self.set_engine("page.shrink", Value::Int(waiting + 1), true);
+            }
             self.main_tail = match (self.mode == Modes::VERTICAL, &item) {
                 (false, _) | (_, Item::Unknown | Item::Glue(_, None)) => Last::UNKNOWN,
                 (_, Item::Glue(w, spec)) => Last::Glue(*w, *spec, false),
@@ -143,16 +167,11 @@ impl Machine<'_> {
             };
             let italic = self.prev_italic(n.math_prev);
             n.along = n.along.extended_by(italic);
-            // Glue in a formula is no breakpoint (tex.web § 866). Math-unit or stretchy glue is not followed.
+            // Glue in a formula is no breakpoint (tex.web § 866). Math-unit glue is not followed.
             let mut items = self.math_penalty(&mut n, None);
             match (&item, w.known()) {
-                (Item::Glue(_, spec), Some(w))
-                    if spec.and_then(|g| g.glue()).is_some_and(|g| g.stretch.amount == 0 && g.shrink.amount == 0) =>
-                {
-                    items.extend([
-                        crate::engine::linebreak::Kp::Penalty(10000),
-                        crate::engine::linebreak::Kp::Glue { w, st: 0, sto: 0, sh: 0, sho: 0 },
-                    ]);
+                (Item::Glue(_, Some(g)), Some(_)) if let Some(g) = g.glue() => {
+                    items.extend([crate::engine::linebreak::Kp::Penalty(10000), crate::engine::linebreak::Kp::glue(g)]);
                 }
                 (Item::Kern(_), Some(w)) => items.push(crate::engine::linebreak::Kp::Kern { w, explicit: true }),
                 _ => Self::math_lost(&mut n),
@@ -610,12 +629,12 @@ impl Machine<'_> {
             // Commands append no size, except math material and images or forms placed as boxes
             // (tex.web § 1058; pdfTeX, XeTeX and LuaTeX manuals).
             Primitive::Command(Syntax::Fraction { .. }) if self.mode.within(Modes::ANY_MATH) => {
-                return self.math_fraction(by);
+                return self.math_fraction(by, at);
             }
             Primitive::Command(Syntax::UMath(crate::engine::builtins::UMath::Skewed { .. }))
                 if self.mode.within(Modes::ANY_MATH) =>
             {
-                return self.math_fraction(by);
+                return self.math_fraction(by, at);
             }
             // They append what they build once it is read.
             Primitive::Command(

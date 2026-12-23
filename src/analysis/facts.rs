@@ -387,13 +387,15 @@ pub struct Spot {
     pub certain: bool,
 }
 
-/// What was too wide: a paragraph's line, an `\hbox to`, or a box or rule
-/// set in a paragraph that is wider than its lines.
+/// What was too wide: a paragraph's line, an `\hbox to`, a box or rule
+/// set in a paragraph that is wider than its lines, or a part of a paragraph
+/// without a breakpoint, by at least the excess, where the lines are not followed.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Wide {
     Line,
     Box,
     Content,
+    Part,
 }
 
 /// The visits to one place, merged: the most that an exact visit with all

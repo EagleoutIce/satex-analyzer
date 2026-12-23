@@ -212,6 +212,8 @@ impl<'a> Machine<'a> {
             }
             Whatsit::Open(stream, name) => self.open_or_close(stream.filter(|_| !maybe), Some(name)),
             Whatsit::Close(stream) => self.open_or_close(stream.filter(|_| !maybe), None),
+            Whatsit::Fatal(message, span) if !maybe => self.fatal_error("illegal-in-mode", message.clone(), *span),
+            Whatsit::Fatal(..) => {}
             Whatsit::Lost(held) => {
                 held.iter().for_each(|w| self.run_whatsit(w, true));
                 self.write_output(None, "");

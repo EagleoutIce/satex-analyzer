@@ -2243,6 +2243,12 @@ impl Machine<'_> {
         self.font_entry_value(FontParam::CharCode(0), font, &format!("lpcode.{c}"))?.as_int()
     }
 
+    /// `\lpcode⟨font⟩⟨c⟩` and `\rpcode⟨font⟩⟨c⟩`.
+    pub(crate) fn margin_codes(&mut self, font: u32, c: u32) -> Option<[i64; 2]> {
+        let mut code = |name| self.font_entry_value(FontParam::CharCode(0), font, &format!("{name}.{c}"))?.as_int();
+        Some([code("lpcode")?, code("rpcode")?])
+    }
+
     fn font_entry_value(&mut self, param: FontParam, font: u32, field: &str) -> Option<Value> {
         let stored = self.font_field(font, Key::Text(field));
         if !matches!(stored, Value::Unknown) {
@@ -2425,9 +2431,6 @@ impl Machine<'_> {
                 }
                 self.assign_value(by, Value::Toks(Rc::from(toks)), span);
             }
-            // "You can't use `\lastpenalty' in vertical mode": a last item
-            // is only ever read.
-            Primitive::LastItem(_) => {}
             Primitive::Special(special) => self.assign_special(special, by, span),
             Primitive::FontParam(param) => self.assign_font_param(param, by),
             // tex.web § 1217: selecting a font is a local assignment.
@@ -2445,6 +2448,67 @@ impl Machine<'_> {
         }
     }
 
+    /// tex.web §§ 1163, 1165: `\radical`, or an accent in math, and the operand it waits for.
+    pub(crate) fn accent_or_radical(&mut self, accent: bool, span: Span) {
+        if !accent && self.out.plugins.engine.has_luatex() {
+            self.scan_keywords(&["width"], &["left", "middle", "right"], &[]);
+        }
+        let code = self.scan_named(if accent { Names::MathChar } else { Names::Delimiter }, span);
+        if self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
+            self.math_accent(code, accent);
+        }
+        self.await_math_operand(span);
+    }
+
+    /// pdftex.web: links are errors in vertical mode at once. At the shipout an end needs its start, and a
+    /// thread stands in no line. `pdf.links` and `pdf.threads` hold how many surely started, unknown past
+    /// one in a box, which may not ship or ship twice. Whether the run ends here.
+    fn pdf_nesting(&mut self, by: Sym, span: Span) -> bool {
+        use crate::engine::mode::Modes;
+        let name = self.name(self.env.identity(by)).to_string();
+        let (link, start) = (name.ends_with("link"), name.contains("start"));
+        if !link && !start && !name.contains("end") || self.mode.is_empty() {
+            return false;
+        }
+        if link && self.mode.within(Modes::ANY_VERTICAL) {
+            let text = format!("pdfTeX error (ext1): \\{name} cannot be used in vertical mode");
+            self.fatal_error("illegal-in-mode", text, span);
+            return true;
+        }
+        let (paged, key) = (self.on_page(), if link { "pdf.links" } else { "pdf.threads" });
+        let open = self.fixed_engine_int(key);
+        let fault = match (link, start, open) {
+            (false, ..) if !self.mode.meets(Modes::ANY_VERTICAL) => Some(format!("\\{name} ended up in hlist")),
+            (false, false, Some(0)) => {
+                Some(format!("\\{name} ended up in different nesting level than \\pdfstartthread"))
+            }
+            (true, false, Some(0)) => Some(format!("pdf_link_stack empty, \\{name} used without \\pdfstartlink?")),
+            _ => None,
+        };
+        match fault {
+            Some(text) if paged => self.defer(Whatsit::Fatal(format!("pdfTeX error (ext4): {text}"), span)),
+            _ if start => {
+                let count = open.filter(|_| paged).map_or(Value::Unknown, |n| Value::Int(n + 1));
+                self.set_engine(key, count, true);
+            }
+            _ if link
+                && paged
+                && let Some(n) = open =>
+            {
+                self.set_engine(key, Value::Int(n - 1), true)
+            }
+            _ => {}
+        }
+        false
+    }
+
+    /// Whether what is set here surely goes to a page: a paragraph, its formulas or the main vertical list.
+    fn on_page(&self) -> bool {
+        use crate::engine::mode::group;
+        let flat = [group::SIMPLE, group::SEMI_SIMPLE, group::MATH, group::MATH_SHIFT, group::MATH_LEFT];
+        self.env.nests().flatten().all(|n| n.code.is_some_and(|c| flat.contains(&c))) && self.mode.is_known()
+    }
+
     pub(crate) fn obey_command(&mut self, syntax: Syntax, by: Sym, span: Span) {
         match syntax {
             // tex.web § 1158: `\underline` and `\overline` take an operand.
@@ -2453,6 +2517,9 @@ impl Machine<'_> {
             }
             Syntax::Whatsit if self.text_pose.is_some() && self.name(self.env.identity(by)) == "pdfrestore" => {
                 self.text_pose = None;
+            }
+            Syntax::Whatsit if matches!(self.name(self.env.identity(by)), "pdfendlink" | "pdfendthread") => {
+                self.pdf_nesting(by, span);
             }
             Syntax::Nothing | Syntax::Whatsit | Syntax::NonScript | Syntax::Show | Syntax::ItalicCorrection => {}
             Syntax::CombineToks(how) => self.combine_toks(how, span),
@@ -2529,15 +2596,7 @@ impl Machine<'_> {
             }
             // tex.web §§ 1163, 1165: a radical and an accent take an operand after their code.
             Syntax::Number if matches!(self.name(self.env.identity(by)), "mathaccent" | "radical") => {
-                let accent = self.name(self.env.identity(by)) == "mathaccent";
-                if !accent && self.out.plugins.engine.has_luatex() {
-                    self.scan_keywords(&["width"], &["left", "middle", "right"], &[]);
-                }
-                let code = self.scan_named(if accent { Names::MathChar } else { Names::Delimiter }, span);
-                if self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
-                    self.math_accent(code, accent);
-                }
-                self.await_math_operand(span);
+                self.accent_or_radical(self.name(self.env.identity(by)) == "mathaccent", span);
             }
             Syntax::Number if self.name(self.env.identity(by)) == "showbox" => {
                 self.scan_named(Names::Register, span);
@@ -2545,13 +2604,14 @@ impl Machine<'_> {
             Syntax::Number => {
                 self.scan_int();
             }
-            Syntax::SetLanguage if self.mode.meets(crate::engine::mode::Modes::ANY_HORIZONTAL) => {
+            Syntax::SetLanguage => {
                 self.scan_int();
             }
-            // tex.web § 1377: `report_illegal_case` scans nothing.
-            Syntax::SetLanguage => {}
             Syntax::Dimen => {
                 self.scan_dimen();
+            }
+            Syntax::Glue => {
+                self.scan_glue(false);
             }
             Syntax::Fraction { delims, dimen } => {
                 let luatex = self.out.plugins.engine.has_luatex();
@@ -2578,7 +2638,10 @@ impl Machine<'_> {
                 let text = self.read_general_text();
                 let name = self.name(by);
                 let patterns = name == "patterns";
-                if patterns || name == "hyphenation" {
+                // tex.web § 1252: only INITEX loads patterns.
+                if patterns && !self.reading_format() && !self.out.plugins.engine.has_luatex() {
+                    self.mode_error(span, "Patterns can be loaded only by INITEX".into());
+                } else if patterns || name == "hyphenation" {
                     self.store_hyphenation(patterns, &text);
                 }
                 if self.name(self.env.identity(by)) == "pdfsetmatrix" {
@@ -2797,10 +2860,14 @@ impl Machine<'_> {
             }
             Syntax::FontExpand => {
                 self.scan_font_ident();
-                self.scan_int();
-                self.scan_int();
-                self.scan_int();
+                let [_, shrink, _] = [(); 3].map(|()| self.scan_int());
                 self.scan_keyword("autoexpand");
+                // The most any font's characters shrink, in thousandths: a line's least width
+                // ([`Machine::stuck_part`]).
+                let most = shrink
+                    .zip(self.fixed_engine_int("fontexpand"))
+                    .map_or(Value::Unknown, |(s, m)| Value::Int(s.max(m)));
+                self.set_engine("fontexpand", most, true);
             }
             Syntax::ReadLine => self.read_line_verbatim(by, span),
             Syntax::PdfAnnot => {
@@ -2814,6 +2881,9 @@ impl Machine<'_> {
                 self.read_general_text();
             }
             Syntax::PdfStartLink => {
+                if self.pdf_nesting(by, span) {
+                    return;
+                }
                 self.scan_rule_spec();
                 self.scan_attr();
                 self.scan_action();
@@ -2846,6 +2916,7 @@ impl Machine<'_> {
                 self.read_general_text();
             }
             Syntax::PdfThread => {
+                self.pdf_nesting(by, span);
                 self.scan_rule_spec();
                 self.scan_attr();
                 self.scan_id();
@@ -3407,6 +3478,7 @@ impl Machine<'_> {
                 None
             }
             C::CreationDate => return self.creation_date(span),
+            C::PdftexBanner if let Some(banner) = crate::caches::distribution::pdftex_banner() => Some(banner),
             C::NormalDeviate | C::PdftexBanner => {
                 self.side_effects += 1;
                 None

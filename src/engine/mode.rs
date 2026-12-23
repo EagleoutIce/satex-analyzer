@@ -2468,5 +2468,6 @@ mod boxes;
 mod chars;
 mod groups;
 mod lists;
+pub(crate) use lists::infinite_shrink;
 mod math;
 mod paragraph;

@@ -592,7 +592,14 @@ impl Machine<'_> {
     /// tex.web § 1181 `math_fraction`: the list so far becomes the
     /// numerator and the list starts afresh, unless it holds a fraction
     /// already ("Ambiguous"). The fraction's size is not followed.
-    pub(super) fn math_fraction(&mut self, by: Sym) {
+    pub(super) fn math_fraction(&mut self, by: Sym, at: Span) {
+        // tex.web § 1183: the list's group holds `incompleat_noad`; a group in it has none yet.
+        let level = Value::Int(self.env.depth() as i64);
+        if self.engine_value("fraction") == level {
+            // not prose: TeX's own message
+            return self.mode_error(at, "Ambiguous; you need another { and }".into());
+        }
+        self.set_engine("fraction", level, false);
         let rule = match self.name(self.env.identity(by)) {
             "over" => Some(true),
             "atop" => Some(false),

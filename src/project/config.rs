@@ -281,6 +281,9 @@ pub struct Limits {
         /// call sites' loop checks watch it, then in windows of a share of the stretch. The checks
         /// only end a loop TeX never leaves, later. 0 watches always.
     pub loop_watch_after: u64 = 1_000,
+        /// How many names a `\csname` over unknown digits is looked up as, one by one (two digits spell
+        /// 100). Past them it is one of the names around the digits, whatever stands between.
+    pub name_spellings: u16 = 100 => precision,
         /// How many possible meanings a name keeps after branches merge. Past
         /// them its meaning is unknown.
     pub meaning_set: u16 = 8 => precision,

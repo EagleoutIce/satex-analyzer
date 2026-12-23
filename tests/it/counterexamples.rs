@@ -1355,20 +1355,36 @@ fn a_brace_inserted_where_a_scantokens_file_ends_is_read_on() {
     assert_eq!(body(&analysis, "R"), "O");
 }
 
-/// e-TeX `\scantokens` of text satex does not know (`\pdftexbanner`): it reads back as unknown text,
-/// as from a file the run wrote, and the known text around it is read as written. Pinned: the unknown
-/// token's name was printed and read back as letters, so the delimited macro after it "did not match
-/// its definition" (hyperxmp's `\hyxmp@remove@this`: a false certain error in every acmart document).
+/// e-TeX `\scantokens` of text satex does not know: it reads back as unknown text, as from a file the
+/// run wrote, and the known text around it is read as written. Two sources: `\pdftexbanner`, unknown
+/// only without a pdfTeX on `PATH`, and `\pdflastmatch` of an unknown group number, unknown everywhere.
+/// Pinned: the unknown token's name was printed and read back as letters, so the delimited macro after
+/// it "did not match its definition" (hyperxmp's `\hyxmp@remove@this`: a false certain error in every
+/// acmart document).
 #[test]
 fn scantokens_of_unknown_text_reads_it_back_as_unknown_text() {
-    let analysis = analyze(
-        r"\def\rem This is #1\relax{\gdef\R{[#1]}}\def\btp#1{{\scantokens{\rem#1\relax}}}
-\expandafter\btp\expandafter{\pdftexbanner}\def\S{end}",
-    );
-    assert_eq!(crate::support::broken_gaps(&analysis), Vec::<String>::new());
-    assert!(!crate::support::codes(&analysis).iter().any(|c| c == "raised-error"));
-    assert_eq!(body(&analysis, "S"), "end");
-    assert!(crate::support::maybe_defined(&analysis, "R") || crate::support::defined(&analysis, "R"));
+    for unknown in [r"\pdftexbanner", r"\pdflastmatch\pdfuniformdeviate 9 "] {
+        let analysis = analyze(&format!(
+            r"\def\rem This is #1\relax{{\gdef\R{{[#1]}}}}\def\btp#1{{{{\scantokens{{\rem#1\relax}}}}}}
+\expandafter\btp\expandafter{{{unknown}}}\def\S{{end}}"
+        ));
+        assert_eq!(crate::support::broken_gaps(&analysis), Vec::<String>::new(), "{unknown}");
+        assert!(!crate::support::codes(&analysis).iter().any(|c| c == "raised-error"), "{unknown}");
+        assert_eq!(body(&analysis, "S"), "end", "{unknown}");
+        assert!(crate::support::maybe_defined(&analysis, "R") || crate::support::defined(&analysis, "R"), "{unknown}");
+    }
+}
+
+/// Intuition: `\pdftexbanner` is fixed by the installed pdfTeX like `\pdftexrevision`, and `pdftex --version`
+/// prints its parts, so code that takes it apart (hyperxmp scans it back for the PDF producer) runs on known
+/// text. Bug pinned: the banner was unknown text, so every document loading hyperxmp (acmart) forked on
+/// scanning it back. Without a pdfTeX on `PATH` it stays unknown.
+#[test]
+fn the_banner_is_the_installed_pdftexs() {
+    let analysis = analyze(r"\edef\R{\pdftexbanner}");
+    if std::process::Command::new("pdftex").arg("--version").output().is_ok() {
+        assert!(body(&analysis, "R").starts_with("This is pdfTeX, Version 3."), "{}", body(&analysis, "R"));
+    }
 }
 
 /// pdftex.web `\pdfprimitive`: for a primitive that does not expand, its

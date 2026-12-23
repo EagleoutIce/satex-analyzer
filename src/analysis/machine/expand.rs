@@ -913,6 +913,18 @@ impl<'a> Machine<'a> {
                 .collect();
             watch.bound(sym, &arguments, &delimited);
         }
+        // A text run on its own ended in the arguments: no path of TeX's ends there, so none is refuted.
+        if self.runaway == Runaway::Ended {
+            (self.runaway, self.arm_assumed, self.approximated) = (Runaway::No, false, true);
+            if !self.scratch.member {
+                let message = format!(
+                    "the arguments of \\{} go on past the end of a text run on its own. The call is dropped",
+                    self.name(sym)
+                );
+                self.diagnose(Severity::Imprecision, "argument-ends-in-unknown", span, message);
+            }
+            return;
+        }
         // tex.web §§ 395-396: a runaway after a scan that took unknown text to hold no delimiter refutes
         // that arm (satex's own split). The other arm ended the argument in that text.
         if self.runaway != Runaway::No && std::mem::take(&mut self.arm_assumed) && self.may_refute(span) {
