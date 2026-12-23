@@ -806,7 +806,7 @@ fn printed_or_later(
     }
     let mut later = Later { chosen: wanted.iter().map(|p| p.name.clone()).collect(), asked };
     if !defer {
-        wanted.extend(resolve(analysis, &std::mem::take(&mut later), &mut notes));
+        wanted.extend(resolve(analysis, &std::mem::take(&mut later), &mut notes, &mut Vec::new()));
     }
     let mut loads = load_edits(analysis, doc, file, wanted, &[], &mut notes, &mut roots);
     for (cmd, list) in &libs {
@@ -820,16 +820,31 @@ fn printed_or_later(
     Ok(((edits, notes, roots), later))
 }
 
-/// The packages `later`'s names need beyond the chosen ones, from probe runs.
-fn resolve(analysis: &Analysis, later: &Later, notes: &mut Vec<String>) -> Vec<Package> {
+/// The packages `later`'s names need beyond the chosen ones, from probe runs. `fetch`: packages a probe found no file
+/// of (a bundle the playground has not fetched): their names stay unresolved until they are fetched and asked again.
+fn resolve(analysis: &Analysis, later: &Later, notes: &mut Vec<String>, fetch: &mut Vec<String>) -> Vec<Package> {
     // each name's usual provider loads beside the probed one (a table's call needs all)
     let usual: Vec<String> =
         later.asked.iter().filter_map(|(name, ..)| crate::linter::shared::provider(analysis, name)).collect();
     let (mut chosen, mut wanted) = (later.chosen.clone(), Vec::new());
     for (name, own, call) in &later.asked {
-        // a name defined while a loaded package's call runs (`\\node` in `tikzpicture`): no package of its own
-        if crate::linter::shared::defined_by(analysis, &chosen, name, call) {
-            continue;
+        // a name defined while a loaded package's call runs (`\\node` in `tikzpicture`): no package of its own. Where
+        // that package is untried, no guess: fetched, it is tried; a clock's cut leaves the name unchecked, said so
+        match crate::linter::shared::defined_by(analysis, &chosen, name, call) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(missing) if missing.is_empty() => {
+                notes.push(format!("whether \\{name} needs a package of its own was not checked: the probe was cut"));
+                continue;
+            }
+            Err(missing) => {
+                for p in missing {
+                    if !fetch.contains(&p) {
+                        fetch.push(p);
+                    }
+                }
+                continue;
+            }
         }
         // the package whose definition takes the call as written (graphicx for `[width=…]`)
         match crate::linter::shared::provider_for(analysis, name, call, &usual) {
@@ -844,19 +859,30 @@ fn resolve(analysis: &Analysis, later: &Later, notes: &mut Vec<String>) -> Vec<P
     wanted
 }
 
-/// The second request of a deferred write ([`Later`]): the loads its names need, over the text written.
+/// The second request of a deferred write ([`Later`]): the loads its names need, over the text written, and the
+/// packages to fetch before asking again (their probes found no file). While any is to fetch nothing loads: the
+/// loads chosen meanwhile would be guesses, and the next answer has them all. `can_fetch` false (a fetch failed):
+/// the loads the probes settled, and a note naming what stayed unchecked.
 pub fn loads_later(
     analysis: &Analysis,
     doc: &Text,
     file: Option<crate::engine::tex::FileId>,
     later: &Later,
-) -> Result<Printed, String> {
-    let (mut notes, mut roots) = (Vec::new(), Vec::new());
-    let wanted = resolve(analysis, later, &mut notes);
+    can_fetch: bool,
+) -> Result<(Printed, Vec<String>), String> {
+    let (mut notes, mut roots, mut fetch) = (Vec::new(), Vec::new(), Vec::new());
+    let wanted = resolve(analysis, later, &mut notes, &mut fetch);
+    if !fetch.is_empty() && can_fetch {
+        return Ok(((Vec::new(), notes, roots), fetch));
+    }
+    if !fetch.is_empty() {
+        notes.push(format!("{} could not be fetched: the packages its names need were not checked", fetch.join(", ")));
+        fetch.clear();
+    }
     let loads = load_edits(analysis, doc, file, wanted, &later.chosen, &mut notes, &mut roots);
     let (edits, more) = super::writing::clean(analysis, doc, file, merged(loads)?);
     notes.extend(more);
-    Ok((edits, notes, roots))
+    Ok(((edits, notes, roots), fetch))
 }
 
 /// The preamble loads of `wanted` (or `roots`), minus those another of them or of `beside` loads.
@@ -1033,8 +1059,8 @@ pub fn apply(
     // the second request of a deferred write: the loads its names need ([`Later`])
     if params["loads"].is_object() {
         let later: Later = serde_json::from_value(params["loads"].clone()).map_err(|e| e.to_string())?;
-        let (edits, notes, roots) = loads_later(analysis, doc, file, &later)?;
-        return Ok(json!({ "edits": lsp_edits(doc, edits), "notes": notes, "roots": roots }));
+        let ((edits, notes, roots), fetch) = loads_later(analysis, doc, file, &later, params["fetched"] != false)?;
+        return Ok(json!({ "edits": lsp_edits(doc, edits), "notes": notes, "roots": roots, "fetch": fetch }));
     }
     let nodes: Vec<Node> = serde_json::from_value(params["nodes"].clone()).map_err(|e| e.to_string())?;
     // `later`: text now, the loads probes choose in a second request

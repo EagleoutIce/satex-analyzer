@@ -636,6 +636,9 @@ struct Probed {
     /// in an order of preference wins over it, so the machine's load never changes a pick. Never kept.
     #[serde(skip)]
     timed: bool,
+    /// The package's own file was not there (a bundle not fetched yet): fetched, it can be tried. Never kept.
+    #[serde(skip)]
+    missing: bool,
     own: std::sync::Arc<HashSet<String>>,
     /// Every name the package's files defined during the run, in a group too.
     made: std::sync::Arc<HashSet<String>>,
@@ -651,9 +654,26 @@ pub(crate) fn missing_file(message: &str) -> Option<&str> {
 }
 
 /// Whether one of the packages `chosen` defines `name` while `call` runs (tikz's `\\node`, set only inside
-/// `tikzpicture`). No index lists it as an export, but the name is that package's.
-pub fn defined_by(analysis: &Analysis, chosen: &[String], name: &str, call: &str) -> bool {
-    chosen.iter().any(|p| probe(analysis, &[], p, call).made.contains(name))
+/// `tikzpicture`). No index lists it as an export, but the name is that package's. `Err`: not checked, as one of
+/// them is untried ([`Probed::absent`]), so it may define it; with the packages whose files were not there to
+/// load (the playground fetches them, then asks again), none where a clock stopped the probe.
+pub fn defined_by(analysis: &Analysis, chosen: &[String], name: &str, call: &str) -> Result<bool, Vec<String>> {
+    made_by(chosen.iter().map(|p| (p.as_str(), probe(analysis, &[], p, call))), name)
+}
+
+/// [`defined_by`] over the probes of the chosen packages, in order.
+fn made_by<'a>(probes: impl IntoIterator<Item = (&'a str, Probed)>, name: &str) -> Result<bool, Vec<String>> {
+    let (mut untried, mut missing) = (false, Vec::new());
+    for (package, run) in probes {
+        if run.made.contains(name) {
+            return Ok(true);
+        }
+        untried |= run.absent;
+        if run.missing {
+            missing.push(package.to_string());
+        }
+    }
+    if untried { Err(missing) } else { Ok(false) }
 }
 
 /// A document of the run's class that loads `with`, then `package`, and makes `call`, run once per
@@ -724,10 +744,17 @@ fn probe_run(analysis: &Analysis, with: &[String], package: &str, call: &str) ->
             run.stopped().then(|| hit.map_or("a limit".into(), |l| format!("limits.{} = {}", named(l.key), l.shown())));
         // One the clock stopped says how loaded the machine was: for this ask only, a later one runs it again.
         let timed = run.limits.iter().any(|l| l.key == "seconds");
-        let probed =
-            Probed { clean: clean && cut.is_none(), absent: absent || cut.is_some(), own, made: all, cut, timed };
-        // Nor does one stopped as unwanted say what the package does.
-        (probed, !timed && !crate::analysis::probe::unwanted())
+        let probed = Probed {
+            clean: clean && cut.is_none(),
+            absent: absent || cut.is_some(),
+            missing: absent,
+            own,
+            made: all,
+            cut,
+            timed,
+        };
+        // Nor does one stopped as unwanted say what the package does, nor one whose package was not there yet.
+        (probed, !timed && !absent && !crate::analysis::probe::unwanted())
     })
 }
 
@@ -1050,6 +1077,7 @@ mod probe_tests {
             clean,
             absent,
             timed,
+            missing: false,
             own: Default::default(),
             made: Default::default(),
             cut: timed.then(|| "limits.probe_seconds = 20".into()),
@@ -1066,6 +1094,27 @@ mod probe_tests {
             _ => probed(p == "amstex", false, false),
         };
         assert_eq!(super::pick(&packages, verdict, |_, _| false).as_deref(), Some("amstex"));
+    }
+
+    /// Intuition: a package whose probe never ran says nothing of the names its calls define. Pins the playground's
+    /// Insert ▸ Draw a figure loading pgflibraryplotmarks beside tikz for `\\node`: tikz not fetched yet, its probe
+    /// defined nothing, and the index's provider of `\\node` broke the picture, so no figure editor opened.
+    #[test]
+    fn an_untried_package_may_define_the_name() {
+        let probed = |absent: bool, made: &[&str]| super::Probed {
+            clean: !absent,
+            absent,
+            timed: false,
+            missing: absent,
+            own: Default::default(),
+            made: std::sync::Arc::new(made.iter().map(|m| m.to_string()).collect()),
+            cut: None,
+        };
+        assert_eq!(super::made_by([("tikz", probed(false, &["node"]))], "node"), Ok(true));
+        assert_eq!(super::made_by([("tikz", probed(false, &["path"]))], "node"), Ok(false));
+        assert_eq!(super::made_by([("tikz", probed(true, &[]))], "node"), Err(vec!["tikz".into()]), "fetch, then ask");
+        assert_eq!(super::made_by([("pgf", probed(true, &[])), ("tikz", probed(false, &["node"]))], "node"), Ok(true));
+        assert_eq!(super::made_by([], "node"), Ok(false), "no package chosen: the name needs its own");
     }
 
     fn probes() {

@@ -10136,10 +10136,17 @@
   /** Project files on their way (`arrive`), or null. var: a build may be asked for first. */
   var arriving = null;
   function pdfLater(target, later, h) {
-    const ask = async (n) => {
-      const v = version, r = await lsp('satex/dialogApply', { textDocument: { uri: target }, kind: 'snapshot', loads: later }).catch((e) => ({ notes: [String(e?.message ?? e)] }));
+    // `fetched`: false once a fetch the server asked for failed; it then loads what its probes settled and says what not
+    const ask = async (n, fetched = true) => {
+      const v = version, r = await lsp('satex/dialogApply', { textDocument: { uri: target }, kind: 'snapshot', loads: later, fetched }).catch((e) => ({ notes: [String(e?.message ?? e)] }));
       if (uri() !== target) return;
-      if (version !== v) return n ? ask(n - 1) : toast('The text changed meanwhile: the packages it needs were not loaded');
+      if (version !== v) return n ? ask(n - 1, fetched) : toast('The text changed meanwhile: the packages it needs were not loaded');
+      // packages whose probes found no file (not fetched yet, src/lsp/snapshot.rs loads_later): fetched, then asked again
+      if (r?.fetch?.length) {
+        const ids = wanted_(r.fetch);
+        const got = n && fetched && (!ids.length || await fetchPackages(ids));
+        return ask(n - 1, !!got && ids.length > 0);
+      }
       if (r?.edits?.length) { editor.apply(r.edits, { held: h }); rootLoads(r); push(); }
       if (r?.notes?.length) toast(r.notes.join('; '));
     };
