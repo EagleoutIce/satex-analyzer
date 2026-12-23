@@ -305,18 +305,14 @@ def esbuild():
 
 
 def script(name):
-    """A site script as the browser runs it: the `.js` file, or its `.ts` source transpiled by esbuild (types stripped, one IIFE).
-    One that imports another file of the site (season.ts) is bundled with it."""
+    """A site script as the browser runs it: the `.js` file, or its `.ts` source transpiled by esbuild (types stripped, one IIFE)."""
     ts = SITE / (Path(name).stem + ".ts")
-    src = ts if ts.is_file() else SITE / name
-    bundle = re.search(rb"^import [^\n]*'\./", src.read_bytes(), re.M)
-    if not ts.is_file() and not bundle:
-        return src.read_bytes()
+    if not ts.is_file():
+        return (SITE / name).read_bytes()
     tool = esbuild()
     if not tool:
-        sys.exit(f"esbuild is needed to transpile {src.name}")
-    how = [str(src), "--bundle"] if bundle else ["--loader=ts"]
-    return subprocess.run([tool, *how, "--format=iife", "--log-level=error"], input=None if bundle else src.read_bytes(), capture_output=True, check=True).stdout
+        sys.exit(f"esbuild is needed to transpile {ts.name}")
+    return subprocess.run([tool, "--loader=ts", "--format=iife", "--log-level=error"], input=ts.read_bytes(), capture_output=True, check=True).stdout
 
 
 def minify_js(code, name):

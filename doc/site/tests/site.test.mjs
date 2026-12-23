@@ -574,3 +574,24 @@ test('a failed lazy load is retried, a successful one kept', async () => {
   await load();
   assert.equal(calls, 2, 'the loaded value is kept');
 });
+
+// Christmas runs from December 1 to January 6 over the turn of the year, by the visitor's local date: one day off at
+// either end would show the penguins in November or drop them before Epiphany.
+test('Christmas season boundaries', () => {
+  const on = (y, m, d, h = 12) => self.siteChristmas(new Date(y, m - 1, d, h));
+  assert.equal(on(2026, 11, 30, 23), false);
+  assert.equal(on(2026, 12, 1, 0), true);
+  assert.equal(on(2026, 12, 31, 23), true);
+  assert.equal(on(2027, 1, 1, 0), true);
+  assert.equal(on(2027, 1, 6, 23), true);
+  assert.equal(on(2027, 1, 7, 0), false);
+  assert.equal(on(2027, 6, 15), false);
+});
+
+// `--dev` and `satex gui` serve each script alone, as a plain script: an `import` stops the page there, while the built
+// site bundles it and works. Pins the playground that never left "Fetching SaTeX" outside the built site.
+test('no site script imports another', () => {
+  const site = SITE;
+  const own = readdirSync(site).filter((n) => /\.(js|ts)$/.test(n) && !n.endsWith('.d.ts'));
+  assert.deepEqual(own.filter((n) => /^import [^\n]*['"]\.\//m.test(readFileSync(new URL(n, site), 'utf8'))), []);
+});

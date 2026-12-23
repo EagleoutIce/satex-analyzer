@@ -1,6 +1,6 @@
 // Every page: the light/dark toggle, the running table of contents, sortable
 // and filterable long tables, the explain cards, and the landing page's examples.
-import { isChristmas } from './season';
+export {};
 /** Where a card stands: an element, or a rect of the editor. */
 type At = Element | { left: number; top: number; right: number; bottom: number };
 /** A floating card or note (`floating`). */
@@ -41,6 +41,7 @@ interface SiteCards {
 declare global {
   interface Window {
     siteDark: () => boolean;
+    siteChristmas(date?: Date): boolean;
     siteCM: { (): Promise<any>; loaded?: Promise<any> };
     siteTex: { (): Promise<SiteTex>; loaded?: Promise<SiteTex> };
     satexCards: SiteCards;
@@ -67,6 +68,8 @@ interface Stream {
   const root = document.documentElement;
   const dark = () => (root.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
   self.siteDark = dark; // playground.js themes its editor by it
+  // The season's decorations show from December 1 to January 6, by the visitor's own date.
+  self.siteChristmas = (date = new Date()) => date.getMonth() === 11 || (date.getMonth() === 0 && date.getDate() <= 6);
   const button = document.getElementById('theme');
   // /draw has its own theme button
   const label = () => button?.setAttribute('aria-pressed', String(dark()));
@@ -2779,7 +2782,7 @@ interface Stream {
 // Their files come in the body's data-xmas and are fetched only in season.
 (() => {
   const files = document.body?.dataset?.xmas?.split(' ');
-  if (!files || !isChristmas()) return;
+  if (!files || !self.siteChristmas()) return;
   const add = (at: string, src: string, where: InsertPosition, name: string) => {
     const img = document.createElement('img');
     img.src = src; img.alt = ''; img.className = name; img.setAttribute('aria-hidden', 'true');
