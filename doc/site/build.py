@@ -643,6 +643,9 @@ def sources():
 KERNELS = [("pdftex", "pdfTeX", ["--set", "engine=pdftex"]), ("xetex", "XeTeX", ["--set", "engine=xetex"]),
            ("plain", "plain TeX", ["--set", "engine=tex", "--set", "kernel=plain"]),
            ("luatex", "LuaTeX", ["--set", "engine=luatex"])]
+# Each kernel's format family, as its cache files are named (`format-<family>-<key>-<hash>.postcard`): its archive
+# holds that format alone, whatever other kernels a run of its sample built (a lint rule's run under another engine).
+FORMAT_FAMILY = {"pdftex": "pdftex", "xetex": "xetex", "plain": "tex-plain", "luatex": "luatex"}
 # Engines offered on another kernel's bundle, never built or run on their own: (id, label, the kernel they use).
 # satex has no ConTeXt kernel to read, so ConTeXt runs on LuaTeX's.
 ALIASES = [("context", "ConTeXt", "luatex")]
@@ -698,10 +701,15 @@ def kernel_caches(satex, work, project, kernel, flags):
     shutil.rmtree(alone, ignore_errors=True)
     alone.mkdir(parents=True)
     shared.mkdir(parents=True, exist_ok=True)
-    for f in shared.glob("format-*"):
+    own = f"format-{FORMAT_FAMILY[kernel]}-"
+    for f in shared.glob(own + "*"):
         shutil.copy2(f, alone / f.name)
     kenv = dict(os.environ, SATEX_CACHE=str(alone))
     proc([str(satex), *flags, "lint", "-f", SAMPLE], cwd=project, env=kenv, capture_output=True, check=False)
+    # another kernel's format the sample's run built (XeTeX's, ~25 MB) is no part of this one's first download
+    for f in alone.glob("format-*"):
+        if not f.name.startswith(own):
+            f.unlink()
     run(str(satex), "cache", "export", str(archive), env=kenv)
     stamp.write_text(KEY)
     # a format built here keeps the shared directory warm for the next build
