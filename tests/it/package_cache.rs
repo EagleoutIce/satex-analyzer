@@ -1483,12 +1483,16 @@ fn a_case_mismatch_survives_a_package_cache_round_trip() {
 }
 
 /// A cache is keyed by what changes the interpretation only. A run that reports, lints or traces
-/// differently, keeps call arguments (the language server does), has other resource limits, or
-/// names the engine it would pick anyway reads the same cache.
+/// differently, has other resource limits, or names the engine it would pick anyway reads the same
+/// cache. One stored by a run that kept call arguments (the language server does) serves a run that
+/// keeps none; the other way the arguments would be missing
+/// ([`a_package_stored_without_arguments_never_serves_a_run_that_keeps_them`]).
 #[test]
 fn settings_that_do_not_change_the_interpretation_share_a_cache() {
     let dir = project("key");
-    let first = run(&dir, DOCUMENT);
+    let mut keeping = latex(&dir);
+    (keeping.cache.index.auto, keeping.record_arguments) = (true, true);
+    let first = analyze(&dir, DOCUMENT, &keeping);
     assert_eq!(served(&first, "outer"), Some(false), "{:?}", first.package_caches);
     let mut other = latex(&dir);
     other.verbose = 2;
@@ -1497,7 +1501,6 @@ fn settings_that_do_not_change_the_interpretation_share_a_cache() {
     other.engine = Some(first.plugins.engine);
     other.limits.memory = bytesize::ByteSize::gib(3);
     other.limits.degrade_at_percent = 90;
-    other.record_arguments = true;
     let second = analyze(&dir, DOCUMENT, &other);
     assert_eq!(served(&second, "outer"), Some(true), "{:?}", second.package_caches);
 }
@@ -2878,4 +2881,27 @@ fn a_package_whose_lua_asks_about_a_file_is_read_again_when_the_file_changes() {
             }
         }
     }
+}
+
+/// Intuition: a run that keeps call arguments (`record_arguments`: completion, `feature-model`,
+/// `controls`) reads `\ExecuteOptions{draft}` off its argument. A package segment a run without them
+/// stored has no arguments to replay, so serving it lost the call's argument and the option's
+/// `(default)` mark, depending on which run filled the cache first. Each kind serves its own.
+#[test]
+fn a_package_stored_without_arguments_never_serves_a_run_that_keeps_them() {
+    let dir = project("arguments");
+    std::fs::write(
+        dir.join("execopts.sty"),
+        "\\ProvidesPackage{execopts}\n\\DeclareOption{draft}{\\def\\isdraft{}}\n\\ExecuteOptions{draft}\n\\ProcessOptions\\relax\n",
+    )
+    .expect("execopts.sty");
+    let source = "\\documentclass{article}\n\\usepackage{execopts}\n\\begin{document}\nx\n\\end{document}\n";
+    let mut cfg = latex(&dir);
+    analyze(&dir, source, &cfg);
+    cfg.record_arguments = true;
+    let kept = analyze(&dir, source, &cfg);
+    let execute = kept.interner.lookup("ExecuteOptions").expect("the kernel defines it");
+    let call = kept.facts.expansions.iter().find(|e| e.name == execute).expect("execopts runs it");
+    assert!(!call.arguments.is_empty(), "the argument is kept");
+    assert_eq!(served(&analyze(&dir, source, &cfg), "execopts"), Some(true), "its own kind serves it");
 }

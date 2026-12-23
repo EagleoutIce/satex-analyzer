@@ -165,6 +165,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Delimited dots.** A control word written by a fix is followed by `{}` before a letter, so `Wait...then` becomes `Wait\dots{}then`.
 - `fix` **Paired displays.** `$$ a $$ $$ b $$` on one line becomes two `\[ \]` pairs.
 - `fix` **Recovery brace.** TeX's `}` before `\right` is no longer offered as a fix when the `{` is a misplaced delimiter.
+- `fix` **Kept arguments.** A package cache stored by a run that keeps no call arguments is no longer served to `feature-model`, `controls` or the editor, which lost `\ExecuteOptions` defaults.
 
 ### Editors
 

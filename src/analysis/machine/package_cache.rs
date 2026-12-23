@@ -134,6 +134,8 @@ const RECENT_SITES: &str = "recent call sites";
 /// The root part of the `\write18` access: most packages never ask, and a build file that grants
 /// it rebuilt every one of them.
 const SHELL_ESCAPE: &str = "shell escape";
+/// Whether the run kept its calls' arguments: stored open ([`ANY`]) by a run that did.
+const ARGUMENTS: &str = "arguments";
 /// Root parts a recording that never looked at them leaves open, in [`Machine::open_counts`] order.
 const OPENABLE: [&str; 4] = [STREAMS, OUTER_CALLS, RECENT_SITES, SHELL_ESCAPE];
 
@@ -1755,6 +1757,10 @@ impl Machine<'_> {
             parts.push(("configuration".into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&(SHELL_ESCAPE, self.out.plugins.shell_escape().level()));
             parts.push((SHELL_ESCAPE.into(), std::mem::replace(&mut hash, Digest::new()).0));
+            // a segment holds its calls' arguments only where its run kept them (`record_arguments`, off in
+            // `interpretation`): one without serves no run that keeps them, one with serves all ([`ARGUMENTS`])
+            hash.put(&self.cfg.record_arguments);
+            parts.push((ARGUMENTS.into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&(self.prefixes.global, self.prefixes.long, self.prefixes.outer, self.prefixes.protected));
             hash.put(&self.after_assignment);
             hash.put(&(self.long_argument, self.runaway, self.out.document_depth));
@@ -4688,8 +4694,11 @@ impl Machine<'_> {
         let mut file = decode(&rec.cache, &bytes).unwrap_or(CacheFile { trees: Vec::new() });
         // Streams the chain never read or wrote: any stream state replays it.
         let counts = self.open_counts();
-        let open: Vec<&str> =
+        let mut open: Vec<&str> =
             (0..OPENABLE.len()).filter(|&i| counts[i] == rec.open_from[i]).map(|i| OPENABLE[i]).collect();
+        if self.cfg.record_arguments {
+            open.push(ARGUMENTS);
+        }
         let target = append_target(&mut file, &rec.root, &open, rec.parent, rec.parent_id);
         note_append(&rec.name, rec.parent, target.map(|t| t.0), rec.chain.len());
         let Some((tree, mut parent)) = target else {
