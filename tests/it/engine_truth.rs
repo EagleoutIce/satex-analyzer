@@ -895,12 +895,8 @@ fn a_missing_character_ends_the_word_before_it_without_the_boundary() {
         return;
     }
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-missing-boundary"));
-    let pl = "(FAMILY KB)\n(DESIGNSIZE R 10.0)\n(FONTDIMEN (SLANT R 0.0) (SPACE R 0.5) (QUAD R 1.0))\n\
-(BOUNDARYCHAR O 27)\n(LIGTABLE (LABEL C A) (KRN O 27 R 1.0) (STOP))\n\
-(CHARACTER C A (CHARWD R 1.0) (CHARHT R 1.0))\n(CHARACTER C C (CHARWD R 1.0) (CHARHT R 1.0))\n";
-    std::fs::write(dir.join("kb.pl"), pl).expect("the property list");
-    let made = std::process::Command::new("pltotf").args(["kb.pl", "kb.tfm"]).current_dir(&dir).output();
-    assert!(made.is_ok_and(|o| o.status.success()), "pltotf makes the font");
+    // `pltotf kb.pl kb.tfm` made it: small TeX installations have no pltotf.
+    std::fs::write(dir.join("kb.tfm"), include_bytes!("../fixtures/fonts/kb.tfm")).expect("the font");
     for (word, width) in [("A", "20.0pt"), ("AC", "20.0pt"), ("A\\char66", "10.0pt"), ("A\\char66 C", "20.0pt")] {
         let source = format!("{PRELUDE}\\font\\f=kb \\f\\setbox0\\hbox{{{word}}}\\edef\\R{{\\the\\wd0}}\n");
         let path = dir.join("doc.tex");

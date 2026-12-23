@@ -13,3 +13,4 @@ doc/wiki/configuration.md linguist-generated=true
 doc/wiki/lints.md linguist-generated=true
 doc/wiki/lsp.md linguist-generated=true
 doc/wiki/queries.md linguist-generated=true
+*.tfm binary
