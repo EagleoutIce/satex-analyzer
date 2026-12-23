@@ -1446,7 +1446,9 @@ impl<'a> Machine<'a> {
         let mut m = self;
         let mut laps = crate::util::progress::Laps::new(m.cfg.verbose >= 2, "conclude");
         m.out.run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        m.out.started = Some(m.started);
+        // Dated back by the time the run has spent, so what follows it shares what is left.
+        let now = std::time::Instant::now();
+        m.out.started = Some(now.checked_sub(m.clocked()).unwrap_or(m.started));
         m.report_missing_end(source);
         m.report_assumed_kernel(id);
         m.out.facts.job_ended = m.job_ended;

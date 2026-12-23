@@ -1118,6 +1118,13 @@ fn warn_unknown_off(off: &[String]) {
     }
 }
 
+/// When the rules of a run begun at `started` stop: with the run's own `limits.seconds`. A run that
+/// spent them keeps a tenth for the rules, so that what it did find is still reported.
+fn rules_deadline(started: Option<std::time::Instant>, now: std::time::Instant, seconds: u64) -> std::time::Instant {
+    let budget = std::time::Duration::from_secs(seconds);
+    (started.unwrap_or(now) + budget).max(now + budget / 10)
+}
+
 pub(crate) fn lint_run(analysis: &Analysis, document: bool, wanted: impl Fn(&Rule) -> bool) -> Vec<Record> {
     lint_kept(analysis, document, wanted, None, &mut Kept::of(analysis))
 }
@@ -1147,9 +1154,9 @@ fn lint_kept(
         .filter(|rule| !unread || rule.needs() <= Needs::Text)
         .filter(|rule| wanted(rule) && !analysis.settings.lint_off.iter().any(|c| c == rule.code || c == rule.number()))
         .collect();
-    // The rules get the run's `limits.seconds` again: those past it are not run, and said so.
+    // The rules share the run's `limits.seconds`: those past it are not run, and said so.
     let seconds = analysis.settings.limits.seconds;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    let deadline = rules_deadline(analysis.started, std::time::Instant::now(), seconds);
     let mut skipped = Vec::new();
     // The last lint's findings, where this run is that one apart from the text typeset.
     let prior = prior.filter(|(run, last)| last.run == run.run && analysis.same_but_text(run)).map(|(_, last)| last);
@@ -1733,5 +1740,23 @@ mod tests {
                 };
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::rules_deadline;
+    use std::time::{Duration, Instant};
+
+    /// Intuition: `limits.seconds` is what the user waits, not what each phase may take. The rules
+    /// began a clock of their own, so a run cut at the limit could take it twice (a sweep with
+    /// 60 s ran past an outer 120 s).
+    #[test]
+    fn the_rules_share_the_runs_seconds() {
+        let started = Instant::now();
+        let after = |s| started + Duration::from_secs(s);
+        assert_eq!(rules_deadline(Some(started), after(20), 60), after(60), "what is left of the limit");
+        assert_eq!(rules_deadline(Some(started), after(60), 60), after(66), "a tenth once it is spent");
+        assert_eq!(rules_deadline(None, after(5), 60), after(65), "a stored run has no clock of its own");
     }
 }

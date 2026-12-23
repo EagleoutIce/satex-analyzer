@@ -9,6 +9,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### Playground
 
+- `fix` **Time limit.** Lint rules share the run's `limits.seconds` instead of starting it again.
 - `fix` **Typing echo.** Text typed in the Typeset view shows once, and the caret keeps its place after a macro's text and when a build lands.
 - `fix` **Draw a figure.** A picture inserted before its package is fetched loads that package alone, and the figure editor opens.
 - `feat` **Draw a figure.** Insert > Pictures > Draw a figure and the Figure button of the Draw dialog open the figure editor with the pen. [`f04ebea`](https://github.com/EagleoutIce/satex-analyzer/commit/f04ebea)
