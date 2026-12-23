@@ -762,9 +762,12 @@ mod tests {
         let written = |m: &std::fs::Metadata| m.len();
         let files = || {
             let all = std::fs::read_dir(&cache).unwrap().flatten();
-            let mut all: Vec<_> = (all.filter(|e| e.file_name().to_string_lossy().starts_with("exports-")))
-                .map(|e| (e.path(), written(&e.metadata().unwrap())))
-                .collect();
+            // the index files, as pruning counts them: a `.used.lock` beside one is no cache entry
+            let index = |e: &std::fs::DirEntry| {
+                e.file_name().to_string_lossy().starts_with("exports-")
+                    && e.path().extension().is_some_and(|x| x == "postcard")
+            };
+            let mut all: Vec<_> = (all.filter(index)).map(|e| (e.path(), written(&e.metadata().unwrap()))).collect();
             all.sort();
             all
         };
