@@ -1,0 +1,190 @@
+//! Packages as they ship: a folder, a `.zip` or a `.tar.gz` of a `.dtx` with its `.ins`.
+//!
+//! Intuition: a package a user downloads has no `.sty` yet, and an archive may be hostile. The same package
+//! must come out of every container (the same roots, the files of the `.ins` readable by `\usepackage`),
+//! and an archive that writes outside its folder or unpacks to more than the limits must be refused
+//! before any file is written.
+
+use std::path::{Path, PathBuf};
+
+use satex::analysis::facts::LoadStatus;
+use satex::analysis::machine::Machine;
+use satex::project::archive::{self, Package};
+use satex::project::config::Config;
+
+const DTX: &str = "% \\iffalse\n%<*driver>\n\\documentclass{ltxdoc}\n%</driver>\n% \\fi\n\
+                   %<*package>\n\\ProvidesPackage{demo}\n\\newcommand\\demo{x}\n%</package>\n";
+const INS: &str = "\\input docstrip\n\\generate{\\file{demo.sty}{\\from{demo.dtx}{package}}}\n\\endbatchfile\n";
+
+fn files() -> Vec<(&'static str, &'static [u8])> {
+    vec![("demo/demo.dtx", DTX.as_bytes()), ("demo/demo.ins", INS.as_bytes()), ("demo/README", b"demo\n")]
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = crate::support::tmp_root().join(format!("satex-archive-{name}-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn config(dir: &Path) -> Config {
+    let mut cfg = crate::support::config();
+    cfg.cache.dir = Some(dir.join("cache"));
+    cfg
+}
+
+fn tar(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, data) in entries {
+        let mut head = [0u8; 512];
+        head[..name.len()].copy_from_slice(name.as_bytes());
+        head[100..107].copy_from_slice(b"0000644");
+        head[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
+        head[156] = b'0';
+        head[257..263].copy_from_slice(b"ustar\0");
+        out.extend_from_slice(&head);
+        out.extend_from_slice(data);
+        out.resize(out.len().div_ceil(512) * 512, 0);
+    }
+    out.resize(out.len() + 1024, 0);
+    out
+}
+
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+    out.extend(miniz_oxide::deflate::compress_to_vec(data, 6));
+    out.extend([0u8; 8]);
+    out
+}
+
+/// A zip whose first file is deflated and the others stored.
+fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let (mut out, mut central) = (Vec::new(), Vec::new());
+    for (i, (name, data)) in entries.iter().enumerate() {
+        let packed = if i == 0 { miniz_oxide::deflate::compress_to_vec(data, 6) } else { data.to_vec() };
+        let method: u16 = if i == 0 { 8 } else { 0 };
+        let at = out.len() as u32;
+        let (n, p, s) = (name.len() as u16, packed.len() as u32, data.len() as u32);
+        out.extend(b"PK\x03\x04");
+        out.extend([20, 0, 0, 0]);
+        out.extend(method.to_le_bytes());
+        out.extend([0u8; 8]);
+        out.extend(p.to_le_bytes());
+        out.extend(s.to_le_bytes());
+        out.extend(n.to_le_bytes());
+        out.extend([0, 0]);
+        out.extend(name.as_bytes());
+        out.extend(&packed);
+        central.extend(b"PK\x01\x02");
+        central.extend([20, 0, 20, 0, 0, 0]);
+        central.extend(method.to_le_bytes());
+        central.extend([0u8; 8]);
+        central.extend(p.to_le_bytes());
+        central.extend(s.to_le_bytes());
+        central.extend(n.to_le_bytes());
+        central.extend([0u8; 12]);
+        central.extend(at.to_le_bytes());
+        central.extend(name.as_bytes());
+    }
+    let (start, count) = (out.len() as u32, entries.len() as u16);
+    out.extend(&central);
+    out.extend(b"PK\x05\x06\0\0\0\0");
+    out.extend(count.to_le_bytes());
+    out.extend(count.to_le_bytes());
+    out.extend((central.len() as u32).to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+fn open(dir: &Path, name: &str, bytes: &[u8], cfg: &Config) -> Result<Option<Package>, String> {
+    let file = dir.join(name);
+    std::fs::write(&file, bytes).unwrap();
+    archive::open(&file, cfg)
+}
+
+fn names(package: &Package) -> Vec<String> {
+    package.roots.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+}
+
+/// Every container gives the package: its documented source is the root and its batch file is known.
+#[test]
+fn a_folder_a_zip_and_a_tar_gz_are_the_same_package() {
+    let dir = scratch("same");
+    let cfg = config(&dir);
+    let plain = dir.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    for (name, data) in files() {
+        std::fs::write(plain.join(name.trim_start_matches("demo/")), data).unwrap();
+    }
+    let folder = archive::open(&plain, &cfg).unwrap().unwrap();
+    let zipped = open(&dir, "demo.zip", &zip(&files()), &cfg).unwrap().unwrap();
+    let tarred = open(&dir, "demo.tar.gz", &gzip(&tar(&files())), &cfg).unwrap().unwrap();
+    for package in [&folder, &zipped, &tarred] {
+        assert_eq!(names(package), ["demo.dtx"]);
+        assert_eq!(package.batches.len(), 1);
+        assert!(package.root.ends_with("demo") || package.root == plain);
+    }
+    // the second open reads the folder of the first
+    assert_eq!(open(&dir, "again.zip", &zip(&files()), &cfg).unwrap().unwrap().root, zipped.root);
+}
+
+/// What the `.ins` writes is what `\usepackage{demo}` reads, from the archive's files ahead of the
+/// distribution: the `.sty` does not exist on disk anywhere.
+#[test]
+fn the_package_of_an_archive_is_loaded_by_name() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = scratch("load");
+    // the suite's own cache: a cache folder of its own would build the kernel again
+    let mut cfg = crate::support::config();
+    let package = open(&dir, "demo.tar.gz", &gzip(&tar(&files())), &cfg).unwrap().unwrap();
+    for assignment in archive::settings(&package) {
+        let (path, value) = assignment.split_once('=').unwrap();
+        cfg.set(path, value).unwrap();
+    }
+    let doc = dir.join("doc.tex");
+    let text = "\\documentclass{article}\n\\usepackage{demo}\n\\begin{document}\n\\demo\n\\end{document}\n";
+    std::fs::write(&doc, text).unwrap();
+    let analysis = Machine::analyze(text, Some(&doc), &cfg);
+    let load = analysis.facts.loads.iter().find(|l| l.name == "demo").expect("demo is loaded");
+    assert_eq!(load.status, LoadStatus::Read);
+}
+
+/// An entry that leaves the folder, or is absolute, refuses the whole archive, and nothing is unpacked.
+#[test]
+fn an_archive_that_leaves_its_folder_is_refused() {
+    let dir = scratch("evil");
+    let cfg = config(&dir);
+    for name in ["../evil.sty", "/etc/evil.sty", "demo/../../evil.sty", "C:/evil.sty"] {
+        let entries: Vec<(&str, &[u8])> = vec![("demo/demo.dtx", DTX.as_bytes()), (name, b"x")];
+        for bytes in [zip(&entries), gzip(&tar(&entries))] {
+            let why = open(&dir, "evil.bin", &bytes, &cfg).unwrap_err();
+            assert!(why.contains("archive's folder") || why.contains("absolute"), "{name}: {why}");
+        }
+    }
+    assert!(!dir.join("evil.sty").exists());
+    let unpacked = std::fs::read_dir(dir.join("cache").join("archives")).map_or(0, |d| d.count());
+    assert_eq!(unpacked, 0, "a refused archive leaves nothing behind");
+}
+
+/// The limits are named settings: more files, or more bytes, than they allow refuses the archive.
+#[test]
+fn the_limits_of_archive_bound_what_unpacks() {
+    let dir = scratch("limits");
+    let mut cfg = config(&dir);
+    cfg.archive.max_files = 2;
+    assert!(open(&dir, "a.zip", &zip(&files()), &cfg).unwrap_err().contains("archive.max_files"));
+    let mut cfg = config(&dir);
+    cfg.archive.max_size = bytesize::ByteSize::b(40);
+    assert!(open(&dir, "b.tar.gz", &gzip(&tar(&files())), &cfg).unwrap_err().contains("archive.max_size"));
+}
+
+/// A file that is no archive and no folder is read as it is.
+#[test]
+fn a_plain_file_is_no_package_input() {
+    let dir = scratch("plain");
+    let cfg = config(&dir);
+    assert!(open(&dir, "demo.dtx", DTX.as_bytes(), &cfg).unwrap().is_none());
+}

@@ -40,6 +40,9 @@ load:  # which files the run follows from the document
     #! affects: soundness
     #! example: `product: my.sty`: only the code guarded `package`, as `my.ins` extracts it
     #! example: `satex lint` checks every product and the documentation
+  unpack: []  # docstrip batch files (.ins) whose products the run may read. A package given as an archive or folder sets them to the ones it ships
+    #! affects: soundness
+    #! example: `unpack: [pkg/my.ins]`: `\usepackage{my}` reads the `my.sty` that file writes
   build_files: false  # read the .aux, .toc, .bbl and others an earlier build left. Off, satex works them out itself
     #! affects: soundness, precision
     #! example: on: `\ref{x}` reads the number a stale `.aux` holds
@@ -609,6 +612,17 @@ texmf:  # where a run looks for the installation besides texlive
   fallback: true  # may look in well-known install paths when nothing else finds TeX
     #! affects: precision
     #! example: off: with no kpsewhich and no roots, no package is found
+
+archive:  # what a package given as an archive may unpack to (`satex -f pkg.zip lint`)
+  max_size: 512MiB  # most bytes all files of an archive may have together once unpacked. A larger one is refused
+    #! affects: soundness
+    #! example: `max_size: 64MiB` refuses a bomb that unpacks to gigabytes
+  max_files: 20000  # most files an archive may hold
+    #! affects: soundness
+    #! example: `max_files: 500` for a package that ships a handful of files
+  max_file: 128MiB  # most bytes one file of an archive may have
+    #! affects: soundness
+    #! example: `max_file: 8MiB` refuses an embedded movie
 
 cache:  # the interpreted kernel and packages kept between runs
   enabled: true  # keep the interpreted kernel and packages between runs. Off, every run starts from scratch

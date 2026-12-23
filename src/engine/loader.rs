@@ -76,7 +76,9 @@ impl Resolver {
         let hidden = (!cfg.load.build_files).then(|| cfg.load.clone());
         let mut resolver = Self::new(search, request).with_output(output).with_hidden(hidden);
         // What the project's batch files make is there to read.
-        for (name, made) in crate::project::literate::unpacked(&project.batches(), cfg) {
+        for (name, made) in
+            crate::project::literate::unpacked(&crate::project::literate::project_batches(project, cfg), cfg)
+        {
             resolver.unpack(&name, made.stands(None), made, false);
         }
         resolver

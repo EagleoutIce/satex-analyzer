@@ -1324,7 +1324,7 @@ impl<'a> Machine<'a> {
     /// The files docstrip makes of `dtx` ([`crate::project::literate::products`]).
     pub fn products(dtx: &Path, source: &str, cfg: &Config) -> crate::project::literate::Products {
         let project = Project::discover_with(&Machine::base_of(Some(dtx)), &cfg.l3build);
-        crate::project::literate::products(dtx, source, &project.batches(), cfg)
+        crate::project::literate::products(dtx, source, &crate::project::literate::project_batches(&project, cfg), cfg)
     }
 
     /// A run of `source` set up to read it: the format installed, the
@@ -1345,7 +1345,7 @@ impl<'a> Machine<'a> {
         let literate = path.and_then(Literate::of);
         let mut product = None;
         if let (Some(Literate::Dtx), Some(path), false) = (literate, path, cfg.load.product.is_empty()) {
-            let also = m.out.project.batches();
+            let also = literate::project_batches(&m.out.project, cfg);
             let made = literate::product(path, source, &cfg.load.product, &also, cfg).unwrap_or_default();
             // The run's own source stands for each file made of it, before what the project's batch files say.
             for (name, made) in made.iter() {

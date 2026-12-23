@@ -122,6 +122,11 @@ pub fn batches(dtx: &Path) -> Vec<PathBuf> {
     beside(dtx).into_iter().filter(|p| Literate::of(p) == Some(Literate::Ins)).collect()
 }
 
+/// The batch files a run reads the products of: the project's own and `load.unpack`.
+pub fn project_batches(project: &crate::project::build_files::Project, cfg: &Config) -> Vec<PathBuf> {
+    project.batches().into_iter().chain(cfg.load.unpack.iter().cloned()).collect()
+}
+
 /// The literate files in the directory of `dtx`, sorted: what a product of it may be made from.
 pub fn beside(dtx: &Path) -> Vec<PathBuf> {
     let dir = dtx.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));

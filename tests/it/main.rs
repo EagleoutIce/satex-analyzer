@@ -34,6 +34,7 @@ pub fn part<T>(items: impl IntoIterator<Item = T>, k: usize) -> impl Iterator<It
     items.into_iter().skip(k).step_by(PARTS)
 }
 
+mod archive;
 mod assertions;
 mod bbl;
 mod bibdb;

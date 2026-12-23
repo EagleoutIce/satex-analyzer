@@ -1,3 +1,4 @@
+pub mod archive;
 pub mod build_files;
 pub mod config;
 pub mod literate;

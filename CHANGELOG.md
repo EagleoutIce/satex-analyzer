@@ -46,6 +46,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Doc indexes.** The index a `doc` run reads back follows gind.ist, so entries with `=`, `!` and `>` no longer make garbage.
 - `fix` **Piped input.** `\input |"cmd"` reads unknown text up to `\everyeof`, so expl3 shell calls such as stex's no longer fail.
 - `feat` **AMSTeX documents.** `\input amstex` and `% !TeX program = amstex` read amstex.tex and amsppt.sty, and `satex compile` runs `amstex`.
+- `feat` **Package archives.** `satex -f pkg.zip lint` and the queries take a folder, `.zip`, `.tar.gz`, `.xz` or `.bz2` of a package and analyze its sources, documentation and `.ins` products.
 - `fix` **Diffs on Windows.** `satex lint --diff` names a file below the working directory as `a/x.tex`, as git does.
 - `fix` **Library keys.** A pgf key such as `as node` no longer counts as a macro, so tikz stays the package of `\node`.
 - `feat` **GitHub Action.** An action runs `satex lint` in CI and annotates the pull request. [`cc2175c`](https://github.com/EagleoutIce/satex-analyzer/commit/cc2175c)

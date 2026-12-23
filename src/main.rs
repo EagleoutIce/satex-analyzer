@@ -558,6 +558,21 @@ fn run() -> Result<(), String> {
     }
     // before anything of the document is in memory
     let _turn = std::env::var_os(satex::cli::compile::ASIDE).and_then(|_| satex::cli::cache::background::aside_turn());
+    // A package given as a folder or an archive is analyzed as itself: `lint` checks each of its sources,
+    // documented sources and documents, any other command the one that stands for it. Its files stand
+    // on the search path ahead of the distribution.
+    if let Some(file) = cli.file.clone().filter(|f| f != Path::new("-"))
+        && cli.command.as_ref().is_some_and(Command::needs_source)
+    {
+        let (cfg, _) = configure_at(&cli, Some(file.as_path()), None)?;
+        if let Some(package) = satex::project::archive::open(&file, &cfg)? {
+            cli.set.extend(satex::project::archive::settings(&package));
+            let every = matches!(cli.command, Some(Command::Lint { .. }));
+            let roots = package.roots.into_iter().take(if every { usize::MAX } else { 1 }).collect();
+            cli.file = None;
+            return run_roots(&mut cli, roots, false);
+        }
+    }
     // `explain` and `scope` without a document run the smallest LaTeX
     // document, so the kernel and class still define `\section` and the like.
     let explaining = matches!(cli.command, Some(Command::Explain { .. } | Command::Scope { .. }));
@@ -580,31 +595,36 @@ fn run() -> Result<(), String> {
     };
     if reads_input && piped.is_none() {
         let roots = input_for(found.unwrap_or_else(|| scan(&cli, &here, false)), &here, explaining)?;
-        if roots.len() < 2 {
-            return run_on(&mut cli, roots.into_iter().next(), explaining, None, false);
-        }
-        // One document (JSON, SARIF, a table with its header) per run: several roots would concatenate them.
-        if !cli.format.concatenates() {
-            let names: Vec<String> = roots.iter().map(|p| p.display().to_string()).collect();
-            return Err(format!("{} are each a root: name one with -f", names.join(", ")));
-        }
-        // Several roots: each its own run, in turn; one that fails stops none of the others.
-        let mut failed = Vec::new();
-        for root in roots {
-            anstream::eprintln!("{}", render::report(&format!("satex: root {}", root.display())));
-            if let Err(why) = run_on(&mut cli, Some(root.clone()), explaining, None, false) {
-                anstream::eprintln!("satex: {}: {why}", root.display());
-                failed.push(root.display().to_string());
-            }
-        }
-        return match failed.is_empty() {
-            true => Ok(()),
-            false => Err(format!("the run failed on {}", failed.join(", "))),
-        };
+        return run_roots(&mut cli, roots, explaining);
     }
     // `satex cache` without a document: the smallest LaTeX document, for the kernel
     let smallest = explaining || (caching && cli.file.is_none());
     run_on(&mut cli, None, smallest, piped, false)
+}
+
+/// The command on each of `roots`: one root runs as `-f` would name it.
+fn run_roots(cli: &mut Cli, roots: Vec<PathBuf>, explaining: bool) -> Result<(), String> {
+    if roots.len() < 2 {
+        return run_on(cli, roots.into_iter().next(), explaining, None, false);
+    }
+    // One document (JSON, SARIF, a table with its header) per run: several roots would concatenate them.
+    if !cli.format.concatenates() {
+        let names: Vec<String> = roots.iter().map(|p| p.display().to_string()).collect();
+        return Err(format!("{} are each a root: name one with -f", names.join(", ")));
+    }
+    // Several roots: each its own run, in turn; one that fails stops none of the others.
+    let mut failed = Vec::new();
+    for root in roots {
+        anstream::eprintln!("{}", render::report(&format!("satex: root {}", root.display())));
+        if let Err(why) = run_on(cli, Some(root.clone()), explaining, None, false) {
+            anstream::eprintln!("satex: {}: {why}", root.display());
+            failed.push(root.display().to_string());
+        }
+    }
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(format!("the run failed on {}", failed.join(", "))),
+    }
 }
 
 /// One run of the command on `file`, on what `cli` names, or on the `piped` text.

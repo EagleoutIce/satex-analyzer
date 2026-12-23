@@ -1898,6 +1898,9 @@ area! {
         /// written, as `latex` typesets its documentation.
         /// `satex lint` checks every product and the documentation.
         pub product: String = String::new(),
+        /// Batch files (docstrip `.ins`) whose products the run may read, as the ones a build file
+        /// names. A package given as an archive or a folder sets them to the ones it ships.
+        pub unpack: Vec<PathBuf> = Vec::new(),
         /// Read the files an earlier build wrote (`build_extensions`) as they
         /// are on disk. Off, they count as absent: the run over-approximates
         /// them by what it writes itself.
@@ -2054,6 +2057,19 @@ area! {
         /// machine had no TeX installation at all, engine primitives only —
         /// for testing that path without uninstalling one.
         pub fallback: bool = true,
+    }
+}
+
+area! {
+    /// `archive:` in `satex.yaml`: what a package given as an archive may unpack to.
+    pub struct Archive {
+        /// Most bytes all files of an archive may have together once unpacked. A compressed
+        /// archive that unpacks to more is refused.
+        pub max_size: bytesize::ByteSize = bytesize::ByteSize::mib(512),
+        /// Most files an archive may hold.
+        pub max_files: usize = 20_000,
+        /// Most bytes one file of an archive may have.
+        pub max_file: bytesize::ByteSize = bytesize::ByteSize::mib(128),
     }
 }
 
@@ -2317,6 +2333,8 @@ area! {
         pub texmf: Texmf = Texmf::default(),
         /// The interpreted kernel and packages kept between runs.
         pub cache: Cache = Cache::default(),
+        /// The limits on a package given as an archive.
+        pub archive: Archive = Archive::default(),
         /// A preamble to interpret as this project's format, the way
         /// `mylatexformat` dumps one. Without it, a `%&` line or the build
         /// configuration names it.
