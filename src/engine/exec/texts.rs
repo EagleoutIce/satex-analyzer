@@ -280,6 +280,16 @@ impl Machine<'_> {
                         }
                         return self.unread_all(&tokens);
                     }
+                    // A `\Umathchardef` whose code satex could not pin down: its class, family and slot are unknown.
+                    (TextOf::Meaning, Tok::Cs(sym))
+                        if matches!(self.env.meaning(sym), Meaning::Register(RegKind::UMathChar, _))
+                            && self.env.value(sym).as_int().is_none() =>
+                    {
+                        let esc: String = self.escape_char().into_iter().collect();
+                        let mut tokens = self.text_tokens(&format!("{esc}Umathchar"), at);
+                        tokens.push(self.unknown_text(Unk::Class(TextClass::PRINTED, false, None, &[]), at));
+                        return self.unread_all(&tokens);
+                    }
                     (TextOf::Meaning, Tok::Cs(_) | Tok::Chr(_, Catcode::Active)) => {
                         let sym = match token.tok {
                             Tok::Chr(c, _) => self.active_sym(c),

@@ -957,3 +957,15 @@ fn a_full_expanding_scan_is_unknown_and_not_cut_short() {
         }
     }
 }
+
+/// A `\Umathchardef` whose code is not known prints `\meaning` with unknown fields. Showing class, family
+/// and slot as 0 would claim a character the run never chose, and `\ifx` against a real `\zero` meaning
+/// would then read wrongly.
+#[test]
+fn an_unpinnable_math_char_has_an_unknown_meaning() {
+    for source in ["\\Umathcharnumdef\\zq=\\uniformdeviate 2 ", "\\Umathchardef\\zq=0 0 \\uniformdeviate 100 "] {
+        let text = expand(Engine::LuaTeX, source, "\\meaning\\zq");
+        assert!(text.contains(WIDENED), "{source}: {text:?}");
+        assert!(!text.contains("\"0\"00\"000000"), "{source}: {text:?}");
+    }
+}
