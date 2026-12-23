@@ -322,6 +322,7 @@ pub(super) fn load(m: &mut Machine, module: &Module, span: Span) -> Option<(Path
         call: None,
     });
     let path = path?;
+    m.note_opened(&path.display().to_string());
     m.lua.read.insert(path.clone());
     Some((path, file?))
 }
@@ -372,16 +373,17 @@ fn find(m: &mut Machine, module: &Module, span: Span) -> Option<PathBuf> {
     dirs.push(m.base().to_path_buf());
     dirs.extend(m.cfg.search_paths.iter().cloned());
     dirs.extend(m.out.project.search_paths());
-    for name in &names {
-        for dir in &dirs {
-            let path = dir.join(name);
-            if path.is_file() {
-                return Some(path);
-            }
-        }
+    let near = names.iter().flat_map(|name| dirs.iter().map(move |dir| dir.join(name))).find(|path| path.is_file());
+    if near.is_some() && !m.capturing_package() {
+        return near;
     }
     let base = m.base().to_path_buf();
-    names.iter().find_map(|name| m.resolver_mut().resolve(name, LoadKind::Lua, &base))
+    let found = names.iter().find_map(|name| m.resolver_mut().resolve(name, LoadKind::Lua, &base));
+    // A recorded load keys on what the resolver finds.
+    if near.is_some() && near != found {
+        m.spoil_recording("a lookup does not find its Lua module");
+    }
+    near.or(found)
 }
 
 /// A module a chunk loads.

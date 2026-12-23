@@ -249,6 +249,9 @@ typedef unsigned int IdxT;
 ** of a partition. (If you don't want/need this "randomness", ~0 is a
 ** good choice.)
 */
+/* satex: no clock, so `sort` orders equal elements the same in every run */
+#define l_randomizePivot()	0
+
 #if !defined(l_randomizePivot)		/* { */
 
 #include <time.h>

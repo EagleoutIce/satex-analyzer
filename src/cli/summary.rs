@@ -10,9 +10,7 @@ pub fn run(context: &Context, all: bool, depth: Option<usize>, out: &mut impl Wr
         detail.depth = depth;
     }
     let text = match context.format {
-        Format::Json => {
-            serde_json::to_string_pretty(&query::summary_json(context.analysis)).map_err(|e| e.to_string())?
-        }
+        Format::Json => super::json_text(&query::summary_json(context.analysis))?,
         _ => render::summary(context.analysis, &query::summary(context.analysis), detail, context.links),
     };
     let _ = write!(out, "{text}");

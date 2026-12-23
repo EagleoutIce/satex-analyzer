@@ -65,10 +65,7 @@ fn outcome_of(states: &[&str], exhausted: bool) -> (&'static str, Option<String>
 /// Packages prepared at once: `limits.threads` (every processor at 0), capped so `limits.memory`
 /// holds [`MEMORY_PER_WORKER`] each, since the budget counts the whole process.
 fn workers(cfg: &Config) -> usize {
-    let threads = match cfg.limits.threads {
-        0 => crate::util::cores(),
-        n => n,
-    };
+    let threads = cfg.limits.workers(usize::MAX);
     let memory = cfg.limits.memory.as_u64();
     let fit = if memory == 0 { threads } else { (memory / MEMORY_PER_WORKER).max(1) as usize };
     threads.min(fit).max(1)
@@ -423,7 +420,7 @@ pub fn run(
             "bytes": bytes,
             "seconds": started.elapsed().as_secs_f64(),
         });
-        let _ = writeln!(out, "{}", serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?);
+        let _ = write!(out, "{}", crate::cli::json_text(&summary)?);
         return Ok(());
     }
     let _ = writeln!(

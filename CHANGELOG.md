@@ -107,11 +107,17 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Atomic writes.** Every cache and every file a fix rewrites is written to a temporary of its own and renamed, so two runs never share one.
 - `fix` **File URLs.** A `file://` address with `%20` or a drive letter names its path in `satex updates` and the typeset previews.
 - `fix` **Root search.** `--no-config`, `--config` and `--set` reach the search for root documents.
-- `fix` **Positions.** `--at`, `--from`, `--to` and `--inject` read `LINE[:COL]` by one rule and refuse line 0.
 - `fix` **Shell escape.** A package cache is rebuilt for a changed `-shell-escape` only if the package asks for it.
 - `fix` **Time limit.** `limits.seconds` no longer cuts the kernel or a package cache while it is built, which repeated the cut in every run.
 - `fix` **Provider cache.** `satex query providers` follows `cache.dir` and `cache.enabled`.
 - `docs` **Compile delay.** `satex.yaml` states the built-in `playground.compile_after` of 1000.
+- `perf` **LuaLaTeX caches.** Packages that run Lua are served from the package caches, a rerun of a LuaLaTeX document reads 4 times fewer steps.
+- `fix` **Option spelling.** Options of a lint rule are written with `_` like every other setting, the old `-` spelling still reads with a warning.
+- `fix` **Clone settings.** The settings of `satex clones` are `package_clones`, apart from the rule's `lints.clones`, and the old name still reads.
+- `fix` **Thread limit.** `limits.threads` bounds every pool, also cache builds, package cache reads and `satex clones`.
+- `fix` **Places.** `--at`, `--from`, `--to` and `--inject` read `[FILE:]LINE[:COL]` by one rule and refuse line 0, and a line past the end of its file is an error in `scope`, `slice` and `explain` alike.
+- `fix` **Explain at.** `explain NAME --at LINE` on a line without a construct answers with what holds there.
+- `fix` **JSON line end.** `summary --format json` ends with a line end.
 
 ### Editors
 

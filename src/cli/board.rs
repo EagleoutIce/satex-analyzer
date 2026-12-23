@@ -424,7 +424,7 @@ pub fn linkify(text: &str, on: bool) -> String {
     }
     let word = |w: &str| {
         let core = w.trim_end_matches([',', ';', ')', ':']);
-        let path = core.split_once(':').map_or(core, |(p, _)| p);
+        let path = super::split_file(core).0.unwrap_or(core);
         let real = path.contains('.') && std::path::Path::new(path).is_file();
         real.then(|| format!("\x1b]8;;{}\x1b\\{core}\x1b]8;;\x1b\\{}", file_url(path.as_ref()), &w[core.len()..]))
     };

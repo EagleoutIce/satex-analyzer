@@ -59,6 +59,21 @@ pub fn write_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<(
         .inspect_err(|_| drop(std::fs::remove_file(&temporary)))
 }
 
+/// `text` if it fits `limit` terminal columns, else its start with `…` in the last one. Every text that is
+/// cut short is cut here.
+pub fn elide(text: &str, limit: usize) -> String {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    if text.width() <= limit {
+        return text.to_string();
+    }
+    let mut used = 0;
+    let fits = |c: &char| {
+        used += c.width().unwrap_or(0);
+        used < limit
+    };
+    text.chars().take_while(fits).chain(['…']).collect()
+}
+
 /// The time since the Unix epoch (zero if the clock is before it).
 pub fn unix_now() -> std::time::Duration {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default()
@@ -86,6 +101,27 @@ pub(crate) fn spread<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync)
     })
 }
 
+/// `f` of each item on up to `workers` threads (`Limits::workers` in the configuration says how many
+/// a run may start), the results in order. One worker is the caller itself. Every pool of work is this one.
+pub fn parallel<T: Sync, R: Send>(workers: usize, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let workers = workers.min(items.len());
+    if workers <= 1 {
+        return items.iter().map(f).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let work = |_| {
+        let mut done = Vec::new();
+        while let Some((i, item)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, items.get(i)?))) {
+            done.push((i, f(item)));
+        }
+        done
+    };
+    let mut all: Vec<(usize, R)> = spread((0..workers).collect(), work).into_iter().flatten().collect();
+    all.sort_unstable_by_key(|(i, _)| *i);
+    all.into_iter().map(|(_, r)| r).collect()
+}
+
 /// Waits up to 2 s for `done`. A lock this process released stays held while a process
 /// another thread spawns has yet to `exec`: the child holds a copy of every open file
 /// until then (with one thread spawning, 17 % of releases were still held right after,
@@ -98,4 +134,27 @@ pub(crate) fn eventually(mut done: impl FnMut() -> bool) -> bool {
             false
         }
     }) || done()
+}
+
+#[cfg(test)]
+mod tests {
+    /// Intuition: a pool starts no more threads than it is given, whatever the work. Pins the pools that
+    /// counted cores themselves (reading a package cache took 8 threads at `--threads 1`), and a pool
+    /// handing back its results out of order.
+    #[test]
+    fn a_pool_starts_no_more_threads_than_the_limit() {
+        let items: Vec<u32> = (0..64).collect();
+        for workers in [1, 3] {
+            let seen = std::sync::Mutex::new(std::collections::HashSet::new());
+            let doubled = super::parallel(workers, &items, |n| {
+                super::lock(&seen).insert(std::thread::current().id());
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                n * 2
+            });
+            assert_eq!(doubled, items.iter().map(|n| n * 2).collect::<Vec<_>>(), "in order");
+            let seen = seen.into_inner().unwrap();
+            assert!(seen.len() <= workers, "{} threads for {workers}", seen.len());
+            assert_eq!(workers == 1, seen.contains(&std::thread::current().id()), "one worker is the caller");
+        }
+    }
 }

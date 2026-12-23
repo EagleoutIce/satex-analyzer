@@ -936,3 +936,51 @@ fn small_slips_get_an_answer() {
     assert_eq!(cfg.lint_off.len(), before + 2);
     assert!(cfg.set("limits.seconds+", "1").is_err(), "only a list takes `+`");
 }
+
+/// Intuition: a place is one thing for every command that takes `--at`: a line its file has. Past the end
+/// it names nothing, and the commands say so in one sentence and fail. On a line without a construct (a
+/// comment) `explain` answers with what is in force there. Pins three answers to a line past the end
+/// (`scope` listed the document's end, `slice` an empty slice with exit 0, `explain` "nothing at"), "nothing
+/// at" for a comment line, `FILE:LINE` refused by `scope` and `slice`, and `slice --at 4 name` dropping the name.
+#[test]
+fn a_place_past_the_end_names_nothing() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("place");
+    let text = "\\documentclass{article}\n% a note\n\\newcommand\\rootmacro{x}\n\\begin{document}\n\\input{chap}\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let run = |args: &[&str]| {
+        let out = crate::support::satex()
+            .args(args)
+            .args(["-f", "main.tex", "--no-config"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    for command in [
+        &["query", "scope", "--at", "99:1"][..],
+        &["slice", "--at", "99:1", "--list"],
+        &["query", "explain", "rootmacro", "--at", "99"],
+        &["query", "scope", "--at", "99", "--inject", "x"],
+    ] {
+        let (code, _, said) = run(command);
+        assert!(code == Some(1) && said.contains("the file has no line 99"), "{command:?}: {said}");
+    }
+    let (code, _, said) = run(&["query", "scope", "--at", "chap.tex:9"]);
+    assert!(code == Some(1) && said.contains("chap.tex has no line 9"), "{said}");
+    // a file's line without a column, a comment's line
+    let (code, listed, said) = run(&["query", "scope", "--at", "chap.tex:1", "--format", "json"]);
+    assert!(code == Some(0) && listed.contains("rootmacro"), "{said}");
+    let (code, before, said) = run(&["query", "explain", "rootmacro", "--at", "2", "--format", "json"]);
+    assert!(code == Some(0) && !before.contains("main.tex"), "not defined at the comment before it: {before}{said}");
+    let (code, after, said) = run(&["query", "explain", "rootmacro", "--at", "main.tex:4", "--format", "json"]);
+    assert!(code == Some(0) && after.contains("main.tex"), "{after}{said}");
+    let (code, _, said) = run(&["slice", "--at", "4", "rootmacro"]);
+    assert!(code == Some(2) && said.contains("cannot be used with"), "{said}");
+}

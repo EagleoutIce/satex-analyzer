@@ -330,7 +330,7 @@ pub fn run_request(
     let text = read_request(request)?;
     let body: Json = serde_json::from_str(&text).map_err(|e| format!("{request}: {e}"))?;
     let answers = run_request_value(&body, cfg, cli_file)?;
-    let _ = writeln!(out, "{}", serde_json::to_string_pretty(&answers).map_err(|e| e.to_string())?);
+    let _ = write!(out, "{}", super::json_text(&answers)?);
     Ok(Output::Done)
 }
 

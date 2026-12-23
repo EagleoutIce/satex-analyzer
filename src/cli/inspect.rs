@@ -6,19 +6,8 @@ use crate::queries::query;
 
 pub fn scope(context: &Context, at: Option<&str>, filter: Option<&str>, all: bool) -> Result<Output, String> {
     let place = at.map(parse_place).transpose()?;
-    // a place past the main file's end names nothing: said, as `--inject` says it
-    if let Some(p) = place
-        .as_ref()
-        .filter(|p| p.file.is_none() && !(1..=context.source.lines().count().max(1) as u32).contains(&p.line))
-    {
-        return Err(format!("the file has no line {}", p.line));
-    }
     let position = match &place {
-        Some(place) => Some((
-            place.file(context.analysis).ok_or_else(|| format!("no file {place} was read"))?,
-            place.line,
-            place.col,
-        )),
+        Some(place) => Some((place.placed(context.analysis, context.source)?, place.line, place.col)),
         None => None,
     };
     let filter = parse_filter(filter)?;
@@ -29,6 +18,9 @@ pub fn scope(context: &Context, at: Option<&str>, filter: Option<&str>, all: boo
 
 pub fn explain(context: &Context, names: &[String], all: bool, at: Option<&str>) -> Result<Output, String> {
     let at = at.map(query::parse_explain_at).transpose()?;
+    if let Some(query::ExplainAt::At(place)) = &at {
+        place.placed(context.analysis, context.source)?;
+    }
     // the manuals are mined here once: the usage line takes its argument names from them
     for name in names {
         crate::queries::said::said(context.analysis, crate::engine::tex::bare_name(name), None, true);
@@ -56,6 +48,9 @@ pub fn slice(
     out: &mut impl Write,
 ) -> Result<Output, String> {
     let position = query.at.map(parse_place).transpose()?;
+    if let Some(place) = &position {
+        place.placed(context.analysis, context.source)?;
+    }
     let filter = query.where_.map(query::Filter::parse).transpose()?;
     if names.is_empty() && position.is_none() && filter.is_none() {
         return Err("give a name to slice on, --at [FILE:]LINE:COL, or --where EXPR".into());

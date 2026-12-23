@@ -392,8 +392,9 @@ pub struct Limits {
         /// the run of the new text may meet the last one. At most this many steps past the edit's
         /// line.
     pub checkpoint_meet_steps: u64 = 1 << 22,
-        /// Threads any parallel work may use; 0 lets satex choose. The interpreter runs on one
-        /// thread because TeX's state is one machine, so this bounds the file walks around it.
+        /// Threads any parallel work may use; 0 lets satex choose per kind of work ([`Limits::workers`]).
+        /// The interpreter runs on one thread because TeX's state is one machine, so this bounds the work
+        /// around it: file walks, cache builds, reading caches and checkpoints, comparing packages.
     pub threads: usize = 0,
         /// How much the caches in the cache directory may take together.
         /// The least recently used go first. Zero lifts the bound.
@@ -412,16 +413,20 @@ fn percent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
 }
 
 impl Limits {
-    /// How many threads the file walks may use. Zero means satex chooses:
-    /// enough to overlap the reads, few enough to leave the machine usable.
-    pub fn thread_count(&self) -> usize {
-        /// Walking is bound by the file system, not the processor, so more
-        /// threads than this buy nothing.
-        const ENOUGH: usize = 4;
+    /// How many threads a pool of this run may start ([`crate::util::parallel`]) for work that gains from at
+    /// most `enough`: `threads`, or at zero as many as there are cores. Every pool asks here.
+    pub fn workers(&self, enough: usize) -> usize {
         match self.threads {
-            0 => crate::util::cores().min(ENOUGH),
+            0 => crate::util::cores().min(enough),
             n => n,
         }
+        .max(1)
+    }
+
+    /// [`Limits::workers`] for a walk of files: the file system bounds it, not the processor, so more than
+    /// four threads buy nothing.
+    pub fn walkers(&self) -> usize {
+        self.workers(4)
     }
 }
 
@@ -1053,7 +1058,7 @@ area! {
 }
 
 area! {
-    /// `clones:` in `satex.yaml`: what `satex query clones` reads and reports of the code packages share.
+    /// `package_clones:` in `satex.yaml` (not the rule's `lints.clones`): what `satex query clones` reads and reports of the code packages share.
     /// A command, a brace and a run of text are one token each.
     pub struct PackageClones {
         /// Globs on the names of the files read.
@@ -1089,7 +1094,7 @@ area! {
         pub family_share: f64 = 0.5,
         /// The most rows each part of the text report shows. `--format json` lists all.
         pub rows: usize = 20,
-        /// Threads that read and compare. 0 takes half the cores.
+        /// Threads that read and compare. 0 takes `limits.threads`, and half the cores if that is 0 too.
         pub jobs: usize = 0,
     }
 }
@@ -2450,7 +2455,7 @@ area! {
         pub updates: UpdatesConfig = UpdatesConfig::default(),
         /// What `satex query clones` reads and reports of the code packages share.
         #[serde(default)]
-        pub clones: PackageClones = PackageClones::default(),
+        pub package_clones: PackageClones = PackageClones::default(),
         #[serde(default)]
         pub playground: PlaygroundConfig = PlaygroundConfig::default(),
         /// The editor features each type plugin adds.
@@ -2765,7 +2770,8 @@ named_enum! {
     }
 }
 
-/// `lints:` in `satex.yaml`: what one rule reads, under its own code.
+/// `lints:` in `satex.yaml`: what one rule reads, under its own code. A rule's options are spelled as every
+/// other setting, with `_` ([`spell_options`] reads the `-` some had).
 /// `lint_off`, which every rule obeys, stays a general setting.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -2803,7 +2809,7 @@ pub struct Lints {
 /// document, and the run then confirms or retracts each finding. The sketch reads the names below
 /// with their standard meaning (assumption `early-standard-names`).
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+#[serde(default, deny_unknown_fields)]
 pub struct Early {
     /// Whether `satex lint` and the editor show these findings before the run ends.
     pub enabled: bool,
@@ -2850,7 +2856,7 @@ impl Default for Early {
 
 /// `lints.links:` in `satex.yaml`: how the link rules read and check URLs and DOIs.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+#[serde(default, deny_unknown_fields)]
 pub struct LinkRules {
     /// Whether `dead-link` and `moved-link` ask the hosts. Only the user's own config sets it.
     #[serde(serialize_with = "user_only")]
@@ -2903,7 +2909,7 @@ impl Default for LinkRules {
 /// typographic rules skip, as they do verbatim text. A note to oneself
 /// (`\todo`) or a listing's title and options are no prose to polish.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+#[serde(default, deny_unknown_fields)]
 pub struct QuietArguments {
     /// Command names without the backslash.
     pub commands: Vec<String>,
@@ -2919,7 +2925,7 @@ impl Default for QuietArguments {
 
 /// `lints.foreign-read:` in `satex.yaml`: what a document may read outside its project unreported.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+#[serde(default, deny_unknown_fields)]
 pub struct ForeignRead {
     /// Endings of files that projects share: TeX files, bibliographies, images and data tables. Only your own
     /// config sets it, so a document cannot turn the finding off.
@@ -2937,7 +2943,7 @@ impl Default for ForeignRead {
 
 /// `lints.runnable-write:` in `satex.yaml`: the files some program runs as code.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+#[serde(default, deny_unknown_fields)]
 pub struct RunnableWrite {
     /// Whole file names. Only your own config sets it.
     #[serde(serialize_with = "user_only")]
@@ -3015,7 +3021,6 @@ area! {
 
 area! {
     /// `lints.low-contrast-color:` in `satex.yaml`: WCAG 2's contrast minimum (success criterion 1.4.3).
-    #[serde(rename_all = "kebab-case")]
     pub struct LowContrastColor {
         /// The contrast ratio text needs against its background.
         pub ratio: f64 = 4.5,
@@ -3040,7 +3045,6 @@ area! {
 
 area! {
     /// `lints.spelled-out-macro:` in `satex.yaml`.
-    #[serde(rename_all = "kebab-case")]
     pub struct SpelledOutMacro {
         /// When a typed word is the command's word ([`crate::util::equiv::Level`]).
         pub equivalence: crate::util::equiv::Level = crate::util::equiv::Level::Glyphs,
@@ -3413,6 +3417,8 @@ const LEGACY_KEYS: &[(&str, &[&str])] = &[
     ("report_gaps", &["gaps", "report"]),
     ("gaps_log", &["gaps", "file"]),
     ("style_prompt", &["lints", "style-prompt"]),
+    // one name for one thing: `lints.clones` is the rule's
+    ("clones", &["package_clones"]),
 ];
 
 /// Rewrites every legacy key [`LEGACY_KEYS`] names, and the old `cache: <bool>` switch (now
@@ -3438,6 +3444,25 @@ fn migrate_legacy(value: &mut serde_yaml_ng::Value, context: &str) {
             warn(format!("{FILE_NAME}: {context}: {key_name} is now {}", path.join(".")));
             let borrowed: Vec<&str> = path.iter().map(String::as_str).collect();
             set_nested(map, &borrowed, old);
+        }
+    }
+    spell_options(map, context);
+}
+
+/// One spelling for the options of each rule under `lints`: `_`, as in every other setting. Nine were
+/// written with `-` (`lints.links.cache-days`), which still reads, with a warning. Rule codes keep theirs.
+fn spell_options(map: &mut serde_yaml_ng::Mapping, context: &str) {
+    use serde_yaml_ng::Value;
+    let Some(Value::Mapping(rules)) = map.get_mut("lints") else { return };
+    for (rule, options) in rules.iter_mut() {
+        let (Some(rule), Value::Mapping(options)) = (rule.as_str(), options) else { continue };
+        for (key, value) in std::mem::take(options) {
+            let spelled = key.as_str().map(|k| k.replace('-', "_")).filter(|k| key.as_str() != Some(k));
+            if let Some(now) = &spelled {
+                let old = key.as_str().unwrap_or_default();
+                warn(format!("{FILE_NAME}: {context}: lints.{rule}.{old} is now lints.{rule}.{now}"));
+            }
+            options.insert(spelled.map_or(key, Value::String), value);
         }
     }
 }
@@ -3471,10 +3496,19 @@ fn migrate_set_path(path: &str) -> String {
     if head == "cache" && rest.is_none() {
         return "cache.enabled".to_string();
     }
-    match LEGACY_KEYS.iter().find(|(old, _)| *old == head) {
+    let path = match LEGACY_KEYS.iter().find(|(old, _)| *old == head) {
         Some((_, new_path)) => new_path.iter().copied().chain(rest).collect::<Vec<_>>().join("."),
         None => path.to_string(),
+    };
+    // a rule's option, as [`spell_options`] spells it: `lints.RULE.OPTION`, in a profile too
+    let mut keys: Vec<String> = path.split('.').map(String::from).collect();
+    let rule = if keys[0] == "profiles" { 2 } else { 0 };
+    if keys.get(rule).is_some_and(|k| k == "lints")
+        && let Some(option) = keys.get_mut(rule + 2)
+    {
+        *option = option.replace('-', "_");
     }
+    keys.join(".")
 }
 
 /// One spelling for each key of `value`: no YAML tags, which serde passes over but a lookup does
@@ -3777,6 +3811,9 @@ impl Config {
             (true, Value::Sequence(list), one) => list.push(one),
             (true, ..) => return Err(format!("{migrated}: only a list takes `+`")),
             (false, slot, parsed) => *slot = parsed,
+        }
+        if let Value::Mapping(map) = &mut tree {
+            spell_options(map, &format!("--set {path}"));
         }
         let source = self.source.take();
         *self = read_checked(tree).map_err(|e| format!("{migrated}: {e}"))?;
@@ -4495,6 +4532,15 @@ mod tests {
         let mut off = Config::default();
         (off.cache.kernel_build, off.cache.document) = (false, false);
         assert_eq!(key(&Config::default()), key(&off));
+    }
+
+    /// Intuition: `limits.threads` is the one bound on the threads satex starts. A set limit is the
+    /// number of workers whatever the work, unset a pool takes what its work gains from.
+    #[test]
+    fn the_thread_limit_is_the_number_of_workers() {
+        let limits = |threads| Limits { threads, ..Limits::default() };
+        assert_eq!((limits(1).workers(8), limits(3).workers(2)), (1, 3), "a set limit is the number");
+        assert!((1..=4).contains(&limits(0).workers(4)), "unset, a pool takes what its work gains from");
     }
 
     /// Intuition: the document cache serves a stored run whenever the key matches, so a setting that

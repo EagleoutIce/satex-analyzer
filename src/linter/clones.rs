@@ -867,10 +867,9 @@ fn finding(
     if n > cfg.max_parameters.min(9) || saved < cfg.min_saved + k * n * cfg.parameter_cost {
         return;
     }
-    let shown = |v: &str| match v.chars().count() {
-        0 => "nothing".to_string(),
-        n if n > 24 => format!("{}…", v.chars().take(24).collect::<String>().replace('\n', " ")),
-        _ => v.replace('\n', " "),
+    let shown = |v: &str| match v.is_empty() {
+        true => "nothing".to_string(),
+        false => crate::util::elide(&v.replace('\n', " "), 25),
     };
     let described: Vec<String> = group
         .holes

@@ -34,7 +34,7 @@ pub fn run(asked: &Asked, cfg: &Config) -> Result<Vec<Record>, String> {
     if asked.paths.is_empty() && against.is_empty() {
         return Err("name a package folder, a file or a TEXMF tree, or use --installed".into());
     }
-    let walk = Walk::new(&cfg.clones)?;
+    let walk = Walk::new(&cfg.package_clones)?;
     // only what the named paths copy, when there is something to compare them with
     let only_paths = !asked.paths.is_empty() && !against.is_empty();
     let mut sources: Vec<Source> = Vec::new();
@@ -46,7 +46,7 @@ pub fn run(asked: &Asked, cfg: &Config) -> Result<Vec<Record>, String> {
     sources.sort_by(|a, b| (&a.path, a.root).cmp(&(&b.path, b.root)));
     sources.dedup_by(|b, a| a.path == b.path);
     if sources.is_empty() {
-        return Err(format!("no file matches `clones.files` ({})", cfg.clones.files.join(", ")));
+        return Err(format!("no file matches `package_clones.files` ({})", cfg.package_clones.files.join(", ")));
     }
     for name in asked.packages {
         if !sources.iter().any(|s| s.package == *name) {
@@ -58,7 +58,11 @@ pub fn run(asked: &Asked, cfg: &Config) -> Result<Vec<Record>, String> {
     }
     let cache = crate::caches::format::enabled_cache_dir(cfg).map(|d| d.join("clones"));
     crate::util::progress::phase("comparing packages");
-    let found = tree::search(&sources, &cfg.clones, cache.as_deref());
+    let jobs = match cfg.package_clones.jobs {
+        0 => cfg.limits.workers((crate::util::cores() / 2).max(1)),
+        n => n,
+    };
+    let found = tree::search(&sources, &cfg.package_clones, jobs, cache.as_deref());
     crate::util::progress::finish();
     Ok(records(&found?, &sources))
 }
@@ -75,9 +79,9 @@ impl<'a> Walk<'a> {
         let set = |key: &str, globs: &[String]| {
             let mut set = globset::GlobSetBuilder::new();
             for glob in globs {
-                set.add(globset::Glob::new(glob).map_err(|e| format!("clones.{key}: {e}"))?);
+                set.add(globset::Glob::new(glob).map_err(|e| format!("package_clones.{key}: {e}"))?);
             }
-            set.build().map_err(|e| format!("clones.{key}: {e}"))
+            set.build().map_err(|e| format!("package_clones.{key}: {e}"))
         };
         Ok(Walk { files: set("files", &cfg.files)?, ignore: set("ignore", &cfg.ignore)?, cfg })
     }
@@ -289,7 +293,7 @@ pub fn text(records: &[Record], asked: &Asked, cfg: &PackageClones) -> String {
         if n("capped") > 0 {
             let (windows, most) = (plural(n("capped"), "window"), cfg.partners);
             notes.push(format!(
-                "{windows} in more than {most} places, each compared with {most} others (`clones.partners`)"
+                "{windows} in more than {most} places, each compared with {most} others (`package_clones.partners`)"
             ));
         }
         out.push_str(&format!("{}\n", notes.join("\n")));

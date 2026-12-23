@@ -395,10 +395,7 @@ fn key_does(r: &Record) -> Option<String> {
     Some(match set.captures(body) {
         _ if body.is_empty() => "Its code is empty: the value is read and dropped.".into(),
         Some(c) => format!("Sets {} to the value.", code(&c[1])),
-        None if body.chars().count() > 160 => {
-            format!("Runs {} on the value `#1`.", code(&format!("{}…", body.chars().take(160).collect::<String>())))
-        }
-        None => format!("Runs {} on the value `#1`.", code(body)),
+        None => format!("Runs {} on the value `#1`.", code(&crate::util::elide(body, 161))),
     })
 }
 

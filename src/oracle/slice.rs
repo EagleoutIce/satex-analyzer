@@ -334,19 +334,5 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// Check every slice of `doc` in `jobs` threads; the verdicts in order.
 pub fn check_all(doc: &Document, slices: &[(String, u32, PathBuf)], jobs: usize) -> Vec<Verdict> {
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let verdicts = std::sync::Mutex::new(vec![Verdict::Empty; slices.len()]);
-    std::thread::scope(|scope| {
-        for _ in 0..jobs.max(1) {
-            scope.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some((file, line, dir)) = slices.get(i) else { break };
-                    let v = doc.check(file, *line, dir);
-                    crate::util::lock(&verdicts)[i] = v;
-                }
-            });
-        }
-    });
-    verdicts.into_inner().unwrap_or_else(|e| e.into_inner())
+    crate::util::parallel(jobs, slices, |(file, line, dir)| doc.check(file, *line, dir))
 }

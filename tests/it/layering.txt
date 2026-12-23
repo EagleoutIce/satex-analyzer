@@ -18,6 +18,7 @@ analysis/machine/load.rs plugins
 analysis/machine/load.rs project
 analysis/machine/output.rs project
 analysis/machine/package_cache.rs caches
+analysis/machine/package_cache.rs plugins
 analysis/machine/package_cache.rs project
 analysis/machine/record.rs project
 analysis/machine/start.rs caches

@@ -196,7 +196,7 @@ impl Guess {
     }
 
     /// Graphics no file is found for, in the main file's directory or `\graphicspath`'s, with
-    /// one of `lints.early.graphic-extensions` when the name has none. `\Gin@getbase` also
+    /// one of `lints.early.graphic_extensions` when the name has none. `\Gin@getbase` also
     /// searches TeX's input path, so a name no folder holds is looked up there (`example-image`).
     fn missing_graphics(&mut self, dir: &Path, early: &Early, cfg: &Config) {
         let dirs: Vec<PathBuf> =

@@ -250,13 +250,13 @@ fn cache_and_threads_change_nothing() {
     let files: Vec<(&str, Vec<u8>)> = files.iter().map(|(f, b)| (f.as_str(), b.clone())).collect();
     let tree = Tree::new("cache", &files);
     let run = |jobs: &str| tree.run(&["tree", "--all", "--set", jobs, "--set", "cache.dir=kept"]);
-    let first = run("clones.jobs=1");
+    let first = run("package_clones.jobs=1");
     assert!(Path::new(&tree.0).join("kept/clones").read_dir().unwrap().count() == 1);
-    assert_eq!(first, run("clones.jobs=8"), "from the cache");
+    assert_eq!(first, run("package_clones.jobs=8"), "from the cache");
     assert_eq!(first, tree.run(&["tree", "--all", "--set", "cache.enabled=false"]), "without one");
     let blank = "\\q".repeat(code("pa").len() / 2);
     tree.put("tree/pa/pa.sty", format!("{}{blank:<1$}", filler("pa"), code("pa").len()).as_bytes());
-    assert!(!run("clones.jobs=8").contains("pa/pa.sty"));
+    assert!(!run("package_clones.jobs=8").contains("pa/pa.sty"));
 }
 
 /// The text report names the commands' parts and how many windows were capped: nothing is left
@@ -271,7 +271,7 @@ fn capped_windows_are_counted() {
         .collect();
     let files: Vec<(&str, Vec<u8>)> = files.iter().map(|(f, b)| (f.as_str(), b.clone())).collect();
     let tree = Tree::new("capped", &files);
-    let out = tree.run(&["tree", "--set", "clones.partners=2"]);
+    let out = tree.run(&["tree", "--set", "package_clones.partners=2"]);
     assert!(out.contains("in more than 2 places") && out.contains("copied blocks"), "{out}");
     assert!(!tree.run(&["tree"]).contains("in more than"));
 }

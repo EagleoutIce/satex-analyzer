@@ -213,7 +213,7 @@ fn file_row(
     th: &Theme,
 ) -> Row {
     let col: usize = lead.iter().map(Span::width).sum();
-    let path = name.split_once(':').map_or(name, |(p, _)| p);
+    let path = super::split_file(name).0.unwrap_or(name);
     let found = [dir.join(path), path.into()].into_iter().find(|p| p.is_file());
     let mut spans = lead;
     spans.push(Span::styled(name.to_string(), if found.is_some() { th.accent } else { Style::new() }));

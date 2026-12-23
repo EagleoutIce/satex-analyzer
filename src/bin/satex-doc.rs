@@ -2195,11 +2195,7 @@ fn settings_tables() -> String {
     let all = satex::project::config::described();
     let cell = |text: &str| text.replace('|', "\\|").replace('<', "&lt;");
     let row = |key: &str, default: &serde_json::Value, text: &str| {
-        let value = default.to_string().replace("\",\"", "\", \"");
-        let value = match value.chars().count() > 48 {
-            true => format!("{}…", value.chars().take(44).collect::<String>()),
-            false => value,
-        };
+        let value = satex::util::elide(&default.to_string().replace("\",\"", "\", \""), 48);
         format!("| `{key}` | `{}` | {} |\n", value.replace('|', "\\|"), cell(text))
     };
     const HEAD: &str = "| Setting | Default | What it does |\n| --- | --- | --- |\n";
@@ -2261,8 +2257,6 @@ fn fields_text(name: &str, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("no `{key}` in Config::default()"))?;
     let mut out = String::new();
     for (field, doc) in struct_doc_fields(&source, name)? {
-        // a struct with `rename_all = "kebab-case"` writes `inline_verbatim` as `inline-verbatim`
-        let field = if block.get(&field).is_none() { field.replace('_', "-") } else { field };
         let value = block.get(&field).map(|v| format!(" (default `{}`)", flow(v))).unwrap_or_default();
         if doc.is_empty() {
             return Err(format!("`{name}::{field}` has no doc comment"));

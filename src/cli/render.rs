@@ -242,24 +242,6 @@ fn width(text: &str) -> usize {
     UnicodeWidthStr::width(text)
 }
 
-fn elide(text: &str, limit: usize) -> String {
-    if width(text) <= limit {
-        return text.to_string();
-    }
-    let mut kept = String::new();
-    let mut used = 0;
-    for c in text.chars() {
-        let next = UnicodeWidthChar::width(c).unwrap_or(0);
-        if used + next > limit.saturating_sub(1) {
-            break;
-        }
-        kept.push(c);
-        used += next;
-    }
-    kept.push('…');
-    kept
-}
-
 /// Whether `record` has something to show in `column`. Its usage line names the arguments
 /// `effective` only numbers, so that one steps back.
 fn shows(record: &Record, column: &str) -> bool {
@@ -554,7 +536,7 @@ pub fn table(records: &[Record], links: Links) -> String {
 
     let mut out = String::new();
     for (column, slot) in present.iter().zip(&widths) {
-        let shown = elide(column, *slot);
+        let shown = crate::util::elide(column, *slot);
         let pad = slot - width(&shown);
         let _ = write!(out, "{BOLD}{shown}{BOLD:#}{:pad$}  ", "");
     }
@@ -562,7 +544,7 @@ pub fn table(records: &[Record], links: Links) -> String {
     for (row, record) in rows.iter().zip(records) {
         for ((text, styled), slot) in row.iter().zip(&widths) {
             let shown = if width(text) > *slot {
-                let cut = elide(text, *slot);
+                let cut = crate::util::elide(text, *slot);
                 styled.replacen(text.as_str(), &cut, 1)
             } else {
                 styled.clone()
@@ -1076,7 +1058,13 @@ pub fn summary(
             continue;
         }
         let room = terminal_width().saturating_sub(kind.as_str().len() + source.len() + 8);
-        let _ = writeln!(out, "  {} {} {}", label(kind.as_str()), elide(&value, room), label(&format!("({source})")));
+        let _ = writeln!(
+            out,
+            "  {} {} {}",
+            label(kind.as_str()),
+            crate::util::elide(&value, room),
+            label(&format!("({source})"))
+        );
     }
     let _ = writeln!(out, "  {} {}", label("installation"), analysis.distribution.status());
     if let Some(format) = &analysis.format {

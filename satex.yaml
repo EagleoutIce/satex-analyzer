@@ -375,7 +375,7 @@ lints:  # what a single rule reads, under its code
       #! affects: output
     verbatim: [verbatim, verbatim*, Verbatim, lstlisting, minted, comment]  # environments the sketch reads verbatim
       #! affects: output
-    inline-verbatim: [verb, lstinline, mintinline]  # commands the sketch reads verbatim to their delimiter
+    inline_verbatim: [verb, lstinline, mintinline]  # commands the sketch reads verbatim to their delimiter
       #! affects: output
     labels: [label]  # commands the sketch reads as defining a label
       #! affects: output
@@ -389,7 +389,7 @@ lints:  # what a single rule reads, under its code
       #! affects: output
     graphics: [includegraphics]  # commands it reads as including a graphic file
       #! affects: output
-    graphic-extensions: [pdf, png, jpg, jpeg, mps, eps]  # extensions it tries for a graphic named without one
+    graphic_extensions: [pdf, png, jpg, jpeg, mps, eps]  # extensions it tries for a graphic named without one
       #! affects: output
   foreign-read:  # what a document may read outside its project unreported
     kinds: [tex, ltx, sty, cls, clo, def, cfg, ldf, fd, code, lua, bib, bbx, cbx, lbx, bst, ist, tikz, pgf, pdf, png, jpg, jpeg, eps, ps, svg, mps, csv, tsv, dat, tfm, vf, pfb, otf, ttf, enc, map, fmt]  # endings of files that projects share. Only your own config sets them, so a document cannot turn the finding off
@@ -409,17 +409,17 @@ lints:  # what a single rule reads, under its code
       #! affects: output, speed
     concurrency: 8  # requests at once
       #! affects: speed
-    host-interval-ms: 500  # milliseconds between two requests to one host
+    host_interval_ms: 500  # milliseconds between two requests to one host
       #! affects: speed
-    cache-days: 7  # days an answer is kept in the cache folder before the link is asked again
+    cache_days: 7  # days an answer is kept in the cache folder before the link is asked again
       #! affects: output, speed
     redirects: 5  # redirects followed before a link counts as giving no answer
       #! affects: output
-    doi-resolver: https://doi.org/  # where a DOI is resolved, the DOI appended. Its host and subdomains mark a url that is a DOI's link. Only your own config sets it
+    doi_resolver: https://doi.org/  # where a DOI is resolved, the DOI appended. Its host and subdomains mark a url that is a DOI's link. Only your own config sets it
       #! affects: output
     commands: [url, href]  # commands whose first braced argument is a URL
       #! affects: output
-    doi-commands: [doi]  # commands whose first braced argument is a DOI
+    doi_commands: [doi]  # commands whose first braced argument is a DOI
       #! affects: output
     eprint: {arxiv: 'https://arxiv.org/abs/{id}'}  # per eprinttype, the URL of an eprint. {id} is the eprint field. Only your own config sets it
       #! affects: output
@@ -450,11 +450,11 @@ lints:  # what a single rule reads, under its code
     ratio: 4.5  # the contrast ratio text needs
       #! affects: output
       #! example: `7` asks for WCAG's enhanced contrast
-    large-ratio: 3.0  # the ratio large text needs
+    large_ratio: 3.0  # the ratio large text needs
       #! affects: output
     large: 18.0  # font size in points from which text is large
       #! affects: output
-    large-bold: 14.0  # font size in points from which bold text is large
+    large_bold: 14.0  # font size in points from which bold text is large
       #! affects: output
   indistinct-colors:  # colors used side by side that look alike with a color vision deficiency
     below: 15.0  # CIELAB distance under which two simulated colors look alike
@@ -466,7 +466,7 @@ lints:  # what a single rule reads, under its code
     equivalence: glyphs  # when a typed word is the command's: exact, glyphs, case or letters
       #! affects: output
       #! example: `case` also reports `tinynet` for `\newcommand\model{TinyNet}`
-    min-length: 3  # words shorter than this are left alone
+    min_length: 3  # words shorter than this are left alone
       #! affects: output
   clones:  # blocks of the source that repeat with only their values changed
     enabled: true  # look for clones at all
@@ -1284,7 +1284,7 @@ updates:  # how `satex query updates` learns the newest release of each package 
     #! affects: output
     #! example: `max_files: 20000` takes a large bundle
 
-clones:  # what `satex query clones` reads and reports of the code packages share. A command, a brace and a run of text are one token each
+package_clones:  # what `satex query clones` reads and reports of the code packages share. A command, a brace and a run of text are one token each
   files: ['*.sty', '*.cls', '*.def', '*.tex', '*.ldf', '*.cfg', '*.clo', '*.tikz', '*.bbx', '*.cbx', '*.lbx', '*.dtx']  # globs on the names of the files read. Font definitions (*.fd) are written by tools and left out
     #! affects: output
     #! example: `files: ['*.sty', '*.cls']` reads packages and classes only
@@ -1327,7 +1327,7 @@ clones:  # what `satex query clones` reads and reports of the code packages shar
   rows: 20  # the most rows each part of the text report shows. --format json lists all
     #! affects: output
     #! example: `rows: 100` shows more without --all
-  jobs: 0  # threads that read and compare. 0 takes half the cores
+  jobs: 0  # threads that read and compare. 0 takes limits.threads, and half the cores if that is 0 too
     #! affects: speed
     #! example: `jobs: 4` leaves the other cores free
 
@@ -1473,9 +1473,9 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   checkpoint_meet_steps: 4194304  # after an edit far from every saved state, how many steps past the edit's line the old text is run again to save states around it
     #! affects: speed
     #! example: `checkpoint_meet_steps: 0` never runs the old text again, the run after an edit then goes on to the document's end
-  threads: 0  # threads for walking the project's files, 0 lets satex choose. The analysis itself uses one
+  threads: 0  # threads any parallel work may use: file walks, cache builds, reading caches, comparing packages. 0 lets satex choose for each. The analysis itself uses one
     #! affects: speed
-    #! example: `threads: 1` keeps the walk on one core
+    #! example: `threads: 1` keeps satex on one core
   cache_size: 2GiB  # most disk the caches may take, the least recently used go first. 0 for no bound. Only your own config sets it
     #! affects: speed
     #! example: `cache_size: 500MiB` keeps fewer packages ready

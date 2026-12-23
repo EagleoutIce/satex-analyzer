@@ -326,9 +326,9 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `lints.early.bibliographies` | `["bibliography", "addbibresource"]` | commands it reads as naming .bib databases |
 | `lints.early.citations` | `["cite", "citep", "citet", "parencite", "tex…` | commands it reads as citing keys |
 | `lints.early.enabled` | `true` | show these findings before the run ends |
-| `lints.early.graphic-extensions` | `["pdf", "png", "jpg", "jpeg", "mps", "eps"]` | extensions it tries for a graphic named without one |
+| `lints.early.graphic_extensions` | `["pdf", "png", "jpg", "jpeg", "mps", "eps"]` | extensions it tries for a graphic named without one |
 | `lints.early.graphics` | `["includegraphics"]` | commands it reads as including a graphic file |
-| `lints.early.inline-verbatim` | `["verb", "lstinline", "mintinline"]` | commands the sketch reads verbatim to their delimiter |
+| `lints.early.inline_verbatim` | `["verb", "lstinline", "mintinline"]` | commands the sketch reads verbatim to their delimiter |
 | `lints.early.inputs` | `["input", "include", "subfile"]` | commands the sketch follows into the file they name |
 | `lints.early.labels` | `["label"]` | commands the sketch reads as defining a label |
 | `lints.early.packages` | `["usepackage", "RequirePackage"]` | commands it reads as loading packages |
@@ -338,25 +338,25 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `lints.foreign-read.kinds` | `["tex", "ltx", "sty", "cls", "clo", "def", "…` | endings of files that projects share. Only your own config sets them, so a document cannot turn the finding off |
 | `lints.indistinct-colors.apart` | `30.0` | CIELAB distance from which two colors differ for normal vision |
 | `lints.indistinct-colors.below` | `15.0` | CIELAB distance under which two simulated colors look alike |
-| `lints.links.cache-days` | `7` | days an answer is kept in the cache folder before the link is asked again |
+| `lints.links.cache_days` | `7` | days an answer is kept in the cache folder before the link is asked again |
 | `lints.links.commands` | `["url", "href"]` | commands whose first braced argument is a URL |
 | `lints.links.concurrency` | `8` | requests at once |
-| `lints.links.doi-commands` | `["doi"]` | commands whose first braced argument is a DOI |
-| `lints.links.doi-resolver` | `"https://doi.org/"` | where a DOI is resolved, the DOI appended. Its host and subdomains mark a url that is a DOI's link. Only your own config sets it |
-| `lints.links.host-interval-ms` | `500` | milliseconds between two requests to one host |
+| `lints.links.doi_commands` | `["doi"]` | commands whose first braced argument is a DOI |
+| `lints.links.doi_resolver` | `"https://doi.org/"` | where a DOI is resolved, the DOI appended. Its host and subdomains mark a url that is a DOI's link. Only your own config sets it |
+| `lints.links.host_interval_ms` | `500` | milliseconds between two requests to one host |
 | `lints.links.network` | `false` | ask the hosts for dead-link and moved-link. Only your own config or --set turns it on, never a project's |
 | `lints.links.redirects` | `5` | redirects followed before a link counts as giving no answer |
 | `lints.links.timeout` | `10` | seconds one request may take |
 | `lints.links.wait` | `30` | seconds satex lint waits for the answers in all. An editor waits none and shows them at its next lint |
 | `lints.low-contrast-color.large` | `18.0` | font size in points from which text is large |
-| `lints.low-contrast-color.large-bold` | `14.0` | font size in points from which bold text is large |
-| `lints.low-contrast-color.large-ratio` | `3.0` | the ratio large text needs |
+| `lints.low-contrast-color.large_bold` | `14.0` | font size in points from which bold text is large |
+| `lints.low-contrast-color.large_ratio` | `3.0` | the ratio large text needs |
 | `lints.low-contrast-color.ratio` | `4.5` | the contrast ratio text needs |
 | `lints.microtype-available.characters` | `2500` | justified text the body must set before microtype is suggested, about a page |
 | `lints.runnable-write.endings` | `["sh", "bash", "zsh", "fish", "bat", "cmd", …` | file endings without the dot. Only your own config sets them |
 | `lints.runnable-write.names` | `["latexmkrc", ".latexmkrc", "arararc.yaml", …` | whole file names. Only your own config sets them |
 | `lints.spelled-out-macro.equivalence` | `"glyphs"` | when a typed word is the command's: exact, glyphs, case or letters |
-| `lints.spelled-out-macro.min-length` | `3` | words shorter than this are left alone |
+| `lints.spelled-out-macro.min_length` | `3` | words shorter than this are left alone |
 | `lints.style-prompt.categories` | `["style"]` | rule categories the editor may ask about |
 | `lints.style-prompt.enabled` | `true` | false: never ask |
 | `lints.style-prompt.keep` | `[]` | rules the project keeps and is never asked about again |
@@ -714,7 +714,7 @@ A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) list
 
 `lints.early.verbatim` (default `[verbatim, verbatim*, Verbatim, lstlisting, minted, comment]`): Environments assumed to read their bodies verbatim.
 
-`lints.early.inline-verbatim` (default `[verb, lstinline, mintinline]`): Commands assumed to read verbatim up to their delimiter, as `\verb` does.
+`lints.early.inline_verbatim` (default `[verb, lstinline, mintinline]`): Commands assumed to read verbatim up to their delimiter, as `\verb` does.
 
 `lints.early.labels` (default `[label]`): Commands assumed to define the label their argument names.
 
@@ -728,7 +728,7 @@ A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) list
 
 `lints.early.graphics` (default `[includegraphics]`): Commands assumed to include the graphic file their argument names, as graphicx's.
 
-`lints.early.graphic-extensions` (default `[pdf, png, jpg, jpeg, mps, eps]`): The extensions graphics tries for a name given without one, as `\Gin@extensions` lists them.
+`lints.early.graphic_extensions` (default `[pdf, png, jpg, jpeg, mps, eps]`): The extensions graphics tries for a name given without one, as `\Gin@extensions` lists them.
 
 `lints.clones.enabled` (default `true`): Whether the rule looks for clones at all.
 

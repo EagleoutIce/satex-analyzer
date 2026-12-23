@@ -2666,3 +2666,216 @@ fn a_load_keeps_what_the_document_said_before_it() {
     let read = run_cold(&dir, &document("\\relax"));
     same_facts(&read, &replayed);
 }
+
+/// `lines` as `luapkg.sty` in a project of its own, and a LuaLaTeX run's settings there.
+fn lua_project(name: &str, lines: &str) -> (PathBuf, Config) {
+    let dir = project(name);
+    let cfg = Config { engine: Some(satex::project::config::Engine::LuaTeX), ..latex(&dir) };
+    crate::support::seed_kernel(&cfg);
+    std::fs::write(dir.join("luapkg.sty"), format!("\\ProvidesPackage{{luapkg}}\n{lines}\n")).expect("luapkg.sty");
+    (dir, cfg)
+}
+
+/// A LuaLaTeX document that loads `luapkg` after `before`; then a chunk makes `\seen` of the global `kept`.
+fn lua_document(before: &str) -> String {
+    format!(
+        "\\documentclass{{article}}\n{before}\n\\usepackage{{luapkg}}\n\\directlua{{token.set_macro('seen', \
+         tostring(kept), 'global')}}\n\\begin{{document}}x\\end{{document}}\n"
+    )
+}
+
+/// Reads every package of `source` ([`run_cold`]) under `cfg`.
+fn cold_lua(dir: &Path, source: &str, cfg: &Config) -> Analysis {
+    let mut cfg = cfg.clone();
+    (cfg.cache.index.auto, cfg.cache.index.refresh) = (false, true);
+    analyze(dir, source, &cfg)
+}
+
+/// Intuition: a chunk does the same again when its library calls answer the same, so a replay runs it again
+/// and Lua stands where the read left it: values, functions, modules, and what Lua run by TeX that Lua ran made.
+/// Pins every package that runs `\directlua` read again in every run (no cache held Lua's state).
+#[test]
+fn a_package_that_runs_lua_is_served_with_the_lua_state_it_left() {
+    if !installed() {
+        return;
+    }
+    let (dir, cfg) = lua_project(
+        "lua",
+        "\\count255=7\n\
+         \\directlua{local m = require('luamod') kept = m.name .. tex.count[255] token.set_macro('frompkg', kept, 'global')}\n\
+         \\directlua{tex.runtoks(function() token.put_next(token.create('nested')) end) kept = kept .. inner}",
+    );
+    std::fs::write(dir.join("luamod.lua"), "return { name = 'mod' }\n").expect("luamod.lua");
+    let source = lua_document("\\def\\nested{\\directlua{inner = '!'}}");
+    let first = analyze(&dir, &source, &cfg);
+    assert_eq!(served(&first, "luapkg"), Some(false), "{:?}", first.package_caches);
+    let second = analyze(&dir, &source, &cfg);
+    assert_eq!(served(&second, "luapkg"), Some(true), "{:?}", second.package_caches);
+    assert_eq!(text_of(&second, "frompkg").as_deref(), Some("mod7"));
+    assert_eq!(text_of(&second, "seen").as_deref(), Some("mod7!"), "the later chunk sees the global");
+    same_facts(&cold_lua(&dir, &source, &cfg), &second);
+}
+
+/// Intuition: a chunk whose run stopped at something unknown left Lua half done; the replay stops there too, and
+/// what the rest may have set stays unknown. Pins a global of the stopped rest read as nil after a replay.
+#[test]
+fn a_served_package_whose_lua_stopped_leaves_what_the_rest_sets_unknown() {
+    if !installed() {
+        return;
+    }
+    let (dir, cfg) = lua_project("lua-stopped", "\\directlua{kept = 'a' font.getfont(1) kept = 'b' other = 1}");
+    let source = lua_document("");
+    analyze(&dir, &source, &cfg);
+    let warm = analyze(&dir, &source, &cfg);
+    assert_eq!(served(&warm, "luapkg"), Some(true), "{:?}", warm.package_caches);
+    assert_eq!(text_of(&warm, "seen"), None);
+    same_facts(&cold_lua(&dir, &source, &cfg), &warm);
+}
+
+/// Intuition: what Lua reads of TeX, and the Lua state a chunk starts from, are reads of the package like any other:
+/// a document where they differ reads it again. Pins a stale `\frompkg` served for another `\count255`, another
+/// global, or a global set by a chunk of the same text that read something else.
+#[test]
+fn a_package_whose_lua_reads_other_state_is_read_again() {
+    if !installed() {
+        return;
+    }
+    let (dir, cfg) = lua_project(
+        "lua-keyed",
+        "\\directlua{kept = tostring(before) .. tex.count[255] token.set_macro('frompkg', kept, 'global')}",
+    );
+    let before = |n: u32, chunk: &str| lua_document(&format!("\\count255={n} \\directlua{{{chunk}}}\\count255=1"));
+    analyze(&dir, &lua_document("\\count255=1"), &cfg);
+    for (n, chunk, expect) in
+        [(0, "before = 'b'", "b1"), (5, "before = tex.count[255]", "51"), (6, "before = tex.count[255]", "61")]
+    {
+        let source = before(n, chunk);
+        let run = analyze(&dir, &source, &cfg);
+        assert_eq!(served(&run, "luapkg"), Some(false), "{chunk}: {:?}", run.package_caches);
+        assert_eq!(text_of(&run, "frompkg").as_deref(), Some(expect));
+        let again = analyze(&dir, &source, &cfg);
+        assert_eq!(served(&again, "luapkg"), Some(true), "{chunk}: {:?}", again.package_caches);
+        assert_eq!(text_of(&again, "seen").as_deref(), Some(expect));
+    }
+    let other = analyze(&dir, &lua_document("\\count255=2"), &cfg);
+    assert_eq!(text_of(&other, "frompkg").as_deref(), Some("nil2"), "{:?}", other.package_caches);
+}
+
+/// Intuition: a module's text is an input of the package that requires it. Pins an edited module served as it was.
+#[test]
+fn a_package_whose_lua_module_changed_is_read_again() {
+    if !installed() {
+        return;
+    }
+    let (dir, cfg) = lua_project("lua-module", "\\directlua{kept = require('luamod')}");
+    let source = lua_document("");
+    for text in ["one", "other"] {
+        std::fs::write(dir.join("luamod.lua"), format!("return '{text}'\n")).expect("luamod.lua");
+        let run = analyze(&dir, &source, &cfg);
+        assert_eq!(served(&run, "luapkg"), Some(false), "{:?}", run.package_caches);
+        assert_eq!(text_of(&run, "seen").as_deref(), Some(text));
+    }
+}
+
+/// Intuition: a register the package allocates gets another number in another document, and Lua holds the number
+/// itself, which no replay moves. Pins Lua left with the number of the first document.
+#[test]
+fn a_package_whose_lua_holds_a_register_number_is_not_served_where_it_moves() {
+    if !installed() {
+        return;
+    }
+    let (dir, cfg) = lua_project("lua-register", "\\newcount\\own\n\\directlua{kept = token.create('own').index}");
+    analyze(&dir, &lua_document(""), &cfg);
+    let source = lua_document("\\newcount\\mine\\newcount\\yours");
+    let moved = analyze(&dir, &source, &cfg);
+    let own = register_of(&moved, "own").expect("a register").to_string();
+    assert_eq!(text_of(&moved, "seen"), Some(own), "{:?}", moved.package_caches);
+    same_facts(&cold_lua(&dir, &source, &cfg), &moved);
+}
+
+/// Intuition: a random number, the environment and a run cut by a limit are not the same again, so a load that
+/// uses one is kept only up to the line before and read on from there in each run. Pins a replay of a draw
+/// the run did not make.
+#[test]
+fn a_package_whose_lua_is_not_the_same_again_is_never_served() {
+    if !installed() {
+        return;
+    }
+    for chunk in ["kept = math.random(100)", "kept = os.getenv('HOME')", "while true do kept = 1 end"] {
+        let (dir, cfg) = lua_project("lua-refused", &format!("\\directlua{{{chunk}}}"));
+        for _ in 0..3 {
+            let run = analyze(&dir, &lua_document(""), &cfg);
+            assert_ne!(cache_state(&run, "luapkg"), Some("cached"), "{chunk}: {:?}", run.package_caches);
+        }
+    }
+}
+
+/// Intuition: a segment over a nested load holds that load's Lua too, in the order it ran, so serving the outer
+/// package runs each chunk once. Pins the inner package's chunk run twice (once for each cache that knew it).
+#[test]
+fn a_served_package_runs_the_lua_of_a_package_it_loads_once() {
+    if !installed() {
+        return;
+    }
+    let (dir, cfg) =
+        lua_project("lua-nested", "\\directlua{n = 1}\n\\RequirePackage{luainner}\n\\directlua{n = n + 1 kept = n}");
+    std::fs::write(dir.join("luainner.sty"), "\\ProvidesPackage{luainner}\n\\directlua{n = n + 10}\n")
+        .expect("luainner.sty");
+    let source = lua_document("");
+    for warm in [false, true, true] {
+        let run = analyze(&dir, &source, &cfg);
+        assert_eq!(served(&run, "luapkg"), Some(warm), "{:?}", run.package_caches);
+        assert_eq!(text_of(&run, "seen").as_deref(), Some("12"), "{:?}", run.package_caches);
+    }
+    // the inner package alone, after other Lua: its chunk still runs once
+    let alone = "\\documentclass{article}\n\\directlua{n = 100}\n\\usepackage{luainner}\n\\directlua{token.set_macro('seen', \
+                 tostring(n), 'global')}\n\\begin{document}x\\end{document}\n";
+    for _ in 0..2 {
+        assert_eq!(text_of(&analyze(&dir, alone, &cfg), "seen").as_deref(), Some("110"));
+    }
+}
+
+/// Intuition: a file Lua reads, sizes or looks for is an input of the package, as a file TeX reads is. Each
+/// state of the file is read once and then holds; no state is served for another. Pins a served package whose
+/// Lua answers came from the log of a run that found another file.
+#[test]
+fn a_package_whose_lua_asks_about_a_file_is_read_again_when_the_file_changes() {
+    if !installed() {
+        return;
+    }
+    // each: a chunk, and three states of the file with what the chunk then keeps
+    type States = [(Option<&'static str>, &'static str); 3];
+    let cases: [(&str, &str, States); 3] = [
+        (
+            "read",
+            "local f = io.open('data.txt') kept = f:read('a') f:close()",
+            [(Some("one"), "one"), (Some("other"), "other"), (Some("one"), "one")],
+        ),
+        (
+            "size",
+            "kept = lfs.attributes('data.txt', 'size')",
+            [(Some("one"), "3"), (Some("longer"), "6"), (Some("two"), "3")],
+        ),
+        (
+            "find",
+            "kept = kpse.find_file('data.txt') and 'found'",
+            [(Some("one"), "found"), (None, "nil"), (Some("one"), "found")],
+        ),
+    ];
+    for (name, chunk, states) in cases {
+        let (dir, cfg) = lua_project(&format!("lua-file-{name}"), &format!("\\directlua{{{chunk}}}"));
+        let source = lua_document("");
+        for (text, expect) in states {
+            match text {
+                Some(text) => std::fs::write(dir.join("data.txt"), text).expect("data.txt"),
+                None => std::fs::remove_file(dir.join("data.txt")).expect("data.txt"),
+            }
+            for again in [false, true] {
+                let run = analyze(&dir, &source, &cfg);
+                assert_eq!(text_of(&run, "seen").as_deref(), Some(expect), "{name} {text:?}: {:?}", run.package_caches);
+                // the same file again is served: what holds the answer is a cache, not a load that is never kept
+                assert!(!again || served(&run, "luapkg") == Some(true), "{name} {text:?}: {:?}", run.package_caches);
+            }
+        }
+    }
+}

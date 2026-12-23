@@ -194,9 +194,7 @@ impl<'a> Steps<'a> {
 pub fn compact(rows: &[Record], file: &str, source: &str) -> Vec<String> {
     let lines: Vec<&str> = source.lines().collect();
     let ours: Vec<&Record> = rows.iter().filter(|r| r.text("file") == file || r.num("depth") != 0).collect();
-    let short = |s: &str, n: usize| {
-        if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s.to_string() }
-    };
+    let short = |s: &str, n: usize| crate::util::elide(s, n + 1);
     // The call as written: from its column to the first space.
     let written = |r: &Record| {
         let (l, c) = (r.num("line") as usize, r.field("col").and_then(Json::as_u64).unwrap_or(1) as usize);

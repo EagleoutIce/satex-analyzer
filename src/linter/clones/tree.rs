@@ -15,6 +15,7 @@ use crate::engine::tex::Catcode;
 use crate::fixed::{HashMap, HashSet};
 use crate::project::config::{Clones, PackageClones};
 use crate::util::digest::{Digest, bytes_hash};
+use crate::util::parallel;
 
 /// A file to read: its package, and whether only copies it takes part in are asked for.
 #[derive(Clone, Debug)]
@@ -107,22 +108,6 @@ pub struct Found {
     pub families: Vec<(u32, Vec<String>)>,
 }
 
-/// `f` of each item on `jobs` threads, in order.
-fn parallel<T: Sync, R: Send>(jobs: usize, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let next = AtomicUsize::new(0);
-    let work = |_| {
-        let mut done = Vec::new();
-        while let Some((i, item)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, items.get(i)?))) {
-            done.push((i, f(item)));
-        }
-        done
-    };
-    let mut all: Vec<(usize, R)> =
-        crate::util::spread((0..jobs.clamp(1, items.len().max(1))).collect(), work).into_iter().flatten().collect();
-    all.sort_unstable_by_key(|(i, _)| *i);
-    all.into_iter().map(|(_, r)| r).collect()
-}
-
 /// Reads files for the search: their units and names, one token each.
 struct Reader<'a> {
     cfg: &'a PackageClones,
@@ -143,7 +128,8 @@ impl<'a> Reader<'a> {
             scope: crate::project::config::CloneScope::Both,
             ..Clones::default()
         };
-        let definers = Regex::new(&format!("^(?:{})$", cfg.definers)).map_err(|e| format!("clones.definers: {e}"))?;
+        let definers =
+            Regex::new(&format!("^(?:{})$", cfg.definers)).map_err(|e| format!("package_clones.definers: {e}"))?;
         let expl = [r"\\[a-z]+_[a-z_]+:[a-zA-Z]*", r"\\(ExplSyntaxOn|ProvidesExpl)"];
         let expl = expl.map(|r| Regex::new(r).expect("a fixed expression"));
         Ok(Reader { cfg, pairs, definers, expl })
@@ -493,11 +479,9 @@ fn changes(search: &Search, pair: &Pair, cfg: &PackageClones) -> Option<Changes>
     .then_some(out)
 }
 
-/// The copies among `sources`. With `cache` the files' hashes are kept in that folder.
-pub fn search(sources: &[Source], cfg: &PackageClones, cache: Option<&Path>) -> Result<Found, String> {
+/// The copies among `sources`, compared on `jobs` threads. With `cache` the files' hashes are kept in that folder.
+pub fn search(sources: &[Source], cfg: &PackageClones, jobs: usize, cache: Option<&Path>) -> Result<Found, String> {
     let reader = Reader::new(cfg)?;
-    let cores = crate::util::cores();
-    let jobs = if cfg.jobs == 0 { (cores / 2).max(1) } else { cfg.jobs };
     let prints = prints(sources, &reader, jobs, cache)?;
     let package = |i: usize| sources[i].package.as_str();
     let mut found = Found {

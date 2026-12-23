@@ -114,7 +114,7 @@ pub enum Command {
         /// `clones`: only what this package shares with others (repeatable).
         #[arg(long, value_name = "NAME")]
         package: Vec<String>,
-        /// `clones`: tokens a copy must hold, instead of `clones.min_tokens`.
+        /// `clones`: tokens a copy must hold, instead of `package_clones.min_tokens`.
         #[arg(long, value_name = "N")]
         min_tokens: Option<usize>,
         /// `clones`: copies within one package too.
@@ -233,7 +233,7 @@ pub enum Command {
         names: Vec<String>,
         /// Slice on whatever is at this position instead. The main file
         /// unless a file the run read is named.
-        #[arg(long, value_name = "[FILE:]LINE[:COL]")]
+        #[arg(long, value_name = "[FILE:]LINE[:COL]", conflicts_with = "names")]
         at: Option<String>,
         /// Slice on every occurrence or definition a query accepts instead
         /// of a name or a position, e.g. `kind=begin-environment and
@@ -382,13 +382,13 @@ pub enum Command {
         /// Only what this package shares with others (repeatable).
         #[arg(long, value_name = "NAME")]
         package: Vec<String>,
-        /// Tokens a copy must hold, instead of `clones.min_tokens`.
+        /// Tokens a copy must hold, instead of `package_clones.min_tokens`.
         #[arg(long, value_name = "N")]
         min_tokens: Option<usize>,
         /// Copies within one package too.
         #[arg(long)]
         within: bool,
-        /// Every row, instead of the largest `clones.rows` of each part.
+        /// Every row, instead of the largest `package_clones.rows` of each part.
         #[arg(long)]
         all: bool,
     },
@@ -900,69 +900,25 @@ pub fn known_fields(filter: &crate::queries::query::Filter, found: &[Record], wh
     Err(format!("no {what} has the field `{field}`. They have: {}", fields.join(", ")))
 }
 
-/// `LINE:COL`, or a bare `LINE` with the column `bare`.
-pub fn parse_position(text: &str, bare: u32) -> Result<(u32, u32), String> {
-    let bad = |()| format!("`{text}` is no position: use LINE or LINE:COL, lines from 1");
-    let (line, col) = text.split_once(':').map_or((text, None), |(line, col)| (line, Some(col)));
-    let line = line.trim().parse().ok().filter(|&line| line > 0).ok_or_else(|| bad(()))?;
-    Ok((line, col.map_or(Ok(bare), |col| col.trim().parse().map_err(|_| bad(())))?))
+pub use crate::queries::query::{line_in, parse_position, split_file};
+
+/// `value` as every command prints JSON: indented, with the line end after it.
+pub fn json_text(value: &impl serde::Serialize) -> Result<String, String> {
+    serde_json::to_string_pretty(value).map(|text| text + "\n").map_err(|e| e.to_string())
 }
 
-/// `LINE:COL`, or `FILE:LINE:COL` for a position in a file the run read
-/// rather than in the main one.  A trailing `-LINE[:COL]` makes it a range
-/// that runs to that column, or to the end of that line.
+/// A place as every `--at` reads it ([`crate::queries::query::At::parse`]), a bare line from its first column.
 pub fn parse_place(text: &str) -> Result<crate::queries::query::At, String> {
-    let (text, end) = match text.rfind('-') {
-        Some(dash) => match parse_end(&text[dash + 1..]) {
-            Some(end) => (&text[..dash], Some(end)),
-            None => (text, None),
-        },
-        None => (text, None),
-    };
-    // With a range the start may be a bare line: `LINE`, `FILE:LINE`, or with a column.
-    let numeric = |t: &str| t.trim().parse::<u32>().is_ok();
-    let parts: Vec<&str> = text.rsplitn(3, ':').collect();
-    let (file, rest) = match parts.as_slice() {
-        [col, line, file] if numeric(col) && numeric(line) => (Some(file.to_string()), &text[file.len() + 1..]),
-        [_, file] if end.is_some() && !numeric(file) => (Some(file.to_string()), &text[file.len() + 1..]),
-        _ => (None, text),
-    };
-    let (line, col) = parse_position(rest, 1)?;
-    Ok(crate::queries::query::At { file, line, col, end })
-}
-
-fn parse_end(text: &str) -> Option<(u32, u32)> {
-    match text.split_once(':') {
-        Some((line, col)) => Some((line.trim().parse().ok()?, col.trim().parse().ok()?)),
-        None => Some((text.trim().parse().ok()?, u32::MAX)),
-    }
-}
-
-/// Splits a leading `FILE:` off a trace position or range: the parts before
-/// the first empty or all-digit one.  `sub/a.tex:12:3` is `(sub/a.tex, 12:3)`;
-/// `12:3` and `40:` name no file.
-pub fn split_file(text: &str) -> (Option<String>, &str) {
-    let parts: Vec<&str> = text.split(':').collect();
-    let n = parts.iter().take_while(|p| !p.is_empty() && !p.chars().all(|c| c.is_ascii_digit())).count();
-    if n == 0 || n == parts.len() {
-        return (None, text);
-    }
-    let rest = parts[..n].iter().map(|p| p.len() + 1).sum::<usize>();
-    (Some(parts[..n].join(":")), &text[rest..])
+    crate::queries::query::At::parse(text, 1)
 }
 
 /// `text` with `inject` put before the character at `line` and `col`
 /// (both from 1; `col` 0 is the start of the line), and the position just
 /// after it: what `--inject` reads.
 pub fn inject_text(text: &str, line: u32, col: u32, inject: &str) -> Result<(String, (u32, u32)), String> {
-    let past = || format!("the file has no line {line}");
-    if line == 0 {
-        return Err(past());
-    }
-    let mut start = 0;
-    for _ in 1..line {
-        start += text[start..].find('\n').ok_or_else(past)? + 1;
-    }
+    line_in(text, line, None)?;
+    let start =
+        (line as usize).checked_sub(2).and_then(|n| text.match_indices('\n').nth(n)).map_or(0, |(at, _)| at + 1);
     let row = text[start..].split('\n').next().unwrap_or_default();
     let at = start + row.char_indices().nth(col.saturating_sub(1) as usize).map_or(row.len(), |(i, _)| i);
     let mut out = String::with_capacity(text.len() + inject.len());
@@ -981,10 +937,10 @@ pub fn trace_file(specs: &[Option<&str>]) -> Result<Option<String>, String> {
     for spec in specs.iter().flatten() {
         if let (Some(file), _) = split_file(spec) {
             match &found {
-                Some(other) if *other != file => {
+                Some(other) if other != file => {
                     return Err(format!("trace ranges name two files: {other} and {file}"));
                 }
-                _ => found = Some(file),
+                _ => found = Some(file.to_string()),
             }
         }
     }
@@ -1002,5 +958,26 @@ mod position_tests {
         for bad in ["x", "4:x", "0", "0:3"] {
             assert!(super::parse_position(bad, 1).is_err(), "{bad}");
         }
+    }
+
+    /// Intuition: a place is `[FILE:]LINE[:COL]` wherever it is typed, and a place past its file's end names
+    /// nothing, said one way. Pins three readers of the file part (one took `FILE:LINE` only with a range,
+    /// two cut a Windows path at its drive's colon) and three answers to a line past the end (everything,
+    /// an empty slice, "nothing at").
+    #[test]
+    fn a_place_reads_one_way() {
+        use crate::queries::query::At;
+        let at = |file: Option<&str>, line, col| At { file: file.map(str::to_string), line, col, end: None };
+        assert_eq!(super::parse_place("part.tex:3"), Ok(at(Some("part.tex"), 3, 1)));
+        assert_eq!(super::parse_place("C:\\tex\\part.tex:3:7"), Ok(at(Some("C:\\tex\\part.tex"), 3, 7)));
+        assert_eq!(At::parse("x:7", u32::MAX), Ok(at(Some("x"), 7, u32::MAX)), "a file of one letter is no drive");
+        assert_eq!(super::split_file("C:\\tex\\part.tex"), (None, "C:\\tex\\part.tex"));
+        assert_eq!(super::split_file("40:"), (None, "40:"));
+        assert!(super::parse_place("part.tex:x:7").is_err() && super::parse_place("part.tex").is_err());
+        // the line after the last line end is where text is added
+        assert!(super::line_in("a\nb\n", 3, None).is_ok() && super::inject_text("a\nb\n", 3, 0, "c").is_ok());
+        assert_eq!(super::line_in("a\nb\n", 4, None), Err("the file has no line 4".into()));
+        assert_eq!(super::inject_text("a\nb", 3, 0, "c").map(|_| ()), super::line_in("a\nb", 3, None));
+        assert_eq!(super::line_in("a", 2, Some("part.tex")), Err("part.tex has no line 2".into()));
     }
 }

@@ -210,7 +210,6 @@ fn print_json(
             })
         })
         .collect();
-    let text = serde_json::to_string_pretty(&serde_json::json!({ "packages": packages })).map_err(|e| e.to_string())?;
-    let _ = writeln!(out, "{text}");
+    let _ = write!(out, "{}", super::json_text(&serde_json::json!({ "packages": packages }))?);
     Ok(Output::Done)
 }

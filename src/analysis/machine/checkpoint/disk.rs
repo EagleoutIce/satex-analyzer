@@ -37,9 +37,8 @@ struct Packer {
 }
 
 impl Packer {
-    /// As many blocks at a time as threads, up to 8.
-    fn new(block: usize) -> Self {
-        let batch = crate::util::cores().min(8);
+    /// `batch` blocks at a time, a thread each.
+    fn new(block: usize, batch: usize) -> Self {
         Packer { raw: vec![Vec::with_capacity(block)], sizes: Vec::new(), packed: Vec::new(), block, batch }
     }
 
@@ -422,7 +421,7 @@ impl<'a> Checkpoints<'a> {
             std::fs::create_dir_all(&dir)?;
             let mut out = std::io::BufWriter::new(std::fs::File::create(&temporary)?);
             postcard::to_io(&label, &mut out)?;
-            let mut packer = std::io::BufWriter::with_capacity(1 << 20, Packer::new(BLOCK));
+            let mut packer = std::io::BufWriter::with_capacity(1 << 20, Packer::new(BLOCK, self.cfg.limits.workers(8)));
             crate::fixed::shared::with_states(|| postcard::to_io(&stored, &mut packer))?;
             packer.into_inner().map_err(|e| e.into_error())?.finish(&mut out)?;
             std::io::Write::flush(&mut out)?;
@@ -493,7 +492,7 @@ mod tests {
     #[test]
     fn a_streamed_encoding_reads_back_whole() {
         let data: Vec<u8> = (0..1000u32).map(|i| (i * 7 % 251) as u8).collect();
-        let mut packer = super::Packer::new(64);
+        let mut packer = super::Packer::new(64, 3);
         packer.batch = 3;
         for piece in data.chunks(37).chain([&[][..]]) {
             std::io::Write::write_all(&mut packer, piece).unwrap();

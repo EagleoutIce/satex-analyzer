@@ -73,6 +73,8 @@ end
 _G.unpack, _G.loadstring = table.unpack, function(s, name) return textload(s, name, "t") end
 math.pow = function(x, y) return x ^ y end
 math.log10 = function(x) return math.log(x, 10) end
+local random = math.random
+math.random = function(...) satex.random() return random(...) end
 math.ldexp = function(m, e) return m * 2.0 ^ e end
 -- No precompiled chunks.
 load = function(chunk, name, _, ...) return textload(chunk, name, "t", ...) end
@@ -89,7 +91,7 @@ local function within(file, f, ...)
 end
 loadfile = function(name) return (satex.loadfile(name)) end
 dofile = function(name)
-  local f, file = satex.loadfile(name)
+  local f, _, file = satex.loadfile(name)
   return within(file, f)
 end
 

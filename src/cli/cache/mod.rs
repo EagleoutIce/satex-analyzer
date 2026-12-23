@@ -42,7 +42,7 @@ pub fn status(cfg: &Config, as_json: bool, out: &mut impl Write) -> Result<(), S
                 serde_json::json!({ "state": state, "last": last, "setting": cfg.cache.background.as_str() })
             }),
         });
-        let _ = writeln!(out, "{}", serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?);
+        let _ = write!(out, "{}", crate::cli::json_text(&json)?);
         return Ok(());
     }
 
@@ -142,13 +142,12 @@ pub fn clear(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), Strin
     let removed = crate::caches::format::clear(&directory).map_err(|e| e.to_string())?;
     let freed = before.saturating_sub(size(&directory));
     if json {
-        let text = serde_json::to_string_pretty(&serde_json::json!({
+        let text = crate::cli::json_text(&serde_json::json!({
             "removed": removed,
             "freed_bytes": freed,
             "directory": directory.display().to_string(),
-        }))
-        .map_err(|e| e.to_string())?;
-        let _ = writeln!(out, "{text}");
+        }))?;
+        let _ = write!(out, "{text}");
     } else {
         let _ = writeln!(
             out,
@@ -308,13 +307,12 @@ pub fn prune(cfg: &Config, size: Option<bytesize::ByteSize>, json: bool, out: &m
     keep.bytes = size.map_or(keep.bytes, |size| size.as_u64());
     let pruned = crate::analysis::machine::prune_caches(&directory, keep);
     if json {
-        let text = serde_json::to_string_pretty(&serde_json::json!({
+        let text = crate::cli::json_text(&serde_json::json!({
             "removed": pruned.files,
             "bytes": pruned.bytes,
             "directory": directory.display().to_string(),
-        }))
-        .map_err(|e| e.to_string())?;
-        let _ = writeln!(out, "{text}");
+        }))?;
+        let _ = write!(out, "{text}");
     } else {
         let _ = writeln!(
             out,

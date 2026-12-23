@@ -166,11 +166,11 @@ The report has four parts, each largest first.
 - `files in several packages`: the same bytes, or the same but for comments, spaces, line ends and encoding.
 - `copied blocks`: code and definitions that stand in several packages, with package, file and lines. The percentage is the part of the smaller file. Names, values and tokens that changed are counted. A name only counts as renamed when the file defines it.
 - `packages by what they share`: each pair, with the part of the smaller package.
-- `families`: packages that share at least `clones.family_share` of the larger one.
+- `families`: packages that share at least `package_clones.family_share` of the larger one.
 
 Sizes are tokens, for a block those that are equal in both places. A command, a brace and a run of text are one token each. `--min-tokens` sets the least a copy must hold. `--all` lists every row, and `--format json` gives them as records with a `kind`: `file`, `block`, `packages`, `family` and one `summary`.
 
-Copies within one package need `--within`. A `.dtx` is left out when a file docstrip wrote from it is there. Tables of data, such as character lists, are left out: few of their token windows differ in more than names and values (`clones.min_variety`). Font definitions (`*.fd`) are not read by default (`clones.files`). The last lines of the report count what was left out, and the token windows so common that not every pair of files was compared (`clones.partners`).
+Copies within one package need `--within`. A `.dtx` is left out when a file docstrip wrote from it is there. Tables of data, such as character lists, are left out: few of their token windows differ in more than names and values (`package_clones.min_variety`). Font definitions (`*.fd`) are not read by default (`clones.files`). The last lines of the report count what was left out, and the token windows so common that not every pair of files was compared (`clones.partners`).
 
 Each file's hashes are kept in the cache directory under `clones`, so the next run only reads what changed and what matches.
 

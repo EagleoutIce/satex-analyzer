@@ -131,9 +131,9 @@ that gives no answer in time, or one that says nothing of it (403, 503), is a
 note.
 
 Off unless `lints.links.network` is on in the user's own config: a project's
-config cannot turn it on. Answers are kept for `lints.links.cache-days`.
+config cannot turn it on. Answers are kept for `lints.links.cache_days`.
 `satex lint` waits `lints.links.wait` seconds for them in all, an editor shows
-them at its next lint. `concurrency` and `host-interval-ms` bound the requests.",
+them at its next lint. `concurrency` and `host_interval_ms` bound the requests.",
         references: &[],
         fixes: &[],
         engines: &[],

@@ -200,11 +200,6 @@ fn code(x: f32, y: usize, text: &str) -> String {
     format!("<text class=\"fm-m\" x=\"{x}\" y=\"{y}\" textLength=\"{width}\" xml:space=\"preserve\">{body}</text>")
 }
 
-/// `text` cut to `max` characters.
-fn cut(text: &str, max: usize) -> String {
-    if text.chars().count() <= max { text.to_string() } else { text.chars().take(max - 1).chain(['…']).collect() }
-}
-
 fn parse(template: &str) -> Result<Film, String> {
     let coded = regex::Regex::new(r"#(\d+);").expect("valid regex");
     let token = regex::Regex::new(r"^(?:cs|char)  ?(.*?)(?: cat (\d+) *)?@ (\d+):(\d+)$").expect("valid regex");
@@ -712,7 +707,7 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
                 let names = r.name.chars().count() as f32 * CHAR;
                 let room = ((SIDE as f32 - 36.0 - names) / CHAR) as usize - 2;
                 out += &code(side + 14.0, y + 13, &r.name);
-                out += &code(side + 14.0 + names + 2.0 * CHAR, y + 13, &cut(&r.value, room));
+                out += &code(side + 14.0 + names + 2.0 * CHAR, y + 13, &satex::util::elide(&r.value, room));
             }
         }
         let many = match (f.inner, inside) {
@@ -740,7 +735,7 @@ pub fn svg(template: &str, name: &str) -> Result<String, String> {
                 ); // not prose
             }
             out += &code(22.0, y + 13, if k == 0 { " " } else { "⇒" });
-            out += &code(22.0 + 2.0 * CHAR, y + 13, &cut(text, ((width - 64.0) / CHAR) as usize));
+            out += &code(22.0 + 2.0 * CHAR, y + 13, &satex::util::elide(text, ((width - 64.0) / CHAR) as usize));
         }
         if f.cells {
             let (mut x, y) = (24.0, input_top + 24 + f.input.len() * ROW);

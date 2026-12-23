@@ -645,13 +645,14 @@ fn a_standalone_slice_swaps_a_graphic_under_any_command() {
 #[test]
 fn an_empty_slice_with_out_fails_with_its_reason() {
     let directory = scratch("empty-out");
-    std::fs::write(directory.join("doc.tex"), "\\relax\n").unwrap();
+    std::fs::write(directory.join("doc.tex"), "\\relax\n% a note\n").unwrap();
     let output = crate::support::satex()
-        // a line past the end: nothing the run reached
+        // a comment: nothing the run reached. (A line past the end, which this asked before, is an error of
+        // its own since every `--at` checks its place: cli_rules::a_place_past_the_end_names_nothing.)
         .args([
             "slice",
             "--at",
-            "40:1",
+            "2:1",
             "--out",
             "slice",
             "-f",

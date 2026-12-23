@@ -1734,9 +1734,9 @@ fn strip_private(s: &str) -> String {
     s.chars().map(public).collect()
 }
 
-/// `s` cut to about 60 characters.
+/// `s` in at most 61 columns.
 fn clip(s: &str) -> String {
-    if s.chars().count() <= 60 { s.to_string() } else { format!("{}…", s.chars().take(60).collect::<String>()) }
+    crate::util::elide(s, 61)
 }
 
 const NOTE: (char, char) = (NOTE_OPEN, NOTE_CLOSE);
@@ -2939,9 +2939,73 @@ pub struct At {
     pub end: Option<(u32, u32)>,
 }
 
+/// `LINE:COL`, or a bare `LINE` with the column `bare`.
+pub fn parse_position(text: &str, bare: u32) -> Result<(u32, u32), String> {
+    let bad = |()| format!("`{text}` is no position: use LINE or LINE:COL, lines from 1");
+    let (line, col) = text.split_once(':').map_or((text, None), |(line, col)| (line, Some(col)));
+    let line = line.trim().parse().ok().filter(|&line| line > 0).ok_or_else(|| bad(()))?;
+    Ok((line, col.map_or(Ok(bare), |col| col.trim().parse().map_err(|_| bad(())))?))
+}
+
+/// Splits the `FILE:` off a place or range, and off a word that names a file with its line (`a.tex:12`):
+/// `sub/a.tex:12:3` is `(sub/a.tex, 12:3)`. `12:3`, `40:` and a bare `a.tex` name no file. A drive's colon
+/// is the name's own (`C:\a.tex:12`).
+pub fn split_file(text: &str) -> (Option<&str>, &str) {
+    let numeric = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    let mut parts = text.split(':');
+    let first = parts.next().unwrap_or_default();
+    let drive = first.len() == 1 && first.bytes().all(|b| b.is_ascii_alphabetic());
+    let name = match parts.next().filter(|next| drive && !numeric(next)) {
+        Some(path) => first.len() + 1 + path.len(),
+        None => first.len(),
+    };
+    match numeric(first) || name >= text.len() {
+        true => (None, text),
+        false => (Some(&text[..name]), &text[name + 1..]),
+    }
+}
+
+/// The one rule on a place past its file's end: it names nothing, and every command says so the same way.
+/// The last line is the one after the last line end, where text may be added.
+pub fn line_in(text: &str, line: u32, file: Option<&str>) -> Result<(), String> {
+    match (1..=text.matches('\n').count() as u32 + 1).contains(&line) {
+        true => Ok(()),
+        false => Err(format!("{} has no line {line}", file.unwrap_or("the file"))),
+    }
+}
+
 impl At {
     pub fn here(line: u32, col: u32) -> At {
         At { file: None, line, col, end: None }
+    }
+
+    /// `[FILE:]LINE[:COL]`, as every `--at` reads a place; `bare` is the column of a bare line. A trailing
+    /// `-LINE[:COL]` makes it a range that runs to that column, or to the end of that line.
+    pub fn parse(text: &str, bare: u32) -> Result<At, String> {
+        let end = |text: &str| match text.split_once(':') {
+            Some((line, col)) => Some((line.trim().parse().ok()?, col.trim().parse().ok()?)),
+            None => Some((text.trim().parse().ok()?, u32::MAX)),
+        };
+        let (text, end) = match text.rfind('-').and_then(|dash| Some((&text[..dash], end(&text[dash + 1..])?))) {
+            Some((start, end)) => (start, Some(end)),
+            None => (text, None),
+        };
+        let (file, rest) = split_file(text);
+        let (line, col) = parse_position(rest, bare)?;
+        Ok(At { file: file.map(str::to_string), line, col, end })
+    }
+
+    /// The file the place is in, a file the run read that has the line ([`line_in`]); `source` is the main
+    /// file's text. What every command does first with a place it is given.
+    pub fn placed(&self, analysis: &Analysis, source: &str) -> Result<FileId, String> {
+        let file = self.file(analysis).ok_or_else(|| format!("no file {self} was read"))?;
+        match self.file.as_deref().filter(|_| file != analysis.main_file) {
+            None => line_in(source, self.line, None)?,
+            // a file that is gone since the run read it has no line to count
+            Some(name) => crate::project::overlay::read_to_string(Path::new(analysis.file_name(file)))
+                .map_or(Ok(()), |text| line_in(&text, self.line, Some(name)))?,
+        }
+        Ok(file)
     }
 
     /// The file the position is in.  The run records a file under the path
@@ -6616,22 +6680,8 @@ pub fn parse_explain_at(loc: &str) -> Result<ExplainAt, String> {
         "document" | "doc" => Some(ExplainAt::Doc),
         "preamble" => Some(ExplainAt::Preamble),
         _ if loc.starts_with("after:") && loc.len() > 6 => Some(ExplainAt::After(loc["after:".len()..].to_string())),
-        _ if !loc.is_empty() && loc.chars().all(|c| c.is_ascii_digit()) => {
-            loc.parse().ok().map(|line| ExplainAt::At(At { file: None, line, col: u32::MAX, end: None }))
-        }
-        // `[FILE:]LINE[:COL]` as every `--at` reads it: two numbers are a line and a column, never a file named by a number
-        _ => {
-            let num = |t: &str| t.parse::<u32>().ok();
-            let place = |file: Option<&str>, line, col| {
-                ExplainAt::At(At { file: file.map(str::to_string), line, col, end: None })
-            };
-            match loc.rsplitn(3, ':').collect::<Vec<_>>()[..] {
-                [col, line, file] if !file.is_empty() => num(line).zip(num(col)).map(|(l, c)| place(Some(file), l, c)),
-                [col, line] if num(line).is_some() => num(col).map(|c| place(None, num(line).unwrap_or(0), c)),
-                [line, file] if !file.is_empty() => num(line).map(|l| place(Some(file), l, u32::MAX)),
-                _ => None,
-            }
-        }
+        // a whole line unless a column is named
+        _ => At::parse(loc, u32::MAX).ok().filter(|at| at.end.is_none()).map(ExplainAt::At),
     };
     at.ok_or_else(|| format!("`{loc}` is no place: use preamble, document, [FILE:]LINE[:COL] or after:PACKAGE"))
 }
@@ -6662,10 +6712,13 @@ fn explain_boundary(analysis: &Analysis, at: &ExplainAt) -> Result<Option<NodeId
                 .map(Some)
                 .ok_or_else(|| format!("`{pkg}` was not loaded in this run, so `--at after:{pkg}` names no position"))
         }
-        ExplainAt::At(at) => {
-            let nodes = at_position(analysis, at);
-            nodes.into_iter().min().map(Some).ok_or_else(|| format!("nothing at {at}"))
-        }
+        // Where no construct stands (a comment, an empty line), what is in force is what was before the
+        // next one in the file, and after the last one what the run ends with.
+        ExplainAt::At(at) => Ok(at_position(analysis, at).into_iter().min().or_else(|| {
+            let file = at.file(analysis)?;
+            let next = analysis.graph.vertices.iter().position(|v| v.span.file == file && v.span.line > at.line)?;
+            Some(NodeId::at(next.saturating_sub(1)))
+        })),
     }
 }
 

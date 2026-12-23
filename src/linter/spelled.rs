@@ -29,7 +29,7 @@ in the document's prose is reported, once per place, when it looks like a name
 the one equivalence ladder every comparison of text uses
 (`lints.spelled-out-macro.equivalence`): `exact`, `glyphs` (the default: a
 ligature is its letters, any spaces one space), `case` or `letters`. Words
-shorter than `min-length` (3) are left alone.
+shorter than `min_length` (3) are left alone.
 
 Fix by writing the command there: `\\model{}` or `\\gls{cellr}`. It is unsafe:
 the command may set more than its word in another context.",

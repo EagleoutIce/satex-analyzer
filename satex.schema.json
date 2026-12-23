@@ -6573,7 +6573,7 @@
                 "output"
               ]
             },
-            "graphic-extensions": {
+            "graphic_extensions": {
               "default": [
                 "pdf",
                 "png",
@@ -6604,7 +6604,7 @@
                 "output"
               ]
             },
-            "inline-verbatim": {
+            "inline_verbatim": {
               "default": [
                 "verb",
                 "lstinline",
@@ -6835,7 +6835,7 @@
         "links": {
           "description": "how the link rules read URLs and DOIs and ask whether they still lead somewhere",
           "properties": {
-            "cache-days": {
+            "cache_days": {
               "default": 7,
               "description": "days an answer is kept in the cache folder before the link is asked again",
               "minimum": 0,
@@ -6868,7 +6868,7 @@
                 "speed"
               ]
             },
-            "doi-commands": {
+            "doi_commands": {
               "default": [
                 "doi"
               ],
@@ -6881,7 +6881,7 @@
                 "output"
               ]
             },
-            "doi-resolver": {
+            "doi_resolver": {
               "default": "https://doi.org/",
               "description": "where a DOI is resolved, the DOI appended. Its host and subdomains mark a url that is a DOI's link. Only your own config sets it",
               "type": "string",
@@ -6902,7 +6902,7 @@
                 "output"
               ]
             },
-            "host-interval-ms": {
+            "host_interval_ms": {
               "default": 500,
               "description": "milliseconds between two requests to one host",
               "minimum": 0,
@@ -6965,7 +6965,7 @@
                 "output"
               ]
             },
-            "large-bold": {
+            "large_bold": {
               "default": 14.0,
               "description": "font size in points from which bold text is large",
               "minimum": 0,
@@ -6974,7 +6974,7 @@
                 "output"
               ]
             },
-            "large-ratio": {
+            "large_ratio": {
               "default": 3.0,
               "description": "the ratio large text needs",
               "minimum": 0,
@@ -7290,7 +7290,7 @@
               ],
               "x-example": "`case` also reports `tinynet` for `\\newcommand\\model{TinyNet}`"
             },
-            "min-length": {
+            "min_length": {
               "default": 3,
               "description": "words shorter than this are left alone",
               "minimum": 0,

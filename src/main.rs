@@ -285,14 +285,14 @@ fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
                 })
                 .collect()
         };
-        let text = serde_json::to_string_pretty(&serde_json::json!({
+        let text = satex::cli::json_text(&serde_json::json!({
             "command": json,
             "queries": query::Query::ALL.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
             "config_keys": satex::project::config::keys(),
             "rules": satex::linter::rules().iter().filter_map(|r| r.get("code").cloned()).collect::<Vec<_>>(),
             "types": types,
         }));
-        return writeln!(out, "{}", text.map_err(|e| e.to_string())?).map_err(|e| e.to_string());
+        return write!(out, "{}", text?).map_err(|e| e.to_string());
     }
     #[cfg(target_os = "emscripten")]
     return Err(format!("no shell completion in this build: `{shell}`"));
@@ -543,15 +543,11 @@ fn run() -> Result<(), String> {
         let (cfg, layers) = configure(&cli, None)?;
         let mut out = satex::cli::out::stdout();
         let text = match cli.format {
-            Format::Json => format!(
-                "{}\n",
-                serde_json::to_string_pretty(&overview_json(
-                    &cfg,
-                    &satex::project::build_files::Project::discover_with(&base_dir(cli.file.as_deref()), &cfg.l3build),
-                    &layers
-                ))
-                .map_err(|e| e.to_string())?
-            ),
+            Format::Json => satex::cli::json_text(&overview_json(
+                &cfg,
+                &satex::project::build_files::Project::discover_with(&base_dir(cli.file.as_deref()), &cfg.l3build),
+                &layers,
+            ))?,
             _ => overview_text(&cfg, &layers),
         };
         let _ = write!(out, "{text}");
@@ -744,12 +740,12 @@ fn run_on(
         return Ok(());
     }
     if let Some(Command::Clones { paths, installed, against, package, min_tokens, within, all }) = &cli.command {
-        cfg.clones.min_tokens = min_tokens.unwrap_or(cfg.clones.min_tokens);
-        cfg.clones.within |= within;
+        cfg.package_clones.min_tokens = min_tokens.unwrap_or(cfg.package_clones.min_tokens);
+        cfg.package_clones.within |= within;
         let asked = satex::cli::clones::Asked { paths, installed: *installed, against, packages: package, all: *all };
         let records = satex::cli::clones::run(&asked, &cfg)?;
         let text = match cli.format.is_text() {
-            true => render::terminal_safe(&satex::cli::clones::text(&records, &asked, &cfg.clones)),
+            true => render::terminal_safe(&satex::cli::clones::text(&records, &asked, &cfg.package_clones)),
             false => rendered(&records, cli, cli.link_policy(false)),
         };
         let _ = write!(satex::cli::out::stdout(), "{text}");
@@ -1038,7 +1034,7 @@ fn run_on(
             let project =
                 satex::project::build_files::Project::discover_with(&base_dir(cli.file.as_deref()), &cfg.l3build);
             summary["environment"] = environment_json(&cfg, &project);
-            let _ = writeln!(out, "{}", serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?);
+            let _ = write!(out, "{}", satex::cli::json_text(&summary)?);
             output
         }
         None => cli.command().run(&context, &mut out)?,
@@ -1667,6 +1663,7 @@ type Injected = (Option<String>, (u32, u32), (u32, u32));
 
 fn inject(cli: &Cli, source: &mut String, text: &str, at: &str) -> Result<Injected, String> {
     let (file, pos) = satex::cli::split_file(at);
+    let file = file.map(str::to_string);
     // The main file named by its path is the main file: its text is `source`.
     let main = cli.file.as_deref().and_then(|p| p.canonicalize().ok());
     let file = file.filter(|name| base_dir(cli.file.as_deref()).join(name).canonicalize().ok() != main);

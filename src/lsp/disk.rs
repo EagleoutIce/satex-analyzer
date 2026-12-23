@@ -57,7 +57,7 @@ impl Around {
         let mut hasher = std::hash::DefaultHasher::new();
         names.hash(&mut hasher);
         format!("{:?}", crate::project::build_files::Project::discover_with(dir, &cfg.l3build)).hash(&mut hasher);
-        format!("{:?}", discovery::scan_with(dir, cfg.limits.thread_count(), cfg)).hash(&mut hasher);
+        format!("{:?}", discovery::scan_with(dir, cfg.limits.walkers(), cfg)).hash(&mut hasher);
         Around { stamps, key: hasher.finish() }
     }
 }

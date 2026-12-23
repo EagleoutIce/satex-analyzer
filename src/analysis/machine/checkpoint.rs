@@ -2493,7 +2493,7 @@ pub(crate) fn setup_key(cfg: &Config, source: &str, path: &Path) -> u64 {
     let mut hasher = std::hash::DefaultHasher::new();
     format!("{:?}", crate::project::build_files::Project::discover_with(&base, &cfg.l3build)).hash(&mut hasher);
     if cfg.plugins.discovery {
-        format!("{:?}", crate::plugins::discovery::scan_with(&base, cfg.limits.thread_count(), cfg)).hash(&mut hasher);
+        format!("{:?}", crate::plugins::discovery::scan_with(&base, cfg.limits.walkers(), cfg)).hash(&mut hasher);
     }
     format!("{:?}", crate::plugins::magic::scan_with(source, &cfg.magic)).hash(&mut hasher);
     format!("{:?}", crate::plugins::Kernel::detect_job(source, &base)).hash(&mut hasher);

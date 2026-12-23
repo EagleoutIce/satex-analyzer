@@ -1307,8 +1307,7 @@ impl<'a> Machine<'a> {
             m.catcodes.at_letter(true);
         }
         if m.cfg.plugins.discovery {
-            m.out.plugins.discovery =
-                crate::plugins::discovery::scan_with(&m.base, m.cfg.limits.thread_count(), &m.cfg);
+            m.out.plugins.discovery = crate::plugins::discovery::scan_with(&m.base, m.cfg.limits.walkers(), &m.cfg);
         }
         m.read_plugins(source, path);
         // `Plugins::resolve` ran before the source was read, so a magic

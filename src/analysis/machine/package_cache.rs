@@ -843,6 +843,9 @@ struct Effect {
     /// What the load read and wrote in the segment, and each load that ended in it, by a place
     /// in its file ([`crate::analysis::facts::Facts::touched`]).
     touched: (Touched, Vec<(Span, Touched)>),
+    /// Where Lua ran: the runs a replay runs again ([`crate::plugins::lua::run::replay`]), and
+    /// [`Machine::lua_home`].
+    lua: Option<(u64, Vec<Rc<crate::plugins::lua::run::LuaRun>>)>,
 }
 
 /// An [`Effect`] with its bulk lists cut into chunks, so a replay decodes them in parallel.
@@ -942,7 +945,7 @@ fn decode_chunk(kind: u8, bytes: &[u8], syms: &[Sym], files: &[FileId], moved: &
     })
 }
 
-fn decode_effect(bytes: &[u8], syms: &[Sym], files: &[FileId], moved: &Relocated) -> Option<Effect> {
+fn decode_effect(bytes: &[u8], syms: &[Sym], files: &[FileId], moved: &Relocated, workers: usize) -> Option<Effect> {
     let s: Sections = postcard::from_bytes(bytes).ok()?;
     let mut e: Effect = decoded(syms, files, moved, || postcard::from_bytes(&s.rest).ok())?;
     let jobs: Vec<(u8, &[u8])> = [&s.vertices, &s.edges, &s.definitions, &s.expansions]
@@ -950,35 +953,13 @@ fn decode_effect(bytes: &[u8], syms: &[Sym], files: &[FileId], moved: &Relocated
         .enumerate()
         .flat_map(|(kind, list)| list.iter().map(move |b| (kind as u8, &***b)))
         .collect();
-    let threads = if bytes.len() < PARALLEL_BYTES { 1 } else { crate::util::cores().min(MAX_THREADS).min(jobs.len()) };
-    let next = std::sync::atomic::AtomicUsize::new(0);
     let run = crate::analysis::budget::Run::current();
-    let work = || {
-        let _entered = run.as_ref().map(crate::analysis::budget::Run::enter);
-        let mut done = Vec::new();
-        loop {
-            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(&(kind, bytes)) = jobs.get(i) else { break };
-            done.push((i, Moved(decode_chunk(kind, bytes, syms, files, moved))));
-        }
-        done
-    };
-    let mut done = if threads <= 1 {
-        work()
-    } else {
-        std::thread::scope(|sc| {
-            // where no thread starts (the browser's build), this one does all the work
-            let helpers: Vec<_> =
-                (1..threads).filter_map(|_| std::thread::Builder::new().spawn_scoped(sc, work).ok()).collect();
-            let mut all = work();
-            for h in helpers {
-                all.extend(h.join().ok()?);
-            }
-            Some(all)
-        })?
-    };
-    done.sort_by_key(|(i, _)| *i);
-    for (_, Moved(chunk)) in done {
+    let done =
+        crate::util::parallel(if bytes.len() < PARALLEL_BYTES { 1 } else { workers }, &jobs, |&(kind, bytes)| {
+            let _entered = run.as_ref().map(crate::analysis::budget::Run::enter);
+            Moved(decode_chunk(kind, bytes, syms, files, moved))
+        });
+    for Moved(chunk) in done {
         match chunk? {
             Chunk::Vertices(v) => e.vertices.extend(v),
             Chunk::Edges(v) => e.edges.extend(v),
@@ -1231,6 +1212,8 @@ struct Marks {
     files: usize,
     children: usize,
     steps: u64,
+    /// [`crate::plugins::lua::run::mark`].
+    lua: (usize, u64),
 }
 
 /// Interpreter state that must match for a checkpoint (at package file push).
@@ -1670,6 +1653,13 @@ impl Machine<'_> {
             self.out.distribution.bundle.as_deref(),
             Some(&self.base),
         )
+    }
+
+    /// Where the TeX trees and the document stand: paths Lua was told stay as they were.
+    fn lua_home(&self) -> u64 {
+        let mut hash = Digest::new();
+        hash.put(&(&self.out.distribution.roots, &self.out.distribution.bundle, &self.base));
+        hash.0
     }
 
     /// Whether a trace keeps events of the file loaded now. A trace of lines keeps only
@@ -3370,7 +3360,8 @@ impl Machine<'_> {
         }
         // Segment's files registered above (in order read); unread files stay unread.
         let files = self.lookup_files(&node.paths);
-        let mut st = decode_effect(&node.effect, &syms, &files, moved).ok_or(("a segment cannot be decoded", false))?;
+        let mut st = decode_effect(&node.effect, &syms, &files, moved, self.cfg.limits.workers(MAX_THREADS))
+            .ok_or(("a segment cannot be decoded", false))?;
         // What the segment's read noted is the load's; what installs it is not ([`Machine::replay_from`]).
         self.env.watch_add(&st.touched.0);
         self.watch_flush();
@@ -3451,6 +3442,15 @@ impl Machine<'_> {
                 (Some(mac), false) => Some(fill(&mac.replacement_text, &d.holes, &leaf, &source).ok_or(unknown)?.0),
                 _ => None,
             });
+        }
+        // Lua may hold and print a register's number or a file's place, which no replay moves.
+        if let Some((home, runs)) = &st.lua {
+            if *home != self.lua_home() || shift.values().any(|by| *by != 0) {
+                return Err(("its Lua may hold register numbers or paths that moved", false));
+            }
+            if !crate::plugins::lua::run::replay(self, runs) {
+                return Err(("its Lua ran another way", false));
+            }
         }
         origins.extend(st.origins.iter().copied());
         if let Some(rec) = self.package_capture.as_mut() {
@@ -4181,6 +4181,7 @@ impl Machine<'_> {
             files: self.out.files.len(),
             children: rec.log.children.len(),
             steps: self.out.steps,
+            lua: crate::plugins::lua::run::mark(self),
         };
         let seg_gaps = self.gaps.clone();
         // Counted as vertices made: a rerun makes the last run's out of their numbers' order.
@@ -5307,6 +5308,7 @@ impl Machine<'_> {
             carried: self.carried.delta(&before.carried),
             children: rec.log.children[m.children..].to_vec(),
             touched: (touched, ended),
+            lua: crate::plugins::lua::run::since(self, m.lua)?.map(|runs| (self.lua_home(), runs)),
         };
 
         // Reads against initial state (allocation counters are no dependencies; replay uses its own).
