@@ -22,7 +22,7 @@ stands under the digit of the same place: the units under the units, the
 decimal marks under each other.  An `l` or `c` column sets numbers of
 different lengths ragged, and an `r` column lines up only numbers with as many
 decimals.  [siunitx](https://ctan.org/pkg/siunitx)'s `S` column aligns them at
-the decimal mark (§ 4.13 of its manual). Its header, not a number, goes in
+the decimal mark (siunitx § 4.13). Its header, not a number, goes in
 braces: `{Time}`.
 
 The rule reads the table's source: a column whose cells below the header are
