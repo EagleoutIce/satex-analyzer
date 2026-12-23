@@ -148,7 +148,7 @@ fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
     let base = cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir);
     let store = base.ok_or("no cache folder to unpack into")?.join("archives");
     std::fs::create_dir_all(&store).map_err(|e| format!("{}: {e}", store.display()))?;
-    let dir = store.join(&crate::lsp::templates::sha256(bytes)[..32]);
+    let dir = store.join(&crate::util::digest::sha256(bytes)[..32]);
     let marker = dir.join(MARKER);
     if let Ok(done) = std::fs::read_to_string(&marker) {
         // the limits hold for a folder a looser run unpacked as for a new one

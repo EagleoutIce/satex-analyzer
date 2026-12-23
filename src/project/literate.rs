@@ -62,16 +62,17 @@ impl Product {
 }
 
 thread_local! {
-    /// Set while a batch run starts: it reads no products itself.
+    /// Set for the whole of a batch run: neither it nor a sandbox of it reads products, which would run
+    /// the batch file again, without end.
     static UNPACKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// `start`, the start of a batch run.
-pub(crate) fn unpacking<T>(start: impl FnOnce() -> T) -> T {
+/// `run`, a batch run.
+pub(crate) fn unpacking<T>(run: impl FnOnce() -> T) -> T {
     let nested = UNPACKING.replace(true);
-    let started = start();
+    let ran = run();
     UNPACKING.set(nested);
-    started
+    ran
 }
 
 pub type Products = BTreeMap<String, Arc<Product>>;

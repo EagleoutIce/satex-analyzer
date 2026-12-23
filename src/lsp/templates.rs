@@ -307,7 +307,13 @@ fn fetched(id: &str, fetch: &Fetch, cfg: &TemplatesConfig) -> Result<Provided, S
             let fill = |s: &str| year.map_or(s.to_string(), |y| s.replace("{year}", &y.to_string()));
             let wanted: Vec<String> = fetch.files.iter().map(|f| fill(f)).collect();
             let files = take(&bytes, &wanted, cfg)?;
-            let m = Manifest { url, year, sha256: sha256(&bytes), fetched: now.unix_timestamp(), files: wanted };
+            let m = Manifest {
+                url,
+                year,
+                sha256: crate::util::digest::sha256(&bytes),
+                fetched: now.unix_timestamp(),
+                files: wanted,
+            };
             if let Some(d) = &dir {
                 // a cache that cannot be written is only slower next time
                 let _ = std::fs::create_dir_all(d).and_then(|()| {
@@ -344,12 +350,6 @@ fn candidates(fetch: &Fetch, this_year: i32) -> Vec<(String, Option<i32>)> {
     }
     let since = fetch.since.unwrap_or(this_year - 1);
     (since..=this_year + 1).rev().map(|y| (fetch.url.replace("{year}", &y.to_string()), Some(y))).collect()
-}
-
-/// The SHA-256 of `bytes`, in hex.
-pub fn sha256(bytes: &[u8]) -> String {
-    use sha2::Digest;
-    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// `url`'s body over HTTPS, by curl: redirects followed, a time limit, a size limit.
@@ -485,7 +485,7 @@ pub fn import(from: &str, cfg: &TemplatesConfig) -> Result<Project, String> {
         (without_build(local, folder(local, cfg)?), local.display().to_string(), None)
     } else if local.is_file() {
         let bytes = std::fs::read(local).map_err(|e| format!("{from}: {e}"))?;
-        (unzip(&bytes, cfg)?, local.display().to_string(), Some(sha256(&bytes)))
+        (unzip(&bytes, cfg)?, local.display().to_string(), Some(crate::util::digest::sha256(&bytes)))
     } else {
         if !from.contains("://") && github(from).is_none() {
             return Err(format!("{from}: no such file or folder"));
@@ -500,7 +500,7 @@ pub fn import(from: &str, cfg: &TemplatesConfig) -> Result<Project, String> {
             let prefix = format!("{}/", sub.trim_matches('/'));
             files = files.into_iter().filter_map(|(p, b)| Some((p.strip_prefix(&prefix)?.to_string(), b))).collect();
         }
-        (files, url, Some(sha256(&bytes)))
+        (files, url, Some(crate::util::digest::sha256(&bytes)))
     };
     from_files(files, location, sha)
 }

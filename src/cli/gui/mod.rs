@@ -607,7 +607,7 @@ const PAGES: Option<&[u8]> = None;
 /// Unpacks the packed `pages` once into a folder of `cache` named by their hash. Written beside it, then renamed,
 /// so a second `satex gui` never sees half of them.
 fn unpacked(pages: &[u8], cache: &Path) -> Result<PathBuf, String> {
-    let dir = cache.join(format!("satex-gui-pages-{}", &crate::lsp::templates::sha256(pages)[..12]));
+    let dir = cache.join(format!("satex-gui-pages-{}", &crate::util::digest::sha256(pages)[..12]));
     if dir.join("play/index.html").is_file() {
         return Ok(dir);
     }

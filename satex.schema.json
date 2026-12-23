@@ -161,6 +161,40 @@
       ],
       "x-example": "`answer: y`: docstrip's \"Overwrite it? [y/n]\" is answered yes, as when a batch file is run to unpack a .dtx"
     },
+    "archive": {
+      "description": "what a package given as an archive may unpack to (`satex lint pkg.zip`)",
+      "properties": {
+        "max_file": {
+          "default": "128.0 MiB",
+          "description": "most bytes one file of an archive may have",
+          "type": "string",
+          "x-affects": [
+            "soundness"
+          ],
+          "x-example": "`max_file: 8MiB` refuses an embedded movie"
+        },
+        "max_files": {
+          "default": 20000,
+          "description": "most files an archive may hold",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "soundness"
+          ],
+          "x-example": "`max_files: 500` for a package that ships a handful of files"
+        },
+        "max_size": {
+          "default": "512.0 MiB",
+          "description": "most bytes all files of an archive may have together once unpacked. A larger one is refused",
+          "type": "string",
+          "x-affects": [
+            "soundness"
+          ],
+          "x-example": "`max_size: 64MiB` refuses a bomb that unpacks to gigabytes"
+        }
+      },
+      "type": "object"
+    },
     "arm_joins": {
       "default": true,
       "description": "inside an \\edef or \\csname, merge both branches of an undecided \\if where they meet. Off, the whole command runs once per branch",
@@ -5061,6 +5095,7 @@
       "enum": [
         "latex2e",
         "plain",
+        "amstex",
         "context",
         "none"
       ],
@@ -7500,6 +7535,18 @@
             "speed"
           ],
           "x-example": "`skip: [tikz]`\nno `\\tikz` picture is followed"
+        },
+        "unpack": {
+          "default": [],
+          "description": "docstrip batch files (.ins) whose products the run may read. A package given as an archive or folder sets them to the ones it ships",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-affects": [
+            "soundness"
+          ],
+          "x-example": "`unpack: [pkg/my.ins]`: `\\usepackage{my}` reads the `my.sty` that file writes"
         }
       },
       "type": "object"

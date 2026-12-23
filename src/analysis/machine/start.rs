@@ -1201,7 +1201,9 @@ impl<'a> Machine<'a> {
             match c {
                 c if c == marks.quote => {
                     if let Some(c) = chars.next() {
-                        key.push(c);
+                        if !after_actual {
+                            key.push(c);
+                        }
                         text.push(c);
                     }
                 }
@@ -1315,10 +1317,12 @@ impl<'a> Machine<'a> {
     /// ([`Analysis::origins`]).
     pub fn unpack(source: &str, batch: &Path, cfg: &Config) -> Analysis {
         let (_run, _entered) = crate::analysis::budget::Run::start();
-        let (mut m, id) = crate::project::literate::unpacking(|| Machine::begin(source, Some(batch), cfg));
-        m.out.origins = Some(Default::default());
-        m.run_guarded();
-        m.conclude(id, source)
+        crate::project::literate::unpacking(|| {
+            let (mut m, id) = Machine::begin(source, Some(batch), cfg);
+            m.out.origins = Some(Default::default());
+            m.run_guarded();
+            m.conclude(id, source)
+        })
     }
 
     /// The files docstrip makes of `dtx` ([`crate::project::literate::products`]).

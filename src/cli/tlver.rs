@@ -102,7 +102,7 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
         }
         Action::Pack { out } => {
             extract::pack(&dir, out)?;
-            format!("{} ({})\n", out.display(), crate::lsp::templates::sha256(&std::fs::read(out)?))
+            format!("{} ({})\n", out.display(), crate::util::digest::sha256(&std::fs::read(out)?))
         }
         Action::Fetch { url, sha256: want } => {
             let url = url.clone().unwrap_or_else(|| format!("{BASE}/{}/tlver-base.tlp", tlver::EXTRACTOR));
@@ -115,7 +115,7 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
                     .unwrap_or_default()
                     .into(),
             };
-            let got = crate::lsp::templates::sha256(&bytes);
+            let got = crate::util::digest::sha256(&bytes);
             if !got.eq_ignore_ascii_case(want.trim()) {
                 return Err(format!("{url}: SHA-256 {got}, expected {want}").into());
             }

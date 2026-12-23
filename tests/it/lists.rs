@@ -24,8 +24,13 @@ fn linted(name: &str, document: String) -> Vec<(String, String)> {
         .into_iter()
         .filter(|r| r["code"].as_str().is_some_and(|c| c.starts_with("itemize-")))
         .map(|r| {
-            let edits: Vec<satex::text::Edit> =
-                r["edits"].as_array().into_iter().flatten().filter_map(satex::text::Edit::from_json).collect();
+            let edits: Vec<satex::text::Edit> = r
+                .get("edits")
+                .and_then(|e| e.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(satex::text::Edit::from_json)
+                .collect();
             let fixed = apply(&document, edits, &main.to_string_lossy());
             (format!("{}: {}", r["code"].as_str().unwrap(), r["message"].as_str().unwrap()), fixed)
         })
