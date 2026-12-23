@@ -180,6 +180,14 @@ const satexViews = (() => {
   };
   const MD = { key: 'satex-md-width', start: 35, min: 18, max: 70 };
   const mdWidth = () => { try { const v = Number(localStorage.getItem(MD.key)); return v >= MD.min && v <= MD.max ? v : MD.start; } catch { return MD.start; } };
+  /** One selection sequence over the `leave` check (may be async): `go()` is true only for the newest request whose check allowed leaving; an older one still awaiting it, a refusal and a throw answer false (a throw is shown in the console, the list stays usable). */
+  function selection(leave?: () => boolean | Promise<boolean>) {
+    let n = 0;
+    return async () => {
+      const k = ++n;
+      try { return (!leave || await leave()) && k === n; } catch (e) { console.error('leave check failed', e); return false; }
+    };
+  }
   /** A list and its detail side by side; `o`: `rows`, `chips` ({id, group, html, title, test}), `hay(row)`, `sorts` ({id, label, key}), `row(r)`
    * ({kind, title, sub, flags}), `head` (column names), `selected`, `show(row, pane)` filling the detail, `none` (the empty detail's text), `leave()` (false keeps the selection). */
   function masterDetail(o: Rec) {
@@ -203,11 +211,13 @@ const satexViews = (() => {
       b.onclick = () => { on.has(c.id) ? on.delete(c.id) : on.add(c.id); b.setAttribute('aria-pressed', String(on.has(c.id))); draw(); };
       chipBox.append(b);
     }
+    // add and pick share one sequence: the last click wins, and a leave check that throws keeps the selection
+    const go = selection(o.leave);
     // `o.add` {title, show(pane)}: a button under the list opens the detail empty, as a record would
     const NEW: Rec = {};
     const addBtn = o.add ? Object.assign(el('button', 'tv-button tv-md-add', `+ ${esc(o.add.title)}`), { type: 'button', onclick: async () => {
       if (sel === NEW) return;
-      if (o.leave && !(await o.leave())) return;
+      if (!(await go())) return;
       sel = NEW;
       draw();
       show();
@@ -234,7 +244,7 @@ const satexViews = (() => {
     const show = () => sel === NEW ? o.add.show(right) : sel ? o.show(sel, right) : right.replaceChildren(el('div', 'tv-md-empty', o.none ?? 'Select an entry.'));
     const pick = async (r: Rec) => {
       if (r === sel) return;
-      if (o.leave && !(await o.leave())) return;
+      if (!(await go())) return;
       sel = r;
       draw();
       show();
@@ -4738,6 +4748,6 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     }
     return out;
   };
-  return { followRows, rowsWin, rowsOf, complete: { rank, scattered, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, written, readingName, nextName, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
+  return { selection, followRows, rowsWin, rowsOf, complete: { rank, scattered, kept, remember, recall, shapeOf: argShape, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, written, readingName, nextName, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
 })();
 self.satexViews = satexViews;

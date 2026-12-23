@@ -11,6 +11,7 @@ interface SiteFloat {
 interface SiteTex { language: any; withLetters: (lettersAt: ((line: number, col: number) => string) | null) => any; bib: any; highlighter: any; unbreakable: RegExp }
 /** The cards the pages and the playground render with. */
 interface SiteCards {
+  retried<T>(get: () => Promise<T>, empty: T): () => Promise<T>;
   sketchSvg(pic: Rec, fixed?: number): string;
   keyTitle(k: Rec): string;
   chipList(names: string[], chip: (name: string) => string, shown?: number): string;
@@ -518,13 +519,17 @@ interface Stream {
     // a press inside an open note or card (its links, its chips) keeps it: hiding it first would swallow the click
     document.addEventListener('pointerdown', (e) => { if ((e.target as Element).closest?.('.tip-note, .tip-card')) return; untitle(); note.hide(); if (!(e.target as Element).closest?.('.tip-card')) tips.card.hide(); }, true);
   }
+  /** A lazy JSON load kept once it succeeded; one that failed answers `empty` this time and is tried again the next (a network blip must not blank every card until reload). */
+  function retried<T>(get: () => Promise<T>, empty: T): () => Promise<T> {
+    let p: Promise<T> | null = null;
+    return () => p ??= get().catch(() => { p = null; return empty; });
+  }
   // A code span naming a control sequence (`code.cs`) shows its card from the build's one JSON index
   // (loaded on the first hover, from the file next to the site, so it works offline). A name of the Lean
   // model (`[data-lean]`) shows its type and doc comment from the page's own `#lean-decls`.
   {
     const meta = document.querySelector('meta[name=satex-cards]'), base = meta ? new URL('.', new URL(meta.content, location.href)).href : '';
-    let cards = null;
-    const load = () => (cards ??= meta ? fetch(meta.content).then((r) => r.json()).catch(() => ({})) : Promise.resolve({}));
+    const load = retried(() => meta ? fetch(meta.content).then((r) => r.json()) : Promise.resolve({}), {});
     const lean = (() => { try { return JSON.parse(document.getElementById('lean-decls')?.textContent ?? '{}'); } catch { return {}; } })();
     const go = (href: string) => esc(new URL(href, base).href);
     const csCard = (name: string, c: Rec) => {
@@ -556,8 +561,7 @@ interface Stream {
   // clap's command tree in the JSON next to the site, loaded on the first hover.
   {
     const meta = document.querySelector('meta[name=satex-cli]');
-    let tree = null;
-    const load = () => (tree ??= fetch(meta!.content).then((r) => r.json()).catch(() => null));
+    const load = retried(() => fetch(meta!.content).then((r) => r.json()), null);
     /** The text node and offset under the pointer. */
     const caret = (x: number, y: number): [Node?, number?] => {
       const p = document.caretPositionFromPoint?.(x, y);
@@ -1371,7 +1375,7 @@ interface Stream {
     };
   })();
   self.satexClaimWraps = CLAIM_WRAPS;
-  self.satexCards = { sketchSvg, keyTitle, chipList, explain, brief, signature, slots, usage, tex, inline, markdown, ruleCard, placeLink, upstream, csChip, csName, value, esc, notation, withKeys, typesetView, typesetWire, hover: hoverCard, useOf, duration };
+  self.satexCards = { retried, sketchSvg, keyTitle, chipList, explain, brief, signature, slots, usage, tex, inline, markdown, ruleCard, placeLink, upstream, csChip, csName, value, esc, notation, withKeys, typesetView, typesetWire, hover: hoverCard, useOf, duration };
   // A rule named anywhere on the site, as a link into the rules page or its code or number in a
   // code span, shows its card. The cards' data is the rules the build wrote, fetched once.
   const RULES_URL = new URL('rules.json', document.currentScript?.src ?? location.href);
@@ -1619,7 +1623,14 @@ interface Stream {
     const out = fig.querySelector<HTMLElement>('.live-ts')!, status = fig.querySelector('.live-status'), uri = `file:///work/${name}`;
     let version = 0, timer: ReturnType<typeof setTimeout> | 0 = 0, view: Rec = null!, underline: (ds: Rec[]) => void = () => {}, ran = false, redraw = () => {}, shown = data ? first : null;
     const tell = (html: string, bad = false) => { status!.innerHTML = html; status!.classList.toggle('live-bad', bad); };
+    // a failed run (engine error, worker crash) says so and ends the busy state; only the newest run may, an older one is already replaced
     async function analyze() {
+      const mine = version + 1;
+      try { await run(); } catch (e: any) {
+        if (mine === version) { fig.classList.remove('busy'); tell(`Analysis failed: ${esc(e?.message ?? String(e))}`, true); }
+      }
+    }
+    async function run() {
       say = tell;
       const mine = ++version, now = view.state.doc.toString(), t0 = performance.now();
       // text the pane does not show yet: it dims until the engine's answer comes

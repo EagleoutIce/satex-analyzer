@@ -669,7 +669,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       // a clean one closes at once (its close awaits nothing): the new one shows in the same task
       const closing = olds.map((o) => o.satexClose ? o.satexClose() : (o.close(), o.remove(), true));
       if (olds.every((o) => !o.isConnected)) d.showModal();
-      else Promise.all(closing).then((ok) => { if (ok.every(Boolean)) d.showModal(); else { d.remove(); opts.onClose?.(); } });
+      else Promise.all(closing).catch((e) => { console.error('closing the dialog before failed', e); return [false]; }).then((ok) => { if (ok.every(Boolean)) d.showModal(); else { d.remove(); opts.onClose?.(); } });
     }
     return { root, close, dialog: dlg, apply: foot.apply };
   }
@@ -1528,7 +1528,12 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const fileIn = h('input', { type: 'file', accept: '.csv,.tsv,.txt,.json,text/csv,application/json', hidden: true, onchange: async () => { const fl = fileIn.files?.[0]; fileIn.value = ''; if (fl) importing(await fl.text(), fl.name); } });
     // the clipboard when the browser allows it, else a box to paste into
     const pasteBox = h('div', { class: 'sd-import', hidden: true }, importBox, h('div', { class: 'sd-row' }, h('button', { type: 'button', class: 'tv-button tv-primary sd-primary', onclick: () => importing(importBox.value) }, 'Import')));
-    const paste = () => (navigator.clipboard?.readText?.() ?? Promise.reject()).then((text) => text.trim() ? importing(text) : Promise.reject(), () => { pasteBox.hidden = false; importBox.focus(); });
+    const paste = async () => {
+      let text = '';
+      try { text = (await navigator.clipboard?.readText?.()) ?? ''; } catch {}
+      // no clipboard access or nothing on it: the box to paste into (an import error is the import's own)
+      if (text.trim()) importing(text); else { pasteBox.hidden = false; importBox.focus(); }
+    };
     // a file dropped on the grid imports too
     wrap.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); wrap.classList.add('sd-over'); } });
     wrap.addEventListener('dragleave', () => wrap.classList.remove('sd-over'));

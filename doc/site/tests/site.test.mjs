@@ -554,3 +554,32 @@ test("glue before a row's first vertical glue belongs to the line above", async 
   assert.match(row('box 5.0', 'vskip 3.0pt'), /ts-boxto/, 'an unclosed box is kept');
   assert.match(row('fill 0.0pt plus 1.0fil'), /ts-fill/, 'no vertical glue: nothing is the line above');
 });
+
+// Intuition: two quick clicks while the leave check (e.g. "discard unsaved edits?") is still asking must end on the
+// last one, and a check that throws must not leave the list dead. The hole: each click awaited its own check and then
+// set the selection, so the slower, older answer overwrote the newer pick.
+test('list selection: the last request wins, a throwing leave check keeps the list usable', async () => {
+  const { selection } = self.satexViews;
+  const waits = [], go = selection(() => new Promise((r) => waits.push(r)));
+  const a = go(), b = go();
+  waits[1](true); waits[0](true);
+  assert.deepEqual([await a, await b], [false, true], 'the older request is dropped even though its check ended last');
+  const no = selection(() => false);
+  assert.equal(await no(), false, 'a refusal keeps the selection');
+  const bad = selection(() => { throw new Error('x'); }), err = console.error; console.error = () => {};
+  try { assert.equal(await bad(), false); } finally { console.error = err; }
+  assert.equal(await selection()(), true, 'no check: always');
+});
+
+// Intuition: a lazy JSON load (hover cards, CLI help) that failed once must be tried again at the next hover, not blank
+// every card until reload. The hole: the failed answer itself was cached as the empty value.
+test('a failed lazy load is retried, a successful one kept', async () => {
+  const { retried } = self.satexCards;
+  let calls = 0, up = false;
+  const load = retried(() => { calls++; return up ? Promise.resolve({ a: 1 }) : Promise.reject(new Error('net')); }, {});
+  assert.deepEqual(await load(), {}, 'a failure answers the empty value');
+  up = true;
+  assert.deepEqual(await load(), { a: 1 }, 'the next call tries again');
+  await load();
+  assert.equal(calls, 2, 'the loaded value is kept');
+});
