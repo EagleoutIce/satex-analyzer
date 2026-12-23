@@ -533,7 +533,8 @@ impl Machine<'_> {
             || self.runaway != Runaway::No
             || self.cell_base.is_some()
             || !self.cds.is_empty()
-            || (head && self.recorder_looks()))
+            // A command that is no character may read a list first ([`Machine::inter_char`]).
+            || (head && (self.recorder_looks() || self.in_char_run())))
     }
 
     /// Whether a package recorder may act between two commands here, or a load may resume: only where its file is read on ([`Machine::maybe_checkpoint`]).

@@ -8,8 +8,11 @@ impl Machine<'_> {
         match material {
             Material::Char => match self.scan_named(Names::Char, span) {
                 Some(c) => {
-                    self.note_char(c as u32, span);
-                    self.append_char(c as u32)
+                    let set = char::from_u32(c as u32).map(|c| Token::new(Tok::Chr(c, Catcode::Other), span));
+                    if !set.is_some_and(|t| self.inter_char_code(c as u32, t)) {
+                        self.note_char(c as u32, span);
+                        self.append_char(c as u32)
+                    }
                 }
                 _ => self.append_item(Item::Unknown),
             },

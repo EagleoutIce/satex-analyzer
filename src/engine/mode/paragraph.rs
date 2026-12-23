@@ -45,10 +45,8 @@ impl Machine<'_> {
         }
     }
 
-    /// tex.web § 323 `begin_token_list` of `\everypar` and relatives.
-    pub(super) fn insert_every(&mut self, name: &str, span: Span) {
-        // Joined paths with different lists hold all of them.
-        let sym = self.intern(name);
+    /// Joined paths with different lists hold all of them: one path for each of `sym`'s.
+    pub(crate) fn split_token_lists(&mut self, sym: Sym, span: Span) {
         if let Some(lists) = self.env.value(sym).token_lists().filter(|l| l.len() > 1) {
             self.split(sym, span, lists.len(), |m, arm| {
                 let Some(list) = lists.get(arm) else { return false };
@@ -56,6 +54,12 @@ impl Machine<'_> {
                 true
             });
         }
+    }
+
+    /// tex.web § 323 `begin_token_list` of `\everypar` and relatives.
+    pub(super) fn insert_every(&mut self, name: &str, span: Span) {
+        let sym = self.intern(name);
+        self.split_token_lists(sym, span);
         match self.every(name) {
             Some(tokens) if !tokens.is_empty() => {
                 let sym = self.intern(name);

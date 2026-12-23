@@ -34,6 +34,9 @@ impl<'a> Machine<'a> {
         if self.probe_reached(token) {
             return false;
         }
+        if self.inter_char(token) {
+            return true;
+        }
         // tex.web § 358: behind a `\noexpand` marker an expandable or undefined
         // token acts as `\relax`, which does nothing.
         if self.read_noexpanded(token)
