@@ -99,6 +99,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `feat` **Linear numbers.** Numbers are linear forms over unknowns, so a value minus itself is zero and its test takes one arm.
 - `feat` **Version database reads.** The TeX Live database records which files read and load each name, and `report --files` names partly extracted files.
 - `feat` **Package name clashes.** `satex lint -f pkg.sty` names TeX Live files that define the same commands.
+- `fix` **Cache size bound.** Kept lint values no longer push the cache past `limits.cache_size`.
 
 ### Editors
 

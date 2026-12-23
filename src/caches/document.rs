@@ -171,6 +171,7 @@ fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Opt
 pub(crate) struct Kept {
     file: PathBuf,
     recorder: crate::project::overlay::Recorder,
+    keep: format::Keep,
 }
 
 impl Kept {
@@ -197,7 +198,7 @@ impl Kept {
             format::touch(&file);
             return Ok(found);
         }
-        Err(Some(Kept { file, recorder: crate::project::overlay::Recorder::start() }))
+        Err(Some(Kept { file, recorder: crate::project::overlay::Recorder::start(), keep: cfg.eviction() }))
     }
 
     /// Keeps `value`, which `run` gave: the run [`Kept::find`] left to make. The reads it stands on.
@@ -205,8 +206,12 @@ impl Kept {
         let trees = crate::caches::distribution::stamps_for(&run.distribution.roots, None);
         let reads = reads_of(run, self.recorder.reads());
         crate::project::overlay::served(&reads);
-        if let Ok(bytes) = postcard::to_allocvec(&(trees, &reads, value)) {
-            let _ = format::write_atomic(&self.file, &bytes);
+        // It grows the directory after the run's own store pruned it, so the size bound applies here too.
+        if let Ok(bytes) = postcard::to_allocvec(&(trees, &reads, value))
+            && format::write_atomic(&self.file, &bytes).is_ok()
+            && let Some(dir) = self.file.parent()
+        {
+            format::prune_caches(dir, self.keep);
         }
         reads
     }
