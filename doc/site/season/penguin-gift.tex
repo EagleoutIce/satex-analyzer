@@ -1,0 +1,8 @@
+% penguin-gift.svg: pdflatex penguin-gift.tex && pdftocairo -svg penguin-gift.pdf (the landing page's footer at Christmas)
+\documentclass[tikz,border=1pt]{standalone}
+\usepackage{tikzpingus}
+\begin{document}
+\begin{tikzpicture}
+\pingu[wool hat=pingu@green, bow tie=pingu@red, present right=pingu@red!50!pingu@black!60!red, eyes wink]
+\end{tikzpicture}
+\end{document}

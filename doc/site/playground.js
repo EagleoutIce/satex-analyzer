@@ -2,6 +2,7 @@
 // findings, fixes, completion, hover, definitions and rename, and the `satex`
 // command line for runs. satex itself runs in worker.js. Without the CDN the
 // editor is a textarea. A classic script, so the page also works from disk.
+import { isChristmas } from './season';
 (() => {
   const $ = (id) => document.getElementById(id);
   const manifest = JSON.parse($('satex-play').textContent);
@@ -74,6 +75,7 @@
   const [tabs, args, button, status, output, lspStatus, list, count, cmd, kernelBox, toastBox, ctxMenu, treeBox, examplesBox] =
     ['play-tabs', 'play-args', 'play-run', 'play-status', 'play-output', 'lsp-status', 'lsp-diagnostics', 'lsp-count',
       'play-cmd', 'play-kernel', 'play-toast', 'play-ctx', 'play-files-tree', 'play-examples'].map($);
+  if (isChristmas()) list.style.setProperty('--xmas', `url("${base}${manifest.xmas}")`); // a penguin in the empty problems list (style.css)
   // Buttons give up their labels when their bar runs out of room, as in flowR's playground, and get
   // them back once the bar is as wide again as when they lost them: `.tight` on the bar.
   // Still too narrow with symbols alone, the buttons fold into one menu: `.tighter`.

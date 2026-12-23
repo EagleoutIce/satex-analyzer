@@ -605,11 +605,27 @@ fn xetex_reads_the_lists_between_character_classes() {
         \XeTeXinterchartoks 2 2 {\log{22}}\XeTeXinterchartoks 4095 1 {\log{B1}}\XeTeXinterchartoks 4095 2 {\log{B2}}
         \XeTeXinterchartoks 1 4095 {\log{1B}}\XeTeXinterchartoks 2 4095 {\log{2B}}";
     let bodies = [
-        r"xabx", r"ab a", r"bb", r"a{b}", r"a\relax b", r"a\mb", r"a\e b", r"a\cb", r"a\char`\b a", r"aib", r"ai", r"ia",
-        r"a\count1=1 b", r"a\kern1ptb", r"a\noexpand\e b", r"a\hbox{b}a",
+        r"xabx",
+        r"ab a",
+        r"bb",
+        r"a{b}",
+        r"a\relax b",
+        r"a\mb",
+        r"a\e b",
+        r"a\cb",
+        r"a\char`\b a",
+        r"aib",
+        r"ai",
+        r"ia",
+        r"a\count1=1 b",
+        r"a\kern1ptb",
+        r"a\noexpand\e b",
+        r"a\hbox{b}a",
         r"\XeTeXinterchartokenstate=0 ab\XeTeXinterchartokenstate=1 ab",
-        r"\XeTeXinterchartoks 1 2 {\log{P}\futurelet\x\e}ab", r"\XeTeXinterchartoks 1 2 {\log{Z}z}ab",
-        r"\XeTeXinterchartoks 1 2 {}ab", r"\XeTeXinterchartoks 1 2 {\def\y##1{\log{Y}}\y}abb",
+        r"\XeTeXinterchartoks 1 2 {\log{P}\futurelet\x\e}ab",
+        r"\XeTeXinterchartoks 1 2 {\log{Z}z}ab",
+        r"\XeTeXinterchartoks 1 2 {}ab",
+        r"\XeTeXinterchartoks 1 2 {\def\y##1{\log{Y}}\y}abb",
     ];
     for body in bodies {
         let source = format!(r"{SETUP}\setbox0\hbox{{{body}}}");

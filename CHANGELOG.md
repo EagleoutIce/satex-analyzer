@@ -9,6 +9,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### Playground
 
+- `feat` **Christmas penguins.** From December 1 to January 6 tikzpingus penguins sit on the landing page and in the empty problems list.
 - `fix` **Time limit.** Lint rules share the run's `limits.seconds` instead of starting it again.
 - `fix` **Typing echo.** Text typed in the Typeset view shows once, and the caret keeps its place after a macro's text and when a build lands.
 - `fix` **Draw a figure.** A picture inserted before its package is fetched loads that package alone, and the figure editor opens.
@@ -51,7 +52,6 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Piped input.** `\input |"cmd"` reads unknown text up to `\everyeof`, so expl3 shell calls such as stex's no longer fail.
 - `fix` **XeTeX character classes.** The token lists of `\XeTeXinterchartoks` run between characters, as xeCJK needs.
 - `feat` **AMSTeX documents.** `\input amstex` and `% !TeX program = amstex` read amstex.tex and amsppt.sty, and `satex compile` runs `amstex`.
-- `feat` **Package archives.** `satex -f pkg.zip lint` and the queries take a folder, `.zip`, `.tar.gz`, `.xz` or `.bz2` of a package and analyze its sources, documentation and `.ins` products.
 - `fix` **Unknown font.** A current font satex cannot tell after a conditional no longer reads as no font or the one before.
 - `fix` **Unplaced packages.** The enumitem fix is withheld when its `\usepackage` has no place to go.
 - `fix` **Config faults.** A bad `profiles` block, `depp.rules` pattern or `internal` pattern is reported.

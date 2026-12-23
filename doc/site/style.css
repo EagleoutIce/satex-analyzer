@@ -113,6 +113,9 @@ footer { margin-top: 3rem; padding: 1.2rem 0 2rem; border-top: 1px solid var(--b
 /* the logo as tall as a capital and a descender: it sits on the line like a word */
 footer > img { height: 1.1rem; width: auto; align-self: center; }
 footer nav { display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
+/* the season's penguins (site.ts): as tall as the logo in the header, so nothing moves down */
+.xmas-head { height: 30px; width: auto; margin-left: -.35rem; pointer-events: none; }
+footer > img.xmas-foot { height: 3rem; margin: -.9rem 0; pointer-events: none; }
 
 /* documentation pages: navigation, text, running contents */
 .layout { display: grid; grid-template-columns: 12.5rem minmax(0, 1fr) 12rem; gap: 1.6rem; }
@@ -486,6 +489,8 @@ button.small { padding: .05rem .6rem; font-size: .78rem; border-radius: var(--r-
 .explain { margin-top: .5rem; padding-top: .5rem; border-top: 1px solid var(--border); cursor: auto; animation: fade .25s var(--ease); }
 .explain p { margin: .35rem 0; } .explain p.refs { font-size: .82rem; margin: .5rem 0 0; padding: .35rem 0 .1rem; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; }
 #lsp-diagnostics li.open { padding-bottom: .35rem; }
+/* December: a background, so it takes no room and screen readers skip it (playground.js sets --xmas) */
+#lsp-diagnostics:empty:not(.loading) { background-image: var(--xmas, none); background-repeat: no-repeat; background-position: right .8rem bottom .8rem; background-size: 3.5rem auto; }
 .chip { display: inline-block; font: 12px ui-monospace, Menlo, monospace; padding: 0 .45rem; border-radius: var(--r-tag); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 /* the editor: hover cards, underlines and gutter markers in the site's colors */
 .cm-tooltip.cm-tooltip-hover, .cm-tooltip-lint { background: var(--panel) !important; color: var(--fg); border: 1px solid var(--border) !important; border-radius: 8px; box-shadow: var(--shadow); overflow: hidden; }

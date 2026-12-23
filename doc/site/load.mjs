@@ -9,8 +9,12 @@ const esbuild = process.env.ESBUILD || (existsSync(local) ? local : 'esbuild');
 /** The `.ts` source of `name` transpiled by esbuild, as the browser runs it, or the `.js` file's text. */
 const source = (name) => {
   const ts = new URL(name.replace(/\.js$/, '.ts'), import.meta.url);
-  if (!existsSync(ts)) return readFileSync(new URL(name, import.meta.url), 'utf8');
-  return execFileSync(esbuild, ['--loader=ts', '--format=iife', '--log-level=error'], { input: readFileSync(ts), maxBuffer: 1 << 28 }).toString();
+  const src = existsSync(ts) ? ts : new URL(name, import.meta.url), text = readFileSync(src, 'utf8');
+  // a script that imports another file of the site (season.ts) is bundled with it, as build.py does
+  const bundle = /^import [^\n]*'\.\//m.test(text);
+  if (src !== ts && !bundle) return text;
+  const how = bundle ? [src.pathname, '--bundle'] : ['--loader=ts'];
+  return execFileSync(esbuild, [...how, '--format=iife', '--log-level=error'], { input: bundle ? '' : text, maxBuffer: 1 << 28 }).toString();
 };
 
 /** The `module.exports` of a script that exports under node (worker.js). */

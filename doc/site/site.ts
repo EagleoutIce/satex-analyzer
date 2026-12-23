@@ -1,6 +1,6 @@
 // Every page: the light/dark toggle, the running table of contents, sortable
 // and filterable long tables, the explain cards, and the landing page's examples.
-export {};
+import { isChristmas } from './season';
 /** Where a card stands: an element, or a rect of the editor. */
 type At = Element | { left: number; top: number; right: number; bottom: number };
 /** A floating card or note (`floating`). */
@@ -2773,4 +2773,18 @@ interface Stream {
     }
   }, { rootMargin: '0px 0px -70% 0px' });
   heads.forEach((h) => observer.observe(h));
+})();
+
+// Christmas on the landing page: a penguin beside the header's logo and one in the footer (season/*.tex draws them).
+// Their files come in the body's data-xmas and are fetched only in season.
+(() => {
+  const files = document.body?.dataset?.xmas?.split(' ');
+  if (!files || !isChristmas()) return;
+  const add = (at: string, src: string, where: InsertPosition, name: string) => {
+    const img = document.createElement('img');
+    img.src = src; img.alt = ''; img.className = name; img.setAttribute('aria-hidden', 'true');
+    document.querySelector(at)?.insertAdjacentElement(where, img);
+  };
+  add('header.top > .brand', files[0]!, 'afterend', 'xmas-head');
+  add('body > footer', files[1]!, 'beforeend', 'xmas-foot');
 })();

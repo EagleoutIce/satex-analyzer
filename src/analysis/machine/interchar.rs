@@ -6,6 +6,7 @@ use super::*;
 use crate::engine::builtins::{Material, ModeCmd};
 use crate::engine::mode::Modes;
 use crate::engine::tex::RegKind;
+use crate::engine::value::Value;
 
 /// `char_class_boundary`: the class of what is no character.
 const BOUNDARY: i64 = 4095;

@@ -305,14 +305,18 @@ def esbuild():
 
 
 def script(name):
-    """A site script as the browser runs it: the `.js` file, or its `.ts` source transpiled by esbuild (types stripped, one IIFE)."""
+    """A site script as the browser runs it: the `.js` file, or its `.ts` source transpiled by esbuild (types stripped, one IIFE).
+    One that imports another file of the site (season.ts) is bundled with it."""
     ts = SITE / (Path(name).stem + ".ts")
-    if not ts.is_file():
-        return (SITE / name).read_bytes()
+    src = ts if ts.is_file() else SITE / name
+    bundle = re.search(rb"^import [^\n]*'\./", src.read_bytes(), re.M)
+    if not ts.is_file() and not bundle:
+        return src.read_bytes()
     tool = esbuild()
     if not tool:
-        sys.exit(f"esbuild is needed to transpile {ts.name}")
-    return subprocess.run([tool, "--loader=ts", "--format=iife", "--log-level=error"], input=ts.read_bytes(), capture_output=True, check=True).stdout
+        sys.exit(f"esbuild is needed to transpile {src.name}")
+    how = [str(src), "--bundle"] if bundle else ["--loader=ts"]
+    return subprocess.run([tool, *how, "--format=iife", "--log-level=error"], input=None if bundle else src.read_bytes(), capture_output=True, check=True).stdout
 
 
 def minify_js(code, name):
@@ -1812,6 +1816,7 @@ def playground(satex, wasm, work, out):
         "commands": {name: command for name, command in commands().items() if command != "lint"}, "projects": projects(), "plugins": plugins(), "typePlugins": tiles,
         "symbols": emit(out, "play/symbols.json", json.dumps({**table, "glyphs": emit(out, "play/glyphs.bin.gz", gz(table["glyphs"])),
                                                                 "fonts": [emit(out, f"play/fonts/{f.name}", f.read_bytes()) for f in files]}).encode()),
+        "xmas": emit(out, "play/penguin.svg", (SITE / "season/penguin-problems.svg").read_bytes()),
         "schema": emit(out, "play/satex.schema.json", (ROOT / "satex.schema.json").read_bytes()),
         # the echo's Latin Modern text faces, for glyphs a page's font subset lacks (a bold title's letters)
         "lm": lm_faces(out),
@@ -2183,6 +2188,7 @@ def main():
     (out / "play").mkdir()
     svgs = logo(work)
     assets = {name: emit(out, "favicon.png" if name == "favpng" else f"logo-{name}.svg", data) for name, data in svgs.items()}
+    xmas = " ".join(emit(out, f"{n}.svg", (SITE / "season" / f"{n}.svg").read_bytes()) for n in ("penguin-wave", "penguin-gift"))
     assets |= {
         "css": emit(out, "style.css", (SITE / "style.css").read_bytes()),
         "sketchjs": emit(out, "sketch.js", script("sketch.js")),
@@ -2235,6 +2241,7 @@ def main():
         side_html = markdown(nav).replace(f'href="@ROOT@{dst}"', f'href="@ROOT@{dst}" aria-current="page"').replace("@ROOT@", root) if side else ""
         values = {"title": html.escape(title), "root": root, "body": body, "sidebar": side_html, **shell(root),
                   "class": kind or ("doc" if side else "home"), "date": built}
+        values["xmas"] = xmas if values["class"] == "home" else ""
         text = fill(template, values)
         (out / dst).parent.mkdir(parents=True, exist_ok=True)
         (out / dst).write_text(minify_html(text))

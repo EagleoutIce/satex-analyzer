@@ -1,0 +1,9 @@
+% The playground's Christmas penguin (penguin-problems.svg, the empty problems list at Christmas). Rebuild:
+%   latex penguin-problems.tex && dvisvgm --no-fonts --exact-bbox --precision=2 -O -o penguin-problems.svg penguin-problems.dvi
+\documentclass[dvisvgm,tikz,border=1pt]{standalone}
+\usepackage{tikzpingus}
+\begin{document}
+\begin{tikzpicture}
+  \pingu[santa hat, eyes shiny, blush, present right=green!45!black, present right band=yellow!80!orange]
+\end{tikzpicture}
+\end{document}
