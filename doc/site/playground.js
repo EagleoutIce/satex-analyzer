@@ -1625,8 +1625,11 @@
       if (!inName || state.file in state.ro) { if (r) queueMicrotask(() => v.dispatch({ effects: linkedSet.of(null) })); return; }
       const doc = s.doc;
       lsp('textDocument/linkedEditingRange', { textDocument: { uri: uri() }, position: position(doc, pos) }).catch(() => null).then((found) => {
-        if (v.state.doc !== doc || !inEnvName(v.state, v.state.selection.main.head)) return;
+        const head = v.state.selection.main.head;
+        if (v.state.doc !== doc || !inEnvName(v.state, head)) return;
         const ranges = found?.ranges?.map((x) => [at(doc, x.start), at(doc, x.end)]);
+        // the answer is for the name the caret was in when asked: the caret moved to another name since
+        if (!ranges?.some(([f, t]) => head >= f && head <= t)) return;
         // a `\begin` the server paired with another environment's `\end` (its own not written yet) links nothing
         v.dispatch({ effects: linkedSet.of(ranges?.length === 2 ? linkedKept(ranges, v.state.doc) : null) });
       });
@@ -1906,7 +1909,9 @@
     parent.addEventListener('mouseleave', unhover);
     // After a command is accepted: its signature, the argument being typed marked (`textDocument/signatureHelp`).
     parent.addEventListener('satex-signature', async () => {
-      const head = ev.state.selection.main.head, help = await lsp('textDocument/signatureHelp', { textDocument: { uri: uri() }, position: position(ev.state.doc, head) }).catch(() => null);
+      const head = ev.state.selection.main.head, asked = ev.state.doc, help = await lsp('textDocument/signatureHelp', { textDocument: { uri: uri() }, position: position(asked, head) }).catch(() => null);
+      // the text or the caret moved while the server answered: the card would sit over another argument
+      if (ev.state.doc !== asked || ev.state.selection.main.head !== head) return;
       const sig = help?.signatures?.[help.activeSignature ?? 0], c = ev.coordsAtPos(head);
       if (!sig || !c) return;
       const p = sig.parameters?.[help.activeParameter ?? sig.activeParameter ?? 0]?.label;
@@ -2741,7 +2746,28 @@
     }
   }
   cards.typesetWire(typesetBody);
+  /* A drag over the text in Type mode selects as Shift+click does: the caret at the press, the selection to the release
+   * (one mechanism with the PDF's selection, so Delete, Backspace and typing act on it; the browser's own selection is
+   * cleared and the click that ends the drag is dropped, it would put the caret back). */
+  let tsPress = null, tsDragged = false;
+  typesetBody.addEventListener('pointerdown', (e) => {
+    tsPress = tsTyping && e.button === 0 && !e.shiftKey && e.target.closest('p.ts[data-line] .ts-text') ? { x: e.clientX, y: e.clientY, spot: tsSpotAt(e) } : null;
+  });
+  addEventListener('pointerup', async (e) => {
+    const press = tsPress;
+    tsPress = null;
+    if (!press?.spot.put || Math.hypot(e.clientX - press.x, e.clientY - press.y) < 4) return;
+    const end = e.target.closest?.('p.ts[data-line] .ts-text') ? tsSpotAt(e) : null;
+    if (!end) return;
+    tsDragged = true;
+    setTimeout(() => { tsDragged = false; });
+    getSelection()?.removeAllRanges();
+    await caretPut(...press.spot.put);
+    const from = pdfCaret?.view === 'ts' ? { ...pdfCaret } : null, to = from && caretSpot(end, true);
+    if (to) caretShiftTo(from, to);
+  }, true);
   typesetBody.addEventListener('click', (e) => {
+    if (tsDragged) { tsDragged = false; e.stopImmediatePropagation(); return; }
     const mark = e.target.closest('.ts-finding');
     if (mark) {
       const [d] = tsMarked[+mark.dataset.f] ?? [];
@@ -4314,17 +4340,21 @@
     for (let j = 0; j + 1 < args.length; j += 2) if (args[j] === '--set') { const [key, ...v] = args[j + 1].split('='); config[key] = v.join('='); }
     return [`/work/try/${name}`, config];
   }
+  /** The newest try's number: a slower, older try ends without writing over the newer one's result. */
+  let tryTicket = 0;
   async function libraryTry() {
-    const text = $('lib-text').value, out = $('lib-out');
+    const text = $('lib-text').value, out = $('lib-out'), ticket = ++tryTicket;
     if (!text.trim()) return;
     const scratch = tryRoot(), t0 = performance.now();
     $('try-status').innerHTML = `${self.satexProgress.html(null, 'typesetting')} typesetting…`;
     sync();
     const [file, kernelConfig] = scratch ? await tryScratch(scratch) : [path(state.root ?? state.file), {}];
+    if (ticket !== tryTicket) return;
     const { i, col } = scratch ? tryPlace(file, scratch.text) : tryPlace(), root = file.split('/').pop();
     const request = { file, inject: { text: `\n${text}\n`, at: `${i + 1}:${col}` }, config: { ...kernelConfig, trace: 'true', trace_document_only: 'false' },
       queries: [{ type: 'typeset' }, { type: 'diagnostics' }, { type: 'trace' }] };
     const [ts, ds, tr] = (await lsp('workspace/executeCommand', { command: 'satex/query', arguments: [request] }).catch((e) => [{ error: String(e?.message ?? e) }])) ?? [];
+    if (ticket !== tryTicket) return;
     if (ts?.error) { out.innerHTML = `<p class="muted">${escape(ts.error)}</p>`; $('try-status').textContent = ''; return; }
     const lo = i + 2, hi = lo + text.split('\n').length - 1, mine = (r) => r.line >= lo && r.line <= hi && String(r.path ?? r.file ?? '').endsWith(root);
     const set = (ts.records ?? []).filter((r) => r.kind === 'paragraph' && mine(r));
@@ -4396,7 +4426,7 @@
   const configLoad = () => (configKeys ??= fetch(`${base}${manifest.schema}`).then((r) => r.json()).then((s) => {
     for (const [k, p] of Object.entries(s.properties ?? {})) if (p.properties && p.description) cfgGroupAbout[k] = p.description;
     return leaves(s.properties);
-  }).catch(() => []));
+  }).catch((e) => { configKeys = null; toast(`The settings list did not load: ${String(e?.message ?? e).slice(0, 80)}`); return []; }));
   const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   /** The names a list of packages or classes completes from: by the key, its description or what its default holds. */
   const NAMES = (() => {
@@ -4879,7 +4909,7 @@
   });
   // one change at a time: a second one read the settings before the first had applied and dropped its edit
   let cfgChanging = Promise.resolve();
-  $('cfg-list').addEventListener('change', (e) => { cfgChanging = cfgChanging.then(() => cfgChanged(e)).catch(console.error); });
+  $('cfg-list').addEventListener('change', (e) => { cfgChanging = cfgChanging.then(() => cfgChanged(e)).catch((e) => { console.error(e); toast(`That setting was not applied: ${String(e?.message ?? e).slice(0, 80)}`); }); });
   const cfgChanged = async (e) => {
     const el = e.target.closest('[data-cfg]'), k = el && withOverrides(await configLoad()).find((x) => x.key === el.dataset.cfg);
     if (!k) return;
@@ -6315,7 +6345,7 @@
     restoreAt();
     history.replaceState(null, '', `#${encodeURIComponent(ex)}`);
     redraw();
-    if (!await restart()) return;
+    if (!await restart() || state.example !== ex) return; // another example was picked meanwhile: its own switch goes on
     args.value = command ?? commandOf(ex);
     outBox.hidden = true;
     // the last console command's result belongs to the example left
@@ -7035,12 +7065,17 @@
   const pdfBody = $('pdf-body'), pdfStatus = $('pdf-status'), pdfButtons = [$('pdf-compile')];
   var pdf = null, pdfWorker = null, pdfLine = '', pdfBusy = false, pdfWarming = false; // var: the cursor may move before this line runs
   /** The server builds its native caches once after a rebuild; a Compile meanwhile waits for that. */
+  let pdfWatching = false, pdfWatchFails = 0;
   function pdfWatchSetup() {
     if (!pdfBusy) pdfStatus.textContent = 'setting up: the server builds its TeX caches once, in the background';
-    setTimeout(() => fetch(COMPILE).then((r) => r.json()).then((j) => {
-      pdfWarming = j.warming;
+    if (pdfWatching) return; // one poll chain, however many probes saw the server warming
+    pdfWatching = true;
+    // a failed poll asks again, five times (the server is busy, not gone): the chain ends with the server's answer
+    setTimeout(() => fetch(COMPILE).then((r) => r.json()).then((j) => { pdfWatchFails = 0; return j.warming; }, () => ++pdfWatchFails < 5).then((warming) => {
+      pdfWatching = false;
+      pdfWarming = warming;
       if (pdfWarming) pdfWatchSetup(); else if (!pdfBusy) pdfStatus.textContent = 'ready';
-    }).catch(() => {}), 3000);
+    }), 3000);
   }
   /** The browser's TeX of this site, when its build could fetch one. `satex gui` builds with the machine's. */
   const TEX = manifest.tex && Object.fromEntries(Object.entries(manifest.tex).map(([k, v]) => [k, ['worker', 'engine', 'wasm', 'core', 'pdfjs', 'pdfWorker', 'notice'].includes(k) ? new URL(/** @type {string} */ (v), base).href : v]));
@@ -7058,11 +7093,14 @@
   };
   const pdfWhere = (up) => up ? "this machine's TeX" : 'pdfTeX in this browser';
   /** Whether the server answers, asked cheaply (its compile endpoint's status page) and not for the sake of a build. */
-  let serverUp = false, pdfProbing = false;
+  let serverUp = false, pdfProbing = false, probeSeq = 0;
   async function probeServer() {
     let j = null;
+    const mine = ++probeSeq;
     pdfProbing = true;
     try { const r = await fetch(COMPILE, { cache: 'no-store', signal: AbortSignal.timeout(2500) }); j = r.ok && await r.json(); } catch {}
+    // a newer probe was started meanwhile: its answer is the current one, this older one must not flip the state back
+    if (mine !== probeSeq) return serverUp;
     pdfProbing = false;
     const up = !!j?.compile;
     if (up) {
@@ -9251,8 +9289,7 @@
     const wait = running > 0 || !!act.phase;
     const note = 'Opening once the analysis is done…';
     if (wait) toast(note, null);
-    await typedTools(p);
-    if (wait) toast.off(note);
+    try { await typedTools(p); } finally { if (wait) toast.off(note); }
     const i = tools.findIndex((t) => t.view?.plugin === site.kind);
     if (i >= 0) { viewFocus = site.tool ? { tool: site.tool } : null; return runTool(i); }
     // no view yet (a file just shown, its run stopped for it): once the next run is in
@@ -14991,10 +15028,15 @@
     const ctx = { text: editor.text(), all: docTexts(), x: 0, y: 0, facts: null, kernel: kernelDate, has: scopeHas(), write: () => false, toast, pick: tikzPick, colAlign: () => {}, insert: insertAt, ...(pdfCaret ? { math: typeMath, mathInline: `${open}…${close}` } : {}) };
     return PA.groups(t, ctx, configSet).filter((g) => g.title === 'Insert').flatMap((g) => g.items).map((g) => ({ title: g.label, items: g.items }));
   }
+  let insWasOpen = false;
+  // read in the capture phase before the menu's own pointerdown (registered later) closes it
+  addEventListener('pointerdown', (e) => { insWasOpen = !!e.target.closest?.('.ins-open') && !!document.querySelector('.pa-menu'); }, true);
   for (const b of document.querySelectorAll('.ins-open')) {
     // the caret keeps the focus: the menu's rows write at it
     b.onmousedown = (e) => e.preventDefault();
+    // the menu closes on the press (outside its boxes); the click that ends this press must not open it again
     b.onclick = () => {
+      if (insWasOpen) { insWasOpen = false; return; }
       const gs = insertGroups(), r = b.getBoundingClientRect();
       if (!gs.length) return toast('Click on a word first: Insert writes at the caret');
       const m = PA.open(r.left, r.bottom + 2, 'Insert', gs);
@@ -15951,7 +15993,7 @@
   /* The start, and an uploaded project, as one card over the page: the logo, the version, the stages in one bar.
    * Each stage holds its share of the bar; a stage's own progress (bytes, lines read) fills its share. */
   const BOOT = /** @type {[string, string, number][]} */ ([['Fetching', 'downloads', 0.55], ['Unpacking', 'TeX files', 0.15], ['Importing', 'caches', 0.15], ['Starting', 'SaTeX starts', 0.15]]);
-  var boot = { el: /** @type {HTMLElement | null} */ (null), at: 0, stage: -1, open: false, started: false }; // var: busy may run before this line
+  var boot = { el: /** @type {HTMLElement | null} */ (null), at: 0, stage: -1, open: false, started: false, queued: /** @type {HTMLElement | null} */ (null) }; // var: busy may run before this line
   function bootOpen(title) {
     if (!boot.el) {
       boot.el = Object.assign(document.createElement('div'), { className: 'boot', role: 'dialog' });
@@ -15964,6 +16006,14 @@
       if (logo) boot.el.querySelector('.boot-logo').append(logo);
       boot.el.querySelector('.boot-tip').append(tipHost());
       boot.el.querySelector('.boot-hide').onclick = bootClose;
+      // a click on the page under the card is not lost: its control is pressed once the card is gone
+      boot.el.addEventListener('click', (e) => {
+        if (e.target.closest('.boot-card')) return;
+        const hit = document.elementsFromPoint(e.clientX, e.clientY).find((x) => !boot.el.contains(x) && x.closest('button, a[href], [role=button]'))?.closest('button, a[href], [role=button]');
+        if (!hit) return;
+        boot.queued = /** @type {HTMLElement} */ (hit);
+        toast('That click is applied once the playground has loaded');
+      });
       document.body.append(boot.el);
     }
     boot.el.querySelector('.boot-title').textContent = title;
@@ -16017,6 +16067,9 @@
     bootBar(1, false);
     boot.el.classList.add('gone');
     setTimeout(() => { if (!boot.open) boot.el.hidden = true; }, 350);
+    const queued = boot.queued;
+    boot.queued = null;
+    if (queued?.isConnected && !queued.disabled) setTimeout(() => queued.click());
   }
   bootOpen('Loading the playground');
   /** The engine's phases (`Status::phase`, src/util/progress.rs) as the card names them. */
