@@ -30,6 +30,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### Command line
 
+- `fix` **Diffs on Windows.** `satex lint --diff` names a file below the working directory as `a/x.tex`, as git does.
 - `fix` **Library keys.** A pgf key such as `as node` no longer counts as a macro, so tikz stays the package of `\node`.
 - `feat` **GitHub Action.** An action runs `satex lint` in CI and annotates the pull request. [`cc2175c`](https://github.com/EagleoutIce/satex-analyzer/commit/cc2175c)
 - `feat` **Errors fail lint.** `satex lint` exits 1 only on errors by default, and `lints.fail-on` sets the level. [`cb1879c`](https://github.com/EagleoutIce/satex-analyzer/commit/cb1879c)

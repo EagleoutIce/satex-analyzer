@@ -328,6 +328,32 @@ fn push_line(out: &mut String, sign: char, line: &str) {
     }
 }
 
+/// `path` as one form names it, whether it exists or not: canonical, else its nearest existing ancestor canonical
+/// with the rest. A file not there yet and its directory then compare (Windows' `canonicalize` gives `\\?\D:\…`,
+/// `absolute` gives `D:\…`: a file below the working directory was named by its whole path).
+fn real(p: &Path) -> std::path::PathBuf {
+    if let Ok(c) = p.canonicalize() {
+        return c;
+    }
+    let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    for above in abs.ancestors().skip(1) {
+        if let (Ok(c), Ok(rest)) = (above.canonicalize(), abs.strip_prefix(above)) {
+            return c.join(rest);
+        }
+    }
+    abs
+}
+
+/// A path as git writes it in a diff: on Windows `/` between parts, without the verbatim prefix `\\?\` (elsewhere a
+/// `\\` is part of a name).
+fn git_name(path: &str, windows: bool) -> String {
+    if !windows {
+        return path.to_string();
+    }
+    let path = path.replace('\\', "/");
+    path.strip_prefix("//?/").filter(|p| !p.starts_with("UNC/")).map_or(path.clone(), str::to_string)
+}
+
 /// `old` against `new` in unified format, as `diff -u` writes it.
 pub fn unified(path: &str, old: &str, new: &str) -> String {
     let a: Vec<&str> = old.split_inclusive('\n').collect();
@@ -335,11 +361,14 @@ pub fn unified(path: &str, old: &str, new: &str) -> String {
     let ops = script(&a, &b);
     // Named as git does: from the working directory, else as `git diff --no-index` names it.
     // The file itself, however it was reached (`../chap/c1.tex` from `chap`, `./x.tex`): `patch` refuses a name with `..`.
-    let real =
-        |p: &Path| p.canonicalize().unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let file = real(Path::new(path));
     let here = std::env::current_dir().ok().and_then(|d| file.strip_prefix(real(&d)).ok().map(Path::to_path_buf));
-    let shown = here.as_deref().or(Some(&file)).and_then(Path::to_str).unwrap_or(path).trim_start_matches('/');
+    let shown = here
+        .as_deref()
+        .or(Some(&file))
+        .and_then(Path::to_str)
+        .map_or_else(|| path.to_string(), |p| git_name(p, cfg!(windows)));
+    let shown = shown.trim_start_matches('/');
     let mut out = format!("--- a/{shown}\n+++ b/{shown}\n");
     // Positions in `ops`, and the line of each file they start at.
     let mut at_a = Vec::with_capacity(ops.len() + 1);
@@ -401,7 +430,12 @@ mod tests {
     fn unified_diff_names_a_file_as_git_does() {
         let here = std::env::current_dir().unwrap().join("x.tex");
         assert!(unified(here.to_str().unwrap(), "a\n", "b\n").starts_with("--- a/x.tex\n+++ b/x.tex\n"));
+        // outside it, the whole path, as `git diff --no-index` writes it (`a/D:/elsewhere/x.tex` on Windows)
+        #[cfg(unix)]
         assert!(unified("/elsewhere/x.tex", "a\n", "b\n").starts_with("--- a/elsewhere/x.tex\n"));
+        assert_eq!(git_name(r"\\?\D:\elsewhere\x.tex", true), "D:/elsewhere/x.tex");
+        assert_eq!(git_name(r"chap\c1.tex", true), "chap/c1.tex");
+        assert_eq!(git_name(r"odd\name.tex", false), r"odd\name.tex");
         // An existing file reached through a detour has the same name: `patch -p1` refuses one with `..`.
         let dir = here.parent().unwrap();
         let detour = format!("{}/../{}/./Cargo.toml", dir.display(), dir.file_name().unwrap().display());
