@@ -542,3 +542,211 @@ fn compat_of_a_package_lists_only_the_packages_uses() {
     let found: Vec<String> = all.iter().filter_map(|r| message(&db, r, set)).collect();
     assert_eq!(found, ["`\\NewDocumentCommand` needs TeX Live 2022 (kernel 2022-11-01) or newer: not in 2019"]);
 }
+
+/// `[=name]` rolls back to a release the package declares: LaTeX stops on a name the release's copy
+/// does not declare (`Requested version 'v2.4' for package 'array' is unknown`), and a rollback to a
+/// date only warns. Neither is a date the package must reach (h5: every release was "no").
+#[test]
+fn a_rollback_asks_for_a_declared_release() {
+    let db = releases()
+        .package("array.sty", &[2019, 2022, 2025], &[(2019, "2019/08/31", "v2.4l"), (2022, "2022/09/04", "v2.5g")])
+        .releases("array.sty", 2019, &[""])
+        .releases("array.sty", 2022, &["", "v2.4"])
+        .build();
+    assert_eq!(
+        findings(&db, "\\usepackage{array}[=v2.4]\n", "x"),
+        ["`\\usepackage{array}[=v2.4]` needs TeX Live 2022 or newer: not in 2019"]
+    );
+    assert_eq!(findings(&db, "\\usepackage{array}[=2016-10-06]\n", "x"), Vec::<String>::new());
+}
+
+/// A primitive is its engine's: only the run's engine answers, whatever file of the kernel holds a
+/// copy (h5: `\pdfstrcmp` facts of `xetex` or a `\let` in latex.ltx made a pdfTeX feature "ok").
+#[test]
+fn a_primitive_is_answered_by_the_runs_engine() {
+    let db = releases()
+        .name("\\pdfstrcmp", "bin/pdftex", NameKind::Primitive, &[2025])
+        .name("\\pdfstrcmp", "bin/xetex", NameKind::Primitive, &[2019, 2022, 2025])
+        .build();
+    assert_eq!(
+        findings(&db, "", "\\ifnum\\pdfstrcmp{a}{b}=0 \\fi"),
+        ["`\\pdfstrcmp` needs TeX Live 2025 or newer: not in 2019, 2022"]
+    );
+}
+
+/// The facts one file gives a name are one answer: a macro in one release and a `\let` copy in another
+/// (h5: `\mathcolor` two kinds, one unsettled) must not fold a settled "no" into "?".
+#[test]
+fn one_files_facts_are_one_answer() {
+    let db = releases()
+        .name("\\section", KERNEL, NameKind::Macro, &[2025])
+        .name_unknown("\\section", KERNEL, NameKind::Other, &[], &[2022])
+        .build();
+    assert_eq!(findings(&db, "", "\\section{A}"), ["`\\section` needs TeX Live 2025 or newer: not in 2019, 2022"]);
+}
+
+/// Only control sequences the document's text spells are uses: the letters of a listing that
+/// `listings` makes active and the font names `\selectfont` builds (`\T1/cmr/m/n/10`) are none
+/// (h5: they were rows no release could answer, and font names a false "no").
+#[test]
+fn only_spelled_control_sequences_are_uses() {
+    if !crate::support::installed_file_has("listings.sty", "") {
+        return;
+    }
+    let db = releases().build();
+    let document = "\\documentclass{article}\n\\usepackage[T1]{fontenc}\n\\usepackage{listings}\n\\begin{document}\n\\begin{lstlisting}\nex = 1;\n\\end{lstlisting}\n\\large x\n\\end{document}\n";
+    let directory = crate::support::tmp_root().join(format!("satex-texlive-spelled-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let main = directory.join("main.tex");
+    std::fs::write(&main, document).unwrap();
+    let analysis = Machine::analyze(document, Some(&main), &crate::support::config());
+    let what: Vec<String> = rows(&analysis, &db).into_iter().map(|r| r.what).collect();
+    let _ = std::fs::remove_dir_all(&directory);
+    assert!(what.iter().all(|w| w.starts_with('\\') && !w.contains('/')), "{what:?}");
+    assert!(what.iter().any(|w| w == "\\large"), "{what:?}");
+}
+
+/// A key the document gives a command is a requirement like a command: graphicx's `alt` came with
+/// TeX Live 2021, and `\includegraphics[alt=…]` stops older releases with `Package keyval Error`
+/// (h5: no key had a row, so the release said "ok"). The row asks for the macro storing the key.
+#[test]
+fn a_key_the_document_gives_is_a_use() {
+    if !crate::support::installed_file_has("graphicx.sty", "") {
+        return;
+    }
+    let db = releases()
+        .name("\\KV@Gin@alt", "tex/latex/graphics/graphicx.sty", NameKind::Macro, &[2022, 2025])
+        .name("\\KV@Gin@width", "tex/latex/graphics/graphicx.sty", NameKind::Macro, &[2019, 2022, 2025])
+        .build();
+    assert_eq!(
+        findings(&db, "\\usepackage{graphicx}\n", "\\includegraphics[width=1cm, alt={A cat}]{example-image}"),
+        ["`\\includegraphics[alt]` needs TeX Live 2022 or newer: not in 2019"]
+    );
+}
+
+/// The database runs each package without options, so what an option makes a package define or load
+/// is no fact of any release: `xcolor[table]` defined `\rowcolors` itself before colortbl took it over
+/// (h5: TeX Live 2019 to 2021 were a false "no"). An absence through such files is unknown.
+#[test]
+fn an_option_hides_absences_from_the_database() {
+    if !crate::support::installed_file_has("colortbl.sty", "") {
+        return;
+    }
+    let db = releases().name("\\rowcolors", "tex/latex/colortbl/colortbl.sty", NameKind::Macro, &[2025]).build();
+    assert_eq!(findings(&db, "\\usepackage[table]{xcolor}\n", "\\rowcolors{1}{white}{white}"), Vec::<String>::new());
+    assert_eq!(
+        findings(&db, "\\usepackage{colortbl}\n", "\\rowcolors{1}{white}{white}"),
+        ["`\\rowcolors` needs TeX Live 2025 or newer: not in 2019, 2022"]
+    );
+}
+
+/// A command the run leaves undefined is this release's "no", and older releases still answer: pgf
+/// removed `\pgfversiondatetime` in 2022 (h5: undefined uses had no row, so 2019 to 2021 said nothing).
+/// A name no release's read files had stays with the undefined-name rules.
+#[test]
+fn an_undefined_use_asks_the_releases_that_had_it() {
+    let db = releases().name("\\oldthing", KERNEL, NameKind::Macro, &[2019]).build();
+    assert_eq!(
+        findings(&db, "", "\\oldthing"),
+        ["`\\oldthing` is gone from 2022, 2025: last in TeX Live 2019 (kernel 2020-02-02)"]
+    );
+    assert_eq!(findings(&db, "", "\\neverthing"), Vec::<String>::new());
+}
+
+/// expl3 names are spelled under `\ExplSyntaxOn`, where `_` and `:` are letters: the use's own text
+/// decides, not LaTeX's catcodes (h5: every expl3 command of a document was left out).
+#[test]
+fn expl3_names_are_spelled_uses() {
+    let db = releases().name("\\tl_new:N", KERNEL, NameKind::L3, &[2025]).build();
+    assert_eq!(
+        findings(&db, "\\ExplSyntaxOn\n\\tl_new:N \\l_my_tl\n\\ExplSyntaxOff\n", "x"),
+        ["`\\tl_new:N` needs TeX Live 2025 (kernel 2025-11-01) or newer: not in 2019, 2022"]
+    );
+}
+
+/// A key this run's family lacks is named as the family stores its other keys: fancyvrb dropped
+/// `file_ext` for `fileext` in 2022, so `\fvset{file_ext=…}` fails there and after (compat run: every
+/// release said "ok", since only keys the run defined had rows). The release that had it answers.
+#[test]
+fn a_key_the_run_lacks_is_named_as_its_family_stores_keys() {
+    if !crate::support::installed_file_has("fancyvrb.sty", "") {
+        return;
+    }
+    let sty = "tex/latex/fancyvrb/fancyvrb.sty";
+    let db = releases().name("\\KV@FV@file_ext", sty, NameKind::Macro, &[2019]).build();
+    assert_eq!(
+        findings(&db, "\\usepackage{fancyvrb}\n", "\\fvset{file_ext=.tex}"),
+        ["`\\fvset[file_ext]` is gone from 2022, 2025: last in TeX Live 2019"]
+    );
+}
+
+/// An option no release declares with `\DeclareOption` is a key of the package's option family:
+/// geometry's `a4paper` is `\KV@Gm@a4paper`, as biblatex's `pluralothers` is a `blx@opt@pre` key
+/// (compat run: `\usepackage[pluralothers]{biblatex}` said "ok" where TeX Live 2019 stops).
+#[test]
+fn a_load_option_is_a_key_of_the_packages_family() {
+    if !crate::support::installed_file_has("geometry.sty", "") {
+        return;
+    }
+    let sty = "tex/latex/geometry/geometry.sty";
+    let db = releases()
+        .package("geometry.sty", &[2019, 2022, 2025], &[])
+        .name("\\KV@Gm@a4paper", sty, NameKind::Macro, &[2022, 2025])
+        .build();
+    assert_eq!(
+        findings(&db, "\\usepackage[a4paper]{geometry}\n", "x"),
+        ["`\\usepackage[a4paper]{geometry}` needs TeX Live 2022 or newer: not in 2019"]
+    );
+}
+
+/// A key the run lacks is only a guess at its name, read off a sibling: where no release's file
+/// defines that name, the database knows nothing, so there is no row at all rather than "unknown"
+/// in every release (compat run: xcolor's `usenames`, which `\DeclareOption*` takes, was '?' everywhere).
+#[test]
+fn a_guessed_key_no_release_defines_gives_no_row() {
+    if !crate::support::installed_file_has("geometry.sty", "") {
+        return;
+    }
+    let sty = "tex/latex/geometry/geometry.sty";
+    let db = releases()
+        .package("geometry.sty", &[2019, 2022, 2025], &[])
+        .name("\\KV@Gm@a4paper", sty, NameKind::Macro, &[2019, 2022, 2025])
+        .build();
+    assert!(findings(&db, "\\usepackage[satexnokey]{geometry}\n", "x").is_empty());
+}
+
+/// A key's value is the macro its code builds from `#1` and tests: pgfplots' `compat` asks
+/// `\pgfkeysifdefined{/pgfplots/compat/general/#1/.@cmd}` and stops on a value its release lacks
+/// (compat run: `compat=1.18` said "ok" for TeX Live 2019, which stops).
+#[test]
+fn a_keys_value_is_the_name_its_code_tests() {
+    if !crate::support::installed_file_has("pgfplots.sty", "") {
+        return;
+    }
+    let code = "tex/generic/pgfplots/pgfplots.code.tex";
+    let general = "\\pgfk@/pgfplots/compat/general/1.18/.@cmd";
+    let db = releases()
+        .name("\\pgfk@/pgfplots/compat/.@cmd", code, NameKind::Macro, &[2019, 2022, 2025])
+        .name(general, code, NameKind::Macro, &[2022, 2025])
+        .build();
+    assert_eq!(
+        findings(&db, "\\usepackage{pgfplots}\n\\pgfplotsset{compat=1.18}\n", "x"),
+        ["`\\pgfplotsset[compat=1.18]` needs TeX Live 2022 or newer: not in 2019"]
+    );
+}
+
+/// Options explain an absence only through what they load: the optionless probe of biblatex saw
+/// `\AtNextRefsection` in 2022, so `[backend=bibtex]` leaves 2019's "no" standing (compat run: every
+/// biblatex command of a document with options was "unknown").
+#[test]
+fn an_option_explains_no_absence_its_files_show_without_it() {
+    if !crate::support::installed_file_has("geometry.sty", "") {
+        return;
+    }
+    let db =
+        releases().name("\\newgeometry", "tex/latex/geometry/geometry.sty", NameKind::Macro, &[2022, 2025]).build();
+    assert_eq!(
+        findings(&db, "\\usepackage[a4paper]{geometry}\n", "\\newgeometry{margin=1cm}"),
+        ["`\\newgeometry` needs TeX Live 2022 or newer: not in 2019"]
+    );
+}

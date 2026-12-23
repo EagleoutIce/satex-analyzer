@@ -18,6 +18,8 @@ pub struct FileRow {
     pub digest: u64,
     /// The identification line's date and version, as written.
     pub ident: Option<(String, String)>,
+    /// The releases it declares for a rollback ([`releases`]).
+    pub releases: Vec<String>,
 }
 
 /// One release: every TeX input file of its tree.
@@ -89,7 +91,7 @@ fn save<T: Serialize>(path: &Path, value: &T) -> Result<(), DbError> {
 fn load_layers(dir: &Path) -> Result<(Vec<Shard>, Blobs), DbError> {
     let (mut shards, mut blobs) = (Vec::new(), Blobs::new());
     for layer in ["base", "local"].map(|l| Layer(dir.join(l))) {
-        let (s, b) = layer.load()?;
+        let (s, b) = layer.load_current()?;
         shards.extend(s);
         blobs.extend(b);
     }
@@ -101,11 +103,19 @@ fn raw(path: &Path) -> Result<Vec<u8>, DbError> {
 }
 
 fn decode<T: for<'a> Deserialize<'a>>(path: &Path, raw: &[u8]) -> Result<T, DbError> {
-    postcard::from_bytes(raw).map_err(|e| DbError::Corrupt(format!("{}: {e}", path.display())))
+    postcard::from_bytes(raw).map_err(|e| unread(path, raw, e))
 }
 
-/// Refuses shards of another extractor. A shard's layout is the same in every extractor, so it
-/// decodes and names its own; blobs need not.
+/// Why `raw` did not decode: another extractor wrote another layout, named first in a shard and in a
+/// pack's first shard (after the shard count), else damage.
+fn unread(path: &Path, raw: &[u8], e: postcard::Error) -> DbError {
+    let named = |b: &[u8]| Some(extractor_of(b)).filter(|n| n.starts_with("tlver-") && n != EXTRACTOR);
+    let found = named(raw).or_else(|| named(postcard::take_from_bytes::<usize>(raw).ok()?.1));
+    found.map_or_else(|| DbError::Corrupt(format!("{}: {e}", path.display())), DbError::Stale)
+}
+
+/// Refuses shards of another extractor that still decode; one of another layout is refused by
+/// [`unread`]. Blobs name their extractor first.
 fn current(shards: &[Shard]) -> Result<(), DbError> {
     match shards.iter().find(|s| s.extractor != EXTRACTOR) {
         Some(s) => Err(DbError::Stale(s.extractor.clone())),
@@ -132,8 +142,8 @@ impl Layer {
                 // a pack: its shards, then the blob file
                 Some("tlp") => {
                     let raw = raw(&path)?;
-                    let (s, rest): (Vec<Shard>, _) = postcard::take_from_bytes(&raw)
-                        .map_err(|e| DbError::Corrupt(format!("{}: {e}", path.display())))?;
+                    let (s, rest): (Vec<Shard>, _) =
+                        postcard::take_from_bytes(&raw).map_err(|e| unread(&path, &raw, e))?;
                     current(&s)?;
                     shards.extend(s);
                     blobs.extend(Self::blobs(&path, rest)?);
@@ -150,6 +160,17 @@ impl Layer {
             return Err(DbError::Stale(format!("{extractor} ({})", path.display())));
         }
         Ok(decode::<BlobFile>(path, raw)?.1)
+    }
+    /// [`Layer::load`], with a layer another extractor wrote dropped: its runs are redone, never misread.
+    pub fn load_current(&self) -> Result<(Vec<Shard>, Blobs), DbError> {
+        match self.load() {
+            Err(DbError::Stale(found)) => {
+                eprintln!("satex: {} was written by {found}: removed, its runs are made again", self.0.display());
+                std::fs::remove_dir_all(&self.0)?;
+                Ok((Vec::new(), Blobs::new()))
+            }
+            other => other,
+        }
     }
     pub fn save_shard(&self, shard: &Shard) -> Result<PathBuf, DbError> {
         std::fs::create_dir_all(&self.0)?;
@@ -229,6 +250,9 @@ pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store
             if p.idents.last().is_none_or(|(_, d, v)| (d, v) != (&date, &ver)) {
                 p.idents.push((shard.version.year, date, ver));
             }
+            if p.releases.last().map_or(!f.releases.is_empty(), |(_, r)| *r != f.releases) {
+                p.releases.push((shard.version.year, f.releases.clone()));
+            }
             let at = paths.entry(f.path.as_str()).or_default();
             at.0 = at.0.with(i);
             at.2 = &f.package;
@@ -264,23 +288,27 @@ pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store
         }
         runs.push(r);
     }
-    // a file's row is known where its run settled, where the file is missing, and where seen
-    let presence = |path: &str, present: VerSet| {
+    // a file's row is known where its run settled, where the file is missing, and where seen; an engine is in
+    // the trees that copied it out, so a tree without it says nothing; a name a macro defines on a later call
+    // (`NameKind::Inner`) is seen where it is, never settled absent
+    let presence = |path: &str, present: VerSet, inner: bool| {
         let (shipped, settled, _) = paths.get(path).copied().unwrap_or_default();
-        Presence { present, known: settled.or(shipped.not_in(all)).or(present) }
+        let gone = if path.starts_with(ENGINES) { VerSet::default() } else { shipped.not_in(all) };
+        let settled = if inner { VerSet::default() } else { settled };
+        Presence { present, known: settled.or(gone).or(present) }
     };
     let provider = |path: &str| {
         let package = paths.get(path).map_or("", |p| p.2);
         Provider { file: path.into(), package: package.into() }
     };
     for ((name, path, kind, flags), present) in names {
-        store.add(name, provider(path), kind, flags, presence(path, present));
+        store.add(name, provider(path), kind, flags, presence(path, present, kind == NameKind::Inner));
     }
     for ((name, path, bits), present) in reads {
-        store.add_read(name, provider(path), bits, presence(path, present));
+        store.add_read(name, provider(path), bits, presence(path, present, false));
     }
     for ((by, loaded), present) in loads {
-        store.add_load(by, provider(loaded), presence(by, present));
+        store.add_load(by, provider(loaded), presence(by, present, false));
     }
     for p in packages.values_mut() {
         p.presence.known = all;
@@ -293,6 +321,39 @@ pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store
 /// What `extract` runs alone: packages and classes.
 fn runnable(path: &str) -> bool {
     path.ends_with(".sty") || path.ends_with(".cls")
+}
+
+/// Joins a package and a file of its own the package reads on request, as one probe (`tcolorbox.sty>tcbtheorems.code.tex`).
+pub const COMPANION: char = '>';
+
+/// The files of a TeX Live package that its runs did not read, each with the package's own `.sty` (named
+/// like the TeX Live package) to read it after: libraries (`tcbtheorems.code.tex`), the files of options
+/// (`blx-mcite.def`) and modules (`phy-ab.braket.sty`). A name they define is seen in the releases that have
+/// them, not unknown.
+pub fn companions(
+    files: &[FileRow],
+    wanted: &dyn Fn(&str) -> bool,
+    read: &dyn Fn(&str) -> bool,
+) -> Vec<(Option<String>, String)> {
+    let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+    let owners: HashMap<&str, String> = files
+        .iter()
+        .filter(|f| f.path.ends_with(".sty") && !f.package.is_empty() && base(&f.path) == format!("{}.sty", f.package))
+        .filter(|f| wanted(&base(&f.path)))
+        .map(|f| (f.package.as_str(), base(&f.path)))
+        .collect();
+    let mut out: Vec<(Option<String>, String)> = files
+        .iter()
+        .filter(|f| f.path.starts_with("tex/latex/") || f.path.starts_with("tex/generic/"))
+        .filter(|f| [".tex", ".def", ".sty"].iter().any(|e| f.path.ends_with(e)) && !read(&f.path))
+        .filter_map(|f| {
+            let owner = owners.get(f.package.as_str()).filter(|o| **o != base(&f.path))?;
+            Some((Some(format!("{owner}{COMPANION}{}", base(&f.path))), f.path.clone()))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
 }
 
 /// A release with under half the files of its predecessor came from a broken or partial tree: it would claim
@@ -316,6 +377,14 @@ fn gate(shards: Vec<Shard>) -> Vec<Shard> {
 
 /// The format's file: the provider of every name the kernel run defines without a site of its own.
 pub const KERNEL: &str = "tex/latex/base/latex.ltx";
+/// Plain TeX's, run as its own probe: a plain document reads no LaTeX file.
+pub const PLAIN: &str = "tex/plain/base/plain.tex";
+/// The engines' rows: `bin/pdftex` provides the primitives that release's `pdftex` has.
+pub const ENGINES: &str = "bin/";
+const ENGINE_LIST: [crate::project::config::Engine; 3] = {
+    use crate::project::config::Engine;
+    [Engine::PdfTeX, Engine::XeTeX, Engine::LuaTeX]
+};
 
 /// The TeX input files of a tree: what `\input`, `\usepackage` and fonts read.
 const INPUTS: [&str; 8] = ["sty", "cls", "def", "clo", "cfg", "tex", "ltx", "fd"];
@@ -354,8 +423,15 @@ pub fn walk(root: &Path, id: &str) -> Result<Shard, DbError> {
         let bytes = std::fs::read(path)?;
         let rel = path.strip_prefix(&dist).unwrap_or(path).to_string_lossy().replace('\\', "/");
         let package = owners.get(&rel).cloned().unwrap_or_default();
-        let ident = ident(&String::from_utf8_lossy(&bytes[..bytes.len().min(16384)]));
-        files.push(FileRow { path: rel, package, digest: crate::util::digest::bytes_hash(&bytes), ident });
+        let text = String::from_utf8_lossy(&bytes);
+        let ident = ident(&text[..text.floor_char_boundary(16384)]);
+        let releases = releases(&text);
+        files.push(FileRow { path: rel, package, digest: crate::util::digest::bytes_hash(&bytes), ident, releases });
+    }
+    for (engine, binary) in engines(root) {
+        let digest = crate::util::digest::bytes_hash(&std::fs::read(&binary)?);
+        let path = format!("{ENGINES}{}", engine.as_str());
+        files.push(FileRow { path, digest, ..FileRow::default() });
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let version = VersionInfo { year: year as u16, id: id.to_string(), kernel_date, release };
@@ -380,6 +456,31 @@ pub fn ident(text: &str) -> Option<(String, String)> {
     let mut words = opt.first()?.split_whitespace();
     let d = words.next().filter(|w| date(w))?;
     Some((d.to_string(), words.next().unwrap_or_default().to_string()))
+}
+
+/// The release names of a file's `\DeclareRelease{name}{date}{file}` and `\DeclareCurrentRelease{name}{date}`
+/// lines, which `\usepackage{p}[=name]` may ask for. An empty name only marks a date, but says the file declares releases.
+pub fn releases(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = ["\\DeclareRelease", "\\DeclareCurrentRelease"]
+        .iter()
+        .flat_map(|cs| text.match_indices(cs).map(move |(at, _)| &text[at + cs.len()..]))
+        .filter(|rest| rest.starts_with(['{', ' ']))
+        .filter_map(|rest| groups(rest.lines().next()?, '{', '}').0.into_iter().next())
+        .filter(|name| !name.contains('#'))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The engine binaries of an installation (`bin/<platform>/pdftex`), as the probes run them.
+fn engines(root: &Path) -> Vec<(crate::project::config::Engine, PathBuf)> {
+    let platforms: Vec<PathBuf> =
+        std::fs::read_dir(root.join("bin")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    ENGINE_LIST
+        .iter()
+        .filter_map(|&e| Some((e, platforms.iter().map(|p| p.join(e.as_str())).find(|b| b.is_file())?)))
+        .collect()
 }
 
 /// The `open`…`close` groups at the start of `s`, and what follows them.
@@ -410,9 +511,18 @@ fn kind(name: &str, m: &crate::engine::tex::Meaning) -> Option<NameKind> {
     })
 }
 
-/// The line that runs `file` (a `.sty` or `.cls` base name; none: the kernel and article).
+/// The line that runs `file` (a `.sty` or `.cls` base name, or `plain.tex`; none: the kernel and article).
 fn document(file: Option<&str>) -> String {
+    // a file of a package that the package reads at the document's request (`\\tcbuselibrary`, an option):
+    // read after the package as such a request reads it
+    if let Some((package, input)) = file.and_then(|f| f.split_once(COMPANION)) {
+        let p = package.strip_suffix(".sty").unwrap_or(package);
+        return format!(
+            "\\documentclass{{article}}\\usepackage{{{p}}}\\makeatletter\\input{{{input}}}\\makeatother\\begin{{document}}\\gdef\\satextlvend{{}}\\end{{document}}\n"
+        );
+    }
     let (class, package) = match file.and_then(|f| f.rsplit_once('.')) {
+        Some((_, "tex")) => return "\\gdef\\satextlvend{}\\bye\n".into(),
         Some((c, "cls")) => (c, String::new()),
         Some((p, _)) => ("article", format!("\\usepackage{{{p}}}")),
         None => ("article", String::new()),
@@ -420,8 +530,28 @@ fn document(file: Option<&str>) -> String {
     format!("\\documentclass{{{class}}}{package}\\begin{{document}}\\gdef\\satextlvend{{}}\\end{{document}}\n")
 }
 
+/// The names a macro's text defines with `\def` or `\let` when it runs: `\draw` by `tikzpicture`'s start.
+fn inner(a: &crate::Analysis, body: &[crate::engine::tex::Token]) -> Vec<String> {
+    use crate::engine::builtins::Primitive as P;
+    use crate::engine::tex::{Meaning, Tok};
+    let defines = |t: &Tok| match t {
+        Tok::Cs(s) => {
+            matches!(a.env.peek(s.0).map(|b| &b.meaning), Some(Meaning::Primitive(P::Def { .. } | P::Let { .. })))
+        }
+        _ => false,
+    };
+    body.windows(2)
+        .filter(|w| defines(&w[0].tok))
+        .filter_map(|w| match w[1].tok {
+            Tok::Cs(s) => Some(a.interner.name(s).to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Runs `file` (none: the kernel) on the installation `root`: what each file read did, by path below `texmf-dist`.
-/// A run that stopped early, or read no complete kernel, settles nothing.
+/// The probed file also provides every name the files it loaded define, as they are split up in that release
+/// (`babel.sty` loads `babel.def`). A run that stopped early, or read no complete kernel, settles nothing.
 pub fn probe(root: &Path, file: Option<&str>) -> Vec<(String, Blob)> {
     probe_in(&[root.join("texmf-dist")], file)
 }
@@ -431,6 +561,10 @@ pub fn probe_in(dists: &[PathBuf], file: Option<&str>) -> Vec<(String, Blob)> {
     let mut cfg = crate::Config::default();
     cfg.texmf.roots = dists.to_vec();
     (cfg.texmf.kpsewhich, cfg.texmf.fallback) = (false, false);
+    let plain = file.is_some_and(|f| f.ends_with(".tex") && !f.contains(COMPANION));
+    if plain {
+        cfg.kernel = Some(crate::plugins::Kernel::Plain);
+    }
     let a = crate::Machine::analyze(&document(file), None, &cfg);
     let ended = a.env.peek(a.interner.lookup("satextlvend").map_or(u32::MAX, |s| s.0)).is_some();
     let status = match (ended, a.format.as_ref().is_none_or(|f| f.complete())) {
@@ -465,6 +599,17 @@ pub fn probe_in(dists: &[PathBuf], file: Option<&str>) -> Vec<(String, Blob)> {
             Blob::at(&mut out, by, &status).loads.push(loaded);
         }
     }
+    // the format's own names have no site: the kernel's (or plain's) run provides them
+    let format = match file {
+        None => Some(KERNEL),
+        Some(_) if plain => Some(PLAIN),
+        Some(_) => None,
+    };
+    // the probed file and what it loaded: the files opened since (the class before it is none of its)
+    let probed = file.filter(|_| !plain).map(|f| f.split_once(COMPANION).map_or(f, |(_, input)| input)).and_then(|f| {
+        (0..a.files.len()).find_map(|id| rel(id).filter(|p| p.rsplit('/').next() == Some(f)).map(|p| (id, p)))
+    });
+    let engine = crate::engine::builtins::primitive_names(a.plugins.engine);
     for slot in 0..a.env.slots.len() as u32 {
         let Some(b) = a.env.peek(slot) else { continue };
         let sym = crate::engine::tex::Sym(slot);
@@ -474,20 +619,69 @@ pub fn probe_in(dists: &[PathBuf], file: Option<&str>) -> Vec<(String, Blob)> {
             continue;
         }
         let Some(kind) = kind(name, &b.meaning) else { continue };
-        let files: Vec<String> = b.defs.iter().filter_map(|n| rel(a.graph.vertex(*n)?.span.file as usize)).collect();
-        // the kernel's cache keeps no definition sites: in the kernel's own run, what has none is the format's
-        let files = match files.is_empty() && file.is_none() {
-            true => vec![KERNEL.to_string()],
-            false => files,
+        // a primitive under its own name is the engine's ([`ENGINES`]), whatever format holds it
+        if let crate::engine::tex::Meaning::Primitive(p) = &b.meaning
+            && engine.get(name) == Some(p)
+        {
+            continue;
+        }
+        let ids: Vec<usize> = b.defs.iter().filter_map(|n| Some(a.graph.vertex(*n)?.span.file as usize)).collect();
+        let loaded = probed.as_ref().is_some_and(|(at, _)| !ids.is_empty() && ids.iter().all(|id| id >= at));
+        let files: Vec<String> = ids.into_iter().filter_map(rel).collect();
+        let mut files = match (files.is_empty(), format) {
+            (true, Some(f)) => vec![f.to_string()],
+            _ => files,
         };
+        if let crate::engine::tex::Meaning::Macro(d) = &b.meaning {
+            for inner in inner(&a, &d.replacement_text) {
+                for f in &files {
+                    Blob::at(&mut out, f.clone(), &status).names.push((
+                        inner.clone(),
+                        NameKind::Inner,
+                        Flags::default(),
+                    ));
+                }
+            }
+        }
+        files.extend(probed.as_ref().filter(|_| loaded && !files.is_empty()).map(|(_, p)| p.clone()));
         for f in files {
             if !options.contains(&(sym, f.clone())) {
                 Blob::at(&mut out, f, &status).names.push((name.to_string(), kind, Flags::default()));
             }
         }
     }
+    // what the load defined and then undid (`\let\x\relax` after use): seen, by its site
+    for d in a.facts.defs.iter().filter(|d| d.mac.is_some() && d.tag != "option") {
+        let name = a.interner.name(d.name);
+        if a.env.peek(d.name.0).is_some_and(|b| kind(name, &b.meaning).is_some()) {
+            continue;
+        }
+        let loaded = probed.as_ref().is_some_and(|(at, _)| d.span.file as usize >= *at);
+        let files =
+            rel(d.span.file as usize).into_iter().chain(probed.as_ref().filter(|_| loaded).map(|(_, p)| p.clone()));
+        for f in files {
+            Blob::at(&mut out, f, &status).names.push((name.to_string(), NameKind::Macro, Flags::default()));
+        }
+    }
     out.values_mut().for_each(Blob::tidy);
     out.into_iter().collect()
+}
+
+/// What each engine binary of `root` has of satex's primitive catalog, as blobs of its [`ENGINES`] row.
+pub fn probe_engines(root: &Path) -> Vec<(String, Blob)> {
+    engines(root)
+        .into_iter()
+        .map(|(engine, binary)| {
+            let blob = match crate::engine::builtins::engine_primitives(engine, &binary) {
+                Some(names) => Blob {
+                    names: names.into_iter().map(|n| (n, NameKind::Primitive, Flags::default())).collect(),
+                    ..Blob::new(Status::Ok)
+                },
+                None => Blob::new(Status::Failed("the engine gave no answer".into())),
+            };
+            (format!("{ENGINES}{}", engine.as_str()), blob)
+        })
+        .collect()
 }
 
 /// What `extract` is asked: the installation, the database directory
@@ -574,8 +768,8 @@ fn join(old: &mut Blob, new: Blob) {
 pub fn extract(e: &Extract) -> Result<Report, DbError> {
     let start = std::time::Instant::now();
     let local = Layer(e.out.join("local"));
-    let (shards, mut blobs) = local.load()?;
-    blobs.extend(Layer(e.out.join("base")).load()?.1);
+    let (shards, mut blobs) = local.load_current()?;
+    blobs.extend(Layer(e.out.join("base")).load_current()?.1);
     // a release already walked under this id is not walked again: on demand runs only the files asked
     let shard = match shards.into_iter().find(|s| s.version.id == e.id) {
         Some(s) => s,
@@ -587,6 +781,9 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
         digest.get(path).and_then(|d| blobs.get(&(*d, kernel.clone()))).is_some_and(|b| b.status == Status::Ok)
     };
     let mut todo: Vec<(Option<String>, String)> = vec![(None, KERNEL.into())];
+    if digest.contains_key(PLAIN) {
+        todo.push((Some("plain.tex".into()), PLAIN.into()));
+    }
     if !e.files_only {
         for f in &shard.files {
             let base = f.path.rsplit('/').next().unwrap_or(&f.path);
@@ -615,42 +812,54 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
             }
         }
     };
-    let (tx, rx) = std::sync::mpsc::channel();
     let run = |(file, path): (Option<String>, String)| (path, child(&e.root, file.as_deref(), e.timeout));
-    // the kernel first, alone: it builds the format cache every later run reads
-    let mut queue: std::collections::VecDeque<_> = todo.into_iter().collect();
-    if queue.front().is_some_and(|(file, _)| file.is_none()) {
-        tx.send(run(queue.pop_front().expect("a front"))).ok();
-    }
-    let queue = std::sync::Mutex::new(queue);
-    std::thread::scope(|s| {
-        for _ in 0..e.jobs.max(1) {
-            let tx = tx.clone();
-            let queue = &queue;
-            s.spawn(move || {
-                while let Some(job) = queue.lock().ok().and_then(|mut q| q.pop_front()) {
-                    if tx.send(run(job)).is_err() {
-                        break;
+    let run_all = |todo: Vec<(Option<String>, String)>, blobs: &mut Blobs, report: &mut Report| {
+        let total = todo.len();
+        let (tx, rx) = std::sync::mpsc::channel();
+        // the kernel first, alone: it builds the format cache every later run reads
+        let mut queue: std::collections::VecDeque<_> = todo.into_iter().collect();
+        if queue.front().is_some_and(|(file, _)| file.is_none()) {
+            tx.send(run(queue.pop_front().expect("a front"))).ok();
+        }
+        let queue = std::sync::Mutex::new(queue);
+        std::thread::scope(|s| {
+            for _ in 0..e.jobs.max(1) {
+                let tx = tx.clone();
+                let queue = &queue;
+                s.spawn(move || {
+                    while let Some(job) = queue.lock().ok().and_then(|mut q| q.pop_front()) {
+                        if tx.send(run(job)).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(tx);
+            for (n, (path, result)) in rx.iter().enumerate() {
+                report.ran += 1;
+                match result {
+                    Ok(found) => found.into_iter().for_each(|f| add(blobs, f)),
+                    Err(why) => {
+                        add(blobs, (path.clone(), Blob::new(Status::Failed(why.clone()))));
+                        report.failed.push((path, why));
                     }
                 }
-            });
-        }
-        drop(tx);
-        for (n, (path, result)) in rx.iter().enumerate() {
-            report.ran += 1;
-            match result {
-                Ok(found) => found.into_iter().for_each(|f| add(&mut blobs, f)),
-                Err(why) => {
-                    add(&mut blobs, (path.clone(), Blob::new(Status::Failed(why.clone()))));
-                    report.failed.push((path, why));
+                if n % 100 == 99 {
+                    local.save_blobs(blobs).ok();
+                    eprintln!("tlver {}: {} of {total} run", shard.version.year, n + 1);
                 }
             }
-            if n % 100 == 99 {
-                local.save_blobs(&blobs).ok();
-                eprintln!("tlver {}: {} of {} run", shard.version.year, n + 1, before - report.reused);
-            }
-        }
-    });
+        });
+    };
+    run_all(todo, &mut blobs, &mut report);
+    if !e.files_only {
+        let wanted = |base: &str| e.only.is_empty() || e.only.iter().any(|o| o == base);
+        let more = companions(&shard.files, &wanted, &|p| settled(p, &blobs));
+        run_all(more, &mut blobs, &mut report);
+    }
+    if shard.files.iter().any(|f| f.path.starts_with(ENGINES) && !settled(&f.path, &blobs)) {
+        probe_engines(&e.root).into_iter().for_each(|f| add(&mut blobs, f));
+    }
     local.save_blobs(&blobs)?;
     local.save_shard(&shard)?;
     report.seconds = start.elapsed().as_secs_f64();

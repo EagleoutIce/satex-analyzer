@@ -1336,6 +1336,21 @@ fn probe_absent(
         return None;
     }
     let binary = crate::project::paths::which(engine.as_str()).ok()?;
+    let (_, probe) = probe_text(engine);
+    let lines = kept(&probe, &|| ask_engine(engine, &binary, &probe).unwrap_or_default());
+    absent_of(lines)
+}
+
+/// The catalog names of `engine` `binary` has, asked as [`absent_primitives`] asks: a release's
+/// own engine for the version database. `None` when the run gave no answer.
+pub fn engine_primitives(engine: Engine, binary: &std::path::Path) -> Option<Vec<String>> {
+    let (names, probe) = probe_text(engine);
+    let absent = absent_of(ask_engine(engine, binary, &probe)?)?;
+    Some(names.into_iter().filter(|n| !absent.contains(n)).collect())
+}
+
+/// The catalog names an INITEX run can ask about, and the run's text.
+fn probe_text(engine: Engine) -> (Vec<String>, String) {
     let mut it = Interner::from_names(Vec::<String>::new());
     let mut names: Vec<String> = catalog(&mut it, engine).keys().map(|s| it.name(*s).to_string()).collect();
     names.retain(|n| n.chars().all(|c| c.is_ascii_alphabetic()));
@@ -1351,8 +1366,11 @@ fn probe_absent(
         probe.push_str(&format!("\\ifcsname {n}\\endcsname\\else\\immediate\\write0{{{n}}}\\fi\n"));
     }
     probe.push_str(&format!("\\immediate\\write0{{{PROBED}}}\\immediate\\closeout0 \\end\n"));
-    let lines = kept(&probe, &|| ask_engine(engine, &binary, &probe).unwrap_or_default());
-    // No answer, or one without a working `\ifcsname`, says nothing.
+    (names, probe)
+}
+
+/// The absent names of a probe's answer. No answer, or one without a working `\ifcsname`, says nothing.
+fn absent_of(lines: Vec<String>) -> Option<crate::fixed::HashSet<String>> {
     let (done, absent) = lines.split_last()?;
     (done == PROBED && !absent.iter().any(|n| n == "ifcsname")).then(|| absent.iter().cloned().collect())
 }

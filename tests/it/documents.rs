@@ -466,7 +466,7 @@ fn tcolorbox_of_unknown_height_keeps_its_anchors_local() {
 /// `\relax\fi` (`unforked-argument-end`), and `\ifcsname pgfk@…` meets that
 /// `\relax` (missing-endcsname at pgfkeys.code.tex:214). Gap of the
 /// unknown-height tcolorbox reds (key `skin@`, a widened state).
-/// RED (owner: Root X, pgfkeys key of unknown text).
+/// Fixed by joins that keep the end a whole text shares (`keep_ends`): the path stays one that ends in `/`.
 #[test]
 fn a_pgfkeys_key_of_unknown_text_keeps_its_name_whole() {
     // The fixture's stub is its source of unknown text: the suite clears stubs.

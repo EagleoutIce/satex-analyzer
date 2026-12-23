@@ -5231,17 +5231,17 @@ fn maybe_undefined(set: &[Meaning]) -> Option<&Meaning> {
     }
 }
 
-/// Tokens all `texts` share at their beginning and end, the end not reaching into the beginning. Widened,
-/// typed text next to the middle joins it, so the next pass meets one typed token.
+/// Tokens all `texts` share at their beginning and end, the end not reaching into the beginning
+/// ([`keep_ends`]). Widened, typed text next to the middle joins it, so the next pass meets one typed token.
 fn common_ends(texts: &[&[Token]], typed: &Typed, widen: bool) -> (usize, usize) {
     let first = texts[0];
-    let mut head =
+    let head =
         (0..first.len()).take_while(|&i| texts.iter().all(|t| t.get(i).is_some_and(|x| x.tok == first[i].tok))).count();
-    let mut tail = (0..first.len() - head)
-        .take_while(|&i| {
-            texts.iter().all(|t| t.len() - head > i && t[t.len() - 1 - i].tok == first[first.len() - 1 - i].tok)
-        })
+    let shortest = texts.iter().map(|t| t.len()).min().unwrap_or(0);
+    let suffix = (0..shortest)
+        .take_while(|&i| texts.iter().all(|t| t[t.len() - 1 - i].tok == first[first.len() - 1 - i].tok))
         .count();
+    let (mut head, mut tail) = keep_ends(head, suffix, shortest);
     while widen && head > 0 && typed.classify(&first[head - 1]).is_some() {
         head -= 1;
     }
@@ -5249,6 +5249,18 @@ fn common_ends(texts: &[&[Token]], typed: &Typed, widen: bool) -> (usize, usize)
         tail -= 1;
     }
     (head, tail)
+}
+
+/// The common beginning and end two or more texts keep around their differing middle, from their common
+/// prefix and suffix and the shortest one's length: the beginning as long as it goes, yet where it
+/// swallows a whole text, its last token goes to the end. A text that grows by `piece/` per pass
+/// (`\\pgfkeys@pathtoks`) then stays one that ends in `/`, which a delimited read (`#1/\\relax`) needs.
+pub fn keep_ends(prefix: usize, suffix: usize, shortest: usize) -> (usize, usize) {
+    let head = prefix.min(shortest);
+    match (shortest - head).min(suffix) {
+        0 if head == shortest && head > 0 && suffix > 0 => (head - 1, 1),
+        tail => (head, tail),
+    }
 }
 
 /// The shape of a family of texts (an expl3 kind's constants): the ends all
@@ -5523,6 +5535,23 @@ pub fn copied_text(meaning: &Meaning) -> Option<&std::rc::Rc<[Token]>> {
 
 #[cfg(test)]
 mod tests {
+    /// Intuition: a text one pass extends by `piece/` (pgfkeys' path) is a prefix of the next. Joined with
+    /// the whole shorter text as their start, the middle may be any text, so `#1/\relax` read on past
+    /// `\relax` (missing-endcsname at pgfkeys.code.tex:214). Its last token belongs to the end.
+    #[test]
+    fn a_join_keeps_the_end_a_whole_text_shares() {
+        use super::keep_ends;
+        // `/a/` against `/a/b/`: prefix 3 (all of the shorter), suffix 1
+        assert_eq!(keep_ends(3, 1, 3), (2, 1));
+        // no common end: the start stays whole
+        assert_eq!(keep_ends(3, 0, 3), (3, 0));
+        // room for both: the end is capped by what the start leaves
+        assert_eq!(keep_ends(2, 4, 5), (2, 3));
+        assert_eq!(keep_ends(0, 2, 4), (0, 2));
+        // an empty text keeps nothing
+        assert_eq!(keep_ends(0, 0, 0), (0, 0));
+    }
+
     /// Intuition: comparing arms by class numbers forgets the same names and merges the same arms as
     /// comparing every binding pair, which was quadratic.
     #[test]

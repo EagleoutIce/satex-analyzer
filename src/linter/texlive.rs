@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use super::{Category, Ref, Report, Rule, Severity, Source};
-use crate::analysis::facts::MeaningKind;
+use crate::analysis::facts::{Expansion, Load, MeaningKind};
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::LoadKind;
 use crate::engine::tex::{CatcodeTable, FileId, Span, Sym};
@@ -21,8 +21,9 @@ pub static RULES: &[Rule] = &[
         severity: Severity::Warning,
         summary: "not in every TeX Live release supported",
         explanation: "\
-The document uses a command, package, option or package date that a TeX Live
-release in the supported range does not have: `\\NewDocumentCommand` needs
+The document uses a command, environment, key, package, option, package date
+or rollback that a TeX Live release in the supported range does not have:
+`\\NewDocumentCommand` needs
 `xparse` before the LaTeX kernel of 2020-10-01, and `\\usepackage{p}[2022/01/01]`
 fails with every release that ships an older `p`.  The range is
 `texlive: {min: 2020, max: latest}` or `texlive: {years: [2019, 2025]}` in
@@ -32,7 +33,9 @@ fails with every release that ships an older `p`.  The range is
 The answers come from the TeX Live version database (`satex cache tlver`), which
 records what each release's files define.  A release the database cannot
 answer for is reported once as unverified, never as fine.  The rule skips
-what the document defines itself and uses under a version test such as
+what the document defines itself, names its text does not spell (a listing's
+letters, font names), loads the kernel makes for it, and what it uses under a
+version test such as
 `\\IfFormatAtLeastTF`, which picks the code for each release itself.  It
 checks the files the run read: a release that loads a command through other
 files than this one is outside its view.
@@ -99,9 +102,68 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
     let made = |f: usize| analysis.files[f].path == crate::analysis::machine::ALONE;
     let own: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as FileId) && !made(f)).collect();
     let own = |s: Span| own.get(usize::from(s.file)).copied().unwrap_or(false);
-    // a load the kernel or a package makes (`epstopdf-base` from latex.ltx) is none of the document's
-    for load in
-        analysis.facts.loads.iter().filter(|l| l.kind.is_package() && l.depth == 0 && l.by.is_none() && own(l.span))
+    let read: HashSet<&str> = analysis.files.iter().map(|f| base(&f.path)).collect();
+    let engine = analysis.plugins.engine.as_str();
+    // a probe loads a package without options: what the document's options make it define or load, no
+    // release's database saw, so no absence through those files is certain (`xcolor[table]`'s `\rowcolors`).
+    // A load the format's hooks make after such a package may be one it registered there.
+    let loaded: HashSet<FileId> = analysis.facts.loads.iter().filter_map(|l| l.file).collect();
+    let (mut optioned, mut direct): (HashSet<&str>, HashSet<&str>) = (HashSet::new(), HashSet::new());
+    for l in analysis.facts.loads.iter().filter(|l| l.kind.is_package()) {
+        let parent = analysis.files.get(usize::from(l.span.file)).map(|f| base(&f.path));
+        let by_format = !loaded.contains(&l.span.file) && !own(l.span) && !optioned.is_empty();
+        let path = l.file.and_then(|f| analysis.files.get(usize::from(f))).map(|f| base(&f.path));
+        if let Some(path) =
+            path.filter(|_| !l.options.is_empty() || by_format || parent.is_some_and(|p| optioned.contains(p)))
+        {
+            optioned.insert(path);
+            if !l.options.is_empty() {
+                direct.insert(path);
+            }
+        }
+    }
+    // a name's answers: the run's engine and the files the run read provide it; one file's facts are one answer
+    let answer = |cs: &str| {
+        let mut reached: Vec<(&str, Presence)> = Vec::new();
+        for f in db.name(cs) {
+            let file = f.provider.file.as_str();
+            let ours = match file.strip_prefix(crate::tlver::extract::ENGINES) {
+                Some(e) => e == engine,
+                None => read.contains(base(file)),
+            };
+            match reached.iter_mut().find(|(b, _)| *b == base(file)) {
+                _ if !ours => {}
+                Some((_, p)) => (p.present, p.known) = (p.present.or(f.presence.present), p.known.or(f.presence.known)),
+                None => reached.push((base(file), f.presence)),
+            }
+        }
+        // options explain no absence of a name the optionless probe of a file the document gives options saw
+        // it define (biblatex's `\AtNextRefsection`); they do of one a file an option loads defines (`\rowcolors`)
+        let plain = reached.iter().any(|(b, p)| direct.contains(b) && p.present.0 != 0);
+        let open = !plain && reached.iter().any(|(b, _)| optioned.contains(b));
+        let at = |i: usize| match reached
+            .iter()
+            .map(|(_, p)| p.at(i))
+            .fold(if reached.is_empty() { Avail::Unknown } else { Avail::No }, either)
+        {
+            Avail::No if open => Avail::Unknown,
+            other => other,
+        };
+        cells(&at)
+    };
+    // only a load the document's text names is its requirement: none the kernel or a package makes
+    // (`epstopdf-base` from latex.ltx, `latex-lab-testphase-latest` from `\DocumentMetadata`)
+    let named = |l: &&Load| {
+        let stem = |n: &str| n.strip_suffix(".sty").or_else(|| n.strip_suffix(".cls")).unwrap_or(n).to_string();
+        edits.text(l.span.file).is_none()
+            || edits.load_request(l.span).is_some_and(|(_, names)| names.iter().any(|n| stem(n) == l.name))
+    };
+    for load in analysis
+        .facts
+        .loads
+        .iter()
+        .filter(|l| l.kind.is_package() && l.depth == 0 && l.by.is_none() && own(l.span))
+        .filter(named)
     {
         let ext = if load.kind == LoadKind::Class { "cls" } else { "sty" };
         let file = format!("{}.{ext}", load.name);
@@ -111,7 +173,13 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
         let row = |what, cells, rows: &mut Vec<Row>| rows.push(Row { what, span: load.span, cells, kernel: false });
         row(format!("\\{head}{{{}}}", load.name), cells(&has), &mut rows);
         let required = load.required.clone().or_else(|| edits.load_date(load.span));
-        if let (Some(date), Some(fact)) = (&required, fact) {
+        // `[=name]` rolls back to a release the file declares, `[=date]` to whatever it has: only a warning
+        let rollback = required.as_deref().and_then(|r| r.strip_prefix('=')).map(str::trim);
+        if let (Some(name), Some(_)) = (rollback.filter(|r| !r.starts_with(|c: char| c.is_ascii_digit())), fact) {
+            let known = db.release(&file, name);
+            row(format!("\\{head}{{{}}}[={name}]", load.name), cells(&|i| both(has(i), known.at(i))), &mut rows);
+        }
+        if let (Some(date), Some(fact), None) = (&required, fact, rollback) {
             let at = |i: usize| {
                 let year = db.versions()[i].year;
                 let ident = fact.idents.iter().filter(|(from, ..)| *from <= year).max_by_key(|(from, ..)| *from);
@@ -124,16 +192,24 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
             };
             row(format!("\\{head}{{{}}}[{date}]", load.name), cells(&at), &mut rows);
         }
+        let mut records = None;
         for option in &load.options {
-            let option = option.split('=').next().unwrap_or_default().trim();
-            let known = db.option(&file, option);
-            // an option no release declares is one the database cannot see (a key, `\DeclareOption*`)
+            let (key, value) = split_key(option);
+            let known = db.option(&file, key);
             if known.present.0 != 0 {
-                row(format!("\\{head}[{option}]{{{}}}", load.name), cells(&|i| both(has(i), known.at(i))), &mut rows);
+                row(format!("\\{head}[{key}]{{{}}}", load.name), cells(&|i| both(has(i), known.at(i))), &mut rows);
+                continue;
+            }
+            // an option no release declares is a key of the package's option families (biblatex's
+            // `pluralothers`), or one the database cannot see (`\DeclareOption*`)
+            let what = |k: &str| format!("\\{head}[{k}]{{{}}}", load.name);
+            let records = records.get_or_insert_with(|| crate::queries::query::option_records(analysis, &load.name));
+            for key in key_rows(analysis, records, &what, key, value, true, true).into_iter().filter(|k| k.heard(db)) {
+                let cells = key.cells(&answer);
+                row(key.what, cells.into_iter().enumerate().map(|(i, a)| both(has(i), a)).collect(), &mut rows);
             }
         }
     }
-    let read: HashSet<&str> = analysis.files.iter().map(|f| base(&f.path)).collect();
     // per name: 0 never defined in the run (the format's), 1 by a package, 2 by the document
     let mut defined = vec![0u8; analysis.interner.len()];
     for def in analysis.facts.defs.iter() {
@@ -141,32 +217,237 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
         *at = (*at).max(1 + u8::from(own(def.span)));
     }
     let guarded = guards(analysis, &edits, &own);
+    // a use is a control sequence the document's text spells there: no letter of a verbatim body, no name
+    // package code builds (`\T1/cmr/m/n/10`, `\^^Badjust`) at a document position
+    let spelled = |u: &Expansion| {
+        let name = analysis.interner.name(u.name);
+        // the text itself, whatever catcodes read it (`\ExplSyntaxOn` makes `_` and `:` letters)
+        match edits.text(u.span.file) {
+            Some((_, text)) => text.offset(Pos::of(u.span)).is_some_and(|at| {
+                let rest = text.body()[at..].strip_prefix('\\').and_then(|r| r.strip_prefix(name));
+                // the whole name: `\sec` does not stand at `\section`
+                rest.is_some_and(|r| !(name.ends_with(char::is_alphabetic) && r.starts_with(char::is_alphabetic)))
+            }),
+            // a text no file holds (a test's string) cannot be read again: every use stands
+            None => true,
+        }
+    };
     let private = analysis.settings.texlive.private;
     let mut seen = HashSet::new();
+    let mut once = HashSet::new();
+    let mut families = std::collections::HashMap::new();
     for use_ in analysis.facts.expansions.iter() {
-        // a meaning the run could not settle is no evidence either way
+        // a meaning the run could not settle is no evidence either way; one undefined in every run is this
+        // release's "no", asked of the others where some release had it (`\pgfversiondatetime`, gone in 2022)
+        let gone = use_.meaning == MeaningKind::Undefined;
         let settled = !use_.meaning.undefined() && use_.meaning != MeaningKind::Unknown;
-        if !own(use_.span) || !settled || defined[use_.name.0 as usize] == 2 {
+        if !own(use_.span) || !(settled || gone) || defined[use_.name.0 as usize] == 2 {
             continue;
+        }
+        if guarded.iter().any(|g| g.holds(use_.span)) || !spelled(use_) {
+            continue;
+        }
+        let (env, keys) = call_keys(analysis, &edits, use_, &mut families);
+        // an environment is a use as its command is: `\begin{NiceTabular}` asks for `\NiceTabular`
+        let theirs = |e: &String| analysis.interner.lookup(e).is_some_and(|s| defined[s.0 as usize] != 2);
+        if let Some(env) = env.filter(theirs).filter(|e| once.insert(e.clone())) {
+            rows.push(Row { cells: answer(&env), what: format!("\\begin{{{env}}}"), span: use_.span, kernel: false });
+        }
+        for key in keys.into_iter().filter(|k| k.heard(db) && once.insert(k.what.clone())) {
+            rows.push(Row { cells: key.cells(&answer), what: key.what, span: use_.span, kernel: false });
         }
         let cs = analysis.interner.cs(use_.name);
         let hidden = !private && (cs.contains('@') || cs.contains("__"));
-        if hidden || guarded.iter().any(|g| g.holds(use_.span)) || !seen.insert(use_.name) {
+        if hidden || !seen.insert(use_.name) {
             continue;
         }
-        let facts = db.name(&cs);
-        let reached: Vec<Presence> = facts
-            .iter()
-            .filter(|f| f.kind == crate::tlver::NameKind::Primitive || read.contains(base(&f.provider.file)))
-            .map(|f| f.presence)
-            .collect();
-        let at = |i: usize| {
-            let answers = reached.iter().map(|p| p.at(i));
-            answers.fold(if reached.is_empty() { Avail::Unknown } else { Avail::No }, either)
-        };
-        rows.push(Row { what: cs, span: use_.span, cells: cells(&at), kernel: defined[use_.name.0 as usize] == 0 });
+        // a name the run never defined is the format's, but a primitive is its engine's
+        let kernel = defined[use_.name.0 as usize] == 0 && use_.meaning != MeaningKind::Primitive;
+        let cells = answer(&cs);
+        // the undefined-name rules speak for a name no read file of any release had
+        if !gone || cells.iter().any(|c| *c != Avail::Unknown) {
+            rows.push(Row { cells, what: cs, span: use_.span, kernel });
+        }
     }
     rows
+}
+
+/// The keys a family stores, by the command or environment whose argument it reads ([`query::options`]).
+type Families = std::collections::HashMap<String, Vec<crate::queries::query::Record>>;
+
+/// What the document's text gives the call at `use_`: the environment a `\begin{env}` opens, when the run
+/// defined it, and the keys of its key list (`\includegraphics[alt=…]`, `\begin{tcolorbox}[…]`, `\tcbset{…}`).
+/// Each key with its row's text, the macro storing it in this run, and whether a release without it stops
+/// (no `.unknown` handler takes it).
+fn call_keys(
+    analysis: &Analysis,
+    edits: &Edits,
+    use_: &Expansion,
+    families: &mut Families,
+) -> (Option<String>, Vec<KeyRow>) {
+    use crate::queries::query;
+    let Some((_, text, mut scan, cs)) = edits.command(use_.span) else { return (None, Vec::new()) };
+    let name = scan.name(&cs).unwrap_or_default().to_string();
+    let (owner, head) = match name.as_str() {
+        "begin" => match scan.group().and_then(|g| text.slice(g.inner_start, g.inner_end)) {
+            Some(env) => (env.trim().to_string(), format!("\\begin{{{}}}", env.trim())),
+            None => return (None, Vec::new()),
+        },
+        _ => (name.clone(), format!("\\{name}")),
+    };
+    let env = (name == "begin" && analysis.interner.lookup(&owner).is_some_and(|s| analysis.env.is_defined(s)))
+        .then(|| owner.clone());
+    let records = families.entry(owner.clone()).or_insert_with(|| query::options(analysis, &owner));
+    let field = |r: &query::Record, f: &str| r.get(f).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    // the optional argument, else the first braced one (`\tcbset{…}`)
+    let list = match records.iter().any(|r| !field(r, "name").is_empty()) {
+        true => scan.optional().or_else(|| scan.group()).and_then(|g| text.slice(g.inner_start, g.inner_end)),
+        false => None,
+    };
+    let mut out = Vec::new();
+    let items = list.map(crate::engine::tex::comma_split).unwrap_or_default();
+    // a pgf family's `.unknown` handler may take a key a release lacks: then no stop is certain
+    let mut pgf: Vec<String> = records.iter().map(|r| field(r, "family")).filter(|f| f.starts_with('/')).collect();
+    pgf.sort();
+    pgf.dedup();
+    let stops = items.is_empty()
+        || !pgf.iter().any(|family| !query::pgfkeys(analysis, Some(&format!("{family}/.unknown"))).is_empty());
+    for item in items {
+        let (key, value) = split_key(&item);
+        out.extend(key_rows(analysis, records, &|k| format!("{head}[{k}]"), key, value, stops, false));
+    }
+    (env, out)
+}
+
+/// `key=value` as its key and value, both trimmed.
+fn split_key(item: &str) -> (&str, Option<&str>) {
+    match item.split_once('=') {
+        Some((k, v)) => (k.trim(), Some(v.trim())),
+        None => (item.trim(), None),
+    }
+}
+
+/// A key or a key's value the document gives, and the macros any of which makes it exist in a release.
+pub struct KeyRow {
+    what: String,
+    names: Vec<String>,
+    /// Whether a release without them stops (no handler takes what it lacks).
+    stops: bool,
+    /// Whether the names are guessed: from a sibling key (a key this run lacks), or from a value (enumitem's
+    /// `series=a` builds a name the document's own run defines). One no release's file defines is no
+    /// evidence, so the row is dropped rather than unknown everywhere (`xcolor[usenames]`).
+    guessed: bool,
+}
+
+impl KeyRow {
+    fn heard(&self, db: &dyn TlDb) -> bool {
+        !self.guessed || self.names.iter().any(|n| !db.name(n).is_empty())
+    }
+
+    fn cells(&self, answer: &dyn Fn(&str) -> Vec<Avail>) -> Vec<Avail> {
+        let answers: Vec<Vec<Avail>> = self.names.iter().map(|n| answer(n)).collect();
+        let n = answers.first().map_or(0, Vec::len);
+        let cell = |i: usize| answers.iter().map(|a| a[i]).reduce(either).unwrap_or(Avail::Unknown);
+        (0..n).map(cell).map(|a| if a == Avail::No && !self.stops { Avail::Unknown } else { a }).collect()
+    }
+}
+
+/// The rows of `key` (with `value`) in the key list `head` reads, by the family `records` of this run.
+/// A key the run defines is its storing macro. One it lacks is named as each family stores its keys,
+/// read off a sibling (`\pgfk@/tcb/colframe/.@cmd` makes `/tcb/alt` `\pgfk@/tcb/alt/.@cmd`): a release
+/// that had it says so, where this run's kernel or package dropped it (fancyvrb's `file_ext`). A value is
+/// the macro the key's code builds from `#1` (`\ifcsdef{blx@opt@uniquename@#1}`, pgfplots' `compat`):
+/// one the run defined; its absence stops only where the code tests for it (a conditional's argument).
+fn key_rows(
+    analysis: &Analysis,
+    records: &[crate::queries::query::Record],
+    what: &dyn Fn(&str) -> String,
+    key: &str,
+    value: Option<&str>,
+    stops: bool,
+    listed: bool,
+) -> Vec<KeyRow> {
+    fn field<'a>(r: &'a crate::queries::query::Record, f: &str) -> &'a str {
+        r.get(f).and_then(|v| v.as_str()).unwrap_or_default()
+    }
+    // the key as its family's records spell it: a full pgf path, or relative to the family
+    fn relative(r: &crate::queries::query::Record) -> &str {
+        let (full, family) = (field(r, "key"), field(r, "family"));
+        full.strip_prefix(family).map_or(full, |k| k.trim_start_matches('/'))
+    }
+    let named: Vec<&crate::queries::query::Record> = records.iter().filter(|r| !field(r, "name").is_empty()).collect();
+    if key.is_empty() || named.is_empty() || key.contains(['\\', '{', '}', '#']) {
+        return Vec::new();
+    }
+    let own: Vec<&&crate::queries::query::Record> =
+        named.iter().filter(|r| field(r, "key") == key || relative(r) == key).collect();
+    let mut out = Vec::new();
+    // a key the run lacks counts only in a list that is surely one of keys: given a value, or a load's options
+    if own.is_empty() && (value.is_some() || listed) {
+        // one name per family, as a sibling of it is stored
+        let mut names: Vec<String> = Vec::new();
+        for r in &named {
+            let (name, rel) = (field(r, "name"), relative(r));
+            // the key's place in its macro's name: whole, after a separator, before one or the end
+            let whole = |at: &usize| {
+                name[..*at].ends_with(['/', '@', ':', ' '])
+                    && name[at + rel.len()..].chars().next().is_none_or(|c| c == '/')
+            };
+            let Some(at) = name.rmatch_indices(rel).map(|(at, _)| at).find(whole).filter(|_| !rel.is_empty()) else {
+                continue;
+            };
+            let built = format!("{}{key}{}", &name[..at], &name[at + rel.len()..]);
+            if !names.contains(&built) {
+                names.push(built);
+            }
+        }
+        if !names.is_empty() {
+            out.push(KeyRow { what: what(key), names, stops, guessed: true });
+        }
+        return out;
+    }
+    if own.is_empty() {
+        return out;
+    }
+    let names = own.iter().map(|r| field(r, "name").to_string()).collect();
+    out.push(KeyRow { what: what(key), names, stops, guessed: false });
+    let Some(value) = value.filter(|v| !v.is_empty() && !v.contains(['\\', '{', '}', '#', ' ', ','])) else {
+        return out;
+    };
+    let (mut names, mut tested) = (Vec::new(), false);
+    for r in &own {
+        let code = field(r, "value");
+        for (at, _) in code.match_indices("#1") {
+            let part = |c: char| !matches!(c, '{' | '}' | '\\' | '#') && !c.is_whitespace();
+            let left: String =
+                code[..at].chars().rev().take_while(|&c| part(c)).collect::<Vec<_>>().into_iter().rev().collect();
+            let right: String = code[at + 2..].chars().take_while(|&c| part(c)).collect();
+            if left.is_empty() && right.is_empty() {
+                continue;
+            }
+            let built = format!("{left}{value}{right}");
+            // the run's names holding it (`pgfk@` before a pgf path)
+            let found =
+                analysis.facts.defs.iter().map(|d| analysis.interner.name(d.name)).find(|n| n.ends_with(&built));
+            let Some(found) = found else { continue };
+            let before = code[..at - left.len()].trim_end();
+            let test = before.strip_suffix('{').unwrap_or(before).trim_end();
+            let opener = test.rsplit('\\').next().unwrap_or_default();
+            tested |= opener
+                .chars()
+                .take_while(|c| c.is_alphabetic() || *c == '@' || *c == '_')
+                .collect::<String>()
+                .contains("if");
+            let cs = format!("\\{found}");
+            if !names.contains(&cs) {
+                names.push(cs);
+            }
+        }
+    }
+    if !names.is_empty() {
+        out.push(KeyRow { what: what(&format!("{key}={value}")), names, stops: stops && tested, guessed: true });
+    }
+    out
 }
 
 /// Present only if the package and what it is asked for are.

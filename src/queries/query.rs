@@ -4497,41 +4497,15 @@ fn options_into(
         }
     }
     let (families, passed) = option_handler(analysis, package);
-    // xkeyval's `\DeclareOptionX` keeps options in the family named by the file: then the family named like
-    // the package holds keys only (pkc's `\define@key{pkc}{size}`: pdflatex "Unknown option `size'";
-    // todonotes' `linecolor`), else it is the options' (caption's `\DeclareCaptionOption`)
-    let by_file = |ext: &str| !keyval_keys(analysis, &format!("KV@{package}{ext}@")).is_empty();
-    let ext = if by_file(".sty") || by_file(".cls") { [".sty", ".cls", ".sty"] } else { ["", ".sty", ".cls"] };
-    let own = ext.map(|ext| format!("{package}{ext}"));
-    // the families its `\DeclareOption*` hands options to say it; only without them the families the run
-    // saw it declare or set options in (biblatex's entry options `blx@opt@ent` are no package options)
-    let found = if families.is_empty() { option_families(analysis, package) } else { BTreeSet::new() };
-    let families = own.into_iter().chain(families).chain(member_families(analysis, package));
-    for family in families.chain(found) {
+    for family in option_family_names(analysis, package, families) {
         for (key, _, default) in keyval_keys(analysis, &format!("KV@{family}@")) {
             out.entry(key).or_insert(default.flatten());
         }
     }
-    // `\ProcessKeyOptions[⟨module⟩]` (default the package's name, clsguide § 4.6) stores itself as the
-    // package's option handler `\opt@handler@⟨package⟩.⟨ext⟩`: the module its options are keys of
-    let handler = ["sty", "cls"].iter().find_map(|ext| {
-        let sym = analysis.interner.lookup(&format!("opt@handler@{package}.{ext}"))?;
-        let body = detokenize(&analysis.env.meaning(sym).as_macro()?.replacement_text, &analysis.interner);
-        let module = body.split_once('[')?.1.split_once(']')?.0.trim().trim_matches(['{', '}']).trim().to_string();
-        (!module.is_empty()).then_some(module)
-    });
-    let module = format!("{}/", handler.as_deref().unwrap_or(package));
+    let module = option_module(analysis, package);
     for key in l3keys(analysis, Some(&module)) {
         let Some(name) = key.get("key").and_then(Json::as_str).and_then(|k| k.strip_prefix(&module)) else { continue };
         if !name.contains('/') && !internal_key(analysis, &format!("{module}{name}")) {
-            out.entry(name.to_string()).or_insert(key.get("default").and_then(Json::as_str).map(str::to_string));
-        }
-    }
-    // `\ProcessKeyOptions` reads the l3keys module named after the package (clsguide § 4.6)
-    let module = format!("{package}/");
-    for key in l3keys(analysis, Some(&module)) {
-        let Some(name) = key.get("key").and_then(Json::as_str).and_then(|k| k.strip_prefix(&module)) else { continue };
-        if !name.contains('/') && !analysis.settings.conventions.is_internal(name) {
             out.entry(name.to_string()).or_insert(key.get("default").and_then(Json::as_str).map(str::to_string));
         }
     }
@@ -4561,6 +4535,58 @@ fn options_into(
     for target in passed {
         options_into(analysis, &target, seen, out);
     }
+}
+
+/// The keyval families `package`'s options are keys of: those named after it, those its `\DeclareOption*`
+/// hands options to (`families`) and those it is a member of; only without handed families the ones the run
+/// saw it declare or set options in.
+fn option_family_names(analysis: &Analysis, package: &str, families: Vec<String>) -> Vec<String> {
+    // xkeyval's `\DeclareOptionX` keeps options in the family named by the file: then the family named like
+    // the package holds keys only (pkc's `\define@key{pkc}{size}`: pdflatex "Unknown option `size'";
+    // todonotes' `linecolor`), else it is the options' (caption's `\DeclareCaptionOption`)
+    let by_file = |ext: &str| !keyval_keys(analysis, &format!("KV@{package}{ext}@")).is_empty();
+    let ext = if by_file(".sty") || by_file(".cls") { [".sty", ".cls", ".sty"] } else { ["", ".sty", ".cls"] };
+    let own = ext.map(|ext| format!("{package}{ext}"));
+    // biblatex's entry options `blx@opt@ent` are no package options
+    let found = if families.is_empty() { option_families(analysis, package) } else { BTreeSet::new() };
+    own.into_iter().chain(families).chain(member_families(analysis, package)).chain(found).collect()
+}
+
+/// The l3keys module `package`'s options are keys of: `\ProcessKeyOptions[⟨module⟩]` (default the package's
+/// name, clsguide § 4.6) stores itself as the package's option handler `\opt@handler@⟨package⟩.⟨ext⟩`.
+fn option_module(analysis: &Analysis, package: &str) -> String {
+    let handler = ["sty", "cls"].iter().find_map(|ext| {
+        let sym = analysis.interner.lookup(&format!("opt@handler@{package}.{ext}"))?;
+        let body = detokenize(&analysis.env.meaning(sym).as_macro()?.replacement_text, &analysis.interner);
+        let module = body.split_once('[')?.1.split_once(']')?.0.trim().trim_matches(['{', '}']).trim().to_string();
+        (!module.is_empty()).then_some(module)
+    });
+    format!("{}/", handler.as_deref().unwrap_or(package))
+}
+
+/// The key records of `package`'s own options, without those of the packages it passes them to.
+fn option_records_of(analysis: &Analysis, package: &str) -> Vec<Record> {
+    let families = option_family_names(analysis, package, option_handler(analysis, package).0);
+    let index = KeyIndex::default();
+    let mut out: Vec<Record> = (families.into_iter())
+        .flat_map(|family| keyval_rows(analysis, &index, &format!("KV@{family}@"), &family))
+        .collect();
+    out.extend(l3keys(analysis, Some(&option_module(analysis, package))));
+    out
+}
+
+/// The key records of the options `package` takes, with those of every package it passes options on to.
+pub fn option_records(analysis: &Analysis, package: &str) -> Vec<Record> {
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![package.to_string()];
+    let mut out = Vec::new();
+    while let Some(p) = todo.pop() {
+        if seen.insert(p.clone()) {
+            out.extend(option_records_of(analysis, &p));
+            todo.extend(option_handler(analysis, &p).1);
+        }
+    }
+    out
 }
 
 /// The keyval families the run saw `package` use for its options, of which it declared the most keys: one
@@ -7721,6 +7747,8 @@ pub fn pgfkeys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
                 record.insert("defined".into(), json!(place(analysis, site)));
             }
             record.insert("key".into(), json!(path));
+            // the macro that stores it, as a release's database names it
+            record.insert("name".into(), sym.map_or(Json::Null, |s| json!(analysis.interner.cs(s))));
             let spelled = |sym: Option<Sym>| text(sym).as_str().map(str::to_string).unwrap_or_default();
             let (handler, target) = match pgf_target(&spelled(key.code), &spelled(key.value)) {
                 Some((kind, target)) if matches!(handler, "code" | "initial") => (kind, json!(target)),
@@ -7829,6 +7857,7 @@ fn l3keys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
                 record.insert("defined".into(), json!(place(analysis, site)));
             }
             record.insert("key".into(), json!(path));
+            record.insert("name".into(), json!(analysis.interner.cs(sym)));
             let kind = text("type", path).unwrap_or_else(|| "code".into());
             // a choice's values are the keys one level below it (`.choices:nn`, `.bool_set:N`'s `true` and `false`)
             if kind == "choice" {
@@ -8352,6 +8381,7 @@ fn keyval_rows<'a>(analysis: &'a Analysis, index: &KeyIndex<'a>, store: &str, fa
             record.insert("family".into(), json!(family));
             record.insert("key".into(), json!(key));
             record.insert("store".into(), json!(store));
+            record.insert("name".into(), json!(analysis.interner.cs(def.name)));
             record.insert(
                 "type".into(),
                 json!(crate::analysis::roles::Ty::Key(crate::analysis::roles::KeyKind::Option).to_string()),

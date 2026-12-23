@@ -5,7 +5,7 @@ use super::*;
 fn shard(year: Year, kernel: &str, files: &[(&str, u64)]) -> Shard {
     let files = files
         .iter()
-        .map(|(p, d)| FileRow { path: p.to_string(), package: "pkg".into(), digest: *d, ident: None })
+        .map(|(p, d)| FileRow { path: p.to_string(), package: "pkg".into(), digest: *d, ..FileRow::default() })
         .collect();
     let version = VersionInfo { year, id: format!("t{year}"), kernel_date: kernel.into(), release: kernel.into() };
     Shard { extractor: EXTRACTOR.into(), version, files }
@@ -103,6 +103,58 @@ fn build_settles_absence_by_runs_and_missing_files() {
     assert_eq!(db.package("x.sty").unwrap().presence.at(0), No);
 }
 
+/// A name a macro defines when it runs (`\\draw` at `tikzpicture`'s start) was not run by the probe: a
+/// release without it is unknown, never "no". An engine is settled only by its own probe: a tree
+/// copied without binaries must not make every newer primitive absent.
+#[test]
+fn inner_names_and_engines_are_never_settled_absent() {
+    let shards = vec![
+        shard(2020, "k20", &[("tex/x/x.code.tex", 1)]),
+        shard(2021, "k21", &[("tex/x/x.code.tex", 2), ("bin/pdftex", 5)]),
+        shard(2022, "k22", &[("tex/x/x.code.tex", 3), ("bin/pdftex", 6)]),
+    ];
+    let mut blobs = Blobs::new();
+    blobs.insert((1, "k20".into()), blob(Status::Ok, &[]));
+    blobs.insert((2, "k21".into()), blob(Status::Ok, &[]));
+    blobs.insert(
+        (3, "k22".into()),
+        Blob { status: Status::Ok, names: vec![("draw".into(), NameKind::Inner, Flags::default())], ..Blob::default() },
+    );
+    blobs.insert((5, "k21".into()), blob(Status::Ok, &[]));
+    blobs.insert(
+        (6, "k22".into()),
+        Blob {
+            status: Status::Ok,
+            names: vec![("pdfnew".into(), NameKind::Primitive, Flags::default())],
+            ..Blob::default()
+        },
+    );
+    let db = Db::open(build(shards, &blobs, true).unwrap().encode()).unwrap();
+    let at = |n: &str| (0..3).map(|i| db.name(n)[0].presence.at(i)).collect::<Vec<_>>();
+    use Avail::*;
+    assert_eq!(at("draw"), [Unknown, Unknown, Yes]);
+    assert_eq!(at("pdfnew"), [Unknown, No, Yes]);
+}
+
+/// `\\usepackage{array}[=v2.4]` stops LaTeX where array.sty declares no release `v2.4`: the
+/// names come from its `\\DeclareRelease` lines, and each release keeps its own list.
+#[test]
+fn declared_releases() {
+    let text = "\\DeclareRelease{v2.4}{2020-02-10}{array-2020-02-10.sty}\n\\DeclareRelease{}{2016-10-06}{array-2016-10-06.sty}\n\\DeclareCurrentRelease{}{2023-11-01}\n\\def\\DeclareRelease#1{}";
+    assert_eq!(super::extract::releases(text), ["", "v2.4"]);
+    let db = Mem::new()
+        .version(2019, "")
+        .version(2022, "")
+        .package("array.sty", &[2019, 2022], &[])
+        .releases("array.sty", 2019, &[""])
+        .releases("array.sty", 2022, &["", "v2.4"])
+        .package("plain.sty", &[2019, 2022], &[])
+        .build();
+    assert_eq!([0, 1].map(|i| db.release("array.sty", "v2.4").at(i)), [Avail::No, Avail::Yes]);
+    // a file that declares no release takes any request, as LaTeX does
+    assert_eq!(db.release("plain.sty", "v1").at(0), Avail::Yes);
+}
+
 /// The same bytes under another kernel are another run: a file guarded by
 /// `\IfFormatAtLeast` defines other names there, so its blob is not reused.
 #[test]
@@ -137,6 +189,25 @@ fn stale_and_corrupt_files_are_refused() {
     assert!(matches!(Db::open(b"garbage!".to_vec()), Err(DbError::Corrupt(_))));
     store.extractor = "tlver-0".into();
     assert!(matches!(Db::open(store.encode()), Err(DbError::Stale(_))));
+}
+
+/// A local layer another extractor wrote in its own layout is stale, never "corrupt": `query compat` drops it
+/// and makes its runs again instead of failing on every document (h5: an older shard stopped the query).
+#[test]
+fn a_layer_of_another_layout_is_stale_and_dropped() {
+    use super::extract::Layer;
+    #[derive(serde::Serialize)]
+    struct OldRow(String, String, u64, Option<(String, String)>);
+    #[derive(serde::Serialize)]
+    struct OldShard(String, VersionInfo, Vec<OldRow>);
+    let dir = std::env::temp_dir().join(format!("satex-tlver-stale-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = OldShard("tlver-1".into(), VersionInfo::default(), vec![OldRow("a.sty".into(), "a".into(), 1, None)]);
+    let raw = postcard::to_allocvec(&old).unwrap();
+    std::fs::write(dir.join("2019-0.shard"), zstd::bulk::compress(&raw, 3).unwrap()).unwrap();
+    assert!(matches!(Layer(dir.clone()).load(), Err(DbError::Stale(_))));
+    assert!(Layer(dir.clone()).load_current().unwrap().0.is_empty());
+    assert!(!dir.exists());
 }
 
 /// Identification lines as packages write them: optional argument, expl3's
@@ -343,4 +414,27 @@ fn builds_are_deterministic() {
     let bytes = || build(vec![shard(2025, "k", &files)], &blobs, true).unwrap().encode();
     let first = bytes();
     assert!((0..5).all(|_| bytes() == first));
+}
+
+/// A file of a TeX Live package that the package reads only at a document's request (a library
+/// `\tcbuselibrary` loads, an option's `.def`) is probed after the package named like the TeX Live
+/// package. Without, `\NewTcbTheorem` was unknown in every release (compat run).
+#[test]
+fn a_package_file_no_run_read_is_probed_after_its_package() {
+    let row = |path: &str, package: &str| FileRow { path: path.into(), package: package.into(), ..FileRow::default() };
+    let files = [
+        row("tex/latex/tcolorbox/tcolorbox.sty", "tcolorbox"),
+        row("tex/latex/tcolorbox/tcbtheorems.code.tex", "tcolorbox"),
+        row("tex/latex/tcolorbox/tcbbreakable.code.tex", "tcolorbox"),
+        row("tex/latex/tcolorbox/tcolorbox.4.sty", "tcolorbox"),
+        row("tex/latex/tcolorbox/tcolorbox.sty.bak", "tcolorbox"),
+        row("tex/latex/other/other.def", "other"),
+    ];
+    let job = |f: &str| (Some(format!("tcolorbox.sty>{f}")), format!("tex/latex/tcolorbox/{f}"));
+    // a module `.sty` an `--only` run left out comes too; the package itself is never its own companion
+    let read = |p: &str| p.ends_with("tcbbreakable.code.tex");
+    let jobs = super::extract::companions(&files, &|_| true, &read);
+    assert_eq!(jobs, [job("tcbtheorems.code.tex"), job("tcolorbox.4.sty")]);
+    // a package not asked for (`--only`) brings none
+    assert!(super::extract::companions(&files, &|b| b != "tcolorbox.sty", &read).is_empty());
 }

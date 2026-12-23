@@ -2676,9 +2676,9 @@ impl Machine<'_> {
     /// the differing middle with one token. If the middle has unbalanced
     /// braces or conditionals, the prefix and suffix shrink until it is whole.
     fn widen_middle(&mut self, p: &[Token], q: &[Token], span: Span, widen: bool, pass: bool) -> Option<Vec<Token>> {
-        let mut pre = p.iter().zip(q).take_while(|(x, y)| x.tok == y.tok).count();
-        let mut suf = p.iter().rev().zip(q.iter().rev()).take_while(|(x, y)| x.tok == y.tok).count();
-        suf = suf.min(p.len().min(q.len()) - pre);
+        let pre = p.iter().zip(q).take_while(|(x, y)| x.tok == y.tok).count();
+        let suf = p.iter().rev().zip(q.iter().rev()).take_while(|(x, y)| x.tok == y.tok).count();
+        let (mut pre, mut suf) = crate::engine::env::keep_ends(pre, suf, p.len().min(q.len()));
         // Each shrink step rechecks the middle, so each token's meaning is looked up once ([`Machine::cond_prim`]).
         let (mut cp, mut cq) = (vec![None; p.len()], vec![None; q.len()]);
         let (a, b) = loop {

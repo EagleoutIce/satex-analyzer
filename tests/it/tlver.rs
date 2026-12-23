@@ -44,7 +44,13 @@ fn options_survive_process_options() {
     // through the database: declared options are present, an undeclared one unknown (a key, `\DeclareOption*`)
     let files: Vec<FileRow> = (0..)
         .zip(&blobs)
-        .map(|(digest, (p, _))| FileRow { path: p.clone(), package: String::new(), digest, ident: None })
+        .map(|(digest, (p, _))| FileRow {
+            path: p.clone(),
+            package: String::new(),
+            digest,
+            ident: None,
+            releases: Vec::new(),
+        })
         .collect();
     let version = VersionInfo { year: 2026, id: "t".into(), kernel_date: "k".into(), release: "k".into() };
     let shard = Shard { extractor: EXTRACTOR.into(), version, files };

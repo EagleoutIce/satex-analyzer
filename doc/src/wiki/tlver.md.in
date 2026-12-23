@@ -18,6 +18,10 @@ Per release (one TeX Live year), the database knows:
 | the files each file loads | the loads of that run |
 | the names each file reads without defining them first | the footprint of that run (a section the extractor fills once runs record reads) |
 | how many runs settled, stopped early or failed, and which files were never run | the runs |
+| the names a file's macros define when they run (`\draw` at the start of `tikzpicture`) | the `\def` and `\let` in those macros' texts |
+| the releases a package declares for a rollback (`\usepackage{array}[=v2.4]`) | its `\DeclareRelease` lines |
+| the primitives of `pdftex`, `xetex` and `luatex` | an INITEX run of that release's own binary |
+| what a package's library or option files define (`tcbtheorems.code.tex`, `blx-mcite.def`) | a run that loads the package named like its TeX Live package, then reads the file |
 
 Nothing is typed by hand. Every name comes from running the real kernel and package code of that release, the same way a document's analysis runs it.
 SaTeX's own names never count as a file's. A register allocated by number is kept under such a name, and stored as one it would make every two packages that allocate registers share names.
@@ -33,7 +37,15 @@ A release settles a name of a file when:
 - SaTeX ran the file on that release and the run reached the document's end with the whole kernel read.
 
 A run that stopped early, timed out or crashed settles nothing: its names count as present, everything else stays unknown.
+A name a macro defines when it runs is never settled absent: the run did not call the macro.
 An option is "no" only where its package is missing. A package that is present may take any option as a key or through `\DeclareOption*`.
+
+A key the document gives is the macro its family stores it in: `\includegraphics[alt=…]` asks for `\KV@Gin@alt`.
+A key the run lacks is named as its family stores the other keys, so a release that had it answers (fancyvrb's `file_ext`). A name no release defines gives no row.
+A load option no file declares is a key of the package's option families (biblatex's `pluralothers`).
+A value is the macro the key's code builds from it, such as `\pgfk@/pgfplots/compat/general/1.18/.@cmd` for `compat=1.18`.
+It is "no" only where that code tests for the macro.
+Options explain an absence only through the files they load: a name the optionless run of a file the document gives options saw that file define is "no" where it is missing.
 
 ## How it is built
 
@@ -41,8 +53,12 @@ Extraction runs once per release, offline:
 
 1. Refuse a tree without `texmf-dist/fonts/tfm`: the kernel's expl3 keeps integer arrays in `\fontdimen`s of `cmr10`, and the 2022 to 2024 kernels end early without the metrics. Walk `texmf-dist/tex`, digest every `.sty .cls .def .clo .cfg .tex .ltx .fd`, read identification lines, and attribute files to packages through the TeX Live database.
 2. Run the kernel (`\documentclass{article}`) and then each `.sty` and `.cls` alone (`\usepackage{p}` in an article), each in a child process with a time limit. Every definition is attributed to the file its defining code stands in, so one run also covers the files the package loads.
+   A package also provides every name its run defines in the files it loads, as that release splits them: `babel.sty` gives what `babel.def` defines.
+   Plain TeX runs as its own probe (`\bye`), so a plain document's names come from `plain.tex`, never from `latex.ltx`.
+   A `.tex` or `.def` file of a TeX Live package that no run read (a library, an option's file) runs after the package named like the TeX Live package: `\usepackage{tcolorbox}` and then `\input{tcbtheorems.code.tex}`.
    The kernel's cache keeps no definition sites. In the kernel's own run, a name with no site of its own is the format's, `tex/latex/base/latex.ltx`, which stands for the whole kernel with the expl3 code it loads. In a package's run such names are left out, never given to the package.
-3. Store what each file defined, keyed by the file's digest and the kernel's date. The same bytes under another kernel run again: a file may define other names after `\IfFormatAtLeast`.
+3. Ask each engine binary of the tree (`bin/*/pdftex`, `xetex`, `luatex`) in INITEX which primitives of SaTeX's catalog it has. A tree copied without its binaries says nothing about primitives.
+4. Store what each file defined, keyed by the file's digest and the kernel's date. The same bytes under another kernel run again: a file may define other names after `\IfFormatAtLeast`.
 
 `build` joins all releases into one file. For each name and providing file it keeps one bit per release (up to 64 releases), so one lookup answers every release. Files are stored once and rows point at them by number.
 

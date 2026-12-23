@@ -14,7 +14,7 @@ pub use format::{Db, Flags, LinkFact, Runs, Store};
 pub type Year = u16;
 
 /// The identity of the extractor: a database written by another one is stale.
-pub const EXTRACTOR: &str = "tlver-2";
+pub const EXTRACTOR: &str = "tlver-3";
 
 /// A set of releases: bit `i` is the `i`-th of [`TlDb::versions`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
@@ -98,6 +98,8 @@ pub enum NameKind {
     L3,
     Option,
     Other,
+    /// Defined by a macro of the file when it runs (`\draw` by `tikzpicture`'s start): seen, never settled absent.
+    Inner,
 }
 
 /// A file of the tree (`tex/latex/x/x.sty`) and its TeX Live package.
@@ -121,6 +123,8 @@ pub struct NameFact {
 pub struct PackageFact {
     pub presence: Presence,
     pub idents: Vec<(Year, String, String)>,
+    /// The releases `\DeclareRelease` names, where they changed (`from` year): what `[=name]` may roll back to.
+    pub releases: Vec<(Year, Vec<String>)>,
 }
 
 pub trait TlDb {
@@ -160,6 +164,18 @@ pub trait TlDb {
             .filter(|f| f.provider.file.rsplit('/').next() == Some(file))
             .fold(VerSet::default(), |s, f| s.or(f.presence.present));
         Presence { present: seen, known: seen.or(gone) }
+    }
+    /// Whether `file` takes the release `name` that `\usepackage{p}[=name]` rolls back to: LaTeX stops
+    /// on a name a file that declares releases does not know (ltfiles "Rollback"). Never present where the file is not.
+    fn release(&self, file: &str, name: &str) -> Presence {
+        let Some(p) = self.package(file) else { return Presence::default() };
+        let declared = |i: usize| {
+            let year = self.versions()[i].year;
+            let at = p.releases.iter().filter(|(from, _)| *from <= year).max_by_key(|(from, _)| *from);
+            // a file that declares no release takes any request: only a declared list can lack the name
+            at.is_none_or(|(_, names)| names.is_empty() || names.iter().any(|n| n == name))
+        };
+        Presence { present: VerSet::of(p.presence.present.iter().filter(|&i| declared(i))), known: p.presence.known }
     }
     /// The oldest release shipping `file` dated `date` or later (any of `/`, `-`, `.`).
     fn first_with_date(&self, file: &str, date: &str) -> Option<Year> {
@@ -241,6 +257,7 @@ pub mod testdb {
         facts: Vec<Fact>,
         packages: Vec<PackageRow>,
         runs: Vec<(Year, Runs)>,
+        releases: Vec<(String, Year, Vec<String>)>,
     }
 
     impl Mem {
@@ -287,6 +304,11 @@ pub mod testdb {
             self.runs.push((year, runs));
             self
         }
+        /// `file` declares the releases `names` from `year` on.
+        pub fn releases(mut self, file: &str, year: Year, names: &[&str]) -> Self {
+            self.releases.push((file.into(), year, names.iter().map(|n| n.to_string()).collect()));
+            self
+        }
         pub fn store(mut self) -> Store {
             self.versions.sort_by_key(|v| v.year);
             let all = VerSet(u64::MAX >> (64 - self.versions.len().max(1)));
@@ -310,7 +332,9 @@ pub mod testdb {
                 }
             }
             for (file, years, idents) in self.packages {
-                let fact = PackageFact { presence: Presence { present: set(&years), known: all }, idents };
+                let releases = self.releases.iter().filter(|(f, ..)| *f == file).map(|(_, y, n)| (*y, n.clone()));
+                let presence = Presence { present: set(&years), known: all };
+                let fact = PackageFact { presence, idents, releases: releases.collect() };
                 store.packages.push((file, fact));
             }
             store
