@@ -9,7 +9,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### Playground
 
-- `feat` **Draw a figure.** Insert > Pictures > Draw a figure and the Figure button of the Draw dialog open the figure editor with the pen.
+- `feat` **Draw a figure.** Insert > Pictures > Draw a figure and the Figure button of the Draw dialog open the figure editor with the pen. [`f04ebea`](https://github.com/EagleoutIce/satex-analyzer/commit/f04ebea)
 - `fix` **Typing in the PDF.** Keys, paste, clicks and slide titles work in the PDF, which updates at least once a second. [`4760676`](https://github.com/EagleoutIce/satex-analyzer/commit/4760676) [`b78fbfd`](https://github.com/EagleoutIce/satex-analyzer/commit/b78fbfd) [`6733e99`](https://github.com/EagleoutIce/satex-analyzer/commit/6733e99) [`5baaa9c`](https://github.com/EagleoutIce/satex-analyzer/commit/5baaa9c) [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884) [`ae7a1fa`](https://github.com/EagleoutIce/satex-analyzer/commit/ae7a1fa) [`baf2c5d`](https://github.com/EagleoutIce/satex-analyzer/commit/baf2c5d)
 - `fix` **Dialog edits.** Dialogs keep their edits on Escape and write umlauts, emoji, margins and small values back intact. [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884) [`bf56b81`](https://github.com/EagleoutIce/satex-analyzer/commit/bf56b81) [`d09cfdb`](https://github.com/EagleoutIce/satex-analyzer/commit/d09cfdb) [`12cb702`](https://github.com/EagleoutIce/satex-analyzer/commit/12cb702) [`7e31e1f`](https://github.com/EagleoutIce/satex-analyzer/commit/7e31e1f) [`d716bd4`](https://github.com/EagleoutIce/satex-analyzer/commit/d716bd4) [`48aeebe`](https://github.com/EagleoutIce/satex-analyzer/commit/48aeebe) [`d119833`](https://github.com/EagleoutIce/satex-analyzer/commit/d119833) [`fb8f922`](https://github.com/EagleoutIce/satex-analyzer/commit/fb8f922)
 - `fix` **Menus and focus.** Dialogs, the file tree and tabs keep the focus, and the frame and console menus list real entries. [`0520132`](https://github.com/EagleoutIce/satex-analyzer/commit/0520132) [`57baa4f`](https://github.com/EagleoutIce/satex-analyzer/commit/57baa4f) [`d119833`](https://github.com/EagleoutIce/satex-analyzer/commit/d119833) [`581260d`](https://github.com/EagleoutIce/satex-analyzer/commit/581260d)
@@ -43,9 +43,9 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `perf` **Lint phase.** Lint results are cached with the run, and `--stats` is served from the stored run. [`85bd7ef`](https://github.com/EagleoutIce/satex-analyzer/commit/85bd7ef) [`e58f532`](https://github.com/EagleoutIce/satex-analyzer/commit/e58f532)
 - `perf` **xcolor.** `\multicolumn` keeps column widths known, so `xcolor.dtx` runs about 35 times faster. [`3729904`](https://github.com/EagleoutIce/satex-analyzer/commit/3729904)
 - `perf` **Cached names.** Typed names are stored with the caches, which saves their rebuild per probe. [`0fd1549`](https://github.com/EagleoutIce/satex-analyzer/commit/0fd1549)
-- `feat` **Every package key.** `satex query pgfkeys` lists keyval, kvoptions, xkeyval and l3keys keys too, with their choices, defaults, value rules and declaring line.
-- `fix` **Package options.** `controls` lists the options a package passes on or reads through kvoptions or l3keys, and finds a switch by any spelling.
-- `feat` **Fewer commands.** `summary`, `scope`, `explain`, `controls`, `tokens`, `updates` and `clones` are `satex query` names, and the old commands stay hidden for one release.
+- `feat` **Every package key.** `satex query pgfkeys` lists keyval, kvoptions, xkeyval and l3keys keys too, with their choices, defaults, value rules and declaring line. [`90ddc2c`](https://github.com/EagleoutIce/satex-analyzer/commit/90ddc2c)
+- `fix` **Package options.** `controls` lists the options a package passes on or reads through kvoptions or l3keys, and finds a switch by any spelling. [`90ddc2c`](https://github.com/EagleoutIce/satex-analyzer/commit/90ddc2c) [`90ddc2c`](https://github.com/EagleoutIce/satex-analyzer/commit/90ddc2c)
+- `feat` **Fewer commands.** `summary`, `scope`, `explain`, `controls`, `tokens`, `updates` and `clones` are `satex query` names, and the old commands stay hidden for one release. [`3159a2c`](https://github.com/EagleoutIce/satex-analyzer/commit/3159a2c)
 - `fix` **Crashes.** `l3doc.dtx`, cached `\title` changes and three more cases no longer crash the analyzer. [`f18063c`](https://github.com/EagleoutIce/satex-analyzer/commit/f18063c) [`cb8e82c`](https://github.com/EagleoutIce/satex-analyzer/commit/cb8e82c) [`fab7f1b`](https://github.com/EagleoutIce/satex-analyzer/commit/fab7f1b) [`04b1607`](https://github.com/EagleoutIce/satex-analyzer/commit/04b1607) [`96df164`](https://github.com/EagleoutIce/satex-analyzer/commit/96df164)
 - `fix` **Failed builds.** `satex compile` exits 1 when pdflatex writes no PDF, and lists a missing package once. [`258c211`](https://github.com/EagleoutIce/satex-analyzer/commit/258c211) [`39e91b5`](https://github.com/EagleoutIce/satex-analyzer/commit/39e91b5) [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`be5a85d`](https://github.com/EagleoutIce/satex-analyzer/commit/be5a85d)
 - `fix` **Compile runs.** `satex compile` reruns tools after `.bib` edits, places BibTeX messages and leaves ConTeXt alone. [`36eada3`](https://github.com/EagleoutIce/satex-analyzer/commit/36eada3) [`1bdd38b`](https://github.com/EagleoutIce/satex-analyzer/commit/1bdd38b) [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`412bdcf`](https://github.com/EagleoutIce/satex-analyzer/commit/412bdcf) [`39e91b5`](https://github.com/EagleoutIce/satex-analyzer/commit/39e91b5) [`514ba79`](https://github.com/EagleoutIce/satex-analyzer/commit/514ba79)
@@ -65,8 +65,8 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Options and shells.** `--threads 0` uses all cores, `--set` typos get a suggestion and zsh completion honors `ZDOTDIR`. [`60f86d9`](https://github.com/EagleoutIce/satex-analyzer/commit/60f86d9)
 - `feat` **TeX Live compat.** `texlive-compat` and `satex query compat` check a document and its fonts against TeX Live 2019 to 2026. [`5441068`](https://github.com/EagleoutIce/satex-analyzer/commit/5441068) [`1b2f3d1`](https://github.com/EagleoutIce/satex-analyzer/commit/1b2f3d1) [`fd7ebec`](https://github.com/EagleoutIce/satex-analyzer/commit/fd7ebec)
 - `feat` **New rules.** Rules report a line-eating `%`, UTF-8 under 8-bit `inputenc`, costly PNGs and repeated tests. [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`151f57d`](https://github.com/EagleoutIce/satex-analyzer/commit/151f57d) [`ccfad81`](https://github.com/EagleoutIce/satex-analyzer/commit/ccfad81) [`7b91a14`](https://github.com/EagleoutIce/satex-analyzer/commit/7b91a14) [`8652894`](https://github.com/EagleoutIce/satex-analyzer/commit/8652894)
-- `feat` **Unsettled builds.** The new `build-never-settles` rule names each reference whose value takes turns between runs.
-- `fix` **Breaks in boxes.** A paragraph in a box or tikz node shows the hyphen TeX sets, not every possible one.
+- `feat` **Unsettled builds.** The new `build-never-settles` rule names each reference whose value takes turns between runs. [`83405d6`](https://github.com/EagleoutIce/satex-analyzer/commit/83405d6)
+- `fix` **Breaks in boxes.** A paragraph in a box or tikz node shows the hyphen TeX sets, not every possible one. [`83405d6`](https://github.com/EagleoutIce/satex-analyzer/commit/83405d6)
 - `feat` **Trace stepper.** `satex trace -i` is a full-screen stepper that steps back, and `satex trace` shows widening. [`ff526d1`](https://github.com/EagleoutIce/satex-analyzer/commit/ff526d1) [`f1f3df7`](https://github.com/EagleoutIce/satex-analyzer/commit/f1f3df7) [`153eda8`](https://github.com/EagleoutIce/satex-analyzer/commit/153eda8)
 - `feat` **LuaTeX.** The LuaTeX primitives and `\Umath` parameters are modelled, and formulas have a size. [`dfe92f9`](https://github.com/EagleoutIce/satex-analyzer/commit/dfe92f9) [`1506441`](https://github.com/EagleoutIce/satex-analyzer/commit/1506441) [`003ccb9`](https://github.com/EagleoutIce/satex-analyzer/commit/003ccb9)
 - `perf` **Memory.** Streaming checkpoints lower a thesis run's peak by about 35%, and `satex query` needs a third less. [`10f2dde`](https://github.com/EagleoutIce/satex-analyzer/commit/10f2dde) [`83042a8`](https://github.com/EagleoutIce/satex-analyzer/commit/83042a8)
@@ -81,25 +81,25 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Lint false alarms.** Ties after reference wrappers, operator names in macro arguments, `crossref` parents and TeX words in text give no false findings. [`c519663`](https://github.com/EagleoutIce/satex-analyzer/commit/c519663) [`62a5264`](https://github.com/EagleoutIce/satex-analyzer/commit/62a5264) [`ad4ab4e`](https://github.com/EagleoutIce/satex-analyzer/commit/ad4ab4e) [`ac7a41a`](https://github.com/EagleoutIce/satex-analyzer/commit/ac7a41a) [`09671d0`](https://github.com/EagleoutIce/satex-analyzer/commit/09671d0)
 - `fix` **Package rules.** Hints skip packages that fail to load alone, and packages loaded by other packages count. [`3cebe10`](https://github.com/EagleoutIce/satex-analyzer/commit/3cebe10) [`c8c4df4`](https://github.com/EagleoutIce/satex-analyzer/commit/c8c4df4)
 - `perf` **Forks and rewinds.** Forks and rewinds copy less state. [`aa2cf47`](https://github.com/EagleoutIce/satex-analyzer/commit/aa2cf47)
-- `fix` **Trees per home.** A cache another user filled made a run read that user's TeX trees, and each `HOME` now has its own.
-- `perf` **Restored caches.** A TeX tree unpacked again or a moved cache directory no longer voids stored runs and the tree index.
-- `fix` **Cache bound.** Stored runs piled up past `limits.cache_size`, and the index in use was pruned first.
-- `feat` **Cache for CI.** `satex cache verify` removes broken caches, `prune --size` trims once, and `cache.keep_versions` sets how many other builds' kernels stay.
-- `feat` **Profiles per file.** A `.sty` a document loads is styled as a package, and l3build tests get a `test` profile.
-- `fix` **Plain TeX jobs.** Alignment templates and `\valign` run as TeX sets them, and a job ending in `\bye` is read as plain TeX.
-- `fix` **Primitive precision.** `\-`, `\vsplit` and math parameters set after a formula give the sizes TeX gives.
-- `fix` **Plain TeX packages.** Undefined commands in package code are errors, and miniltx, texinfo and webmac run as TeX runs them.
-- `feat` **Open at the end.** The new `open-at-end` rule notes groups and conditionals that `\end` finds still open.
-- `fix` **Docstrip products.** The editor checks the files a `.dtx` makes as `satex lint` does, and names the ones no run reads.
-- `fix` **Reference wrappers.** Rules find references, labels and files by what the run read, so wrappers count, and `conventions.ties.learned` is set.
-- `fix` **File dates.** `\pdffilemoddate` gives a file's real date, so an EPS with an up-to-date PDF no longer raises "Division by 0".
-- `fix` **Learned effects.** A call cut short keeps a value from earlier calls only where it read what they read, which ends false "Extra alignment tab" errors in a second longtable.
-- `fix` **Missing packages.** A package that is not installed is an error also where SaTeX names a near or installable one.
-- `fix` **Command line slips.** Columns count characters in every format, line formats lint every root, and `--explain c015` gets an answer.
-- `feat` **Linear numbers.** Numbers are linear forms over unknowns, so a value minus itself is zero and its test takes one arm.
-- `feat` **Version database reads.** The TeX Live database records which files read and load each name, and `report --files` names partly extracted files.
-- `feat` **Package name clashes.** `satex lint -f pkg.sty` names TeX Live files that define the same commands.
-- `fix` **Cache size bound.** Kept lint values no longer push the cache past `limits.cache_size`.
+- `fix` **Trees per home.** A cache another user filled made a run read that user's TeX trees, and each `HOME` now has its own. [`7fb2fcb`](https://github.com/EagleoutIce/satex-analyzer/commit/7fb2fcb)
+- `perf` **Restored caches.** A TeX tree unpacked again or a moved cache directory no longer voids stored runs and the tree index. [`7fb2fcb`](https://github.com/EagleoutIce/satex-analyzer/commit/7fb2fcb)
+- `fix` **Cache bound.** Stored runs piled up past `limits.cache_size`, and the index in use was pruned first. [`7fb2fcb`](https://github.com/EagleoutIce/satex-analyzer/commit/7fb2fcb)
+- `feat` **Cache for CI.** `satex cache verify` removes broken caches, `prune --size` trims once, and `cache.keep_versions` sets how many other builds' kernels stay. [`7fb2fcb`](https://github.com/EagleoutIce/satex-analyzer/commit/7fb2fcb)
+- `feat` **Profiles per file.** A `.sty` a document loads is styled as a package, and l3build tests get a `test` profile. [`e3546c4`](https://github.com/EagleoutIce/satex-analyzer/commit/e3546c4)
+- `fix` **Plain TeX jobs.** Alignment templates and `\valign` run as TeX sets them, and a job ending in `\bye` is read as plain TeX. [`ccf8cfa`](https://github.com/EagleoutIce/satex-analyzer/commit/ccf8cfa)
+- `fix` **Primitive precision.** `\-`, `\vsplit` and math parameters set after a formula give the sizes TeX gives. [`193aa58`](https://github.com/EagleoutIce/satex-analyzer/commit/193aa58)
+- `fix` **Plain TeX packages.** Undefined commands in package code are errors, and miniltx, texinfo and webmac run as TeX runs them. [`5f7dcb4`](https://github.com/EagleoutIce/satex-analyzer/commit/5f7dcb4)
+- `feat` **Open at the end.** The new `open-at-end` rule notes groups and conditionals that `\end` finds still open. [`5f7dcb4`](https://github.com/EagleoutIce/satex-analyzer/commit/5f7dcb4)
+- `fix` **Docstrip products.** The editor checks the files a `.dtx` makes as `satex lint` does, and names the ones no run reads. [`ca381e1`](https://github.com/EagleoutIce/satex-analyzer/commit/ca381e1)
+- `fix` **Reference wrappers.** Rules find references, labels and files by what the run read, so wrappers count, and `conventions.ties.learned` is set. [`7ca97e0`](https://github.com/EagleoutIce/satex-analyzer/commit/7ca97e0)
+- `fix` **File dates.** `\pdffilemoddate` gives a file's real date, so an EPS with an up-to-date PDF no longer raises "Division by 0". [`498d9d4`](https://github.com/EagleoutIce/satex-analyzer/commit/498d9d4)
+- `fix` **Learned effects.** A call cut short keeps a value from earlier calls only where it read what they read, which ends false "Extra alignment tab" errors in a second longtable. [`975f1c5`](https://github.com/EagleoutIce/satex-analyzer/commit/975f1c5)
+- `fix` **Missing packages.** A package that is not installed is an error also where SaTeX names a near or installable one. [`b0da27f`](https://github.com/EagleoutIce/satex-analyzer/commit/b0da27f)
+- `fix` **Command line slips.** Columns count characters in every format, line formats lint every root, and `--explain c015` gets an answer. [`80fb209`](https://github.com/EagleoutIce/satex-analyzer/commit/80fb209)
+- `feat` **Linear numbers.** Numbers are linear forms over unknowns, so a value minus itself is zero and its test takes one arm. [`3e35693`](https://github.com/EagleoutIce/satex-analyzer/commit/3e35693)
+- `feat` **Version database reads.** The TeX Live database records which files read and load each name, and `report --files` names partly extracted files. [`11dea62`](https://github.com/EagleoutIce/satex-analyzer/commit/11dea62)
+- `feat` **Package name clashes.** `satex lint -f pkg.sty` names TeX Live files that define the same commands. [`ced46ba`](https://github.com/EagleoutIce/satex-analyzer/commit/ced46ba)
+- `fix` **Cache size bound.** Kept lint values no longer push the cache past `limits.cache_size`. [`593647a`](https://github.com/EagleoutIce/satex-analyzer/commit/593647a)
 
 ### Editors
 
@@ -114,14 +114,14 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### VS Code and IntelliJ
 
-- `fix` **Unsaved files.** VS Code asks to save an unsaved document, serves `.dtx` and `.ins`, and counts columns in characters.
+- `fix` **Unsaved files.** VS Code asks to save an unsaved document, serves `.dtx` and `.ins`, and counts columns in characters. [`80fb209`](https://github.com/EagleoutIce/satex-analyzer/commit/80fb209)
 - `fix` **VS Code widgets.** Hover links and listed uses open, and widgets in `\input` files load their package in place. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)
 - `fix` **IntelliJ settings.** A new path or memory limit applies without a restart, and server threads default to 2. [`23ff7d0`](https://github.com/EagleoutIce/satex-analyzer/commit/23ff7d0)
 - `feat` **Accessibility manager.** `satex: Manage…` and `satex: Open Widget…` open it in VS Code. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79)
 
 ### Site and docs
 
-- `docs` **How SaTeX works.** The wiki page steps through one example run, with a sidebar map and challenge labels.
+- `docs` **How SaTeX works.** The wiki page steps through one example run, with a sidebar map and challenge labels. [`e309716`](https://github.com/EagleoutIce/satex-analyzer/commit/e309716)
 - `docs` **Pages checked.** Docs are checked for flags the program lacks and for paragraphs repeated on two pages. [`e66665b`](https://github.com/EagleoutIce/satex-analyzer/commit/e66665b) [`4fdbe42`](https://github.com/EagleoutIce/satex-analyzer/commit/4fdbe42)
 - `fix` **Docs pages.** Debugger films hold still until hovered, long table cells wrap and the docs build fits its memory. [`e17d228`](https://github.com/EagleoutIce/satex-analyzer/commit/e17d228) [`29f0909`](https://github.com/EagleoutIce/satex-analyzer/commit/29f0909) [`99e5dd2`](https://github.com/EagleoutIce/satex-analyzer/commit/99e5dd2)
 - `fix` **Benchmark times.** Published times were up to 45% too high and now match normal runs. [`9aa0de1`](https://github.com/EagleoutIce/satex-analyzer/commit/9aa0de1) [`2c72a11`](https://github.com/EagleoutIce/satex-analyzer/commit/2c72a11)
