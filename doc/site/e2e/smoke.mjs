@@ -29,5 +29,14 @@ try {
   // 101: a panic
   if (run.status === 'aborted' || run.status === 101) end('the analyzer stopped on a five-line document', said);
   if (!out.includes('satexsmokeundefined')) end(`the undefined command was not found (exit ${run.status})`, said);
+  // The page's first document: every run it makes (a lint rule's sub-run under another engine among them) finds its
+  // kernel in the bundle. A kernel built inline takes minutes in the browser, and every edit waits on it.
+  const first = 'thesis.tex', t1 = performance.now();
+  const example = (name) => readFileSync(new URL(`../examples/${name}`, import.meta.url));
+  engine.project('/work', { [first]: example(first), 'refs.bib': example('refs.bib') });
+  const lint = await engine.run([...kernel.args, '-vv', '--format', 'json', 'lint', '-f', first]);
+  const built = lint.lines.map((l) => l[1]).filter((l) => /building kernel cache/.test(l));
+  if (built.length) end(`${first} builds a kernel the bundle lacks`, built);
+  if (performance.now() - t1 > 20000) end(`${first} took ${((performance.now() - t1) / 1000).toFixed(0)} s`);
   end();
 } catch (e) { end(String(e?.message ?? e)); }
