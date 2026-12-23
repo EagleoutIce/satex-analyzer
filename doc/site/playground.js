@@ -2688,7 +2688,7 @@
   }
   /** The file and text the shown rows are of: what typing is diffed against. */
   var tsText = [null, null]; // var: an edit may come first
-  /** A paragraph showing typed text before its run: [the shown element, its computed copy]. */
+  /** A paragraph showing typed text before its run: [the shown element, its computed copy, the text it shows]. */
   var tsPend = null;
   function tsUnpend() {
     if (tsPend?.[0].isConnected) { tsPend[1].tsSrc = tsPend[0].tsSrc; tsPend[0].replaceWith(tsPend[1]); }
@@ -2745,7 +2745,7 @@
       shift += typed.length - (e - a);
     }
     // placed on the view as the run set it, then each written from the last (the ranges before it keep their places)
-    tsPend = [marks[0].p, marks[0].p.cloneNode(true)];
+    tsPend = [marks[0].p, marks[0].p.cloneNode(true), now];
     for (const { r, typed, at } of marks.reverse()) {
       r.deleteContents();
       const mark = document.createElement('span');
@@ -2956,7 +2956,7 @@
     const list = ch.lib?.source === 'build' && /\.(toc|lof|lot)$/.test(ch.lib.file) && ch.lib, entry = list && pdfEntry(list, [0, 0, 0, 0, 0, w[0]]);
     if (entry) return { put: [where, entry.file, entry.line, w[0], idx - w.index, () => 0, () => null, false, entry.span] };
     if (!file) return { act: () => toast(`Not typed here: “${w[0]}” is set from ${ch.path.split('/').pop() || 'code'} outside your files`) };
-    if (ch.made) return { act: () => madeOpen(file, ch, { view: 'ts', pt: { left: e.clientX, bottom: e.clientY + 8 } }) };
+    if (ch.made) return { act: () => madeOpen(file, ch, { ...where, idx, pt: { left: e.clientX, bottom: e.clientY + 8 } }) };
     // on a line, the occurrences before it read there
     const nth = (n) => seen.filter((a) => a < at && chars[a].line === n && !chars[a].from).length;
     const read = () => readIn(chars, at, (punct || w)[0].length);
@@ -3055,6 +3055,15 @@
     if (!box || state.file !== c.file) return;
     c.p.col = p.dataset.col;
     const g = pdfSeen();
+    // the row already shows the text as now written (tsTyped set each edit since the run in it, `data-at` its source
+    // offset): the caret goes to its offset through that mark, nothing typed is spliced in a second time
+    const pend = tsPend?.[0] === p && tsPend[2] === g.text && [...box.querySelectorAll('.ts-pending')].find((e) => +e.dataset.at <= g.at && g.at <= +e.dataset.at + e.textContent.length);
+    if (pend) {
+      const r = document.createRange();
+      r.setStart(box, 0); r.setEndBefore(pend);
+      Object.assign(c, { typed: null, tsSeen: g.text });
+      return tsCaretPut(box, r.toString().length + g.at - +pend.dataset.at, true, '');
+    }
     let b = g.at;
     while (b > 0 && g.text[b - 1] === ' ') b--;
     // the word around the caret, else the one the spaces before it follow
@@ -14274,7 +14283,10 @@
     // a word set in capitals (pdfCaps): typed text as well
     const a0 = c.anchor ?? m?.[0] ?? g.at, sh0 = c.word[5].normalize('NFKC'), caps = !verb && pdfCaps(sh0, g.text.slice(a0, a0 + sh0.length));
     const cased = (t) => caps ? t.toUpperCase() : t;
-    const same = m && fresh ? pdfImgWords(img).filter((w) => (verb ? w[5].normalize('NFKC') : bare(w)) === cased(now) && ahead(w)).sort((a, b) => dist(a) - dist(b)) : [];
+    // a word right after a call's arguments (`\\greet{world}xq`): TeX sets the call's output and it as one page word
+    // (`world!xq`), the word its end
+    const glued = !!m && !verb && PE.callStart(g.text, m[0]) != null, spelt = (w) => (verb ? w[5].normalize('NFKC') : bare(w)), is = (s) => s === cased(now) || glued && s.endsWith(cased(now));
+    const same = m && fresh ? pdfImgWords(img).filter((w) => is(spelt(w)) && ahead(w)).sort((a, b) => dist(a) - dist(b)) : [];
     // past a line break (Enter) the word stands far off: the one SyncTeX sets from the caret's line
     const line = pdfPos(g.text, g.at).line + 1, near = same[0] && dist(same[0]) < 40 ? same[0] : same.find((w) => pdfSource(c.page, w[1] + 1, w[4] - 1, w)?.line === line) ?? (m && pdfGathered(g.text, m, same));
     // `anchor`: where the page's word `c.word` starts in the text. The text typed from there on is laid into its row at
@@ -14287,7 +14299,7 @@
     if (set) c.word = near;
     // verbatim is set as written, one fixed-width column a character: nothing to strip, the caret at its column
     const w = c.word, shown = w[5].normalize('NFKC'), plain = (t) => verb ? t : t.replace(PDF_ENV_MARK, '').replace(/\\([A-Za-z@]+)\s*/g, (_, n) => pdfSymbol(n) || (pdfCommandBox(n)?.t ?? '')).replace(/\\[()[\]]|[{}$\\^_~]/g, '').replace(/\s+/g, ' ');
-    const typed = g.text.slice(c.anchor, Math.max(g.at, m ? m[0] + m[1].length : g.at)), into = m ? g.at - m[0] : 0, col = Math.min(shown.length, (m ? Math.max(0, shown.indexOf(cased(now))) : 0) + into);
+    const typed = g.text.slice(c.anchor, Math.max(g.at, m ? m[0] + m[1].length : g.at)), into = m ? g.at - m[0] : 0, col = Math.min(shown.length, (m ? Math.max(0, glued ? shown.lastIndexOf(cased(now)) : shown.indexOf(cased(now))) : 0) + into);
     let cx = verb ? w[1] + (w[3] - w[1]) / Math.max(1, shown.length) * col : pdfBounds(img, w)[col], cy = 0;
     // the pages lag the text: the row is laid out again at once with the text as now written, until the build lands
     // an environment begun in the typed text (Insert ▸ Aligned) is a block of its own, no text of the word's row
@@ -14353,6 +14365,12 @@
   }
   /** A caret whose text is not written yet (a name's line the first key writes): at the clicked character of its word. */
   function pdfBlindDraw(c) {
+    // in the Typeset view: at the click in its row (a macro's text: the call's name is what typing changes)
+    if (c.view === 'ts') {
+      typesetBody.querySelectorAll('.pdf-caret').forEach((x) => x.remove());
+      const box = c.p && typesetBody.querySelector(`p.ts[data-path="${CSS.escape(c.p.path)}"][data-line="${CSS.escape(c.p.line)}"] .ts-text`);
+      return box && tsCaretPut(box, Math.min(c.idx ?? 0, box.textContent.length), true, '');
+    }
     const img = pdfImg(c.page);
     if (!img?.naturalWidth) return;
     const [pw, ph] = pageSize(img), g = c.ghost;

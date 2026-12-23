@@ -46,6 +46,7 @@ export const TIERS = {
   quick: ['title-human', 'draw-plus', 'prose-burst', 'caption', 'pagebreak', 'fz-thanks-mark', 'click-footnote', 'click-macro-start',
     'math-display-preview', 'select-backspace', 'tint-bang', 'tint-hello', 'col-align', 'forest-child', 'tc-src-ref', 'dbl-pdf-tikz',
     'plain-before-number', 'click-date-thesis', 'newpara-pdf', 'newpara-ts', 'after-macro-pdf', 'gutter-marker', 'close-untouched-page', 'close-edited-x', 'tab-memory', 'chrome-mouse', 'phone-chrome',
+    'fz-ts-display-typed-once', 'fz-pdf-display-typed', 'fz-land-after-call', 'fz-ts-macro-text-caret', 'fz-pdf-tint-listing',
     ...edits.map((sc) => sc.name)],
   perf: ['prose-burst', 'title-human', 'caption', 'burst-3rows', 'math-burst', 'bold', 'cold-first-findings', 'book-300-pages'],
 };

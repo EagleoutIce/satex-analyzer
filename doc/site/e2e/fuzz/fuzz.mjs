@@ -104,7 +104,7 @@ self.__fzSnap = (view) => {
       const k = img.getBoundingClientRect().width / (img.naturalWidth * 72 / ws.dpi), ir = img.getBoundingClientRect();
       const hit = (b) => Math.min(r.right, b[2]) - Math.max(r.left, b[0]) > 1 && Math.min(r.bottom, b[3]) - Math.max(r.top, b[1]) > 1;
       // over a page word spelling part of what it tints (its title starts with that text); a copy the echo laid (pdf-relaid) goes with the echo
-      const what = (o.title || '').split(':')[0].replace(/\s+/g, ''), part = (t) => [...Array(Math.max(0, t.length - 2)).keys()].some((j) => what.includes(t.slice(j, j + 3))) || what.length < 3;
+      const what = (o.title || '').split(':')[0].replace(/\\s+/g, ''), part = (t) => [...Array(Math.max(0, t.length - 2)).keys()].some((j) => what.includes(t.slice(j, j + 3))) || what.length < 3;
       const inked = o.classList.contains('pdf-relaid') || ws.some((w) => w[0] === +pg.dataset.page && part(w[5]) && hit([ir.left + w[1] * k, ir.top + w[2] * k, ir.left + w[3] * k, ir.top + w[4] * k]));
       if (!inked) out.tintsOff.push((o.title || o.className).slice(0, 40) + ' @' + Math.round(r.top)); }
     out.build = [...root.querySelectorAll('.pdf-page img')].map((i) => i.__build ? (i.__build.__fz ??= ++self.__fzN) : 0).join(',');
@@ -139,7 +139,9 @@ self.__fzEnd = (view, tok, mid, h) => {
   for (const i of root.querySelectorAll('span.pdf-echo i')) { if (i.querySelector('span[style*=hidden]')) continue; const tw = document.createTreeWalker(i, NodeFilter.SHOW_TEXT);
     for (let n = tw.nextNode(); n; n = tw.nextNode()) { const j = n.data.lastIndexOf(tok); if (j < 0) continue; const g = document.createRange(); g.setStart(n, j + tok.length - 1); g.setEnd(n, j + tok.length); const b = g.getBoundingClientRect(); if (Math.abs(b.top + b.height / 2 - mid) < h) best = b.right; } }
   for (const e of root.querySelectorAll('canvas.pdf-echo:not(.pdf-push, .pdf-erased)')) { const r = e.getBoundingClientRect(), k = r.width / Math.max(1, e.width);
-    for (const q of e.__texts ?? []) { const i = q.t.lastIndexOf(tok); if (i < 0) continue; const y = r.top + q.y * k; if (Math.abs(y - h * 0.3 - mid) > h) continue; ctx.font = q.font; best = r.left + q.x * k + ctx.measureText(q.t.slice(0, i + tok.length)).width * k * (q.sx ?? q.sy ?? 1); } }
+    // a drawn line's pieces in order (math draws glyph by glyph): the piece holding the token's last character
+    for (const l of Map.groupBy(e.__texts ?? [], (q) => Math.round(q.y / 3)).values()) { const qs = l.toSorted((a, b) => a.x - b.x), i = qs.map((q) => q.t).join('').lastIndexOf(tok); if (i < 0) continue;
+      let n = 0; const q = qs.find((q) => (n += q.t.length) >= i + tok.length), y = r.top + q.y * k; if (Math.abs(y - h * 0.3 - mid) > h) continue; ctx.font = q.font; best = r.left + q.x * k + ctx.measureText(q.t.slice(0, i + tok.length - n + q.t.length)).width * k * (q.sx ?? q.sy ?? 1); } }
   return best;
 };`;
 

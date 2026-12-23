@@ -21,4 +21,15 @@ export default [
     steps: 'type a word after "Another", wait for the build: no frame shows the old page fading over the typed text with the echo gone (the 120 ms crossfade put the old page on top after the echo was removed: "base |" for frames in the landing demo)' },
   { kind: 'fuzz', name: 'fz-demo-narrow-rows', doc: 'demo', view: 'pdf', seq: ['wait', 'c:word:0.42', 'w:Itdrops', 'p', 'k:Enter', 'p', 'w:Itconverges', 'p', 'w:more', 'p', 'k: ', 'w:words'],
     steps: 'the landing demo; type after "fast.", Enter, a paragraph with pauses (builds land between): the echo sets the new paragraph at the text width, never one word (or hyphen piece) a row, and no word shows twice (fuzz)' },
+  // the playground audit of 2026-12-23 (pgaudit/browser2): typed echo and landed build kept on one text version
+  { kind: 'fuzz', name: 'fz-ts-display-typed-once', doc: 'markup', view: 'ts', seq: ['c:word:0.514', 'w:xqkokoa'],
+    steps: 'Typeset view; click in the display `\\[ a = b + c \\]`, type a word: the row shows it once, the caret after it (the paragraph preview of the edit and the caret\'s own splice both wrote it: `b+xqkokoaxqkokoac`)' },
+  { kind: 'fuzz', name: 'fz-pdf-display-typed', doc: 'markup', view: 'pdf', seq: ['c:word:0.514', 'w:xqkokoa'],
+    steps: 'PDF; type a word into the display formula: drawn on the caret\'s row, the caret at its last glyph (the oracle read a formula drawn glyph by glyph as no text: "wrong row")' },
+  { kind: 'fuzz', name: 'fz-land-after-call', doc: 'hello', view: 'ts', seq: ['c:word:0.014', 'k:Enter', 'v', 'c:word:0.091', 'w:xqkozud', 'wait'],
+    steps: 'type a word right after `\\greet{world}`, wait: the caret stays at its end as the build lands (TeX sets `world!xqkozud` as one word, the caret went back to the end of "world!", 40 px)' },
+  { kind: 'fuzz', name: 'fz-ts-macro-text-caret', doc: 'thesis', view: 'ts', seq: ['c:word:0.014', 'k:Enter'],
+    steps: 'Typeset view of the thesis; click the title\'s \\TeX logo (a macro\'s text: the completion list opens), Enter: a caret is drawn at the click (none was, in this view)' },
+  { kind: 'fuzz', name: 'fz-pdf-tint-listing', doc: 'thesis', view: 'pdf', seq: ['c:word:0.514'],
+    steps: 'PDF of the thesis; one click: the origin tints over a listing\'s `} %` and `% &` stand over their glyphs (the oracle stripped the letter s, not spaces, from the tint\'s text: "tints over no ink")' },
 ];
