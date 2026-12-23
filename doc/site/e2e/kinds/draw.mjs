@@ -30,12 +30,13 @@ async function chord(p, k, shift = false) {
 
 export async function draw(p, sc) {
   const r = { name: sc.name, fails: [], perf: [], info: {} }, fail = (m) => r.fails.push(m);
+  // the document is opened at the suite's size: a phone's width hides the examples list the press needs
+  if (sc.text) { await open(p, 'hello.tex'); await setText(p, sc.text.replace('|', '')); await p.key('ArrowLeft'); for (let k = sc.text.split('|')[1].length; k > 1; k--) await p.key('ArrowLeft'); }
   if (sc.size || sc.theme) {
     const [width, height] = sc.size ?? [1400, 900];
     await p.s('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 });
     await p.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: sc.theme ?? 'light' }] });
   }
-  if (sc.text) { await open(p, 'hello.tex'); await setText(p, sc.text.replace('|', '')); await p.key('ArrowLeft'); for (let k = sc.text.split('|')[1].length; k > 1; k--) await p.key('ArrowLeft'); }
   await p.eval(`document.getElementById('draw-open').click()`);
   if (!await p.until(`document.getElementById('play-draw').open && document.getElementById('draw-pad').getBoundingClientRect().width > 50`, 10000)) throw new Error('the Draw dialog did not open');
   const text0 = await p.eval('satexHealth().text');
