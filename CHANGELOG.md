@@ -28,6 +28,11 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Nested runs.** A run inside another run in the browser counts stack use from the outermost run. [`f3c1839`](https://github.com/EagleoutIce/satex-analyzer/commit/f3c1839)
 - `fix` **Editor widgets.** The forest node toolbar covers no other node, and the colour dialog keeps the spec as typed. [`3fbfea9`](https://github.com/EagleoutIce/satex-analyzer/commit/3fbfea9) [`8c6cab7`](https://github.com/EagleoutIce/satex-analyzer/commit/8c6cab7)
 - `fix` **Close buttons.** Dialogs close with a clear ×, and step films say where a macro is used again. [`f7013fc`](https://github.com/EagleoutIce/satex-analyzer/commit/f7013fc)
+- `fix` **Typeset clicks.** A click on a heading finds the heading word, a click on text a macro sets twice goes to the call's argument, and a value known only by its range explains itself.
+- `fix` **Panel keys.** F6 moves between the editor and the panel tabs, and Tab in the Type view keeps later keys in order.
+- `fix` **Completion list.** Every row has one icon cell and the last row is no longer cut.
+- `fix` **PDF bar.** The build status and the views menu no longer repeat each other, and the page field shows the page number.
+- `fix` **Names index.** The names page has the site header, its true name and a line when nothing matches.
 
 ### Command line
 

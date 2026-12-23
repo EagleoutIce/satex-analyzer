@@ -1041,7 +1041,7 @@ interface Stream {
         return `${tr}<span class="ts-bar" style="width: ${w}pt; height: ${Math.max(h, 0.4)}pt" title="a \\rule ${w}pt wide, ${h}pt high"></span>`;
       }
       if (RULES[note]) return `${tr}<span class="${RULES[note]![0]}${table && note === '│' ? ' ts-cvr' : ''}" title="${RULES[note]![1]}"></span>`;
-      return `${tr}<span class="ts-note"${note === '⟨?⟩' ? ` title="${UNKNOWN_TIP}"` : ''}>${esc(note)}</span>`;
+      return `${tr}<span class="ts-note"${/^⟨.*⟩$/.test(note) ? ` title="${esc(unknownTip(note))}"` : ''}>${esc(note)}</span>`;
     }
     // set boxes at both ends (a contents line, a label) align the line as a row
     // the glue between lines stands apart from the row it borders
@@ -1099,6 +1099,8 @@ interface Stream {
       `<span class="ts-pick" role="group" aria-label="the case of ${esc(name)}">` +
       ['both', 'true', 'false'].map((a, i) => `<button type="button" data-arm="${a}" aria-pressed="${a === now}" title="${esc(arm[a])}">${esc(i ? label(i - 1) : 'all')}</button>`).join('') + '</span></span>';
   }).join('');
+  /** What an unknown value's note says: a typed one (`⟨1970 to 9999⟩`) adds what the run knows of it. */
+  const unknownTip = (note: string) => (note === '⟨?⟩' ? '' : `the run knows only ${note.slice(1, -1)}; `) + UNKNOWN_TIP;
   const UNKNOWN_TIP = 'an unknown value: the run could not compute it (a clock, an input, a count it lost track of), so any text may stand here. Edit what sets it in the editor';
   const maybeTip = (c: Rec) => `may be typeset: depends on ${c.test || c.parted || c.mark} (line ${c.line}), which the run could not decide`;
   /** An undecided choice in words: what each case sets, and why it is open. */

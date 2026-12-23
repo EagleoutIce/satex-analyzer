@@ -2225,12 +2225,16 @@ def main():
     def fill(text, values):
         return re.sub(r"\{\{(\w+)\}\}", lambda m: values.get(m.group(1), m.group(0)), text)
 
+    def shell(root):
+        """What the template's header and footer fill, for a page `root` up from the site's root."""
+        return {"root": root, "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"]),
+                "crate": cargo["name"], **assets}
+
     def page(dst, title, body, side=True, kind=None):
         root = "../" * dst.count("/")
         side_html = markdown(nav).replace(f'href="@ROOT@{dst}"', f'href="@ROOT@{dst}" aria-current="page"').replace("@ROOT@", root) if side else ""
-        values = {"title": html.escape(title), "root": root, "body": body, "sidebar": side_html,
-                  "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"]),
-                  "class": kind or ("doc" if side else "home"), "date": built, "crate": cargo["name"], **assets}
+        values = {"title": html.escape(title), "root": root, "body": body, "sidebar": side_html, **shell(root),
+                  "class": kind or ("doc" if side else "home"), "date": built}
         text = fill(template, values)
         (out / dst).parent.mkdir(parents=True, exist_ok=True)
         (out / dst).write_text(minify_html(text))
@@ -2343,7 +2347,7 @@ def main():
     if not args.docs_only:
         (out / "search").mkdir(exist_ok=True)
         lib = emit(out, "library.json", library(args.satex.resolve(), work))
-        (out / "search/index.html").write_text(minify_html(fill((SITE / "search.html").read_text(), {**assets, "root": "../", "library": lib, "searchjs": emit(out, "search.js", script("search.js"))})))
+        (out / "search/index.html").write_text(minify_html(fill((SITE / "search.html").read_text(), {**assets, "root": "../", "header": fill(re.search(r"<header class=\"top\">.*?</header>", template, re.S)[0], shell("../")), "library": lib, "searchjs": emit(out, "search.js", script("search.js"))})))
     (out / "bench").mkdir(exist_ok=True)
     for name in ("data.json", "compile.json"):
         data = SITE / "bench" / name

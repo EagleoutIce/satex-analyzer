@@ -148,6 +148,13 @@
       show(next.dataset.panel);
       next.focus();
     });
+    // F6 moves between the editor and the panels (Tab in the editor indents, so the panels were out of reach by keys)
+    addEventListener('keydown', (e) => {
+      if (e.key !== 'F6' || e.altKey || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      if (side.contains(document.activeElement)) /** @type {HTMLElement | null} */ (document.querySelector('.cm-content'))?.focus();
+      else tabs.find((t) => t.tabIndex === 0)?.focus();
+    });
     split.onclick = () => pair(!side.classList.contains('beside'));
     // the panels left of the editor, kept per browser
     const flip = $('side-flip'), mirror = (on) => { splitEl.toggleAttribute('data-flip', on); flip.setAttribute('aria-pressed', String(on)); set('satex-side-flip', on ? '1' : '0'); };
@@ -1104,7 +1111,7 @@
   function checking() { phase(`Analyzing ${state.file}…`); checkStart = performance.now(); }
 
   /** Completion order and the lists kept for a busy worker (views.ts `complete`). */
-  const { rank, scattered, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget } = self.satexViews.complete;
+  const { rank, scattered, prefixed, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget } = self.satexViews.complete;
   /** Whether offset `at` of `text` is in math (`$…$`, `\\(…\\)`, `\\[…\\]`, a math environment), read from the paragraph's start
    * as pdfedit.ts `scan` reads it: math commands rank first there. */
   const inMath = (text, at) => !!self.satexPdfEdit.scan(text, Math.max(0, text.lastIndexOf('\n\n', at - 1)), at, self.satexPdfEdit.start()).math;
@@ -1797,7 +1804,7 @@
       // (symbolEnter first: basicSetup's completion keymap, as highest, would take Enter for the list's `\\\\` before it)
       // the page's own card shows a finding: CodeMirror's lint hover makes none (`null`, not `[]`: an empty list still opened
       // an empty bordered box above the word, which came and went with each run's findings, a flicker)
-      extensions: [st.Prec.highest(view.keymap.of([{ key: 'Enter', run: symbolEnter }])), st.Prec.highest(shortcutKeys), setup.of(basicSetup), closing, lang.of(texLanguage(tex)), language.syntaxHighlighting(tex.highlighter), heatGutter, lint.lintGutter({ tooltipFilter: () => [] }), widgetGutter, lint.linter(null, { tooltipFilter: () => null }), ac.autocompletion({ override: [(c) => (c.explicit || play.complete_while_typing !== false) && !document.activeElement?.matches('.pdf-type-in') ? complete(c) : null], activateOnTypingDelay: 40, addToOptions: [{ position: 80, render: (c) => {
+      extensions: [st.Prec.highest(view.keymap.of([{ key: 'Enter', run: symbolEnter }])), st.Prec.highest(shortcutKeys), setup.of(basicSetup), closing, lang.of(texLanguage(tex)), language.syntaxHighlighting(tex.highlighter), heatGutter, lint.lintGutter({ tooltipFilter: () => [] }), widgetGutter, lint.linter(null, { tooltipFilter: () => null }), ac.autocompletion({ override: [(c) => (c.explicit || play.complete_while_typing !== false) && !document.activeElement?.matches('.pdf-type-in') ? complete(c) : null], activateOnTypingDelay: 40, icons: false, addToOptions: [{ position: 80, render: (c) => {
         // the detail: a usage line colored like the hover's, then where it comes from
         const span = Object.assign(document.createElement('span'), { className: 'cm-completionDetail' });
         const [, use, from] = (c.usage ?? '').match(/^(.*?)(?:\s+(\([^)]*\)))?$/) ?? [];
@@ -1812,7 +1819,7 @@
         if (c.preview) span.prepend(Object.assign(document.createElement('img'), { className: 'cm-preview', src: `data:image/svg+xml;utf8,${encodeURIComponent(c.preview)}`, alt: '' }));
         if (c.doc) span.append(Object.assign(document.createElement('span'), { className: 'cm-doc', textContent: c.doc }));
         return span;
-      } }, { position: 20, render: (c) => c.symbol ? Object.assign(document.createElement('span'), { className: 'cm-math-symbol', innerHTML: c.symbol }) : null }] }),
+      } }, { position: 20, render: (c) => Object.assign(document.createElement('span'), { className: 'cm-math-symbol', innerHTML: c.symbol ?? '' }) }] }),
         linkField, markField, flashField, swatchField, lensField, linkedField, heatField, mirror, st.Prec.high(closeEnvironment), tabKeys(view, '\t', tabCompletes),
         EditorView.updateListener.of(smartWrap),
         EditorView.updateListener.of((u) => { if (u.docChanged) { resolves.clear(); changed(); held(u); } else if (u.selectionSet) { explainSoon(); if (pdfCaret?.mirror) pdfMirror(); } if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
@@ -2851,7 +2858,16 @@
    * where the view shows them as they are. */
   const tsViewWords = (text, row, chars = row ? rowChars(row) : []) => {
     const at = chars.length ? text.indexOf(chars.map((c) => c.c).join('')) : -1, fills = new Set((row?.align ?? []).filter((a) => a.mark.startsWith('fill')).map((a) => a.at));
-    return tsUnits(text, (i) => at >= 0 && !!chars[i - at]?.math, (i) => at >= 0 && fills.has(i - at));
+    // a site that goes back on a line (`\\twice{ab}` sets `ab` twice) ends the word: each copy is written where it is read
+    const again = (j) => { const a = chars[j - 1], b = chars[j]; return !!a && !!b?.start && a.path === b.path && a.line === b.line && b.col <= a.col; };
+    return tsUnits(text, (i) => at >= 0 && !!chars[i - at]?.math, (i) => at >= 0 && (fills.has(i - at) || again(i - at)));
+  };
+  /** A paragraph box's text as the run set it: the key chips (labels, refs, ...) the view adds are blanked, not dropped, so
+   * offsets stay those of the DOM and a word never runs into a chip's text. */
+  const tsPlain = (box) => {
+    let s = '';
+    for (const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); w.nextNode();) s += w.currentNode.parentElement?.closest('.ts-key') ? ' '.repeat(w.currentNode.length) : w.currentNode.data;
+    return s;
   };
   /** The paragraph `p` of the view as the run set it: its row of `typesetRows`. */
   const tsRowsBy = new WeakMap();
@@ -2914,7 +2930,7 @@
     const range = document.createRange();
     range.setStart(box, 0);
     range.setEnd(pos.offsetNode, pos.offset);
-    const idx = range.toString().length, all = box.textContent, words = tsViewWords(all, row);
+    const idx = range.toString().length, all = tsPlain(box), words = tsViewWords(all, row);
     // where two words meet (a contents line's number and title), a click at the start of a text is in the second
     let w = pos.offset === 0 && words.find((m) => m.index === idx) || words.find((m) => m.index <= idx && idx <= m.index + m[0].length);
     // past a word's trailing punctuation (`world!|`): the word with it, the caret after it (caretPut: after a macro's call
@@ -2982,7 +2998,7 @@
     for (const p of near) {
       const row = tsRowOf(p), box = p.querySelector('.ts-text');
       if (!row?.sites || !box) continue;
-      const chars = rowOrigins(row), at = box.textContent.indexOf(chars.map((ch) => ch.c).join(''));
+      const chars = rowOrigins(row), at = tsPlain(box).indexOf(chars.map((ch) => ch.c).join(''));
       // the origins' runs, then math as the run set it (its `math` marks): one class each
       const runs = [...tsOn.origins ? originRuns(chars).filter(([, a]) => pdfShown('origins', 'kind', chars[a].key))
         .map(([kind, a, b]) => [`ts-orig-${kind}${chars[a].key === 'generated' ? ' ts-orig-generated' : chars[a].made ? ` ts-orig-made ts-orig-${chars[a].key}` : ''}`, a, b]) : [],
@@ -3063,7 +3079,7 @@
     if (c.typed && (c.typed.box !== box || box.textContent !== c.typed.seen)) c.typed = null;
     if (c.typed && typed()) return;
     // the word around the caret, found again in the paragraph: the nearest one so spelled
-    const words = tsViewWords(box.textContent, tsRowOf(p));
+    const words = tsViewWords(tsPlain(box), tsRowOf(p));
     let near = m && words.filter((x) => x[0] === m[0]).sort((a, b) => Math.abs(a.index - c.idx) - Math.abs(b.index - c.idx))[0];
     // the view lags the text: the word as now written goes in its place at once, until the next run sets it
     // (only for an edit: a caret moved onto a word the view does not show rewrites nothing)
@@ -7860,7 +7876,7 @@
     // the title line: what the build gave, its views, its files as one zip
     $('play-pdf').classList.toggle('pdf-is-slice', !!pdf.slice);
     pdfStatus.innerHTML = (pdf.slice ? '<b class="pdf-badge" title="Only what the cursor\'s line needs, built alone. Its lines are not the file\'s.">slice</b> ' : '') + (pdf.error ? `<span class="x-err" title="${escape(pdf.error)}">${escape(pdf.error)}</span>`
-      : `${pdf.kept ? `<span class="x-err">no PDF</span> <span class="muted">· the pages are ${pdfWhose()}</span>` : pdf.pdf ? `${plural(pages.length, 'page')} <a class="pdf-open" href="${file(pdf.pdf)}" target="_blank" rel="noopener" title="open ${escape(pdf.pdf)} in a new tab" aria-label="open ${escape(pdf.pdf)}">&#x2197;</a>` : '<span class="x-err">no PDF</span>'}`
+      : `${pdf.kept ? `<span class="x-err">no PDF</span> <span class="muted">· the pages are ${pdfWhose()}</span>` : pdf.pdf ? `<a class="pdf-open" href="${file(pdf.pdf)}" target="_blank" rel="noopener" title="open ${escape(pdf.pdf)} in a new tab" aria-label="open ${escape(pdf.pdf)}">PDF &#x2197;</a>` : '<span class="x-err">no PDF</span>'}`
       + [errors && `<span class="x-err">${plural(errors, 'error')}</span>`, records.length - errors && plural(records.length - errors, 'warning')].filter(Boolean).map((t, i) => (i ? ', ' : ' · ') + t).join('') + `${pdfSummary ? ` <span class="muted">· ${escape(pdfSummary)}</span>` : ''}`);
     const zip = /** @type {HTMLAnchorElement} */ ($('pdf-zip'));
     zip.hidden = !pdf.base;
@@ -7877,7 +7893,6 @@
     const log = (title, text) => text ? `<h4>${title}</h4><pre>${escape(text)}</pre>` : '';
     $('pdf-views').innerHTML = views.map(tab).join('');
     pdfViewsSel.innerHTML = views.map(([id, label, n]) => `<option value="${id}"${id === pdfView ? ' selected' : ''} data-label="${label}${n !== '' ? ` ${n}` : ''}"></option>`).join('');
-    pdfViewsSel.dataset.errors = String(errors);
     pdfViewsLabel();
     pdfViewsSel.classList.toggle('pdf-err', !!errors);
     // a live edit keeps the pages where they stood
@@ -9144,7 +9159,8 @@
   /** Go to page n: a number and Enter scrolls there; while scrolling it shows the page in view (`page 12 / 2086`). */
   const pdfPageGo = Object.assign(document.createElement('input'), { id: 'pdf-page-go', type: 'number', min: '1', title: 'Go to page (Enter)', placeholder: 'page' });
   pdfPageGo.setAttribute('aria-label', 'go to page');
-  pdfViewsSel.after(pdfPageGo);
+  const pdfPageOf = Object.assign(document.createElement('span'), { className: 'muted pdf-page-of' });
+  pdfViewsSel.after(pdfPageGo); pdfPageGo.after(pdfPageOf);
   const pdfGoPage = (n) => {
     const all = pdfBody.querySelectorAll('.pdf-page'), page = all[Math.min(Math.max(1, n), all.length) - 1];
     page?.scrollIntoView({ block: 'start' });
@@ -9152,20 +9168,21 @@
   pdfPageGo.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pdfGoPage(Math.round(+pdfPageGo.value)); } });
   pdfPageGo.addEventListener('change', () => pdfGoPage(Math.round(+pdfPageGo.value)));
   /** The page whose top is nearest the list's top, shown in the field unless it is being typed in. */
-  pdfBody.addEventListener('scroll', (e) => {
-    const list = /** @type {HTMLElement} */ (e.target);
-    if (!list.classList?.contains('pdf-pages')) return;
+  const pdfPageNow = (/** @type {HTMLElement} */ list) => {
     const top = list.getBoundingClientRect().top + 8, all = list.querySelectorAll('.pdf-page');
     let lo = 0, hi = all.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (all[mid].getBoundingClientRect().top <= top) lo = mid; else hi = mid - 1; }
-    if (all.length && document.activeElement !== pdfPageGo) { pdfPageGo.value = String(lo + 1); pdfPageGo.max = String(all.length); }
+    if (all.length && document.activeElement !== pdfPageGo) { pdfPageGo.value = String(lo + 1); pdfPageGo.max = String(all.length); pdfPageOf.textContent = `/ ${all.length}`; }
     // the page in view is marked (its frame), the others not
     list.querySelector('.pdf-page.pdf-current')?.classList.remove('pdf-current');
     all[lo]?.classList.add('pdf-current');
-  }, { capture: true, passive: true });
+  };
+  pdfBody.addEventListener('scroll', (e) => { const list = /** @type {HTMLElement} */ (e.target); if (list.classList?.contains('pdf-pages')) pdfPageNow(list); }, { capture: true, passive: true });
+  // a build that lands shows its page number at once, not the bare placeholder until the first scroll
+  new MutationObserver(() => { const list = pdfBody.querySelector('.pdf-pages'); if (list && !pdfPageGo.value) pdfPageNow(/** @type {HTMLElement} */ (list)); }).observe(pdfBody, { childList: true, subtree: true });
   $('pdf-views').parentElement.classList.add('views-menu');
-  /** The shown view's option says the build's errors too while another view is shown. */
-  const pdfViewsLabel = () => { pdfPageGo.hidden = pdfViewsSel.value !== 'pages'; for (const o of pdfViewsSel.options) o.textContent = o.dataset.label + (o.value === pdfViewsSel.value && o.value !== 'messages' && +pdfViewsSel.dataset.errors ? ` · ${plural(+pdfViewsSel.dataset.errors, 'error')}` : ''); };
+  /** The view's option says its name and count; the status beside it says the errors (the menu turns red with them). */
+  const pdfViewsLabel = () => { pdfPageGo.hidden = pdfPageOf.hidden = pdfViewsSel.value !== 'pages'; for (const o of pdfViewsSel.options) o.textContent = o.dataset.label; };
   /** The layers drawn over the pages, each switched on its own and remembered per viewer. */
   const PDF_LAYERS = {
     envs: 'Where each environment begins and ends',
@@ -9450,7 +9467,7 @@
    * it elsewhere in the user's files (`origins`), that place and the macro whose definition holds it. */
   /** @typedef {{ c: string, path: string, line: any, col: any, math: boolean, mode: any, generated: boolean,
    *   from: { path: any, line: any, col: number, def: any, defLine: any }, lib: { source: any, file: any, line: any, def: any },
-   *   kind?: string, made?: boolean, key?: string, call?: { path: any, line: any, col: number } }} RowChar
+   *   start: boolean, kind?: string, made?: boolean, key?: string, call?: { path: any, line: any, col: number } }} RowChar
    * A row's character: its site, where it was read, and (rowOrigins) who made it. */
   function rowChars(r) {
     const chars = /** @type {RowChar[]} */ ([]), marked = [...(r.marked ?? r.detail ?? '')], sites = r.sites ?? [], origins = r.origins ?? [];
@@ -9466,7 +9483,7 @@
       while (o + 1 < origins.length && origins[o + 1].at <= i) o++;
       while (mo + 1 < modes.length && modes[mo + 1].at <= i) mo++;
       const s = sites[k], g = origins[o];
-      if (!note && s && s.at <= i) chars.push({ c, path: String(s.path ?? r.path ?? ''), line: s.line, col: s.col + (s.same ? 0 : i - s.at), math: inMath, mode: modes[mo]?.mode || null, generated: !!g?.generated,
+      if (!note && s && s.at <= i) chars.push({ c, path: String(s.path ?? r.path ?? ''), line: s.line, col: s.col + (s.same ? 0 : i - s.at), start: i === s.at, math: inMath, mode: modes[mo]?.mode || null, generated: !!g?.generated,
         // read in the user's files (`source` document, or an older server's origin without one), else library code
         from: g?.line && (g.source ?? 'document') === 'document' ? { path: g.path ?? r.path, line: g.line, col: g.col + i - g.at, def: g.def, defLine: g.def_line } : null,
         lib: g?.line && (g.source ?? 'document') !== 'document' ? { source: g.source, file: g.path, line: g.line, def: g.def } : null });
@@ -14719,7 +14736,10 @@
     // name before the caret takes the list's first, as a Tab on the shown list would
     // Enter right after a typed `\\name` (keys faster than the list): the same, so `\\begin` Enter gets its `{…}` and list
     const named = e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && /\\[A-Za-z@]+$/.test(g0.text.slice(Math.max(0, g0.at - 64), g0.at));
-    if (!pdfMenu && (e.key === 'Tab' || named) && !e.shiftKey && !PE.cells(g0.text, g0.at)) {
+    // a list whose pick only holds the typed letters inside a name (`\\NoCaseC` in `\\AddToNoCaseChangeList`) is the kept
+    // items' guess: Tab asks the server like a Tab before any list (in the key queue, the keys after it wait behind it)
+    const weak = e.key === 'Tab' && !!pdfMenu && !pdfMenu.arg && !!pdfMenu.items?.length && !prefixed(pdfMenu.items[pdfMenu.sel], g0.text.slice(pdfMenu.from + 1, g0.at));
+    if ((!pdfMenu || weak) && (e.key === 'Tab' || named) && !e.shiftKey && !PE.cells(g0.text, g0.at)) {
       e.preventDefault();
       pdfQueue(async () => {
         const c = pdfCaretNow(), t = editor.text(), m = c && /\\([A-Za-z@]+)$/.exec(t.slice(Math.max(0, c.at - 64), c.at));
@@ -14729,16 +14749,19 @@
           if (!place || !word) return;
           const p = pdfPos(t, c.at), all = (await pdfWithin(completions(p, p.character - word.length, place, uri(), true))) ?? [], item = rank(all, word)[0];
           pdfMenuOff();
-          if (item) pdfArgApply(item, c.at - word.length, true);
+          if (item && prefixed(item, word)) pdfArgApply(item, c.at - word.length, true);
           return;
         }
         if (!m) return;
         const from = c.at - m[0].length, p = pdfPos(t, from + 1);
-        const all = await pdfFull(pdfOrKept(await pdfWithin(completions(p, p.character, '\\', uri()))), from, m[1]);
+        // a pick waited for (`weak`) lands only where it was taken: the queue lets later keys pass a wait over its bound,
+        // and the pick would replace them
+        const here = () => editor.text() === t && pdfCaretNow()?.at === c.at;
+        const all = await pdfFull(pdfOrKept(await (weak ? completions(p, p.character, '\\', uri(), true) : pdfWithin(completions(p, p.character, '\\', uri())))), from, m[1], weak);
         const item = all.length && pdfMenuItems(all, m[1])[0];
         pdfMenuOff();
         if (named && pdfWhole(item, m[1])) pdfEnter(false);
-        else if (item) pdfMenuApply(item, from, true);
+        else if (item && prefixed(item, m[1]) && (!weak || here())) pdfMenuApply(item, from, true);
       });
       return;
     }
@@ -14815,9 +14838,9 @@
   const pdfOrKept = (got) => got?.length ? got : keptFor('\\') ?? [];
   /** The list for `\\name` typed from `from`: `all`, asked at the `\\`, holds the server's best few hundred only (`incomplete`),
    * so a name typed on is asked again where it ends: `\\sum` found no `\\sum` among the best names for `\\`. */
-  async function pdfFull(all, from, name) {
+  async function pdfFull(all, from, name, wait = false) {
     if (!all.incomplete || !name) return all;
-    const p = pdfPos(editor.text(), from + 1 + name.length), more = pdfOrKept(await pdfWithin(completions(p, p.character - name.length, '\\', uri())));
+    const p = pdfPos(editor.text(), from + 1 + name.length), ask = completions(p, p.character - name.length, '\\', uri(), wait), more = pdfOrKept(await (wait ? ask : pdfWithin(ask)));
     return more.length ? more : all;
   }
   /** Once the run under way ends (5 s at most): the server answers a completion then. */

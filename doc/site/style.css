@@ -1514,7 +1514,8 @@ dialog[autofocus]:focus-visible { outline: none; }
 .loc-file { color: var(--muted); font-weight: 400; margin-right: .1rem; }
 .cm-swatch { display: inline-block; width: .8em; height: .8em; margin: 0 .2em -.05em 0; border: 1px solid var(--border); border-radius: 50%; vertical-align: baseline; }
 /* completion rows: the label, then what it draws in a column of its own, then where it comes from */
-.cm-tooltip-autocomplete ul li { display: flex; align-items: center; gap: .6em; }
+.cm-tooltip-autocomplete ul li { display: flex; align-items: center; gap: .6em; box-sizing: border-box; height: 1.6rem; overflow: hidden; }
+.cm-tooltip.cm-tooltip-autocomplete > ul[role=listbox][id] { max-height: 12.8rem; }
 .cm-tooltip-autocomplete .cm-completionDetail { margin-left: auto; font-style: normal; font-size: .85em; color: var(--muted); display: inline-flex; align-items: center; gap: .6em; }
 .cm-preview { flex: none; width: 3.4em; height: 1.1em; object-fit: contain; object-position: left center; filter: var(--preview-filter, none); }
 /* a math command's symbol before its name (mathlayout.ts `preview`, drawn in currentColor), its one-line description after the usage */
@@ -2317,6 +2318,7 @@ a.cmd-edit:hover, a.cmd-edit:focus-visible { background: color-mix(in srgb, var(
 /* the view menu and the page field as the bar's pills: the native arrow (large, in the error's red) a small chevron in
    the text's colour, the field a pill of the same height, font and line with no spinner */
 #pdf-views-sel { appearance: none; padding: 0 1.2rem 0 .6rem; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - .82rem) 60%, calc(100% - .55rem) 60%; background-size: .28rem .28rem; background-repeat: no-repeat; }
+#play-pdf .pdf-page-of { font-size: .72rem; margin-left: -.2rem; }
 #pdf-views-sel:hover, #pdf-page-go:hover { border-color: var(--accent); }
 #pdf-page-go { appearance: textfield; -moz-appearance: textfield; box-sizing: border-box; width: 4.6rem; height: var(--bar-h, 1.6rem); min-height: var(--btn-h-sm); padding: 0 .6rem; font-family: inherit; font-size: .72rem; font-weight: 500; line-height: 1.2; font-variant-numeric: tabular-nums; text-align: center; border: 1px solid var(--pill-line); border-radius: 999px; background: var(--bg); color: var(--fg); }
 #pdf-page-go::-webkit-inner-spin-button, #pdf-page-go::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -3008,6 +3010,7 @@ pre.out-block:hover .out-meta { opacity: .85; }
 
 /* the library search (search.html) */
 .ls-solo { max-width: 52rem; margin: 0 auto; padding: 1.2rem 1rem 3rem; display: flex; flex-direction: column; gap: .6rem; }
+.ls-title { font-size: 1.15rem; margin: 0; }
 .ls-top { display: flex; gap: .5rem; } .ls-top .search input { font-size: 1rem; padding-block: .45rem; }
 .ls-total { font-size: .8rem; margin: 0; }
 .ls-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }

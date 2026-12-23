@@ -1,6 +1,14 @@
 import { MARKUP, KINDS, is, after, at } from './sources.mjs';
 
+// every row of the editor's list has one icon cell (the symbol or an empty cell of the same width) and the same height:
+// the list had CodeMirror's `ƒ` beside a symbol on some rows only, and its last row cut through
+const ROWS = `new Promise((r) => setTimeout(() => { const li = [...document.querySelectorAll('.cm-tooltip-autocomplete li')], h = new Set(li.map((x) => Math.round(x.getBoundingClientRect().height)));
+  r(li.length + ' rows, icons ' + li.filter((x) => x.querySelectorAll('.cm-math-symbol').length === 1 && !x.querySelector('.cm-completionIcon')).length + ', heights ' + h.size); }, 1500))`;
+
 export default [
+  { kind: 'user', example: 'hello.tex', name: 'complete-rows', do: [{ editor: '\\begin{document}', before: true }, { type: '\\se' }, { js: ROWS }],
+    expect: [{ js: /^(\d+) rows, icons \1, heights 1$/ }],
+    steps: 'hello.tex; type `\\se` in the editor: each row of the list has one icon cell and the rows are as high as each other (was: `ƒ` and a symbol on some rows, taller rows with argument chips)' },
   { name: 'fz-complete-fast', source: MARKUP, example: 'hello.tex', word: is('second'), src: /a second/, keys: [' \\emp', 'Tab', 'Quokka'], speed: 'burst', settle: true, expect: () => null, contains: [/\\emph\{?Quokka/],
     steps: 'MARKUP; click the end of "second"; burst " \\emp", Tab, "Quokka": Tab before the list came still takes \\emph (was: the list never opened, `\\empQuokka`)' },
   // Tab completion while a long run holds the worker (ui-37): the lists the last run left answer at once
@@ -10,6 +18,8 @@ export default [
     steps: 'thesis.tex; a run going on; type "\\ref{eq:jo", Tab, " Quokka": the label eq:join from the last run, then the keys (was: no list until the run ended)' },
   { name: 'tc-type-command', example: 'thesis.tex', word: is('Literate'), src: /Literate/, keys: [' ', 'Pause', '\\NoCaseC', 'Tab', 'Quokka'], pauseMs: 900, speed: 'burst', settle: true, expect: () => null, contains: [/Literate \\NoCaseChange\{Quokka\}/],
     steps: 'thesis.tex, Type mode; click the end of "Literate"; a space starts a run; during it "\\NoCaseC", Tab, "Quokka": \\NoCaseChange{Quokka} (its argument typeset as is) from the kept list (was: Tab waited up to 9 s, the keys behind it)' },
+  { name: 'tc-type-tab-order', example: 'thesis.tex', word: is('Literate'), src: /Literate/, keys: [' ', 'Pause', '\\NoCaseC', 'Tab', 'Quokka', '12', 'x'], pauseMs: 900, speed: 'burst', settle: true, expect: () => null, contains: [/Literate \\NoCaseChange\{Quokka12x\}/],
+    steps: 'as tc-type-command with keys right behind the Tab: "Quokka", "12", "x" land in order inside the braces, none lost (the Tab waits for the server\'s list in the key queue, the keys wait behind it)' },
   // a command's arguments and math ranking (user 2026-11-19): `\textbf` brings `{}` with the caret in it, in the editor and
   // in Type mode, from the server's list and from the kept one during a run; `\sum` typed in math takes `\sum`
   { kind: 'complete', name: 'tc-src-textbf', keys: ['\\textb', 'Tab', 'Quokka'], want: /\n\\textbf\{Quokka\}\n\\end\{document\}/,

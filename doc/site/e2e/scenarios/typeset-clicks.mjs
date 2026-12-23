@@ -17,6 +17,18 @@ const ROW36 = '#typeset-body p.ts:has(.ts-choice) .ts-text';
 const base = { kind: 'user', example: 'leapyear.tex' };
 
 export default [
+  // Tab in the editor indents, so the panels were out of reach by keys: F6 goes to the selected panel tab and back
+  { kind: 'user', example: 'hello.tex', name: 'key-panes', do: [{ js: `document.querySelector('.cm-content').focus(), 1` }, { key: 'F6' }, { js: `window.__k = [document.activeElement.getAttribute('role')], 1` }, { key: 'ArrowRight' }, { js: `__k.push(document.activeElement.getAttribute('aria-selected')), 1` }, { key: 'F6' }, { js: `__k.join() + ',' + document.activeElement.classList.contains('cm-content')` }],
+    expect: [{ js: /^tab,true,true$/ }],
+    steps: 'hello.tex; F6 from the editor lands on the panel tab row, an arrow key moves along the tabs, F6 returns to the editor (was: the panels could not be reached by keys)' },
+  // a heading's label chip (`sec:intro`) sits in the row's DOM: its text never joins the clicked word ("Introsec")
+  { kind: 'user', example: 'rerun.tex', name: 'ts-heading-label', do: [TS, { wait: 400 }, { click: { range: '#typeset-body .ts-bf', text: 'Intro', dx: -4 } }, { wait: 400 }, { js: WHERE }],
+    expect: [{ js: /^caret:\\section\{Intr?o?\|/ }],
+    steps: 'rerun.tex; Typeset view, click in `Intro` of the heading `1 Intro \\label{sec:intro}`: the caret goes into `\\section{Intro}` (was: "Introsec has no source place in the run")' },
+  // text a user macro sets again (`\twice{ab}` -> abab): each copy is written at the call's argument
+  { kind: 'user', example: 'macros.tex', name: 'ts-macro-repeat', do: [TS, { wait: 400 }, { click: { range: '#typeset-body p.ts .ts-text', text: 'abab', dx: -4 } }, { wait: 400 }, { js: WHERE }],
+    expect: [{ js: /^caret:\\twice\{a?b?\|/ }],
+    steps: 'macros.tex; Typeset view, click in `abab` set by `\\twice{ab}`: the caret goes into the call\'s argument (was: "comes from code satex cannot place in your files")' },
   { ...base, name: 'ts-arm-click', do: [TS, TYPE, MAYBE, { wait: 400 }, { click: { range: '#typeset-body .ts-choice', text: 'not', dx: -4 } }, { wait: 400 }, { js: WHERE }],
     expect: [{ js: /^caret:\s*\\def\\tleapy\{no?\|$/ }],
     steps: 'leapyear.tex; Typeset view, Type on, maybe layer on; click in the undecided arm `not` of line 36: the caret goes into `\\def\\tleapy{not }` (was: "can\'t access property undefined", the row read without its characters)' },
@@ -31,7 +43,7 @@ export default [
     steps: 'click in `year` of line 36, text of the `\\ckleapyear` body: the caret in the body (was: the same throw)' },
   { ...base, name: 'ts-unknown-click', do: [TS, TYPE, MAYBE, { wait: 400 }, { click: { sel: '#typeset-body .ts-note[title]' } }, { wait: 400 }, { js: EDITOR }],
     expect: [{ js: /^editor line 36$/ }],
-    steps: 'click on the unknown value ⟨?⟩: its note explains it, the editor goes to its row\'s source line (36)' },
+    steps: 'click on the unknown value (⟨?⟩, or typed as ⟨1970 to 9999⟩ where the run knows its range, whose note had no title and so no click): its note explains it, the editor goes to its row\'s source line (36)' },
   { ...base, name: 'ts-type-delete', do: [{ ts: '1996' }, { type: '99' }, { key: 'Backspace' }, { key: 'Backspace' }, { wait: 300 }, { js: WHERE }],
     expect: [{ has: /\\ckleapyear\{1996\}/ }, { not: /19969/ }, { js: /^caret:\\ckleapyear\{1996\|$/ }],
     steps: 'click after 1996 of line 30, type 99, Backspace twice: the source is as before' },

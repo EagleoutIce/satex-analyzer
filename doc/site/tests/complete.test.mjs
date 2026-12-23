@@ -307,3 +307,14 @@ test('the views hand out every helper the page takes', () => {
     assert.deepEqual(missing, [], part);
   }
 });
+
+// Intuition: a Tab takes a name only when what is typed starts it. `\NoCaseC` is a prefix of `NoCaseChange` and only a
+// part of `AddToNoCaseChangeList`: the kept list lacking the first must not make the second the pick. Pins rank's order
+// (prefix before substring, whatever the list's order) and `prefixed`, the test the Tab applies.
+test('rank: a prefix comes before a substring, and only a prefix is `prefixed`', () => {
+  const { prefixed } = self.satexViews.complete;
+  const items = [{ label: 'AddToNoCaseChangeList' }, { label: 'NoCaseChange' }];
+  assert.deepEqual(rank(items, 'NoCaseC').map((i) => i.label), ['NoCaseChange', 'AddToNoCaseChangeList']);
+  assert.deepEqual(items.map((i) => prefixed(i, 'NoCaseC')), [false, true]);
+  assert.equal(prefixed({ label: 'table' }, 'alig'), false);
+});

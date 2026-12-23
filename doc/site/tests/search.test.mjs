@@ -48,3 +48,15 @@ test('search: the manuals and packages', () => {
   assert.deepEqual(S.rank(ix, 'fancyqr').map((h) => h.r.name).sort(), ['FancyQrLoad', 'fancyqr']);
   assert.deepEqual(S.rank(ix, ''), []);
 });
+
+// Intuition: a query with no hit must say so. A bare "0 of N names" read as a page that failed to load (a user
+// typed a manual's word and saw nothing), so the line names the query and what this index is.
+test('search page: a query without hit says nothing was found', async () => {
+  const el = (extra = {}) => ({ textContent: '', innerHTML: '', value: '', addEventListener() {}, querySelectorAll: () => [], focus() {}, ...extra });
+  const nodes = { '#ls-search': el(), '#ls-list': el(), '#ls-total': el(), '#ls-kinds': el() };
+  const root = { querySelector: (q) => nodes[q] };
+  Object.assign(globalThis, { fetch: async () => ({ ok: true, json: async () => ROWS }), history: { replaceState() {} }, location: { href: 'http://x/search/' } });
+  await S.page({ root, index: ['rows'], params: new URLSearchParams('q=zzqqxx') });
+  assert.match(nodes['#ls-total'].textContent, /no name matches “zzqqxx”/);
+  assert.equal(nodes['#ls-list'].innerHTML, '');
+});
