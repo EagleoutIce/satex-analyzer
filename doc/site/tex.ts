@@ -255,38 +255,43 @@ const satexTex = (() => {
     else return false;
     return true;
   };
+  /** What the worker owes, and who hears its steps: the last build asked for. */
+  let calls: ReturnType<typeof self.satexCalls> | null = null, hear: (m: string) => void = () => {};
+  /** The worker goes with what it holds, what it owes ends with `why`: the next build starts another. */
+  function drop(why: Error) {
+    const c = calls;
+    worker?.terminate();
+    worker = calls = null;
+    warm = false;
+    c?.fail(why);
+  }
+  const crashed = (why: string) => Object.assign(new Error(why), { crash: true });
   /** The worker, its engine downloading and starting while the page still gathers what to build. */
   function boot(tex: TexSetup, tell: (m: string) => void, from: unknown) {
-    if (worker) return worker;
+    hear = tell;
+    if (worker) return;
     tell('starting the TeX worker');
-    worker = new Worker(tex.worker);
-    worker.onmessage = ({ data }) => { said(data, tell); };
-    worker.postMessage({ boot: tex, from });
-    return worker;
+    // silent, it is dropped and the build ends with that: the same files would silence the next one too
+    const w = worker = new Worker(tex.worker), c = calls = self.satexCalls((why) => drop(new Error(`the TeX worker ${why}`)));
+    w.onmessage = ({ data }) => { c.heard(); if (!said(data, hear)) c.take(data); };
+    w.onerror = (e) => { e.preventDefault?.(); if (worker === w) drop(crashed(e.message || 'the TeX worker stopped')); };
+    w.postMessage({ boot: tex, from });
   }
-  /** How long the worker may stay silent during a build before it counts as dead. */
-  const SILENT_MS = 300000;
   /** An abort of the engine (a trap, out of memory): its instance takes no more builds. */
   const ABORT = /RuntimeError|Aborted|unreachable|out of memory|memory access out of bounds|stack overflow/i;
-  /** A build's answer. A worker that dies, aborts or goes silent is dropped, the error says `crash`. */
-  function ask(message: Rec, tell: (m: string) => void) {
-    const w = boot(message.tex, tell, message.from);
-    return new Promise<TexRun>((done, fail) => {
-      let dog = 0;
-      const crash = (why: string) => { clearTimeout(dog); if (worker === w) stop(); fail(Object.assign(new Error(why), { crash: true })); };
-      const watch = () => { clearTimeout(dog); dog = setTimeout(() => crash(`the TeX worker said nothing for ${SILENT_MS / 1000} s`), SILENT_MS) as unknown as number; };
-      w.onerror = (e) => { e.preventDefault?.(); crash(e.message || 'the TeX worker stopped'); };
-      w.onmessage = ({ data }) => {
-        watch();
-        if (said(data, tell)) return;
-        clearTimeout(dog);
-        if (data.error && ABORT.test(data.error)) crash(data.error);
-        else if (data.error) fail(new Error(data.error));
-        else { warm = true; done(data); }
-      };
-      watch();
-      w.postMessage(message);
-    });
+  /** A build's answer. A worker that dies or aborts is dropped, the error says `crash`. */
+  async function ask(message: Rec, tell: (m: string) => void): Promise<TexRun> {
+    boot(message.tex, tell, message.from);
+    try {
+      const run = await calls!.ask((req) => worker!.postMessage({ ...message, req }), 'build');
+      warm = true;
+      return run;
+    } catch (e) {
+      const why = e as Error & { crash?: boolean };
+      if (why.crash || !ABORT.test(why.message)) throw why;
+      drop(why);
+      throw crashed(why.message);
+    }
   }
 
   /** Builds `main` of `files`, asking the sources `from`: `{answer, gz}`, the pane's answer and the SyncTeX data for its worker to parse.
@@ -319,12 +324,7 @@ const satexTex = (() => {
     return { answer, gz: by[`${run.job}.synctex.gz`] ?? null };
   }
 
-  /** The worker goes with what it holds: the next build starts it again. */
-  function stop() {
-    worker?.terminate();
-    worker = null;
-    warm = false;
-  }
+  const stop = () => drop(new Error('the build was stopped'));
   /** A PDF's first page as an image URL, for the image dialog. */
   async function firstPage(tex: TexSetup, bytes: Uint8Array) {
     const lib = await pdfLib(tex), task = lib.getDocument({ data: bytes.slice(), isEvalSupported: false });

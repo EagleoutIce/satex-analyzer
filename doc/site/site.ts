@@ -45,6 +45,7 @@ declare global {
     siteTex: { (): Promise<SiteTex>; loaded?: Promise<SiteTex> };
     satexCards: SiteCards;
     satexTip: { card: SiteFloat; note: SiteFloat };
+    satexCalls(gone?: (why: string) => void, silentMs?: number): SatexCalls;
     satexProgress: {
       html(done?: number | null, label?: string): string; set(el: HTMLElement, done?: number | null): void; left(done: number, ms: number): number | null;
     };
@@ -55,6 +56,8 @@ declare global {
     satexClaimWraps: Record<string, [RegExp, string | ((w: string) => string)][]>;
   }
 }
+/** The requests a worker owes an answer (`satexCalls`). */
+interface SatexCalls { ask(send: (req: number) => void, what?: string): Promise<any>; take(data: Rec): boolean; heard(): void; fail(why: Error): void; owes(): string[] }
 /** CodeMirror's stream and the language states the tokenizers keep. */
 interface Stream {
   match(re: RegExp | string, consume?: boolean): RegExpMatchArray | boolean | null; eatSpace(): boolean; skipTo(ch: string): boolean; skipToEnd(): void; next(): string | void;
@@ -450,6 +453,32 @@ interface Stream {
     }
   }
   const tips = self.satexTip = { card: floating('tip-card'), note: floating('tip-note') };
+  // What a worker owes: each request goes out with an id of its own (`req`), its answer carries the id back and ends that
+  // request, however late or in whatever order it comes; `{type: 'error', message}` ends it as a failure. `gone(why)`:
+  // the worker owes an answer and said nothing for `silentMs`; the caller then drops it, and `fail` ends all it owes.
+  self.satexCalls = (gone, silentMs = 300000) => {
+    const owed = new Map<number, { resolve(v: any): void; reject(e: Error): void; what: string }>();
+    let last = 0, dog = 0;
+    const heard = () => { clearTimeout(dog); if (gone && owed.size) dog = setTimeout(() => gone(`said nothing for ${Math.round(silentMs / 1000)} s`), silentMs) as unknown as number; };
+    return {
+      ask: (send, what = '') => new Promise((resolve, reject) => {
+        const req = ++last;
+        owed.set(req, { resolve, reject, what });
+        heard();
+        try { send(req); } catch (e) { owed.delete(req); heard(); reject(e); }
+      }),
+      take(data) {
+        const w = owed.get(data.req);
+        owed.delete(data.req);
+        heard();
+        if (data.type === 'error') w?.reject(new Error(data.message.split('\n')[0])); else w?.resolve(data);
+        return !!w;
+      },
+      heard,
+      fail(why) { const all = [...owed.values()]; owed.clear(); heard(); for (const w of all) w.reject(why); },
+      owes: () => [...owed.values()].map((w) => w.what),
+    };
+  };
   // One progress bar for the site: a share when the work has a total (and the time left once it is
   // known), a moving shimmer when it has none. `satexProgress.html(done)` writes one, `.set(el, done)`
   // moves one, both with the role and values a screen reader reads.
@@ -1571,28 +1600,24 @@ interface Stream {
     const at = new URL('play/index.html', location.href);
     const manifest = JSON.parse((await (await fetch(at)).text()).match(/<script id="satex-play" type="application\/json">(.*?)<\/script>/s)![1]!);
     const worker = new Worker(URL.createObjectURL(new Blob([manifest.worker], { type: 'text/javascript' })));
-    let line: Promise<any> = Promise.resolve(), waiting: { resolve(v?: any): void; reject(e: Error): void } | null = null, id = 0;
+    let line: Promise<any> = Promise.resolve(), id = 0;
+    // a worker that dies or goes silent fails what waits for it, and the next edit starts another
+    const drop = (why: string) => { worker.terminate(); engine = null; say(`SaTeX stopped: ${esc(why)}`, true); calls.fail(new Error(why)); };
+    const calls = self.satexCalls((why) => drop(`the analyzer ${why}`));
+    worker.onerror = (e) => { e.preventDefault?.(); drop(e.message || 'the worker stopped'); };
     worker.onmessage = ({ data }) => {
+      calls.heard();
       // a step with no size (unpacking, importing the kernel's caches) names itself; a download without a total says what came so far
       if (data.type === 'progress') {
         const step = ({ unpacking: 'Unpacking SaTeX…', importing: 'Preparing the kernel…' } as Record<string, string>)[data.label];
         return say(`${self.satexProgress.html(data.total ? data.loaded / data.total : null, 'loading SaTeX')} ${step ?? `Loading SaTeX${data.loaded ? `: ${MiB(data.loaded)}${data.total ? ` of ${MiB(data.total)}` : ''} MiB` : '…'}`}`);
       }
-      if (data.type === 'status') return;
       if (data.type === 'lsp' || data.type === 'note') for (const m of data.out) if (m.method === 'textDocument/publishDiagnostics') found.set(m.params.uri, m.params.diagnostics);
-      // what the engine sends while a message runs (`note`: `satex/typesetRows`, findings as they settle; `mail`: a
-      // request answered at a run's pause) answers no message: taken as the answer, it shifted every later one by one
-      // (the typeset question got the analysis's reply: "It sets no paragraph.")
-      if (data.type === 'note' || data.type === 'mail') return;
-      const w = waiting;
-      waiting = null;
-      if (data.type === 'error') w?.reject(new Error(data.message.split('\n')[0])); else w?.resolve(data);
+      // what the engine sends while a message runs (a status, findings as they settle) carries no request's id
+      calls.take(data);
     };
-    // one message at a time, each answered before the next goes; `project` and `reset` have no answer
-    const ask = (msg: Rec): Promise<any> => (line = line.then(() => new Promise((resolve, reject) => {
-      if (msg.type === 'project' || msg.type === 'reset') resolve(undefined); else waiting = { resolve, reject };
-      worker.postMessage(msg);
-    })));
+    // one message at a time, each answered before the next goes
+    const ask = (msg: Rec): Promise<any> => (line = line.then(() => calls.ask((req) => worker.postMessage({ ...msg, req }), msg.type)));
     const lsp = async (method: string, params: Rec, note = false) => {
       const n = ++id, r = await ask({ type: 'lsp', message: { jsonrpc: '2.0', method, params, ...(note ? {} : { id: n }) } });
       return r.out.find((m: Rec) => m.id === n)?.result;

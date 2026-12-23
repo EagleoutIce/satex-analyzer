@@ -417,6 +417,13 @@ test("Typing in the PDF", async () => {
     // right after a display's closer the caret takes the display's box (display-math: it jumped 96 px to a word the
     // display's glyphs paired with); not after inline math or a `math` environment
     assert.deepEqual(['so\n\n\\[y=2\\]', 'a $$x$$ ', '\\end{align*}', '\\(x\\)', '\\end{math}', '$x$'].map((t) => E.displayEnd(t, t.length)), [true, true, true, false, false, false]);
+    // the display a key goes into is set again whole, from its opener: the span the echo lays out. Not one still open,
+    // of several rows, in text, or beside the caret
+    const D = (t) => { const at = t.indexOf('|'), s = t.replace('|', ''), r = E.displayAt(s, at); return r && [s.slice(r.s, r.e), s.slice(r.b, r.be)]; };
+    assert.deepEqual(D('so\n\\[ a = b| + c \\]\nand'), ['\\[ a = b + c \\]', ' a = b + c ']);
+    assert.deepEqual(D('$$|x$$ and $$y$$'), ['$$x$$', 'x']);
+    assert.deepEqual(D('p\n\nso\n\\begin{equation}\n a|\n\\end{equation}\nq'), ['\\begin{equation}\n a\n\\end{equation}', '\n a\n']);
+    assert.deepEqual(['so \\[ a|', '\\[ a|\\\\ b \\]', 'a $x|$ b', '\\[ a \\] an|d'].map(D), [null, null, null, null]);
   }
   // The echo's line breaking (PE.reflow), pure: pieces of width `n` after a space `gap`, rows of the page after.
   {

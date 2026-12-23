@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test, load } from './harness.mjs';
+import { loadSite } from './site-page.mjs';
 
 /** The site's directory: the fixtures' URLs are relative to it. */
 const SITE = new URL('../', import.meta.url);
@@ -103,16 +104,6 @@ test("dev mode", async () => {
   assert.ok(stateHtml({ ...state, groups: [{ kind: 'Simple', at: 'latex.ltx:15355:3' }] }).includes('data-path="latex.ltx" data-line="15355"'));
   assert.ok(stateHtml(null).includes('without dev mode'));
 });
-
-/** site.js on a page with nothing on it, once: the page's own wiring fails without a page, its tables and cards are set before it. */
-function loadSite() {
-  if (self.satexCards) return;
-  const inert = new Proxy(function () {}, { get: (t, k) => (k === Symbol.iterator ? [][Symbol.iterator] : k === 'length' ? 0 : inert), apply: () => inert });
-  globalThis.document ??= { documentElement: { dataset: {} }, getElementById: () => null, querySelector: () => ({ dataset: {} }), querySelectorAll: () => [], addEventListener() {}, createElement: () => inert, head: inert, body: inert };
-  globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
-  globalThis.location ??= { href: 'http://localhost/' };
-  try { load('./site.js'); } catch {}
-}
 
 // The typeset view's notation (site.js, loaded on a page with nothing on it: every lookup finds nothing)
 test("The typeset view's notation (site.js, loaded on a page with nothing on it", async () => {

@@ -96,6 +96,7 @@ declare global {
       toggle(text: string, at: number, cmd: string): [number, number, string, number];
       escaped(c: string, has?: () => (cs: string) => boolean): string;
       displayEnd(text: string, at: number): boolean;
+      displayAt(text: string, at: number): { s: number; e: number; b: number; be: number } | null;
       onRow(v: Word, r: Word): boolean;
       run(line: Word[], w: Word, back?: boolean): Word[];
       boundaries(text: string, l: number, r: number, width: (s: string) => number): number[];
@@ -2040,6 +2041,11 @@ declare global {
     run(to, to);
     return out;
   }
+  /** The closed display formula of one line whose body holds `at`: opener and closer `s..e`, body `b..be`; else null. */
+  function displayAt(text: string, at: number) {
+    const q = text.indexOf('\n\n', at), r = mathRuns(text, Math.max(0, text.lastIndexOf('\n\n', at - 1)), q < 0 ? text.length : q).find((x) => x.kind === 'display' && x.b <= at && at <= x.be && x.be < x.e);
+    return r && !/\\\\/.test(text.slice(r.b, r.be)) ? r : null;
+  }
   // the footer typed in the PDF (playground `pdfFootAt`): the call that sets a cell, the page number in it
   /** The text of the last call that sets footer cell `letter` on odd pages (fancyhdr's `\fancyfoot[C]{…}`, `\cfoot{…}`
    * for L, C, R; scrlayer-scrpage's `\cfoot[…]{…}` for i, c, o): `[from, to]` inside its `{…}`, null where none does. */
@@ -2331,7 +2337,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { escaped, readTo, listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
+  self.satexPdfEdit = { escaped, readTo, listPar, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, offsetAt, units, treeNodes, naming, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, slotStep, labelWhere };
 })();
 
 // TikZ nodes moved by drag: where each `\node` and path label stands in the source, and the statement a drag

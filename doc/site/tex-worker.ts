@@ -348,7 +348,7 @@ function preamble(instance: Instance, files: Record<string, Uint8Array | string>
 }
 
 let booting: Promise<Instance> | null = null;
-self.onmessage = async ({ data: { tex, files, main, from, want = [], engine, boot } }) => {
+self.onmessage = async ({ data: { req, tex, files, main, from, want = [], engine, boot } }) => {
   // the page gathers what to build meanwhile: a failed start is said by the build that waits for it
   if (boot) { sources = from; timeout = boot.timeoutMs; booting ??= start(boot); booting.catch(() => {}); return; }
   try {
@@ -357,8 +357,8 @@ self.onmessage = async ({ data: { tex, files, main, from, want = [], engine, boo
     lacking = new Set(tex.absent ?? []);
     const instance = await (booting ??= start(tex));
     const answer = await build(instance, files, main, want, engine);
-    post(answer, answer.outputs.map((o) => o.bytes.buffer));
+    post({ ...answer, req }, answer.outputs.map((o) => o.bytes.buffer));
   } catch (e) {
-    post({ error: String((e as Error)?.message ?? e) });
+    post({ type: 'error', req, message: String((e as Error)?.message ?? e) });
   }
 };

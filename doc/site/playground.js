@@ -302,7 +302,7 @@
   /** A mailed question's reply: its answer, or (one the pauses do not answer) the question in the worker's order. */
   function mailed(m) {
     const p = m.id !== undefined && pending.get(m.id);
-    if (p && m.error?.code === -32800 && p.mail) { order.push(false); worker.postMessage({ type: 'lsp', message: p.mail, sent: textsSent ? Atomics.load(textsSent, 0) : null }); p.mail = null; }
+    if (p && m.error?.code === -32800 && p.mail) { lspSend(p.mail, false); p.mail = null; }
     else if (p) { pending.delete(m.id); if (m.error) p.reject(new Error(m.error.message)); else p.resolve(m.result ?? null); }
     mailNext();
   }
@@ -517,21 +517,16 @@
 
   // ---------------------------------------------------------------- worker requests
 
-  const waiting = {}; // reply type -> resolver; runs, reads and kernel loads go one at a time, in order
+  /** The requests the worker owes an answer besides the language server's (`order`): runs, reads, kernel loads. */
+  const calls = self.satexCalls();
   /** The last messages sent to the server, for the crash log. */
   const lspRecent = [];
-  const REPLY = { run: 'result', bundle: 'bundle', bundles: 'bundle', init: 'ready', read: 'file', caches: 'caches', uncache: 'caches', ahead: 'bundle' };
   let line_ = Promise.resolve();
   // a dead worker fails its waiters instead of hanging them, and is replaced
   function onWorkerError(e) {
     e.preventDefault?.();
-    failWaiters(new Error(e.message || 'the worker stopped'));
+    calls.fail(new Error(e.message || 'the worker stopped'));
     recoverWorker(e.message || 'the worker stopped');
-  }
-  /** The waiter for a reply, no longer owed once answered (the watchdog counts what is owed). */
-  const answer = (type) => { const w = waiting[type]; delete waiting[type]; return w; };
-  function failWaiters(error) {
-    for (const [k, w] of Object.entries(waiting)) { delete waiting[k]; w.reject(error); }
   }
   /** How long the worker may stay silent while it owes an answer before it counts as stuck: a run reports its
    * progress every few seconds (chaos.mjs measures the longest silence). Each restart for silence doubles it until a run finishes. */
@@ -567,9 +562,9 @@
   function keepsStopping(why) {
     halted = true;
     worker.terminate();
-    failWaiters(new Error(why));
+    calls.fail(new Error(why));
     for (const p of pending.values()) p.resolve(null);
-    pending.clear(); order.length = 0; running = 0;
+    pending.clear(); order.clear(); running = 0;
     stoppedLine(`The analyzer keeps stopping on this project (${escape(why)}).`, () => { recent = []; mirrorable ? recoverWorker('asked again', 'Restarting the analyzer…') : restart(); }, true);
   }
   /** A stuck or dead worker is replaced: the new one gets the kernel, bundles and files the old one had,
@@ -586,20 +581,16 @@
     starts++; // a start under way was the old worker's: it stops quietly, this one starts again
     try {
       old.terminate();
-      failWaiters(new Error(why));
+      calls.fail(new Error(why));
       for (const p of pending.values()) p.resolve(null);
       pending.clear();
-      order.length = 0; running = 0;
+      order.clear(); running = 0;
       if (!mirrorable) { busy('Stopped', 'The worker stopped. Reload the page to start it again.'); status.dataset.done = 'error'; return; }
       busy('Restarting', note ?? `The analyzer stopped (${why}). Restarting it…`);
-      const w = newWorker();
-      const replies = {};
-      w.onmessage = ({ data }) => (data.type === 'error' ? replies[REPLY[data.of]]?.reject(new Error(data.message.split('\n')[0])) : replies[data.type]?.resolve(data));
-      const send = (msg) => within(new Promise((resolve, reject) => {
-        const reply = REPLY[msg.type];
-        if (reply) replies[reply] = { resolve, reject }; else resolve(null);
-        w.postMessage(msg);
-      }), START_MS, `the new worker's ${msg.type}`);
+      const w = newWorker(), its = self.satexCalls();
+      w.onmessage = ({ data }) => its.take(data);
+      w.onerror = (e) => { e.preventDefault?.(); its.fail(new Error(e.message || 'the new worker stopped')); };
+      const send = (msg) => within(its.ask((req) => w.postMessage({ ...msg, req })), START_MS, `the new worker's ${msg.type}`);
       for (const msg of mirrored) await send(msg);
       await send({ type: 'project', dir: runnerFiles.dir, files: runnerFiles.files, replace: true });
       w.onmessage = (e) => onWorkerMessage(e);
@@ -632,14 +623,11 @@
     if (act.phase === 'Analyzing' && !running && !analysisQueued && !pending.size && performance.now() - act.changed > 10000) { if (heldFindings) publish(heldFindings); phase(); }
     // a step that says nothing new for a while (a kernel cache built) shows its time, so the line is seen to live
     else if (act.phase && performance.now() - act.changed > 5000 && status.textContent === act.shown) busy(act.phase, act.text, act.args);
-    if (!recovering && !halted && performance.now() - lastHeard > hangLimit() && (running > 0 || pending.size || Object.keys(waiting).length))
+    if (!recovering && !halted && performance.now() - lastHeard > hangLimit() && (running > 0 || pending.size || calls.owes().length))
       recoverWorker(`no answer for ${Math.round(hangLimit() / 1000)} s`);
   }, 2000);
   const ask = (msg, transfer = []) => {
-    const asked = line_.then(() => new Promise((resolve, reject) => {
-      waiting[REPLY[msg.type]] = { resolve, reject };
-      post(msg, transfer);
-    }));
+    const asked = line_.then(() => calls.ask((req) => post({ ...msg, req }, transfer), msg.type));
     line_ = asked.catch(() => {});
     return asked;
   };
@@ -668,29 +656,24 @@
       for (const n of msg.removed ?? []) delete runnerFiles.files[n];
     }
     if (MIRROR.has(msg.type) && runner && !runner.busy) runner.stop();
-    if (MIRROR.has(msg.type) || msg.type === 'project') runner?.send(msg);
+    if (MIRROR.has(msg.type) || msg.type === 'project') runner?.send(msg).catch(() => {});
     worker.postMessage(msg, transfer);
   }
   function startRunner() {
-    const w = new Worker(URL.createObjectURL(new Blob([manifest.worker], { type: 'text/javascript' })));
-    const replies = {};
+    // a console worker that crashed or went silent fails its command, and the next command starts a new one
+    const stop = (why = 'stopped') => { clearTimeout(self_.due); w.terminate(); if (runner === self_) runner = null; its.fail(new Error(why)); };
+    const w = newWorker(), its = self.satexCalls((why) => stop(`the console worker ${why}`));
     let chain = Promise.resolve();
-    w.onmessage = ({ data }) => (data.type === 'error' ? replies[REPLY[data.of]]?.reject(new Error(data.message.split('\n')[0])) : replies[data.type]?.resolve(data));
-    // a crashed console worker fails its command, and the next command starts a new one
-    w.onerror = (e) => { e.preventDefault?.(); if (runner === self_) runner = null; for (const r of Object.values(replies)) r.reject(new Error(e.message || 'the console worker stopped')); };
-    // one message at a time, as the first worker gets them through `ask`: the next waits for this one's reply
+    w.onmessage = ({ data }) => { its.heard(); its.take(data); };
+    w.onerror = (e) => { e.preventDefault?.(); stop(e.message || 'the console worker stopped'); };
+    // one message at a time, as the first worker gets them through `ask`: the next waits for this one's answer
     const send = (msg) => {
-      const done = chain.then(() => new Promise((resolve, reject) => {
-        const reply = REPLY[msg.type];
-        if (reply) replies[reply] = { resolve, reject }; else resolve(null);
-        w.postMessage(msg);
-      }));
+      const done = chain.then(() => its.ask((req) => w.postMessage({ ...msg, req }), msg.type));
       chain = done.catch(() => {});
       return done;
     };
-    for (const msg of mirrored) send(msg);
-    send({ type: 'project', dir: runnerFiles.dir, files: runnerFiles.files, replace: true });
-    const stop = () => { clearTimeout(self_.due); w.terminate(); if (runner === self_) runner = null; for (const r of Object.values(replies)) r.reject(new Error('stopped')); };
+    for (const msg of mirrored) send(msg).catch(() => {});
+    send({ type: 'project', dir: runnerFiles.dir, files: runnerFiles.files, replace: true }).catch(() => {});
     const self_ = { send, stop, busy: 0, due: 0 };
     return self_;
   }
@@ -700,17 +683,27 @@
     const r = runner ??= startRunner();
     clearTimeout(r.due);
     r.busy++;
-    return r.send(msg).finally(() => { if (!--r.busy) r.due = setTimeout(r.stop, RUNNER_IDLE_MS); });
+    return r.send(msg).finally(() => { if (!--r.busy) r.due = setTimeout(() => r.stop(), RUNNER_IDLE_MS); });
   }
 
   // ---------------------------------------------------------------- language server
 
   let nextId = 1;
   const pending = new Map();
-  // The worker answers each message in turn: those that run an analysis, not
-  // yet answered, are `running`, and what it answered before stands in meanwhile.
-  const order = [];
-  let running = 0;
+  // The messages sent and not yet answered, by id: whether each runs an analysis. Those that do are `running`,
+  // and what the worker answered before stands in meanwhile.
+  const order = new Map();
+  let running = 0, lspLast = 0;
+  function lspSend(message, runs, sent = textsSent ? Atomics.load(textsSent, 0) : null) {
+    order.set(++lspLast, runs);
+    running += +runs;
+    worker.postMessage({ type: 'lsp', req: lspLast, message, sent });
+  }
+  /** The message `req` is answered. */
+  function lspDone(req) {
+    if (order.get(req)) running--;
+    order.delete(req);
+  }
   /** Per file, the version of the last text sent to the server, and whether the editor's text is newer still. */
   const sentVersions = new Map();
   /** The last texts sent, by `uri@version`: the Typeset view diffs the editor against the one its rows are of. */
@@ -763,9 +756,7 @@
     if (!notify && !runs && params?.textDocument?.uri === uri()) push();
     if (notify || runs) underWay.clear();
     else if (read && underWay.has(key)) return underWay.get(key);
-    order.push(runs);
-    running += +runs;
-    worker.postMessage({ type: 'lsp', message, sent: textsSent ? Atomics.load(textsSent, 0) : null });
+    lspSend(message, runs);
     if (notify) return null;
     // what a panel lists (`satex/query`) never takes a dropped question for an empty list; a `soon` one goes to the mailbox next time
     const again = keep && !runs ? message : null;
@@ -1787,7 +1778,10 @@
       c.iterChangedRanges((from, to) => { hit ||= own.some(([a, b]) => a <= from && to <= b); });
       return hit;
     };
+    /** Offsets kept on their text while it changes around them (`place`). */
+    const places = new Set();
     const held = (u) => {
+      for (const p of places) p.o = u.changes.mapPos(p.o, 1);
       for (const tr of u.transactions) for (const h of holds) {
         if (!tr.docChanged) continue;
         if (tr.annotation(mine) === h || inside(h, tr.changes)) { h.ours = h.ours.compose(tr.changes); continue; }
@@ -2089,6 +2083,8 @@
       // the editor's undo (`redo`: redo) from a key pressed elsewhere: the key handed to its own keymap (the bundle has no commands)
       history: (redo) => ev.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: redo ? 'Z' : 'z', code: 'KeyZ', keyCode: 90, shiftKey: redo, [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true, bubbles: true, cancelable: true })),
       scroll: (top) => top == null ? ev.scrollDOM.scrollTop : (ev.scrollDOM.scrollTop = top),
+      // a place that moves with the text around it: where it is `now`, until dropped
+      place: (p) => { const k = { o: at(doc(), p) }; places.add(k); return { now: () => position(doc(), k.o), drop: () => void places.delete(k) }; },
       select: ([anchor, head] = [0, 0]) => { const n = doc().length; ev.dispatch({ selection: { anchor: Math.min(anchor, n), head: Math.min(head, n) }, scrollIntoView: true }); },
       position: () => position(doc(), ev.state.selection.main.head),
       range: () => [position(doc(), ev.state.selection.main.from), position(doc(), ev.state.selection.main.to)],
@@ -3448,7 +3444,7 @@
         // the root's preamble loads of the snapshots last printed (an `\input` file has no preamble)
         rootLoads({ roots: printedRoots });
         printedRoots = [];
-        if (t.manager) afterRun = () => manage(t.manager, kept, t.target);
+        if (t.manager) nextRun(() => manage(t.manager, kept, t.target));
       },
       // text at the editor's cursor (a manager's new index term)
       insert: (text) => {
@@ -3457,7 +3453,7 @@
         const p = { line, character: at - before.lastIndexOf('\n') - 1 };
         closeView(true);
         fix({ title: t.view.title, edit: { changes: { [t.target]: [{ range: { start: p, end: p }, newText: text }] } } });
-        if (t.manager) afterRun = () => manage(t.manager, null, t.target);
+        if (t.manager) nextRun(() => manage(t.manager, null, t.target));
       },
       // the server prints a view's edited snapshots (src/lsp/snapshot.rs)
       print: (nodes) => lsp('satex/dialogApply', { textDocument: { uri: t.target }, kind: 'snapshot', nodes }).then((r) => { printedRoots = r?.roots ?? []; return r; }),
@@ -5918,7 +5914,7 @@
     const [view] = (await lsp('satex/view', { textDocument: { uri: target }, plugin }).catch(() => [])) ?? [];
     if (!view) {
       // no finished run of this text yet: the manager opens once there is one
-      if (running > 0 || act.phase) { whenRun('Opening once the analysis is done…', () => manage(plugin, kept, target)); return; }
+      if (runDue()) { whenRun('Opening once the analysis is done…', () => manage(plugin, kept, target)); return; }
       return toast(`No ${plugin} here`);
     }
     if (kept && view.sections?.[0]) Object.assign(view.sections[0], { query: kept.q, focus: kept.open ?? view.sections[0].focus });
@@ -7371,7 +7367,7 @@
       const want = alone === null ? texWants().then((w) => [...new Set([...(state.root ?? state.file) === state.example ? TEX.reads?.[state.example] ?? [] : [], ...w])]) : [];
       self.satexTex.build(TEX, files, root, manifest.kernels[state.kernel].engine ?? manifest.kernels[state.kernel].id, (said) => { step = said; }, texSources(), want)
         .catch((e) => ({ answer: { browser: true, error: `The browser's TeX stopped: ${e?.message ?? e}`, note: `${GUI} builds with your own TeX and packages.` }, gz: null }))
-        .then(({ answer, gz }) => { step = answer.pdf ? 'opening the PDF, reading SyncTeX' : 'reading the log'; pdfOpen(answer); parser.postMessage({ answer, gz }); });
+        .then(({ answer, gz }) => { if (pdfWorker !== parser) return; step = answer.pdf ? 'opening the PDF, reading SyncTeX' : 'reading the log'; pdfOpen(answer); parser.postMessage({ answer, gz }); });
       return;
     }
     // with pdf.js at hand the pane draws the pages itself: the server renders none
@@ -9317,21 +9313,26 @@
     return siteIn(around, sites);
   }
   /** Opens the widget of `site` as its lens in the editor does: its file shown, the caret at the site. */
-  async function siteOpen(site, tries = 2) {
-    const p = { line: site.line - 1, character: site.col - 1 };
-    if (site.file !== state.file) await openPlace(site.file, p); else editor.focus({ start: p, end: p });
-    if (['table', 'image'].includes(site.kind)) return openDialog(p);
+  async function siteOpen(site, tries = 2, spot = null) {
+    if (!spot) {
+      const p = { line: site.line - 1, character: site.col - 1 };
+      if (site.file !== state.file) await openPlace(site.file, p); else editor.focus({ start: p, end: p });
+      if (['table', 'image'].includes(site.kind)) return openDialog(p);
+      spot = editor.place(p);
+    }
+    await pdfLoadsDue;
+    if (site.file !== state.file) return spot.drop();
     // the server answers once its run is in: say so meanwhile
     const wait = running > 0 || !!act.phase;
     const note = 'Opening once the analysis is done…';
     if (wait) toast(note, null);
-    try { await typedTools(p); } finally { if (wait) toast.off(note); }
+    try { await typedTools(spot.now()); } finally { if (wait) toast.off(note); }
     const i = tools.findIndex((t) => t.view?.plugin === site.kind);
-    if (i >= 0) { viewFocus = site.tool ? { tool: site.tool } : null; return runTool(i); }
+    if (i >= 0) { spot.drop(); viewFocus = site.tool ? { tool: site.tool } : null; return runTool(i); }
     // no view yet (a file just shown, its run stopped for it): once the next run is in
-    if (!tries) return toast(`No ${site.key} widget here: the analysis found none at this place`);
-    whenRun(note, () => siteOpen(site, tries - 1));
-    if (!running && !act.phase) analyze();
+    if (!tries) { spot.drop(); return toast(`No ${site.key} widget here: the analysis found none at this place`); }
+    whenRun(note, () => siteOpen(site, tries - 1, spot));
+    if (!runDue()) analyze();
   }
   /** The groups of a layer's sub-filters. */
   /** @returns {[string, string, any[][]][]} */
@@ -10932,8 +10933,8 @@
       const target = uri(), ask = () => lsp('satex/dialog', { textDocument: { uri: target }, position: p }).catch(() => null);
       let v = await ask();
       // no run yet: retry after it
-      if (!v && (running > 0 || act.phase || !(target in diagnostics))) {
-        await new Promise((ok) => { whenRun('Cropping once the analysis is done…', ok); if (!running && !act.phase) analyze(); });
+      if (!v && (runDue() || !(target in diagnostics))) {
+        await new Promise((ok) => { const due = runDue(); whenRun('Cropping once the analysis is done…', ok); if (!due) analyze(); });
         v = await ask();
       }
       if (v?.kind !== 'image') return toast('No image here: the analysis found none at this place');
@@ -13344,6 +13345,25 @@
    * it moved over as the page drew them. False where the paragraph is not found: the word-based caret then. */
   /** The open file's text as build `b` had it: a build started in another file of the project knows it too. */
   const pdfBuiltText = (b) => typeof b?.texts?.[state.file] === 'string' ? b.texts[state.file] : b?.text;
+  /** The display formula of build `b`'s text `B` the change `P..edit` (`g.text`'s own) lies in: TeX centres it anew at
+   * every change, so the echo sets it again whole from its opener `s` to its closer `e` (in `g.text`). `words`: the page
+   * words it stands as, from `l` to `r`, `word` one on its baseline, `at` a stand-in where it starts, `text` a word of
+   * the paragraph in the text font. Null where the change leaves the body, or the page sets it on no row of its own. */
+  function pdfDisplayOf(b, B, g, P, edit, para) {
+    const was = PE.displayAt(B, P), now = was && PE.displayAt(g.text, g.at);
+    if (!now || now.s !== was.s || edit > was.be || edit + g.text.length - B.length > now.be) return null;
+    const inside = (t) => t.s >= was.b && t.s < was.be, own = para.filter(inside), rest = new Set(para.filter((t) => !inside(t)).map((t) => t.w));
+    // on its baseline: a word outside every group (a fraction's parts stand above and below it)
+    const depth = (t) => [...B.slice(was.b, t.s).replace(/\\[{}]/g, '')].reduce((n, x) => n + (x === '{' ? 1 : x === '}' ? -1 : 0), 0);
+    const word = own.find((t) => !depth(t))?.w, page = word && pdfImgWords(pdfImg(word[0]));
+    if (!word || own.some((t) => t.w[0] !== word[0])) return null;
+    // (an `equation`'s paragraph is its body alone: the nearest word beside it)
+    const text = para.find((t) => !inside(t))?.w ?? page.filter((v) => /\p{L}{3}/u.test(v[5]) && !own.some((t) => t.w === v)).sort((x, y) => Math.abs(x[4] - word[4]) - Math.abs(y[4] - word[4]))[0] ?? word;
+    const top = Math.min(...own.map((t) => t.w[2])), bot = Math.max(...own.map((t) => t.w[4]));
+    const words = PE.run(page.filter((v) => !rest.has(v) && v[2] < bot && v[4] > top).sort((x, y) => x[1] - y[1]), word, true);
+    const l = Math.min(...words.map((v) => v[1])), r = Math.max(...words.map((v) => v[3]));
+    return { s: now.s, e: now.e, words, word, text, l, r, at: [word[0], l, word[2], l, word[4], ''] };
+  }
   function pdfTypeDraw(c, g) {
     // a TikZ picture is no paragraph: its node's text goes to the word echo (pdfEcho), which keeps the node's row
     const pic = pdfPictureAt(g);
@@ -13385,7 +13405,7 @@
     if (!para.length && !(B === g.text && PE.displayEnd(g.text, g.at))) return false;
     const edit = B.length - S;
     const verb = !!PE.verbatimAt(g.text, g.at);
-    let w, cx, mathBox;
+    let w, cx, mathBox, set = null; // `set`: the display laid out again
     // the build is the text: else the change is echoed (below), also one after the caret (an arrow key moved it back,
     // a key deleted at a word's end: the page still shows the deleted glyphs)
     // a change past the caret's paragraph (a table's column spec the widget wrote) is no text of its row: the paragraph
@@ -13455,7 +13475,8 @@
       if (cw && ce <= P && own && cw[5].length > own.length && cw[5].endsWith(own)) { const x = pdfBounds(page(cw[0]), cw)[cw[5].length - own.length]; A = { s: ce, e: ce, w: [cw[0], cw[1], cw[2], x, cw[4], ''] }; }
       // a call before the change whose output no source word spells (`m s⁻¹` of `\\qty{3.5}{\\metre\\per\\second}`): the
       // page's as it stands, the echo starts after it; one changed inside keeps what it set after the word typed into
-      const calls = A ? pdfCallsOf(B, P) : [], done = calls.findLast(([s, e]) => s >= A.s && e <= P), within = calls.find(([s, e]) => s < P && P < e);
+      const D = set = pdfDisplayOf(b, B, g, P, edit, para);
+      const calls = A && !D ? pdfCallsOf(B, P) : [], done = calls.findLast(([s, e]) => s >= A.s && e <= P), within = calls.find(([s, e]) => s < P && P < e);
       if (done && done[1] > A.e - 1) {
         const last = pdfCallWords(b, para, done).filter((v) => !para.some((t) => t.w === v && t.s >= done[1])).at(-1);
         if (last && (A.s >= done[0] || last[1] > A.w[1] || last[4] > A.w[4] + 4)) {
@@ -13464,6 +13485,7 @@
           A = { s: done[1], e: done[1], w: [last[0], last[3], r[2], last[3], r[4], ''] };
         }
       }
+      if (D) A = { s: D.s, e: D.s, w: D.at };
       const own0 = within && toks(P).find((t) => t.s <= within[0] && within[0] < t.e), out = within ? pdfCallWords(b, para, within) : [];
       if (own0 && !own0.w && out.length > 1) { const [v, x] = pdfCallCaret(b, para, within, B, g.at, page); w = v; cx = x; }
       else {
@@ -13471,7 +13493,7 @@
       if (!A || PE.cells(g.text, g.at)) return false;
       w = A.w;
       const img = page(w[0]), [pw, ph] = pageSize(img), k = img.naturalWidth / pw;
-      const row = para.filter((t) => t.s >= A.e && t.w[0] === w[0] && Math.abs(t.w[4] - w[4]) < 1), kept = row.filter((t) => t.s >= edit);
+      const row = D ? D.words.map((v) => ({ s: D.s, e: D.s, w: v })) : para.filter((t) => t.s >= A.e && t.w[0] === w[0] && Math.abs(t.w[4] - w[4]) < 1), kept = row.filter((t) => t.s >= edit);
       const rest = own0?.w && out.slice(out.indexOf(own0.w) + 1).filter((v) => pdfOnRow(v, w)), F = rest?.length && edit <= within[1] ? { s: within[1], w: rest[0] } : kept[0];
       // the rest of the word the change ends in (never into markup: `is \\end{document}` stays out)
       const end = (x) => x + /^[^\s~\\]*/.exec(g.text.slice(x))[0].length, last = row.at(-1);
@@ -13479,7 +13501,7 @@
       // blank line or `\\end{…}` matches either side of it (`about⏎|⏎\\end` against `about|⏎⏎\\end`)
       // (a caret past the change, moved there by an arrow key, leaves it as it is: the text after it is the page's)
       const e1 = g.at < edit + dl && B.endsWith(g.text.slice(g.at)) ? g.at : edit + dl;
-      const upto0 = Math.max(A.e, F ? F.s + dl : last && last.e > edit ? last.e + dl : end(e1)), past = g.at > upto0;
+      const upto0 = D ? D.e : Math.max(A.e, F ? F.s + dl : last && last.e > edit ? last.e + dl : end(e1)), past = g.at > upto0;
       const upto = past ? upto0 : Math.max(g.at, upto0);
       // the command arguments A stands in (`\\textbf{world|}`): typed text inside them keeps their font, text after their
       // `}` (a paragraph Enter started after the command) takes the paragraph's own, from a word in no command's argument
@@ -13490,7 +13512,7 @@
       pdfAskRunFont(g.text, g.at, inner.at(-1));
       const plain = exited && outer.some(Boolean) && para.find((t) => t.w && !pdfOuterCtx(B, Math.max(0, B.lastIndexOf('\n\n', t.s)), t.s).some(Boolean));
       // (an empty item: the font of the text before it, on the item's own baseline)
-      const like = face?.like, f = like ? { ...pdfFontOf(pdfImg(like[0]), like), base: face.box.y } : pdfFontOf(img, plain ? plain.w : w[5] ? w : para[0].w), ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d');
+      const like = face?.like, f = like ? { ...pdfFontOf(pdfImg(like[0]), like), base: face.box.y } : D ? { ...pdfFontOf(img, D.text), base: pdfFontOf(img, D.word).base } : pdfFontOf(img, plain ? plain.w : w[5] ? w : para[0].w), ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d');
       ctx.font = `${f.size * k}px ${f.family}`;
       // the row's word space as the page set it, else a third of an em (TeX's text fonts)
       const line = pdfImgWords(img).filter((v) => pdfOnRow(v, w)).sort((x, y) => x[1] - y[1]);
@@ -13507,6 +13529,8 @@
       const upper = !verb && lower.length > 0 && lower.every((t) => pdfCaps(t.w[5].normalize('NFKC'), pdfPlainOf(B.slice(t.s, t.e), verb).trim()));
       const M = pdfMathOf(img, f), typed = (to) => pdfPieces(g.text, A.e, to, verb, width, gap, M, outer, upper ? (t) => t.toUpperCase() : undefined);
       pieces.push(...typed(upto));
+      // the display keeps its row and its centre: one piece there, no new row below another
+      if (D) { delete pieces[0].disp; const x = (D.l + D.r - pieces[0].n) / 2; w = [w[0], x, w[2], x, w[4], '']; }
       // the words kept as the page set them, macro output among them (`[1]` of a \\cite), not only the source's words
       const keptW = F ? pdfRun(line, F.w) : [];
       keptW.forEach((v, i) => pieces.push({ gap: i ? v[1] - keptW[i - 1][3] : rest?.[0] === v ? v[1] - own0.w[3] : 0, n: v[3] - v[1], w: v, ride: w[4] }));
@@ -13539,7 +13563,8 @@
       const later = [];
       // (up to a break the source forces, `\\par` or `\\\\`: TeX never runs a line on over one, nor takes words back)
       const forced = (a, b) => /\\par(?![A-Za-z@])|\\\\/.test(B.slice(a, b));
-      for (let t = para.find((u) => u.s >= A.e && (u.w[0] !== w[0] || u.w[4] > w[4] + 1)), prev = row.at(-1) ?? A; t && !forced(prev.s, t.s);) {
+      // (none after a display laid out in its place: the rows below it, its own glyphs' too, stand as they are)
+      for (let t = D ? null : para.find((u) => u.s >= A.e && (u.w[0] !== w[0] || u.w[4] > w[4] + 1)), prev = row.at(-1) ?? A; t && !forced(prev.s, t.s);) {
         const n = t.w, s0 = t.s, nrow = para.filter((u) => u.w[0] === n[0] && Math.abs(u.w[4] - n[4]) < 1 && u.s >= s0), last = nrow.at(-1);
         // the row's page words from its first source word on (`TeXbook [2]`, `1.1`: macro output kept)
         // the words before it on its row too (a hyphenated word's tail, a reference's number: `tion 1 says`)
@@ -13554,7 +13579,7 @@
       // paragraph's last), stretch and shrink as Computer Modern's, scaled after punctuation (\\nonfrenchspacing); a
       // page gap wider than spaces get (a logo the word list lacks) kept as it is. Greedy where no fit is in tolerance.
       // (a paragraph of one row that stays one, a heading's, a cell's, a caption's, keeps the page's own spaces)
-      const fits = later.length > 0 || pieces.reduce((n, q) => n + q.gap + q.n, w[3]) > right, sp = pdfSpace(img, right, f.size), seq = fits ? [...pieces, ...later.flatMap((r) => r.pieces)] : [];
+      const fits = !D && (later.length > 0 || pieces.reduce((n, q) => n + q.gap + q.n, w[3]) > right), sp = pdfSpace(img, right, f.size), seq = fits ? [...pieces, ...later.flatMap((r) => r.pieces)] : [];
       seq.forEach((q, j) => {
         // (a formula's own space keeps its math glue)
         if (!j || !(q.gap > 0) || q.mg) return;
@@ -13650,7 +13675,8 @@
       else if (flow.freed.length) { const L = later[flow.freed[0]], nimg = page(L.n[0]); pdfEchoPush(nimg, L.n[2] - 0.5, -flow.freed.length * skip); }
       // a centered row (a caption, `\centering`) that did not wrap stays centered: it moves by half its change, the words up to A redrawn from the page too
       const r0 = rows[0];
-      if (rows.length === 1 && hb && line.length && !verb) {
+      if (D) r0.x = Math.min(r0.x, D.l);
+      else if (rows.length === 1 && hb && line.length && !verb) {
         const end0 = Math.max(w[3], ...row.map((t) => t.w[3])), c = pdfCentered(hb, line) ? (Math.max(...r0.out.map((q) => q.x + q.n)) - end0) / 2 : 0;
         if (c) {
           for (const q of r0.out) q.x -= c;
@@ -13683,7 +13709,7 @@
     const img = page(w[0]), [pw, ph] = pageSize(img);
     c.page = w[0];
     // never the stand-in before a paragraph's first word: the word itself
-    c.word = w[5] || !para[0]?.w ? w : para[0].w;
+    c.word = w[5] || !para[0]?.w ? w : set?.word ?? para[0].w;
     img.parentElement.insertAdjacentHTML('beforeend', `<span class="pdf-caret" style="left:${cx / pw * 100}%;top:${w[2] / ph * 100}%;height:${(w[4] - w[2]) / ph * 100}%"></span>`);
     return true;
   }
@@ -15487,19 +15513,22 @@
     const r = await fetch(`${COMPILE}/render`, { method: 'POST', body: data }).catch(() => null);
     return r?.ok && /image/.test(r.headers.get('content-type') ?? '') ? URL.createObjectURL(await r.blob()) : null;
   }
-  /** The table or image dialog at `position` of the open file (`satex/dialog`, doc/site/dialogs.js). */
-  /** The table or image widget at `position`; `quiet` true says nothing when there is none, 'waited' (the run waited
-   * for is in) says so without waiting again.
-   * @param {any} position @param {boolean | 'waited'} [quiet] */
-  async function openDialog(position, quiet = false) {
+  /** The table or image widget at `position` of the open file (`satex/dialog`, doc/site/dialogs.js); `quiet` says
+   * nothing when there is none. `waited`: the text version whose run was waited for, `spot` the place kept meanwhile. */
+  async function openDialog(position, quiet = false, waited = -1, spot = editor.place(position)) {
     const target = uri();
-    const v = await lsp('satex/dialog', { textDocument: { uri: target }, position }).catch(() => null);
+    // a package's load still to be written above it moves the place, and would close the widget's edits out
+    await pdfLoadsDue;
+    const of = version, got = uri() === target && await lsp('satex/dialog', { textDocument: { uri: target }, position: spot.now() }).catch(() => null), v = of === version && got;
     if (!v) {
-      if (quiet === true) return;
+      if (quiet || uri() !== target) return spot.drop();
       // the server has no finished run of this text yet (a start, a restart, an edit): the widget opens once it has
-      if (!quiet && (running > 0 || act.phase || !(target in diagnostics))) { whenRun('Opening once the analysis is done…', () => openDialog(position, 'waited')); if (!running && !act.phase) analyze(); return; }
+      const due = runDue();
+      if (waited !== version && (due || !(target in diagnostics))) { whenRun('Opening once the analysis is done…', () => openDialog(null, false, version, spot)); if (!due) analyze(); return; }
+      spot.drop();
       return toast('No table or figure here: the analysis found none at this place');
     }
+    spot.drop();
     const was = textIn(editor.text(), v.range);
     let lastRoots = null;
     self.satexDialogs.open(v, {
@@ -15545,22 +15574,33 @@
         post({ type: 'project', dir: state.dir, files: { [rel]: bytes } });
         return !!await pdfWrite(target, { ...self.satexSnapshot.span(v.range, was, ''), package: { name: 'pgfplotstable' } }, body(rel.slice(dir.length)), { say: true });
       },
-      reopen: () => { afterRun = () => openDialog(v.range.start); analyze(); },
+      reopen: () => { nextRun(() => openDialog(v.range.start)); analyze(); },
       feedback: () => feedback(v.kind, v.range.start.line),
     });
   }
-  /** Called once with the next run's results of the open file. */
+  /** What waits for a run of the open file's text as it stands: that text's version (`at`), and `then`, called once
+   * with the run's results in. */
   let afterRun = null;
-  /** `then` after the open file's next run, `note` shown until it. While no run and no phase goes on for `ms`, none is
-   * coming (another file shown, a run cancelled): the wait ends and says so, never a note left up for good. A null
+  const nextRun = (then) => (afterRun = { at: synced === version ? sentVersions.get(uri()) ?? 0 : version, then });
+  /** Whether a run of the open file's text is still to come: due, queued, under way, or held back for its packages. */
+  const runDue = () => pendingRun() || awaited || !!loadingFor || !!pdfLoadsDue || !!act.phase;
+  /** A run of version `of` is in (null: none is to come): what waited for it goes on, never on an older text's. */
+  function ranIt(of = null) {
+    const w = afterRun;
+    if (!w || of !== null && of < w.at) return;
+    afterRun = null;
+    w.then();
+  }
+  /** `then` after the run of the open file's text as it stands, `note` shown until it. While none is due for `ms`, none
+   * is coming (another file shown, a run cancelled): the wait ends and says so, never a note left up for good. A null
    * `note` waits quietly. */
   function whenRun(note, then, ms = 4000) {
     if (note) toast(note, null);
     let timer = 0;
-    const mine = afterRun = () => { clearTimeout(timer); if (note) toast.off(note); then(); };
+    const mine = nextRun(() => { clearTimeout(timer); if (note) toast.off(note); then(); });
     const check = () => {
       if (afterRun !== mine) return;
-      if (running > 0 || act.phase) { timer = setTimeout(check, ms); return; }
+      if (runDue()) { timer = setTimeout(check, ms); return; }
       afterRun = null;
       if (note) toast('No analysis is running to wait for: ask again', 5000);
     };
@@ -16205,7 +16245,7 @@
     if (act.phase) act.ended = performance.now();
     // a phase that ends with no run to come (the command list, a package fetch): what waited for a run goes now,
     // a moment later, so a run's own results land first
-    if (act.phase && afterRun) { const then = afterRun; setTimeout(() => { if (afterRun === then && !running && !act.phase) { afterRun = null; then(); } }, 300); }
+    if (act.phase && afterRun) { const w = afterRun; setTimeout(() => { if (afterRun === w && !runDue()) ranIt(); }, 300); }
     act.phase = ''; act.text = ''; act.idleDue = false;
     delete status.dataset.busy;
     // a hover card answered while the worker was busy is asked again
@@ -16342,9 +16382,7 @@
       lensify();
       colorize();
       pdfColsAsk();
-      const then = afterRun;
-      afterRun = null;
-      then?.();
+      ranIt(p.version ?? null);
     }
     if (p.uri === uri()) prefetchCommands();
     loadCaches(); // the status bar's count, and the table if open
@@ -16389,7 +16427,7 @@
     // a mailed question's answer: no run's turn in the worker's order
     if (data.type === 'mail') for (const m of data.out) mailed(m);
     if (data.type === 'lsp') {
-      running -= order.shift() ? 1 : 0;
+      lspDone(data.req);
       // the run ended: a message here may start the next (`satex/refresh`), which must not hold back this one's findings
       const ended = running === 0;
       for (const m of data.out) {
@@ -16401,8 +16439,7 @@
             const since = underWay.get(p.key);
             if (since && since !== p.kept) { pending.delete(m.id); since.then(p.resolve, p.reject); continue; }
             if (p.key) underWay.set(p.key, p.kept);
-            order.push(false);
-            worker.postMessage({ type: 'lsp', message: p.again, sent: null });
+            lspSend(p.again, false, null);
             continue;
           }
           pending.delete(m.id);
@@ -16423,16 +16460,15 @@
       progressed(data);
     } else if (data.type === 'error' && data.of === 'lsp') {
       lspStatus.textContent = `language server failed: ${data.message.split('\n')[0]}`;
-      running -= order.shift() ? 1 : 0;
+      lspDone(data.req);
       for (const p of pending.values()) p.resolve(null);
       pending.clear();
       drainAnalysis();
       serverStopped(data.message.split('\n')[0], data.message);
     } else if (data.type === 'error') {
-      answer(REPLY[data.of])?.reject(new Error(data.message.split('\n')[0]));
-    } else {
-      answer(data.type)?.resolve(data);
-    }
+      // nobody waits for a file sent or a server started: said here
+      if (!calls.take(data)) toast(`The analyzer failed (${data.of}): ${data.message.split('\n')[0]}`, 6000);
+    } else calls.take(data);
   }
 
   /** A build file's bytes on file://, where fetch fails: build.py's `.js` copy sets them as base64. */
@@ -16544,7 +16580,7 @@
     busy: 'busy' in status.dataset, phase: act.phase, status: status.textContent, quiet: Math.round(performance.now() - act.changed), heard: Math.round(performance.now() - lastHeard),
     boot: !!boot.open, example: state.example, file: state.file, root: state.root, dir: state.dir, version, text: editor?.text() ?? null, cursor: editor?.cursor?.() ?? null,
     list: shownOf.get(list)?.slice(0, 2) ?? null, listStale: list.classList.contains('stale'), sent: sentVersions.get(uri()) ?? null,
-    shown: diagnosticVersions[uri()] ?? null, due: timer !== null || dirty, running, pending: pending.size, waiting: Object.keys(waiting), queued: analysisQueued, recovering,
+    shown: diagnosticVersions[uri()] ?? null, due: timer !== null || dirty, running, pending: pending.size, waiting: calls.owes(), queued: analysisQueued, recovering,
     texBreaks: { ...texBreakStats, ready: texReady }, pdf: pdf ? { dir: pdf.dir, root: pdf.root } : null, pdfOther: $('play-pdf').classList.contains('pdf-other'), pdfBusy, gap: maxGap, undimmed: [...shownOf].filter(([el, [t, , cls]]) => t !== uri() && !el.classList.contains(cls)).map(([el]) => el.id || el.className), loading: [...inFlight], held: held.length, recoveries, runs: act.run, step: act.steps.at(-1)?.label ?? '', since: Math.round(performance.now() - act.started),
   });
   /** chaos.mjs: the worker crashes (an error event) or hangs (goes silent). */

@@ -3,12 +3,12 @@
 // Writes results.md, results.json and a screenshot per failure into the run's own directory (default
 // target/e2e/<tier>-<time>/). Exit 1 on a failure that is not a known red (known-red.json).
 import { fork } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { browser, page } from './lib.mjs';
 import { ctx, KINDS, reseed } from './engine.mjs';
-import { guarded, soon } from './guard.mjs';
+import { guarded, keep, soon } from './guard.mjs';
 import { foot } from './kinds/foot.mjs';
 import { echo } from './kinds/echo.mjs';
 import { paper } from './kinds/paper.mjs';
@@ -186,7 +186,7 @@ if (URLS.length === 1) {
   await work(kids[0], alone);
   kids.forEach((k) => k.kill());
 }
-writeFileSync(TIMES, JSON.stringify({ ...times, ...Object.fromEntries([...runs].map(([n, rs]) => [n, Math.max(...rs.map((r) => r.ms))])) }));
+keep(TIMES, JSON.stringify({ ...times, ...Object.fromEntries([...runs].map(([n, rs]) => [n, Math.max(...rs.map((r) => r.ms))])) }));
 
 // per scenario over the rounds: a name that passed and failed is flaky
 const rows = picked.filter((sc) => runs.has(sc.name)).map((sc) => [sc.name, runs.get(sc.name)]).map(([name, rs]) => {
@@ -201,8 +201,8 @@ const md = [`# e2e ${tier} ${new Date().toISOString()} (${secs} s, ${repeat} rou
   `${count('pass')} pass · ${count('FAIL')} FAIL · ${count('FLAKY')} flaky · ${count('known-red')} known red · ${count('green-known')} known red now green`, '',
   '| scenario | area | result | s | failures | perf | shot |', '|---|---|---|---|---|---|---|',
   ...rows.map((r) => `| ${r.name} | ${r.area} | ${r.status} | ${(r.ms / 1000).toFixed(1)} | ${esc(r.fails.join('<br>').slice(0, 600))} | ${esc(r.perf.join('<br>').slice(0, 200))} | ${r.shot ? relative(OUT, r.shot) : ''} |`)].join('\n');
-writeFileSync(join(OUT, 'results.md'), md + '\n');
-writeFileSync(join(OUT, 'results.json'), JSON.stringify(rows, null, 1));
+keep(join(OUT, 'results.md'), md + '\n');
+keep(join(OUT, 'results.json'), JSON.stringify(rows, null, 1));
 console.log(`\n${count('pass')}/${rows.length} pass, ${count('FAIL')} fail, ${count('FLAKY')} flaky, ${count('known-red')} known red${count('green-known') ? `, ${count('green-known')} known red now green (remove from known-red.json)` : ''} · ${secs} s · ${join(OUT, 'results.md')}`);
 if (hung) console.log(`the run ended at ${hung}, which hung. Not run: ${picked.map((s) => s.name).filter((n) => !runs.has(n)).join(', ') || 'further rounds'}`);
 process.exit(count('FAIL') || count('FLAKY') ? 1 : 0);

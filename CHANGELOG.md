@@ -12,6 +12,10 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Time limit.** Lint rules share the run's `limits.seconds` instead of starting it again.
 - `fix` **Typing echo.** Text typed in the Typeset view shows once, and the caret keeps its place after a macro's text and when a build lands.
 - `fix` **Draw a figure.** A picture inserted before its package is fetched loads that package alone, and the figure editor opens.
+- `fix` **Display formulas.** A formula typed in the PDF stays centred on its row and no longer jumps when the build lands.
+- `fix` **Insert dialogs.** The figure, table and drawing editors open after an insert even while its package is still fetched.
+- `fix` **Lost answers.** An analyzer or TeX worker that stops or stays silent ends every request it owes with an error on the page.
+- `fix` **Two servers.** A second playground server on one site folder serves at once instead of waiting for the first one's TeX warm-up.
 - `feat` **Draw a figure.** Insert > Pictures > Draw a figure and the Figure button of the Draw dialog open the figure editor with the pen. [`f04ebea`](https://github.com/EagleoutIce/satex-analyzer/commit/f04ebea)
 - `fix` **No kernel builds.** A run in the browser never builds a kernel its bundle lacks and goes on with that kernel's commands unknown.
 - `fix` **Typing in the PDF.** Keys, paste, clicks and slide titles work in the PDF, which updates at least once a second. [`4760676`](https://github.com/EagleoutIce/satex-analyzer/commit/4760676) [`b78fbfd`](https://github.com/EagleoutIce/satex-analyzer/commit/b78fbfd) [`6733e99`](https://github.com/EagleoutIce/satex-analyzer/commit/6733e99) [`5baaa9c`](https://github.com/EagleoutIce/satex-analyzer/commit/5baaa9c) [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884) [`ae7a1fa`](https://github.com/EagleoutIce/satex-analyzer/commit/ae7a1fa) [`baf2c5d`](https://github.com/EagleoutIce/satex-analyzer/commit/baf2c5d)

@@ -582,7 +582,7 @@ if (typeof cjs === 'object' && cjs.exports) {
       },
     };
   };
-  /** Messages are answered in the order they came (the page pairs each reply with its request by that order):
+  /** Messages are handled in the order they came,
    * one at a time, except downloads, which the page sends one at a time itself. Two `lsp` messages after a
    * `reset` would otherwise each start a server of their own. */
   let serial = Promise.resolve();
@@ -605,6 +605,8 @@ if (typeof cjs === 'object' && cjs.exports) {
    * moves to cancel a run for a widget's request, and a widget's own question must still be answered. */
   const outdated = (data: Rec) => data.texts !== texts;
   const handle = async (data: Rec): Promise<void> => {
+    /** Ends the page's request `data`: its one answer carries its id (`satexCalls`, site.ts). */
+    const answer = (m: Rec) => self.postMessage({ ...m, req: data.req });
     try {
       if (data.type === 'init') {
         const given = data.given ?? {};
@@ -613,7 +615,7 @@ if (typeof cjs === 'object' && cjs.exports) {
         mailReply = (json) => self.postMessage({ type: 'mail', out: [JSON.parse(json)] });
         if (data.manifest.local) {
           engine = LocalEngine(data.base, (s) => self.postMessage({ type: 'status', ...s }), undefined, (m) => self.postMessage({ type: 'note', out: [m] }));
-          self.postMessage({ type: 'ready', ...(await engine!.init()) });
+          answer({ type: 'ready', ...(await engine!.init()) });
           return;
         }
         importScripts(given.js ? URL.createObjectURL(new Blob([given.js], { type: 'text/javascript' })) : data.base + data.manifest.js);
@@ -625,45 +627,47 @@ if (typeof cjs === 'object' && cjs.exports) {
           [last, phase] = [now, label];
           self.postMessage({ type: 'progress', label, loaded, total });
         }, typeof indexedDB === 'object' ? idb() : null, (s) => self.postMessage({ type: 'status', ...s }), (m) => self.postMessage({ type: 'note', out: [m] }));
-        self.postMessage({ type: 'ready', ...(await engine!.init(data.base, data.manifest, given)) });
+        answer({ type: 'ready', ...(await engine!.init(data.base, data.manifest, given)) });
       } else if (data.type === 'mail') {
         // the page's nudge: a request no run's pause took is answered now (no run holds the thread)
         const m = mailTake();
         if (m && engine) self.postMessage({ type: 'mail', out: await engine.lsp(JSON.parse(m)) });
       } else if (data.type === 'bundle') {
-        self.postMessage({ type: 'bundle', id: data.entry.id, ...(await engine!.bundle(data.base, data.entry, data.given)) });
+        answer({ type: 'bundle', id: data.entry.id, ...(await engine!.bundle(data.base, data.entry, data.given)) });
       } else if (data.type === 'bundles') {
-        self.postMessage({ type: 'bundle', ids: data.entries.map((e: Entry) => e.id), ...(await engine!.bundles(data.base, data.entries, data.given)) });
+        answer({ type: 'bundle', ids: data.entries.map((e: Entry) => e.id), ...(await engine!.bundles(data.base, data.entries, data.given)) });
       } else if (data.type === 'ahead') {
         await engine!.ahead(data.base, data.entries);
-        self.postMessage({ type: 'bundle' });
+        answer({ type: 'bundle' });
       } else if (data.type === 'project') {
         const changed = (await engine!.project(data.dir, data.files ?? {}, data.replace, data.removed)) as Record<string, string> | undefined;
         if (changed && Object.keys(changed).length) self.postMessage({ type: 'changed', files: changed });
+        answer({ type: 'done' });
       } else if (data.type === 'read') {
-        self.postMessage({ type: 'file', ...(await engine!.read(data.path)) });
+        answer({ type: 'file', ...(await engine!.read(data.path)) });
       } else if (data.type === 'reset') {
         await engine!.reset(data.args, data.cwd);
+        answer({ type: 'done' });
       } else if (data.type === 'run') {
         const encode = (t: string) => new TextEncoder().encode(t);
         const edits = Object.fromEntries(Object.entries(data.edits).map(([path, text]) => [path, encode(text as string)]));
-        self.postMessage({ type: 'result', ...(await engine!.run(data.args, edits, data.cwd)) });
+        answer({ type: 'result', ...(await engine!.run(data.args, edits, data.cwd)) });
       } else if (data.type === 'chaos') {
         chaos(data.how);
       } else if (data.type === 'caches') {
-        self.postMessage({ type: 'caches', entries: engine!.caches() });
+        answer({ type: 'caches', entries: engine!.caches() });
       } else if (data.type === 'uncache') {
         await engine!.uncache(data.paths);
-        self.postMessage({ type: 'caches', entries: engine!.caches() });
+        answer({ type: 'caches', entries: engine!.caches() });
       } else if (data.type === 'lsp' && outdated(data) && readOnly(data.message)) {
-        self.postMessage({ type: 'lsp', out: [{ jsonrpc: '2.0', id: data.message.id, result: null, dropped: true }] });
+        answer({ type: 'lsp', out: [{ jsonrpc: '2.0', id: data.message.id, result: null, dropped: true }] });
       } else if (data.type === 'lsp') {
         // the page's shared counter of texts sent: a run of fewer stops once a newer one came
         const flag = cancelFlag, sent = data.sent;
-        self.postMessage({ type: 'lsp', out: await engine!.lsp(data.message, flag && sent != null ? () => Atomics.load(flag, 0) > sent : undefined) });
+        answer({ type: 'lsp', out: await engine!.lsp(data.message, flag && sent != null ? () => Atomics.load(flag, 0) > sent : undefined) });
       }
     } catch (e) {
-      self.postMessage({ type: 'error', of: data.type, message: e instanceof Error ? `${e.message}\n${e.stack}` : String(e) });
+      answer({ type: 'error', of: data.type, message: e instanceof Error ? `${e.message}\n${e.stack}` : String(e) });
     }
   };
 }

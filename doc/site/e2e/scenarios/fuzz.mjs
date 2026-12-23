@@ -24,8 +24,8 @@ export default [
   // the playground audit of 2026-12-23 (pgaudit/browser2): typed echo and landed build kept on one text version
   { kind: 'fuzz', name: 'fz-ts-display-typed-once', doc: 'markup', view: 'ts', seq: ['c:word:0.514', 'w:xqkokoa'],
     steps: 'Typeset view; click in the display `\\[ a = b + c \\]`, type a word: the row shows it once, the caret after it (the paragraph preview of the edit and the caret\'s own splice both wrote it: `b+xqkokoaxqkokoac`)' },
-  { kind: 'fuzz', name: 'fz-pdf-display-typed', doc: 'markup', view: 'pdf', seq: ['c:word:0.514', 'w:xqkokoa'],
-    steps: 'PDF; type a word into the display formula: drawn on the caret\'s row, the caret at its last glyph (the oracle read a formula drawn glyph by glyph as no text: "wrong row")' },
+  { kind: 'fuzz', name: 'fz-pdf-display-typed', doc: 'markup', view: 'pdf', seq: ['c:word:0.514', 'w:xqkokoa', 'wait'],
+    steps: 'PDF; type a word into the display formula, wait: drawn on the caret\'s row, the caret at its last glyph, and still there once the build lands (the echo went on from the word before, right of a display TeX centres anew, and set its glyphs again below: 13 px) (the oracle read a formula drawn glyph by glyph as no text: "wrong row")' },
   { kind: 'fuzz', name: 'fz-land-after-call', doc: 'hello', view: 'ts', seq: ['c:word:0.014', 'k:Enter', 'v', 'c:word:0.091', 'w:xqkozud', 'wait'],
     steps: 'type a word right after `\\greet{world}`, wait: the caret stays at its end as the build lands (TeX sets `world!xqkozud` as one word, the caret went back to the end of "world!", 40 px)' },
   { kind: 'fuzz', name: 'fz-ts-macro-text-caret', doc: 'thesis', view: 'ts', seq: ['c:word:0.014', 'k:Enter'],

@@ -34,10 +34,15 @@ static SUPERSEDED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 
 /// Compiles every example once in the background, so the first Compile finds
 /// the native caches built: a stale cache costs a minute, a warm one seconds.
+/// One warm-up per site root: the caches it fills are shared, so a second server serves
+/// at once and leaves the folder to the first, whose lock ends with its process.
 pub fn warm(root: &Path, examples: &Path) {
     let (root, examples) = (root.to_path_buf(), examples.to_path_buf());
+    let _ = std::fs::create_dir_all(&root);
+    let Ok(Some(held)) = crate::cli::cache::background::try_lock(&root.join("warm.lock")) else { return };
     WARMING.store(true, std::sync::atomic::Ordering::Relaxed);
     std::thread::spawn(move || {
+        let _held = held;
         let dir = root.join("warm");
         let _ = std::fs::remove_dir_all(&dir);
         let copied = std::fs::create_dir_all(&dir).is_ok()
@@ -884,6 +889,23 @@ fn pagelabels(pdf: &Path) -> Value {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    /// Two servers of one site root warm in the same folder. Intuition: the second one emptied it under the
+    /// first and then waited minutes for the first one's build; it has nothing to do, the caches are shared.
+    #[test]
+    fn a_second_server_leaves_the_warm_up_to_the_first() {
+        let root = std::env::temp_dir().join(format!("satex-warm-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("warm")).unwrap();
+        std::fs::write(root.join("warm/a.tex"), "x").unwrap();
+        let first = crate::cli::cache::background::try_lock(&root.join("warm.lock")).unwrap();
+        assert!(first.is_some());
+        warm(&root, &root.join("none"));
+        assert!(!WARMING.load(Relaxed), "it says it is ready at once");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(root.join("warm/a.tex").exists(), "the first one's folder is untouched");
+        drop(first);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A page's key follows what it draws: its text, fonts and inherited size, never a linked page.
     /// Reading all fonts per page took a minute for 448 pages. The time bound is far above one read
     /// of each object and far below one per page.

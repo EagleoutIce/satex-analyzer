@@ -1,5 +1,10 @@
 // What ends a scenario early, so that no run waits for a page that will never answer: a stopped analyzer, a
 // crashed tab, and a limit on the scenario as a whole (a frozen page answers no command, and no command has a time limit).
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+/** Writes `file`, its folder made first: a run keeps files in folders no build made. */
+export const keep = (file, text) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); };
 
 /** `p`'s value, or undefined once `ms` passed: for what asks a page that may be frozen. */
 export const soon = (p, ms = 15000) => Promise.race([Promise.resolve(p).catch(() => undefined), new Promise((ok) => setTimeout(ok, ms))]);
