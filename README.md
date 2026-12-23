@@ -49,11 +49,11 @@ $ satex --version
 satex 0.2.10
 https://github.com/EagleoutIce/satex-analyzer
 
-plugins: 49 in 11 kinds
+plugins: 50 in 11 kinds
   provider            3  texlive, miktex, tectonic
   platform            3  linux, macos, windows
   engine              4  tex, pdftex, luatex, xetex
-  kernel              4  latex2e, plain, context, none
+  kernel              5  latex2e, plain, amstex, context, none
   output              4  pdf, dvi, ps, html
   build system        5  latexmk, make, tectonic, arara, l3build
   tools               7  biber, bibtex, makeindex, xindy, makeglossaries, dvips, ps2pdf
@@ -327,9 +327,9 @@ The kernel and the packages are interpreted once and cached. `satex cache build`
 ```text
 $ satex cache
 cache ~/.cache/satex
-  kernel     pdftex-2025 cached (9.0 MiB), xetex-2025 cached (24.6 MiB)
-  size       2.0 GiB in 991 files, 63 documents · limits.cache_size: 2.0 GiB
-  packages   192 stored, 263.7 MiB
+  kernel     pdftex-2025 cached (9.0 MiB)
+  size       51.8 MiB in 85 files, 1 documents · limits.cache_size: 2.0 GiB
+  packages   34 stored, 13.5 MiB
 … 2 more lines omitted
 ```
 

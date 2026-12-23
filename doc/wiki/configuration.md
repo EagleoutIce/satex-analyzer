@@ -83,6 +83,16 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 </details>
 
+<details><summary><code>archive</code> what a package given as an archive may unpack to (`satex lint pkg.zip`)</summary>
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `archive.max_file` | `"128.0 MiB"` | most bytes one file of an archive may have |
+| `archive.max_files` | `20000` | most files an archive may hold |
+| `archive.max_size` | `"512.0 MiB"` | most bytes all files of an archive may have together once unpacked. A larger one is refused |
+
+</details>
+
 <details><summary><code>bib</code> the bibliography as the build makes it</summary>
 
 | Setting | Default | What it does |
@@ -368,6 +378,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `load.packages` | `true` | read the packages \usepackage loads. Off, their commands look undefined |
 | `load.product` | `""` | the file docstrip makes of a .dtx that the run reads: one a batch file beside it generates, or the .dtx itself when it unpacks itself. Empty reads the .dtx as written, as latex typesets its documentation |
 | `load.skip` | `[]` | packages to leave unread, their commands then look undefined |
+| `load.unpack` | `[]` | docstrip batch files (.ins) whose products the run may read. A package given as an archive or folder sets them to the ones it ships |
 
 </details>
 
@@ -588,7 +599,7 @@ A plugin picks a default from the machine, the installation and the build files.
 | provider | `texlive`, `miktex`, `tectonic` | the locator on `PATH` (`kpsewhich`, `tectonic`), else well-known install paths. `texmf.kpsewhich: false` and `texmf.fallback: false` make the machine look TeX-less (`no-format`, `initex`). |
 | platform | `linux`, `macos`, `windows` | the build target |
 | engine | `tex`, `pdftex`, `luatex`, or `xetex` | `latexmkrc` (`$pdf_mode`), `% !TeX program` |
-| kernel | `latex2e`, `plain`, `context`, or `none` | ConTeXt from `% !TeX program = context`, or where a line starts with `\starttext`, `\usemodule` or a project file's `\startproduct`, `\startcomponent`, … before any `\documentclass`. Else `latex2e` where the code names `\documentclass`, `\documentstyle` or `\begin{document}`, `plain` where it ends with `\bye` or TeX's own `\end` (no environment's name) or inputs `plain`, `eplain` or `texinfo`: the main file first, then the project files it `\input`s. A job that names none is read with `latex2e`, the assumption `kernel-assumed` |
+| kernel | `latex2e`, `plain`, `amstex`, `context`, or `none` | ConTeXt from `% !TeX program = context`, or where a line starts with `\starttext`, `\usemodule` or a project file's `\startproduct`, `\startcomponent`, … before any `\documentclass`. `amstex` from `% !TeX program = amstex` or where the code inputs `amstex`, read from `amstex.ini` (plain TeX with AMS-TeX). Else `latex2e` where the code names `\documentclass`, `\documentstyle` or `\begin{document}`, `plain` where it ends with `\bye` or TeX's own `\end` (no environment's name) or inputs `plain`, `eplain` or `texinfo`: the main file first, then the project files it `\input`s. A job that names none is read with `latex2e`, the assumption `kernel-assumed` |
 | output | `pdf`, `dvi`, `ps`, or `html` | `$pdf_mode`, decides what `\includegraphics` resolves to |
 | build system | `latexmk`, `make`, `tectonic`, or `arara` | the build file beside the document |
 | tools | `biber`, `bibtex`, `makeindex`, `xindy`, `makeglossaries`, … | the commands the document uses (`plugins.tools`) |
@@ -597,7 +608,7 @@ A plugin picks a default from the machine, the installation and the build files.
 | docs | the packages' own manuals | `plugins.docs`: what a command does, for hovers |
 | discovery | root candidates, own classes and packages, build files, bibliographies | a scan like git's (`.gitignore` respected) |
 
-- **Engines.** TeX, e-TeX and pdfTeX are modelled in full. LuaTeX and XeTeX are **experimental**: every primitive is known, but their effects are not modelled. ConTeXt is **experimental** too: its kernel is not interpreted. Nothing is reported about such a document's text or commands, and every run of it ends as incomplete (`context-kernel`). `satex compile` builds it with `context`.
+- **Engines.** TeX, e-TeX and pdfTeX are modelled in full. LuaTeX and XeTeX are **experimental**: every primitive is known, but their effects are not modelled. ConTeXt is **experimental** too: its kernel is not interpreted. Nothing is reported about such a document's commands, and every run of it ends as incomplete (`context-kernel`). The run starts under ConTeXt's own catcodes (`\ctxcatcodes`), so `{…}` groups and `_`, `^` and `&` are ordinary characters, and every name may be the kernel's: a command is unknown, never undefined, and `\ifdefined` on it keeps both arms. A buffer (`\startbuffer`), an overlay (`\defineoverlay`) and a layer (`\setlayer`) are such commands. The text in a layer's or overlay's braces is read as text. What a buffer stores and where `\getbuffer` sets it needs ConTeXt's Lua layer, which is not run. `satex compile` builds it with `context`.
 - **Lua.** `\directlua`/`\latelua` are read as strings, not run. Literal `require`/`dofile` are dependencies, and unconditional `tex.print` of literals is read back in. Anything else is a `lua-output` gap. Catcode tables and `\luaescapestring` are interpreted, so `ltluatex`, `luacode` and expl3's Lua bridge run from source.
 - **l3build.** A `build.lua` runs in a sandboxed `texlua` (else its plain assignments are read). Its source dirs are searched, `.ins`/`.dtx` pairs read through docstrip, and `typesetexe`/`stdengine` pick the engine. `l3build:` in `satex.yaml` says which build files to look for (`files`), which `--config` files to read after it (`config`), and overrides the `module`, the test patterns (`tests`) and the check engines (`engines`). `checks: true` analyzes the regression tests as documents too. A build file that runs longer than `seconds` is stopped, and only its plain assignments are read. Empty values keep what the bundle says.
 - **depp.** Every file read maps to its TeX Live package by TDS path. With depp loaded or its file present, `missing-dependency` and `unused-dependency` compare against it. Rules: `depp.rules`, `depp.renames`, `depp.file`.
@@ -771,6 +782,14 @@ A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) list
 `texlive.private` (default `false`): Check internal names too (`\@…`, `\__…`).
 
 `texlive.clash_files` (default `3`): How many other definers a `texlive-name-clash` finding names, most loaded first.
+
+## Packages as shipped
+
+`satex lint PKG` (or `-f PKG` with any command) takes a package as CTAN or GitHub ships it: a folder, a `.zip`, a `.tar` (plain, `.gz`, `.xz` or `.bz2`) or a single `.dtx`, `.ins`, `.sty` or `.cls`. The kind comes from the first bytes, not the name. An archive is unpacked once, into a folder named by its SHA-256 under the cache folder, and later runs reuse it. An entry with an absolute path, a `..` or a drive refuses the whole archive, and links are never made.
+
+A package is analyzed as itself. `lint` checks each documented source (with each file docstrip makes of it and its documentation), each `.sty` or `.cls` no batch file writes, and each document in it. Any other command, such as `satex query compat -f pkg.tar.gz` (a query takes the input by `-f` only), takes the first of them. The `.ins` files run in the engine (`load.unpack`), so a package with no `.sty` yet has the one docstrip writes, and its folders stand on the search path ahead of the distribution: `\usepackage{pkg}` loads this version. What the run cannot decide of a generated file stays unknown.
+
+`archive:` bounds what unpacks: `max_size` (all files together, which also stops a compression bomb), `max_files` and `max_file`.
 
 ## Search paths
 
