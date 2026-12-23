@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fixed::{HashMap, HashSet};
 
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Exports {
@@ -646,23 +646,31 @@ fn scan(text: &str, definers: &HashSet<&str>) -> (Vec<String>, Vec<String>, Vec<
     (defined, loaded, mentioned)
 }
 
+/// The kinds of names a pgf or TikZ library declares besides macros, as [`declared`] records them.
+pub const DECLARED: [&str; 3] = ["arrow", "shape", "key"];
+
 /// The names a pgf or TikZ library declares besides macros: arrow tips (`\pgfdeclarearrow{name = Kite, …}`),
-/// shapes (`\pgfdeclareshape{x}`) and keys (`kite/.style`), each as the word an error names.
+/// shapes (`\pgfdeclareshape{x}`) and keys (`/pgf/text mark/as node/.style`), each by its kind and the word an
+/// error names (`arrow:Kite`, `key:as node`: a key path's last part). Never the bare word: it shares the names of
+/// macros, and the key `as node` made pgflibraryplotmarks the provider of tikz's `\node`.
 fn declared(text: &str) -> Vec<String> {
     static FORMS: std::sync::LazyLock<[regex::Regex; 3]> = std::sync::LazyLock::new(|| {
         [
             regex::Regex::new(r"\\pgfdeclarearrow\s*\{\s*name\s*=\s*([^,}]+?)\s*[,}]").expect("arrow regex"),
             regex::Regex::new(r"\\pgfdeclareshape\s*\{([^}]+)\}").expect("shape regex"),
-            regex::Regex::new(r"(?m)(?:^|[{,\s])([A-Za-z][\w -]*?)/\.(?:style|code|tip|pic|append style)\b")
+            // a key's whole path, from the start of its line, a brace or a comma, up to its handler
+            regex::Regex::new(r"(?m)(?:^|[{,])\s*(/?[A-Za-z][\w /-]*?)/\.(?:style|code|tip|pic|append style)\b")
                 .expect("key regex"),
         ]
     });
-    // each by its word, and by its kind and word (`arrow:Kite`) for completion to list a kind's
     FORMS
         .iter()
-        .zip(["arrow", "shape", "key"])
+        .zip(DECLARED)
         .flat_map(|(re, kind)| {
-            re.captures_iter(text).flat_map(move |c| [c[1].trim().to_string(), format!("{kind}:{}", c[1].trim())])
+            re.captures_iter(text).filter_map(move |c| {
+                let word = c[1].rsplit('/').next().unwrap_or_default().trim();
+                (!word.is_empty()).then(|| format!("{kind}:{word}"))
+            })
         })
         .collect()
 }
@@ -767,6 +775,17 @@ mod tests {
         assert_eq!((files(), written.len()), (written, 2), "both stay, none is written again");
         assert!(again.defines.contains_key("b") && !again.defines.contains_key("a"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Intuition: a library's keys, shapes and arrow tips are no macros. Pins pgflibraryplotmarks' key
+    /// `/pgf/text mark/as node/.style` indexed as the name `node`, so Insert ▸ Draw a figure loaded it beside tikz
+    /// for `\\node` and the picture broke.
+    #[test]
+    fn declared_names_keep_their_kind_and_whole_key() {
+        let text = "\\pgfkeys{\n  /pgf/text mark/as node/.style={x},%\n  every mark/.append style={y}}\n\\tikzset{kite/.style={}}\n\\pgfdeclareshape{cloud}\\pgfdeclarearrow{name = Kite, x}";
+        let mut found = super::declared(text);
+        found.sort();
+        assert_eq!(found, ["arrow:Kite", "key:as node", "key:every mark", "key:kite", "shape:cloud"]);
     }
 
     #[test]

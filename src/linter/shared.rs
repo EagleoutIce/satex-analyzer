@@ -879,7 +879,10 @@ pub fn providing_library(analysis: &Analysis, name: &str) -> Option<String> {
     let usable = |load: &String| {
         load_parts(load).and_then(|(cmd, _)| analysis.interner.lookup(cmd)).is_some_and(|s| analysis.env.is_defined(s))
     };
-    let mut providers = exports(analysis)?.providers(&[name.to_string()]).into_iter();
+    let exports = exports(analysis)?;
+    // by its kind: a key `as node` is no macro `\\node`
+    let kinded = crate::caches::exports::DECLARED.map(|kind| format!("{kind}:{name}"));
+    let mut providers = kinded.iter().flat_map(|n| exports.providers(std::slice::from_ref(n)));
     providers.find_map(|(file, _)| library_load(&file, tikz).filter(usable))
 }
 
