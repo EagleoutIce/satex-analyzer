@@ -54,7 +54,7 @@ Source: [ChkTeX 1.7.9 manual, § 8](https://www.nongnu.org/chktex/).
 | 38 | You should not use punctuation in front of/after quotes. | on | [`quote-punctuation`](Lints#quote-punctuation) | yes |
 | 39 | Double space found. | on | [`double-space`](Lints#double-space) | yes |
 | 40 | You should put punctuation outside inner/inside display math mode. | on | [`math-punctuation`](Lints#math-punctuation) | yes |
-| 41 | You ought to not use primitive TeX in LaTeX code. | off | [`primitive-tex-command`](Lints#primitive-tex-command) | yes, off for package/class/literate |
+| 41 | You ought to not use primitive TeX in LaTeX code. | off | [`primitive-tex-command`](Lints#primitive-tex-command) | yes, off for package/class/literate/test |
 | 42 | You should remove spaces in front of a command. | on | [`space-before-command`](Lints#space-before-command) | yes |
 | 43 | A command is normally not followed by this character. | on | [`delimiter-not-followed`](Lints#delimiter-not-followed) | yes |
 | 44 | User regex matched. | on | [`user-pattern`](Lints#user-pattern) | yes, off for package/class/literate |

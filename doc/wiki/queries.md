@@ -14,9 +14,12 @@ This page is the reference for the queries. A query prints facts one run of the 
 - [definitions](#definitions): every macro, environment and register the document or its packages define
 - [letters](#letters): where a punctuation character becomes a letter or stops being one: what names are typeable where (since 0.2.6)
 - [options](#options): the keys an environment or command's optional argument accepts
-- [pgfkeys](#pgfkeys): pgfkeys defined at the end of the run and what each does
+- [pgfkeys](#pgfkeys): every key defined at the end of the run (pgfkeys, l3keys, keyval) and what each does
 - [exports](#exports): the names installed packages define, each with the package or library to load (since 0.2.5)
 - [library](#library): every installed name and the run's keys, with their documentation (since 0.2.10)
+- [scope](#scope): the control sequences visible at `--at` for completion (since 0.2.11)
+- [explain](#explain): what each named control sequence means and where it comes from (since 0.2.11)
+- [controls](#controls): everything a switch, option or conditional governs, or without a name the ones in effect (since 0.2.11)
 
 **[What the run did](#what-the-run-did)**
 
@@ -28,6 +31,7 @@ This page is the reference for the queries. A query prints facts one run of the 
 - [catcodes](#catcodes): explicit \catcode assignments the document makes
 - [occurrences](#occurrences): package banners, passed options and other one-off events
 - [produces](#produces): where a given text can come from, expanded or not
+- [tokens](#tokens): the token stream the mouth produces, before anything is expanded (since 0.2.11)
 
 **[Files and setup](#files-and-setup)**
 
@@ -36,34 +40,16 @@ This page is the reference for the queries. A query prints facts one run of the 
 - [dependency-graph](#dependency-graph): the dependency graph between files and packages as records
 - [project](#project): document class, engine and build settings detected or assumed
 - [distribution](#distribution): the detected TeX installation, version and searched trees
+- [compat](#compat): per TeX Live release (`--texlive`), whether it has each command, package, option and package date the document uses: `ok`, `no` or `?` (since 0.2.11)
+- [summary](#summary): what the document and every file it loads contribute (since 0.2.11)
+- [updates](#updates): whether each loaded package is its newest release (since 0.2.11)
+- [clones](#clones): code that stands in more than one package (since 0.2.11)
+- [tlver](#tlver): which TeX Live releases ship each named control sequence, package or file, from the version database (since 0.2.11)
 
 **[The typeset result](#the-typeset-result)**
 
 - [typeset](#typeset): the text the document typesets, one row per paragraph (since 0.2.0)
 - [previews](#previews): arrow tips and patterns the run declared, drawn by TeX (since 0.2.0)
-
-**[Files and setup](#files-and-setup)**
-
-- [compat](#compat): per TeX Live release (`--texlive`), whether it has each command, package, option and package date the document uses: `ok`, `no` or `?` (since 0.2.11)
-- [summary](#summary): what the document and every file it loads contribute (since 0.2.11)
-
-**[Names](#names)**
-
-- [scope](#scope): the control sequences visible at `--at` for completion (since 0.2.11)
-- [explain](#explain): what each named control sequence means and where it comes from (since 0.2.11)
-- [controls](#controls): everything a switch, option or conditional governs, or without a name the ones in effect (since 0.2.11)
-
-**[What the run did](#what-the-run-did)**
-
-- [tokens](#tokens): the token stream the mouth produces, before anything is expanded (since 0.2.11)
-
-**[Files and setup](#files-and-setup)**
-
-- [updates](#updates): whether each loaded package is its newest release (since 0.2.11)
-- [clones](#clones): code that stands in more than one package (since 0.2.11)
-
-**[The typeset result](#the-typeset-result)**
-
 - [tagging](#tagging): PDF tagging: whether it is on, the standard, language, title and each package's status (since 0.2.5)
 
 **[What SaTeX itself decided](#what-satex-itself-decided)**
@@ -112,7 +98,7 @@ The token stream the mouth produces under the LaTeX category codes, before anyth
 
 ### options
 
-`--for NAME` lists the keys an environment's or command's optional argument accepts. SaTeX follows what the command's code calls until it reaches a key-setting call (keyval, xkeyval, pgfkeys, l3keys, or a package's own copy such as enumitem's) and lists the keys of the family it used. An optional argument that takes no keys (enumerate's label template) is reported as `positional`.
+`--for NAME` lists the keys an environment's or command's optional argument accepts. SaTeX follows what the command's code calls until it reaches a key-setting call (keyval, xkeyval, pgfkeys, l3keys, or a package's own copy such as enumitem's) and lists the keys of the family it used, with their `choices` where the code picks among values. Internal keys (with `@`) are left out. An optional argument that takes no keys (enumerate's label template) is reported as `positional`.
 
 This needs call arguments recorded (`record_arguments`). `satex query options` and an `options` entry in a [request](#json-requests) turn that on. So does a `trace` entry.
 
@@ -126,17 +112,17 @@ positional  \mybanner  takes an optional argument (\mybanner[plain]) not read th
 
 ### pgfkeys
 
-The pgfkeys keys defined at the end of the run and what each does (`initial`, `code`, `code args`, `is family`, `is choice`, `is if`). `--prefix PATH` narrows to one path, e.g. `/tikz/pingu`.
+Every key defined at the end of the run, whichever system stores it (`dialect`: `pgfkeys`, `l3keys`, or `keyval` for `\define@key`, kvoptions and xkeyval, as `family/key`), and what each does (`initial`, `code`, `code args`, `style`, `is family`, `is choice`, `is if`, l3keys' `choice`). A choice lists its values in `choices` (the values' own rows carry `value_of`), `argument` says when a key needs a value (`required`) or takes none (`forbidden`), `defined` is the line that declared it, `package` the package whose load did, `may` that it was defined on undecided paths only, and `internal` that no key list can set it (a part with `@` or `__`, a handler such as `.unknown`). `--prefix PATH` narrows to one path, e.g. `/tikz/pingu`, `siunitx/round-mode` or `Hyp/`.
 
 ```text
 $ satex query pgfkeys -f samples/keys.tex
-kind       key                       value                     default                   detail    file      
-is family  /demo                     \edef \pgfkeysdefaultpa…                                      keys.tex  @ keys.tex:5:1
-style      /demo/color               \pgfkeysalso {fill=#1, …  red                                 keys.tex  @ keys.tex:5:1
-is if      /demo/draft               \pgfkeys@handle@boolean…  true                                keys.tex  @ keys.tex:5:1
-initial    /demo/family              /demo                                                         keys.tex  @ keys.tex:5:1
-code args  /demo/label               \def \demolabel {#1: #2}                                      keys.tex  @ keys.tex:5:1
-… 1929 more lines omitted
+kind       key                       value                     default                   detail    file            
+is family  /demo                     \edef \pgfkeysdefaultpa…                                      keys.tex        @ keys.tex:5:1
+style      /demo/color               \pgfkeysalso {fill=#1, …  red                                 keys.tex        @ keys.tex:5:1
+is if      /demo/draft               \pgfkeys@handle@boolean…  true                                keys.tex        @ keys.tex:5:1
+initial    /demo/family              /demo                                                         keys.tex        @ keys.tex:5:1
+code args  /demo/label               \def \demolabel {#1: #2}                                      keys.tex        @ keys.tex:5:1
+… 2083 more lines omitted
 ```
 
 ### exports
@@ -379,6 +365,10 @@ Code that stands in more than one package. Its paths are arguments: `satex query
 
 One row per use the document makes of a command, package, option or package date, with one field per TeX Live release: `ok`, `no`, or `?` where the [version database](tlver.md) cannot say. The releases are `texlive: {min, max, years}` of `satex.yaml` or `--texlive 2019..2026`. Narrow the rows with the filter: `--filter '2019=no'` lists what TeX Live 2019 lacks. The query needs the database (`satex cache tlver fetch`) and fails without one. It does not set an exit status: the `texlive-compat` lint rule fails a build.
 
+### tlver
+
+Which TeX Live releases ship each name given: a control sequence (`\NewDocumentCommand`), a package or a file (`tikz.sty`). One row per name and file that defines it, with one field per release of the [version database](tlver.md): `ok`, `no`, or `?` where it cannot say. Its names are arguments: `satex query tlver '\NewDocumentCommand' tikz.sty`. The query needs the database (`satex cache tlver fetch`) and fails without one.
+
 ### dependencies
 
 The files, packages and classes the document reads, and what loaded each. Lua modules loaded by `\directlua` chunks appear with kind `lua`. `texlive` names each file's TeX Live package (see [configuration](configuration.md#plugins)).
@@ -405,8 +395,8 @@ macro-call           \documentclass                                             
 variable-definition  \pkgcls@targetdate                                            paper.tex  @ paper.tex:1:1
 use                  @                                                             paper.tex  @ paper.tex:1:1
 use                  11pt                                                          paper.tex  @ paper.tex:1:1
-macro-call           \value                                                        paper.tex  @ paper.tex:0:1
-… 529 more lines omitted
+macro-call           \par                                                          paper.tex  @ paper.tex:2:1
+… 528 more lines omitted
 ```
 
 ### project
@@ -501,8 +491,6 @@ Lists the places the run could not interpret, grouped by cause. Widened recursio
 
 ```text
 $ satex query gaps -f doc/src/wiki/challenges/06-unknown.tex
-severity     code                    count  message                        file            
-unsupported  unbalanced-conditional  1      end of 06-unknown.tex occurr…  06-unknown.tex  @ 06-unknown.tex:0:1
 ```
 
 ### plugins
@@ -515,7 +503,7 @@ kind              name                                                          
 provider          texlive (TeX 3.141592653 (TeX Live 2026))                                          detected           
 platform          linux                                                                              this machine       
 engine            pdflatex (pdftex primitives)                                                       build configurat…  
-kernel            latex2e                                                                            default            
+kernel            latex2e                                                                            read from the so…  
 output            pdf                                                                                build configurat…  
 … 4 more lines omitted
 ```
@@ -658,15 +646,17 @@ The scratch document is the root's preamble as written, the body definitions the
 
 # Controls
 
-`satex query controls NAME…` shows what a switch, package option or conditional governs. With several names, the `for` column says which. Without a name it lists the switches and options in effect (`--all` includes the kernel's and packages'). That analyzes the document's own switches as undecided and is slower. The kernel's and the packages' switches keep their values.
+`satex query controls NAME…` shows what a switch, package option or conditional governs. With several names, the `for` column says which. Without a name it lists the switches in effect, the options each load passed (`given at load`: a later `\KOMAoptions` or `\hypersetup` can change them) and the options each package offers (`--all` includes the kernel's and packages'). That analyzes the document's own switches as undecided and is slower. The kernel's and the packages' switches keep their values.
 
 ```text
 $ satex query controls my@draft my@wide -f samples/mypackage.sty
-tag    name         for       means                              detail    file           
-use    \newcommand  my@draft  \ifmy@draft, the switch `\newif`…  \ifmy@d…  mypackage.sty  @ mypackage.sty:29:3
-macro  \mymode      my@draft  \ifmy@draft, the switch `\newif`…  \ifmy@d…  mypackage.sty  @ mypackage.sty:29:15
-use    \newcommand  my@draft  \ifmy@draft, the switch `\newif`…  \ifmy@d…  mypackage.sty  @ mypackage.sty:31:3
-macro  \mymode      my@draft  \ifmy@draft, the switch `\newif`…  \ifmy@d…  mypackage.sty  @ mypackage.sty:31:15
+tag     name         for       means                     value  governs  detail    file           
+switch  \ifmy@draft  my@draft                            false  6                  mypackage.sty  @ mypackage.sty:6:7
+switch  \ifmy@wide   my@wide                             false  0                  mypackage.sty  @ mypackage.sty:7:7
+use     \newcommand  my@draft  \ifmy@draft, the switch…                  \ifmy@d…  mypackage.sty  @ mypackage.sty:29:3
+macro   \mymode      my@draft  \ifmy@draft, the switch…                  \ifmy@d…  mypackage.sty  @ mypackage.sty:29:15
+use     \newcommand  my@draft  \ifmy@draft, the switch…                  \ifmy@d…  mypackage.sty  @ mypackage.sty:31:3
+macro   \mymode      my@draft  \ifmy@draft, the switch…                  \ifmy@d…  mypackage.sty  @ mypackage.sty:31:15
 ```
 
 # JSON requests
@@ -722,5 +712,5 @@ $ satex query --request doc/src/wiki/request-example.json
         "effective": "\\mybox{1}",
         "file": "mypackage.sty",
         "line": 21,
-… 30 more lines omitted
+… 43 more lines omitted
 ```

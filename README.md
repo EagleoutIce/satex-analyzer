@@ -235,7 +235,7 @@ paper.tex
   engine pdflatex (build configuration)
   provider texlive (TeX 3.141592653 (TeX Live 2026)) (detected)
   platform linux (this machine)
-  kernel latex2e (default)
+  kernel latex2e (read from the source)
 … 28 more lines omitted
 ```
 
@@ -250,11 +250,11 @@ The `controls` command shows the switches and options a package or class defines
 
 ```text
 $ satex query controls -f samples/paper.tex
-tag     name       count  value                                  governs  file           
-option  article           11pt                                            paper.tex      @ paper.tex:1:1
-switch  \ifdraft          false                                  292      paper.tex      @ paper.tex:3:7
-offers  amsmath    15     alignedleftspaceno, alignedleftspace…           amsmath.sty    @ amsmath.sty:45:16
-… 9 more lines omitted
+tag     name            count  value                     governs  detail    file           
+option  article                11pt                               given a…  paper.tex      @ paper.tex:1:1
+switch  \ifdraft               false                     292                paper.tex      @ paper.tex:3:7
+offers  hyperref        169    CJKbookmarks, UKenglish…                     paper.tex      @ paper.tex:6:1
+… 14 more lines omitted
 ```
 
 </details>
@@ -328,9 +328,9 @@ The kernel and the packages are interpreted once and cached. `satex cache build`
 $ satex cache
 cache ~/.cache/satex
   kernel     pdftex-2025 cached (9.0 MiB), xetex-2025 cached (24.6 MiB)
-  packages   72 stored, 101.8 MiB
-  prepare    30 packages: microtype, cleveref, zref-clever, savetrees, tabularray, xurl, … +24
-… 1 more line omitted
+  size       2.0 GiB in 945 files, 41 documents · limits.cache_size: 2.0 GiB
+  packages   172 stored, 196.8 MiB
+… 2 more lines omitted
 ```
 
 </details>
@@ -363,9 +363,12 @@ name              about
 definitions       every macro, environment and register the document or its packages define                             
 letters           where a punctuation character becomes a letter or stops being one: what names are typeable where      
 options           the keys an environment or command's optional argument accepts                                        
-pgfkeys           pgfkeys defined at the end of the run and what each does                                              
+pgfkeys           every key defined at the end of the run (pgfkeys, l3keys, keyval) and what each does                  
 exports           the names installed packages define, each with the package or library to load                         
 library           every installed name and the run's keys, with their documentation                                     
+scope             the control sequences visible at `--at` for completion                                                
+explain           what each named control sequence means and where it comes from                                        
+controls          everything a switch, option or conditional governs, or without a name the ones in effect              
 trace             every step: macro expansions, primitives run, changes made (only with `trace: true`, or use `satex …  
 expansions        how often each macro was expanded during the run                                                      
 calls             which control sequences each macro's body invokes                                                     
@@ -374,11 +377,17 @@ side-effects      definitions and assignments a macro makes when called
 catcodes          explicit \catcode assignments the document makes                                                      
 occurrences       package banners, passed options and other one-off events                                              
 produces          where a given text can come from, expanded or not                                                     
+tokens            the token stream the mouth produces, before anything is expanded                                      
 files             every file read, in the order it was opened                                                           
 dependencies      files, packages and classes read, and what loaded each                                                
 dependency-graph  the dependency graph between files and packages as records                                            
 project           document class, engine and build settings detected or assumed                                         
 distribution      the detected TeX installation, version and searched trees                                             
+compat            per TeX Live release (`--texlive`), whether it has each command, package, option and package date t…  
+summary           what the document and every file it loads contribute                                                  
+updates           whether each loaded package is its newest release                                                     
+clones            code that stands in more than one package                                                             
+tlver             which TeX Live releases ship each named control sequence, package or file, from the version database  
 typeset           the text the document typesets, one row per paragraph                                                 
 previews          arrow tips and patterns the run declared, drawn by TeX                                                
 tagging           PDF tagging: whether it is on, the standard, language, title and each package's status                

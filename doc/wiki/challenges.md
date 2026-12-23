@@ -69,8 +69,8 @@ $foo
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>bar</code></p>
-<p><img class="page" src="img/page-01-catcode.svg" width="43" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>bar</code></p>
+<figure class="page"><img class="ink" src="img/page-01-catcode.svg" width="43" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -78,7 +78,7 @@ $foo
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 01-catcode.tex --set limits.seconds=60
@@ -112,8 +112,8 @@ Macros take token lists, build names with `\csname`, extend themselves (`\g@addt
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>AB, first, AB, macro:-&gt;AB</code></p>
-<p><img class="page" src="img/page-02-code-is-data.svg" width="205" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>AB, first, AB, macro:-&gt;AB</code></p>
+<figure class="page"><img class="ink" src="img/page-02-code-is-data.svg" width="205" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -121,7 +121,7 @@ Macros take token lists, build names with `\csname`, extend themselves (`\g@addt
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 02-code-is-data.tex --set limits.seconds=60
@@ -157,8 +157,8 @@ assumption  clock-assumed
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>[a][b][c]</code></p>
-<p><img class="page" src="img/page-r4-self-modifying.svg" width="69" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>[a][b][c]</code></p>
+<figure class="page"><img class="ink" src="img/page-r4-self-modifying.svg" width="69" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -166,7 +166,7 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f r4-self-modifying.tex --set limits.seconds=60
@@ -204,8 +204,8 @@ Many macros also push their own end markers into the stream, or use `\aftergroup
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>(a) (none)b [everything up to the dot] after</code></p>
-<p><img class="page" src="img/page-03-arguments.svg" width="322" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>(a) (none)b [everything up to the dot] after</code></p>
+<figure class="page"><img class="ink" src="img/page-03-arguments.svg" width="322" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -213,7 +213,7 @@ Many macros also push their own end markers into the stream, or use `\aftergroup
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 03-arguments.tex --set limits.seconds=60
@@ -248,15 +248,15 @@ assumption  clock-assumed
 \end{document}
 ```
 
-<p>= SaTeX lists exactly the texts pdflatex typesets in runs with other random numbers:</p>
-<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>=</td><td><code>nonempty</code> or <code>empty</code></td><td><code><b>{</b>empty<b>|</b>nonempty<b>}</b></code></td></tr>
+<p>= Same texts</p>
+<table><tr><th></th><th>pdflatex prints, 24 seeds</th><th>SaTeX: it may print</th></tr>
+<tr><td>=</td><td><code>empty</code> or <code>nonempty</code></td><td><code>empty</code> or <code>nonempty</code></td></tr>
 </table>
-<p><img class="page" src="img/page-r5-token-domain.svg" width="88" alt="The page pdflatex makes"></p>
+<figure class="page"><img class="ink" src="img/page-r5-token-domain.svg" width="88" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
-What the run decides:
+Undecided:
 
-- `{empty|nonempty}`: l.4 `\ifx\x\empty empty\else nonempty\fi` is undecided, it reads `\x`, `\empty`, `\else`, `\fi`.
+- l.4: `\ifx\x\empty empty\else nonempty\fi`, reads `\x`, `\empty`, `\else`, `\fi`
 
 <details><summary>Step through the run</summary>
 
@@ -264,7 +264,7 @@ What the run decides:
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f r5-token-domain.tex --set limits.seconds=60
@@ -299,15 +299,15 @@ Without a model of it, every float may land here or later, and every breakable b
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
-<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
+<p>⊇ SaTeX allows more</p>
+<table><tr><th></th><th>pdflatex prints</th><th>SaTeX: it may print</th></tr>
 <tr><td>⊇</td><td><code>wide, empty page</code></td><td><code><b>⟦</b>f<b>⟧</b>wide, <b>{</b>empty page<b>|</b>page started<b>}</b></code></td></tr>
 </table>
-<p><img class="page" src="img/page-04-typesetting.svg" width="142" alt="The page pdflatex makes"></p>
+<figure class="page"><img class="ink" src="img/page-04-typesetting.svg" width="142" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
-Why:
+Undecided:
 
-- `{empty page|page started}`: l.5 `\ifdim\pagegoal=\maxdimen` is undecided, it reads `\pagegoal`, `\maxdimen`.
+- l.5: `\ifdim\pagegoal=\maxdimen`, reads `\pagegoal`, `\maxdimen`
 
 <details><summary>Step through the run</summary>
 
@@ -315,7 +315,7 @@ Why:
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 04-typesetting.tex --set limits.seconds=60
@@ -333,52 +333,7 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** Typesetting is modelled only as far as a decision reads it. Relations between values matter here: [octagons](https://doi.org/10.1007/s10990-006-8609-1) and zonotopes keep that a dimension minus itself is zero, where intervals forget it. Intervals therefore let impossible arms survive, and paths multiply, as pgf's math shows.
-
-
-<div class="ran-both agree-covers">
-
-```tex
-\documentclass{article}
-\begin{document}
-\dimen0=\pdfuniformdeviate 1000 sp
-\dimen2=-\dimen0
-\advance\dimen2\dimen0
-\ifdim\dimen2=0pt always\else never\fi
-\end{document}
-```
-
-<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
-<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>⊇</td><td><code>always</code></td><td><code><b>{</b>always<b>|</b>never<b>}</b></code></td></tr>
-</table>
-<p><img class="page" src="img/page-r6-relational.svg" width="64" alt="The page pdflatex makes"></p>
-
-Why:
-
-- `{always|never}`: l.6 `\ifdim\dimen2=0pt` is undecided, it reads `\dimen`.
-
-<details><summary>Step through the run</summary>
-
-<img src="img/steps-r6-relational.svg" alt="The run step by step">
-
-</details>
-
-<details><summary>What ran, and what SaTeX computed</summary>
-
-```sh
-$ satex trace --format compact -f r6-relational.tex --set limits.seconds=60
-l.6 \ifdim\dimen2=0pt ⇒ undecided
-$ satex query typeset -f r6-relational.tex --set limits.seconds=60
-6:20  paragraph  {always|never}
-7:15  page  page 1
-assumption  page-one-arm
-assumption  clock-assumed
-```
-
-</details>
-
-</div>
+**What SaTeX does.** Typesetting is modelled only as far as a decision reads it. Box sizes are intervals, so a test that compares two of them may keep both arms.
 
 **Where the model stands.**
 The line breaker follows [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) ([§§ 813](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15997)–[890](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17438)) for a paragraph whose items, metrics and parameters are known.
@@ -407,8 +362,8 @@ The height of a node with `text width` depends on the line breaker, and pgf's ro
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>files, depen-dencies, more</code></p>
-<p><img class="page" src="img/page-s2-rounded-paragraph.svg" width="168" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>files, depen-dencies, more</code></p>
+<figure class="page"><img class="ink" src="img/page-s2-rounded-paragraph.svg" width="168" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -416,7 +371,7 @@ The height of a node with `text width` depends on the line breaker, and pgf's ro
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f s2-rounded-paragraph.tex --set limits.seconds=60
@@ -448,8 +403,8 @@ pgf computes with macro loops, tcolorbox splits boxes, hyperref and biblatex run
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>4.99994</code></p>
-<p><img class="page" src="img/page-05-packages.svg" width="120" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>4.99994</code></p>
+<figure class="page"><img class="ink" src="img/page-05-packages.svg" width="120" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -457,7 +412,7 @@ pgf computes with macro loops, tcolorbox splits boxes, hyperref and biblatex run
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 05-packages.tex --set limits.seconds=60
@@ -504,18 +459,20 @@ Hehe
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
-<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>⊇</td><td><code>1 50</code> or <code>1 71</code> or <code>1 17</code> or <code>1 64</code> or <code>1 10</code> or <code>1 57</code> and 18 more<code></code></td><td><code>1 <b>⟨0 to 99⟩</b></code></td></tr>
+<p>⊇ SaTeX allows more</p>
+<table><tr><th></th><th>pdflatex prints, 24 seeds</th><th>SaTeX: it may print</th></tr>
+<tr><td>⊇</td><td><code>1 1</code> or <code>1 10</code> or <code>1 15</code> or <code>1 17</code> or <code>1 22</code> or <code>1 29</code> and 18 more</td><td><code>1 <b>⟨0 to 99⟩</b></code></td></tr>
 <tr><td>✓</td><td><code>bazx</code></td><td><code>bazx</code></td></tr>
 <tr><td>✓</td><td><code>X1XHehe</code></td><td><code>X1XHehe</code></td></tr>
 <tr><td>✓</td><td><code>1 Later</code></td><td><code>1 Later</code></td></tr>
 </table>
-<p><img class="page" src="img/page-06-unknown.svg" width="118" alt="The page pdflatex makes"></p>
+<p>Errors:</p>
+<ul><li>pdflatex: none</li><li>SaTeX: <code>l.6 (\end occurred when a conditional begun at 06-unknown.tex:6 was incomplete)</code></li></ul>
+<figure class="page"><img class="ink" src="img/page-06-unknown.svg" width="118" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
-Why:
+Undecided:
 
-- `⟨0 to 99⟩`: l.5 sets a character the run could not compute.
+- l.5: a character not known
 
 <details><summary>Step through the run</summary>
 
@@ -523,7 +480,7 @@ Why:
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 06-unknown.tex --set limits.seconds=60
@@ -543,8 +500,6 @@ $ satex query typeset -f 06-unknown.tex --set limits.seconds=60
 17:15  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
-recognized gaps
-  unbalanced-conditional 1× first at 06-unknown.tex:0
 ```
 
 </details>
@@ -563,8 +518,8 @@ recognized gaps
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>12X</code></p>
-<p><img class="page" src="img/page-r3-choice.svg" width="46" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>12X</code></p>
+<figure class="page"><img class="ink" src="img/page-r3-choice.svg" width="46" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -572,7 +527,7 @@ recognized gaps
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f r3-choice.tex --set limits.seconds=60
@@ -580,6 +535,47 @@ l.3 \ifdefined\unknownmacro ⇒ false
 $ satex query typeset -f r3-choice.tex --set limits.seconds=60
 3:33  paragraph  12X
 4:15  page  page 1
+assumption  page-one-arm
+assumption  clock-assumed
+```
+
+</details>
+
+</div>
+
+**Unknowns keep their relations.** A random number is unknown, but it is one number.
+SaTeX keeps a count or dimension as that unknown times a factor plus a constant, as long as TeX's arithmetic is exact.
+So a value minus itself is 0, and the test below takes one arm, as pdflatex does.
+
+<div class="ran-both agree-equal">
+
+```tex
+\documentclass{article}
+\begin{document}
+\dimen0=\pdfuniformdeviate 1000 sp
+\dimen2=-\dimen0
+\advance\dimen2\dimen0
+\ifdim\dimen2=0pt always\else never\fi
+\end{document}
+```
+
+<p>✓ Both print <code>always</code></p>
+<figure class="page"><img class="ink" src="img/page-r6-relational.svg" width="64" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
+
+<details><summary>Step through the run</summary>
+
+<img src="img/steps-r6-relational.svg" alt="The run step by step">
+
+</details>
+
+<details><summary>Commands and output</summary>
+
+```sh
+$ satex trace --format compact -f r6-relational.tex --set limits.seconds=60
+l.6 \ifdim\dimen2=0pt ⇒ true
+$ satex query typeset -f r6-relational.tex --set limits.seconds=60
+6:20  paragraph  always
+7:15  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
 ```
@@ -620,8 +616,8 @@ A `\ref` to an unknown label in math in a tikz node, with the nodes placed by `p
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>1. first</code> ¶ <code>2. second</code> ¶ <code>B1 B2 B??</code></p>
-<p><img class="page" src="img/page-s1-tikz-ref.svg" width="200" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>1. first</code> ¶ <code>2. second</code> ¶ <code>B1 B2 B??</code></p>
+<figure class="page"><img class="ink" src="img/page-s1-tikz-ref.svg" width="200" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -629,7 +625,7 @@ A `\ref` to an unknown label in math in a tikz node, with the nodes placed by `p
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f s1-tikz-ref.tex --set limits.seconds=60
@@ -671,15 +667,15 @@ Their length can depend on an unknown value.
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
-<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>⊇</td><td><code>....</code> or <code>......</code> or <code>.</code> or <code>.....</code> or <code>(nothing)</code></td><td><code><b>{</b>.<b>…</b><b>|</b><b>}</b></code></td></tr>
+<p>⊇ SaTeX allows more</p>
+<table><tr><th></th><th>pdflatex prints, 24 seeds</th><th>SaTeX: it may print</th></tr>
+<tr><td>⊇</td><td><code>(nothing)</code> or <code>.</code> or <code>....</code> or <code>.....</code> or <code>......</code></td><td><code><b>{</b>.<b>…</b><b>|</b><b>}</b></code></td></tr>
 </table>
-<p><img class="page" src="img/page-07-termination.svg" width="35" alt="The page pdflatex makes"></p>
+<figure class="page"><img class="ink" src="img/page-07-termination.svg" width="35" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
-Why:
+Undecided:
 
-- `{.…|}`: l.4 `\ifnum\n>0` is undecided, it reads `\n`.
+- l.4: `\ifnum\n>0`, reads `\n`
 
 <details><summary>Step through the run</summary>
 
@@ -687,7 +683,7 @@ Why:
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 07-termination.tex --set limits.seconds=60
@@ -719,15 +715,15 @@ assumption  clock-assumed
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
-<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
-<tr><td>⊇</td><td><code>((())) ()</code> or <code>((())) ((()))</code> or <code>((())) (())</code> or <code>((()))</code></td><td><code>((())) <b>{</b>(<b>…</b>)<b>…</b><b>|</b><b>}</b></code></td></tr>
+<p>⊇ SaTeX allows more</p>
+<table><tr><th></th><th>pdflatex prints, 24 seeds</th><th>SaTeX: it may print</th></tr>
+<tr><td>⊇</td><td><code>((()))</code> or <code>((())) ((()))</code> or <code>((())) (())</code> or <code>((())) ()</code></td><td><code>((())) <b>{</b>(<b>…</b>)<b>…</b><b>|</b><b>}</b></code></td></tr>
 </table>
-<p><img class="page" src="img/page-r1-input-stack.svg" width="74" alt="The page pdflatex makes"></p>
+<figure class="page"><img class="ink" src="img/page-r1-input-stack.svg" width="74" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
-Why:
+Undecided:
 
-- `{(…)…|}`: l.2 `\ifnum#1>0` is undecided.
+- l.2: `\ifnum#1>0`
 
 <details><summary>Step through the run</summary>
 
@@ -735,7 +731,7 @@ Why:
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f r1-input-stack.tex --set limits.seconds=60
@@ -766,8 +762,8 @@ Both macros count the same register down. `\costly` also builds a box on each pa
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>done</code></p>
-<p><img class="page" src="img/page-r7-merge-cost.svg" width="51" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>done</code></p>
+<figure class="page"><img class="ink" src="img/page-r7-merge-cost.svg" width="51" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -775,7 +771,7 @@ Both macros count the same register down. `\costly` also builds a box on each pa
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f r7-merge-cost.tex --set limits.seconds=60
@@ -812,8 +808,8 @@ Paragraph and page state change only when the output routine runs.
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>inside after the group italic upright</code></p>
-<p><img class="page" src="img/page-08-global-state.svg" width="266" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>inside after the group italic upright</code></p>
+<figure class="page"><img class="ink" src="img/page-08-global-state.svg" width="266" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -821,7 +817,7 @@ Paragraph and page state change only when the output routine runs.
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 08-global-state.tex --set limits.seconds=60
@@ -855,8 +851,8 @@ Macros call each other in a cycle and define the macros that continue it. Names 
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>end3</code></p>
-<p><img class="page" src="img/page-09-progressive.svg" width="53" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>end3</code></p>
+<figure class="page"><img class="ink" src="img/page-09-progressive.svg" width="53" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -864,7 +860,7 @@ Macros call each other in a cycle and define the macros that continue it. Names 
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 09-progressive.tex --set limits.seconds=60
@@ -893,8 +889,8 @@ assumption  clock-assumed
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>.....</code></p>
-<p><img class="page" src="img/page-r2-growing-key.svg" width="40" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>.....</code></p>
+<figure class="page"><img class="ink" src="img/page-r2-growing-key.svg" width="40" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -902,7 +898,7 @@ assumption  clock-assumed
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f r2-growing-key.tex --set limits.seconds=60
@@ -931,8 +927,8 @@ pdfTeX, XeTeX and LuaTeX differ in fonts, line breaking and Lua callbacks.
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>pdfTeX</code></p>
-<p><img class="page" src="img/page-10-engine.svg" width="74" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>pdfTeX</code></p>
+<figure class="page"><img class="ink" src="img/page-10-engine.svg" width="74" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -940,7 +936,7 @@ pdfTeX, XeTeX and LuaTeX differ in fonts, line breaking and Lua callbacks.
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 10-engine.tex --set limits.seconds=60
@@ -979,17 +975,17 @@ The label was on page \pageref{x}.
 \end{document}
 ```
 
-<p>⊇ SaTeX's result covers what pdflatex typesets, and more:</p>
-<table><tr><th></th><th>pdflatex</th><th>SaTeX</th></tr>
+<p>⊇ SaTeX allows more</p>
+<table><tr><th></th><th>pdflatex prints, 24 seeds</th><th>SaTeX: it may print</th></tr>
 <tr><td>⊇</td><td><code>The label was on page 1.</code> or <code>The label was on page 2. Here.</code></td><td><code>The label was on page <b>⟨1 or 2⟩</b>.</code></td></tr>
 <tr><td>✓</td><td><code>Here.</code></td><td><code>Here.</code></td></tr>
 </table>
-<p><img class="page" src="img/page-11-fixpoint.svg" width="192" alt="The page pdflatex makes"></p>
-<p><img class="page" src="img/page-11-fixpoint-2.svg" width="235" alt="The page pdflatex makes"></p>
+<figure class="page"><img class="ink" src="img/page-11-fixpoint.svg" width="192" alt="The page pdflatex makes"><figcaption>pdflatex run 1, page 1</figcaption></figure>
+<figure class="page"><img class="ink" src="img/page-11-fixpoint-2.svg" width="235" alt="The page pdflatex makes"><figcaption>pdflatex run 2, page 1</figcaption></figure>
 
-Why:
+Undecided:
 
-- `⟨1 or 2⟩`: l.4, the build never settles: `\pageref{x}` alternates between 1 and 2.
+- l.4: the build never settles: `\pageref{x}` alternates between 1 and 2
 
 <details><summary>Step through the run</summary>
 
@@ -997,7 +993,7 @@ Why:
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 11-fixpoint.tex --set limits.seconds=60
@@ -1048,8 +1044,8 @@ Two macros with the same text can therefore differ, and only the order of the ru
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>Hello, Bob and Hello, Ann</code></p>
-<p><img class="page" src="img/page-12-expansion-time.svg" width="205" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>Hello, Bob and Hello, Ann</code></p>
+<figure class="page"><img class="ink" src="img/page-12-expansion-time.svg" width="205" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -1057,7 +1053,7 @@ Two macros with the same text can therefore differ, and only the order of the ru
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 12-expansion-time.tex --set limits.seconds=60
@@ -1096,8 +1092,8 @@ The call and its effect are in different groups, often in different files.
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>one[1] two three[2][3]</code></p>
-<p><img class="page" src="img/page-13-later.svg" width="163" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>one[1] two three[2][3]</code></p>
+<figure class="page"><img class="ink" src="img/page-13-later.svg" width="163" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -1105,7 +1101,7 @@ The call and its effect are in different groups, often in different files.
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 13-later.tex --set limits.seconds=60
@@ -1138,13 +1134,15 @@ An analysis that stops at the first error sees nothing of the rest, and one that
 ```tex
 \documentclass{article}
 \begin{document}
-\dimen0=\missing 3pt
+\dimen0=pt
 Width \the\dimen0.
 \end{document}
 ```
 
-<p>✓ pdflatex and SaTeX agree: <code>Width 3.0pt.</code></p>
-<p><img class="page" src="img/page-14-recovery.svg" width="110" alt="The page pdflatex makes"></p>
+<p>✓ Both print <code>Width 0.0pt.</code></p>
+<p>Errors:</p>
+<ul><li>pdflatex: <code>l.3 Missing number, treated as zero.</code></li><li>SaTeX: <code>l.3 missing number before `p`, treated as zero</code></li></ul>
+<figure class="page"><img class="ink" src="img/page-14-recovery.svg" width="110" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
 
 <details><summary>Step through the run</summary>
 
@@ -1152,13 +1150,13 @@ Width \the\dimen0.
 
 </details>
 
-<details><summary>What ran, and what SaTeX computed</summary>
+<details><summary>Commands and output</summary>
 
 ```sh
 $ satex trace --format compact -f 14-recovery.tex --set limits.seconds=60
-l.4 \the\dimen0. ⇒ 3.0pt
+l.4 \the\dimen0. ⇒ 0.0pt
 $ satex query typeset -f 14-recovery.tex --set limits.seconds=60
-4:2  paragraph  Width 3.0pt.
+4:2  paragraph  Width 0.0pt.
 5:15  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
@@ -1168,6 +1166,6 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** It repairs as [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) does and goes on, and reports the error with the line that caused it.
+**What SaTeX does.** It repairs as [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) does and goes on, and reports the error with the line that caused it. Here the number is missing, so both read it as 0 and print `0.0pt`.
 
 

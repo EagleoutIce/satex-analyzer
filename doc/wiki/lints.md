@@ -15,178 +15,180 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 
 | no. | code | kind | engine | quick fix | summary | since | origin |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| S001 | [`accent-on-dotted-letter`](#accent-on-dotted-letter) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | accent on a dotted i or j | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 7">chktex 7</a> |
 | C001 | [`already-defined`](#already-defined) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | command already defined | 0.1.0 | — |
+| A001 | [`analysis-imprecision`](#analysis-imprecision) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-precision">precision</span> | — | — | analysis had to widen | 0.1.0 | — |
+| C044 | [`assertion-proved`](#assertion-proved) | <span class="sev sev-hint" title="default: hint">●</span> <span class="cat cat-correctness">correctness</span> | — | — | assertion always holds | 0.2.0 | — |
+| C043 | [`assertion-refuted`](#assertion-refuted) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | assertion fails | 0.2.0 | — |
+| A002 | [`assertion-unknown`](#assertion-unknown) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-precision">precision</span> | — | — | assertion not decided | 0.2.0 | — |
+| C045 | [`assumption-made`](#assumption-made) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | — | document assumes a condition | 0.2.0 | — |
+| S059 | [`bare-reference`](#bare-reference) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | reference without a name | 0.2.4 | — |
+| C052 | [`bibliography-entry-missing-field`](#bibliography-entry-missing-field) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | cited entry lacks a required field | 0.2.0 | — |
 | C002 | [`bibtex-command-under-biblatex`](#bibtex-command-under-biblatex) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | BibTeX command under biblatex | 0.2.0 | — |
+| C071 | [`broken-bibliography-crossref`](#broken-bibliography-crossref) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | crossref to no entry, or to an earlier one | 0.2.6 | — |
 | C003 | [`build-bibliography-disabled`](#build-bibliography-disabled) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | build never runs BibTeX or biber | 0.1.0 | — |
+| S023 | [`build-bibliography-unneeded`](#build-bibliography-unneeded) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | build runs BibTeX without a bibliography | 0.1.0 | — |
 | C004 | [`build-command-placeholders`](#build-command-placeholders) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | engine command lacks %S or %O | 0.1.0 | — |
 | C005 | [`build-engine-mismatch`](#build-engine-mismatch) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | build uses the wrong engine or output | 0.1.0 | — |
-| C006 | [`build-shell-escape-missing`](#build-shell-escape-missing) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | build forbids needed shell escape | 0.1.0 | — |
-| C007 | [`caused-library-error`](#caused-library-error) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | package error caused by the document | 0.2.0 | — |
-| C008 | [`math-still-open`](#math-still-open) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | math mode left open | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 16">chktex 16</a> |
-| C009 | [`missing-graphic`](#missing-graphic) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | image missing for this output | 0.1.0 | — |
-| C010 | [`new-redefines`](#new-redefines) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | declaration redefines a command | 0.2.0 | — |
-| C011 | [`not-defined`](#not-defined) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | renewing an undefined command | 0.1.0 | — |
-| C012 | [`option-clash`](#option-clash) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package loaded with clashing options | 0.1.0 | — |
-| C013 | [`raised-error`](#raised-error) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | TeX error in the document | 0.1.0 | — |
-| C014 | [`undefined-color`](#undefined-color) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | color used before it is defined | 0.2.0 | — |
-| C015 | [`undefined-control-sequence`](#undefined-control-sequence) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | undefined command | 0.1.0 | — |
-| C016 | [`undefined-environment`](#undefined-environment) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | undefined environment | 0.1.0 | — |
-| C017 | [`undefined-glossary-entry`](#undefined-glossary-entry) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | glossary entry never declared | 0.1.0 | — |
-| C018 | [`unguarded-recursion`](#unguarded-recursion) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | recursion that never stops | 0.1.0 | — |
+| S024 | [`build-engine-options`](#build-engine-options) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | engine command lacks file:line or SyncTeX | 0.1.0 | — |
 | C019 | [`build-missing-custom-dependency`](#build-missing-custom-dependency) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | glossary files have no latexmk rule | 0.1.0 | — |
+| C083 | [`build-never-settles`](#build-never-settles) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | reference changes on every run | 0.2.11 | — |
+| C006 | [`build-shell-escape-missing`](#build-shell-escape-missing) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | build forbids needed shell escape | 0.1.0 | — |
+| X001 | [`build-shell-escape-unneeded`](#build-shell-escape-unneeded) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | build allows unused shell escape | 0.1.0 | — |
+| S025 | [`build-unused-custom-dependency`](#build-unused-custom-dependency) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | unused latexmk dependency | 0.1.0 | — |
 | C020 | [`catcode-escapes-group`](#catcode-escapes-group) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | category code change outlives its group | 0.1.0 | — |
+| C007 | [`caused-library-error`](#caused-library-error) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | package error caused by the document | 0.2.0 | — |
+| S053 | [`clones`](#clones) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | repeated block of source | 0.2.0 | — |
+| S002 | [`command-terminated-space`](#command-terminated-space) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | space eaten after a command | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 1">chktex 1</a> |
+| S026 | [`comment-marker`](#comment-marker) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | TODO marker in a comment | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 22">chktex 22</a> |
+| S027 | [`computer-modern-in-t1`](#computer-modern-in-t1) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | <span class="eng" title="only under pdftex">pdftex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | T1 text relies on cm-super | 0.1.0 | — |
+| C069 | [`conflicting-bibliography-fields`](#conflicting-bibliography-fields) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | fields that exclude each other | 0.2.6 | — |
 | C021 | [`conflicting-color-definition`](#conflicting-color-definition) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | color name defined twice | 0.2.0 | — |
+| S028 | [`csquotes-available`](#csquotes-available) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | hand-set quotes, csquotes not loaded | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 18">chktex 18</a> |
+| S029 | [`dead-definition`](#dead-definition) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | definition replaced before use | 0.1.0 | — |
+| C075 | [`dead-link`](#dead-link) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | link whose target is gone | 0.2.8 | — |
 | C022 | [`delimiter-not-followed`](#delimiter-not-followed) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | \left or \right before a brace | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 43">chktex 43</a> |
+| S003 | [`dimension-times`](#dimension-times) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | x instead of a times sign | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 29">chktex 29</a> |
+| S071 | [`doi-in-url-field`](#doi-in-url-field) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | resolver link in `url` where `doi` belongs | 0.2.8 | — |
+| S004 | [`double-space`](#double-space) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | double space | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 30, 39">chktex 30, 39</a> |
+| S060 | [`doubled-punctuation`](#doubled-punctuation) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | doubled punctuation | 0.2.4 | — |
 | C023 | [`duplicate-bibliography-entry`](#duplicate-bibliography-entry) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | key declared twice | 0.1.0 | — |
+| C067 | [`duplicate-bibliography-field`](#duplicate-bibliography-field) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | field given twice in one entry | 0.2.6 | — |
+| C050 | [`duplicate-bibliography-load`](#duplicate-bibliography-load) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | database loaded twice | 0.2.0 | — |
+| C051 | [`duplicate-bibliography-work`](#duplicate-bibliography-work) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | one work under two keys | 0.2.0 | — |
+| S030 | [`duplicate-color-value`](#duplicate-color-value) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | two names for one color | 0.2.0 | — |
 | C024 | [`duplicate-label`](#duplicate-label) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | label defined twice | 0.1.0 | — |
+| S031 | [`duplicate-package`](#duplicate-package) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | package loaded twice | 0.1.0 | — |
+| S005 | [`ellipsis-dots`](#ellipsis-dots) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | three periods, not an ellipsis | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 11">chktex 11</a> |
 | C025 | [`environment-mismatch`](#environment-mismatch) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | wrong environment closed | 0.1.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 9, 10, 15">chktex 9, 10, 15</a> |
+| S054 | [`et-al`](#et-al) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | et al. spelled by hand | 0.2.0 | — |
+| C040 | [`expected-load`](#expected-load) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | — | file read before a package it expects | 0.2.0 | — |
 | C026 | [`expl-syntax-left-on`](#expl-syntax-left-on) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | ExplSyntaxOn never turned off | 0.1.0 | — |
 | C027 | [`expl3-constant-set`](#expl3-constant-set) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | expl3 constant set again | 0.2.0 | — |
+| S006 | [`expl3-scope`](#expl3-scope) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | expl3 scope prefix mismatch | 0.2.0 | — |
 | C028 | [`expl3-signature-mismatch`](#expl3-signature-mismatch) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | expl3 argument signature mismatch | 0.1.0 | — |
+| S007 | [`expl3-type`](#expl3-type) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | expl3 type suffix mismatch | 0.2.0 | — |
+| C072 | [`figure-without-description`](#figure-without-description) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | figure without a description | 0.2.8 | — |
+| X003 | [`foreign-read`](#foreign-read) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | reads a file outside the project | 0.2.8 | — |
+| C057 | [`graphic-without-alt`](#graphic-without-alt) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | graphic without alternative text | 0.2.5 | — |
+| S008 | [`group-local-definition`](#group-local-definition) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | definition lost when its group closes | 0.1.0 | — |
+| S032 | [`hand-set-quantity`](#hand-set-quantity) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | hand-set number and unit | 0.2.0 | — |
+| S052 | [`hand-written-author`](#hand-written-author) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | author name typed before a citation | 0.2.0 | — |
+| S051 | [`hand-written-reference`](#hand-written-reference) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | number typed after a reference name | 0.2.0 | — |
+| S069 | [`ignored-bibliography-field`](#ignored-bibliography-field) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | field the style never reads of this type | 0.2.6 | — |
 | C029 | [`ignored-verbatim-tail`](#ignored-verbatim-tail) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | text lost after verbatim end | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 31">chktex 31</a> |
+| P002 | [`includeonly-available`](#includeonly-available) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-performance">performance</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | parts built whole | 0.2.0 | — |
+| S033 | [`inconsistent-precision`](#inconsistent-precision) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | different decimals in a column | 0.2.0 | — |
+| S068 | [`indistinct-colors`](#indistinct-colors) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | colors alike with color blindness | 0.2.5 | — |
+| C068 | [`invalid-bibliography-field-value`](#invalid-bibliography-field-value) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | value is not what the field takes | 0.2.6 | — |
+| C046 | [`invalid-directive`](#invalid-directive) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | unreadable satex directive | 0.2.0 | — |
+| S057 | [`itemize-described`](#itemize-described) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | labelled items in an itemize | 0.2.1 | — |
+| S056 | [`itemize-numbered`](#itemize-numbered) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | numbered items in an itemize | 0.2.1 | — |
+| S076 | [`long-without-arguments`](#long-without-arguments) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | \long macro with no arguments | 0.2.8 | — |
+| S067 | [`low-contrast-color`](#low-contrast-color) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | text color with too little contrast | 0.2.5 | — |
+| C066 | [`malformed-bibliography-entry`](#malformed-bibliography-entry) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | entry breaks the database's grammar | 0.2.6 | — |
+| C073 | [`malformed-doi`](#malformed-doi) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | DOI that is no DOI, or not bare | 0.2.8 | — |
+| C074 | [`malformed-url`](#malformed-url) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | URL that does not link where it reads | 0.2.8 | — |
+| C041 | [`math-mode-mismatch`](#math-mode-mismatch) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | — | math delimiter in the wrong mode | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 49">chktex 49</a> |
+| S009 | [`math-operator-name`](#math-operator-name) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | operator name in math italic | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 35">chktex 35</a> |
+| S034 | [`math-punctuation`](#math-punctuation) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | punctuation on the wrong side of a formula | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 40">chktex 40</a> |
 | C030 | [`math-script-braces`](#math-script-braces) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | script needs braces | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 3, 25">chktex 3, 25</a> |
+| S035 | [`math-shift-dollars`](#math-shift-dollars) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | $$ instead of \[ | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 45, 46">chktex 45, 46</a> |
+| C008 | [`math-still-open`](#math-still-open) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | math mode left open | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 16">chktex 16</a> |
+| C055 | [`metadata-after-class`](#metadata-after-class) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | DocumentMetadata after documentclass | 0.2.5 | — |
+| S036 | [`microtype-available`](#microtype-available) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | <span class="eng" title="only under pdftex, luatex">pdftex, luatex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | microtype not loaded | 0.1.0 | — |
+| C065 | [`missing-bibliography`](#missing-bibliography) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | citations without a bibliography | 0.2.5 | — |
 | C031 | [`missing-dependency`](#missing-dependency) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | package missing from the dependency file | 0.1.0 | — |
+| C047 | [`missing-end`](#missing-end) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | document has no end | 0.2.0 | — |
+| C009 | [`missing-graphic`](#missing-graphic) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | image missing for this output | 0.1.0 | — |
+| S010 | [`missing-italic-correction`](#missing-italic-correction) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | missing italic correction | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 6">chktex 6</a> |
+| S011 | [`missing-nonbreaking-space`](#missing-nonbreaking-space) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | missing tie before a reference | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 2">chktex 2</a> |
+| C063 | [`misspelled-magic-comment`](#misspelled-magic-comment) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | misspelled magic comment | 0.2.5 | — |
+| S074 | [`moved-link`](#moved-link) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | link that redirects permanently | 0.2.8 | — |
+| C010 | [`new-redefines`](#new-redefines) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | declaration redefines a command | 0.2.0 | — |
+| C011 | [`not-defined`](#not-defined) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | renewing an undefined command | 0.1.0 | — |
+| S037 | [`numbers-not-aligned`](#numbers-not-aligned) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | numbers not aligned | 0.2.0 | — |
+| C082 | [`open-at-end`](#open-at-end) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | group or conditional still open at the end | 0.2.11 | — |
+| C012 | [`option-clash`](#option-clash) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package loaded with clashing options | 0.1.0 | — |
+| S038 | [`ot1-font-encoding`](#ot1-font-encoding) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | <span class="eng" title="only under pdftex">pdftex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | accents built with \accent in OT1 | 0.1.0 | — |
+| S063 | [`overfull-box`](#overfull-box) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | hbox too wide for its width | 0.2.5 | — |
+| S062 | [`overfull-line`](#overfull-line) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | line wider than the text block | 0.2.5 | — |
+| P001 | [`package-after-preamble`](#package-after-preamble) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package loaded after the preamble | 0.1.0 | — |
+| C064 | [`package-call-error`](#package-call-error) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | a package command fails on some call | 0.2.5 | — |
+| C061 | [`package-load-order`](#package-load-order) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package overrides an earlier one | 0.2.5 | — |
+| S058 | [`package-successor`](#package-successor) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package has a successor | 0.2.1 | — |
+| S012 | [`parenthesis-spacing`](#parenthesis-spacing) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | parenthesis takes the wrong space | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 36, 37">chktex 36, 37</a> |
+| C076 | [`pdf-string-drops`](#pdf-string-drops) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | bookmark loses part of a heading | 0.2.10 | — |
+| C058 | [`pdfua-without-title`](#pdfua-without-title) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | PDF/UA without a title | 0.2.5 | — |
+| P003 | [`preamble-cost`](#preamble-cost) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-performance">performance</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | slow preamble | 0.1.0 | — |
+| S039 | [`prefer-cleveref`](#prefer-cleveref) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | hand-written name before a reference | 0.2.0 | — |
+| S040 | [`primitive-tex-command`](#primitive-tex-command) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | plain TeX primitive in LaTeX | 0.1.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 41">chktex 41</a> |
+| S013 | [`quote-direction`](#quote-direction) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | quotation mark points the wrong way | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 32, 33, 34">chktex 32, 33, 34</a> |
+| S041 | [`quote-ligature`](#quote-ligature) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | quotes run together | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 23">chktex 23</a> |
+| S042 | [`quote-punctuation`](#quote-punctuation) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | punctuation inside the quote | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 38">chktex 38</a> |
+| C013 | [`raised-error`](#raised-error) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | TeX error in the document | 0.1.0 | — |
+| P004 | [`recursive-macro`](#recursive-macro) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-performance">performance</span> | — | — | recursive macro | 0.1.0 | — |
+| S066 | [`redundant-package-load`](#redundant-package-load) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | package loaded already | 0.2.5 | — |
+| S072 | [`redundant-url`](#redundant-url) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | `url` and `doi` printed for one target | 0.2.8 | — |
+| C054 | [`reference-name-mismatch`](#reference-name-mismatch) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | name does not match the label | 0.2.4 | — |
+| P008 | [`repeated-test`](#repeated-test) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-performance">performance</span> | — | — | switch tested again inside its own arm | 0.2.11 | — |
+| X004 | [`runnable-write`](#runnable-write) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | writes a file that programs run | 0.2.8 | — |
+| S061 | [`sentence-capital`](#sentence-capital) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | sentence starts lowercase | 0.2.4 | — |
+| S014 | [`sentence-spacing`](#sentence-spacing) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | wrong space after a period | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 12, 13">chktex 12, 13</a> |
+| X002 | [`shell-escape`](#shell-escape) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | document runs a program | 0.1.0 | — |
+| S015 | [`space-before-command`](#space-before-command) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | line may break before a mark | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 24, 42">chktex 24, 42</a> |
+| S016 | [`space-before-punctuation`](#space-before-punctuation) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | space before punctuation | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 26">chktex 26</a> |
+| S070 | [`spelled-out-macro`](#spelled-out-macro) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | word typed out that a command of the document sets | 0.2.6 | — |
+| S017 | [`stray-italic-correction`](#stray-italic-correction) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | stray italic correction | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 5, 28">chktex 5, 28</a> |
+| S043 | [`stray-space`](#stray-space) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | space from a line end in a macro | 0.1.0 | — |
+| S044 | [`table-rules`](#table-rules) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | vertical rules or hline in a table | 0.2.0 | — |
+| S065 | [`tagged-math-without-mathml`](#tagged-math-without-mathml) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | formulas without MathML | 0.2.5 | — |
+| C056 | [`tagging-incompatible-package`](#tagging-incompatible-package) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | package incompatible with tagging | 0.2.5 | — |
+| S075 | [`tagging-testphase`](#tagging-testphase) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | deprecated testphase of tagging | 0.2.8 | — |
+| C060 | [`tagging-unsupported-engine`](#tagging-unsupported-engine) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | <span class="eng" title="only under xetex, tex">xetex, tex</span> | — | engine does not support tagging | 0.2.5 | — |
+| C059 | [`tagging-without-language`](#tagging-without-language) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | tagging without a language | 0.2.5 | — |
+| C079 | [`texlive-compat`](#texlive-compat) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | not in every TeX Live release supported | 0.2.11 | — |
+| C081 | [`texlive-name-clash`](#texlive-name-clash) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | a name other TeX Live packages define too | 0.2.11 | — |
+| P007 | [`transparent-image`](#transparent-image) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-performance">performance</span> | <span class="eng" title="only under pdftex, luatex">pdftex, luatex</span> | — | large PNG with an alpha channel | 0.2.11 | — |
 | C032 | [`unbalanced-brackets`](#unbalanced-brackets) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | unbalanced brackets | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 17">chktex 17</a> |
 | C033 | [`unbalanced-color-stack`](#unbalanced-color-stack) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | <span class="eng" title="only under pdftex, luatex">pdftex, luatex</span> | — | unbalanced color stack | 0.2.0 | — |
 | C034 | [`unbalanced-pdf-content`](#unbalanced-pdf-content) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | <span class="eng" title="only under pdftex, luatex, xetex">pdftex, luatex, xetex</span> | — | unclosed PDF literal | 0.1.0 | — |
+| S055 | [`uncited-bibliography-entry`](#uncited-bibliography-entry) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | database entry never cited | 0.2.0 | — |
+| C053 | [`undefined-bibliography-string`](#undefined-bibliography-string) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | undefined @string constant | 0.2.0 | — |
 | C035 | [`undefined-citation`](#undefined-citation) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | citation key not in the bibliography | 0.1.0 | — |
+| C014 | [`undefined-color`](#undefined-color) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | color used before it is defined | 0.2.0 | — |
+| C015 | [`undefined-control-sequence`](#undefined-control-sequence) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | undefined command | 0.1.0 | — |
+| C048 | [`undefined-cref-format`](#undefined-cref-format) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | cleveref has no name for this label | 0.2.0 | — |
+| C016 | [`undefined-environment`](#undefined-environment) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | undefined environment | 0.1.0 | — |
+| C017 | [`undefined-glossary-entry`](#undefined-glossary-entry) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | glossary entry never declared | 0.1.0 | — |
 | C036 | [`undefined-optional-content`](#undefined-optional-content) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | unknown optional content group | 0.1.0 | — |
 | C037 | [`undefined-reference`](#undefined-reference) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | reference to an undefined label | 0.1.0 | — |
-| C038 | [`uninstalled-package`](#uninstalled-package) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | package not installed | 0.2.0 | — |
-| C039 | [`unresolved-file`](#unresolved-file) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | file not installed | 0.1.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 27">chktex 27</a> |
-| C040 | [`expected-load`](#expected-load) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | — | file read before a package it expects | 0.2.0 | — |
-| C041 | [`math-mode-mismatch`](#math-mode-mismatch) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | — | math delimiter in the wrong mode | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 49">chktex 49</a> |
-| C042 | [`unintended-escape`](#unintended-escape) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | command followed by escaped punctuation | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 21">chktex 21</a> |
-| C043 | [`assertion-refuted`](#assertion-refuted) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | assertion fails | 0.2.0 | — |
-| C044 | [`assertion-proved`](#assertion-proved) | <span class="sev sev-hint" title="default: hint">●</span> <span class="cat cat-correctness">correctness</span> | — | — | assertion always holds | 0.2.0 | — |
-| C045 | [`assumption-made`](#assumption-made) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | — | document assumes a condition | 0.2.0 | — |
-| C046 | [`invalid-directive`](#invalid-directive) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | unreadable satex directive | 0.2.0 | — |
-| C047 | [`missing-end`](#missing-end) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | document has no end | 0.2.0 | — |
-| C048 | [`undefined-cref-format`](#undefined-cref-format) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | cleveref has no name for this label | 0.2.0 | — |
-| C049 | [`unknown-code-language`](#unknown-code-language) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | unknown listings language | 0.2.0 | — |
-| C050 | [`duplicate-bibliography-load`](#duplicate-bibliography-load) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | database loaded twice | 0.2.0 | — |
-| C051 | [`duplicate-bibliography-work`](#duplicate-bibliography-work) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | one work under two keys | 0.2.0 | — |
-| C052 | [`bibliography-entry-missing-field`](#bibliography-entry-missing-field) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | cited entry lacks a required field | 0.2.0 | — |
-| C053 | [`undefined-bibliography-string`](#undefined-bibliography-string) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | undefined @string constant | 0.2.0 | — |
-| C054 | [`reference-name-mismatch`](#reference-name-mismatch) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | name does not match the label | 0.2.4 | — |
-| C055 | [`metadata-after-class`](#metadata-after-class) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | DocumentMetadata after documentclass | 0.2.5 | — |
-| C056 | [`tagging-incompatible-package`](#tagging-incompatible-package) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | package incompatible with tagging | 0.2.5 | — |
-| C057 | [`graphic-without-alt`](#graphic-without-alt) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | graphic without alternative text | 0.2.5 | — |
-| C058 | [`pdfua-without-title`](#pdfua-without-title) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | PDF/UA without a title | 0.2.5 | — |
-| C059 | [`tagging-without-language`](#tagging-without-language) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | tagging without a language | 0.2.5 | — |
-| C060 | [`tagging-unsupported-engine`](#tagging-unsupported-engine) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | <span class="eng" title="only under xetex, tex">xetex, tex</span> | — | engine does not support tagging | 0.2.5 | — |
-| C061 | [`package-load-order`](#package-load-order) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package overrides an earlier one | 0.2.5 | — |
-| C062 | [`unknown-package-name`](#unknown-package-name) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package name misspelled | 0.2.5 | — |
-| C063 | [`misspelled-magic-comment`](#misspelled-magic-comment) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | misspelled magic comment | 0.2.5 | — |
-| C064 | [`package-call-error`](#package-call-error) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | a package command fails on some call | 0.2.5 | — |
-| C065 | [`missing-bibliography`](#missing-bibliography) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | citations without a bibliography | 0.2.5 | — |
-| C066 | [`malformed-bibliography-entry`](#malformed-bibliography-entry) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | entry breaks the database's grammar | 0.2.6 | — |
-| C067 | [`duplicate-bibliography-field`](#duplicate-bibliography-field) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | field given twice in one entry | 0.2.6 | — |
-| C068 | [`invalid-bibliography-field-value`](#invalid-bibliography-field-value) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | value is not what the field takes | 0.2.6 | — |
-| C069 | [`conflicting-bibliography-fields`](#conflicting-bibliography-fields) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | fields that exclude each other | 0.2.6 | — |
-| C070 | [`unknown-bibliography-entry-type`](#unknown-bibliography-entry-type) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | entry type the style does not define | 0.2.6 | — |
-| C071 | [`broken-bibliography-crossref`](#broken-bibliography-crossref) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | crossref to no entry, or to an earlier one | 0.2.6 | — |
-| C072 | [`figure-without-description`](#figure-without-description) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | figure without a description | 0.2.8 | — |
-| C073 | [`malformed-doi`](#malformed-doi) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | DOI that is no DOI, or not bare | 0.2.8 | — |
-| C074 | [`malformed-url`](#malformed-url) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | URL that does not link where it reads | 0.2.8 | — |
-| C075 | [`dead-link`](#dead-link) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | link whose target is gone | 0.2.8 | — |
-| C076 | [`pdf-string-drops`](#pdf-string-drops) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | bookmark loses part of a heading | 0.2.10 | — |
-| C077 | [`unnumbered-label`](#unnumbered-label) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | label records no number | 0.2.11 | — |
-| C078 | [`utf8-read-as-bytes`](#utf8-read-as-bytes) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | UTF-8 text read by an 8-bit input encoding | 0.2.11 | — |
-| C079 | [`texlive-compat`](#texlive-compat) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | not in every TeX Live release supported | 0.2.11 | — |
 | C080 | [`unescaped-percent`](#unescaped-percent) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | percent sign starts a comment | 0.2.11 | — |
-| C082 | [`open-at-end`](#open-at-end) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | group or conditional still open at the end | 0.2.11 | — |
-| P001 | [`package-after-preamble`](#package-after-preamble) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package loaded after the preamble | 0.1.0 | — |
-| X001 | [`build-shell-escape-unneeded`](#build-shell-escape-unneeded) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | build allows unused shell escape | 0.1.0 | — |
-| X002 | [`shell-escape`](#shell-escape) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | document runs a program | 0.1.0 | — |
-| X003 | [`foreign-read`](#foreign-read) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | reads a file outside the project | 0.2.8 | — |
-| X004 | [`runnable-write`](#runnable-write) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | writes a file that programs run | 0.2.8 | — |
-| S001 | [`accent-on-dotted-letter`](#accent-on-dotted-letter) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | accent on a dotted i or j | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 7">chktex 7</a> |
-| S002 | [`command-terminated-space`](#command-terminated-space) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | space eaten after a command | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 1">chktex 1</a> |
-| S003 | [`dimension-times`](#dimension-times) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | x instead of a times sign | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 29">chktex 29</a> |
-| S004 | [`double-space`](#double-space) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | double space | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 30, 39">chktex 30, 39</a> |
-| S005 | [`ellipsis-dots`](#ellipsis-dots) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | three periods, not an ellipsis | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 11">chktex 11</a> |
-| S006 | [`expl3-scope`](#expl3-scope) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | expl3 scope prefix mismatch | 0.2.0 | — |
-| S007 | [`expl3-type`](#expl3-type) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | expl3 type suffix mismatch | 0.2.0 | — |
-| S008 | [`group-local-definition`](#group-local-definition) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | definition lost when its group closes | 0.1.0 | — |
-| S009 | [`math-operator-name`](#math-operator-name) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | operator name in math italic | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 35">chktex 35</a> |
-| S010 | [`missing-italic-correction`](#missing-italic-correction) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | missing italic correction | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 6">chktex 6</a> |
-| S011 | [`missing-nonbreaking-space`](#missing-nonbreaking-space) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | missing tie before a reference | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 2">chktex 2</a> |
-| S012 | [`parenthesis-spacing`](#parenthesis-spacing) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | parenthesis takes the wrong space | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 36, 37">chktex 36, 37</a> |
-| S013 | [`quote-direction`](#quote-direction) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | quotation mark points the wrong way | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 32, 33, 34">chktex 32, 33, 34</a> |
-| S014 | [`sentence-spacing`](#sentence-spacing) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | wrong space after a period | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 12, 13">chktex 12, 13</a> |
-| S015 | [`space-before-command`](#space-before-command) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | line may break before a mark | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 24, 42">chktex 24, 42</a> |
-| S016 | [`space-before-punctuation`](#space-before-punctuation) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | space before punctuation | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 26">chktex 26</a> |
-| S017 | [`stray-italic-correction`](#stray-italic-correction) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | stray italic correction | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 5, 28">chktex 5, 28</a> |
-| S018 | [`unknown-suppress-code`](#unknown-suppress-code) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | suppression names no rule | 0.1.0 | — |
-| S019 | [`user-pattern`](#user-pattern) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | matches a project pattern | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 20, 44">chktex 20, 44</a> |
-| S020 | [`wrong-dash`](#wrong-dash) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | wrong dash length | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 8">chktex 8</a> |
-| S021 | [`wrong-quote-character`](#wrong-quote-character) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | wrong character used as a quote | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 18, 19">chktex 18, 19</a> |
-| S022 | [`zero-italic-correction`](#zero-italic-correction) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | useless italic correction | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 4">chktex 4</a> |
-| S023 | [`build-bibliography-unneeded`](#build-bibliography-unneeded) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | build runs BibTeX without a bibliography | 0.1.0 | — |
-| S024 | [`build-engine-options`](#build-engine-options) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | engine command lacks file:line or SyncTeX | 0.1.0 | — |
-| S025 | [`build-unused-custom-dependency`](#build-unused-custom-dependency) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | unused latexmk dependency | 0.1.0 | — |
-| S026 | [`comment-marker`](#comment-marker) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | TODO marker in a comment | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 22">chktex 22</a> |
-| S027 | [`computer-modern-in-t1`](#computer-modern-in-t1) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | <span class="eng" title="only under pdftex">pdftex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | T1 text relies on cm-super | 0.1.0 | — |
-| S028 | [`csquotes-available`](#csquotes-available) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | hand-set quotes, csquotes not loaded | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 18">chktex 18</a> |
-| S029 | [`dead-definition`](#dead-definition) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | definition replaced before use | 0.1.0 | — |
-| S030 | [`duplicate-color-value`](#duplicate-color-value) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | two names for one color | 0.2.0 | — |
-| S031 | [`duplicate-package`](#duplicate-package) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | package loaded twice | 0.1.0 | — |
-| S032 | [`hand-set-quantity`](#hand-set-quantity) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | hand-set number and unit | 0.2.0 | — |
-| S033 | [`inconsistent-precision`](#inconsistent-precision) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | different decimals in a column | 0.2.0 | — |
-| S034 | [`math-punctuation`](#math-punctuation) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | punctuation on the wrong side of a formula | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 40">chktex 40</a> |
-| S035 | [`math-shift-dollars`](#math-shift-dollars) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | $$ instead of \[ | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 45, 46">chktex 45, 46</a> |
-| S036 | [`microtype-available`](#microtype-available) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | <span class="eng" title="only under pdftex, luatex">pdftex, luatex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | microtype not loaded | 0.1.0 | — |
-| S037 | [`numbers-not-aligned`](#numbers-not-aligned) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | numbers not aligned | 0.2.0 | — |
-| S038 | [`ot1-font-encoding`](#ot1-font-encoding) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | <span class="eng" title="only under pdftex">pdftex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | accents built with \accent in OT1 | 0.1.0 | — |
-| S039 | [`prefer-cleveref`](#prefer-cleveref) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | hand-written name before a reference | 0.2.0 | — |
-| S040 | [`primitive-tex-command`](#primitive-tex-command) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | plain TeX primitive in LaTeX | 0.1.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 41">chktex 41</a> |
-| S041 | [`quote-ligature`](#quote-ligature) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | quotes run together | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 23">chktex 23</a> |
-| S042 | [`quote-punctuation`](#quote-punctuation) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | punctuation inside the quote | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 38">chktex 38</a> |
-| S043 | [`stray-space`](#stray-space) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | space from a line end in a macro | 0.1.0 | — |
-| S044 | [`table-rules`](#table-rules) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | vertical rules or hline in a table | 0.2.0 | — |
+| C018 | [`unguarded-recursion`](#unguarded-recursion) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | recursion that never stops | 0.1.0 | — |
+| C038 | [`uninstalled-package`](#uninstalled-package) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | package not installed | 0.2.0 | — |
+| C042 | [`unintended-escape`](#unintended-escape) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | command followed by escaped punctuation | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 21">chktex 21</a> |
 | S045 | [`unit-in-cells`](#unit-in-cells) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | unit repeated in every cell | 0.2.0 | — |
+| C070 | [`unknown-bibliography-entry-type`](#unknown-bibliography-entry-type) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | entry type the style does not define | 0.2.6 | — |
+| C049 | [`unknown-code-language`](#unknown-code-language) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | unknown listings language | 0.2.0 | — |
+| C062 | [`unknown-package-name`](#unknown-package-name) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package name misspelled | 0.2.5 | — |
+| S018 | [`unknown-suppress-code`](#unknown-suppress-code) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | suppression names no rule | 0.1.0 | — |
+| C077 | [`unnumbered-label`](#unnumbered-label) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | label records no number | 0.2.11 | — |
+| S073 | [`unprinted-link`](#unprinted-link) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | entry's `url`, `doi` or `eprint` the style never prints | 0.2.8 | — |
+| A003 | [`unread-document`](#unread-document) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-precision">precision</span> | — | — | document not fully read | 0.2.1 | — |
 | S046 | [`unreferenced-numbered-display`](#unreferenced-numbered-display) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | numbered display never referenced | 0.2.0 | — |
+| C039 | [`unresolved-file`](#unresolved-file) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | file not installed | 0.1.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 27">chktex 27</a> |
 | S047 | [`unused-bibitem`](#unused-bibitem) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | bibitem never cited | 0.1.0 | — |
 | S048 | [`unused-color`](#unused-color) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | color never used | 0.2.0 | — |
 | S049 | [`unused-definition`](#unused-definition) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | macro never used | 0.1.0 | — |
-| S050 | [`unused-label`](#unused-label) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | label never referenced | 0.1.0 | — |
-| S051 | [`hand-written-reference`](#hand-written-reference) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | number typed after a reference name | 0.2.0 | — |
-| S052 | [`hand-written-author`](#hand-written-author) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | author name typed before a citation | 0.2.0 | — |
-| S053 | [`clones`](#clones) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | repeated block of source | 0.2.0 | — |
-| S054 | [`et-al`](#et-al) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | et al. spelled by hand | 0.2.0 | — |
-| S055 | [`uncited-bibliography-entry`](#uncited-bibliography-entry) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | database entry never cited | 0.2.0 | — |
-| S056 | [`itemize-numbered`](#itemize-numbered) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | numbered items in an itemize | 0.2.1 | — |
-| S057 | [`itemize-described`](#itemize-described) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | labelled items in an itemize | 0.2.1 | — |
-| S058 | [`package-successor`](#package-successor) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | package has a successor | 0.2.1 | — |
-| S059 | [`bare-reference`](#bare-reference) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | reference without a name | 0.2.4 | — |
-| S060 | [`doubled-punctuation`](#doubled-punctuation) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | doubled punctuation | 0.2.4 | — |
-| S061 | [`sentence-capital`](#sentence-capital) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | sentence starts lowercase | 0.2.4 | — |
-| S062 | [`overfull-line`](#overfull-line) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | line wider than the text block | 0.2.5 | — |
-| S063 | [`overfull-box`](#overfull-box) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | hbox too wide for its width | 0.2.5 | — |
-| S064 | [`wider-than-line`](#wider-than-line) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | box wider than its lines | 0.2.5 | — |
-| S065 | [`tagged-math-without-mathml`](#tagged-math-without-mathml) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | formulas without MathML | 0.2.5 | — |
-| S066 | [`redundant-package-load`](#redundant-package-load) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | package loaded already | 0.2.5 | — |
-| S067 | [`low-contrast-color`](#low-contrast-color) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | text color with too little contrast | 0.2.5 | — |
-| S068 | [`indistinct-colors`](#indistinct-colors) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | colors alike with color blindness | 0.2.5 | — |
-| S069 | [`ignored-bibliography-field`](#ignored-bibliography-field) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | field the style never reads of this type | 0.2.6 | — |
-| S070 | [`spelled-out-macro`](#spelled-out-macro) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | word typed out that a command of the document sets | 0.2.6 | — |
-| S071 | [`doi-in-url-field`](#doi-in-url-field) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | resolver link in `url` where `doi` belongs | 0.2.8 | — |
-| S072 | [`redundant-url`](#redundant-url) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | `url` and `doi` printed for one target | 0.2.8 | — |
-| S073 | [`unprinted-link`](#unprinted-link) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | entry's `url`, `doi` or `eprint` the style never prints | 0.2.8 | — |
-| S074 | [`moved-link`](#moved-link) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | link that redirects permanently | 0.2.8 | — |
-| S075 | [`tagging-testphase`](#tagging-testphase) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | deprecated testphase of tagging | 0.2.8 | — |
-| S076 | [`long-without-arguments`](#long-without-arguments) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | \long macro with no arguments | 0.2.8 | — |
-| P002 | [`includeonly-available`](#includeonly-available) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-performance">performance</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | parts built whole | 0.2.0 | — |
-| P003 | [`preamble-cost`](#preamble-cost) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-performance">performance</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | slow preamble | 0.1.0 | — |
-| P004 | [`recursive-macro`](#recursive-macro) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-performance">performance</span> | — | — | recursive macro | 0.1.0 | — |
 | P005 | [`unused-dependency`](#unused-dependency) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-performance">performance</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | unused entry in the dependency file | 0.1.0 | — |
+| S050 | [`unused-label`](#unused-label) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | label never referenced | 0.1.0 | — |
 | P006 | [`unused-package`](#unused-package) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-performance">performance</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | unused package | 0.1.0 | — |
-| P007 | [`transparent-image`](#transparent-image) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-performance">performance</span> | <span class="eng" title="only under pdftex, luatex">pdftex, luatex</span> | — | large PNG with an alpha channel | 0.2.11 | — |
-| P008 | [`repeated-test`](#repeated-test) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-performance">performance</span> | — | — | switch tested again inside its own arm | 0.2.11 | — |
-| A001 | [`analysis-imprecision`](#analysis-imprecision) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-precision">precision</span> | — | — | analysis had to widen | 0.1.0 | — |
-| A002 | [`assertion-unknown`](#assertion-unknown) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-precision">precision</span> | — | — | assertion not decided | 0.2.0 | — |
-| A003 | [`unread-document`](#unread-document) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-precision">precision</span> | — | — | document not fully read | 0.2.1 | — |
+| S019 | [`user-pattern`](#user-pattern) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | matches a project pattern | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 20, 44">chktex 20, 44</a> |
+| C078 | [`utf8-read-as-bytes`](#utf8-read-as-bytes) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | UTF-8 text read by an 8-bit input encoding | 0.2.11 | — |
+| S064 | [`wider-than-line`](#wider-than-line) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | box wider than its lines | 0.2.5 | — |
+| S020 | [`wrong-dash`](#wrong-dash) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | wrong dash length | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 8">chktex 8</a> |
+| S021 | [`wrong-quote-character`](#wrong-quote-character) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | wrong character used as a quote | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 18, 19">chktex 18, 19</a> |
+| S022 | [`zero-italic-correction`](#zero-italic-correction) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | useless italic correction | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 4">chktex 4</a> |
 
 An error is in every run of the document. Where the run was not certain at a finding's place, a rule's error is shown weaker and says why: a warning on a path the run could not decide or after an assumption, a note after an analysis gap. [When a finding is certain](domains.md#when-a-finding-is-certain) has the rule.
 
@@ -216,9 +218,9 @@ Most rules need the whole run. A few need only the text of the files, or the tex
 
 | needs | rules |
 | --- | --- |
-| text | [`build-command-placeholders`](#build-command-placeholders), [`misspelled-magic-comment`](#misspelled-magic-comment), [`build-engine-options`](#build-engine-options) |
-| names | [`user-pattern`](#user-pattern), [`comment-marker`](#comment-marker), [`clones`](#clones) |
-| keys | [`missing-graphic`](#missing-graphic), [`unresolved-file`](#unresolved-file), [`duplicate-package`](#duplicate-package) |
+| text | [`build-command-placeholders`](#build-command-placeholders), [`build-engine-options`](#build-engine-options), [`misspelled-magic-comment`](#misspelled-magic-comment) |
+| names | [`clones`](#clones), [`comment-marker`](#comment-marker), [`user-pattern`](#user-pattern) |
+| keys | [`duplicate-package`](#duplicate-package), [`missing-graphic`](#missing-graphic), [`unresolved-file`](#unresolved-file) |
 
 An early finding is provisional. `satex lint` prints it on stderr at once, marked `early`. The editor shows it before the run ends, on `satex/settled` with `data.provisional`. A file opened for the first time also gets the early set as its diagnostics, each marked provisional, so any client shows them. The run's findings then replace the early ones. A finding the run makes too is confirmed and keeps its place and message. One the run does not make is retracted: `satex lint` names it on stderr, and the editor drops it. A `% TODO` in a file that only a skipped `\iffalse` arm inputs is such a case. `lints.early.enabled: false` turns early findings off.
 
@@ -313,8 +315,27 @@ Look for a helper before writing a scan. `src/linter/shared.rs` has the shared f
 
 One group per category, each with its first rules. A group's button shows the rest.
 
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### accent-on-dotted-letter
+
+<p class="badges"><code class="num" title="rule number">S001</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 7">chktex 7</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**accent on a dotted i or j**
+
+An accent is placed over the whole character, so an `i` keeps its dot under it ([The TeXbook, chapter 9](https://ctan.org/pkg/texbook)). `\i` and `\j` are the dotless letters, and math has `\imath` and `\jmath` ([fntguide § 5](https://ctan.org/pkg/fntguide)).
+
+The rule reads the character the `\accent` or `\mathaccent` primitive really took, and how far the argument reaches from the source, so `\^{}i` is left alone. In OT1 `\'i` is a composite for `\'\i` and in T1 the glyph `í`, so neither is reported.
+
+Fix by writing the dotless letter under the accent.
+
+See [chktex 7](https://www.nongnu.org/chktex/), [The TeXbook, chapter 9](https://ctan.org/pkg/texbook), [fntguide § 5](https://ctan.org/pkg/fntguide).
+
+</div>
+
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (82 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
 
 ### already-defined
 
@@ -328,6 +349,114 @@ The same definition again is no conflict: `\providecommand` keeps the first, and
 
 See [source2e § ltdefns.dtx](https://ctan.org/pkg/source2e).
 
+</div>
+
+<div class="fold" id="category-precision">
+<h3 class="fold-head"><b>precision</b> (3 rules)</h3>
+
+### analysis-imprecision
+
+<p class="badges"><code class="num" title="rule number">A001</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-precision">precision</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**analysis had to widen**
+
+Undecided conditionals are analyzed arm by arm, so they are not reported here. This rule reports the two places where the analysis is incomplete instead: a recursion that was widened, and a budget that was reached. Findings that depend on such a point may be incomplete.
+
+There is nothing to fix in the document. Raising the limits in `satex.yaml` or narrowing the analysis with `load.packages: false` can reduce it.
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### assertion-proved
+
+<p class="badges"><code class="num" title="rule number">C044</code> <span class="sev sev-hint" title="default: hint">default: hint</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**assertion always holds**
+
+The condition of `%\satex@assert` is true on every path that reads it. The paths cover every run of the document, so the property holds, under the assumptions the run reports.
+
+See [Assertions](#assertions).
+
+### assertion-refuted
+
+<p class="badges"><code class="num" title="rule number">C043</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**assertion fails**
+
+The condition of `%\satex@assert` is false on a path that approximated nothing, so a run of the document reaches it false. The finding names the values the condition read there.
+
+See [Assertions](#assertions).
+
+</div>
+
+<div class="fold" id="category-precision">
+<h3 class="fold-head"><b>precision</b> (3 rules)</h3>
+
+### assertion-unknown
+
+<p class="badges"><code class="num" title="rule number">A002</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-precision">precision</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**assertion not decided**
+
+The condition of `%\satex@assert` is neither true on every path nor false on an exact one: a value it reads is not known, a path approximated, or no path reads the assertion. `%\satex@assume` can narrow what it reads.
+
+See [Assertions](#assertions).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### assumption-made
+
+<p class="badges"><code class="num" title="rule number">C045</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**document assumes a condition**
+
+`%\satex@assume` drops the paths where its condition is false and narrows the registers it compares on the others. What the run proves after it holds for the runs where the assumption does.
+
+See [Assertions](#assertions).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### bare-reference
+
+<p class="badges"><code class="num" title="rule number">S059</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.4</span></p>
+
+**reference without a name**
+
+`see \ref{sec:x}` sets `see 2`: a number, not what it numbers.
+
+A finding needs a `\ref` to a label of a named kind (a sectioning unit, a figure, anything with a `\<counter>name` or cleveref name) with no word, `\S` or section sign before it. Equations in parentheses, items, footnotes and the next `\ref` of a list never count.
+
+The fix writes what the document uses: its own one-argument reference command (as last defined), else `\cref` (`\Cref` opening a sentence), else `\autoref`. Without these it only asks for the name, since any word it wrote itself would change the typeset text.
+
+See [cleveref § 2](https://ctan.org/pkg/cleveref), [hyperref § 4](https://ctan.org/pkg/hyperref).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### bibliography-entry-missing-field
+
+<p class="badges"><code class="num" title="rule number">C052</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**cited entry lacks a required field**
+
+The style's data model requires fields per entry type: the `.bst`'s `output.check`s (BibTeX warns `empty journal in knuth84`), or biblatex's mandatory constraints (biber warns under `--validate-datamodel`, and the finding is a note unless the project's `latexmkrc` sets that flag). An empty field counts as missing. A field counts under the name biber gives it (`journal` is `journaltitle`, `school` is `institution`), and a type under the one biber reads it as (`@phdthesis` is a `@thesis`). BibTeX renames nothing.
+
+A `crossref` parent hands its fields down: all of them with BibTeX, what biblatex's inheritance rules say with biber (a `@proceedings`' `title` arrives as `booktitle`, not as `title`). `xref` hands down nothing. Nothing is reported for biber while the document declares a source map or inheritance rules of its own. Only cited entries are checked.
+
+Fix by adding the field.
+
+See [btxdoc § 3.1](https://ctan.org/pkg/bibtex), [biblatex §2.1](https://ctan.org/pkg/biblatex).
+
 ### bibtex-command-under-biblatex
 
 <p class="badges"><code class="num" title="rule number">C002</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
@@ -340,6 +469,20 @@ Fix by deleting `\bibliographystyle` (choose a style with `\usepackage[style=…
 
 See [biblatex §3.8](https://ctan.org/pkg/biblatex).
 
+### broken-bibliography-crossref
+
+<p class="badges"><code class="num" title="rule number">C071</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.6</span></p>
+
+**crossref to no entry, or to an earlier one**
+
+`crossref` names the entry a cited one inherits its missing fields from. Where no database declares that key, BibTeX stops with `A bad cross reference` and biber warns `I didn't find a database entry for crossref`: nothing is inherited. BibTeX compares keys without case, biber with it.
+
+BibTeX reads the databases once, in order. A parent that stands before its child and is not cited itself is passed by before the child names it, and BibTeX reports the same bad cross reference. [btxdoc](https://ctan.org/pkg/bibtex) asks for the parent after every entry that refers to it. biber has no such order.
+
+Fix by adding the entry, by correcting the key, or by moving the parent below its children.
+
+See [btxdoc § The entries](https://ctan.org/pkg/bibtex), [biblatex §2.4.1](https://ctan.org/pkg/biblatex).
+
 ### build-bibliography-disabled
 
 <p class="badges"><code class="num" title="rule number">C003</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
@@ -351,6 +494,28 @@ See [biblatex §3.8](https://ctan.org/pkg/biblatex).
 Fix by removing the setting. latexmk's default, 1, runs them whenever the `.bib` files exist.
 
 See [latexmk § $bibtex_use](https://ctan.org/pkg/latexmk).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### build-bibliography-unneeded
+
+<p class="badges"><code class="num" title="rule number">S023</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**build runs BibTeX without a bibliography**
+
+The latexmkrc sets `$bibtex_use`, `$bibtex` or `$biber`, but the document names no bibliography database (`\bibliography`, `\addbibresource`), so the setting never takes effect (latexmk(1), `$bibtex_use`).
+
+Fix by removing the setting.
+
+See [latexmk § $bibtex_use](https://ctan.org/pkg/latexmk).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
 
 ### build-command-placeholders
 
@@ -376,159 +541,27 @@ Fix by setting `$pdf_mode` to the engine the document is written for.
 
 See [latexmk § $pdf_mode](https://ctan.org/pkg/latexmk).
 
-### build-shell-escape-missing
+</div>
 
-<p class="badges"><code class="num" title="rule number">C006</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
 
-**build forbids needed shell escape**
+### build-engine-options
 
-The run reached `\write18`, which only hands its text to the shell when the engine is started with `-shell-escape` (or `-shell-restricted` and a program TeX Live allows). latexmk starts the engine with the command in `$pdflatex`, `$lualatex`, `$xelatex` or `$latex`, whichever `$pdf_mode` selects (latexmk(1), `$pdf_mode`). arara's `pdflatex`, `lualatex` and `xelatex` rules take `shell: yes` ([arara manual, "The official rules"](https://ctan.org/pkg/arara)).
+<p class="badges"><code class="num" title="rule number">S024</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
 
-Fix by adding `-shell-escape` to the command, e.g. `$pdflatex = 'pdflatex -shell-escape %O %S';`, or `set_tex_cmds('-shell-escape %O %S');` for every engine at once.
+**engine command lacks file:line or SyncTeX**
 
-See [latexmk § $pdf_mode](https://ctan.org/pkg/latexmk), [arara § The official rules](https://ctan.org/pkg/arara).
+`-file-line-error` makes the engine report `file:line: message` instead of `! message`, which editors and satex's log reading can jump to. `-synctex=1` writes the data that links the PDF back to the source.
 
-### caused-library-error
+Fix by adding them to the command, e.g. `$pdflatex = 'pdflatex -file-line-error -synctex=1 %O %S';`.
 
-<p class="badges"><code class="num" title="rule number">C007</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+See [pdftex § -file-line-error](https://ctan.org/pkg/pdftex), [luatex § -synctex](https://ctan.org/pkg/luatex).
 
-**package error caused by the document**
+</div>
 
-An engine error such as `Argument has an extra }` arises inside package code. The cause is the document's own call into that code. The finding sits at that call and names the package line where the error arose. A runaway over the document's own unclosed argument is not one: `raised-error` reports it. Each call and error code is one finding, with a count when it repeats.
-
-When satex had to approximate on the way, the error may not be TeX's: it is a precision note, not a finding. An exact error after such a one may be its echo, as TeX's recovery left a state that may not be TeX's. The finding is then a warning that names the earlier error.
-
-See [The TeXbook, chapter 27](https://ctan.org/pkg/texbook).
-
-### math-still-open
-
-<p class="badges"><code class="num" title="rule number">C008</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 16">chktex 16</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**math mode left open**
-
-A `$` that is never closed leaves TeX in math mode. The next `\par` makes TeX report `Missing $ inserted` and close the formula itself ([tex.web § 1047](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20410) `insert_dollar_sign`), and everything up to there is set as mathematics.
-
-The rule reports what the interpreter already saw: the `missing-dollar` diagnostic it raised, or, where no `\par` followed, a last character still carrying a math mode (unless a limit stopped the run before the text's end). It reports one finding, never both.
-
-Fix by closing the formula.
-
-See [chktex 16](https://www.nongnu.org/chktex/), [tex.web § 1047](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20410).
-
-### missing-graphic
-
-<p class="badges"><code class="num" title="rule number">C009</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**image missing for this output**
-
-`\includegraphics` names a file that graphicx cannot find, with any extension in `\Gin@extensions`, beside the document or on `\graphicspath`. Which extensions count is the driver's (pdftex.def, dvips.def, xetex.def), so it follows the output.
-
-Fix by adding the file, or by producing the format the driver reads.
-
-See [graphics § 4.4](https://ctan.org/pkg/graphics).
-
-### new-redefines
-
-<p class="badges"><code class="num" title="rule number">C010</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**declaration redefines a command**
-
-A LaTeX `\new…` command declares a fresh name, and some do not check that it is: `\newif\begin` makes `\begin` a conditional (and defines `\gintrue` and `\ginfalse` from what follows its first two letters), `\newcount` and `\newtoks` overwrite whatever the name meant. Every later use of the name then does something else, and the error a run reports is somewhere after it, often far away. Reported where the document's own `\new…` call made the definition of a name its own files spell.
-
-Fix by giving the declaration the name it was meant to have (a conditional's name begins with `if`), or by declaring the argument it lacks.
-
-See [source2e § ltdefns.dtx](https://ctan.org/pkg/source2e).
-
-### not-defined
-
-<p class="badges"><code class="num" title="rule number">C011</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**renewing an undefined command**
-
-`\renewcommand` requires an existing definition and raises `Undefined control sequence`.
-
-Fix with `\newcommand`, or load the package that was supposed to define it.
-
-See [source2e § ltdefns.dtx](https://ctan.org/pkg/source2e).
-
-### option-clash
-
-<p class="badges"><code class="num" title="rule number">C012</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**package loaded with clashing options**
-
-LaTeX loads a package once. A second `\usepackage` with options the first one did not have raises `Option clash for package`.
-
-Fix by giving all the options to the first load, or by using `\PassOptionsToPackage` before it.
-
-See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
-
-### raised-error
-
-<p class="badges"><code class="num" title="rule number">C013</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**TeX error in the document**
-
-Running the document reaches `\errmessage`, which every LaTeX error (`\PackageError`, `\msg_error:nn`, the kernel's own) ends in: a real run stops there. A more specific rule that explains the same error reports it instead. An error reached only on a path satex could not decide, or after it lost track of the mode, is not one a real run need reach, and is not reported. A runaway in package code over an argument the document leaves open is the document's error too: it is shown at the call that opens it.
-
-The common errors come with a fix read off the source. Safe ones write out what TeX's recovery does: a `}` that closes no group is deleted, a `\\` with no line to end, a bare length gets its `pt`, `\csname` its `\endcsname` before the first command that does not expand. The others guess the intent and need a review: an argument that never closes is closed at the end of its line (or of its paragraph, offered too), a math-only token is set as a formula, an `&` past the last column repeats the last column of the table's preamble, an `&` in text becomes `\&`, text before a `\begin{document}` the file lacks gets one, `\item` outside a list gets an `itemize`, a second script of one kind on a nucleus braces the first scripted nucleus (`{x^2}^3`). A package's own order check (`cleveref must be loaded after hyperref`) moves its load there (safe). A `{` still open at `\right` is closed right before it (safe), at `\end` too (a review).
-
-### undefined-color
-
-<p class="badges"><code class="num" title="rule number">C014</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**color used before it is defined**
-
-xcolor reaches every color through `\color@⟨name⟩` ([xcolor § 2.5](https://ctan.org/pkg/xcolor)). A name the run never defined there raises `Undefined color` when xcolor itself looks it up. The rule reads the same lookup the run made: a name a `\color`, `\textcolor` or `\colorlet` reached while nothing had defined it.
-
-Fix by defining the color first, or by correcting its name.
-
-See [xcolor § 2.5](https://ctan.org/pkg/xcolor).
-
-### undefined-control-sequence
-
-<p class="badges"><code class="num" title="rule number">C015</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**undefined command**
-
-The name has no meaning at the point it is used, so a real run would stop with `Undefined control sequence`. When the message says "not on every path", the definition sits in a conditional arm that this use does not depend on.
-
-Fix by loading the package that provides it, defining it before the use, or correcting the spelling.
-
-See [The TeXbook, chapter 27](https://ctan.org/pkg/texbook).
-
-### undefined-environment
-
-<p class="badges"><code class="num" title="rule number">C016</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**undefined environment**
-
-`\begin{name}` expands `\name`, and nothing defines it. A real run reports `Environment name undefined`.
-
-Fix by loading the package that provides the environment or by defining it with `\newenvironment{name}{…}{…}`.
-
-See [source2e § ltmiscen.dtx](https://ctan.org/pkg/source2e).
-
-### undefined-glossary-entry
-
-<p class="badges"><code class="num" title="rule number">C017</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**glossary entry never declared**
-
-`\gls` and its relatives name an entry that no `\newglossaryentry`, `\newacronym`, `\acro` or `\DeclareAcronym` declares. A real run stops with `Glossary entry ... has not been defined`.
-
-Fix by declaring the entry, or by correcting the key.
-
-See [glossaries § Defining glossary entries](https://ctan.org/pkg/glossaries).
-
-### unguarded-recursion
-
-<p class="badges"><code class="num" title="rule number">C018</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**recursion that never stops**
-
-The run saw the macro's expansion reach the macro again, could not see the recursion end, and found no conditional (no `\if…`, `\else` or `\fi`) to end it, in any macro of the cycle or in one their replacement texts name. A macro nothing expands is judged by the names its replacement text holds, and it calls a name only where the name stands to be expanded: not inside braces, not as the target of a definition or after `\string`, and not as a quark (`\def\q{\q}`, compared and never expanded). A real run expands until TeX runs out of memory: `TeX capacity exceeded, sorry [main memory size]`.
-
-Fix by adding the test that stops it, or by removing the self-reference.
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
 
 ### build-missing-custom-dependency
 
@@ -545,6 +578,71 @@ sub makeglossaries { system("makeglossaries '$_[0]'"); }
 
 See [latexmk § CUSTOM DEPENDENCIES](https://ctan.org/pkg/latexmk), [glossaries § bib2gls](https://ctan.org/pkg/glossaries).
 
+### build-never-settles
+
+<p class="badges"><code class="num" title="rule number">C083</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**reference changes on every run**
+
+Each run reads the `.aux` file the run before wrote. Where what a reference prints moves the label it names (a `\pageref` whose text decides a page break), a run can write the very file an earlier run wrote. The runs after it then repeat for ever, and the text depends on how many ran: latexmk stops after `$max_repeat` runs and says the build did not settle.
+
+The finding is at each reference that takes turns, with the values it takes. SaTeX runs the build itself and sees the repeated file.
+
+Fix by breaking the cycle: make the decision not depend on the reference's own value, or fix the page break by hand.
+
+See [latexmk § $max_repeat](https://ctan.org/pkg/latexmk).
+
+### build-shell-escape-missing
+
+<p class="badges"><code class="num" title="rule number">C006</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**build forbids needed shell escape**
+
+The run reached `\write18`, which only hands its text to the shell when the engine is started with `-shell-escape` (or `-shell-restricted` and a program TeX Live allows). latexmk starts the engine with the command in `$pdflatex`, `$lualatex`, `$xelatex` or `$latex`, whichever `$pdf_mode` selects (latexmk(1), `$pdf_mode`). arara's `pdflatex`, `lualatex` and `xelatex` rules take `shell: yes` ([arara manual, "The official rules"](https://ctan.org/pkg/arara)).
+
+Fix by adding `-shell-escape` to the command, e.g. `$pdflatex = 'pdflatex -shell-escape %O %S';`, or `set_tex_cmds('-shell-escape %O %S');` for every engine at once.
+
+See [latexmk § $pdf_mode](https://ctan.org/pkg/latexmk), [arara § The official rules](https://ctan.org/pkg/arara).
+
+</div>
+
+<div class="fold" id="category-security">
+<h3 class="fold-head"><b>security</b> (4 rules)</h3>
+
+### build-shell-escape-unneeded
+
+<p class="badges"><code class="num" title="rule number">X001</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-security">security</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**build allows unused shell escape**
+
+`-shell-escape` lets every package and every `.aux` or `.bbl` line the document reads run any program as you. The run reached no `\write18`, so the permission buys nothing and only widens what a hostile input file can do.
+
+Fix by removing `-shell-escape` from the engine command (or `shell: yes` from the arara directive).
+
+See [pdftex § -shell-escape](https://ctan.org/pkg/pdftex).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### build-unused-custom-dependency
+
+<p class="badges"><code class="num" title="rule number">S025</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**unused latexmk dependency**
+
+`add_cus_dep(from, to, …)` makes latexmk run a program when a file with the `from` extension is newer than the `to` file it produces (latexmk(1), "CUSTOM DEPENDENCIES"). The document writes no glossary or index, and no file with the `from` extension is in the project, so the rule never runs.
+
+Fix by removing the rule, or keep it if another document of the project needs it.
+
+See [latexmk § CUSTOM DEPENDENCIES](https://ctan.org/pkg/latexmk).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
 ### catcode-escapes-group
 
 <p class="badges"><code class="num" title="rule number">C020</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
@@ -557,6 +655,102 @@ Fix by wrapping the change in `{…}` or `\begingroup…\endgroup`, or by restor
 
 See [The TeXbook, chapter 5](https://ctan.org/pkg/texbook).
 
+### caused-library-error
+
+<p class="badges"><code class="num" title="rule number">C007</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**package error caused by the document**
+
+An engine error such as `Argument has an extra }` arises inside package code. The cause is the document's own call into that code. The finding sits at that call and names the package line where the error arose. A runaway over the document's own unclosed argument is not one: `raised-error` reports it. Each call and error code is one finding, with a count when it repeats.
+
+When satex had to approximate on the way, the error may not be TeX's: it is a precision note, not a finding. An exact error after such a one may be its echo, as TeX's recovery left a state that may not be TeX's. The finding is then a warning that names the earlier error.
+
+See [The TeXbook, chapter 27](https://ctan.org/pkg/texbook).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### clones
+
+<p class="badges"><code class="num" title="rule number">S053</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**repeated block of source**
+
+Two figures that differ only in the width, the file, the caption and the label are one macro used twice. Copies drift apart when one is edited and the other is not.
+
+The rule reads the document's own files token by token, as TeX reads them, with comments and spaces dropped. A run of letters and other characters is a value. Blocks that match up to their values are clones, and so are blocks that match after a few inserted or deleted tokens (`lints.clones.similarity`). The finding stands at the first block and names the other places. Its message lists each hole, the places where the blocks differ, with the values there.
+
+A clone shares at least `min_tokens` tokens, and its values take at most `max_value_share` of it, so paragraphs and lists of items are no clones. Library code is never read. Two of the document's macros with the same body are reported too.
+
+A clone is reported only when a macro saves text: the shared characters each further place drops must exceed `parameter_cost` (12) per argument at every call by `min_saved` (20). Two places of a short line with three values are no clone. Fifty characters with one short value are. A clone needing more than `max_parameters` (TeX allows 9) is not reported at all.
+
+Fix by defining one macro with a parameter per hole and using it at every place. It is unsafe: the macro's name is a guess.
+
+### command-terminated-space
+
+<p class="badges"><code class="num" title="rule number">S002</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 1">chktex 1</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**space eaten after a command**
+
+TeX reads a control word and then discards the spaces after it ([The TeXbook, chapter 3](https://ctan.org/pkg/texbook)), so `\TeX ok` sets `TEXok`.
+
+A space the source has after a control word and the run never turned into glue is one TeX swallowed. The rule reports it only where the command put a character on the page and the next word starts against it, so `\rm text` and `\noindent text` stay silent.
+
+An active character keeps the space after it, unless what it runs reads the space as the gap before an argument. ngerman's shorthand `"` does, so `"Haus" und` sets `Hausünd`. The rule reports such a space too.
+
+Fix by writing `\TeX{} ok`, or `\TeX\ ok` where a space belongs. Where the joined word is meant (`\TeX book` for TeXbook), write `\TeX{}book`: no space is swallowed there, so the rule stays silent and the intent shows.
+
+See [chktex 1](https://www.nongnu.org/chktex/), [The TeXbook, chapter 3](https://ctan.org/pkg/texbook).
+
+### comment-marker
+
+<p class="badges"><code class="num" title="rule number">S026</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 22">chktex 22</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**TODO marker in a comment**
+
+chktex's warning 22 prints every comment it finds, which is noise in a document of any size.
+
+This rule reports only the comments carrying a marker that says the note is unfinished work. The defaults are `TODO`, `FIXME`, `XXX` and `HACK`, matched as whole words and case-sensitively, and `lints.comment-marker` in `satex.yaml` sets its own list. A `%` inside a body the run read verbatim is a character, not a comment.
+
+Fix by doing what the note asks and deleting it.
+
+See [chktex 22](https://www.nongnu.org/chktex/).
+
+### computer-modern-in-t1
+
+<p class="badges"><code class="num" title="rule number">S027</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="eng" title="only under pdftex">pdftex</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**T1 text relies on cm-super**
+
+Computer Modern in T1 is the EC family, which TeX Live ships as scalable Type 1 fonts only through cm-super. Without it the PDF gets bitmap fonts that look blurred on screen. [Latin Modern](https://ctan.org/pkg/lm) is the same design with T1 glyphs of its own.
+
+The rule reads the encoding and the family of every character the document set, so it fires on the characters really set in T1 `cmr`.
+
+Fix by loading `\usepackage{lmodern}`, or by making sure cm-super is installed.
+
+See [lmodern § Latin Modern](https://ctan.org/pkg/lm), [fntguide § 5](https://ctan.org/pkg/fntguide).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### conflicting-bibliography-fields
+
+<p class="badges"><code class="num" title="rule number">C069</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.6</span></p>
+
+**fields that exclude each other**
+
+Some fields say the same thing twice, and the reader takes one. A `.bst` checks its pairs itself (`either.or.check`): BibTeX warns `can't use both author and editor fields` for a `@book`, and `can't use both volume and number fields`. biber renames BibTeX's field names to biblatex's (`journal` to `journaltitle`): where an entry gives both, the old name is dropped. A `date` carries the year and the month: biber warns `Overwriting field 'year' with year value from field 'date'` where a `year` or `month` beside it says something else.
+
+The pairs come from the style: the `.bst`'s checks, biblatex's source map.
+
+Fix by keeping one. The quick fix deletes the field biber drops, safely where both say the same.
+
+See [btxdoc § The entries](https://ctan.org/pkg/bibtex), [biblatex §2.2.5](https://ctan.org/pkg/biblatex).
+
 ### conflicting-color-definition
 
 <p class="badges"><code class="num" title="rule number">C021</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
@@ -568,6 +762,50 @@ Two `\definecolor`-family calls store different colors under the same name. Only
 Fix by giving the second color its own name, or by removing the earlier definition.
 
 See [xcolor § 2.5](https://ctan.org/pkg/xcolor).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### csquotes-available
+
+<p class="badges"><code class="num" title="rule number">S028</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 18">chktex 18</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**hand-set quotes, csquotes not loaded**
+
+`\enquote{…}` sets the marks the current language wants, nests an inner quotation inside an outer one, and keeps one spelling for the whole document ([csquotes](https://ctan.org/pkg/csquotes) [§ 3.1](https://ctan.org/pkg/csquotes)).
+
+The rule fires where the run set quotation marks itself and csquotes is not loaded. Apostrophes inside a word and primes in math do not count.
+
+Fix by loading `\usepackage{csquotes}` and writing `\enquote{…}`.
+
+See [chktex 18](https://www.nongnu.org/chktex/), [csquotes § 3.1](https://ctan.org/pkg/csquotes).
+
+### dead-definition
+
+<p class="badges"><code class="num" title="rule number">S029</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**definition replaced before use**
+
+The name is defined, and defined again, with no use in between: the first replacement text never reaches the typesetter. Both definitions are made on every path, so this is not a conditional fallback. The first is no `\providecommand`, which yields to a later definition on purpose, and no empty declaration (`\newcommand\x{}` before a `\def\x`, `\tl_new:N`), and both are statements the file reads in order: a definition inside a macro body runs whenever the macro is called, so a default that a key handler or a later call overrides is left alone.
+
+Fix by deleting the first definition, or by checking which one was meant.
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### dead-link
+
+<p class="badges"><code class="num" title="rule number">C075</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**link whose target is gone**
+
+Asks the host of each link the document and its cited entries give, and the DOI resolver of each DOI. A link is dead where the host answers 404 or 410, or no such host exists. A DOI is dead where the resolver does not know it. A link that gives no answer in time, or one that says nothing of it (403, 503), is a note.
+
+Off unless `lints.links.network` is on in the user's own config: a project's config cannot turn it on. Answers are kept for `lints.links.cache-days`. `satex lint` waits `lints.links.wait` seconds for them in all, an editor shows them at its next lint. `concurrency` and `host-interval-ms` bound the requests.
 
 ### delimiter-not-followed
 
@@ -583,6 +821,66 @@ Fix by writing `\{` and `\}` for brace delimiters, or `\left.` where no delimite
 
 See [chktex 43](https://www.nongnu.org/chktex/), [tex.web § 1161](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L22057).
 
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### dimension-times
+
+<p class="badges"><code class="num" title="rule number">S003</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 29">chktex 29</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**x instead of a times sign**
+
+`640x480` sets the letter x between the numbers. The sign for a product is `\times`, a binary operator with the spacing of one ([The TeXbook, chapter 16](https://ctan.org/pkg/texbook)).
+
+The rule reads the characters the run set, so it finds a dimension a macro assembled as well as one typed out. It names `\times` where the letter was already in math mode and `$\times$` where it was in text.
+
+Fix by writing the operator.
+
+See [chktex 29](https://www.nongnu.org/chktex/), [The TeXbook, chapter 16](https://ctan.org/pkg/texbook).
+
+### doi-in-url-field
+
+<p class="badges"><code class="num" title="rule number">S071</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**resolver link in `url` where `doi` belongs**
+
+An entry whose `url` is a DOI's resolver link (`https://doi.org/10.1000/xyz`) and that has no `doi` prints a URL where the style prints DOIs its own way. Reported only where the style prints `doi` for the entry's type.
+
+The quick fix moves the DOI to a `doi` field. It changes what is printed.
+
+See [biblatex §2.2.2](https://ctan.org/pkg/biblatex).
+
+### double-space
+
+<p class="badges"><code class="num" title="rule number">S004</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 30, 39">chktex 30, 39</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**double space**
+
+TeX reads a run of spaces as one space token ([The TeXbook, chapter 8](https://ctan.org/pkg/texbook)), so two spaces in the source set one on the page. satex reports only the spaces that really reached it.
+
+Two do when a tie stands beside an ordinary space, as in `Dr.~ Smith`, and when the run appended two glues in a row, as in `a {} b`. That second case is chktex's warning 30, off by default, so it comes as a note.
+
+Fix by deleting the ordinary space.
+
+See [chktex 39](https://www.nongnu.org/chktex/), [chktex 30](https://www.nongnu.org/chktex/), [The TeXbook, chapter 8](https://ctan.org/pkg/texbook).
+
+### doubled-punctuation
+
+<p class="badges"><code class="num" title="rule number">S060</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.4</span></p>
+
+**doubled punctuation**
+
+`etc..` sets two periods where one does both jobs. `,,`, `;;`, `?.`, `!.`, `,.`, `;.` and `:.` are the same slip. A period that a command sets also counts. Three periods (`ellipsis-dots`) and `e.g.,` are fine.
+
+Fix by deleting the extra mark.
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
 ### duplicate-bibliography-entry
 
 <p class="badges"><code class="num" title="rule number">C023</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
@@ -592,6 +890,58 @@ See [chktex 43](https://www.nongnu.org/chktex/), [tex.web § 1161](https://githu
 Two `\bibitem`s with one key make LaTeX warn `Label … multiply defined` and every citation resolves to the later one. Two `.bib` entries with one key make BibTeX stop with `Repeated entry`.
 
 Fix by renaming or deleting one of them.
+
+### duplicate-bibliography-field
+
+<p class="badges"><code class="num" title="rule number">C067</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.6</span></p>
+
+**field given twice in one entry**
+
+An entry that gives a field twice keeps one of the two. BibTeX reads the first and warns `I'm ignoring knuth84's extra "title" field`. biber reads the last and says nothing. A database moved between the two changes what is printed.
+
+Fix by deleting one. The quick fix deletes the copy the chosen backend ignores, so the output stays the same.
+
+### duplicate-bibliography-load
+
+<p class="badges"><code class="num" title="rule number">C050</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**database loaded twice**
+
+A `.bib` file named twice (`\bibliography{a,a}`, `\addbibresource` twice, or `\bibliography` and `\addbibresource` both) is read twice. BibTeX reports every entry as a `Repeated entry`. biber warns about each duplicate key.
+
+Fix by dropping the second load.
+
+### duplicate-bibliography-work
+
+<p class="badges"><code class="num" title="rule number">C051</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**one work under two keys**
+
+Two entries with the same DOI, or the same title and year, are one work under two keys, in one database or in two. Citing both prints it twice in the bibliography.
+
+Fix by merging them: the entry with more fields stays, gains the fields only the other has, and the citations of the other key cite the kept one.
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### duplicate-color-value
+
+<p class="badges"><code class="num" title="rule number">S030</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**two names for one color**
+
+Two `\definecolor`-family calls, the later one the document's own, store the same model and components under different names. Not wrong, but one name likely means to be the other.
+
+Silent unless the run could read both colors back exactly, and for a `\colorlet` given exactly another color's name: an alias, such as a role named after the color it takes.
+
+See [xcolor § 2.5](https://ctan.org/pkg/xcolor).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
 
 ### duplicate-label
 
@@ -604,6 +954,42 @@ LaTeX warns `Label … multiply defined` and every reference resolves to the lat
 Fix by renaming one of them. The fix renames the later one and no reference: those that resolved to it then resolve to the first, so it needs a check.
 
 See [source2e § ltxref.dtx](https://ctan.org/pkg/source2e).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### duplicate-package
+
+<p class="badges"><code class="num" title="rule number">S031</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**package loaded twice**
+
+The second request is ignored by LaTeX. It costs nothing at run time but it hides which load carries the options. A request with options the first did not have is an option clash instead (`option-clash`).
+
+Fix by deleting the later `\usepackage`.
+
+See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
+
+### ellipsis-dots
+
+<p class="badges"><code class="num" title="rule number">S005</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 11">chktex 11</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**three periods, not an ellipsis**
+
+Three `.` characters are set with the spacing of three periods, which is tighter than an ellipsis ([The TeXbook, chapter 18](https://ctan.org/pkg/texbook)). `\ldots` sets them on the baseline and `\cdots` at the height of a binary operator.
+
+The rule reads the periods that reached the page, so an ellipsis a command produced is already excluded. In math it names `\cdots` between the operators chktex lists.
+
+Fix by writing the command.
+
+See [chktex 11](https://www.nongnu.org/chktex/), [The TeXbook, chapter 18](https://ctan.org/pkg/texbook).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
 
 ### environment-mismatch
 
@@ -620,6 +1006,40 @@ LaTeX stops with `\begin{…} on input line … ended by \end{…}`, an error.
 Fix by naming the environment that is actually open, or by closing the inner environments first.
 
 See [chktex 9](https://www.nongnu.org/chktex/), [chktex 10](https://www.nongnu.org/chktex/), [chktex 15](https://www.nongnu.org/chktex/), [source2e § ltmiscen.dtx](https://ctan.org/pkg/source2e).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### et-al
+
+<p class="badges"><code class="num" title="rule number">S054</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**et al. spelled by hand**
+
+`et al.` shortens *et alii*. `et` is a whole word, so only `al.` takes a period. `et. al.`, `et.al.`, `et al` and the spelled-out `et alii` or `et alia` read as slips. The fix writes `et al.` and keeps a tie the source had.
+
+A number in brackets typed after it, as in `Smith et al. [3]`, is a citation typed by hand, so it does not follow the bibliography. Write `\cite`, or `\textcite` (biblatex) and `\citet` (natbib), which print the authors too.
+
+Text in math, verbatim or a comment is never read. The space after `al.` is the business of `sentence-spacing`.
+
+See [The LaTeX Companion § 16.3](https://ctan.org/pkg/tlc3-examples).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### expected-load
+
+<p class="badges"><code class="num" title="rule number">C040</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**file read before a package it expects**
+
+A package or class read on its own may use names that another one defines, as a beamer theme uses beamer's. When `load.expect_detect` is on, SaTeX looks up which classes and packages on disk define those names, and reads the file again after the one that defines most of them. It keeps that run when it leaves fewer names undefined.
+
+Fix by naming what the file expects in `load.expect`, or by loading it with `\RequirePackage` in the file itself.
 
 ### expl-syntax-left-on
 
@@ -645,6 +1065,28 @@ Fix by making it a variable (`\l_…` or `\g_…`) or by not changing it.
 
 See [interface3 § Naming functions and variables](https://ctan.org/pkg/l3kernel).
 
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### expl3-scope
+
+<p class="badges"><code class="num" title="rule number">S006</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**expl3 scope prefix mismatch**
+
+A variable named `\l_…` is local and `\g_…` global ([interface3](https://ctan.org/pkg/l3kernel)). The run set this one the other way: a `\l_` variable by a global function (`\tl_gset:Nn`), or a `\g_` variable by a local one. Declarations (`\…_new:N`) are global for every variable and do not count.
+
+Fix by renaming the variable or using the function of the other scope.
+
+See [interface3 § Naming functions and variables](https://ctan.org/pkg/l3kernel).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
 ### expl3-signature-mismatch
 
 <p class="badges"><code class="num" title="rule number">C028</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
@@ -658,6 +1100,156 @@ What the function really consumes (the calls the run saw, or probe input for one
 Fix by renaming the function to the signature it has, or its parameter text.
 
 See [interface3 § 1.1](https://ctan.org/pkg/l3kernel).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### expl3-type
+
+<p class="badges"><code class="num" title="rule number">S007</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**expl3 type suffix mismatch**
+
+A variable's name ends in its type (`_tl`, `_seq`, `_int`, … in [interface3](https://ctan.org/pkg/l3kernel)). The run made or set this one with another module's function, as `\seq_set_split:Nnn` on a `_tl` variable. A string and a comma list are token lists, so token list functions on them are fine.
+
+Fix by renaming the variable or using the functions of its type.
+
+See [interface3 § Naming functions and variables](https://ctan.org/pkg/l3kernel).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### figure-without-description
+
+<p class="badges"><code class="num" title="rule number">C072</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**figure without a description**
+
+ACM asks every figure for a description of what it shows, written with acmart's `\Description{…}`, and acmart warns `A possible image without description` at the end of a figure that has none. The rule reports where the run raised that warning, also for a figure without a graphic (a TikZ picture).
+
+Fix by adding `\Description{…}` after the graphic, saying what it shows. Under tagging, also give the graphic `alt={…}`: the description does not reach the tagged PDF.
+
+</div>
+
+<div class="fold" id="category-security">
+<h3 class="fold-head"><b>security</b> (4 rules)</h3>
+
+### foreign-read
+
+<p class="badges"><code class="num" title="rule number">X003</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-security">security</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**reads a file outside the project**
+
+TeX reads any file you can read: `openin_any` in `texmf.cnf` is `a`, for all, by default. So `\openin`, `\input` or `\verbatiminput` of a document somebody sent you can put `~/.ssh/config` or `/etc/passwd` into the PDF you send back. The run opened a file that is neither in the project nor in the TeX installation, and whose name is not that of a TeX file, a bibliography, an image or a data table (`lints.foreign-read.kinds`). The document also does not build elsewhere.
+
+Fix by copying the file into the project, or by removing the command. Build documents you do not trust with `openin_any=p`, which keeps TeX in the project.
+
+See [tex.web § 1275](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web), [TeX Live manual § openin_any](https://tug.org/texlive/doc.html).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### graphic-without-alt
+
+<p class="badges"><code class="num" title="rule number">C057</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**graphic without alternative text**
+
+With tagging on, every `\includegraphics` becomes a `Figure` structure element, which needs alternative text (PDF/UA, ISO 14289-1 § 7.3). Without `alt=`, tagpdf warns and uses the file name instead, which a screen reader then reads out. A purely decorative graphic is marked `artifact` instead, and `actualtext=` stands for a graphic that shows text.
+
+The rule reports where the run itself raised that warning. Without tagging LaTeX raises none, and neither for a graphic set while tagging is suspended (`\SuspendTagging`, `\tag_stop:`). A `tikzpicture` raises none either: by default latex-lab marks it as an artifact, which a screen reader skips (its text nodes stay tagged). Whether it carries meaning is for the author to say, with `[alt={…}]` or `[actualtext={…}]`. There is no automatic fix: only the author knows what the graphic shows. The image dialog has a field for it.
+
+acmart's `\Description{…}` takes the text and drops it, so it never reaches the tagged PDF. In a figure with a `\Description`, the fix copies its text into `alt={…}`.
+
+See [latex-lab § latex-lab-graphic](https://ctan.org/pkg/latex-lab), [Matterhorn Protocol § 13](https://pdfa.org/resource/the-matterhorn-protocol/).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### group-local-definition
+
+<p class="badges"><code class="num" title="rule number">S008</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**definition lost when its group closes**
+
+`\def` and `\newcommand` are local. Inside `{…}`, `\begingroup…\endgroup` or an environment, the definition disappears at the closing brace.
+
+Fix by moving the definition out of the group, or by prefixing it with `\global`.
+
+See [The TeXbook, chapter 5](https://ctan.org/pkg/texbook).
+
+### hand-set-quantity
+
+<p class="badges"><code class="num" title="rule number">S032</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**hand-set number and unit**
+
+`2ms` sets the number and the unit as one word, so the line may break between them and the unit is italic in math. The [SI brochure](https://www.bipm.org/en/publications/si-brochure) (9th ed., § 5.4.3) asks for a non-breaking space and an upright unit, and [siunitx](https://ctan.org/pkg/siunitx) does both.
+
+The rule reads what the run typeset: a digit run followed by letters with no space token between them, where the unit is an SI symbol and the document set it itself. A single italic letter in a formula (`$2N$`) is a variable.
+
+Fix by loading `\usepackage{siunitx}` and writing `\qty{⟨number⟩}{⟨unit⟩}`.
+
+See [SI brochure § 5.4.3](https://www.bipm.org/en/publications/si-brochure), [siunitx § \qty](https://ctan.org/pkg/siunitx).
+
+### hand-written-author
+
+<p class="badges"><code class="num" title="rule number">S052</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**author name typed before a citation**
+
+In `Knuth \cite{knuth84}` the name is typed by hand. natbib's `\citet` and biblatex's `\textcite` print the author from the entry and the citation after it, so the two always agree.
+
+A finding needs a citation of one key whose entry, in a database the run read, has that author's last name right before it. `Knuth and Plass` and `Knuth et al.` count, as does a citation in brackets, `Knuth~[\cite{k}]`. It needs natbib or biblatex too: without `\textcite`, `\citet` or `\citeauthor`, there is nothing better to write.
+
+Fix by writing `\textcite{knuth84}`, `\citet{knuth84}` or `\citeauthor{knuth84}~\cite{knuth84}`. These shorten a long author list as the style says (biblatex's `maxcitenames`, natbib's `.bst`).
+
+`Plass et al.` before a citation whose entry starts with another name, or has fewer than three authors, gets a hint without an edit: the name or the key may be the slip.
+
+See [biblatex § 3.9.1](https://ctan.org/pkg/biblatex), [The LaTeX Companion § 16.3](https://ctan.org/pkg/tlc3-examples).
+
+### hand-written-reference
+
+<p class="badges"><code class="num" title="rule number">S051</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**number typed after a reference name**
+
+`see Section 2` stays `2` when a section is added in front of it. `\ref` prints the number the label has in this run, so it never goes stale.
+
+A finding needs a word that names a kind of thing the document labels (a counter's name, its `\<counter>name` text such as `Figure`, a cleveref name, or an abbreviation with a period such as `Eq.`), then a number or a letter typed in the source, as in `Figure 2`, `Eq. (5)` or `Appendix A`. The words come from the run, so babel's names count too. Text in math, verbatim or a comment is never read, and neither is a number `\ref` set.
+
+Where one label of that kind prints that very number, the fix writes `\cref` (`\Cref` after a capital word), and loads cleveref when the document does not. cleveref then prints the word itself. Otherwise the finding asks for a label.
+
+An `\item` of a numbered list counts too, labelled or not, in enumitem's inline lists as well: `see item (b)` or `in step 2`, where one item prints `(b)` or `Step~2`. Its words are the list counter's (`enumi`, its cleveref name `item`) and the word its label format writes (`Step`). The fix puts a `\label` right after that `\item` and refers to it. A number with no word before it, `in 3.)`, is never read.
+
+See [The LaTeX Companion § 2.4](https://ctan.org/pkg/tlc3-examples), [cleveref § 2](https://ctan.org/pkg/cleveref).
+
+### ignored-bibliography-field
+
+<p class="badges"><code class="num" title="rule number">S069</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.6</span></p>
+
+**field the style never reads of this type**
+
+A style reads a fixed set of fields per entry type: what the `.bst`'s function for the type and the functions it calls name, or what biblatex's data model lists for the type. A field the style knows but does not read of this type is left out without a word: the `booktitle` of an `@article`, the `journal` of a `@book`. biber says `Invalid field 'booktitle' for entrytype 'article'` under `--validate-datamodel`. Often the entry has the wrong type.
+
+With BibTeX a field under biblatex's name is not read either (`journaltitle` where the style reads `journal`). A field no part of the style knows (`abstract`, `file`, a reference manager's own) is a note to yourself and not reported.
+
+Fix by deleting the field or by changing the type. The quick fix renames a field to the name the style reads.
+
+See [btxdoc § The entries](https://ctan.org/pkg/bibtex), [biblatex §2.1](https://ctan.org/pkg/biblatex).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
 
 ### ignored-verbatim-tail
 
@@ -673,6 +1265,219 @@ Fix by moving the text to the next line.
 
 See [chktex 31](https://www.nongnu.org/chktex/).
 
+</div>
+
+<div class="fold" id="category-performance">
+<h3 class="fold-head"><b>performance</b> (7 rules)</h3>
+
+### includeonly-available
+
+<p class="badges"><code class="num" title="rule number">P002</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**parts built whole**
+
+`\includeonly` names the parts a build reads. The others keep their page numbers and labels from their `.aux` files ([source2e](https://ctan.org/pkg/source2e), ltfiles.dtx). A draft build of one chapter then skips the rest. The rule fires when the document `\include`s at least two parts, no `\includeonly` is in force, and the body is most of what the build interprets. It also has to set a book's worth of paragraph text, `lints.build-cost.characters` in `satex.yaml`: a shorter document builds whole in seconds.
+
+Fix by listing the parts being written in `\includeonly` while drafting.
+
+See [source2e § ltfiles.dtx](https://ctan.org/pkg/source2e).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### inconsistent-precision
+
+<p class="badges"><code class="num" title="rule number">S033</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**different decimals in a column**
+
+`1.5`, `2.25` and `3` in one column claim three different precisions, and do not line up even at their decimal mark. Give them one precision. An `S` column of [siunitx](https://ctan.org/pkg/siunitx) rounds them with `round-mode = places, round-precision = …`.
+
+See [siunitx § 4.6](https://ctan.org/pkg/siunitx).
+
+### indistinct-colors
+
+<p class="badges"><code class="num" title="rule number">S068</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**colors alike with color blindness**
+
+Two colors the document uses side by side look alike to readers with a color vision deficiency. Side by side means in one environment below the document, such as a figure or a TikZ picture, or as text colors in one paragraph. satex simulates protanopia, deuteranopia and tritanopia with the matrices of Machado, Oliveira and Fernandes (2009). It then measures the distance of the two colors in CIELAB. A pair that differs clearly for normal vision but comes closer than `lints.indistinct-colors.below` under a simulation is reported, with the deficiency named.
+
+The fix suggests a color of the Okabe-Ito palette, which stays apart under all three. It rewrites the document's own `\definecolor` where there is one. Telling the meanings apart by more than color also helps: line styles, marks or labels.
+
+See [WCAG 2.2 § 1.4.1](https://www.w3.org/TR/WCAG22/).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### invalid-bibliography-field-value
+
+<p class="badges"><code class="num" title="rule number">C068</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.6</span></p>
+
+**value is not what the field takes**
+
+A name list is names joined by `and`, each `First Last`, `Last, First` or `Last, Jr, First`. BibTeX warns `Too many commas in name` at a third comma and `has a comma at the end` at a closing one. An `and` at the start, at the end or twice in a row joins no name: BibTeX prints it as part of a name. biber drops a closing comma and an `and` at an edge, but skips the entry at a third comma, at two in a row and at an `and` between two names: its citations stay undefined, so that is an error. `others` stands for the rest only as the last name.
+
+With biblatex a value must also fit the datatype the data model declares for its field. biber warns about a `date` it cannot read (`2001-05-21`, a `/` range, ISO 8601-2), about a `year` or `month` that is no number (`month = {jan}` in braces is a word, bare it is the month constant), and about an ISBN whose check digit fails. Under `--validate-datamodel` it also rejects an `integer` field that is no number (`volume = {IV}`), an ISSN or ISMN with a wrong check digit and a value outside its field's pattern: these are notes. A value with a macro or braces in it is not judged.
+
+The quick fix drops stray `and`s and closing commas, and unbraces a month constant.
+
+See [btxdoc § The entries](https://ctan.org/pkg/bibtex), [biblatex §2.3](https://ctan.org/pkg/biblatex).
+
+### invalid-directive
+
+<p class="badges"><code class="num" title="rule number">C046</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**unreadable satex directive**
+
+A directive is a comment, so TeX skips it: `%\satex@assert{cond}`, `%\satex@assume{cond}` or `%\satex@configure{key=value, ...}`. A condition compares two TeX numbers (`\thepage < 5`, `\value{section} >= 2`) or two dimensions when one has a unit (`\wd0 <= 3cm`), with `<`, `<=`, `=`, `!=`, `>=` or `>`. It may also be a TeX conditional such as `\ifdefined\foo`. `and`, `or` and `not` combine tests. `\the<counter>` is the counter's value, however `\pagenumbering` prints it.
+
+See [Assertions](#assertions).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### itemize-described
+
+<p class="badges"><code class="num" title="rule number">S057</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.1</span></p>
+
+**labelled items in an itemize**
+
+An `itemize` whose every `\item[…]` names its item in words is a `description`: that list sets each label in bold and hangs the text after it, where `itemize` squeezes a long label into the space of a bullet. A label counts as words with at least `lints.itemize-described.letters` (4) letters, set or not by a command, and no digit.
+
+### itemize-numbered
+
+<p class="badges"><code class="num" title="rule number">S056</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.1</span></p>
+
+**numbered items in an itemize**
+
+`\item[1.]`, `\item[2.]`, … in an `itemize` count by hand what `enumerate` counts itself: an item added or moved leaves the numbers wrong, and `\label` cannot refer to them. The fix turns the list into an `enumerate` and drops the labels. Labels of another shape (`(a)`, `iii)`) or a count that does not start at 1 keep their look with [enumitem](https://ctan.org/pkg/enumitem)'s `label` and `start` keys, and a count that goes on from the list before with its `resume`. A list of fewer items than `lints.itemize-numbered.items` (2) is left alone.
+
+### long-without-arguments
+
+<p class="badges"><code class="num" title="rule number">S076</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**\long macro with no arguments**
+
+A macro that takes no arguments gets nothing from `\long`: it only marks the macro, and `\ifx` then finds it unequal to a macro with the same text. `\long\def\a{x}` and `\def\a{x}` differ this way. Before the LaTeX release of November 2025, so do `\newcommand{\a}{x}` and `\newcommand*{\a}{x}`. Newer releases never make such a command `\long`, and then the rule has nothing to report.
+
+The finding reads the definition the run made, in the document's own files. Macros of packages and classes, `\let` copies and commands with an argument specification are not reported.
+
+The fix drops the `\long` before `\def`, or writes `*` after `\newcommand`, `\renewcommand` or `\providecommand`.
+
+See [tex.web § 1211](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L22720), [LaTeX News, issue 42, “Ensure that commands without arguments are not \long”](https://www.latex-project.org/news/latex2e-news/).
+
+### low-contrast-color
+
+<p class="badges"><code class="num" title="rule number">S067</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**text color with too little contrast**
+
+Text needs a contrast ratio of at least 4.5:1 against its background to be readable for people with low vision (WCAG 2, success criterion 1.4.3). Large text needs 3:1: from 18pt, or 14pt in bold. The rule reads the color each character was set in, as the run computed it. The background is the page, `\pagecolor`, or the `\colorbox` the character sits in. Text over something satex does not read, such as a TikZ fill or a page background drawn at shipout, is left alone. A color is reported once per background, at its first place, with the number of the others.
+
+The fix darkens or lightens the color in its hue until it reaches the ratio. It rewrites the document's own `\definecolor` where there is one. `lints.low-contrast-color` in `satex.yaml` sets the limits.
+
+See [WCAG 2.2 § 1.4.3](https://www.w3.org/TR/WCAG22/).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### malformed-bibliography-entry
+
+<p class="badges"><code class="num" title="rule number">C066</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.6</span></p>
+
+**entry breaks the database's grammar**
+
+An entry is `@type{key, name = value, …}`. A value is a number, a constant, `{…}` or `"…"` with balanced braces, or several joined by `#`. Where an entry breaks this (a missing comma, a brace or quote that never closes, a `}` too many inside quotes), BibTeX says `I was expecting a `,' or a `}'` and skips the rest of the entry: the fields after the break are lost, and an unclosed brace swallows the entries that follow. biber stops with a syntax error. biber also wants the comma after the key: `@misc{key}` is an error to it, not to BibTeX.
+
+Every entry of a loaded database is checked, cited or not. The message names the line where the reader gives up, which may be after the slip.
+
+Fix by repairing the entry. The quick fix adds the comma a field lacks before it, and the one after a lone key.
+
+### malformed-doi
+
+<p class="badges"><code class="num" title="rule number">C073</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**DOI that is no DOI, or not bare**
+
+A DOI is `10.`, a registrant code of four to nine digits, `/` and a suffix without spaces: `10.1000/xyz123`. A `doi` field and `\doi` take it bare. The style puts the resolver in front: biblatex prints `https://doi.org/` and the field. A field that holds a link (`https://doi.org/10.1000/xyz`), a `doi:` prefix or an escaped slash (`10.1000%2Fxyz`) becomes a link that leads nowhere.
+
+Fix by writing the DOI bare. The quick fix does so, keeping its case: DOIs ignore it.
+
+See [biblatex §2.2.2](https://ctan.org/pkg/biblatex).
+
+### malformed-url
+
+<p class="badges"><code class="num" title="rule number">C074</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**URL that does not link where it reads**
+
+A link needs a scheme: hyperref makes `www.example.org` a link to a file of that name. It has no spaces, a host after `//`, and a `%` only before two hex digits. `\url` and a `url` field are verbatim: a `\_` stays in the link as a backslash. Inside another command's argument TeX has read the URL before `\url` sees it: there `%` starts a comment and `#` is a parameter, so they need `\%` and `\#`.
+
+Fix by correcting the URL.
+
+See [hyperref §4.1](https://ctan.org/pkg/hyperref), [biblatex §2.2.2](https://ctan.org/pkg/biblatex).
+
+### math-mode-mismatch
+
+<p class="badges"><code class="num" title="rule number">C041</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-correctness">correctness</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 49">chktex 49</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**math delimiter in the wrong mode**
+
+LaTeX's four math delimiters each test the mode before they act. `\(` and `\[` require that math is off, while `\)` requires inner math and `\]` display math. Where the test fails they call `\@badmath`, which reports `Bad math environment delimiter` ([source2e](https://ctan.org/pkg/source2e), ltmath.dtx).
+
+The rule reads the mode each one really ran in, so it sees a `\(` nested in a `$ … $` and a delimiter reached through a macro, where chktex follows the source and misses both.
+
+Fix by pairing each delimiter with its own partner.
+
+See [chktex 49](https://www.nongnu.org/chktex/), [source2e § ltmath.dtx](https://ctan.org/pkg/source2e).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### math-operator-name
+
+<p class="badges"><code class="num" title="rule number">S009</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 35">chktex 35</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**operator name in math italic**
+
+Letters in math mode are set in math italic, one variable per letter, with the spacing of a product ([The TeXbook, chapter 18](https://ctan.org/pkg/texbook)), so `$sin(x)$` sets a product of three variables.
+
+satex decides this from the run, not from a list of names: the name the letters spell has to be a command this document has whose body sets exactly those letters. So a `\DeclareMathOperator` command such as `\argmax` is suggested for its letters, and `\mathrm{sin}` is left alone.
+
+Fix by writing the command.
+
+See [chktex 35](https://www.nongnu.org/chktex/), [The TeXbook, chapter 18](https://ctan.org/pkg/texbook).
+
+### math-punctuation
+
+<p class="badges"><code class="num" title="rule number">S034</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 40">chktex 40</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**punctuation on the wrong side of a formula**
+
+A formula is part of the sentence around it. Punctuation that ends the sentence goes after the closing delimiter of inline math, and inside a display, where it is set on the display's own line ([The TeXbook, chapter 18](https://ctan.org/pkg/texbook)).
+
+The rule reads the mode, so it treats every display alike, whether it came from `\[`, from `$$` or from an `equation` environment, where chktex follows only `\]` and `$$`.
+
+Fix by moving the punctuation to the other side of the delimiter.
+
+See [chktex 40](https://www.nongnu.org/chktex/), [The TeXbook, chapter 18](https://ctan.org/pkg/texbook).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
 ### math-script-braces
 
 <p class="badges"><code class="num" title="rule number">C030</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 3, 25">chktex 3, 25</a> <span class="since" title="first release">since 0.2.0</span></p>
@@ -687,6 +1492,88 @@ Fix by putting the script between `{` and `}`. That sets another formula, so the
 
 See [chktex 3](https://www.nongnu.org/chktex/), [chktex 25](https://www.nongnu.org/chktex/), [The TeXbook, chapter 16](https://ctan.org/pkg/texbook).
 
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### math-shift-dollars
+
+<p class="badges"><code class="num" title="rule number">S035</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 45, 46">chktex 45, 46</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**$$ instead of \[**
+
+`$$ … $$` is plain TeX's display. LaTeX spells it `\[ … \]`, which obeys the `fleqn` and `leqno` class options and the class's `\everydisplay` ([source2e](https://ctan.org/pkg/source2e), ltmath.dtx). Inline `$ … $` sets the same as `\( … \)` and is left alone.
+
+Both spellings put the run in the same mode. satex takes the first character set in math mode, reads the source before it with TeX's tokenizer, and reports the math shift characters standing there, so math an environment opened is left alone.
+
+Fix by writing `\[ … \]`.
+
+See [chktex 45](https://www.nongnu.org/chktex/), [chktex 46](https://www.nongnu.org/chktex/), [source2e § ltmath.dtx](https://ctan.org/pkg/source2e).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### math-still-open
+
+<p class="badges"><code class="num" title="rule number">C008</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 16">chktex 16</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**math mode left open**
+
+A `$` that is never closed leaves TeX in math mode. The next `\par` makes TeX report `Missing $ inserted` and close the formula itself ([tex.web § 1047](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20410) `insert_dollar_sign`), and everything up to there is set as mathematics.
+
+The rule reports what the interpreter already saw: the `missing-dollar` diagnostic it raised, or, where no `\par` followed, a last character still carrying a math mode (unless a limit stopped the run before the text's end). It reports one finding, never both.
+
+Fix by closing the formula.
+
+See [chktex 16](https://www.nongnu.org/chktex/), [tex.web § 1047](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20410).
+
+### metadata-after-class
+
+<p class="badges"><code class="num" title="rule number">C055</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**DocumentMetadata after documentclass**
+
+`\DocumentMetadata` sets up the PDF management and tagging code before anything else is loaded, so it has to be the first command of the document. After `\documentclass` it raises an error, and none of its keys take effect: no tagging, no PDF standard, no language. A second call after a first one before the class is fine: it only sets more keys.
+
+Fix by moving the call above `\documentclass`.
+
+See [latex-lab § documentmetadata-support](https://ctan.org/pkg/latex-lab).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### microtype-available
+
+<p class="badges"><code class="num" title="rule number">S036</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="eng" title="only under pdftex, luatex">pdftex, luatex</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**microtype not loaded**
+
+pdfTeX and LuaTeX writing PDF support character protrusion and font expansion ([pdfTeX manual](https://ctan.org/pkg/pdftex), `\pdfprotrudechars` and `\pdfadjustspacing`), which make margins look straighter and let paragraphs break with fewer hyphens and less uneven spacing. microtype turns both on ([microtype manual § 1](https://ctan.org/pkg/microtype)). The rule fires when both are still off at the end of the run and the body set about a page of text in justified paragraphs, so a figure, a standalone picture or ragged slides are left alone. XeTeX only protrudes, and DVI output supports neither, so the rule stays silent there.
+
+Fix by loading `\usepackage{microtype}`.
+
+See [microtype § 1](https://ctan.org/pkg/microtype), [pdftex § \pdfprotrudechars](https://ctan.org/pkg/pdftex).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### missing-bibliography
+
+<p class="badges"><code class="num" title="rule number">C065</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**citations without a bibliography**
+
+The document cites, but no `\bibliography`, `\addbibresource` or `thebibliography` says where the entries stand: every citation prints `?`, and BibTeX stops with `I found no \bibdata command`.
+
+The quick fix names the `.bib` files beside the main file: with biblatex `\addbibresource` in the preamble and `\printbibliography` at the end, else `\bibliographystyle{plain}` and `\bibliography` at the end.
+
 ### missing-dependency
 
 <p class="badges"><code class="num" title="rule number">C031</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.1.0</span></p>
@@ -696,6 +1583,770 @@ See [chktex 3](https://www.nongnu.org/chktex/), [chktex 25](https://www.nongnu.o
 depp names the TeX Live package of every file a run reads by where it sits in the tree (`tex/⟨format⟩/⟨package⟩/`) and writes them to `DEPENDS.txt`. The project's dependency file lacks one of them, so an installation made from it (a minimal Docker image, a `texlive.withPackages`) cannot build the document.
 
 Fix by adding the package to the dependency file, or by rerunning depp.
+
+### missing-end
+
+<p class="badges"><code class="num" title="rule number">C047</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**document has no end**
+
+Every path of the run reads the document to its end without meeting TeX's `\end`: plain TeX's `\bye`, or LaTeX's `\end{document}`. TeX then stops with `*** (job aborted, no legal \end found)` and writes no last page. A file that is no document of its own (a chapter `\input` by another) ends this way by design and is not reported.
+
+Fix by ending the document with `\bye` (plain TeX) or `\end{document}` (LaTeX).
+
+See [The TeXbook, chapter 23](https://ctan.org/pkg/texbook).
+
+### missing-graphic
+
+<p class="badges"><code class="num" title="rule number">C009</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**image missing for this output**
+
+`\includegraphics` names a file that graphicx cannot find, with any extension in `\Gin@extensions`, beside the document or on `\graphicspath`. Which extensions count is the driver's (pdftex.def, dvips.def, xetex.def), so it follows the output.
+
+Fix by adding the file, or by producing the format the driver reads.
+
+See [graphics § 4.4](https://ctan.org/pkg/graphics).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### missing-italic-correction
+
+<p class="badges"><code class="num" title="rule number">S010</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 6">chktex 6</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**missing italic correction**
+
+A slanted letter leans over the space after it, and `\/` adds the kern the font asks for ([The TeXbook, chapter 4](https://ctan.org/pkg/texbook)).
+
+satex compares each character's `\f@shape` against the kernel's `\itdefault` and `\sldefault` ([fntguide § 2](https://ctan.org/pkg/fntguide)), and the character's italic correction in its own font says whether the kern is worth having. So `{\it …}`, `\emph{…}` and a shape a package selects are all seen alike, where chktex knows only a list of names.
+
+Fix by writing `\/` after the last slanted character.
+
+See [chktex 6](https://www.nongnu.org/chktex/), [The TeXbook, chapter 4](https://ctan.org/pkg/texbook), [tex.web § 1113](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21365).
+
+### missing-nonbreaking-space
+
+<p class="badges"><code class="num" title="rule number">S011</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 2">chktex 2</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**missing tie before a reference**
+
+A reference should not begin a line on its own, so a tie belongs in front of it. `~` is an interword space TeX may not break at ([The TeXbook, chapter 14](https://ctan.org/pkg/texbook)).
+
+The rule reads the reference and citation sites the run recorded, so it follows a `\ref` inside a macro of yours without a list of names, and it reports only where the space really became glue ([tex.web § 1043](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20358)).
+
+Fix by writing `Figure~\ref{fig:one}`.
+
+See [chktex 2](https://www.nongnu.org/chktex/), [The TeXbook, chapter 14](https://ctan.org/pkg/texbook), [tex.web § 1043](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20358).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### misspelled-magic-comment
+
+<p class="badges"><code class="num" title="rule number">C063</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**misspelled magic comment**
+
+Editors and satex read `% !TeX program = …`, `% !TeX root = …` and their kin before the run: the engine, the root file, the encoding. A typo in the head or the key (`% !rex program`, `% !TeX progam`) turns the line into a plain comment, so the document builds with another engine or root than you meant.
+
+The rule reports a comment that is one or two letters away from a known head (`magic.prefixes`) or key. Fix by writing the head or key as it should be.
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### moved-link
+
+<p class="badges"><code class="num" title="rule number">S074</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**link that redirects permanently**
+
+A link whose host answers only with permanent redirects (301, 308) has moved. `http://` that now redirects to `https://` is the common case. Checked with `dead-link`, under the same switch.
+
+The quick fix writes where it leads now. The new place may be a different page than intended, so it is unsafe.
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### new-redefines
+
+<p class="badges"><code class="num" title="rule number">C010</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**declaration redefines a command**
+
+A LaTeX `\new…` command declares a fresh name, and some do not check that it is: `\newif\begin` makes `\begin` a conditional (and defines `\gintrue` and `\ginfalse` from what follows its first two letters), `\newcount` and `\newtoks` overwrite whatever the name meant. Every later use of the name then does something else, and the error a run reports is somewhere after it, often far away. Reported where the document's own `\new…` call made the definition of a name its own files spell.
+
+Fix by giving the declaration the name it was meant to have (a conditional's name begins with `if`), or by declaring the argument it lacks.
+
+See [source2e § ltdefns.dtx](https://ctan.org/pkg/source2e).
+
+### not-defined
+
+<p class="badges"><code class="num" title="rule number">C011</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**renewing an undefined command**
+
+`\renewcommand` requires an existing definition and raises `Undefined control sequence`.
+
+Fix with `\newcommand`, or load the package that was supposed to define it.
+
+See [source2e § ltdefns.dtx](https://ctan.org/pkg/source2e).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### numbers-not-aligned
+
+<p class="badges"><code class="num" title="rule number">S037</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**numbers not aligned**
+
+A column of numbers is read by comparing them, which works when each digit stands under the digit of the same place: the units under the units, the decimal marks under each other. An `l` or `c` column sets numbers of different lengths ragged, and an `r` column lines up only numbers with as many decimals. [siunitx](https://ctan.org/pkg/siunitx)'s `S` column aligns them at the decimal mark (§ 4.13 of its manual). Its header, not a number, goes in braces: `{Time}`.
+
+The rule reads the table's source: a column whose cells below the header are all numbers, three or more, set in a column that does not align them.
+
+See [siunitx § 4.13](https://ctan.org/pkg/siunitx).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### open-at-end
+
+<p class="badges"><code class="num" title="rule number">C082</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**group or conditional still open at the end**
+
+TeX's `\end` meets a group or a conditional that never closed. TeX notes it in the log, `(\end occurred inside a group at level 1)` or `(\end occurred when \iftrue on line 3 was incomplete)`, and ends the job anyway: it is no error, but a `{` or `\begingroup` without its end, or an `\if` without its `\fi`, is likely a mistake. Macro sets that leave a switch open on purpose (WEB's `\ifon`) get the note too.
+
+Fix by closing the group or the conditional before the end.
+
+See [The TeXbook, chapter 23](https://ctan.org/pkg/texbook).
+
+### option-clash
+
+<p class="badges"><code class="num" title="rule number">C012</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**package loaded with clashing options**
+
+LaTeX loads a package once. A second `\usepackage` with options the first one did not have raises `Option clash for package`.
+
+Fix by giving all the options to the first load, or by using `\PassOptionsToPackage` before it.
+
+See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### ot1-font-encoding
+
+<p class="badges"><code class="num" title="rule number">S038</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="eng" title="only under pdftex">pdftex</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**accents built with \accent in OT1**
+
+OT1, LaTeX's default text encoding, has no accented letters: it builds each one with the `\accent` primitive (ot1enc.def, [fntguide § 5](https://ctan.org/pkg/fntguide)). TeX does not hyphenate a word holding an `\accent` ([The TeXbook, appendix H](https://ctan.org/pkg/texbook)), and the PDF's text layer holds an accent and a letter instead of the character.
+
+Every character carries the encoding it was set in, so a document whose default is T1 but which sets one stretch in OT1 is reported for that stretch alone.
+
+Fix by loading `\usepackage[T1]{fontenc}`.
+
+See [source2e § ot1enc.def](https://ctan.org/pkg/source2e), [fntguide § 5](https://ctan.org/pkg/fntguide), [The TeXbook, appendix H](https://ctan.org/pkg/texbook).
+
+### overfull-box
+
+<p class="badges"><code class="num" title="rule number">S063</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**hbox too wide for its width**
+
+`\hbox to ⟨width⟩{…}`, and the LaTeX boxes built on it such as `\makebox[⟨width⟩][s]{…}`, pack their material to a given width ([tex.web § 649](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L12910)). Material wider than that, after all its glue shrank, sticks out of the box, and TeX writes `Overfull \hbox (…pt too wide) detected at line …` to the log ([§ 666](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13130)). The rule reports that line's box by the same amount, only where its material and width were known on every visit.
+
+Fix by widening the box, shortening its material, or giving it infinitely shrinkable glue (`\hss`) where sticking out is meant.
+
+See [tex.web § 664](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13104), [tex.web § 666](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13130).
+
+### overfull-line
+
+<p class="badges"><code class="num" title="rule number">S062</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**line wider than the text block**
+
+TeX breaks a paragraph into lines and packs each to the line width ([tex.web § 889](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17420)). A line whose natural width still exceeds the width once all its glue has shrunk sticks out into the right margin, and TeX writes `Overfull \hbox (…pt too wide) in paragraph` to the log ([§ 666](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13130)).
+
+satex runs TeX's own line breaker ([§§ 813](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15997)–[890](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17438)) on the paragraph, so it reports exactly the lines TeX reports, at the user's line that ended the paragraph, by the same amount. It stays silent where any width, font or parameter is not known, where character protrusion or font expansion (microtype) is on, and where the paragraph may be set differently on another path.
+
+Fix the text, not the measure: allow a hyphenation point in the long word (`\-`, or `\hyphenation{…}`), let the paragraph space out (`\begin{sloppypar}` or `\emergencystretch`), or rephrase it. satex never rewrites the text itself.
+
+See [tex.web § 889](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17420), [tex.web § 666](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13130), [The TeXbook, chapter 14](https://ctan.org/pkg/texbook).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### package-after-preamble
+
+<p class="badges"><code class="num" title="rule number">P001</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**package loaded after the preamble**
+
+`\usepackage` belongs in the preamble. After `\begin{document}` LaTeX stops with `Can be used only in preamble` and the package cannot set anything up.
+
+Fix by moving the load into the preamble.
+
+See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
+
+### package-call-error
+
+<p class="badges"><code class="num" title="rule number">C064</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**a package command fails on some call**
+
+When you analyze a package or class itself, satex calls each command it defines once, the way a static analyzer checks a function: every mandatory argument holds unknown text and optional ones are left out. A TeX error that call raises (an undefined command, a missing number, a runaway argument) is one some document using the package will meet.
+
+The rule reports it at the definition, with TeX's message. Unknown text over-approximates every argument, so the error may need a particular argument: check what the command does with it.
+
+### package-load-order
+
+<p class="badges"><code class="num" title="rule number">C061</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**package overrides an earlier one**
+
+A package loaded later redefines a command an earlier package made, and the document uses that command. The later definition wins, often by accident. The finding names the command and both packages, as the run saw them. A command the document defines itself, or one the later package gives the same meaning again, is none.
+
+Where the earlier package defines the command without checking that it is new, loading the later package first keeps the earlier version. The fix then moves the later `\usepackage` above the earlier one. The rule stays quiet where the later package names the earlier one in its own file: it adapts it on purpose, often after `\@ifpackageloaded`.
+
+See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### package-successor
+
+<p class="badges"><code class="num" title="rule number">S058</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.1</span></p>
+
+**package has a successor**
+
+Some packages have a successor with the same commands and more. For example, the LaTeX team recommends `enumitem` over `enumerate`, `amsthm` over `theorem` and `fancyvrb` over `verbatim`. The rule names the successor and what changes. Its fix loads the successor instead, unless the document uses a command that the successor lacks. It stays quiet where the switch would break something: when another package also loads the old one (wrapfig2 refuses to load next to wrapfig), when the successor is loaded already, or when it is not installed.
+
+The pairs are data, not code: `lints.package-successor.successors` lists each package, its successor and what changes, and a project adds its own or clears the list.
+
+See [LaTeX News, issue 42, “Updating the status of some components”](https://www.latex-project.org/news/latex2e-news/), [l2tabu § 2.2](https://ctan.org/pkg/l2tabu).
+
+### parenthesis-spacing
+
+<p class="badges"><code class="num" title="rule number">S012</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 36, 37">chktex 36, 37</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**parenthesis takes the wrong space**
+
+A parenthesis takes the space of the text around it, never of the text inside it: `text (inside) text`, not `text( inside )text`.
+
+The rule reads the characters the run set, skips math, where `f(x)` is right, and reports a space inside the parentheses only where a real space token became glue. A missing space is the noisier half, because `word(s)` is ordinary English, so those findings come as notes.
+
+Code shown as text is not prose. Every prose rule skips text in math, in verbatim and in the typewriter family (`\ttdefault`, as `\texttt` and `\url` set), and this one applies to a call too: a `(` right after a name, around a list of single words or nothing, as in `plot(x, y)` or `c(1, 2, 3)`. What an undefined command or environment leaves behind is unknown code as well, so every prose rule skips it: the command's arguments and the rest of its statement or line, an environment's body up to its `\end`. So is text that only a path the analysis could not decide sets: it may be code whose reading the analysis lost, as TikZ path text in a macro body.
+
+Fix by moving the space to the other side of the parenthesis.
+
+See [chktex 36](https://www.nongnu.org/chktex/), [chktex 37](https://www.nongnu.org/chktex/).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### pdf-string-drops
+
+<p class="badges"><code class="num" title="rule number">C076</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.10</span></p>
+
+**bookmark loses part of a heading**
+
+hyperref turns a heading, a `\title` or a `pdftitle` into PDF text (the bookmarks, the document's title) with `\pdfstringdef`. It keeps letters and what expands to letters. Math, `\\`, colours, boxes and most other commands have no PDF text: hyperref drops them with `Token not allowed in a PDF string` and the bookmark reads differently from the heading.
+
+satex runs hyperref's own code, so it reports exactly what the build drops, at the heading that holds it.
+
+Fix with `\texorpdfstring{⟨TeX⟩}{⟨plain text⟩}`: the heading typesets the first argument, the bookmark gets the second, e.g. `\section{The \texorpdfstring{$\alpha$}{α} case}`.
+
+### pdfua-without-title
+
+<p class="badges"><code class="num" title="rule number">C058</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**PDF/UA without a title**
+
+PDF/UA requires a document title in the XMP metadata (`dc:title`), shown by the viewer in place of the file name. pdfmanagement writes it from the document property `hyperref/pdftitle`. With tagging on, latex-lab's title code fills that property from `\title{…}`. Without it, only `\hypersetup{pdftitle={…}}` does. The run ended with the property empty.
+
+Fix with `\title{…}` under tagging, or `\hypersetup{pdftitle={…}}`. Where `\title` is there but latex-lab's title code did not take it, the fix writes `\title[pdftitle={…}]{…}` from the title as the run rendered it.
+
+See [Matterhorn Protocol § 06](https://pdfa.org/resource/the-matterhorn-protocol/), [latex-lab § latex-lab-title](https://ctan.org/pkg/latex-lab).
+
+</div>
+
+<div class="fold" id="category-performance">
+<h3 class="fold-head"><b>performance</b> (7 rules)</h3>
+
+### preamble-cost
+
+<p class="badges"><code class="num" title="rule number">P003</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**slow preamble**
+
+The packages the document asks for and the files read before `\begin{document}`, reported when the preamble takes most of the tokens the build interprets and is no small one.
+
+A format holds the preamble already interpreted, so a build that starts from one skips all of it. [mylatexformat](https://ctan.org/pkg/mylatexformat) dumps one from the document's own preamble, and TeX reads a `%&`(format) line before anything else (web2c manual, "Format files").
+
+Fix by dumping the preamble into a format and starting every build from it.
+
+See [tex.web § 1299](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L23736).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### prefer-cleveref
+
+<p class="badges"><code class="num" title="rule number">S039</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**hand-written name before a reference**
+
+In `Section~\ref{sec:x}` the word `Section` is typed by hand. If the section becomes an appendix, the word is wrong. cleveref's `\cref` and `\Cref` print the word from the label's counter.
+
+A finding needs a word, or an abbreviation with a period, right before a `\ref`. The word must name the kind of the label: its counter, the counter's `\<counter>name` or a `\crefname` text, singular, plural or a prefix. So `see~\ref{x}` gives no finding, and neither do a label the run never found, `\eqref`, `\pageref` and `(\ref{x})`. `Sections~\ref{a} and~\ref{b}` is one finding.
+
+With cleveref loaded, a finding needs cleveref to print the same word (`Sec.` gives none where it prints `Section`), and the fix writes `\Cref{sec:x}`, or `\cref` after a lowercase word. Without cleveref, the fix also loads it after the last `\usepackage` of the preamble.
+
+Fix by writing `\Cref{sec:x}` and loading cleveref.
+
+See [cleveref § 2](https://ctan.org/pkg/cleveref).
+
+### primitive-tex-command
+
+<p class="badges"><code class="num" title="rule number">S040</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 41">chktex 41</a> <span class="since" title="first release">since 0.1.0</span></p>
+
+**plain TeX primitive in LaTeX**
+
+chktex warning 41 (`You ought to not use primitive TeX in LaTeX code`) flags the primitives in chktexrc's `Primitives` list. satex reports one only where the name still means the primitive, and names the LaTeX command for the same job.
+
+For `\csname` the job is the one the run saw the name formed for (defined, aliased, tested or used), and the suggestion is [etoolbox](https://ctan.org/pkg/etoolbox)'s command for it when the document has it.
+
+Fix by using LaTeX's interface for the same job.
+
+See [chktex 41](https://www.nongnu.org/chktex/), [l2tabu § 1](https://ctan.org/pkg/l2tabu).
+
+### quote-direction
+
+<p class="badges"><code class="num" title="rule number">S013</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 32, 33, 34">chktex 32, 33, 34</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**quotation mark points the wrong way**
+
+A backtick opens a quotation and an apostrophe closes it ([The TeXbook, chapter 2](https://ctan.org/pkg/texbook)). A mark the other way round sets the wrong glyph, and `` `' `` sets an empty quotation.
+
+satex reads the direction from the characters around the mark in the typeset text. An apostrophe inside a word, an elision such as `'90s`, and a prime in math are left alone, and `` `{}` `` counts as two marks because the group stops the ligature.
+
+Fix by turning the mark the right way round.
+
+See [chktex 32](https://www.nongnu.org/chktex/), [chktex 33](https://www.nongnu.org/chktex/), [chktex 34](https://www.nongnu.org/chktex/), [The TeXbook, chapter 2](https://ctan.org/pkg/texbook).
+
+### quote-ligature
+
+<p class="badges"><code class="num" title="rule number">S041</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 23">chktex 23</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**quotes run together**
+
+Three backticks in a row set a left double quote followed by a left single quote, glued together ([The TeXbook, chapter 2](https://ctan.org/pkg/texbook)). The reader cannot tell which quotation is the outer one.
+
+satex counts only marks TeX really joined, so a group between two of them already keeps them apart and the rule says nothing.
+
+Fix by putting a thin space `\,` between the double mark and the single one, with the double mark on the outside.
+
+See [chktex 23](https://www.nongnu.org/chktex/), [The TeXbook, chapter 2](https://ctan.org/pkg/texbook).
+
+### quote-punctuation
+
+<p class="badges"><code class="num" title="rule number">S042</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 38">chktex 38</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**punctuation inside the quote**
+
+Under the logical convention the closing mark comes directly after the quoted words, and punctuation that belongs to the sentence stands outside it. A full stop written before the closing mark puts it inside the quotation, which claims the stop was part of what was quoted. American practice is the other way round, which is why chktex has this check off by default and satex reports it as a suggestion.
+
+Fix by moving the punctuation after the closing mark.
+
+See [chktex 38](https://www.nongnu.org/chktex/).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### raised-error
+
+<p class="badges"><code class="num" title="rule number">C013</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**TeX error in the document**
+
+Running the document reaches `\errmessage`, which every LaTeX error (`\PackageError`, `\msg_error:nn`, the kernel's own) ends in: a real run stops there. A more specific rule that explains the same error reports it instead. An error reached only on a path satex could not decide, or after it lost track of the mode, is not one a real run need reach, and is not reported. A runaway in package code over an argument the document leaves open is the document's error too: it is shown at the call that opens it.
+
+The common errors come with a fix read off the source. Safe ones write out what TeX's recovery does: a `}` that closes no group is deleted, a `\\` with no line to end, a bare length gets its `pt`, `\csname` its `\endcsname` before the first command that does not expand. The others guess the intent and need a review: an argument that never closes is closed at the end of its line (or of its paragraph, offered too), a math-only token is set as a formula, an `&` past the last column repeats the last column of the table's preamble, an `&` in text becomes `\&`, text before a `\begin{document}` the file lacks gets one, `\item` outside a list gets an `itemize`, a second script of one kind on a nucleus braces the first scripted nucleus (`{x^2}^3`). A package's own order check (`cleveref must be loaded after hyperref`) moves its load there (safe). A `{` still open at `\right` is closed right before it (safe), at `\end` too (a review).
+
+</div>
+
+<div class="fold" id="category-performance">
+<h3 class="fold-head"><b>performance</b> (7 rules)</h3>
+
+### recursive-macro
+
+<p class="badges"><code class="num" title="rule number">P004</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**recursive macro**
+
+Recursion is normal in TeX, but an unguarded one loops until TeX runs out of memory, and the analysis has to widen at it. Everything the recursion would have defined becomes unknown.
+
+Fix, if the recursion is unintended, by breaking the cycle. Otherwise make sure a conditional terminates it.
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### redundant-package-load
+
+<p class="badges"><code class="num" title="rule number">S066</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**package loaded already**
+
+The class or an earlier package loads this package already, with the options the document asks for. LaTeX ignores the second request. The document's own request twice is `duplicate-package`, and one with new options is `option-clash`.
+
+Fix by deleting the request. Keep it if the document should still work with another class that does not load the package.
+
+See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
+
+### redundant-url
+
+<p class="badges"><code class="num" title="rule number">S072</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**`url` and `doi` printed for one target**
+
+An entry with a `doi` and a `url` that is the DOI's resolver link, in any spelling, prints the same link twice where the style prints both. What the style prints comes from the run: biblatex's `doi` and `url` options (global, per type through `\ExecuteBibliographyOptions[type]`, per entry through `options`), or the fields the `.bst`'s function for the type reads.
+
+The quick fix deletes the `url` and its `urldate`.
+
+See [biblatex §3.1.2.1](https://ctan.org/pkg/biblatex), [btxdoc § The entries](https://ctan.org/pkg/bibtex).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### reference-name-mismatch
+
+<p class="badges"><code class="num" title="rule number">C054</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.4</span></p>
+
+**name does not match the label**
+
+`Subsection~\ref{sec:a}` or `Chapter~\ref{sec:a}` for a section, or `Figure~\ref{tab:b}`, names the wrong kind of thing. The general word for a deeper unit is fine (a subsection is a section), and so is `Appendix` for a section or chapter. Names come from the counter, `\<counter>name` (babel) and cleveref.
+
+Fix by writing the label's own name, or `\Cref`.
+
+See [cleveref § 2](https://ctan.org/pkg/cleveref).
+
+</div>
+
+<div class="fold" id="category-performance">
+<h3 class="fold-head"><b>performance</b> (7 rules)</h3>
+
+### repeated-test
+
+<p class="badges"><code class="num" title="rule number">P008</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**switch tested again inside its own arm**
+
+A switch `\newif` made is tested inside an arm of a test of the same switch, and nothing sets it in between. The inner test always selects the same arm, so the other arm never runs.
+
+Fix by keeping only the arm the inner test selects.
+
+See [tex.web § 498](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L9711).
+
+</div>
+
+<div class="fold" id="category-security">
+<h3 class="fold-head"><b>security</b> (4 rules)</h3>
+
+### runnable-write
+
+<p class="badges"><code class="num" title="rule number">X004</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-security">security</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**writes a file that programs run**
+
+TeX writes any file name in the project, without shell escape. Some names are code that a later command runs: `latexmk` runs `latexmkrc` as Perl, `make` runs a `Makefile`, a shell its scripts. So a document can wait for the next build to run a program. TeX Live refuses names with a leading dot (`openout_any=p`), other systems may not. The names and endings are `lints.runnable-write.names` and `lints.runnable-write.endings`.
+
+Fix by removing the command, or by shipping the script as a file of the project.
+
+See [tex.web § 1374](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web), [latexmk § CONFIGURATION/INITIALIZATION (RC) FILES](https://ctan.org/pkg/latexmk), [TeX Live manual § openout_any](https://tug.org/texlive/doc.html).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### sentence-capital
+
+<p class="badges"><code class="num" title="rule number">S061</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.4</span></p>
+
+**sentence starts lowercase**
+
+In the languages of `lints.sentence-capital.languages` (by `\languagename`), a sentence starts with a capital. A finding needs `.`, `!` or `?`, a space, then a lowercase word. No sentence ends after a number, an ellipsis or an abbreviation: three letters or less (`etc.`), a period inside (`e.g.`), or listed in `conventions.ties.abbreviations` or `lints.sentence-capital.exceptions` (those go to `sentence-spacing`). A listed word (`iPhone`) or one with a capital inside may start a sentence.
+
+Fix by writing the capital, or `\Cref` for a `\cref`.
+
+### sentence-spacing
+
+<p class="badges"><code class="num" title="rule number">S014</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 12, 13">chktex 12, 13</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**wrong space after a period**
+
+How wide a space TeX sets follows the space factor of the character before it ([tex.web § 1034](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20114)). A period raises it to 3000, which asks for the wider space between sentences, but a period after an uppercase letter leaves it at 1000. Under `\frenchspacing` a period sets 1000 too, so nothing is reported.
+
+So `etc. and` gets a sentence space and `the ABC. Next` a word space, both the wrong way round. The rule reads the characters the run set and reports only where a real space token became glue. A lowercase word counts as the sentence running on only when the source writes it right after the space, in the same line and group, unless the word before the period is a listed abbreviation.
+
+Fix by writing `etc.\ and`, or `the ABC\@. Next`.
+
+See [chktex 12](https://www.nongnu.org/chktex/), [chktex 13](https://www.nongnu.org/chktex/), [tex.web § 1034](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20114).
+
+</div>
+
+<div class="fold" id="category-security">
+<h3 class="fold-head"><b>security</b> (4 rules)</h3>
+
+### shell-escape
+
+<p class="badges"><code class="num" title="rule number">X002</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-security">security</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**document runs a program**
+
+`\write18` hands its text to the shell. A run only does that when the engine was started with `--shell-escape`, or with `--shell-restricted` and the program is one TeX Live allows. `shell_escape` in `satex.yaml` says which of the three this build is.
+
+Fix by running with the flag the document needs, or by removing the call.
+
+See [pdftex § -shell-escape](https://ctan.org/pkg/pdftex).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### space-before-command
+
+<p class="badges"><code class="num" title="rule number">S015</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 24, 42">chktex 24, 42</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**line may break before a mark**
+
+`\label` records the page its own position falls on, and `\index` and `\footnote` mark the word they stand after ([source2e](https://ctan.org/pkg/source2e), ltxref.dtx). A space in front of one is glue TeX may break the line at, so the mark can land on the next line.
+
+The rule finds the label sites the run recorded, so a `\label` your own macro calls counts too, and reports the space only where the run turned it into glue.
+
+Fix by deleting the space, so the command touches the word.
+
+See [chktex 24](https://www.nongnu.org/chktex/), [chktex 42](https://www.nongnu.org/chktex/), [source2e § ltxref.dtx](https://ctan.org/pkg/source2e).
+
+### space-before-punctuation
+
+<p class="badges"><code class="num" title="rule number">S016</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 26">chktex 26</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**space before punctuation**
+
+Punctuation belongs against the word it follows. A space in front of a comma or a period is glue, and the reader sees it on the page.
+
+The rule reports only a real space token that became glue in horizontal mode ([tex.web § 1043](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20358)). A thin space a language package inserts before `:` comes from that package's own code, which the run keeps out of the text, so French typography is not reported.
+
+Fix by deleting the space.
+
+See [chktex 26](https://www.nongnu.org/chktex/), [tex.web § 1043](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20358).
+
+### spelled-out-macro
+
+<p class="badges"><code class="num" title="rule number">S070</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.6</span></p>
+
+**word typed out that a command of the document sets**
+
+A name the document keeps in one place, `\newcommand\model{TinyNet}` or a glossary entry `name={cellR}`, should be written through it everywhere. A copy typed out by hand stays behind when the name changes, and a glossary misses the use.
+
+The rule reads the characters the run set. A word whose characters come from the replacement text of one of the document's own macros is that macro's word, when the macro sets that one word and nothing else. The same word typed in the document's prose is reported, once per place, when it looks like a name (`TinyNet`, `cellR`, `CI`): an everyday word a macro holds (`main`) is not. "The same" is a level of the one equivalence ladder every comparison of text uses (`lints.spelled-out-macro.equivalence`): `exact`, `glyphs` (the default: a ligature is its letters, any spaces one space), `case` or `letters`. Words shorter than `min-length` (3) are left alone.
+
+Fix by writing the command there: `\model{}` or `\gls{cellr}`. It is unsafe: the command may set more than its word in another context.
+
+### stray-italic-correction
+
+<p class="badges"><code class="num" title="rule number">S017</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 5, 28">chktex 5, 28</a> <span class="since" title="first release">since 0.2.0</span></p>
+
+**stray italic correction**
+
+`\/` appends a kern as wide as the italic correction of the last character on the current list ([The TeXbook, chapter 4](https://ctan.org/pkg/texbook)). The rule reports two places where that kern does not belong: a second `\/` with nothing typeset in between, which finds a kern rather than a character ([tex.web § 1113](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21365)), and one in front of a period or a comma (chktex 28).
+
+satex reads the characters the document set, so it sees through a closing brace: in `\textit{word\/}.` the next character set is the period.
+
+Fix by deleting the `\/`.
+
+See [chktex 5](https://www.nongnu.org/chktex/), [chktex 28](https://www.nongnu.org/chktex/), [tex.web § 1113](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21365).
+
+### stray-space
+
+<p class="badges"><code class="num" title="rule number">S043</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**space from a line end in a macro**
+
+Inside a macro's replacement text, TeX turns the end of a line into a space token unless a control word already skipped it or a `%` swallowed the rest of the line ([tex.web § 347](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7326)).
+
+The finding follows the modes the run read that space in ([§ 1043](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20358): a space is glue only in horizontal mode). It says the macro *inserts* a space where every reading was horizontal, and that it *may* where some might have been. Only a space that a character, box or rule follows in its list is reported. The glue that ends a paragraph goes ([§ 816](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L16066)), and glue before it only widens the end of the last line. A space that an `\unskip` removes is gone too ([§ 1105](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21264)), as at `\end{center}`.
+
+Fix by writing `%` at the end of that line.
+
+See [tex.web § 347](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7326), [tex.web § 816](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L16066), [tex.web § 1043](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20358).
+
+### table-rules
+
+<p class="badges"><code class="num" title="rule number">S044</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**vertical rules or hline in a table**
+
+[booktabs](https://ctan.org/pkg/booktabs) gives a table three rules of different weights, `\toprule`, `\midrule` and `\bottomrule`, with space around them, and asks for no vertical rules at all ([§ 2](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L131) of its manual): the columns are separated by their space, and `\hline` sets every rule alike and too close to the text. A table of fewer rows than `lints.table-rules.rows` (3) is left alone.
+
+See [booktabs § 2](https://ctan.org/pkg/booktabs).
+
+### tagged-math-without-mathml
+
+<p class="badges"><code class="num" title="rule number">S065</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**formulas without MathML**
+
+The tagging code attaches MathML to each formula. It reads it from `<jobname>-mathml.html` or `<jobname>-luamml-mathml.html`. Under LuaLaTeX luamml writes the second one, but only when unicode-math is loaded (latex-lab warns `unicode-math-missing` otherwise). pdfLaTeX cannot write either. The rule fires when the run looked for these files, found none, and wrote none. The formulas are then tagged with their LaTeX source as alternative text, which PDF/UA-2 accepts less well than MathML.
+
+Fix by compiling with LuaLaTeX and loading unicode-math, which lets luamml write the MathML file.
+
+See [latex-lab § latex-lab-math](https://ctan.org/pkg/latex-lab).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### tagging-incompatible-package
+
+<p class="badges"><code class="num" title="rule number">C056</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**package incompatible with tagging**
+
+The LaTeX tagging project keeps a status for each package and class, and TeX Live ships it as `latex-tagging-status.ltx` (what `\DocumentMetadata{check-tagging-status}` reports from). satex runs that file and looks up every file the run loaded. A file marked *currently incompatible* or *no support* breaks the structure tree or the tagged content in ways the run does not report: the PDF may fail validation, or read wrongly in a screen reader.
+
+Fix by replacing the package (the status page names alternatives), or by switching tagging off until it is supported.
+
+See [LaTeX tagging project § tagging-status](https://latex3.github.io/tagging-project/).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### tagging-testphase
+
+<p class="badges"><code class="num" title="rule number">S075</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.8</span></p>
+
+**deprecated testphase of tagging**
+
+`\DocumentMetadata{testphase=phase-III}` once loaded the tagging code in steps. Since the release of 2025-11-01 `\DocumentMetadata` loads all of it, and LaTeX calls the key deprecated. `phase-I`, `phase-II`, `phase-III` and `latest` load nothing more. They only switch tagging on, as `tagging=on` does.
+
+satex asks the run which values loaded something, so an older LaTeX, where the phases still differ, gives no finding. A value that names an experimental module of its own (`testphase={phase-III,tikz}`) stays.
+
+The fix writes `tagging=on`, with the same effect. It is left out where the call sets `tagging` itself.
+
+See [latex-lab § documentmetadata-support](https://ctan.org/pkg/latex-lab).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### tagging-unsupported-engine
+
+<p class="badges"><code class="num" title="rule number">C060</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="eng" title="only under xetex, tex">xetex, tex</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**engine does not support tagging**
+
+The tagging code supports pdfLaTeX and LuaLaTeX. Under XeLaTeX (and other DVI-based routes) tagpdf cannot mark interword spaces as real space characters, so text extracted from the PDF runs together, and the structure code is not tested there.
+
+Fix by compiling with LuaLaTeX, which the tagging project recommends, or pdfLaTeX.
+
+See [LaTeX tagging project § usage-instructions](https://latex3.github.io/tagging-project/).
+
+### tagging-without-language
+
+<p class="badges"><code class="num" title="rule number">C059</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**tagging without a language**
+
+A tagged PDF names its natural language in the catalog's `/Lang`, which screen readers use to pick a voice (PDF/UA, ISO 14289-1 § 7.2). `\DocumentMetadata{lang=…}` sets it. Without the key, LaTeX guesses at `\begin{document}` from babel's main language, or `en` without babel, and warns (`lang-missing`). The guess is wrong for a document in another language that does not load babel.
+
+The fix writes the language LaTeX guessed, which changes nothing in the PDF and silences the warning: check that it is the right one.
+
+See [Matterhorn Protocol § 11](https://pdfa.org/resource/the-matterhorn-protocol/), [latex-lab § documentmetadata-support](https://ctan.org/pkg/latex-lab).
+
+### texlive-compat
+
+<p class="badges"><code class="num" title="rule number">C079</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**not in every TeX Live release supported**
+
+The document uses a command, package, option or package date that a TeX Live release in the supported range does not have: `\NewDocumentCommand` needs `xparse` before the LaTeX kernel of 2020-10-01, and `\usepackage{p}[2022/01/01]` fails with every release that ships an older `p`. The range is `texlive: {min: 2020, max: latest}` or `texlive: {years: [2019, 2025]}` in `satex.yaml`, or `lint --texlive 2020..`. Without one the rule is off. `satex query compat` prints the whole table.
+
+The answers come from the TeX Live version database (`satex cache tlver`), which records what each release's files define. A release the database cannot answer for is reported once as unverified, never as fine. The rule skips what the document defines itself and uses under a version test such as `\IfFormatAtLeastTF`, which picks the code for each release itself. It checks the files the run read: a release that loads a command through other files than this one is outside its view.
+
+Fix by loading the package that provides the command in the older releases, guarding the use with `\IfFormatAtLeastTF`, or raising `texlive.min`.
+
+See [LaTeX News § issues 31–42](https://www.latex-project.org/news/latex2e-news/).
+
+### texlive-name-clash
+
+<p class="badges"><code class="num" title="rule number">C081</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**a name other TeX Live packages define too**
+
+The package or class under analysis defines a name that other files of TeX Live define as well, so a document loading both gets only one of the two meanings. It is an error when one side refuses a defined name: the second `\newcommand\openbox` stops with `Command \openbox already defined`. It is a warning when both overwrite or keep (`\def`, `\providecommand`): the file loaded last wins, silently. The finding names the files most often loaded first. Only names the package makes on its own path, new to the run, count.
+
+The answers come from the TeX Live version database (`satex cache tlver`), over the releases `texlive` selects, else over all it holds. Without a database the rule says so once. A release whose extraction did not settle every file is named: a file the database lacks may define the name too.
+
+Fix by renaming the command with a prefix of the package, or by defining it only where the other package is absent.
+
+</div>
+
+<div class="fold" id="category-performance">
+<h3 class="fold-head"><b>performance</b> (7 rules)</h3>
+
+### transparent-image
+
+<p class="badges"><code class="num" title="rule number">P007</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="eng" title="only under pdftex, luatex">pdftex, luatex</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**large PNG with an alpha channel**
+
+pdfTeX and LuaTeX copy the data of a plain PNG into the PDF as it is. A PNG with an alpha channel or interlacing has to be unpacked, split and compressed again, in every build. That takes about a second per 13 million pixels, and the rule fires from `lints.build-cost.pixels` in `satex.yaml` on.
+
+Fix by saving the image without transparency and interlacing, on the color of the page.
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
 
 ### unbalanced-brackets
 
@@ -737,6 +2388,40 @@ Fix by closing what is opened in the same group, or by putting the literals that
 
 See [PDF 32000 § 8.4.2](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf), [PDF 32000 § 14.6](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf).
 
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### uncited-bibliography-entry
+
+<p class="badges"><code class="num" title="rule number">S055</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**database entry never cited**
+
+An entry no `\cite` names is left out of the bibliography. That is what a shared database is for, so this is only a note. `\nocite{*}` cites everything.
+
+Fix by citing the entry, or by deleting it.
+
+See [btxdoc § 2.1](https://ctan.org/pkg/bibtex).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### undefined-bibliography-string
+
+<p class="badges"><code class="num" title="rule number">C053</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**undefined @string constant**
+
+A bare word in a field value is a constant: an `@string` of the databases, or one the style predefines (`jan`). Any other is undefined: BibTeX warns `I don't have a string` and writes nothing for it.
+
+Fix by defining the constant, or by writing the value in braces.
+
+See [btxdoc § 2.1](https://ctan.org/pkg/bibtex).
+
 ### undefined-citation
 
 <p class="badges"><code class="num" title="rule number">C035</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
@@ -748,6 +2433,68 @@ No `\bibitem` and no entry of the `.bib` databases `\bibliography` names declare
 Fix by adding the entry, or by correcting the key. The quick fix respells a key near a declared one's, else adds a stub entry to the first database, to fill in.
 
 See [source2e § ltbibl.dtx](https://ctan.org/pkg/source2e).
+
+### undefined-color
+
+<p class="badges"><code class="num" title="rule number">C014</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**color used before it is defined**
+
+xcolor reaches every color through `\color@⟨name⟩` ([xcolor § 2.5](https://ctan.org/pkg/xcolor)). A name the run never defined there raises `Undefined color` when xcolor itself looks it up. The rule reads the same lookup the run made: a name a `\color`, `\textcolor` or `\colorlet` reached while nothing had defined it.
+
+Fix by defining the color first, or by correcting its name.
+
+See [xcolor § 2.5](https://ctan.org/pkg/xcolor).
+
+### undefined-control-sequence
+
+<p class="badges"><code class="num" title="rule number">C015</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**undefined command**
+
+The name has no meaning at the point it is used, so a real run would stop with `Undefined control sequence`. When the message says "not on every path", the definition sits in a conditional arm that this use does not depend on.
+
+Fix by loading the package that provides it, defining it before the use, or correcting the spelling.
+
+See [The TeXbook, chapter 27](https://ctan.org/pkg/texbook).
+
+### undefined-cref-format
+
+<p class="badges"><code class="num" title="rule number">C048</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
+
+**cleveref has no name for this label**
+
+cleveref prints a reference with the format of the label's type: `\cref` the `cref` one, `\Cref` the `Cref` one, `\crefrange` the range ones. `\crefname` makes them all. cleveref names the common types itself, and a theorem's from its heading, but a counter of the document's own (a `\newcounter` stepped with `\refstepcounter`) has none. The reference then prints `?? 1`, and cleveref warns that the `cref` reference format for label type `task` is undefined.
+
+The finding is that warning, raised by cleveref's own code in the run, at the first reference of each type. Where it was raised on only some paths of the analysis, or after code the run could not follow, it is a hint.
+
+Fix by naming the type after `\usepackage{cleveref}`: `\crefname{task}{task}{tasks}`.
+
+See [cleveref § 8.1.2](https://ctan.org/pkg/cleveref).
+
+### undefined-environment
+
+<p class="badges"><code class="num" title="rule number">C016</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**undefined environment**
+
+`\begin{name}` expands `\name`, and nothing defines it. A real run reports `Environment name undefined`.
+
+Fix by loading the package that provides the environment or by defining it with `\newenvironment{name}{…}{…}`.
+
+See [source2e § ltmiscen.dtx](https://ctan.org/pkg/source2e).
+
+### undefined-glossary-entry
+
+<p class="badges"><code class="num" title="rule number">C017</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**glossary entry never declared**
+
+`\gls` and its relatives name an entry that no `\newglossaryentry`, `\newacronym`, `\acro` or `\DeclareAcronym` declares. A real run stops with `Glossary entry ... has not been defined`.
+
+Fix by declaring the entry, or by correcting the key.
+
+See [glossaries § Defining glossary entries](https://ctan.org/pkg/glossaries).
 
 ### undefined-optional-content
 
@@ -773,53 +2520,41 @@ Fix by adding the `\label`, or by correcting the key: a key near a known label's
 
 See [source2e § ltxref.dtx](https://ctan.org/pkg/source2e).
 
+### unescaped-percent
+
+<p class="badges"><code class="num" title="rule number">C080</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**percent sign starts a comment**
+
+`%` starts a comment, so `The rate rose by 50% in our tests.` sets `The rate rose by 50` and drops the rest of the line without a word from TeX.
+
+The rule reports a `%` right after a digit the run set as text, with more on the line after it. A `%` after a command, a brace or a space, at the start of a line, or after a number TeX read as a value (`\penalty 100% note`) is a comment as meant.
+
+Fix by writing `\%`.
+
+See [The TeXbook, chapter 7](https://ctan.org/pkg/texbook).
+
+### unguarded-recursion
+
+<p class="badges"><code class="num" title="rule number">C018</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
+
+**recursion that never stops**
+
+The run saw the macro's expansion reach the macro again, could not see the recursion end, and found no conditional (no `\if…`, `\else` or `\fi`) to end it, in any macro of the cycle or in one their replacement texts name. A macro nothing expands is judged by the names its replacement text holds, and it calls a name only where the name stands to be expanded: not inside braces, not as the target of a definition or after `\string`, and not as a quark (`\def\q{\q}`, compared and never expanded). A real run expands until TeX runs out of memory: `TeX capacity exceeded, sorry [main memory size]`.
+
+Fix by adding the test that stops it, or by removing the self-reference.
+
 ### uninstalled-package
 
 <p class="badges"><code class="num" title="rule number">C038</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
 
 **package not installed**
 
-The file was not found in any tree the run searched, and the distribution's package manager names a package that ships it. The load is therefore no typo: the package is only missing from this machine. A LaTeX package and the package that carries it often differ in name, so the finding names both.
+The file was not found in any tree the run searched, and the distribution's package manager names a package that ships it. The load is therefore no typo: the package is only missing from this machine, where LaTeX stops at it (an error wherever the whole installation is known). A LaTeX package and the package that carries it often differ in name, so the finding names both.
 
 Fix by running the command the finding gives, or `satex install`, which never runs as part of `lint --fix`. The question is off by default because it reads the package repository: turn on `plugins.packages` in `satex.yaml`.
 
 See [TeX Live manual § tlmgr](https://tug.org/texlive/doc.html), [MiKTeX manual § miktex packages](https://docs.miktex.org/manual/).
-
-### unresolved-file
-
-<p class="badges"><code class="num" title="rule number">C039</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 27">chktex 27</a> <span class="since" title="first release">since 0.1.0</span></p>
-
-**file not installed**
-
-The file was searched for in the document's directory, the configured search paths and the TEXMF trees, and not found. Case mismatches on case-insensitive filesystems are also reported: they work on Windows or macOS but break on Linux. `satex query distribution` shows which installation was searched. Where every installed file is listed, a class or package not found stops LaTeX (`File … not found`) and the finding is an error. In the playground, which fetches packages as they are named, it stays a warning.
-
-Fix by installing the package, adding its directory to `search_paths` in `satex.yaml`, pointing `texmf.roots` at the right installation, or (for case mismatches) renaming the file to match the requested name. The quick fix deletes the load of a package not installed.
-
-See [chktex 27](https://www.nongnu.org/chktex/).
-
-### expected-load
-
-<p class="badges"><code class="num" title="rule number">C040</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**file read before a package it expects**
-
-A package or class read on its own may use names that another one defines, as a beamer theme uses beamer's. When `load.expect_detect` is on, SaTeX looks up which classes and packages on disk define those names, and reads the file again after the one that defines most of them. It keeps that run when it leaves fewer names undefined.
-
-Fix by naming what the file expects in `load.expect`, or by loading it with `\RequirePackage` in the file itself.
-
-### math-mode-mismatch
-
-<p class="badges"><code class="num" title="rule number">C041</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-correctness">correctness</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 49">chktex 49</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**math delimiter in the wrong mode**
-
-LaTeX's four math delimiters each test the mode before they act. `\(` and `\[` require that math is off, while `\)` requires inner math and `\]` display math. Where the test fails they call `\@badmath`, which reports `Bad math environment delimiter` ([source2e](https://ctan.org/pkg/source2e), ltmath.dtx).
-
-The rule reads the mode each one really ran in, so it sees a `\(` nested in a `$ … $` and a delimiter reached through a macro, where chktex follows the source and misses both.
-
-Fix by pairing each delimiter with its own partner.
-
-See [chktex 49](https://www.nongnu.org/chktex/), [source2e § ltmath.dtx](https://ctan.org/pkg/source2e).
 
 ### unintended-escape
 
@@ -835,319 +2570,25 @@ Fix by removing the backslash.
 
 See [chktex 21](https://www.nongnu.org/chktex/), [The TeXbook, chapter 9](https://ctan.org/pkg/texbook).
 
-### assertion-refuted
+</div>
 
-<p class="badges"><code class="num" title="rule number">C043</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
 
-**assertion fails**
+### unit-in-cells
 
-The condition of `%\satex@assert` is false on a path that approximated nothing, so a run of the document reaches it false. The finding names the values the condition read there.
+<p class="badges"><code class="num" title="rule number">S045</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
 
-See [Assertions](#assertions).
+**unit repeated in every cell**
 
-### assertion-proved
+A unit repeated in every cell of a column says the same thing on each line and pushes the numbers out of alignment. The [SI brochure](https://www.bipm.org/en/publications/si-brochure) (9th ed., § 5.4.1) heads such a column with the quantity and its unit, as `Time / ms`. With [siunitx](https://ctan.org/pkg/siunitx), `{Time / \unit{ms}}` over an `S` column of bare numbers.
 
-<p class="badges"><code class="num" title="rule number">C044</code> <span class="sev sev-hint" title="default: hint">default: hint</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
+See [SI brochure § 5.4.1](https://www.bipm.org/en/publications/si-brochure), [siunitx § \unit](https://ctan.org/pkg/siunitx).
 
-**assertion always holds**
+</div>
 
-The condition of `%\satex@assert` is true on every path that reads it. The paths cover every run of the document, so the property holds, under the assumptions the run reports.
-
-See [Assertions](#assertions).
-
-### assumption-made
-
-<p class="badges"><code class="num" title="rule number">C045</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**document assumes a condition**
-
-`%\satex@assume` drops the paths where its condition is false and narrows the registers it compares on the others. What the run proves after it holds for the runs where the assumption does.
-
-See [Assertions](#assertions).
-
-### invalid-directive
-
-<p class="badges"><code class="num" title="rule number">C046</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**unreadable satex directive**
-
-A directive is a comment, so TeX skips it: `%\satex@assert{cond}`, `%\satex@assume{cond}` or `%\satex@configure{key=value, ...}`. A condition compares two TeX numbers (`\thepage < 5`, `\value{section} >= 2`) or two dimensions when one has a unit (`\wd0 <= 3cm`), with `<`, `<=`, `=`, `!=`, `>=` or `>`. It may also be a TeX conditional such as `\ifdefined\foo`. `and`, `or` and `not` combine tests. `\the<counter>` is the counter's value, however `\pagenumbering` prints it.
-
-See [Assertions](#assertions).
-
-### missing-end
-
-<p class="badges"><code class="num" title="rule number">C047</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**document has no end**
-
-Every path of the run reads the document to its end without meeting TeX's `\end`: plain TeX's `\bye`, or LaTeX's `\end{document}`. TeX then stops with `*** (job aborted, no legal \end found)` and writes no last page. A file that is no document of its own (a chapter `\input` by another) ends this way by design and is not reported.
-
-Fix by ending the document with `\bye` (plain TeX) or `\end{document}` (LaTeX).
-
-See [The TeXbook, chapter 23](https://ctan.org/pkg/texbook).
-
-### undefined-cref-format
-
-<p class="badges"><code class="num" title="rule number">C048</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**cleveref has no name for this label**
-
-cleveref prints a reference with the format of the label's type: `\cref` the `cref` one, `\Cref` the `Cref` one, `\crefrange` the range ones. `\crefname` makes them all. cleveref names the common types itself, and a theorem's from its heading, but a counter of the document's own (a `\newcounter` stepped with `\refstepcounter`) has none. The reference then prints `?? 1`, and cleveref warns that the `cref` reference format for label type `task` is undefined.
-
-The finding is that warning, raised by cleveref's own code in the run, at the first reference of each type. Where it was raised on only some paths of the analysis, or after code the run could not follow, it is a hint.
-
-Fix by naming the type after `\usepackage{cleveref}`: `\crefname{task}{task}{tasks}`.
-
-See [cleveref § 8.1.2](https://ctan.org/pkg/cleveref).
-
-### unknown-code-language
-
-<p class="badges"><code class="num" title="rule number">C049</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**unknown listings language**
-
-listings finds a language through the driver `\lstlang@⟨language⟩$⟨dialect⟩`, which `\lstdefinelanguage` defines and the language files (`\lstlanguagefiles`, `lstlang1.sty` and its siblings) declare. A name none of them defines raises `Couldn't load requested language`, and the listing is typeset without highlighting.
-
-The rule reads the keys whose values the run formed such a driver from (`language=`), and checks every value of those keys against the run's definitions and the declarations of the language files. Where the run did not know the list of language files, the finding is a note.
-
-Fix by correcting the name, or by defining the language with `\lstdefinelanguage`.
-
-### duplicate-bibliography-load
-
-<p class="badges"><code class="num" title="rule number">C050</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**database loaded twice**
-
-A `.bib` file named twice (`\bibliography{a,a}`, `\addbibresource` twice, or `\bibliography` and `\addbibresource` both) is read twice. BibTeX reports every entry as a `Repeated entry`. biber warns about each duplicate key.
-
-Fix by dropping the second load.
-
-### duplicate-bibliography-work
-
-<p class="badges"><code class="num" title="rule number">C051</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**one work under two keys**
-
-Two entries with the same DOI, or the same title and year, are one work under two keys, in one database or in two. Citing both prints it twice in the bibliography.
-
-Fix by merging them: the entry with more fields stays, gains the fields only the other has, and the citations of the other key cite the kept one.
-
-### bibliography-entry-missing-field
-
-<p class="badges"><code class="num" title="rule number">C052</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**cited entry lacks a required field**
-
-The style's data model requires fields per entry type: the `.bst`'s `output.check`s (BibTeX warns `empty journal in knuth84`), or biblatex's mandatory constraints (biber warns under `--validate-datamodel`, and the finding is a note unless the project's `latexmkrc` sets that flag). An empty field counts as missing. A field counts under the name biber gives it (`journal` is `journaltitle`, `school` is `institution`), and a type under the one biber reads it as (`@phdthesis` is a `@thesis`). BibTeX renames nothing.
-
-A `crossref` parent hands its fields down: all of them with BibTeX, what biblatex's inheritance rules say with biber (a `@proceedings`' `title` arrives as `booktitle`, not as `title`). `xref` hands down nothing. Nothing is reported for biber while the document declares a source map or inheritance rules of its own. Only cited entries are checked.
-
-Fix by adding the field.
-
-See [btxdoc § 3.1](https://ctan.org/pkg/bibtex), [biblatex §2.1](https://ctan.org/pkg/biblatex).
-
-### undefined-bibliography-string
-
-<p class="badges"><code class="num" title="rule number">C053</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**undefined @string constant**
-
-A bare word in a field value is a constant: an `@string` of the databases, or one the style predefines (`jan`). Any other is undefined: BibTeX warns `I don't have a string` and writes nothing for it.
-
-Fix by defining the constant, or by writing the value in braces.
-
-See [btxdoc § 2.1](https://ctan.org/pkg/bibtex).
-
-### reference-name-mismatch
-
-<p class="badges"><code class="num" title="rule number">C054</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.4</span></p>
-
-**name does not match the label**
-
-`Subsection~\ref{sec:a}` or `Chapter~\ref{sec:a}` for a section, or `Figure~\ref{tab:b}`, names the wrong kind of thing. The general word for a deeper unit is fine (a subsection is a section), and so is `Appendix` for a section or chapter. Names come from the counter, `\<counter>name` (babel) and cleveref.
-
-Fix by writing the label's own name, or `\Cref`.
-
-See [cleveref § 2](https://ctan.org/pkg/cleveref).
-
-### metadata-after-class
-
-<p class="badges"><code class="num" title="rule number">C055</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**DocumentMetadata after documentclass**
-
-`\DocumentMetadata` sets up the PDF management and tagging code before anything else is loaded, so it has to be the first command of the document. After `\documentclass` it raises an error, and none of its keys take effect: no tagging, no PDF standard, no language. A second call after a first one before the class is fine: it only sets more keys.
-
-Fix by moving the call above `\documentclass`.
-
-See [latex-lab § documentmetadata-support](https://ctan.org/pkg/latex-lab).
-
-### tagging-incompatible-package
-
-<p class="badges"><code class="num" title="rule number">C056</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**package incompatible with tagging**
-
-The LaTeX tagging project keeps a status for each package and class, and TeX Live ships it as `latex-tagging-status.ltx` (what `\DocumentMetadata{check-tagging-status}` reports from). satex runs that file and looks up every file the run loaded. A file marked *currently incompatible* or *no support* breaks the structure tree or the tagged content in ways the run does not report: the PDF may fail validation, or read wrongly in a screen reader.
-
-Fix by replacing the package (the status page names alternatives), or by switching tagging off until it is supported.
-
-See [LaTeX tagging project § tagging-status](https://latex3.github.io/tagging-project/).
-
-### graphic-without-alt
-
-<p class="badges"><code class="num" title="rule number">C057</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**graphic without alternative text**
-
-With tagging on, every `\includegraphics` becomes a `Figure` structure element, which needs alternative text (PDF/UA, ISO 14289-1 § 7.3). Without `alt=`, tagpdf warns and uses the file name instead, which a screen reader then reads out. A purely decorative graphic is marked `artifact` instead, and `actualtext=` stands for a graphic that shows text.
-
-The rule reports where the run itself raised that warning. Without tagging LaTeX raises none, and neither for a graphic set while tagging is suspended (`\SuspendTagging`, `\tag_stop:`). A `tikzpicture` raises none either: by default latex-lab marks it as an artifact, which a screen reader skips (its text nodes stay tagged). Whether it carries meaning is for the author to say, with `[alt={…}]` or `[actualtext={…}]`. There is no automatic fix: only the author knows what the graphic shows. The image dialog has a field for it.
-
-acmart's `\Description{…}` takes the text and drops it, so it never reaches the tagged PDF. In a figure with a `\Description`, the fix copies its text into `alt={…}`.
-
-See [latex-lab § latex-lab-graphic](https://ctan.org/pkg/latex-lab), [Matterhorn Protocol § 13](https://pdfa.org/resource/the-matterhorn-protocol/).
-
-### pdfua-without-title
-
-<p class="badges"><code class="num" title="rule number">C058</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**PDF/UA without a title**
-
-PDF/UA requires a document title in the XMP metadata (`dc:title`), shown by the viewer in place of the file name. pdfmanagement writes it from the document property `hyperref/pdftitle`. With tagging on, latex-lab's title code fills that property from `\title{…}`. Without it, only `\hypersetup{pdftitle={…}}` does. The run ended with the property empty.
-
-Fix with `\title{…}` under tagging, or `\hypersetup{pdftitle={…}}`. Where `\title` is there but latex-lab's title code did not take it, the fix writes `\title[pdftitle={…}]{…}` from the title as the run rendered it.
-
-See [Matterhorn Protocol § 06](https://pdfa.org/resource/the-matterhorn-protocol/), [latex-lab § latex-lab-title](https://ctan.org/pkg/latex-lab).
-
-### tagging-without-language
-
-<p class="badges"><code class="num" title="rule number">C059</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**tagging without a language**
-
-A tagged PDF names its natural language in the catalog's `/Lang`, which screen readers use to pick a voice (PDF/UA, ISO 14289-1 § 7.2). `\DocumentMetadata{lang=…}` sets it. Without the key, LaTeX guesses at `\begin{document}` from babel's main language, or `en` without babel, and warns (`lang-missing`). The guess is wrong for a document in another language that does not load babel.
-
-The fix writes the language LaTeX guessed, which changes nothing in the PDF and silences the warning: check that it is the right one.
-
-See [Matterhorn Protocol § 11](https://pdfa.org/resource/the-matterhorn-protocol/), [latex-lab § documentmetadata-support](https://ctan.org/pkg/latex-lab).
-
-### tagging-unsupported-engine
-
-<p class="badges"><code class="num" title="rule number">C060</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="eng" title="only under xetex, tex">xetex, tex</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**engine does not support tagging**
-
-The tagging code supports pdfLaTeX and LuaLaTeX. Under XeLaTeX (and other DVI-based routes) tagpdf cannot mark interword spaces as real space characters, so text extracted from the PDF runs together, and the structure code is not tested there.
-
-Fix by compiling with LuaLaTeX, which the tagging project recommends, or pdfLaTeX.
-
-See [LaTeX tagging project § usage-instructions](https://latex3.github.io/tagging-project/).
-
-### package-load-order
-
-<p class="badges"><code class="num" title="rule number">C061</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**package overrides an earlier one**
-
-A package loaded later redefines a command an earlier package made, and the document uses that command. The later definition wins, often by accident. The finding names the command and both packages, as the run saw them. A command the document defines itself, or one the later package gives the same meaning again, is none.
-
-Where the earlier package defines the command without checking that it is new, loading the later package first keeps the earlier version. The fix then moves the later `\usepackage` above the earlier one. The rule stays quiet where the later package names the earlier one in its own file: it adapts it on purpose, often after `\@ifpackageloaded`.
-
-See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
-
-### unknown-package-name
-
-<p class="badges"><code class="num" title="rule number">C062</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**package name misspelled**
-
-No file of this name is installed, and an installed package has a name a letter or two away. The load is then most likely a typo, and LaTeX stops with `File … not found`. A name the package manager can install is `uninstalled-package` instead, and a name with no close match stays `unresolved-file`.
-
-Fix by loading the installed package the finding names.
-
-See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
-
-### misspelled-magic-comment
-
-<p class="badges"><code class="num" title="rule number">C063</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**misspelled magic comment**
-
-Editors and satex read `% !TeX program = …`, `% !TeX root = …` and their kin before the run: the engine, the root file, the encoding. A typo in the head or the key (`% !rex program`, `% !TeX progam`) turns the line into a plain comment, so the document builds with another engine or root than you meant.
-
-The rule reports a comment that is one or two letters away from a known head (`magic.prefixes`) or key. Fix by writing the head or key as it should be.
-
-### package-call-error
-
-<p class="badges"><code class="num" title="rule number">C064</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**a package command fails on some call**
-
-When you analyze a package or class itself, satex calls each command it defines once, the way a static analyzer checks a function: every mandatory argument holds unknown text and optional ones are left out. A TeX error that call raises (an undefined command, a missing number, a runaway argument) is one some document using the package will meet.
-
-The rule reports it at the definition, with TeX's message. Unknown text over-approximates every argument, so the error may need a particular argument: check what the command does with it.
-
-### missing-bibliography
-
-<p class="badges"><code class="num" title="rule number">C065</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**citations without a bibliography**
-
-The document cites, but no `\bibliography`, `\addbibresource` or `thebibliography` says where the entries stand: every citation prints `?`, and BibTeX stops with `I found no \bibdata command`.
-
-The quick fix names the `.bib` files beside the main file: with biblatex `\addbibresource` in the preamble and `\printbibliography` at the end, else `\bibliographystyle{plain}` and `\bibliography` at the end.
-
-### malformed-bibliography-entry
-
-<p class="badges"><code class="num" title="rule number">C066</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.6</span></p>
-
-**entry breaks the database's grammar**
-
-An entry is `@type{key, name = value, …}`. A value is a number, a constant, `{…}` or `"…"` with balanced braces, or several joined by `#`. Where an entry breaks this (a missing comma, a brace or quote that never closes, a `}` too many inside quotes), BibTeX says `I was expecting a `,' or a `}'` and skips the rest of the entry: the fields after the break are lost, and an unclosed brace swallows the entries that follow. biber stops with a syntax error. biber also wants the comma after the key: `@misc{key}` is an error to it, not to BibTeX.
-
-Every entry of a loaded database is checked, cited or not. The message names the line where the reader gives up, which may be after the slip.
-
-Fix by repairing the entry. The quick fix adds the comma a field lacks before it, and the one after a lone key.
-
-### duplicate-bibliography-field
-
-<p class="badges"><code class="num" title="rule number">C067</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.6</span></p>
-
-**field given twice in one entry**
-
-An entry that gives a field twice keeps one of the two. BibTeX reads the first and warns `I'm ignoring knuth84's extra "title" field`. biber reads the last and says nothing. A database moved between the two changes what is printed.
-
-Fix by deleting one. The quick fix deletes the copy the chosen backend ignores, so the output stays the same.
-
-### invalid-bibliography-field-value
-
-<p class="badges"><code class="num" title="rule number">C068</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.6</span></p>
-
-**value is not what the field takes**
-
-A name list is names joined by `and`, each `First Last`, `Last, First` or `Last, Jr, First`. BibTeX warns `Too many commas in name` at a third comma and `has a comma at the end` at a closing one. An `and` at the start, at the end or twice in a row joins no name: BibTeX prints it as part of a name. biber drops a closing comma and an `and` at an edge, but skips the entry at a third comma, at two in a row and at an `and` between two names: its citations stay undefined, so that is an error. `others` stands for the rest only as the last name.
-
-With biblatex a value must also fit the datatype the data model declares for its field. biber warns about a `date` it cannot read (`2001-05-21`, a `/` range, ISO 8601-2), about a `year` or `month` that is no number (`month = {jan}` in braces is a word, bare it is the month constant), and about an ISBN whose check digit fails. Under `--validate-datamodel` it also rejects an `integer` field that is no number (`volume = {IV}`), an ISSN or ISMN with a wrong check digit and a value outside its field's pattern: these are notes. A value with a macro or braces in it is not judged.
-
-The quick fix drops stray `and`s and closing commas, and unbraces a month constant.
-
-See [btxdoc § The entries](https://ctan.org/pkg/bibtex), [biblatex §2.3](https://ctan.org/pkg/biblatex).
-
-### conflicting-bibliography-fields
-
-<p class="badges"><code class="num" title="rule number">C069</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.6</span></p>
-
-**fields that exclude each other**
-
-Some fields say the same thing twice, and the reader takes one. A `.bst` checks its pairs itself (`either.or.check`): BibTeX warns `can't use both author and editor fields` for a `@book`, and `can't use both volume and number fields`. biber renames BibTeX's field names to biblatex's (`journal` to `journaltitle`): where an entry gives both, the old name is dropped. A `date` carries the year and the month: biber warns `Overwriting field 'year' with year value from field 'date'` where a `year` or `month` beside it says something else.
-
-The pairs come from the style: the `.bst`'s checks, biblatex's source map.
-
-Fix by keeping one. The quick fix deletes the field biber drops, safely where both say the same.
-
-See [btxdoc § The entries](https://ctan.org/pkg/bibtex), [biblatex §2.2.5](https://ctan.org/pkg/biblatex).
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
 
 ### unknown-bibliography-entry-type
 
@@ -1161,75 +2602,49 @@ Fix by using a type of the style.
 
 See [btxdoc § Entry types](https://ctan.org/pkg/bibtex), [biblatex §2.1](https://ctan.org/pkg/biblatex).
 
-### broken-bibliography-crossref
+### unknown-code-language
 
-<p class="badges"><code class="num" title="rule number">C071</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.6</span></p>
+<p class="badges"><code class="num" title="rule number">C049</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
 
-**crossref to no entry, or to an earlier one**
+**unknown listings language**
 
-`crossref` names the entry a cited one inherits its missing fields from. Where no database declares that key, BibTeX stops with `A bad cross reference` and biber warns `I didn't find a database entry for crossref`: nothing is inherited. BibTeX compares keys without case, biber with it.
+listings finds a language through the driver `\lstlang@⟨language⟩$⟨dialect⟩`, which `\lstdefinelanguage` defines and the language files (`\lstlanguagefiles`, `lstlang1.sty` and its siblings) declare. A name none of them defines raises `Couldn't load requested language`, and the listing is typeset without highlighting.
 
-BibTeX reads the databases once, in order. A parent that stands before its child and is not cited itself is passed by before the child names it, and BibTeX reports the same bad cross reference. [btxdoc](https://ctan.org/pkg/bibtex) asks for the parent after every entry that refers to it. biber has no such order.
+The rule reads the keys whose values the run formed such a driver from (`language=`), and checks every value of those keys against the run's definitions and the declarations of the language files. Where the run did not know the list of language files, the finding is a note.
 
-Fix by adding the entry, by correcting the key, or by moving the parent below its children.
+Fix by correcting the name, or by defining the language with `\lstdefinelanguage`.
 
-See [btxdoc § The entries](https://ctan.org/pkg/bibtex), [biblatex §2.4.1](https://ctan.org/pkg/biblatex).
+### unknown-package-name
 
-### figure-without-description
+<p class="badges"><code class="num" title="rule number">C062</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
 
-<p class="badges"><code class="num" title="rule number">C072</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.8</span></p>
+**package name misspelled**
 
-**figure without a description**
+No file of this name is installed, and an installed package has a name a letter or two away. The load is then most likely a typo, and LaTeX stops with `File … not found`: an error wherever the whole installation is known. A name the package manager can install is `uninstalled-package` instead, and a name with no close match stays `unresolved-file`.
 
-ACM asks every figure for a description of what it shows, written with acmart's `\Description{…}`, and acmart warns `A possible image without description` at the end of a figure that has none. The rule reports where the run raised that warning, also for a figure without a graphic (a TikZ picture).
+Fix by loading the installed package the finding names.
 
-Fix by adding `\Description{…}` after the graphic, saying what it shows. Under tagging, also give the graphic `alt={…}`: the description does not reach the tagged PDF.
+See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
 
-### malformed-doi
+</div>
 
-<p class="badges"><code class="num" title="rule number">C073</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.8</span></p>
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
 
-**DOI that is no DOI, or not bare**
+### unknown-suppress-code
 
-A DOI is `10.`, a registrant code of four to nine digits, `/` and a suffix without spaces: `10.1000/xyz123`. A `doi` field and `\doi` take it bare. The style puts the resolver in front: biblatex prints `https://doi.org/` and the field. A field that holds a link (`https://doi.org/10.1000/xyz`), a `doi:` prefix or an escaped slash (`10.1000%2Fxyz`) becomes a link that leads nowhere.
+<p class="badges"><code class="num" title="rule number">S018</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
 
-Fix by writing the DOI bare. The quick fix does so, keeping its case: DOIs ignore it.
+**suppression names no rule**
 
-See [biblatex §2.2.2](https://ctan.org/pkg/biblatex).
+A `satex-disable…`/`satex-enable` magic comment named a code that `satex lint --rules` does not list, most often a typo. It suppresses nothing, since matching a finding's own code is all these comments do.
 
-### malformed-url
+Fix by correcting the code, or removing it if the rule was renamed or never existed.
 
-<p class="badges"><code class="num" title="rule number">C074</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.8</span></p>
+</div>
 
-**URL that does not link where it reads**
-
-A link needs a scheme: hyperref makes `www.example.org` a link to a file of that name. It has no spaces, a host after `//`, and a `%` only before two hex digits. `\url` and a `url` field are verbatim: a `\_` stays in the link as a backslash. Inside another command's argument TeX has read the URL before `\url` sees it: there `%` starts a comment and `#` is a parameter, so they need `\%` and `\#`.
-
-Fix by correcting the URL.
-
-See [hyperref §4.1](https://ctan.org/pkg/hyperref), [biblatex §2.2.2](https://ctan.org/pkg/biblatex).
-
-### dead-link
-
-<p class="badges"><code class="num" title="rule number">C075</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.8</span></p>
-
-**link whose target is gone**
-
-Asks the host of each link the document and its cited entries give, and the DOI resolver of each DOI. A link is dead where the host answers 404 or 410, or no such host exists. A DOI is dead where the resolver does not know it. A link that gives no answer in time, or one that says nothing of it (403, 503), is a note.
-
-Off unless `lints.links.network` is on in the user's own config: a project's config cannot turn it on. Answers are kept for `lints.links.cache-days`. `satex lint` waits `lints.links.wait` seconds for them in all, an editor shows them at its next lint. `concurrency` and `host-interval-ms` bound the requests.
-
-### pdf-string-drops
-
-<p class="badges"><code class="num" title="rule number">C076</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.10</span></p>
-
-**bookmark loses part of a heading**
-
-hyperref turns a heading, a `\title` or a `pdftitle` into PDF text (the bookmarks, the document's title) with `\pdfstringdef`. It keeps letters and what expands to letters. Math, `\\`, colours, boxes and most other commands have no PDF text: hyperref drops them with `Token not allowed in a PDF string` and the bookmark reads differently from the heading.
-
-satex runs hyperref's own code, so it reports exactly what the build drops, at the heading that holds it.
-
-Fix with `\texorpdfstring{⟨TeX⟩}{⟨plain text⟩}`: the heading typesets the first argument, the bookmark gets the second, e.g. `\section{The \texorpdfstring{$\alpha$}{α} case}`.
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
 
 ### unnumbered-label
 
@@ -1245,375 +2660,164 @@ Fix by moving the `\label` after the command that numbers (`\caption`, `\section
 
 See [source2e § ltxref.dtx](https://ctan.org/pkg/source2e).
 
-### utf8-read-as-bytes
+</div>
 
-<p class="badges"><code class="num" title="rule number">C078</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
 
-**UTF-8 text read by an 8-bit input encoding**
+### unprinted-link
 
-pdfTeX reads bytes. Under `inputenc`'s `utf8` the first byte of a UTF-8 character takes the bytes after it as its arguments and sets one character. Under an 8-bit encoding (`latin1`, `cp1252`, ...) each byte is a character of its own, so `ü` written in UTF-8 comes out as `Ã¼`. pdflatex says nothing.
+<p class="badges"><code class="num" title="rule number">S073</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.8</span></p>
 
-The rule reads what the run did: a valid UTF-8 sequence in the document's source whose every byte the run expanded as a character of its own, where `utf8` would take the bytes after the first as arguments. It is reported once per file.
+**entry's `url`, `doi` or `eprint` the style never prints**
 
-Fix by saving the file in the encoding the document declares, or by declaring `\usepackage[utf8]{inputenc}` (the default since LaTeX 2018).
+An entry with a `url`, a `doi` or an `eprint` whose style prints none of them loses its link. biblatex prints them only with its `url`, `doi` and `eprint` options on, and a `.bst` only where its function for the type reads the field. `plain.bst` and `unsrt.bst` read none.
 
-See [source2e § utf8ienc.dtx](https://ctan.org/pkg/source2e).
+Fix by turning the option on, globally, per type or in the entry's `options`, as the finding names. With BibTeX, by a style that prints the field.
 
-### texlive-compat
-
-<p class="badges"><code class="num" title="rule number">C079</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
-
-**not in every TeX Live release supported**
-
-The document uses a command, package, option or package date that a TeX Live release in the supported range does not have: `\NewDocumentCommand` needs `xparse` before the LaTeX kernel of 2020-10-01, and `\usepackage{p}[2022/01/01]` fails with every release that ships an older `p`. The range is `texlive: {min: 2020, max: latest}` or `texlive: {years: [2019, 2025]}` in `satex.yaml`, or `lint --texlive 2020..`. Without one the rule is off. `satex query compat` prints the whole table.
-
-The answers come from the TeX Live version database (`satex cache tlver`), which records what each release's files define. A release the database cannot answer for is reported once as unverified, never as fine. The rule skips what the document defines itself and uses under a version test such as `\IfFormatAtLeastTF`, which picks the code for each release itself. It checks the files the run read: a release that loads a command through other files than this one is outside its view.
-
-Fix by loading the package that provides the command in the older releases, guarding the use with `\IfFormatAtLeastTF`, or raising `texlive.min`.
-
-See [LaTeX News § issues 31–42](https://www.latex-project.org/news/latex2e-news/).
-
-### unescaped-percent
-
-<p class="badges"><code class="num" title="rule number">C080</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.11</span></p>
-
-**percent sign starts a comment**
-
-`%` starts a comment, so `The rate rose by 50% in our tests.` sets `The rate rose by 50` and drops the rest of the line without a word from TeX.
-
-The rule reports a `%` right after a digit the run set as text, with more on the line after it. A `%` after a command, a brace or a space, at the start of a line, or after a number TeX read as a value (`\penalty 100% note`) is a comment as meant.
-
-Fix by writing `\%`.
-
-See [The TeXbook, chapter 7](https://ctan.org/pkg/texbook).
-
-### open-at-end
-
-<p class="badges"><code class="num" title="rule number">C082</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
-
-**group or conditional still open at the end**
-
-TeX's `\end` meets a group or a conditional that never closed. TeX notes it in the log, `(\end occurred inside a group at level 1)` or `(\end occurred when \iftrue on line 3 was incomplete)`, and ends the job anyway: it is no error, but a `{` or `\begingroup` without its end, or an `\if` without its `\fi`, is likely a mistake. Macro sets that leave a switch open on purpose (WEB's `\ifon`) get the note too.
-
-Fix by closing the group or the conditional before the end.
-
-See [The TeXbook, chapter 23](https://ctan.org/pkg/texbook).
-
-### package-after-preamble
-
-<p class="badges"><code class="num" title="rule number">P001</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**package loaded after the preamble**
-
-`\usepackage` belongs in the preamble. After `\begin{document}` LaTeX stops with `Can be used only in preamble` and the package cannot set anything up.
-
-Fix by moving the load into the preamble.
-
-See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
+See [biblatex §3.1.2.1](https://ctan.org/pkg/biblatex), [btxdoc § The entries](https://ctan.org/pkg/bibtex).
 
 </div>
 
-<div class="fold" id="category-security">
-<h3 class="fold-head"><b>security</b> (4 rules)</h3>
+<div class="fold" id="category-precision">
+<h3 class="fold-head"><b>precision</b> (3 rules)</h3>
 
-### build-shell-escape-unneeded
+### unread-document
 
-<p class="badges"><code class="num" title="rule number">X001</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-security">security</span> <span class="since" title="first release">since 0.1.0</span></p>
+<p class="badges"><code class="num" title="rule number">A003</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-precision">precision</span> <span class="since" title="first release">since 0.2.1</span></p>
 
-**build allows unused shell escape**
+**document not fully read**
 
-`-shell-escape` lets every package and every `.aux` or `.bbl` line the document reads run any program as you. The run reached no `\write18`, so the permission buys nothing and only widens what a hostile input file can do.
+A file the document's own `\input`, `\include` or `\subfile` names exists but the run never read it, a scan read on past the document's end, or a limit stopped the run before it. Every finding about what that part defines, typesets or references is then missing, and findings that something is never defined or never used may be wrong.
 
-Fix by removing `-shell-escape` from the engine command (or `shell: yes` from the arara directive).
+It also names what a rule meant to check and did not: a trial run of a package that a limit stopped, a package command the package check could not call, a rule the clock left out. That rule's findings lack those parts.
 
-See [pdftex § -shell-escape](https://ctan.org/pkg/pdftex).
-
-### shell-escape
-
-<p class="badges"><code class="num" title="rule number">X002</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-security">security</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**document runs a program**
-
-`\write18` hands its text to the shell. A run only does that when the engine was started with `--shell-escape`, or with `--shell-restricted` and the program is one TeX Live allows. `shell_escape` in `satex.yaml` says which of the three this build is.
-
-Fix by running with the flag the document needs, or by removing the call.
-
-See [pdftex § -shell-escape](https://ctan.org/pkg/pdftex).
-
-### foreign-read
-
-<p class="badges"><code class="num" title="rule number">X003</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-security">security</span> <span class="since" title="first release">since 0.2.8</span></p>
-
-**reads a file outside the project**
-
-TeX reads any file you can read: `openin_any` in `texmf.cnf` is `a`, for all, by default. So `\openin`, `\input` or `\verbatiminput` of a document somebody sent you can put `~/.ssh/config` or `/etc/passwd` into the PDF you send back. The run opened a file that is neither in the project nor in the TeX installation, and whose name is not that of a TeX file, a bibliography, an image or a data table (`lints.foreign-read.kinds`). The document also does not build elsewhere.
-
-Fix by copying the file into the project, or by removing the command. Build documents you do not trust with `openin_any=p`, which keeps TeX in the project.
-
-See [tex.web § 1275](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web), [TeX Live manual § openin_any](https://tug.org/texlive/doc.html).
-
-### runnable-write
-
-<p class="badges"><code class="num" title="rule number">X004</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-security">security</span> <span class="since" title="first release">since 0.2.8</span></p>
-
-**writes a file that programs run**
-
-TeX writes any file name in the project, without shell escape. Some names are code that a later command runs: `latexmk` runs `latexmkrc` as Perl, `make` runs a `Makefile`, a shell its scripts. So a document can wait for the next build to run a program. TeX Live refuses names with a leading dot (`openout_any=p`), other systems may not. The names and endings are `lints.runnable-write.names` and `lints.runnable-write.endings`.
-
-Fix by removing the command, or by shipping the script as a file of the project.
-
-See [tex.web § 1374](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web), [latexmk § CONFIGURATION/INITIALIZATION (RC) FILES](https://ctan.org/pkg/latexmk), [TeX Live manual § openout_any](https://tug.org/texlive/doc.html).
+There is nothing to fix in the document: this is a gap of the analysis. Raising the limits in `satex.yaml` may close it.
 
 </div>
 
 <div class="fold" id="category-style">
 <h3 class="fold-head"><b>style</b> (76 rules)</h3>
 
-### accent-on-dotted-letter
+### unreferenced-numbered-display
 
-<p class="badges"><code class="num" title="rule number">S001</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 7">chktex 7</a> <span class="since" title="first release">since 0.2.0</span></p>
+<p class="badges"><code class="num" title="rule number">S046</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
 
-**accent on a dotted i or j**
+**numbered display never referenced**
 
-An accent is placed over the whole character, so an `i` keeps its dot under it ([The TeXbook, chapter 9](https://ctan.org/pkg/texbook)). `\i` and `\j` are the dotless letters, and math has `\imath` and `\jmath` ([fntguide § 5](https://ctan.org/pkg/fntguide)).
+`\begin{equation}` and its relatives step a counter and print a number beside the display. The starred forms set the same mathematics and spend no number.
 
-The rule reads the character the `\accent` or `\mathaccent` primitive really took, and how far the argument reaches from the source, so `\^{}i` is left alone. In OT1 `\'i` is a composite for `\'\i` and in T1 the glyph `í`, so neither is reported.
+satex decides *numbered* by running the document: `\refstepcounter` redefines `\@currentlabel` ([clsguide § counters](https://ctan.org/pkg/clsguide)), so an environment whose body redefined it stepped a counter. A caption or a list item inside it takes the number instead, and amsmath's `\notag`, `\nonumber` and `\tag` say the display governs itself.
 
-Fix by writing the dotless letter under the accent.
+Fix by writing the starred environment and dropping the label that nothing reads.
 
-See [chktex 7](https://www.nongnu.org/chktex/), [The TeXbook, chapter 9](https://ctan.org/pkg/texbook), [fntguide § 5](https://ctan.org/pkg/fntguide).
+See [amsmath § 3.1](https://ctan.org/pkg/amsmath).
 
-### command-terminated-space
+</div>
 
-<p class="badges"><code class="num" title="rule number">S002</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 1">chktex 1</a> <span class="since" title="first release">since 0.2.0</span></p>
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
 
-**space eaten after a command**
+### unresolved-file
 
-TeX reads a control word and then discards the spaces after it ([The TeXbook, chapter 3](https://ctan.org/pkg/texbook)), so `\TeX ok` sets `TEXok`.
+<p class="badges"><code class="num" title="rule number">C039</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 27">chktex 27</a> <span class="since" title="first release">since 0.1.0</span></p>
 
-A space the source has after a control word and the run never turned into glue is one TeX swallowed. The rule reports it only where the command put a character on the page and the next word starts against it, so `\rm text` and `\noindent text` stay silent.
+**file not installed**
 
-An active character keeps the space after it, unless what it runs reads the space as the gap before an argument. ngerman's shorthand `"` does, so `"Haus" und` sets `Hausünd`. The rule reports such a space too.
+The file was searched for in the document's directory, the configured search paths and the TEXMF trees, and not found. Case mismatches on case-insensitive filesystems are also reported: they work on Windows or macOS but break on Linux. `satex query distribution` shows which installation was searched. Where every installed file is listed, a class or package not found stops LaTeX (`File … not found`) and the finding is an error. In the playground, which fetches packages as they are named, it stays a warning.
 
-Fix by writing `\TeX{} ok`, or `\TeX\ ok` where a space belongs. Where the joined word is meant (`\TeX book` for TeXbook), write `\TeX{}book`: no space is swallowed there, so the rule stays silent and the intent shows.
+Fix by installing the package, adding its directory to `search_paths` in `satex.yaml`, pointing `texmf.roots` at the right installation, or (for case mismatches) renaming the file to match the requested name. The quick fix deletes the load of a package not installed.
 
-See [chktex 1](https://www.nongnu.org/chktex/), [The TeXbook, chapter 3](https://ctan.org/pkg/texbook).
+See [chktex 27](https://www.nongnu.org/chktex/).
 
-### dimension-times
+</div>
 
-<p class="badges"><code class="num" title="rule number">S003</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 29">chktex 29</a> <span class="since" title="first release">since 0.2.0</span></p>
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
 
-**x instead of a times sign**
+### unused-bibitem
 
-`640x480` sets the letter x between the numbers. The sign for a product is `\times`, a binary operator with the spacing of one ([The TeXbook, chapter 16](https://ctan.org/pkg/texbook)).
+<p class="badges"><code class="num" title="rule number">S047</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
 
-The rule reads the characters the run set, so it finds a dimension a macro assembled as well as one typed out. It names `\times` where the letter was already in math mode and `$\times$` where it was in text.
+**bibitem never cited**
 
-Fix by writing the operator.
+A `thebibliography` written by hand lists what it lists, cited or not. A database only contributes what is cited, so its entries are not reported. `\nocite{*}` cites everything.
 
-See [chktex 29](https://www.nongnu.org/chktex/), [The TeXbook, chapter 16](https://ctan.org/pkg/texbook).
+Fix by citing the entry, or by deleting it.
 
-### double-space
+See [btxdoc § 2.1](https://ctan.org/pkg/bibtex).
 
-<p class="badges"><code class="num" title="rule number">S004</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 30, 39">chktex 30, 39</a> <span class="since" title="first release">since 0.2.0</span></p>
+### unused-color
 
-**double space**
+<p class="badges"><code class="num" title="rule number">S048</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
 
-TeX reads a run of spaces as one space token ([The TeXbook, chapter 8](https://ctan.org/pkg/texbook)), so two spaces in the source set one on the page. satex reports only the spaces that really reached it.
+**color never used**
 
-Two do when a tie stands beside an ordinary space, as in `Dr.~ Smith`, and when the run appended two glues in a row, as in `a {} b`. That second case is chktex's warning 30, off by default, so it comes as a note.
+The document names a color with `\definecolor`, `\providecolor` or `\colorlet` and never reads it back through `\color`, `\textcolor` or a `\colorlet` source.
 
-Fix by deleting the ordinary space.
+Silent for a color a package defines: a library may define more colors than any one document uses. So is a name with `@`, which code built and no document text wrote, and xcolor's `.` for the current color.
 
-See [chktex 39](https://www.nongnu.org/chktex/), [chktex 30](https://www.nongnu.org/chktex/), [The TeXbook, chapter 8](https://ctan.org/pkg/texbook).
+See [xcolor § 2.5](https://ctan.org/pkg/xcolor).
 
-### ellipsis-dots
+### unused-definition
 
-<p class="badges"><code class="num" title="rule number">S005</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 11">chktex 11</a> <span class="since" title="first release">since 0.2.0</span></p>
+<p class="badges"><code class="num" title="rule number">S049</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
 
-**three periods, not an ellipsis**
+**macro never used**
 
-Three `.` characters are set with the spacing of three periods, which is tighter than an ellipsis ([The TeXbook, chapter 18](https://ctan.org/pkg/texbook)). `\ldots` sets them on the baseline and `\cdots` at the height of a binary operator.
+Nothing expands this name. A name some other definition of it gives a meaning that is read is used: a default a later call overrides is no unused name, and `dead-definition` covers a definition replaced before any use.
 
-The rule reads the periods that reached the page, so an ellipsis a command produced is already excluded. In math it names `\cdots` between the operators chktex lists.
+Fix by deleting it, or by checking why nothing calls it yet.
 
-Fix by writing the command.
+</div>
 
-See [chktex 11](https://www.nongnu.org/chktex/), [The TeXbook, chapter 18](https://ctan.org/pkg/texbook).
+<div class="fold" id="category-performance">
+<h3 class="fold-head"><b>performance</b> (7 rules)</h3>
 
-### expl3-scope
+### unused-dependency
 
-<p class="badges"><code class="num" title="rule number">S006</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
+<p class="badges"><code class="num" title="rule number">P005</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
 
-**expl3 scope prefix mismatch**
+**unused entry in the dependency file**
 
-A variable named `\l_…` is local and `\g_…` global ([interface3](https://ctan.org/pkg/l3kernel)). The run set this one the other way: a `\l_` variable by a global function (`\tl_gset:Nn`), or a `\g_` variable by a local one. Declarations (`\…_new:N`) are global for every variable and do not count.
+Every installation made from the dependency file carries the package, but the run reads nothing from it. It may still be needed for what satex does not read (fonts, hyphenation patterns, Lua libraries, programs), so this is a hint, not a verdict.
 
-Fix by renaming the variable or using the function of the other scope.
+Fix, if the package really is unused, by deleting its line.
 
-See [interface3 § Naming functions and variables](https://ctan.org/pkg/l3kernel).
+</div>
 
-### expl3-type
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
 
-<p class="badges"><code class="num" title="rule number">S007</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
+### unused-label
 
-**expl3 type suffix mismatch**
+<p class="badges"><code class="num" title="rule number">S050</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
 
-A variable's name ends in its type (`_tl`, `_seq`, `_int`, … in [interface3](https://ctan.org/pkg/l3kernel)). The run made or set this one with another module's function, as `\seq_set_split:Nnn` on a `_tl` variable. A string and a comma list are token lists, so token list functions on them are fine.
+**label never referenced**
 
-Fix by renaming the variable or using the functions of its type.
+A `\label` that no `\ref`, `\pageref` or `\cref` in the run reads.
 
-See [interface3 § Naming functions and variables](https://ctan.org/pkg/l3kernel).
+Fix by deleting the `\label`, or by checking the `\ref` that was meant to use it.
 
-### group-local-definition
+</div>
 
-<p class="badges"><code class="num" title="rule number">S008</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
+<div class="fold" id="category-performance">
+<h3 class="fold-head"><b>performance</b> (7 rules)</h3>
 
-**definition lost when its group closes**
+### unused-package
 
-`\def` and `\newcommand` are local. Inside `{…}`, `\begingroup…\endgroup` or an environment, the definition disappears at the closing brace.
+<p class="badges"><code class="num" title="rule number">P006</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
 
-Fix by moving the definition out of the group, or by prefixing it with `\global`.
+**unused package**
 
-See [The TeXbook, chapter 5](https://ctan.org/pkg/texbook).
+Every name the package defines is unused, and no code outside it reads a setting it made (a class's `\textheight` is read for every page). It may still act through hooks or fonts, so this is a hint, not a verdict.
 
-### math-operator-name
+Fix, if the package really is unused, by deleting the `\usepackage`: it is read on every build.
 
-<p class="badges"><code class="num" title="rule number">S009</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 35">chktex 35</a> <span class="since" title="first release">since 0.2.0</span></p>
+</div>
 
-**operator name in math italic**
-
-Letters in math mode are set in math italic, one variable per letter, with the spacing of a product ([The TeXbook, chapter 18](https://ctan.org/pkg/texbook)), so `$sin(x)$` sets a product of three variables.
-
-satex decides this from the run, not from a list of names: the name the letters spell has to be a command this document has whose body sets exactly those letters. So a `\DeclareMathOperator` command such as `\argmax` is suggested for its letters, and `\mathrm{sin}` is left alone.
-
-Fix by writing the command.
-
-See [chktex 35](https://www.nongnu.org/chktex/), [The TeXbook, chapter 18](https://ctan.org/pkg/texbook).
-
-### missing-italic-correction
-
-<p class="badges"><code class="num" title="rule number">S010</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 6">chktex 6</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**missing italic correction**
-
-A slanted letter leans over the space after it, and `\/` adds the kern the font asks for ([The TeXbook, chapter 4](https://ctan.org/pkg/texbook)).
-
-satex compares each character's `\f@shape` against the kernel's `\itdefault` and `\sldefault` ([fntguide § 2](https://ctan.org/pkg/fntguide)), and the character's italic correction in its own font says whether the kern is worth having. So `{\it …}`, `\emph{…}` and a shape a package selects are all seen alike, where chktex knows only a list of names.
-
-Fix by writing `\/` after the last slanted character.
-
-See [chktex 6](https://www.nongnu.org/chktex/), [The TeXbook, chapter 4](https://ctan.org/pkg/texbook), [tex.web § 1113](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21365).
-
-### missing-nonbreaking-space
-
-<p class="badges"><code class="num" title="rule number">S011</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 2">chktex 2</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**missing tie before a reference**
-
-A reference should not begin a line on its own, so a tie belongs in front of it. `~` is an interword space TeX may not break at ([The TeXbook, chapter 14](https://ctan.org/pkg/texbook)).
-
-The rule reads the reference and citation sites the run recorded, so it follows a `\ref` inside a macro of yours without a list of names, and it reports only where the space really became glue ([tex.web § 1043](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20358)).
-
-Fix by writing `Figure~\ref{fig:one}`.
-
-See [chktex 2](https://www.nongnu.org/chktex/), [The TeXbook, chapter 14](https://ctan.org/pkg/texbook), [tex.web § 1043](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20358).
-
-### parenthesis-spacing
-
-<p class="badges"><code class="num" title="rule number">S012</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 36, 37">chktex 36, 37</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**parenthesis takes the wrong space**
-
-A parenthesis takes the space of the text around it, never of the text inside it: `text (inside) text`, not `text( inside )text`.
-
-The rule reads the characters the run set, skips math, where `f(x)` is right, and reports a space inside the parentheses only where a real space token became glue. A missing space is the noisier half, because `word(s)` is ordinary English, so those findings come as notes.
-
-Code shown as text is not prose. Every prose rule skips text in math, in verbatim and in the typewriter family (`\ttdefault`, as `\texttt` and `\url` set), and this one applies to a call too: a `(` right after a name, around a list of single words or nothing, as in `plot(x, y)` or `c(1, 2, 3)`. What an undefined command or environment leaves behind is unknown code as well, so every prose rule skips it: the command's arguments and the rest of its statement or line, an environment's body up to its `\end`. So is text that only a path the analysis could not decide sets: it may be code whose reading the analysis lost, as TikZ path text in a macro body.
-
-Fix by moving the space to the other side of the parenthesis.
-
-See [chktex 36](https://www.nongnu.org/chktex/), [chktex 37](https://www.nongnu.org/chktex/).
-
-### quote-direction
-
-<p class="badges"><code class="num" title="rule number">S013</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 32, 33, 34">chktex 32, 33, 34</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**quotation mark points the wrong way**
-
-A backtick opens a quotation and an apostrophe closes it ([The TeXbook, chapter 2](https://ctan.org/pkg/texbook)). A mark the other way round sets the wrong glyph, and `` `' `` sets an empty quotation.
-
-satex reads the direction from the characters around the mark in the typeset text. An apostrophe inside a word, an elision such as `'90s`, and a prime in math are left alone, and `` `{}` `` counts as two marks because the group stops the ligature.
-
-Fix by turning the mark the right way round.
-
-See [chktex 32](https://www.nongnu.org/chktex/), [chktex 33](https://www.nongnu.org/chktex/), [chktex 34](https://www.nongnu.org/chktex/), [The TeXbook, chapter 2](https://ctan.org/pkg/texbook).
-
-### sentence-spacing
-
-<p class="badges"><code class="num" title="rule number">S014</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 12, 13">chktex 12, 13</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**wrong space after a period**
-
-How wide a space TeX sets follows the space factor of the character before it ([tex.web § 1034](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20114)). A period raises it to 3000, which asks for the wider space between sentences, but a period after an uppercase letter leaves it at 1000. Under `\frenchspacing` a period sets 1000 too, so nothing is reported.
-
-So `etc. and` gets a sentence space and `the ABC. Next` a word space, both the wrong way round. The rule reads the characters the run set and reports only where a real space token became glue. A lowercase word counts as the sentence running on only when the source writes it right after the space, in the same line and group, unless the word before the period is a listed abbreviation.
-
-Fix by writing `etc.\ and`, or `the ABC\@. Next`.
-
-See [chktex 12](https://www.nongnu.org/chktex/), [chktex 13](https://www.nongnu.org/chktex/), [tex.web § 1034](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20114).
-
-### space-before-command
-
-<p class="badges"><code class="num" title="rule number">S015</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 24, 42">chktex 24, 42</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**line may break before a mark**
-
-`\label` records the page its own position falls on, and `\index` and `\footnote` mark the word they stand after ([source2e](https://ctan.org/pkg/source2e), ltxref.dtx). A space in front of one is glue TeX may break the line at, so the mark can land on the next line.
-
-The rule finds the label sites the run recorded, so a `\label` your own macro calls counts too, and reports the space only where the run turned it into glue.
-
-Fix by deleting the space, so the command touches the word.
-
-See [chktex 24](https://www.nongnu.org/chktex/), [chktex 42](https://www.nongnu.org/chktex/), [source2e § ltxref.dtx](https://ctan.org/pkg/source2e).
-
-### space-before-punctuation
-
-<p class="badges"><code class="num" title="rule number">S016</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 26">chktex 26</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**space before punctuation**
-
-Punctuation belongs against the word it follows. A space in front of a comma or a period is glue, and the reader sees it on the page.
-
-The rule reports only a real space token that became glue in horizontal mode ([tex.web § 1043](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20358)). A thin space a language package inserts before `:` comes from that package's own code, which the run keeps out of the text, so French typography is not reported.
-
-Fix by deleting the space.
-
-See [chktex 26](https://www.nongnu.org/chktex/), [tex.web § 1043](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20358).
-
-### stray-italic-correction
-
-<p class="badges"><code class="num" title="rule number">S017</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 5, 28">chktex 5, 28</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**stray italic correction**
-
-`\/` appends a kern as wide as the italic correction of the last character on the current list ([The TeXbook, chapter 4](https://ctan.org/pkg/texbook)). The rule reports two places where that kern does not belong: a second `\/` with nothing typeset in between, which finds a kern rather than a character ([tex.web § 1113](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21365)), and one in front of a period or a comma (chktex 28).
-
-satex reads the characters the document set, so it sees through a closing brace: in `\textit{word\/}.` the next character set is the period.
-
-Fix by deleting the `\/`.
-
-See [chktex 5](https://www.nongnu.org/chktex/), [chktex 28](https://www.nongnu.org/chktex/), [tex.web § 1113](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21365).
-
-### unknown-suppress-code
-
-<p class="badges"><code class="num" title="rule number">S018</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**suppression names no rule**
-
-A `satex-disable…`/`satex-enable` magic comment named a code that `satex lint --rules` does not list, most often a typo. It suppresses nothing, since matching a finding's own code is all these comments do.
-
-Fix by correcting the code, or removing it if the rule was renamed or never existed.
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
 
 ### user-pattern
 
@@ -1628,6 +2832,42 @@ satex reads both from `lints.user-pattern` in `satex.yaml`, and both are empty b
 Fix by writing what the project's own rule asks for, or by removing the pattern from `satex.yaml`.
 
 See [chktex 20](https://www.nongnu.org/chktex/), [chktex 44](https://www.nongnu.org/chktex/).
+
+</div>
+
+<div class="fold" id="category-correctness">
+<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+
+### utf8-read-as-bytes
+
+<p class="badges"><code class="num" title="rule number">C078</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**UTF-8 text read by an 8-bit input encoding**
+
+pdfTeX reads bytes. Under `inputenc`'s `utf8` the first byte of a UTF-8 character takes the bytes after it as its arguments and sets one character. Under an 8-bit encoding (`latin1`, `cp1252`, ...) each byte is a character of its own, so `ü` written in UTF-8 comes out as `Ã¼`. pdflatex says nothing.
+
+The rule reads what the run did: a valid UTF-8 sequence in the document's source whose every byte the run expanded as a character of its own, where `utf8` would take the bytes after the first as arguments. It is reported once per file.
+
+Fix by saving the file in the encoding the document declares, or by declaring `\usepackage[utf8]{inputenc}` (the default since LaTeX 2018).
+
+See [source2e § utf8ienc.dtx](https://ctan.org/pkg/source2e).
+
+</div>
+
+<div class="fold" id="category-style">
+<h3 class="fold-head"><b>style</b> (76 rules)</h3>
+
+### wider-than-line
+
+<p class="badges"><code class="num" title="rule number">S064</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
+
+**box wider than its lines**
+
+A box or rule set in a paragraph, such as an `\includegraphics`, a `tabular` or a `tikzpicture`, that is wider than the line width (`\linewidth`) cannot fit on any line: it sticks out into the margin however the paragraph breaks ([tex.web § 889](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17420)). The rule reports the call that set it, by how much it passes the line, where its width and the line width were known on every visit.
+
+An `\includegraphics` whose `width=` is the reason gets the fix `width=\linewidth`. It applies only when no other key sets the final width: no `height`, `scale`, `angle`, `bb` or key satex does not know, and no comment. It changes the picture's size, so it is unsafe. Otherwise scale the material down (`\resizebox`, a smaller font), or let it stick out on purpose (`\makebox[\linewidth]{…}`), which TeX does not report.
+
+See [tex.web § 889](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17420), [graphics § 4.4](https://ctan.org/pkg/graphics).
 
 ### wrong-dash
 
@@ -1670,797 +2910,5 @@ Every character carries the font it was set in ([fntguide § 2](https://ctan.org
 Fix by deleting the `\/`.
 
 See [chktex 4](https://www.nongnu.org/chktex/), [tex.web § 1113](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21365), [The TeXbook, chapter 4](https://ctan.org/pkg/texbook).
-
-### build-bibliography-unneeded
-
-<p class="badges"><code class="num" title="rule number">S023</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**build runs BibTeX without a bibliography**
-
-The latexmkrc sets `$bibtex_use`, `$bibtex` or `$biber`, but the document names no bibliography database (`\bibliography`, `\addbibresource`), so the setting never takes effect (latexmk(1), `$bibtex_use`).
-
-Fix by removing the setting.
-
-See [latexmk § $bibtex_use](https://ctan.org/pkg/latexmk).
-
-### build-engine-options
-
-<p class="badges"><code class="num" title="rule number">S024</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**engine command lacks file:line or SyncTeX**
-
-`-file-line-error` makes the engine report `file:line: message` instead of `! message`, which editors and satex's log reading can jump to. `-synctex=1` writes the data that links the PDF back to the source.
-
-Fix by adding them to the command, e.g. `$pdflatex = 'pdflatex -file-line-error -synctex=1 %O %S';`.
-
-See [pdftex § -file-line-error](https://ctan.org/pkg/pdftex), [luatex § -synctex](https://ctan.org/pkg/luatex).
-
-### build-unused-custom-dependency
-
-<p class="badges"><code class="num" title="rule number">S025</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**unused latexmk dependency**
-
-`add_cus_dep(from, to, …)` makes latexmk run a program when a file with the `from` extension is newer than the `to` file it produces (latexmk(1), "CUSTOM DEPENDENCIES"). The document writes no glossary or index, and no file with the `from` extension is in the project, so the rule never runs.
-
-Fix by removing the rule, or keep it if another document of the project needs it.
-
-See [latexmk § CUSTOM DEPENDENCIES](https://ctan.org/pkg/latexmk).
-
-### comment-marker
-
-<p class="badges"><code class="num" title="rule number">S026</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 22">chktex 22</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**TODO marker in a comment**
-
-chktex's warning 22 prints every comment it finds, which is noise in a document of any size.
-
-This rule reports only the comments carrying a marker that says the note is unfinished work. The defaults are `TODO`, `FIXME`, `XXX` and `HACK`, matched as whole words and case-sensitively, and `lints.comment-marker` in `satex.yaml` sets its own list. A `%` inside a body the run read verbatim is a character, not a comment.
-
-Fix by doing what the note asks and deleting it.
-
-See [chktex 22](https://www.nongnu.org/chktex/).
-
-### computer-modern-in-t1
-
-<p class="badges"><code class="num" title="rule number">S027</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="eng" title="only under pdftex">pdftex</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**T1 text relies on cm-super**
-
-Computer Modern in T1 is the EC family, which TeX Live ships as scalable Type 1 fonts only through cm-super. Without it the PDF gets bitmap fonts that look blurred on screen. [Latin Modern](https://ctan.org/pkg/lm) is the same design with T1 glyphs of its own.
-
-The rule reads the encoding and the family of every character the document set, so it fires on the characters really set in T1 `cmr`.
-
-Fix by loading `\usepackage{lmodern}`, or by making sure cm-super is installed.
-
-See [lmodern § Latin Modern](https://ctan.org/pkg/lm), [fntguide § 5](https://ctan.org/pkg/fntguide).
-
-### csquotes-available
-
-<p class="badges"><code class="num" title="rule number">S028</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 18">chktex 18</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**hand-set quotes, csquotes not loaded**
-
-`\enquote{…}` sets the marks the current language wants, nests an inner quotation inside an outer one, and keeps one spelling for the whole document ([csquotes](https://ctan.org/pkg/csquotes) § 3.1).
-
-The rule fires where the run set quotation marks itself and csquotes is not loaded. Apostrophes inside a word and primes in math do not count.
-
-Fix by loading `\usepackage{csquotes}` and writing `\enquote{…}`.
-
-See [chktex 18](https://www.nongnu.org/chktex/), [csquotes § 3.1](https://ctan.org/pkg/csquotes).
-
-### dead-definition
-
-<p class="badges"><code class="num" title="rule number">S029</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**definition replaced before use**
-
-The name is defined, and defined again, with no use in between: the first replacement text never reaches the typesetter. Both definitions are made on every path, so this is not a conditional fallback. The first is no `\providecommand`, which yields to a later definition on purpose, and no empty declaration (`\newcommand\x{}` before a `\def\x`, `\tl_new:N`), and both are statements the file reads in order: a definition inside a macro body runs whenever the macro is called, so a default that a key handler or a later call overrides is left alone.
-
-Fix by deleting the first definition, or by checking which one was meant.
-
-### duplicate-color-value
-
-<p class="badges"><code class="num" title="rule number">S030</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**two names for one color**
-
-Two `\definecolor`-family calls, the later one the document's own, store the same model and components under different names. Not wrong, but one name likely means to be the other.
-
-Silent unless the run could read both colors back exactly, and for a `\colorlet` given exactly another color's name: an alias, such as a role named after the color it takes.
-
-See [xcolor § 2.5](https://ctan.org/pkg/xcolor).
-
-### duplicate-package
-
-<p class="badges"><code class="num" title="rule number">S031</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**package loaded twice**
-
-The second request is ignored by LaTeX. It costs nothing at run time but it hides which load carries the options. A request with options the first did not have is an option clash instead (`option-clash`).
-
-Fix by deleting the later `\usepackage`.
-
-See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
-
-### hand-set-quantity
-
-<p class="badges"><code class="num" title="rule number">S032</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**hand-set number and unit**
-
-`2ms` sets the number and the unit as one word, so the line may break between them and the unit is italic in math. The [SI brochure](https://www.bipm.org/en/publications/si-brochure) (9th ed., § 5.4.3) asks for a non-breaking space and an upright unit, and [siunitx](https://ctan.org/pkg/siunitx) does both.
-
-The rule reads what the run typeset: a digit run followed by letters with no space token between them, where the unit is an SI symbol and the document set it itself. A single italic letter in a formula (`$2N$`) is a variable.
-
-Fix by loading `\usepackage{siunitx}` and writing `\qty{⟨number⟩}{⟨unit⟩}`.
-
-See [SI brochure § 5.4.3](https://www.bipm.org/en/publications/si-brochure), [siunitx § \qty](https://ctan.org/pkg/siunitx).
-
-### inconsistent-precision
-
-<p class="badges"><code class="num" title="rule number">S033</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**different decimals in a column**
-
-`1.5`, `2.25` and `3` in one column claim three different precisions, and do not line up even at their decimal mark. Give them one precision. An `S` column of [siunitx](https://ctan.org/pkg/siunitx) rounds them with `round-mode = places, round-precision = …`.
-
-See [siunitx § 4.6](https://ctan.org/pkg/siunitx).
-
-### math-punctuation
-
-<p class="badges"><code class="num" title="rule number">S034</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 40">chktex 40</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**punctuation on the wrong side of a formula**
-
-A formula is part of the sentence around it. Punctuation that ends the sentence goes after the closing delimiter of inline math, and inside a display, where it is set on the display's own line ([The TeXbook, chapter 18](https://ctan.org/pkg/texbook)).
-
-The rule reads the mode, so it treats every display alike, whether it came from `\[`, from `$$` or from an `equation` environment, where chktex follows only `\]` and `$$`.
-
-Fix by moving the punctuation to the other side of the delimiter.
-
-See [chktex 40](https://www.nongnu.org/chktex/), [The TeXbook, chapter 18](https://ctan.org/pkg/texbook).
-
-### math-shift-dollars
-
-<p class="badges"><code class="num" title="rule number">S035</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 45, 46">chktex 45, 46</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**$$ instead of \[**
-
-`$$ … $$` is plain TeX's display. LaTeX spells it `\[ … \]`, which obeys the `fleqn` and `leqno` class options and the class's `\everydisplay` ([source2e](https://ctan.org/pkg/source2e), ltmath.dtx). Inline `$ … $` sets the same as `\( … \)` and is left alone.
-
-Both spellings put the run in the same mode. satex takes the first character set in math mode, reads the source before it with TeX's tokenizer, and reports the math shift characters standing there, so math an environment opened is left alone.
-
-Fix by writing `\[ … \]`.
-
-See [chktex 45](https://www.nongnu.org/chktex/), [chktex 46](https://www.nongnu.org/chktex/), [source2e § ltmath.dtx](https://ctan.org/pkg/source2e).
-
-### microtype-available
-
-<p class="badges"><code class="num" title="rule number">S036</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="eng" title="only under pdftex, luatex">pdftex, luatex</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**microtype not loaded**
-
-pdfTeX and LuaTeX writing PDF support character protrusion and font expansion ([pdfTeX manual](https://ctan.org/pkg/pdftex), `\pdfprotrudechars` and `\pdfadjustspacing`), which make margins look straighter and let paragraphs break with fewer hyphens and less uneven spacing. microtype turns both on ([microtype manual § 1](https://ctan.org/pkg/microtype)). The rule fires when both are still off at the end of the run and the body set about a page of text in justified paragraphs, so a figure, a standalone picture or ragged slides are left alone. XeTeX only protrudes, and DVI output supports neither, so the rule stays silent there.
-
-Fix by loading `\usepackage{microtype}`.
-
-See [microtype § 1](https://ctan.org/pkg/microtype), [pdftex § \pdfprotrudechars](https://ctan.org/pkg/pdftex).
-
-### numbers-not-aligned
-
-<p class="badges"><code class="num" title="rule number">S037</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**numbers not aligned**
-
-A column of numbers is read by comparing them, which works when each digit stands under the digit of the same place: the units under the units, the decimal marks under each other. An `l` or `c` column sets numbers of different lengths ragged, and an `r` column lines up only numbers with as many decimals. [siunitx](https://ctan.org/pkg/siunitx)'s `S` column aligns them at the decimal mark (§ 4.13 of its manual). Its header, not a number, goes in braces: `{Time}`.
-
-The rule reads the table's source: a column whose cells below the header are all numbers, three or more, set in a column that does not align them.
-
-See [siunitx § 4.13](https://ctan.org/pkg/siunitx).
-
-### ot1-font-encoding
-
-<p class="badges"><code class="num" title="rule number">S038</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="eng" title="only under pdftex">pdftex</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**accents built with \accent in OT1**
-
-OT1, LaTeX's default text encoding, has no accented letters: it builds each one with the `\accent` primitive (ot1enc.def, [fntguide § 5](https://ctan.org/pkg/fntguide)). TeX does not hyphenate a word holding an `\accent` ([The TeXbook, appendix H](https://ctan.org/pkg/texbook)), and the PDF's text layer holds an accent and a letter instead of the character.
-
-Every character carries the encoding it was set in, so a document whose default is T1 but which sets one stretch in OT1 is reported for that stretch alone.
-
-Fix by loading `\usepackage[T1]{fontenc}`.
-
-See [source2e § ot1enc.def](https://ctan.org/pkg/source2e), [fntguide § 5](https://ctan.org/pkg/fntguide), [The TeXbook, appendix H](https://ctan.org/pkg/texbook).
-
-### prefer-cleveref
-
-<p class="badges"><code class="num" title="rule number">S039</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**hand-written name before a reference**
-
-In `Section~\ref{sec:x}` the word `Section` is typed by hand. If the section becomes an appendix, the word is wrong. cleveref's `\cref` and `\Cref` print the word from the label's counter.
-
-A finding needs a word, or an abbreviation with a period, right before a `\ref`. The word must name the kind of the label: its counter, the counter's `\<counter>name` or a `\crefname` text, singular, plural or a prefix. So `see~\ref{x}` gives no finding, and neither do a label the run never found, `\eqref`, `\pageref` and `(\ref{x})`. `Sections~\ref{a} and~\ref{b}` is one finding.
-
-With cleveref loaded, a finding needs cleveref to print the same word (`Sec.` gives none where it prints `Section`), and the fix writes `\Cref{sec:x}`, or `\cref` after a lowercase word. Without cleveref, the fix also loads it after the last `\usepackage` of the preamble.
-
-Fix by writing `\Cref{sec:x}` and loading cleveref.
-
-See [cleveref § 2](https://ctan.org/pkg/cleveref).
-
-### primitive-tex-command
-
-<p class="badges"><code class="num" title="rule number">S040</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 41">chktex 41</a> <span class="since" title="first release">since 0.1.0</span></p>
-
-**plain TeX primitive in LaTeX**
-
-chktex warning 41 (`You ought to not use primitive TeX in LaTeX code`) flags the primitives in chktexrc's `Primitives` list. satex reports one only where the name still means the primitive, and names the LaTeX command for the same job.
-
-For `\csname` the job is the one the run saw the name formed for (defined, aliased, tested or used), and the suggestion is [etoolbox](https://ctan.org/pkg/etoolbox)'s command for it when the document has it.
-
-Fix by using LaTeX's interface for the same job.
-
-See [chktex 41](https://www.nongnu.org/chktex/), [l2tabu § 1](https://ctan.org/pkg/l2tabu).
-
-### quote-ligature
-
-<p class="badges"><code class="num" title="rule number">S041</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 23">chktex 23</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**quotes run together**
-
-Three backticks in a row set a left double quote followed by a left single quote, glued together ([The TeXbook, chapter 2](https://ctan.org/pkg/texbook)). The reader cannot tell which quotation is the outer one.
-
-satex counts only marks TeX really joined, so a group between two of them already keeps them apart and the rule says nothing.
-
-Fix by putting a thin space `\,` between the double mark and the single one, with the double mark on the outside.
-
-See [chktex 23](https://www.nongnu.org/chktex/), [The TeXbook, chapter 2](https://ctan.org/pkg/texbook).
-
-### quote-punctuation
-
-<p class="badges"><code class="num" title="rule number">S042</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <a class="from" href="Chktex-Coverage" title="follows chktex warning 38">chktex 38</a> <span class="since" title="first release">since 0.2.0</span></p>
-
-**punctuation inside the quote**
-
-Under the logical convention the closing mark comes directly after the quoted words, and punctuation that belongs to the sentence stands outside it. A full stop written before the closing mark puts it inside the quotation, which claims the stop was part of what was quoted. American practice is the other way round, which is why chktex has this check off by default and satex reports it as a suggestion.
-
-Fix by moving the punctuation after the closing mark.
-
-See [chktex 38](https://www.nongnu.org/chktex/).
-
-### stray-space
-
-<p class="badges"><code class="num" title="rule number">S043</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**space from a line end in a macro**
-
-Inside a macro's replacement text, TeX turns the end of a line into a space token unless a control word already skipped it or a `%` swallowed the rest of the line ([tex.web § 347](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7326)).
-
-The finding follows the modes the run read that space in ([§ 1043](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20358): a space is glue only in horizontal mode). It says the macro *inserts* a space where every reading was horizontal, and that it *may* where some might have been. Only a space that a character, box or rule follows in its list is reported. The glue that ends a paragraph goes ([§ 816](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L16066)), and glue before it only widens the end of the last line. A space that an `\unskip` removes is gone too ([§ 1105](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L21264)), as at `\end{center}`.
-
-Fix by writing `%` at the end of that line.
-
-See [tex.web § 347](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L7326), [tex.web § 816](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L16066), [tex.web § 1043](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20358).
-
-### table-rules
-
-<p class="badges"><code class="num" title="rule number">S044</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**vertical rules or hline in a table**
-
-[booktabs](https://ctan.org/pkg/booktabs) gives a table three rules of different weights, `\toprule`, `\midrule` and `\bottomrule`, with space around them, and asks for no vertical rules at all ([§ 2](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L131) of its manual): the columns are separated by their space, and `\hline` sets every rule alike and too close to the text. A table of fewer rows than `lints.table-rules.rows` (3) is left alone.
-
-See [booktabs § 2](https://ctan.org/pkg/booktabs).
-
-### unit-in-cells
-
-<p class="badges"><code class="num" title="rule number">S045</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**unit repeated in every cell**
-
-A unit repeated in every cell of a column says the same thing on each line and pushes the numbers out of alignment. The [SI brochure](https://www.bipm.org/en/publications/si-brochure) (9th ed., § 5.4.1) heads such a column with the quantity and its unit, as `Time / ms`. With [siunitx](https://ctan.org/pkg/siunitx), `{Time / \unit{ms}}` over an `S` column of bare numbers.
-
-See [SI brochure § 5.4.1](https://www.bipm.org/en/publications/si-brochure), [siunitx § \unit](https://ctan.org/pkg/siunitx).
-
-### unreferenced-numbered-display
-
-<p class="badges"><code class="num" title="rule number">S046</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**numbered display never referenced**
-
-`\begin{equation}` and its relatives step a counter and print a number beside the display. The starred forms set the same mathematics and spend no number.
-
-satex decides *numbered* by running the document: `\refstepcounter` redefines `\@currentlabel` ([clsguide § counters](https://ctan.org/pkg/clsguide)), so an environment whose body redefined it stepped a counter. A caption or a list item inside it takes the number instead, and amsmath's `\notag`, `\nonumber` and `\tag` say the display governs itself.
-
-Fix by writing the starred environment and dropping the label that nothing reads.
-
-See [amsmath § 3.1](https://ctan.org/pkg/amsmath).
-
-### unused-bibitem
-
-<p class="badges"><code class="num" title="rule number">S047</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**bibitem never cited**
-
-A `thebibliography` written by hand lists what it lists, cited or not. A database only contributes what is cited, so its entries are not reported. `\nocite{*}` cites everything.
-
-Fix by citing the entry, or by deleting it.
-
-See [btxdoc § 2.1](https://ctan.org/pkg/bibtex).
-
-### unused-color
-
-<p class="badges"><code class="num" title="rule number">S048</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**color never used**
-
-The document names a color with `\definecolor`, `\providecolor` or `\colorlet` and never reads it back through `\color`, `\textcolor` or a `\colorlet` source.
-
-Silent for a color a package defines: a library may define more colors than any one document uses. So is a name with `@`, which code built and no document text wrote, and xcolor's `.` for the current color.
-
-See [xcolor § 2.5](https://ctan.org/pkg/xcolor).
-
-### unused-definition
-
-<p class="badges"><code class="num" title="rule number">S049</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**macro never used**
-
-Nothing expands this name. A name some other definition of it gives a meaning that is read is used: a default a later call overrides is no unused name, and `dead-definition` covers a definition replaced before any use.
-
-Fix by deleting it, or by checking why nothing calls it yet.
-
-### unused-label
-
-<p class="badges"><code class="num" title="rule number">S050</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**label never referenced**
-
-A `\label` that no `\ref`, `\pageref` or `\cref` in the run reads.
-
-Fix by deleting the `\label`, or by checking the `\ref` that was meant to use it.
-
-### hand-written-reference
-
-<p class="badges"><code class="num" title="rule number">S051</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**number typed after a reference name**
-
-`see Section 2` stays `2` when a section is added in front of it. `\ref` prints the number the label has in this run, so it never goes stale.
-
-A finding needs a word that names a kind of thing the document labels (a counter's name, its `\<counter>name` text such as `Figure`, a cleveref name, or an abbreviation with a period such as `Eq.`), then a number or a letter typed in the source, as in `Figure 2`, `Eq. (5)` or `Appendix A`. The words come from the run, so babel's names count too. Text in math, verbatim or a comment is never read, and neither is a number `\ref` set.
-
-Where one label of that kind prints that very number, the fix writes `\cref` (`\Cref` after a capital word), and loads cleveref when the document does not. cleveref then prints the word itself. Otherwise the finding asks for a label.
-
-An `\item` of a numbered list counts too, labelled or not, in enumitem's inline lists as well: `see item (b)` or `in step 2`, where one item prints `(b)` or `Step~2`. Its words are the list counter's (`enumi`, its cleveref name `item`) and the word its label format writes (`Step`). The fix puts a `\label` right after that `\item` and refers to it. A number with no word before it, `in 3.)`, is never read.
-
-See [The LaTeX Companion § 2.4](https://ctan.org/pkg/tlc3-examples), [cleveref § 2](https://ctan.org/pkg/cleveref).
-
-### hand-written-author
-
-<p class="badges"><code class="num" title="rule number">S052</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**author name typed before a citation**
-
-In `Knuth \cite{knuth84}` the name is typed by hand. natbib's `\citet` and biblatex's `\textcite` print the author from the entry and the citation after it, so the two always agree.
-
-A finding needs a citation of one key whose entry, in a database the run read, has that author's last name right before it. `Knuth and Plass` and `Knuth et al.` count, as does a citation in brackets, `Knuth~[\cite{k}]`. It needs natbib or biblatex too: without `\textcite`, `\citet` or `\citeauthor`, there is nothing better to write.
-
-Fix by writing `\textcite{knuth84}`, `\citet{knuth84}` or `\citeauthor{knuth84}~\cite{knuth84}`. These shorten a long author list as the style says (biblatex's `maxcitenames`, natbib's `.bst`).
-
-`Plass et al.` before a citation whose entry starts with another name, or has fewer than three authors, gets a hint without an edit: the name or the key may be the slip.
-
-See [biblatex § 3.9.1](https://ctan.org/pkg/biblatex), [The LaTeX Companion § 16.3](https://ctan.org/pkg/tlc3-examples).
-
-### clones
-
-<p class="badges"><code class="num" title="rule number">S053</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**repeated block of source**
-
-Two figures that differ only in the width, the file, the caption and the label are one macro used twice. Copies drift apart when one is edited and the other is not.
-
-The rule reads the document's own files token by token, as TeX reads them, with comments and spaces dropped. A run of letters and other characters is a value. Blocks that match up to their values are clones, and so are blocks that match after a few inserted or deleted tokens (`lints.clones.similarity`). The finding stands at the first block and names the other places. Its message lists each hole, the places where the blocks differ, with the values there.
-
-A clone shares at least `min_tokens` tokens, and its values take at most `max_value_share` of it, so paragraphs and lists of items are no clones. Library code is never read. Two of the document's macros with the same body are reported too.
-
-A clone is reported only when a macro saves text: the shared characters each further place drops must exceed `parameter_cost` (12) per argument at every call by `min_saved` (20). Two places of a short line with three values are no clone. Fifty characters with one short value are. A clone needing more than `max_parameters` (TeX allows 9) is not reported at all.
-
-Fix by defining one macro with a parameter per hole and using it at every place. It is unsafe: the macro's name is a guess.
-
-### et-al
-
-<p class="badges"><code class="num" title="rule number">S054</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**et al. spelled by hand**
-
-`et al.` shortens *et alii*. `et` is a whole word, so only `al.` takes a period. `et. al.`, `et.al.`, `et al` and the spelled-out `et alii` or `et alia` read as slips. The fix writes `et al.` and keeps a tie the source had.
-
-A number in brackets typed after it, as in `Smith et al. [3]`, is a citation typed by hand, so it does not follow the bibliography. Write `\cite`, or `\textcite` (biblatex) and `\citet` (natbib), which print the authors too.
-
-Text in math, verbatim or a comment is never read. The space after `al.` is the business of `sentence-spacing`.
-
-See [The LaTeX Companion § 16.3](https://ctan.org/pkg/tlc3-examples).
-
-### uncited-bibliography-entry
-
-<p class="badges"><code class="num" title="rule number">S055</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**database entry never cited**
-
-An entry no `\cite` names is left out of the bibliography. That is what a shared database is for, so this is only a note. `\nocite{*}` cites everything.
-
-Fix by citing the entry, or by deleting it.
-
-See [btxdoc § 2.1](https://ctan.org/pkg/bibtex).
-
-### itemize-numbered
-
-<p class="badges"><code class="num" title="rule number">S056</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.1</span></p>
-
-**numbered items in an itemize**
-
-`\item[1.]`, `\item[2.]`, … in an `itemize` count by hand what `enumerate` counts itself: an item added or moved leaves the numbers wrong, and `\label` cannot refer to them. The fix turns the list into an `enumerate` and drops the labels. Labels of another shape (`(a)`, `iii)`) or a count that does not start at 1 keep their look with [enumitem](https://ctan.org/pkg/enumitem)'s `label` and `start` keys, and a count that goes on from the list before with its `resume`. A list of fewer items than `lints.itemize-numbered.items` (2) is left alone.
-
-### itemize-described
-
-<p class="badges"><code class="num" title="rule number">S057</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.1</span></p>
-
-**labelled items in an itemize**
-
-An `itemize` whose every `\item[…]` names its item in words is a `description`: that list sets each label in bold and hangs the text after it, where `itemize` squeezes a long label into the space of a bullet. A label counts as words with at least `lints.itemize-described.letters` (4) letters, set or not by a command, and no digit.
-
-### package-successor
-
-<p class="badges"><code class="num" title="rule number">S058</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.1</span></p>
-
-**package has a successor**
-
-Some packages have a successor with the same commands and more. For example, the LaTeX team recommends `enumitem` over `enumerate`, `amsthm` over `theorem` and `fancyvrb` over `verbatim`. The rule names the successor and what changes. Its fix loads the successor instead, unless the document uses a command that the successor lacks. It stays quiet where the switch would break something: when another package also loads the old one (wrapfig2 refuses to load next to wrapfig), when the successor is loaded already, or when it is not installed.
-
-The pairs are data, not code: `lints.package-successor.successors` lists each package, its successor and what changes, and a project adds its own or clears the list.
-
-See [LaTeX News, issue 42, “Updating the status of some components”](https://www.latex-project.org/news/latex2e-news/), [l2tabu § 2.2](https://ctan.org/pkg/l2tabu).
-
-### bare-reference
-
-<p class="badges"><code class="num" title="rule number">S059</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.4</span></p>
-
-**reference without a name**
-
-`see \ref{sec:x}` sets `see 2`: a number, not what it numbers.
-
-A finding needs a `\ref` to a label of a named kind (a sectioning unit, a figure, anything with a `\<counter>name` or cleveref name) with no word, `\S` or section sign before it. Equations in parentheses, items, footnotes and the next `\ref` of a list never count.
-
-The fix writes what the document uses: its own one-argument reference command (as last defined), else `\cref` (`\Cref` opening a sentence), else `\autoref`. Without these it only asks for the name, since any word it wrote itself would change the typeset text.
-
-See [cleveref § 2](https://ctan.org/pkg/cleveref), [hyperref § 4](https://ctan.org/pkg/hyperref).
-
-### doubled-punctuation
-
-<p class="badges"><code class="num" title="rule number">S060</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.4</span></p>
-
-**doubled punctuation**
-
-`etc..` sets two periods where one does both jobs. `,,`, `;;`, `?.`, `!.`, `,.`, `;.` and `:.` are the same slip. A period that a command sets also counts. Three periods (`ellipsis-dots`) and `e.g.,` are fine.
-
-Fix by deleting the extra mark.
-
-### sentence-capital
-
-<p class="badges"><code class="num" title="rule number">S061</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.4</span></p>
-
-**sentence starts lowercase**
-
-In the languages of `lints.sentence-capital.languages` (by `\languagename`), a sentence starts with a capital. A finding needs `.`, `!` or `?`, a space, then a lowercase word. No sentence ends after a number, an ellipsis or an abbreviation: three letters or less (`etc.`), a period inside (`e.g.`), or listed in `conventions.ties.abbreviations` or `lints.sentence-capital.exceptions` (those go to `sentence-spacing`). A listed word (`iPhone`) or one with a capital inside may start a sentence.
-
-Fix by writing the capital, or `\Cref` for a `\cref`.
-
-### overfull-line
-
-<p class="badges"><code class="num" title="rule number">S062</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**line wider than the text block**
-
-TeX breaks a paragraph into lines and packs each to the line width ([tex.web § 889](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17420)). A line whose natural width still exceeds the width once all its glue has shrunk sticks out into the right margin, and TeX writes `Overfull \hbox (…pt too wide) in paragraph` to the log ([§ 666](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13130)).
-
-satex runs TeX's own line breaker ([§§ 813](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15997)–[890](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17438)) on the paragraph, so it reports exactly the lines TeX reports, at the user's line that ended the paragraph, by the same amount. It stays silent where any width, font or parameter is not known, where character protrusion or font expansion (microtype) is on, and where the paragraph may be set differently on another path.
-
-Fix the text, not the measure: allow a hyphenation point in the long word (`\-`, or `\hyphenation{…}`), let the paragraph space out (`\begin{sloppypar}` or `\emergencystretch`), or rephrase it. satex never rewrites the text itself.
-
-See [tex.web § 889](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17420), [tex.web § 666](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13130), [The TeXbook, chapter 14](https://ctan.org/pkg/texbook).
-
-### overfull-box
-
-<p class="badges"><code class="num" title="rule number">S063</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**hbox too wide for its width**
-
-`\hbox to ⟨width⟩{…}`, and the LaTeX boxes built on it such as `\makebox[⟨width⟩][s]{…}`, pack their material to a given width ([tex.web § 649](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L12910)). Material wider than that, after all its glue shrank, sticks out of the box, and TeX writes `Overfull \hbox (…pt too wide) detected at line …` to the log ([§ 666](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13130)). The rule reports that line's box by the same amount, only where its material and width were known on every visit.
-
-Fix by widening the box, shortening its material, or giving it infinitely shrinkable glue (`\hss`) where sticking out is meant.
-
-See [tex.web § 664](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13104), [tex.web § 666](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13130).
-
-### wider-than-line
-
-<p class="badges"><code class="num" title="rule number">S064</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**box wider than its lines**
-
-A box or rule set in a paragraph, such as an `\includegraphics`, a `tabular` or a `tikzpicture`, that is wider than the line width (`\linewidth`) cannot fit on any line: it sticks out into the margin however the paragraph breaks ([tex.web § 889](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17420)). The rule reports the call that set it, by how much it passes the line, where its width and the line width were known on every visit.
-
-An `\includegraphics` whose `width=` is the reason gets the fix `width=\linewidth`. It applies only when no other key sets the final width: no `height`, `scale`, `angle`, `bb` or key satex does not know, and no comment. It changes the picture's size, so it is unsafe. Otherwise scale the material down (`\resizebox`, a smaller font), or let it stick out on purpose (`\makebox[\linewidth]{…}`), which TeX does not report.
-
-See [tex.web § 889](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17420), [graphics § 4.4](https://ctan.org/pkg/graphics).
-
-### tagged-math-without-mathml
-
-<p class="badges"><code class="num" title="rule number">S065</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**formulas without MathML**
-
-The tagging code attaches MathML to each formula. It reads it from `<jobname>-mathml.html` or `<jobname>-luamml-mathml.html`. Under LuaLaTeX luamml writes the second one, but only when unicode-math is loaded (latex-lab warns `unicode-math-missing` otherwise). pdfLaTeX cannot write either. The rule fires when the run looked for these files, found none, and wrote none. The formulas are then tagged with their LaTeX source as alternative text, which PDF/UA-2 accepts less well than MathML.
-
-Fix by compiling with LuaLaTeX and loading unicode-math, which lets luamml write the MathML file.
-
-See [latex-lab § latex-lab-math](https://ctan.org/pkg/latex-lab).
-
-### redundant-package-load
-
-<p class="badges"><code class="num" title="rule number">S066</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**package loaded already**
-
-The class or an earlier package loads this package already, with the options the document asks for. LaTeX ignores the second request. The document's own request twice is `duplicate-package`, and one with new options is `option-clash`.
-
-Fix by deleting the request. Keep it if the document should still work with another class that does not load the package.
-
-See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
-
-### low-contrast-color
-
-<p class="badges"><code class="num" title="rule number">S067</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**text color with too little contrast**
-
-Text needs a contrast ratio of at least 4.5:1 against its background to be readable for people with low vision (WCAG 2, success criterion 1.4.3). Large text needs 3:1: from 18pt, or 14pt in bold. The rule reads the color each character was set in, as the run computed it. The background is the page, `\pagecolor`, or the `\colorbox` the character sits in. Text over something satex does not read, such as a TikZ fill or a page background drawn at shipout, is left alone. A color is reported once per background, at its first place, with the number of the others.
-
-The fix darkens or lightens the color in its hue until it reaches the ratio. It rewrites the document's own `\definecolor` where there is one. `lints.low-contrast-color` in `satex.yaml` sets the limits.
-
-See [WCAG 2.2 § 1.4.3](https://www.w3.org/TR/WCAG22/).
-
-### indistinct-colors
-
-<p class="badges"><code class="num" title="rule number">S068</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.5</span></p>
-
-**colors alike with color blindness**
-
-Two colors the document uses side by side look alike to readers with a color vision deficiency. Side by side means in one environment below the document, such as a figure or a TikZ picture, or as text colors in one paragraph. satex simulates protanopia, deuteranopia and tritanopia with the matrices of Machado, Oliveira and Fernandes (2009). It then measures the distance of the two colors in CIELAB. A pair that differs clearly for normal vision but comes closer than `lints.indistinct-colors.below` under a simulation is reported, with the deficiency named.
-
-The fix suggests a color of the Okabe-Ito palette, which stays apart under all three. It rewrites the document's own `\definecolor` where there is one. Telling the meanings apart by more than color also helps: line styles, marks or labels.
-
-See [WCAG 2.2 § 1.4.1](https://www.w3.org/TR/WCAG22/).
-
-### ignored-bibliography-field
-
-<p class="badges"><code class="num" title="rule number">S069</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.6</span></p>
-
-**field the style never reads of this type**
-
-A style reads a fixed set of fields per entry type: what the `.bst`'s function for the type and the functions it calls name, or what biblatex's data model lists for the type. A field the style knows but does not read of this type is left out without a word: the `booktitle` of an `@article`, the `journal` of a `@book`. biber says `Invalid field 'booktitle' for entrytype 'article'` under `--validate-datamodel`. Often the entry has the wrong type.
-
-With BibTeX a field under biblatex's name is not read either (`journaltitle` where the style reads `journal`). A field no part of the style knows (`abstract`, `file`, a reference manager's own) is a note to yourself and not reported.
-
-Fix by deleting the field or by changing the type. The quick fix renames a field to the name the style reads.
-
-See [btxdoc § The entries](https://ctan.org/pkg/bibtex), [biblatex §2.1](https://ctan.org/pkg/biblatex).
-
-### spelled-out-macro
-
-<p class="badges"><code class="num" title="rule number">S070</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.6</span></p>
-
-**word typed out that a command of the document sets**
-
-A name the document keeps in one place, `\newcommand\model{TinyNet}` or a glossary entry `name={cellR}`, should be written through it everywhere. A copy typed out by hand stays behind when the name changes, and a glossary misses the use.
-
-The rule reads the characters the run set. A word whose characters come from the replacement text of one of the document's own macros is that macro's word, when the macro sets that one word and nothing else. The same word typed in the document's prose is reported, once per place, when it looks like a name (`TinyNet`, `cellR`, `CI`): an everyday word a macro holds (`main`) is not. "The same" is a level of the one equivalence ladder every comparison of text uses (`lints.spelled-out-macro.equivalence`): `exact`, `glyphs` (the default: a ligature is its letters, any spaces one space), `case` or `letters`. Words shorter than `min-length` (3) are left alone.
-
-Fix by writing the command there: `\model{}` or `\gls{cellr}`. It is unsafe: the command may set more than its word in another context.
-
-### doi-in-url-field
-
-<p class="badges"><code class="num" title="rule number">S071</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.8</span></p>
-
-**resolver link in `url` where `doi` belongs**
-
-An entry whose `url` is a DOI's resolver link (`https://doi.org/10.1000/xyz`) and that has no `doi` prints a URL where the style prints DOIs its own way. Reported only where the style prints `doi` for the entry's type.
-
-The quick fix moves the DOI to a `doi` field. It changes what is printed.
-
-See [biblatex §2.2.2](https://ctan.org/pkg/biblatex).
-
-### redundant-url
-
-<p class="badges"><code class="num" title="rule number">S072</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.8</span></p>
-
-**`url` and `doi` printed for one target**
-
-An entry with a `doi` and a `url` that is the DOI's resolver link, in any spelling, prints the same link twice where the style prints both. What the style prints comes from the run: biblatex's `doi` and `url` options (global, per type through `\ExecuteBibliographyOptions[type]`, per entry through `options`), or the fields the `.bst`'s function for the type reads.
-
-The quick fix deletes the `url` and its `urldate`.
-
-See [biblatex §3.1.2.1](https://ctan.org/pkg/biblatex), [btxdoc § The entries](https://ctan.org/pkg/bibtex).
-
-### unprinted-link
-
-<p class="badges"><code class="num" title="rule number">S073</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.8</span></p>
-
-**entry's `url`, `doi` or `eprint` the style never prints**
-
-An entry with a `url`, a `doi` or an `eprint` whose style prints none of them loses its link. biblatex prints them only with its `url`, `doi` and `eprint` options on, and a `.bst` only where its function for the type reads the field. `plain.bst` and `unsrt.bst` read none.
-
-Fix by turning the option on, globally, per type or in the entry's `options`, as the finding names. With BibTeX, by a style that prints the field.
-
-See [biblatex §3.1.2.1](https://ctan.org/pkg/biblatex), [btxdoc § The entries](https://ctan.org/pkg/bibtex).
-
-### moved-link
-
-<p class="badges"><code class="num" title="rule number">S074</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.8</span></p>
-
-**link that redirects permanently**
-
-A link whose host answers only with permanent redirects (301, 308) has moved. `http://` that now redirects to `https://` is the common case. Checked with `dead-link`, under the same switch.
-
-The quick fix writes where it leads now. The new place may be a different page than intended, so it is unsafe.
-
-### tagging-testphase
-
-<p class="badges"><code class="num" title="rule number">S075</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.8</span></p>
-
-**deprecated testphase of tagging**
-
-`\DocumentMetadata{testphase=phase-III}` once loaded the tagging code in steps. Since the release of 2025-11-01 `\DocumentMetadata` loads all of it, and LaTeX calls the key deprecated. `phase-I`, `phase-II`, `phase-III` and `latest` load nothing more. They only switch tagging on, as `tagging=on` does.
-
-satex asks the run which values loaded something, so an older LaTeX, where the phases still differ, gives no finding. A value that names an experimental module of its own (`testphase={phase-III,tikz}`) stays.
-
-The fix writes `tagging=on`, with the same effect. It is left out where the call sets `tagging` itself.
-
-See [latex-lab § documentmetadata-support](https://ctan.org/pkg/latex-lab).
-
-### long-without-arguments
-
-<p class="badges"><code class="num" title="rule number">S076</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="since" title="first release">since 0.2.8</span></p>
-
-**\long macro with no arguments**
-
-A macro that takes no arguments gets nothing from `\long`: it only marks the macro, and `\ifx` then finds it unequal to a macro with the same text. `\long\def\a{x}` and `\def\a{x}` differ this way. Before the LaTeX release of November 2025, so do `\newcommand{\a}{x}` and `\newcommand*{\a}{x}`. Newer releases never make such a command `\long`, and then the rule has nothing to report.
-
-The finding reads the definition the run made, in the document's own files. Macros of packages and classes, `\let` copies and commands with an argument specification are not reported.
-
-The fix drops the `\long` before `\def`, or writes `*` after `\newcommand`, `\renewcommand` or `\providecommand`.
-
-See [tex.web § 1211](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L22720), [LaTeX News, issue 42, “Ensure that commands without arguments are not \long”](https://www.latex-project.org/news/latex2e-news/).
-
-</div>
-
-<div class="fold" id="category-performance">
-<h3 class="fold-head"><b>performance</b> (7 rules)</h3>
-
-### includeonly-available
-
-<p class="badges"><code class="num" title="rule number">P002</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**parts built whole**
-
-`\includeonly` names the parts a build reads. The others keep their page numbers and labels from their `.aux` files ([source2e](https://ctan.org/pkg/source2e), ltfiles.dtx). A draft build of one chapter then skips the rest. The rule fires when the document `\include`s at least two parts, no `\includeonly` is in force, and the body is most of what the build interprets. It also has to set a book's worth of paragraph text, `lints.build-cost.characters` in `satex.yaml`: a shorter document builds whole in seconds.
-
-Fix by listing the parts being written in `\includeonly` while drafting.
-
-See [source2e § ltfiles.dtx](https://ctan.org/pkg/source2e).
-
-### preamble-cost
-
-<p class="badges"><code class="num" title="rule number">P003</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**slow preamble**
-
-The packages the document asks for and the files read before `\begin{document}`, reported when the preamble takes most of the tokens the build interprets and is no small one.
-
-A format holds the preamble already interpreted, so a build that starts from one skips all of it. [mylatexformat](https://ctan.org/pkg/mylatexformat) dumps one from the document's own preamble, and TeX reads a `%&`(format) line before anything else (web2c manual, "Format files").
-
-Fix by dumping the preamble into a format and starting every build from it.
-
-See [tex.web § 1299](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L23736).
-
-### recursive-macro
-
-<p class="badges"><code class="num" title="rule number">P004</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**recursive macro**
-
-Recursion is normal in TeX, but an unguarded one loops until TeX runs out of memory, and the analysis has to widen at it. Everything the recursion would have defined becomes unknown.
-
-Fix, if the recursion is unintended, by breaking the cycle. Otherwise make sure a conditional terminates it.
-
-### unused-dependency
-
-<p class="badges"><code class="num" title="rule number">P005</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**unused entry in the dependency file**
-
-Every installation made from the dependency file carries the package, but the run reads nothing from it. It may still be needed for what satex does not read (fonts, hyphenation patterns, Lua libraries, programs), so this is a hint, not a verdict.
-
-Fix, if the package really is unused, by deleting its line.
-
-### unused-package
-
-<p class="badges"><code class="num" title="rule number">P006</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**unused package**
-
-Every name the package defines is unused, and no code outside it reads a setting it made (a class's `\textheight` is read for every page). It may still act through hooks or fonts, so this is a hint, not a verdict.
-
-Fix, if the package really is unused, by deleting the `\usepackage`: it is read on every build.
-
-### transparent-image
-
-<p class="badges"><code class="num" title="rule number">P007</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="eng" title="only under pdftex, luatex">pdftex, luatex</span> <span class="since" title="first release">since 0.2.11</span></p>
-
-**large PNG with an alpha channel**
-
-pdfTeX and LuaTeX copy the data of a plain PNG into the PDF as it is. A PNG with an alpha channel or interlacing has to be unpacked, split and compressed again, in every build. That takes about a second per 13 million pixels, and the rule fires from `lints.build-cost.pixels` in `satex.yaml` on.
-
-Fix by saving the image without transparency and interlacing, on the color of the page.
-
-### repeated-test
-
-<p class="badges"><code class="num" title="rule number">P008</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-performance">performance</span> <span class="since" title="first release">since 0.2.11</span></p>
-
-**switch tested again inside its own arm**
-
-A switch `\newif` made is tested inside an arm of a test of the same switch, and nothing sets it in between. The inner test always selects the same arm, so the other arm never runs.
-
-Fix by keeping only the arm the inner test selects.
-
-See [tex.web § 498](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L9711).
-
-</div>
-
-<div class="fold" id="category-precision">
-<h3 class="fold-head"><b>precision</b> (3 rules)</h3>
-
-### analysis-imprecision
-
-<p class="badges"><code class="num" title="rule number">A001</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-precision">precision</span> <span class="since" title="first release">since 0.1.0</span></p>
-
-**analysis had to widen**
-
-Undecided conditionals are analyzed arm by arm, so they are not reported here. This rule reports the two places where the analysis is incomplete instead: a recursion that was widened, and a budget that was reached. Findings that depend on such a point may be incomplete.
-
-There is nothing to fix in the document. Raising the limits in `satex.yaml` or narrowing the analysis with `load.packages: false` can reduce it.
-
-### assertion-unknown
-
-<p class="badges"><code class="num" title="rule number">A002</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-precision">precision</span> <span class="since" title="first release">since 0.2.0</span></p>
-
-**assertion not decided**
-
-The condition of `%\satex@assert` is neither true on every path nor false on an exact one: a value it reads is not known, a path approximated, or no path reads the assertion. `%\satex@assume` can narrow what it reads.
-
-See [Assertions](#assertions).
-
-### unread-document
-
-<p class="badges"><code class="num" title="rule number">A003</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-precision">precision</span> <span class="since" title="first release">since 0.2.1</span></p>
-
-**document not fully read**
-
-A file the document's own `\input`, `\include` or `\subfile` names exists but the run never read it, a scan read on past the document's end, or a limit stopped the run before it. Every finding about what that part defines, typesets or references is then missing, and findings that something is never defined or never used may be wrong.
-
-It also names what a rule meant to check and did not: a trial run of a package that a limit stopped, a package command the package check could not call, a rule the clock left out. That rule's findings lack those parts.
-
-There is nothing to fix in the document: this is a gap of the analysis. Raising the limits in `satex.yaml` may close it.
 
 </div>

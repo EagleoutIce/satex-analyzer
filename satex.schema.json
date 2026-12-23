@@ -360,6 +360,16 @@
           },
           "type": "object"
         },
+        "keep_versions": {
+          "default": 4,
+          "description": "kernels of other satex builds that pruning keeps with their packages, the latest used first. Only your own config sets it",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`keep_versions: 0` on a CI runner drops an older satex's caches at the next prune"
+        },
         "rebuild": {
           "default": false,
           "type": "boolean"

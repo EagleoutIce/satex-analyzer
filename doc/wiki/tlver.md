@@ -15,10 +15,14 @@ Per release (one TeX Live year), the database knows:
 | every TeX input file below `texmf-dist/tex`, its TeX Live package and its content digest | the tree, `tlpkg/texlive.tlpdb` |
 | each file's identification: date and version of `\ProvidesPackage` and relatives | the file's first lines |
 | the kernel's date and patch level | `\fmtversion` in `latex.ltx` |
-| the control sequences each file defines, with their kind (macro, register, expl3 function, ...) | a SaTeX run of the file on that tree |
-| a package's options declared with `\DeclareOption` | the `\ds@option` names that run defines |
+| the control sequences each file defines, with their kind (macro, register, expl3 function, ...) and how it wrote them | a SaTeX run of the file on that tree |
+| a package's options declared with `\DeclareOption` | the `\ds@option` definitions of that run, kept although `\ProcessOptions` relaxes them |
+| the files each file loads | the loads of that run |
+| the names each file reads without defining them first | the footprint of that run (a section the extractor fills once runs record reads) |
+| how many runs settled, stopped early or failed, and which files were never run | the runs |
 
 Nothing is typed by hand. Every name comes from running the real kernel and package code of that release, the same way a document's analysis runs it.
+SaTeX's own names never count as a file's. A register allocated by number is kept under such a name, and stored as one it would make every two packages that allocate registers share names.
 
 ## Three answers, never a guess
 
@@ -42,7 +46,19 @@ Extraction runs once per release, offline:
    The kernel's cache keeps no definition sites. In the kernel's own run, a name with no site of its own is the format's, `tex/latex/base/latex.ltx`, which stands for the whole kernel with the expl3 code it loads. In a package's run such names are left out, never given to the package.
 3. Store what each file defined, keyed by the file's digest and the kernel's date. The same bytes under another kernel run again: a file may define other names after `\IfFormatAtLeast`.
 
-`build` joins all releases into one file. For each name and providing file it keeps one bit per release (up to 64 releases), so one lookup answers every release. Names sit in hash buckets of about 256, each compressed on its own: a lookup decodes one bucket and takes well under a millisecond.
+`build` joins all releases into one file. For each name and providing file it keeps one bit per release (up to 64 releases), so one lookup answers every release. Files are stored once and rows point at them by number.
+
+The file has a header and three sections. Each section keeps its keys in hash buckets of about 256, each compressed on its own, so a lookup decodes one bucket and takes well under a millisecond.
+
+| Section | Key | Row |
+|---|---|---|
+| `names` | control sequence | providing file, kind, a flag byte, releases present and settled |
+| `reads` | control sequence | reading file, the parts it read, releases |
+| `loads` | the loading file's name (`hyperref.sty`) | loaded file, releases |
+
+The flag byte says how the file wrote the name: blind (`\def`), after testing whether it is defined (`\newcommand`), after reading its meaning (a patch), and on every path. Zero means not recorded. Rows of one file that differ in flags stay apart.
+The header holds the releases, the files, the packages with their identification lines, and per release the counts of runs that settled, stopped early or failed.
+The format is named by its extractor, `tlver-2`. A database, layer or pack of another extractor is refused as stale, before the rest of it is decoded.
 
 A sanity gate leaves out a release with under half the files of the release before. Such a release comes from a broken or partial tree and would otherwise claim that every missing file was removed. Its answers stay unknown, and `build --force` takes it. A release whose runs did not settle needs no gate: an unsettled run claims no absence.
 
@@ -66,7 +82,7 @@ A program asks for this with `tlver::extract::on_demand(cache, root, packages)`.
 
 ### The base pack from GitHub
 
-`satex cache tlver fetch` downloads `tlver-base.tlp` from the release `tlver-1` (the extractor's identity), checks it against the SHA-256 in `tlver-base.tlp.sha256` beside it, or the one given with `--sha256`, and rebuilds `db.tlv`. `--url` takes another URL or a local file.
+`satex cache tlver fetch` downloads `tlver-base.tlp` from the release `tlver-2` (the extractor's identity), checks it against the SHA-256 in `tlver-base.tlp.sha256` beside it, or the one given with `--sha256`, and rebuilds `db.tlv`. `--url` takes another URL or a local file.
 A database written by another extractor is refused as stale, never read.
 
 The workflow `.github/workflows/tlver.yml` builds the pack. It runs on a schedule and by hand. Per TeX Live image it copies the tree out of the image, extracts it, and uploads the release's layer. A last job joins the layers, writes the pack and its checksum, and uploads them as a workflow artifact. Publishing them as a release asset is a manual step.
@@ -79,5 +95,7 @@ The workflow `.github/workflows/tlver.yml` builds the pack. It runs on a schedul
 | `satex cache tlver build [--force]` | join the layers into `db.tlv` |
 | `satex cache tlver pack OUT` | write both layers as one pack |
 | `satex cache tlver fetch [--url U] [--sha256 H]` | download and check the base pack, then rebuild |
-| `satex cache tlver report` | the releases, their kernels and file counts |
+| `satex cache tlver report [--files]` | the releases, their kernels, file counts, and runs settled, partial and failed. `--files` names the files only partly extracted |
 | `satex query tlver NAME...` | each release's answer for control sequences and files: `ok`, `no`, `?` (unknown) |
+| `satex cache tlver query --readers NAME...` | the files that read each name without defining it |
+| `satex cache tlver query --loads FILE...` | the files each file loads |
