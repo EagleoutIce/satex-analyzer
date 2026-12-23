@@ -920,8 +920,9 @@ pub fn with_products(
             continue;
         }
         let mut cfg = analysis.settings.clone();
-        if let Some(profile) = profile {
-            let _ = cfg.apply_profile(profile);
+        if let Some(Err(e)) = profile.map(|profile| cfg.apply_profile(profile)) {
+            crate::project::config::warn(format!("satex: {name} not linted: {e}"));
+            continue;
         }
         cfg.load.product = name;
         let run = crate::analysis::machine::Machine::analyze(source, Some(main), &cfg);

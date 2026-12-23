@@ -45,7 +45,7 @@ mod steps;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -919,6 +919,10 @@ fn without_cache_state(page: &str) -> String {
 /// becomes `YYYY`. A path the same on every installation (`/usr/local/texlive/texmf-local`) is left alone.
 fn redact_paths(line: &str) -> String {
     let mut out = line.to_string();
+    // [`own_cache`]'s folder stands for the user's.
+    if let Ok(cwd) = std::env::current_dir() {
+        out = out.replace(&cwd.join("target/doc-cache").display().to_string(), "~/.cache/satex");
+    }
     // Strip the checkout prefix, as the docs use repo-relative paths (`samples/paper.tex:12`).
     if let Ok(cwd) = std::env::current_dir() {
         let prefix = format!("{}/", cwd.display());
@@ -969,7 +973,16 @@ fn run_satex(command: &str) -> Result<String, String> {
 
 /// The stdout of the built binary run with `args`, `shown` being how errors name the command.
 fn satex_stdout<S: AsRef<std::ffi::OsStr>>(shown: &str, args: &[S]) -> Result<Vec<u8>, String> {
-    let output = Command::new(bin()).args(args).output().map_err(|e| format!("running `{shown}`: {e}"))?;
+    let mut command = Command::new(bin());
+    command.args(args);
+    if let Some(cache) = own_cache(&mut command)? {
+        // only what the example document stores, not what this machine happens to hold
+        let mut fill = Command::new(bin());
+        fill.args(["query", "summary", "-f", "samples/paper.tex"]).env("SATEX_CACHE", cache);
+        fill.output().map_err(|e| format!("running `{shown}`: {e}"))?;
+    }
+    let output = command.output();
+    let output = output.map_err(|e| format!("running `{shown}`: {e}"))?;
     if !output.status.success() {
         return Err(format!(
             "`{shown}` exited with {}: {}",
@@ -978,6 +991,19 @@ fn satex_stdout<S: AsRef<std::ffi::OsStr>>(shown: &str, args: &[S]) -> Result<Ve
         ));
     }
     Ok(output.stdout)
+}
+
+/// `satex cache` reports a cache folder: it gets an empty one of its own, returned here.
+fn own_cache(command: &mut Command) -> Result<Option<PathBuf>, String> {
+    if !command.get_args().eq(["cache"]) {
+        return Ok(None);
+    }
+    let dir = std::env::current_dir().map_err(|e| e.to_string())?.join("target/doc-cache");
+    if dir.exists() {
+        fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    command.env("SATEX_CACHE", &dir);
+    Ok(Some(dir))
 }
 
 /// `text` as the inside of a quoted Mermaid label: Mermaid reads `#`, quotes, angle brackets and `\n` itself.
@@ -2324,6 +2350,20 @@ mod tests {
         let example = "file doc/src/wiki/how/example.tex";
         assert_eq!(pick(r"^(\\newcount.*)$", example, true).as_deref(), Ok("#92;newcount#92;stars"));
         assert!(pick("^(absent)$", example, true).is_err());
+    }
+
+    /// Intuition: the `satex cache` example reported whatever the author's machine had cached, so every site build
+    /// rewrote the README. It reads a folder of its own, other commands the usual one.
+    #[test]
+    fn the_cache_example_has_its_own_folder() {
+        let folder = |args: &[&str]| {
+            let mut command = Command::new("satex");
+            command.args(args);
+            own_cache(&mut command).expect("a folder").map(|dir| (dir, command.get_envs().count()))
+        };
+        let (dir, set) = folder(&["cache"]).expect("its own folder");
+        assert!(dir.ends_with("target/doc-cache") && set == 1, "{dir:?}");
+        assert_eq!(folder(&["lint", "-f", "samples/paper.tex"]), None);
     }
 
     /// Intuition: a warm cache, or one holding other packages, is the same installation and leaves no page

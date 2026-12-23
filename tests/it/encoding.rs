@@ -608,3 +608,26 @@ fn unknown_text_is_a_hole_not_nothing() {
         assert_eq!(satex::queries::query::typeset_verdict("A [⟨?⟩] B", engine_set), "covers", "{engine_set}");
     }
 }
+
+/// Intuition: after `\ifodd…\tt\fi`-like code the current font is one of two. Read as `\nullfont`, or as the font
+/// before, the text claimed one of their ligatures: what the fonts set differently is unknown, what they agree on
+/// is not.
+#[test]
+fn an_unknown_current_font_reads_as_unknown() {
+    if !installed() {
+        return;
+    }
+    let preamble = "\\font\\t=cmtt10 \\font\\r=cmr10\n";
+    let got = typeset("font-unknown", preamble, "\\r \\ifodd\\pdfuniformdeviate2 \\t\\fi a--b xy");
+    assert_eq!(got, ["a\u{FFFD}\u{FFFD}b xy"]);
+}
+
+/// Intuition: a raw `\font` switch moves no NFSS macro. Watched by those alone, `\t a--b` kept the font before and
+/// claimed the dash cmtt does not set.
+#[test]
+fn a_raw_font_switch_is_seen() {
+    if !installed() {
+        return;
+    }
+    assert_eq!(typeset("font-raw", "\\font\\t=cmtt10\n", "x \\t a--b"), ["x a--b"]);
+}

@@ -829,3 +829,17 @@ fn a_self_extracting_source_of_tex_live_makes_its_package() {
     assert!(made.contains_key(SELF_EXTRACTING.1), "{:?}", made.keys().collect::<Vec<_>>());
     assert!(!made[SELF_EXTRACTING.1].assumed, "the source's own batch part makes it");
 }
+
+/// Intuition: a product whose profile block does not fit was linted with the base settings, so its findings
+/// silently ignored what `profiles.package` says. It is named instead.
+#[test]
+fn a_profile_that_does_not_apply_is_said() {
+    if !installed() {
+        return;
+    }
+    let yaml = "profiles:\n  package:\n    limits:\n      seconds: soon\n";
+    let directory = project("bad-profile", &[("two.ins", TWO_INS), ("two.dtx", TWO_GUARDS), ("satex.yaml", yaml)]);
+    let out = crate::support::satex().args(["lint", "-f", "two.dtx"]).current_dir(&directory).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("two.sty not linted: profiles.package"), "{said}");
+}

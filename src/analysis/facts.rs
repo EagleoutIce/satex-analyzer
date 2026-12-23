@@ -383,7 +383,7 @@ pub struct FontState {
     pub page: Rc<str>,
     /// `\languagename`: whose conventions (quotation marks) the text follows, empty without babel.
     pub language: Rc<str>,
-    /// `\the\font`, 0 for none: the metrics [`crate::analysis::machine::Analysis::fonts`] names.
+    /// `\the\font`, 0 for none, `u16::MAX` where the run does not know it: the metrics [`crate::analysis::machine::Analysis::fonts`] names.
     /// NFSS says what the document asked for, this what the engine loaded.
     pub font: u16,
 }

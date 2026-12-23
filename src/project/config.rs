@@ -1781,7 +1781,11 @@ impl Conventions {
             let at = match compiled.iter().position(|(p, _)| p == pattern) {
                 Some(at) => at,
                 None => {
-                    compiled.push((pattern.clone(), regex::Regex::new(pattern).ok()));
+                    let read = regex::Regex::new(pattern);
+                    if let Err(e) = &read {
+                        warn(format!("satex: conventions.internal `{pattern}` ignored: {e}"));
+                    }
+                    compiled.push((pattern.clone(), read.ok()));
                     compiled.len() - 1
                 }
             };
@@ -4989,5 +4993,15 @@ mod tests {
         assert!(cfg.load.packages, "the file above the root is not read");
         assert!(!cfg.load.classes);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    /// Intuition: a typo in `conventions.internal` made no name internal and said nothing.
+    #[test]
+    fn an_internal_pattern_that_is_none_is_said() {
+        let conventions = Conventions { internal: vec!["[unclosed".into()], ..Default::default() };
+        let (internal, said) = warned(|| conventions.is_internal("x"));
+        assert!(!internal);
+        assert!(said.iter().any(|w| w.contains("conventions.internal `[unclosed` ignored")), "{said:?}");
     }
 }

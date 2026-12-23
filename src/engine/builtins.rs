@@ -1313,16 +1313,35 @@ pub fn initial_meanings(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meani
 /// The catalog names the installed `engine` lacks, asked once per engine with
 /// `\ifcsname` in an INITEX run. Empty without the binary. `kept` answers that
 /// run's text from a cache or by making it, which takes longer than a kernel load.
+/// A probe that gave no answer is said and asked again, not remembered as "none".
 pub(crate) fn absent_primitives(
     engine: Engine,
     kept: impl FnOnce(&str, &dyn Fn() -> Vec<String>) -> Vec<String>,
 ) -> &'static crate::fixed::HashSet<String> {
-    static SETS: Mutex<Vec<(Engine, &'static crate::fixed::HashSet<String>)>> = Mutex::new(Vec::new());
-    let mut sets = crate::util::lock(&SETS);
+    static SETS: Mutex<AbsentSets> = Mutex::new(Vec::new());
+    remember_absent(&mut crate::util::lock(&SETS), engine, || probe_absent(engine, kept))
+}
+
+type AbsentSets = Vec<(Engine, &'static crate::fixed::HashSet<String>)>;
+
+/// `engine`'s set of `sets`, else what `ask` finds; `None` from it is unknown.
+fn remember_absent(
+    sets: &mut AbsentSets,
+    engine: Engine,
+    ask: impl FnOnce() -> Option<crate::fixed::HashSet<String>>,
+) -> &'static crate::fixed::HashSet<String> {
     if let Some((_, s)) = sets.iter().find(|(e, _)| *e == engine) {
         return s;
     }
-    let set: &'static _ = Box::leak(Box::new(probe_absent(engine, kept).unwrap_or_default()));
+    let Some(set) = ask() else {
+        let name = engine.as_str();
+        crate::project::config::warn(format!(
+            "satex: {name} did not answer which primitives it has: results may assume ones it lacks"
+        ));
+        static NONE: std::sync::OnceLock<crate::fixed::HashSet<String>> = std::sync::OnceLock::new();
+        return NONE.get_or_init(Default::default);
+    };
+    let set: &'static _ = Box::leak(Box::new(set));
     sets.push((engine, set));
     set
 }
@@ -1331,11 +1350,9 @@ fn probe_absent(
     engine: Engine,
     kept: impl FnOnce(&str, &dyn Fn() -> Vec<String>) -> Vec<String>,
 ) -> Option<crate::fixed::HashSet<String>> {
-    // Knuth's TeX has no `\ifcsname`, and its catalog is fixed.
-    if !engine.has_etex() {
-        return None;
-    }
-    let binary = crate::project::paths::which(engine.as_str()).ok()?;
+    // Knuth's TeX has no `\ifcsname` and a fixed catalog; without a binary there is none to ask.
+    let binary = engine.has_etex().then(|| crate::project::paths::which(engine.as_str()).ok()).flatten();
+    let Some(binary) = binary else { return Some(Default::default()) };
     let (_, probe) = probe_text(engine);
     let lines = kept(&probe, &|| ask_engine(engine, &binary, &probe).unwrap_or_default());
     absent_of(lines)
@@ -3201,5 +3218,23 @@ fn lua_verdict(op: LuaOp) -> Judgment {
         L::Escape | L::InitCatcodes | L::SaveCatcodes | L::SelectCatcodes => {
             at!(V::Exact, "a real string escape or catcode-table operation")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Intuition: an engine that did not answer was remembered as lacking no primitive, for the whole life of an
+    /// editor's process. It is said, and asked again.
+    #[test]
+    fn a_failed_probe_is_no_answer() {
+        let mut sets = Vec::new();
+        let engine = Engine::PdfTeX;
+        let (set, said) = crate::project::config::warned(|| remember_absent(&mut sets, engine, || None));
+        assert!(set.is_empty() && sets.is_empty());
+        assert!(said.iter().any(|w| w.contains("did not answer")), "{said:?}");
+        let answer = || Some(["partokenname".to_string()].into_iter().collect());
+        assert!(remember_absent(&mut sets, engine, answer).contains("partokenname"));
     }
 }

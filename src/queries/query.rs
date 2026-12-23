@@ -15,6 +15,7 @@ use crate::analysis::facts::{LineEnd, Load, LoadStatus, Rule};
 use crate::analysis::graph::EdgeKind;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::{LoadKind, OccKind};
+use crate::engine::commands::UNKNOWN_FONT;
 use crate::engine::env::NodeId;
 use crate::engine::tex::{Catcode, FileId, Meaning, Span, Sym, Tok, Token, detokenize, group_end};
 
@@ -1413,6 +1414,15 @@ pub(crate) fn environments(analysis: &Analysis) -> Vec<(Span, Span, String)> {
     out
 }
 
+/// How a font sets a character after the one held for it.
+#[derive(PartialEq)]
+enum Set {
+    /// Joined onto character `.0`, which now shows `.1`; `.2` is the glyph a ligature set.
+    Joins(usize, String, Option<u32>),
+    /// By itself, shown as `.0` where the font's mapping replaces it.
+    Own(Option<String>),
+}
+
 /// Each character as set: an `\unskip`ed space and a ligature's joined-in character (tex.web § 1035)
 /// are empty, and the first shows the ligature in Unicode (`--` an en dash). At each ligature's
 /// first character: what the font joined and the glyph set.
@@ -1455,53 +1465,78 @@ fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
             .clone()
     };
     let mut mapped: HashMap<u16, Option<HashMap<String, String>>> = HashMap::default();
+    // the fonts an unknown current font may be: any that sets characters
+    let any: Vec<u16> = analysis.fonts.keys().filter_map(|&f| u16::try_from(f).ok()).filter(|&f| f != 0).collect();
     for (i, (c, spot)) in text.chars.chars().zip(&text.at).enumerate() {
         let state = analysis.font_states.get(usize::from(spot.font_state)).map_or(0, |s| s.font);
         let joined = held.filter(|&(j, _)| {
             let prev = &text.at[j];
             prev.font_state == spot.font_state && prev.certain && spot.certain && !spot.broken
         });
-        // The mapping replaces the longest run it names; a run it only begins stays as it is.
-        if let Some(map) = mapped.entry(state).or_insert_with(|| map_of(state)) {
-            let run = joined.map(|(j, _)| format!("{}{c}", seq[j]));
-            match (joined, run) {
-                (Some((j, _)), Some(run)) if run.chars().count() > 1 && map.keys().any(|k| k.starts_with(&run)) => {
-                    out[j] = map.get(&run).cloned().unwrap_or_else(|| run.clone());
-                    seq[j] = run;
-                    out[i].clear();
-                }
-                _ => {
-                    if let Some(to) = map.get(&seq[i]) {
-                        out[i] = to.clone();
+        let mut set_in = |font: u16| {
+            // The mapping replaces the longest run it names; a run it only begins stays as it is.
+            if let Some(map) = mapped.entry(font).or_insert_with(|| map_of(font)) {
+                let run = joined.map(|(j, _)| (j, format!("{}{c}", seq[j])));
+                return match run {
+                    Some((j, run)) if run.chars().count() > 1 && map.keys().any(|k| k.starts_with(&run)) => {
+                        Set::Joins(j, map.get(&run).cloned().unwrap_or_else(|| run.clone()), None)
                     }
-                    held = Some((i, c as u32));
+                    _ => Set::Own(map.get(&seq[i]).cloned()),
+                };
+            }
+            if let Some((j, left)) = joined
+                && let Some((metrics, size)) = fonts.metrics(font)
+                && let Some(crate::engine::tfm::LigKern::Lig { op: 0, char }) = metrics.lig_kern(left, c as u32, size)
+            {
+                let shown = match format!("{}{c}", seq[j]).as_str() {
+                    "--" => "–",
+                    "---" => "—",
+                    "``" => "“",
+                    "''" => "”",
+                    "!`" => "¡",
+                    "?`" => "¿",
+                    ",," => "„",
+                    "<<" => "«",
+                    ">>" => "»",
+                    s => s,
+                }
+                .to_string();
+                return Set::Joins(j, shown, Some(char));
+            }
+            Set::Own(None)
+        };
+        let set = match any.split_first() {
+            Some((&first, rest)) if state == UNKNOWN_FONT => {
+                let set = set_in(first);
+                rest.iter().all(|&f| set_in(f) == set).then_some(set)
+            }
+            _ => Some(set_in(state)),
+        };
+        match set {
+            Some(Set::Joins(j, shown, glyph)) => {
+                seq[j].push(c);
+                out[j] = shown;
+                out[i].clear();
+                // a mapping goes on matching its run; a ligature goes on from the glyph it set
+                if let Some(glyph) = glyph {
+                    held = Some((j, glyph));
                 }
             }
-            continue;
-        }
-        if let Some((j, left)) = joined
-            && let Some((metrics, size)) = fonts.metrics(state)
-            && let Some(crate::engine::tfm::LigKern::Lig { op: 0, char }) = metrics.lig_kern(left, c as u32, size)
-        {
-            seq[j].push(c);
-            out[j] = match seq[j].as_str() {
-                "--" => "–",
-                "---" => "—",
-                "``" => "“",
-                "''" => "”",
-                "!`" => "¡",
-                "?`" => "¿",
-                ",," => "„",
-                "<<" => "«",
-                ">>" => "»",
-                s => s,
+            Some(Set::Own(shown)) => {
+                if let Some(to) = shown {
+                    out[i] = to;
+                }
+                held = Some((i, c as u32));
             }
-            .to_string();
-            out[i].clear();
-            held = Some((j, char));
-            continue;
+            // the fonts it may be set them differently: what shows is not known
+            None => {
+                if let Some((j, _)) = joined {
+                    out[j] = UNKNOWN.to_string();
+                }
+                out[i] = UNKNOWN.to_string();
+                held = None;
+            }
         }
-        held = Some((i, c as u32));
     }
     // each ligature: the characters the font joined and the glyph it set, at its first character
     let joined = seq.iter().zip(&out).map(|(s, o)| (s.chars().count() > 1).then(|| format!("{s}\u{1}{o}"))).collect();

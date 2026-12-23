@@ -21,6 +21,9 @@ pub(crate) const ENGINE: char = '\u{4}';
 /// `ENGINE` and `font`: the slot `\the\font` reads. A constant, so reading it per character formats nothing.
 const FONT_SLOT: &str = "\u{4}font";
 
+/// The [`crate::analysis::facts::FontState::font`] of a current font the run does not know: no font's number.
+pub(crate) const UNKNOWN_FONT: u16 = u16::MAX;
+
 /// The macros a character's [`crate::analysis::facts::FontState`] reads: LaTeX's five font
 /// selection macros (fntguide § 2), the colors and babel's current language.
 pub(crate) const NFSS: [&str; 8] =
@@ -476,11 +479,6 @@ impl Machine<'_> {
 
     /// `\globaldefs` (tex.web § 1214): positive makes every assignment
     /// global, negative every one local, `\global` and `\gdef` included.
-    pub fn global_defs(&mut self) -> i64 {
-        let sym = self.intern_static("globaldefs");
-        self.env.value(sym).as_int().unwrap_or(0)
-    }
-
     /// `None` if `\globaldefs` holds an unknown number, so it is not read
     /// back as the 0 that leaves the prefix alone.
     pub(crate) fn global_defs_known(&mut self) -> Option<i64> {
@@ -1659,11 +1657,15 @@ impl Machine<'_> {
         self.env.slot_value(sym) == Some(0)
     }
 
-    /// The font id for [`crate::analysis::facts::FontState`]. Read with
-    /// `Env::slot_value` so observing adds no read a package cache would depend on.
+    /// The font id for [`crate::analysis::facts::FontState`], [`UNKNOWN_FONT`] where a join left it open.
+    /// Read with `Env::slot` so observing adds no read a package cache would depend on.
     fn observed_font(&mut self) -> u16 {
         let Some(sym) = self.font_slot() else { return 0 };
-        self.env.slot_value(sym).and_then(|f| u16::try_from(f).ok()).unwrap_or(0)
+        match self.env.slot(sym).map(|b| &b.value) {
+            None => 0,
+            Some(Value::Num { .. } | Value::OneOf(_)) => UNKNOWN_FONT,
+            Some(v) => v.as_int().and_then(|f| u16::try_from(f).ok()).unwrap_or(UNKNOWN_FONT),
+        }
     }
 
     /// The body of a macro, without recording a read.
@@ -1690,7 +1692,9 @@ impl Machine<'_> {
         }
         let names = self.font_watch.names.unwrap_or([None; NFSS.len()]);
         let at = names.map(|name| self.nfss_at(name));
-        if at == self.font_watch.at {
+        // `\font` selection moves no NFSS macro, so the engine's font is watched too.
+        let font = self.observed_font();
+        if at == self.font_watch.at && font == self.font_watch.font {
             return self.font_watch.state;
         }
         let bodies = names.map(|name| self.nfss_body(name).cloned());
@@ -1707,10 +1711,11 @@ impl Machine<'_> {
             color: text(&bodies[5]),
             page: text(&bodies[6]),
             language: text(&bodies[7]),
-            font: self.observed_font(),
+            font,
         };
         self.font_watch.bodies = bodies;
         self.font_watch.at = at;
+        self.font_watch.font = font;
         self.font_watch.state = self.font_state_row(state);
         self.font_watch.state
     }
@@ -1780,7 +1785,7 @@ impl Machine<'_> {
     /// A taken number gives way to the next (linear probing); the numbers passed are read, so
     /// whatever depends on them reads them too. `None` when every number is taken.
     fn font_place(&mut self, key: &str, same: impl Fn(&mut Self, u32) -> bool) -> Option<(u32, bool)> {
-        let span = u64::from(u16::MAX);
+        let span = u64::from(UNKNOWN_FONT) - 1;
         let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
         let mut font = (hash % span) as u32 + 1;
         for _ in 0..span {

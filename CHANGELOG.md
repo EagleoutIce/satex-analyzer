@@ -47,6 +47,10 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Piped input.** `\input |"cmd"` reads unknown text up to `\everyeof`, so expl3 shell calls such as stex's no longer fail.
 - `feat` **AMSTeX documents.** `\input amstex` and `% !TeX program = amstex` read amstex.tex and amsppt.sty, and `satex compile` runs `amstex`.
 - `feat` **Package archives.** `satex -f pkg.zip lint` and the queries take a folder, `.zip`, `.tar.gz`, `.xz` or `.bz2` of a package and analyze its sources, documentation and `.ins` products.
+- `fix` **Unknown font.** A current font satex cannot tell after a conditional no longer reads as no font or the one before.
+- `fix` **Unplaced packages.** The enumitem fix is withheld when its `\usepackage` has no place to go.
+- `fix` **Config faults.** A bad `profiles` block, `depp.rules` pattern or `internal` pattern is reported.
+- `fix` **Picture externs.** `satex compile` leaves pictures naming a label to TeX, so `\cref` numbers stay current.
 - `fix` **Diffs on Windows.** `satex lint --diff` names a file below the working directory as `a/x.tex`, as git does.
 - `fix` **Library keys.** A pgf key such as `as node` no longer counts as a macro, so tikz stays the package of `\node`.
 - `feat` **GitHub Action.** An action runs `satex lint` in CI and annotates the pull request. [`cc2175c`](https://github.com/EagleoutIce/satex-analyzer/commit/cc2175c)

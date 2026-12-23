@@ -8,9 +8,14 @@ use satex::project::config::{Config, Load};
 
 /// `code: message` and the fixed document, for every list finding on a document with `body`.
 fn found(name: &str, preamble: &str, body: &str) -> Vec<(String, String)> {
+    let document = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    linted(name, document)
+}
+
+/// [`found`] on a whole `document`.
+fn linted(name: &str, document: String) -> Vec<(String, String)> {
     let directory = crate::support::tmp_root().join("satex-lists").join(format!("{name}-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
-    let document = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
     let main = directory.join("main.tex");
     std::fs::write(&main, &document).unwrap();
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
@@ -131,4 +136,19 @@ fn word_labels_make_a_description_and_symbols_stay() {
         let found = self::found(name, "", list);
         assert!(found.is_empty(), "{name}: {found:?}");
     }
+}
+
+/// Intuition: keys without the package that reads them do not compile. Where no place for the `\usepackage` is
+/// found, the fix offers nothing rather than the half that breaks the document.
+#[test]
+fn keys_are_not_written_without_their_package() {
+    if !installed() {
+        return;
+    }
+    // the class and `\begin{document}` come from a macro and share its line: no place to load enumitem
+    let document = "\\newcommand\\cls{\\documentclass{article}}\n\\cls\\begin{document}\n\\begin{itemize}\n\
+                    \\item[(c)] One\n\\item[(d)] Two\n\\end{itemize}\n\\end{document}\n";
+    let found = linted("unplaced", document.to_string());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1, document);
 }

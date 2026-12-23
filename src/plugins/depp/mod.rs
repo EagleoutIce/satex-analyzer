@@ -44,7 +44,11 @@ impl Default for DeppConfig {
 
 impl DeppConfig {
     fn compiled(&self) -> Vec<regex::Regex> {
-        self.rules.iter().filter_map(|rule| regex::Regex::new(rule).ok()).collect()
+        let read = |rule: &String| {
+            let bad = |e| crate::project::config::warn(format!("satex: depp.rules `{rule}` ignored: {e}"));
+            regex::Regex::new(rule).map_err(bad).ok()
+        };
+        self.rules.iter().filter_map(read).collect()
     }
 
     /// The TeX Live package a file belongs to, when it is in a TDS tree.
@@ -284,5 +288,15 @@ mod tests {
         let seen: Vec<(&str, Option<&str>)> =
             declared.iter().map(|d| (d.package.as_str(), d.directive.as_deref())).collect();
         assert_eq!(seen, [("amsmath", Some("hard")), ("xcolor", Some("soft"))]);
+    }
+
+
+    /// Intuition: a typo in `depp.rules` matched nothing and said nothing, so every package read as unused.
+    #[test]
+    fn a_rule_that_is_no_pattern_is_said() {
+        let config = DeppConfig { rules: vec!["(unclosed".into()], ..Default::default() };
+        let (found, said) = crate::project::config::warned(|| config.package_of("/t/tex/latex/base/x.sty"));
+        assert_eq!(found, None);
+        assert!(said.iter().any(|w| w.contains("depp.rules `(unclosed` ignored")), "{said:?}");
     }
 }

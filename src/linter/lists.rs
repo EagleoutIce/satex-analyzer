@@ -271,13 +271,16 @@ fn numbered(report: &mut Report) {
             });
         }
         let mut applicability = Applicability::Safe;
+        let mut edits = Some(edits);
+        // keys without the package that reads them would not compile
         if !keys.is_empty() {
             applicability = Applicability::Unsafe;
-            edits.extend(report.edits().ensure_package("enumitem").unwrap_or_default());
+            let load = report.edits().ensure_package("enumitem");
+            edits = edits.zip(load).map(|(edits, load)| [edits, load].concat());
         }
         let how = if keys.is_empty() { String::new() } else { format!(" with enumitem's `{options}`") };
         let fix =
-            Fix::new(format!("use `enumerate`{how} and drop the hand-written labels"), applicability, Some(edits));
+            Fix::new(format!("use `enumerate`{how} and drop the hand-written labels"), applicability, edits);
         report.add_fix(
             list.begin,
             "itemize",

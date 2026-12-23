@@ -24,6 +24,19 @@ const PLACED: [&str; 5] = ["remember picture", "overlay", "current page", "\\tik
 const INSIDE: [&str; 10] =
     ["\\label", "\\ref", "\\pageref", "\\cite", "\\the", "\\value", "\\arabic", "\\today", "\\input", "\\pgfmark"];
 
+/// The labels the last pass's `.aux` files (those `fls` names) define. A picture naming one reads it by
+/// whatever macro it uses (`\cref`, `\autoref`, `\nameref`), which memoize, watching only `\ref` and
+/// `\pageref`, would not see change.
+fn labels(fls: &str, dir: &Path) -> std::collections::HashSet<String> {
+    let aux = fls.lines().filter_map(|l| l.strip_prefix("INPUT ")).filter(|n| n.ends_with(".aux"));
+    let mut names = std::collections::HashSet::new();
+    for text in aux.filter_map(|n| std::fs::read_to_string(dir.join(n)).ok()) {
+        let keys = text.split("\\newlabel{").skip(1).filter_map(|r| r.split_once('}'));
+        names.extend(keys.map(|(key, _)| key.to_string()));
+    }
+    names
+}
+
 /// Names the document defines (`\newcommand{\x}`, `\def\x`): a picture using one may read what its code does not show.
 fn defined(text: &str) -> Vec<String> {
     let mut names = Vec::new();
@@ -55,7 +68,7 @@ fn defined(text: &str) -> Vec<String> {
 
 /// The TikZ pictures of a document that does not load memoize itself, when there are at least `least`
 /// (0: never) and memoize gives each the output it gives typeset in place. That needs no [`PLACED`]
-/// construct, no [`INSIDE`] one or document-defined name in a picture, no `\tikz` command (only
+/// construct, no [`INSIDE`] one, label of the document or document-defined name in a picture, no `\tikz` command (only
 /// environments are judged), and an installed memoize. Files are the main one (`source`, at `main`)
 /// and each other `.tex` file of `dir` that the last pass read (`fls`). With no last pass, None.
 pub fn auto(source: &str, main: &Path, fls: &Path, dir: &Path, least: usize) -> Option<usize> {
@@ -78,8 +91,11 @@ pub fn auto(source: &str, main: &Path, fls: &Path, dir: &Path, least: usize) -> 
     let command =
         all.match_indices("\\tikz").any(|(i, _)| !all[i + 5..].starts_with(|c: char| c.is_ascii_alphabetic()));
     let names = defined(&all);
+    let labels = labels(&read, dir);
     let inside = |b: &&str| {
+        let mut groups = b.split('{').skip(1).filter_map(|g| g.split_once('}'));
         INSIDE.iter().any(|p| b.contains(p))
+            || groups.any(|(group, _)| group.split(',').any(|key| labels.contains(key.trim())))
             || names.iter().any(|n| {
                 b.match_indices(n.as_str())
                     .any(|(i, _)| !b[i + n.len()..].starts_with(|c: char| c.is_ascii_alphabetic()))
@@ -159,6 +175,13 @@ mod tests {
             assert_eq!(auto_in(&doc(body, least), &fls, &dir, least), None, "{body}");
         }
         assert_eq!(auto_in(&doc("\\node{N};", least), &dir.join("none.fls"), &dir, least), None, "no last pass");
+        // a label of the last pass, read by macros memoize does not watch
+        std::fs::write(dir.join("doc.aux"), "\\newlabel{fig:a}{{1}{1}}\n").unwrap();
+        std::fs::write(&fls, "INPUT ./doc.aux\n").unwrap();
+        for body in ["\\node{\\cref{fig:a}};", "\\node{\\autoref*{fig:a}};", "\\node{\\nameref{fig:a}};"] {
+            assert_eq!(auto_in(&doc(body, least), &fls, &dir, least), None, "{body}");
+        }
+        assert_eq!(auto_in(&doc("\\node{N};", least), &fls, &dir, least), Some(least), "labels no picture names");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

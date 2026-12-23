@@ -346,6 +346,8 @@ pub(crate) struct FontWatch {
     /// The same bodies as bare addresses, for the per-character comparison.
     pub(crate) at: [Option<*const u8>; crate::engine::commands::NFSS.len()],
     pub(crate) state: u16,
+    /// The engine's current font at that resolution.
+    pub(crate) font: u16,
     /// `\pickup@font` and `\font@name`.
     pub(crate) pick: Option<(Sym, Sym, Sym)>,
 }

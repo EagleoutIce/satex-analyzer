@@ -723,7 +723,7 @@ impl Machine<'_> {
         let copies = self.copies.split_off(mark.min(self.copies.len()));
         let holes = self.holes.split_off(hole_mark.min(self.holes.len()));
         self.scanner = outer;
-        if global && self.global_defs() >= 0 {
+        if global && self.global_defs_known().is_none_or(|n| n >= 0) {
             self.prefixes.global = true;
         }
         let global = self.prefixes.global;
@@ -818,7 +818,7 @@ impl Machine<'_> {
                 self.unread(h);
             }
         }
-        if global && self.global_defs() >= 0 {
+        if global && self.global_defs_known().is_none_or(|n| n >= 0) {
             self.prefixes.global = true;
         }
         // A `\chardef` constant's value is copied with the meaning (tex.web § 1221).
