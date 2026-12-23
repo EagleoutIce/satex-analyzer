@@ -755,6 +755,14 @@ impl Atoms {
         }
     }
 
+    /// The last character becomes `ch`, its ligature with the one after it (tex.web § 753).
+    fn ligature(&mut self, ch: u32) {
+        match (usize::from(self.len).checked_sub(1).filter(|i| *i < ATOMS), u16::try_from(ch)) {
+            (Some(i), Ok(ch)) if ch < 256 => self.codes[i] = self.codes[i] & 0xff00 | ch,
+            _ => self.len = u8::MAX,
+        }
+    }
+
     fn codes(&self) -> Option<&[u16]> {
         self.codes.get(..usize::from(self.len))
     }

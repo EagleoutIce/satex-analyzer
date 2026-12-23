@@ -823,6 +823,36 @@ fn a_formula_reads_its_parameters_at_its_end() {
     }
 }
 
+/// Intuition: two characters of one family side by side in a formula are text to TeX. `make_ord`
+/// (tex.web §§ 752-753) runs the font's ligature and kerning program on them, so `$fi$` in a roman
+/// family is the fi ligature (5.55557pt in cmr10, where `if` is 6.61115pt) and `ffi` is one glyph.
+/// Bug pinned: satex followed the kern and gave the formula's size up at a ligature. url.sty sets
+/// a URL as a formula, so every `\url` or `\email` with "fi", "ff" or "fl" in a font with ligatures
+/// was a box of unknown width: acmart sets them in libertine, and its title page with `\email{fi}`
+/// forked 475 times and used up `limits.line_steps` (4 forks with `\email{if}`).
+#[test]
+fn letters_of_one_family_form_their_ligature_in_math() {
+    let fonts = "\\catcode`\\$=3 \\catcode`\\^=7 \\font\\x=cmr10 \\textfont0=\\x \\scriptfont0=\\x \\scriptscriptfont0=\\x \
+\\font\\i=cmmi10 \\textfont1=\\i \\scriptfont1=\\i \\scriptscriptfont1=\\i \\font\\s=cmsy10 \\textfont2=\\s \
+\\scriptfont2=\\s \\scriptscriptfont2=\\s \\font\\e=cmex10 \\textfont3=\\e \\scriptfont3=\\e \\scriptscriptfont3=\\e \
+\\mathcode`f=\"0066 \\mathcode`i=\"0069 \\mathcode`l=\"006C \\mathcode`A=\"0041 \\mathcode`V=\"0056\n";
+    // plain `pdftex` with `\fam0`: `\wd0`.
+    for (formula, width) in [
+        ("fi", "5.55557pt"),
+        ("if", "6.61115pt"),
+        ("ffi", "8.33336pt"),
+        ("fl", "5.55557pt"),
+        ("AV", "14.02777pt"),
+        // § 752 looks at the next node only: a penalty between two letters ends their text
+        ("A\\penalty0 V", "15.1389pt"),
+        ("f\\penalty0 i", "6.61115pt"),
+    ] {
+        let source = format!("{PRELUDE}{fonts}\\setbox0\\hbox{{${formula}$}}\\edef\\R{{\\the\\wd0}}\n");
+        let analysis = run(&source, None, Some(Engine::PdfTeX));
+        assert_eq!(body(&analysis, "R"), width, "{formula}");
+    }
+}
+
 /// Relational numbers: a value is a linear form over unknowns that are one value each, so `x - x` is 0
 /// (challenge r6), where intervals keep both arms of every test. Where TeX's arithmetic rounds, wraps
 /// or overflows, or a draw is new, both arms stay. pdftex over 200 draws: `1` arms always, `?` arms both.

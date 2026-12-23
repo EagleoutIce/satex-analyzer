@@ -70,6 +70,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Mode errors.** Commands TeX refuses in the current mode, such as `\accent` in math, are errors.
 - `fix` **Unknown file names.** `\input` of a name built from text the run does not know takes 117 times fewer steps instead of using up the step limit of its line.
 - `fix` **Cairo pictures.** A PDF with a comment in its page object, as Inkscape and cairo write it, has a known size, so an acmart title page with a licence logo forks 44 times less and raises no false "Division by 0".
+- `fix` **Math ligatures.** Letters of one family in a formula form their ligature as in TeX, so a URL or e-mail address with "fi" in an acmart paper has a known width and its title page forks 118 times less.
 - `fix` **Display alignments.** `\halign` after anything else in a display is TeX's "Improper \halign inside $$'s".
 - `fix` **Overfull with microtype.** `overfull-line` reports a word without a breakpoint that is wider than the line under microtype too, by at least the amount it names.
 - `fix` **Error places.** A forgotten `$`, an unclosed `align` and errors in `\input` files show where they start, once. [`4790c53`](https://github.com/EagleoutIce/satex-analyzer/commit/4790c53) [`81a3410`](https://github.com/EagleoutIce/satex-analyzer/commit/81a3410) [`df52c48`](https://github.com/EagleoutIce/satex-analyzer/commit/df52c48) [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26)

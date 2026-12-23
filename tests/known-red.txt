@@ -78,4 +78,3 @@ package_cache::the_backend_loaded_by_begin_document_is_served_from_a_cache
 # audit 2026-12-07 (bisect: same at 4a2c2312, not a regression): `\colorlet{c1}{blue!\pgfmathresult!red}` drops the call at xcolor.sty:122 (`\XC@sdef`, argument-ends-in-unknown x8 via `\XC@c@lcR` at :479), so `fill=c\i` reads 5 args of unknown text in `\pgf@setfillcolor` (pgfcoregraphicstate.code.tex:168) and `\csname pgfsys@color@#4@fill` gives missing-endcsname x15; conditionals lost, file-ended, paths-widened at the \foreach, end not reached. Same root as colorlet_of_an_unknown_pgfmath_result. Doc S/tikzn-doc.
 # 2026-12-08 (cls2): with the one-of fold the xcolor errors are gone and 34 paths reach `\clearpage`; each `\newpage` group end widens its writes (Env::unfold -> widen_in_place, macro hulls), now charged as walks: ends in ~105 s on line-budget-cut at main.tex:18 instead of hanging.
 termination::convergence::tikz_nodes_of_unknown_width
-

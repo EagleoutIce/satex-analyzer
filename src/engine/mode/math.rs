@@ -740,6 +740,7 @@ impl Machine<'_> {
         }
         (n.math_box, n.scripted) = (None, None);
         // tex.web § 1151: a noad is the list's new tail.
+        let before = n.tail[0];
         n.pushed(Last::Node(NOAD));
         // An accent's nucleus is the character alone, an ordinary atom (§§ 1151, 1165).
         let accent = n.accent.take();
@@ -768,17 +769,40 @@ impl Machine<'_> {
         let ord = n.math_class == Some(0);
         match n.math_prev {
             Some(Some((f, pf, left))) => {
-                let text = f == fam && ord && t <= 6 && accent.is_none();
+                use crate::engine::tfm::{CharBox, LigKern};
+                // § 752 looks at the next node only: a penalty or whatsit between the two ends their text.
+                let apart = matches!(before, Last::Penalty(_)) || matches!(before, Last::Node(t) if t != NOAD);
+                let text = f == fam && ord && t <= 6 && accent.is_none() && !apart;
+                let step = if text { m.lig_kern(left, ch, z) } else { None };
+                // tex.web § 753, `=:`: the ligature takes the place of the character before, this
+                // one is gone, and the ligature is looked at again with what follows (`ff` then `i`).
+                // Its box in place of the old one: the list's height and depth stay exact where
+                // it is no lower than what it replaces.
+                if let Some(LigKern::Lig { op: 0, char: lig }) = step {
+                    let fits = |(old, new): &(CharBox, CharBox)| new.height >= old.height && new.depth >= old.depth;
+                    // What may stand between them (a whatsit or nothing) leaves it open.
+                    let next = pf == font && before == Last::Node(NOAD);
+                    let boxes = m.char_box(left, z).zip(m.char_box(lig, z)).filter(|b| next && fits(b));
+                    let Some((old, new)) = boxes else {
+                        *self.natural = None;
+                        return;
+                    };
+                    n.atoms.ligature(lig);
+                    n.along = n.along.reduced_by(Dim::exact(old.width)).extended_by(Dim::exact(new.width));
+                    (n.height, n.depth) = (n.height.max(Dim::exact(new.height)), n.depth.max(Dim::exact(new.depth)));
+                    n.math_prev = Some(Some((fam, font, lig)));
+                    *self.natural = Some(n);
+                    return;
+                }
                 n.along = n.along.extended_by(self.math_italic(pf, left, text));
-                if text {
-                    match m.lig_kern(left, ch, z) {
-                        Some(crate::engine::tfm::LigKern::Kern(k)) => n.along = n.along.extended_by(Dim::exact(k)),
-                        Some(crate::engine::tfm::LigKern::Lig { .. }) => {
-                            *self.natural = None;
-                            return;
-                        }
-                        None => {}
+                match step {
+                    Some(LigKern::Kern(k)) => n.along = n.along.extended_by(Dim::exact(k)),
+                    // The other ligatures keep one or both characters (§ 753): not followed.
+                    Some(LigKern::Lig { .. }) => {
+                        *self.natural = None;
+                        return;
                     }
+                    None => {}
                 }
             }
             Some(None) => n.along = Dim::ANY,
