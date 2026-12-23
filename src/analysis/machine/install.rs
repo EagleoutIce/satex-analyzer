@@ -382,7 +382,7 @@ impl<'a> Machine<'a> {
         if let (Some(directory), None) = (&cache_dir, &rebuilt) {
             crate::util::progress::phase("loading the kernel");
             let mut cached = self.load_format(directory, &source, keys);
-            if cached.is_err() {
+            if cached.is_err() && self.cfg.cache.kernel_build {
                 let target = cache_file(directory, keys[0]);
                 building = crate::caches::format::building(&target);
                 _building = Some(building.lock().unwrap_or_else(|e| e.into_inner()));
@@ -400,9 +400,15 @@ impl<'a> Machine<'a> {
             match cached {
                 Err(reason) => {
                     // Said at every verbosity: a rebuild costs minutes, so the run says why.
-                    let name = source.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-                    rebuilt = Some(reason.clone());
-                    crate::util::progress::step(&format!("building kernel cache from {name}"), &reason, "10 to 20 s");
+                    if self.cfg.cache.kernel_build {
+                        let name = source.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                        crate::util::progress::step(
+                            &format!("building kernel cache from {name}"),
+                            &reason,
+                            "10 to 20 s",
+                        );
+                    }
+                    rebuilt = Some(reason);
                 }
                 Ok((cached, key)) => {
                     let definitions = cached.definitions();
@@ -447,6 +453,14 @@ impl<'a> Machine<'a> {
             }
         }
 
+        if !self.cfg.cache.kernel_build {
+            // A cache that turns up later (a fetched bundle) is a change the run's own caches see.
+            for file in cache_dir.iter().flat_map(|dir| keys.map(|key| cache_file(dir, key))) {
+                crate::project::overlay::probed(&file);
+            }
+            self.without_kernel(&source, rebuilt.unwrap_or_default());
+            return false;
+        }
         let Ok(text) = crate::project::overlay::read_bytes(&source).map(|b| crate::engine::source::decode(&b)) else {
             self.run_without_format();
             return false;
@@ -872,6 +886,18 @@ will look undefined",
         let package = self.out.files.get(self.out.main_file as usize).is_some_and(|f| f.kind.is_package());
         table.at_letter(self.cfg.at_letter || package);
         table
+    }
+
+    /// A kernel neither cached nor built (`cache.kernel_build` off): the run starts from the engine's
+    /// primitives under the table a format hands on, and every other name may have any meaning, as
+    /// the kernel may have defined it. No name is then undefined, so none is reported so.
+    fn without_kernel(&mut self, source: &Path, why: String) {
+        self.wild = Wild::any();
+        *self.catcodes = self.format_catcodes(&[]);
+        let name = source.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let message =
+            format!("{name} is not cached here ({why}) and this run builds none: what its commands do is unknown");
+        self.diagnose(Severity::Unsupported, "kernel-not-cached", Span::default(), message);
     }
 
     /// No format: the run starts from the engine's primitives, as `initex` does. Only a requested

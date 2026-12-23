@@ -1711,11 +1711,6 @@ fn unicode_symbols(analysis: &Analysis) -> std::sync::Arc<HashMap<String, char>>
     settings.engine = Some(crate::project::config::Engine::XeTeX);
     // what the kernel declares, never the machine's load: steps bound it, the clock would cut a cold kernel build short
     settings.limits.seconds = 0;
-    // A bundle (the playground) fetches only the kernels its runs ask for. This XeTeX run would build its kernel
-    // inline, minutes in the browser, so a bundle answers no symbols: they stay unknown, which is sound.
-    if analysis.distribution.bundle.is_some() || cfg!(target_arch = "wasm32") {
-        return std::sync::Arc::default();
-    }
     let text = "\\documentclass{article}\\begin{document}\\end{document}\n";
     crate::caches::document::once(text, &analysis.distribution.roots, &settings, |run| {
         let names = run.interner.names();

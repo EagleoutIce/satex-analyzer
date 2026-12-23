@@ -2,7 +2,7 @@
 // node, the site's wasm and kernel bundle, one small document. A 32-bit fault in src/ passes every native test and
 // stops the analyzer on every document here.
 //   node doc/site/e2e/smoke.mjs target/site        # exit 1 when the analyzer stops or misses the finding
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -14,6 +14,14 @@ const end = (why, lines = []) => {
   console.log(`${why ? 'FAIL' : 'ok  '} wasm smoke ${((performance.now() - t0) / 1000).toFixed(1)} s${why ? `: ${why}` : ''}${lines.map((l) => `\n    ${String(l).slice(0, 300)}`).join('')}`);
   process.exit(why ? 1 : 0);
 };
+const example = (name) => readFileSync(new URL(`../examples/${name}`, import.meta.url));
+const examples = readdirSync(new URL('../examples/', import.meta.url)).filter((n) => n.endsWith('.tex')).sort();
+const enc = (text) => new TextEncoder().encode(text);
+const tail = (run) => run.lines.map((l) => l[1]).filter((l) => l.trim()).slice(-8);
+const seconds = (since) => (performance.now() - since) / 1000;
+// the lint's JSON records, from the engine's stdout lines
+const findings = (run) => { try { const rows = JSON.parse(run.lines.filter((l) => l[0] === 'out').map((l) => l[1]).join('\n')); return Array.isArray(rows) ? rows : []; } catch { return []; } };
+const crashed = (run) => run.status === 'aborted' || run.status === 101;
 try {
   const manifest = JSON.parse(/<script[^>]*\bid="?satex-play\b[^>]*>([^]*?)<\/script>/.exec(read('play/index.html'))[1]);
   const glue = join(site, manifest.js), kernel = manifest.kernels[0];
@@ -22,21 +30,98 @@ try {
   const engine = loadModule('./worker.js')(globalThis.createSatex);
   const up = await engine.init('', manifest, { wasm: new Uint8Array(read(manifest.wasm)), bundle: new Uint8Array(read(kernel.bundle)) });
   if (up.imported.status !== 0) end(`the kernel's caches were not imported (${up.imported.status})`, up.imported.lines.slice(-8).map((l) => l[1]));
-  const text = '\\documentclass{article}\n\\begin{document}\n\\newcommand{\\known}{fine}\\known\n\\satexsmokeundefined\n\\end{document}\n';
-  engine.project('/work', { 'smoke.tex': new TextEncoder().encode(text) });
-  const run = await engine.run([...kernel.args, '--format', 'json', 'lint', '-f', 'smoke.tex']);
-  const out = run.lines.filter((l) => l[0] === 'out').map((l) => l[1]).join('\n'), said = run.lines.map((l) => l[1]).filter((l) => l.trim()).slice(-8);
-  // 101: a panic
-  if (run.status === 'aborted' || run.status === 101) end('the analyzer stopped on a five-line document', said);
-  if (!out.includes('satexsmokeundefined')) end(`the undefined command was not found (exit ${run.status})`, said);
-  // The page's first document: every run it makes (a lint rule's sub-run under another engine among them) finds its
-  // kernel in the bundle. A kernel built inline takes minutes in the browser, and every edit waits on it.
-  const first = 'thesis.tex', t1 = performance.now();
-  const example = (name) => readFileSync(new URL(`../examples/${name}`, import.meta.url));
-  engine.project('/work', { [first]: example(first), 'refs.bib': example('refs.bib') });
-  const lint = await engine.run([...kernel.args, '-vv', '--format', 'json', 'lint', '-f', first]);
-  const built = lint.lines.map((l) => l[1]).filter((l) => /building kernel cache/.test(l));
-  if (built.length) end(`${first} builds a kernel the bundle lacks`, built);
-  if (performance.now() - t1 > 20000) end(`${first} took ${((performance.now() - t1) / 1000).toFixed(0)} s`);
-  end();
+  const lint = (file, extra = ['-vv']) => engine.run([...kernel.args, ...extra, '--format', 'json', 'lint', '-f', file]);
+  const small = '\\documentclass{article}\n\\begin{document}\n\\newcommand{\\known}{fine}\\known\n\\satexsmokeundefined\n\\end{document}\n';
+  const inProject = (files) => engine.project('/work', Object.fromEntries(Object.entries(files).map(([n, d]) => [n, typeof d === 'string' ? enc(d) : d])));
+  // Each case guards one way the analyzer or the page's engine can stop unnoticed. A case returns nothing, or throws
+  // the reason (with `lines`, the engine's last words). All cases run, then the exit code says whether any failed.
+  const cases = [
+    // The analyzer runs at all, finds the one error in a five-line document, and a panic (exit 101) or an abort
+    // (a 32-bit fault that passes every native test) is the first thing to fail here.
+    ['finds the error in a five-line document', async () => {
+      inProject({ 'smoke.tex': small });
+      const run = await lint('smoke.tex', []);
+      if (crashed(run)) throw Object.assign(new Error('the analyzer stopped on a five-line document'), { lines: tail(run) });
+      if (!findings(run).some((f) => f.code === 'undefined-control-sequence')) throw Object.assign(new Error(`the undefined command was not found (exit ${run.status})`), { lines: tail(run) });
+    }],
+    // Every example the site offers lints to an exit 0 or 1, none panics or aborts, none is slow, and none builds a
+    // kernel inline: a kernel the bundle lacks takes minutes in the browser and every edit waits on it.
+    // Pins the commit that made one lint step build a XeTeX kernel in the page.
+    ['every example lints, bounded, with no kernel built inline', async () => {
+      for (const name of examples) {
+        inProject({ [name]: example(name), 'refs.bib': example('refs.bib') });
+        const since = performance.now(), run = await lint(name);
+        const built = run.lines.map((l) => l[1]).filter((l) => /building kernel cache/.test(l));
+        if (built.length) throw Object.assign(new Error(`${name} builds a kernel the bundle lacks`), { lines: built });
+        if (crashed(run) || ![0, 1].includes(run.status)) throw Object.assign(new Error(`${name} ended with ${run.status}`), { lines: tail(run) });
+        if (seconds(since) > 20) throw new Error(`${name} took ${seconds(since).toFixed(0)} s`);
+      }
+    }],
+    // An edit then a relint, as every keystroke does: the same text again is served from the checkpoints, so it is
+    // no slower, and the changed text is analyzed anew with its new finding. A relint that costs a full run stalls typing.
+    ['an edit and a relint: warm is no slower, the edit shows', async () => {
+      const first = 'thesis.tex', text = example(first).toString();
+      inProject({ [first]: text, 'refs.bib': example('refs.bib') });
+      const cold = performance.now(); await lint(first); const coldS = seconds(cold);
+      const warm = performance.now(); const again = await lint(first); const warmS = seconds(warm);
+      if (crashed(again)) throw Object.assign(new Error('the relint stopped'), { lines: tail(again) });
+      if (warmS > coldS * 1.5 + 2) throw new Error(`the relint took ${warmS.toFixed(1)} s after ${coldS.toFixed(1)} s`);
+      inProject({ [first]: text.replace('\\end{document}', '\\satexeditedundefined\n\\end{document}'), 'refs.bib': example('refs.bib') });
+      const edited = await lint(first);
+      if (findings(edited).length <= findings(again).length) throw Object.assign(new Error('the edit was not analyzed'), { lines: tail(edited) });
+    }],
+    // The documents the editor passes through while a user types: nothing at all, a preamble only, and a fatal TeX
+    // error (an unclosed brace, a runaway argument, a missing \end{document}) each end with a verdict, never a stop.
+    ['an empty, a preamble-only and a fatally broken document end cleanly', async () => {
+      const documents = {
+        empty: '',
+        preamble: '\\documentclass{article}\n',
+        runaway: '\\documentclass{article}\n\\begin{document}\n\\newcommand{\\a}[1]{#1}\\a{unclosed\n',
+        fatal: '\\documentclass{article}\n\\begin{document}\n\\usepackage{nonexistentpackagesatex}\n\\end{document}\n\\end{document}\n}\n',
+        endless: '\\def\\a{\\a}\\documentclass{article}\\begin{document}\\a\\end{document}\n',
+      };
+      for (const [name, text] of Object.entries(documents)) {
+        inProject({ [`${name}.tex`]: text });
+        const since = performance.now(), run = await lint(`${name}.tex`, []);
+        if (crashed(run) || ![0, 1, 2].includes(run.status)) throw Object.assign(new Error(`${name} ended with ${run.status}`), { lines: tail(run) });
+        if (seconds(since) > 20) throw new Error(`${name} took ${seconds(since).toFixed(0)} s`);
+      }
+    }],
+    // The Typeset panel's query: it answers a document with paragraphs of text, as rows, in time.
+    ['the typeset query answers', async () => {
+      inProject({ 'typeset.tex': '\\documentclass{article}\n\\begin{document}\nHello typeset smoke.\n\n\\end{document}\n' });
+      const since = performance.now(), run = await engine.run([...kernel.args, '--format', 'json', 'query', 'typeset', '-f', 'typeset.tex']);
+      const rows = findings(run); // the query's rows are JSON records too
+      if (crashed(run) || run.status !== 0 || !rows.some((r) => Object.values(r).some((v) => typeof v === 'string' && v.includes('Hello typeset smoke')))) throw Object.assign(new Error(`typeset gave exit ${run.status} and ${rows.length} rows`), { lines: tail(run) });
+      if (seconds(since) > 20) throw new Error(`typeset took ${seconds(since).toFixed(0)} s`);
+    }],
+    // The editor's own protocol, in the worker's instance that stays alive: initialize, open, hover over a command and
+    // complete a prefix. A message that aborts the instance or comes back empty of replies breaks every editor feature.
+    ['lsp: initialize, open, hover and completion reply', async () => {
+      const send = (method, params, id) => engine.lsp(id === undefined ? { jsonrpc: '2.0', method, params } : { jsonrpc: '2.0', id, method, params });
+      const uri = 'file:///work/lsp.tex', text = '\\documentclass{article}\n\\begin{document}\n\\textbf{x} \\tex\n\\end{document}\n';
+      inProject({ 'lsp.tex': text });
+      engine.reset([...kernel.args], '/work');
+      const since = performance.now();
+      const init = await send('initialize', { processId: null, rootUri: 'file:///work', capabilities: {} }, 1);
+      if (!init.some((m) => m.id === 1 && m.result)) throw new Error('initialize did not reply');
+      await send('initialized', {});
+      await send('textDocument/didOpen', { textDocument: { uri, languageId: 'latex', version: 1, text } });
+      const hover = await send('textDocument/hover', { textDocument: { uri }, position: { line: 2, character: 3 } }, 2);
+      if (!hover.some((m) => m.id === 2)) throw new Error('hover did not reply');
+      const complete = await send('textDocument/completion', { textDocument: { uri }, position: { line: 2, character: 14 } }, 3);
+      const reply = complete.find((m) => m.id === 3);
+      if (!reply || reply.error || !(reply.result?.items ?? reply.result ?? []).some((i) => String(i.label).replace(/^\\/, '') === 'textbf')) throw new Error(`completion of \\tex gave ${JSON.stringify(reply ?? null).slice(0, 200)}`);
+      if (seconds(since) > 30) throw new Error(`the lsp messages took ${seconds(since).toFixed(0)} s`);
+    }],
+  ];
+  const failed = [];
+  for (const [name, fn] of cases) {
+    const since = performance.now();
+    try { await fn(); console.log(`ok   ${seconds(since).toFixed(1).padStart(5)} s  ${name}`); }
+    catch (e) { failed.push(name); console.log(`FAIL ${seconds(since).toFixed(1).padStart(5)} s  ${name}: ${e?.message ?? e}${(e?.lines ?? []).map((l) => `\n    ${String(l).slice(0, 300)}`).join('')}`); }
+  }
+  // The whole table is a fast check, not a test run.
+  if (!failed.length && seconds(t0) > 60) failed.push('the table took over 60 s');
+  end(failed.length ? `${failed.length} of ${cases.length} cases failed` : '');
 } catch (e) { end(String(e?.message ?? e)); }

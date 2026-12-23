@@ -2064,6 +2064,10 @@ area! {
         /// their packages. A machine that runs one build at a time (CI) sets 0.
         #[serde(serialize_with = "user_only")]
         pub keep_versions: usize = 4,
+        /// Build a kernel cache the cache directory lacks. Off: such a run goes on without its kernel,
+        /// which may have defined any name, and ends incomplete. Off in the browser, whose kernels
+        /// come only with its bundles: a build there takes minutes.
+        pub kernel_build: bool = !cfg!(target_os = "emscripten"),
         /// What `satex cache build` prepares, and whether ordinary runs store
         /// the packages they read.
         #[serde(default)]
@@ -3597,7 +3601,9 @@ impl Config {
     pub fn interpretation(&self, local: &dyn Fn(&PathBuf) -> PathBuf, shell_escape: ShellEscape) -> Config {
         let mut settings = self.clone();
         settings.source = None;
-        settings.cache = crate::project::config::Cache::default();
+        // One value on every target, whose defaults differ (`kernel_build`): the browser reads the caches a
+        // native build shipped.
+        settings.cache = crate::project::config::Cache { kernel_build: true, ..Default::default() };
         // Only what changes the interpretation keys a cache: not reports, lints, traces, resource
         // limits, or the configured engine (the engine in effect is keyed above).
         let defaults = crate::project::config::Config::default();
@@ -4487,6 +4493,17 @@ pub fn schema(documented: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: the browser's build defaults `cache.kernel_build` off and reads the kernel and package caches
+    /// a native build shipped, under keys of the interpretation. A `cache` setting in that key made every
+    /// shipped cache miss there.
+    #[test]
+    fn no_cache_setting_keys_the_interpretation() {
+        let key = |c: &Config| serde_json::to_string(&c.interpretation(&|p| p.clone(), Default::default())).unwrap();
+        let mut off = Config::default();
+        (off.cache.kernel_build, off.cache.document) = (false, false);
+        assert_eq!(key(&Config::default()), key(&off));
+    }
 
     /// Intuition: the document cache serves a stored run whenever the key matches, so a setting that
     /// changes the analysis but is left out of the key serves a stale run. The key holds every

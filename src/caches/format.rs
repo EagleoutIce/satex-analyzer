@@ -421,8 +421,8 @@ pub(crate) fn cache_file(dir: &Path, source: &Path, engine: &str, preload: u64, 
     dir.join(format!("{}-{}-{hash:08x}.postcard", family(source, engine), cache_key()))
 }
 
-/// Why a wanted kernel cache is missing: another satex build wrote the others, or this build wrote one under another key.
-/// A rebuild takes minutes, so say which.
+/// Why a wanted kernel cache is missing: another satex build wrote the others of its family (kernel file and engine),
+/// or this build wrote one under another key. A rebuild takes minutes, so say which. Another family's is no candidate.
 fn miss_reason(dir: &Path, wanted: &Path) -> String {
     let none = || "none built yet for this satex build and engine".to_string();
     let Some((family, _, hash)) = wanted.file_name().and_then(|n| n.to_str()).and_then(split_cache_name) else {
@@ -432,8 +432,8 @@ fn miss_reason(dir: &Path, wanted: &Path) -> String {
     for (found, ..) in cache_entries(dir).filter(|(f, ..)| f.starts_with("format-")) {
         match split_cache_name(&found) {
             Some((f, key, h)) if f == family && key == cache_key() => mine += usize::from(h != hash),
-            Some(_) => others += 1,
-            None => {}
+            Some((f, ..)) if f == family => others += 1,
+            _ => {}
         }
     }
     match (mine, others) {
@@ -1591,6 +1591,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("satex-miss-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        // Another engine's kernel is no candidate: it says nothing of this one (the playground's pdfTeX kernel
+        // was reported as another build's when a XeTeX run missed its own).
+        std::fs::write(dir.join(format!("format-xetex-2026-{key}-0123.postcard")), b"").unwrap();
+        let reason = miss_reason(&dir, &dir.join(name(key)));
+        assert!(reason.contains("none built yet"), "{reason}");
         std::fs::write(dir.join(name(&format!("{key}x"))), b"").unwrap();
         let reason = miss_reason(&dir, &dir.join(name(key)));
         assert!(reason.contains("another satex build"), "{reason}");

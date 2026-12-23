@@ -4733,6 +4733,12 @@ impl Wild {
         }
     }
 
+    /// Every name may have any meaning: what a kernel that was not read may have defined.
+    pub(crate) fn any() -> Self {
+        let all = Pattern { prefix: String::new(), suffix: String::new(), digits: false, real: true, meanings: None };
+        Wild(Rc::new(vec![all]))
+    }
+
     pub(crate) fn matches(&self, name: &str) -> bool {
         self.0.iter().any(|p| p.fits(name))
     }

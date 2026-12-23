@@ -370,6 +370,16 @@
           ],
           "x-example": "`keep_versions: 0` on a CI runner drops an older satex's caches at the next prune"
         },
+        "kernel_build": {
+          "default": true,
+          "description": "build a kernel cache the cache folder lacks. Off, such a run goes on with what the kernel defines unknown, and ends incomplete",
+          "type": "boolean",
+          "x-affects": [
+            "speed",
+            "precision"
+          ],
+          "x-example": "off: no run spends 10 to 20 s on `latex.ltx`, as in the browser, whose kernels come with its bundles"
+        },
         "rebuild": {
           "default": false,
           "type": "boolean"

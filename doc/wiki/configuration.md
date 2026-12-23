@@ -107,6 +107,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `cache.index.most_loaded` | `200` | installed packages the background builder prepares, those most loaded first |
 | `cache.index.packages` | `[]` | the packages satex cache build prepares. Empty: the ones runs found slow |
 | `cache.keep_versions` | `4` | kernels of other satex builds that pruning keeps with their packages, the latest used first. Only your own config sets it |
+| `cache.kernel_build` | `true` | build a kernel cache the cache folder lacks. Off, such a run goes on with what the kernel defines unknown, and ends incomplete |
 | `cache.rejoin` | `true` | a build's rerun goes on from a later state of the last run once its own state equals the last run's |
 | `cache.rejoin_apart` | `50000` | the most vertices a rerun's state may hold to rejoin a last run that numbered them otherwise. 0: never |
 | `cache.rejoin_steps` | `524288` | the fewest steps left of the last run for which a run looks for a state to go on from. 0: always look, as the language server and `--watch` do |

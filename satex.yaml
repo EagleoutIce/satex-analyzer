@@ -614,6 +614,9 @@ cache:  # the interpreted kernel and packages kept between runs
   enabled: true  # keep the interpreted kernel and packages between runs. Off, every run starts from scratch
     #! affects: speed
     #! example: off: each run reads `latex.ltx` again, seconds instead of milliseconds
+  kernel_build: true  # build a kernel cache the cache folder lacks. Off, such a run goes on with what the kernel defines unknown, and ends incomplete
+    #! affects: speed, precision
+    #! example: off: no run spends 10 to 20 s on `latex.ltx`, as in the browser, whose kernels come with its bundles
   # dir: ~/.cache/satex     # where caches are kept. Unset: $SATEX_CACHE, else the platform's cache folder. Only your own config sets it
     #! affects: speed
     #! example: `dir: /fast-disk/satex`
