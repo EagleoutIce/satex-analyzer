@@ -49,7 +49,7 @@ $ satex --version
 satex 0.2.10
 https://github.com/EagleoutIce/satex-analyzer
 
-plugins: 48 in 11 kinds
+plugins: 49 in 11 kinds
   provider            3  texlive, miktex, tectonic
   platform            3  linux, macos, windows
   engine              4  tex, pdftex, luatex, xetex
@@ -252,7 +252,7 @@ The `controls` command shows the switches and options a package or class defines
 $ satex query controls -f samples/paper.tex
 tag     name            count  value                     governs  detail    file           
 option  article                11pt                               given a…  paper.tex      @ paper.tex:1:1
-switch  \ifdraft               false                     292                paper.tex      @ paper.tex:3:7
+switch  \ifdraft               false                     8                  paper.tex      @ paper.tex:3:7
 offers  hyperref        169    CJKbookmarks, UKenglish…                     paper.tex      @ paper.tex:6:1
 … 14 more lines omitted
 ```
@@ -263,12 +263,12 @@ offers  hyperref        169    CJKbookmarks, UKenglish…                     pa
 
 ```text
 $ satex query options -f samples/paper.tex --for includegraphics
-key              value                                             default  file          
-actualtext                                                                  graphicx.sty  @ graphicx.sty:134:13
-alt                                                                         graphicx.sty  @ graphicx.sty:133:13
-angle            \Gin@esetsize \@tempswatrue \edef \@tempa {\tok…           graphicx.sty  @ graphicx.sty:58:13
-artifact         \lowercase {\Gin@boolkey {#1}}{artifact}          true     graphicx.sty  @ graphicx.sty:135:13
-bb               \PackageInfo {pdftex.def}{Option `bb' equivalen…           pdftex.def    @ pdftex.def:186:3
+name                     key              value                     default  file          
+\KV@Gin@actualtext       actualtext                                          graphicx.sty  @ graphicx.sty:134:13
+\KV@Gin@alt              alt                                                 graphicx.sty  @ graphicx.sty:133:13
+\KV@Gin@angle            angle            \Gin@esetsize \@tempswa…           graphicx.sty  @ graphicx.sty:58:13
+\KV@Gin@artifact         artifact         \lowercase {\Gin@boolke…  true     graphicx.sty  @ graphicx.sty:135:13
+\KV@Gin@bb               bb               \PackageInfo {pdftex.de…           pdftex.def    @ pdftex.def:186:3
 … 26 more lines omitted
 ```
 
@@ -298,7 +298,7 @@ $ satex query scope -f samples/paper.tex --at 20:1
 tag          name                           usage     does      file                
 macro        \Weird                         \Weird …            paper.tex           @ paper.tex:16:1
 macro        \WeirdMore                     \WeirdM…            paper.tex           @ paper.tex:14:1
-… 10603 more lines omitted
+… 10607 more lines omitted
 ```
 
 </details>
@@ -328,8 +328,8 @@ The kernel and the packages are interpreted once and cached. `satex cache build`
 $ satex cache
 cache ~/.cache/satex
   kernel     pdftex-2025 cached (9.0 MiB), xetex-2025 cached (24.6 MiB)
-  size       2.0 GiB in 945 files, 41 documents · limits.cache_size: 2.0 GiB
-  packages   172 stored, 196.8 MiB
+  size       2.0 GiB in 991 files, 63 documents · limits.cache_size: 2.0 GiB
+  packages   192 stored, 263.7 MiB
 … 2 more lines omitted
 ```
 
@@ -369,6 +369,7 @@ library           every installed name and the run's keys, with their documentat
 scope             the control sequences visible at `--at` for completion                                                
 explain           what each named control sequence means and where it comes from                                        
 controls          everything a switch, option or conditional governs, or without a name the ones in effect              
+feature-model     a package's options and keys as a feature model: types, defaults and what setting each implies, ove…  
 trace             every step: macro expansions, primitives run, changes made (only with `trace: true`, or use `satex …  
 expansions        how often each macro was expanded during the run                                                      
 calls             which control sequences each macro's body invokes                                                     

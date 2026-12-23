@@ -102,7 +102,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `cache.enabled` | `true` | keep the interpreted kernel and packages between runs. Off, every run starts from scratch |
 | `cache.index.auto` | `true` | every run stores the packages it reads, so the next run starts faster |
 | `cache.index.class` | `"article"` | the class the prepared packages are loaded after |
-| `cache.index.common` | `["microtype", "cleveref", "zref-clever", "sa…` |  prepared first while packages is empty, where installed |
+| `cache.index.common` | `["microtype", "cleveref", "zref-clever", "savet…` |  prepared first while packages is empty, where installed |
 | `cache.index.engines` | `[]` | engines to prepare for. Empty: the engine in use. `tex`: the original TeX engine, 8-bit input. `pdftex`: pdfTeX, the default for LaTeX, 8-bit input. `luatex`: LuaTeX, UTF-8 input and Lua. `xetex`: XeTeX, UTF-8 input and system fonts |
 | `cache.index.most_loaded` | `200` | installed packages the background builder prepares, those most loaded first |
 | `cache.index.packages` | `[]` | the packages satex cache build prepares. Empty: the ones runs found slow |
@@ -112,28 +112,6 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `cache.rejoin_apart` | `50000` | the most vertices a rerun's state may hold to rejoin a last run that numbered them otherwise. 0: never |
 | `cache.rejoin_steps` | `524288` | the fewest steps left of the last run for which a run looks for a state to go on from. 0: always look, as the language server and `--watch` do |
 | `cache.tail` | `256` | characters before a package's end where a run may resume from a saved state |
-
-</details>
-
-<details><summary><code>clones</code> what `satex query clones` reads and reports of the code packages share. A command, a brace and a run of text are one token each</summary>
-
-| Setting | Default | What it does |
-| --- | --- | --- |
-| `clones.definers` | `"\\\\(\\w*@)?(\\w*def\|g?let\|futurelet\|(re)?n…` | a regex on the commands that define the name after them. A copy may rename such a name |
-| `clones.family_share` | `0.5` | packages that share at least this part of the larger one are one family |
-| `clones.files` | `["*.sty", "*.cls", "*.def", "*.tex", "*.ldf"…` | globs on the names of the files read. Font definitions (*.fd) are written by tools and left out |
-| `clones.folders` | `["tex"]` | the folders of a TEXMF tree that are read |
-| `clones.ignore` | `["**/latex-dev/**"]` | globs on paths that are not read. TeX Live installs the pre-releases in latex-dev beside the releases |
-| `clones.jobs` | `0` | threads that read and compare. 0 takes half the cores |
-| `clones.max_changed` | `0.3` | the share of a copy's commands and values that may be changed |
-| `clones.min_tokens` | `60` | tokens a copied block or file must hold |
-| `clones.min_variety` | `0.3` | a stretch of 256 tokens is a table of data, no block, when fewer than this share of its windows differ in more than their values |
-| `clones.partners` | `32` | how many files with the same window one file is compared with. The report counts the windows more files share |
-| `clones.rows` | `20` | the most rows each part of the text report shows. --format json lists all |
-| `clones.seed` | `12` | tokens of a window whose hash finds candidates |
-| `clones.similarity` | `0.8` | the share of matching tokens two copies need. Inserted and deleted tokens count against it |
-| `clones.window` | `13` | of this many windows in a row one is kept. Equal runs of seed + window - 1 tokens are always found |
-| `clones.within` | `false` | report copies within one package too |
 
 </details>
 
@@ -171,12 +149,12 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | --- | --- | --- |
 | `conventions.completion.body` | `80` | characters of an undocumented body its hover shows as what the command expands to |
 | `conventions.completion.calls` | `4` | calls of a command its hover shows |
-| `conventions.completion.common` | `["textbf", "emph", "textit", "section", "sub…` | commands authors type most, most first: among equally close names these lead (\textb takes \textbf before \textbackslash) |
+| `conventions.completion.common` | `["textbf", "emph", "textit", "section", "subsec…` | commands authors type most, most first: among equally close names these lead (\textb takes \textbf before \textbackslash) |
 | `conventions.completion.identified` | `400` | installed files whose identification line is read for the list |
 | `conventions.completion.key_depth` | `3` | levels below a key family that are listed, so a subkey is found by any part of its path |
 | `conventions.completion.math_depth` | `2` | expansions a command's body is followed to find math-only material (\over, a \mathchardef), which ranks it first in math |
-| `conventions.completion.math_environments` | `["equation", "align", "gather", "multline", …` | environments whose body is math (starred too): completion ranks math commands first there |
-| `conventions.completion.pick` | `["begin", "end", "usepackage", "documentclas…` | commands whose argument is picked from a list, so completion opens again inside the braces |
+| `conventions.completion.math_environments` | `["equation", "align", "gather", "multline", "fl…` | environments whose body is math (starred too): completion ranks math commands first there |
+| `conventions.completion.pick` | `["begin", "end", "usepackage", "documentclass",…` | commands whose argument is picked from a list, so completion opens again inside the braces |
 | `conventions.completion.shown` | `300` | items one answer lists: commands, and packages, files, labels or citations found by what was typed. The editor asks again as more is typed |
 | `conventions.completion.signatures` | `4` | items, best first, whose signature a probe reads where the listing has none |
 | `conventions.completion.tiers.document` | `0` | the project's own commands |
@@ -194,7 +172,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `conventions.csname.test` | `["ifcsundef", "@ifundefined"]` | testing whether one is undefined |
 | `conventions.csname.use` | `["csuse", "@nameuse"]` | using a control sequence by name |
 | `conventions.csname.xdef` | `["csxdef"]` | defining one by name with \xdef |
-| `conventions.definers` | `["NewDocumentEnvironment", "NewDocumentEnvir…` | commands that define the name written after them, like \newcommand, besides those the runs show (`X end`: also `end` + the name) |
+| `conventions.definers` | `["NewDocumentEnvironment", "NewDocumentEnvironm…` | commands that define the name written after them, like \newcommand, besides those the runs show (`X end`: also `end` + the name) |
 | `conventions.fonts.roman` | `"cmr"` | the kernel's roman family, which a font package replaces |
 | `conventions.fonts.slanted` | `["itdefault", "sldefault"]` | macros naming the shapes LaTeX gives a slanted face |
 | `conventions.internal` | `["@", "^__", "_.*:"]` | names matching these patterns count as internal: hidden in completion, private to lints |
@@ -207,7 +185,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `conventions.math.lexemes` | `400000` | source tokens a file is read for when looking for math delimiters |
 | `conventions.math.near` | `400` | tokens from a formula its delimiter is looked for |
 | `conventions.math.tags` | `["notag", "nonumber", "tag"]` | commands that say whether a display line is numbered |
-| `conventions.quotes.english` | `["english", "american", "USenglish", "canadi…` | babel's names of the languages that quote with `` and '' |
+| `conventions.quotes.english` | `["english", "american", "USenglish", "canadian"…` | babel's names of the languages that quote with `` and '' |
 | `conventions.quotes.languages` | `["babel", "polyglossia"]` | packages that set the language in force |
 | `conventions.quotes.ligature` | `3` | quote characters in a row from which a thin space between them is advised |
 | `conventions.signatures.D` | `"do not use: a primitive's wrapper"` |  |
@@ -215,13 +193,13 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `conventions.signatures.N` | `"one token, usually a control sequence"` |  |
 | `conventions.signatures.T` | `"code run when the test is true"` |  |
 | `conventions.signatures.V` | `"the value of a variable, given by its name"` |  |
-| `conventions.signatures.c` | `"a control sequence name, built as with \\cs…` |  |
+| `conventions.signatures.c` | `"a control sequence name, built as with \\csnam…` |  |
 | `conventions.signatures.e` | `"a token list expanded fully, # kept"` | kept' |
-| `conventions.signatures.f` | `"a token list expanded until the first unexp…` |  |
+| `conventions.signatures.f` | `"a token list expanded until the first unexpand…` |  |
 | `conventions.signatures.n` | `"a braced token list, taken as it is"` |  |
 | `conventions.signatures.o` | `"a token list expanded once"` |  |
 | `conventions.signatures.p` | `"a parameter text, such as #1#2"` |  |
-| `conventions.signatures.v` | `"the value of a variable whose name is built…` |  |
+| `conventions.signatures.v` | `"the value of a variable whose name is built as…` |  |
 | `conventions.signatures.w` | `"an argument read to a delimiter of its own"` |  |
 | `conventions.signatures.x` | `"a token list expanded fully, as \\edef does"` |  |
 | `conventions.tables.numbers` | `2` | numbers a column needs to count as a column of numbers |
@@ -233,7 +211,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `conventions.ties.footnote` | `["\\footnote", "\\footnotemark"]` | footnote commands, which no space may stand in front of either |
 | `conventions.ties.hard` | `["~", "\\nobreakspace"]` | what sets a hard space, so two in a row are reported |
 | `conventions.ties.learned` | `2` | references by number one word must stand before to count as the document's name for their kind |
-| `conventions.ties.naming` | `["\\cref", "\\Cref", "\\crefrange", "\\Crefr…` | references that set the name in front of the number themselves, so no tie goes before them |
+| `conventions.ties.naming` | `["\\cref", "\\Cref", "\\crefrange", "\\Crefrang…` | references that set the name in front of the number themselves, so no tie goes before them |
 | `conventions.ties.unspaced` | `["\\index"]` | commands no space may stand in front of, beside \label |
 | `conventions.units.legacy` | `"SI"` | the older name of quantity, used where only it is defined |
 | `conventions.units.plural` | `3` | digits from which a number before s is a plural such as 1980s, not seconds |
@@ -257,21 +235,21 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `docs.comment_markers` | `["#region", "#endregion", "region", "endregi…` | comment lines starting with one of these are no documentation (editors' fold markers), matched as plain prefixes |
+| `docs.comment_markers` | `["#region", "#endregion", "region", "endregion"…` | comment lines starting with one of these are no documentation (editors' fold markers), matched as plain prefixes |
 | `docs.declaration_environments` | `["Declaration"]` | the environments that declare what the prose after them documents |
 | `docs.declare_environments` | `["declcs"]` | the environments that declare a command by its name without the backslash, its arguments inside |
 | `docs.depth` | `3` | how deep those reads are followed |
 | `docs.describe` | `["DescribeMacro", "DescribeEnv", "cmditem"]` | the commands that announce the documentation of a command or environment, without the backslash |
 | `docs.doc_root` | `"doc"` | the folder of a TDS tree that holds the manuals |
-| `docs.engine_manuals` | `["doc/pdftex/manual", "doc/etex/base", "doc/…` | the folders of the TeX installation that document its primitives, first first |
+| `docs.engine_manuals` | `["doc/pdftex/manual", "doc/etex/base", "doc/pla…` | the folders of the TeX installation that document its primitives, first first |
 | `docs.extensions` | `["dtx", "tex", "satex-docs"]` | the extensions of the files mined |
 | `docs.inline` | `false` | also read the package's own .sty comments for what its commands do. Not supported yet: it changes nothing |
 | `docs.l3doc_environments` | `["function", "variable"]` | the l3doc environments that document a function or variable |
-| `docs.labels` | `["item", "section", "subsection", "subsubsec…` | the headings and list items whose label is one command they document, without the backslash |
+| `docs.labels` | `["item", "section", "subsection", "subsubsectio…` | the headings and list items whose label is one command they document, without the backslash |
 | `docs.ltxdoc_environments` | `["macro"]` | the ltxdoc environments that document a command's code |
-| `docs.option_declarers` | `["DeclareOption", "DeclareBoolOption", "Decl…` | the commands that declare an option in a documented source's code, documented by the comment paragraph above its code block |
+| `docs.option_declarers` | `["DeclareOption", "DeclareBoolOption", "Declare…` | the commands that declare an option in a documented source's code, documented by the comment paragraph above its code block |
 | `docs.option_tables` | `["Option", "Key"]` | the first header cells of tables that document one option or key per row, its prose in the last cell |
-| `docs.reads` | `["\\DocInput", "\\DocInclude", "\\input", "\…` | the commands with which a manual reads another file, so its PDF documents that file too |
+| `docs.reads` | `["\\DocInput", "\\DocInclude", "\\input", "\\in…` | the commands with which a manual reads another file, so its PDF documents that file too |
 | `docs.source_root` | `"source"` | the folder of a TDS tree that holds the documented sources |
 | `docs.usage_blocks` | `["desc"]` | the environments whose body is a verbatim usage line, the prose after them |
 | `docs.usage_environments` | `["command", "environment", "key", "stylekey"]` | the environments whose argument is a command or environment followed by its usage |
@@ -324,7 +302,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `lints.clones.similarity` | `0.85` | share of matching tokens two near-identical blocks need, 1 for values only |
 | `lints.comment-marker.markers` | `["TODO", "FIXME", "XXX", "HACK"]` | words in a comment that get a finding |
 | `lints.early.bibliographies` | `["bibliography", "addbibresource"]` | commands it reads as naming .bib databases |
-| `lints.early.citations` | `["cite", "citep", "citet", "parencite", "tex…` | commands it reads as citing keys |
+| `lints.early.citations` | `["cite", "citep", "citet", "parencite", "textci…` | commands it reads as citing keys |
 | `lints.early.enabled` | `true` | show these findings before the run ends |
 | `lints.early.graphic_extensions` | `["pdf", "png", "jpg", "jpeg", "mps", "eps"]` | extensions it tries for a graphic named without one |
 | `lints.early.graphics` | `["includegraphics"]` | commands it reads as including a graphic file |
@@ -332,10 +310,10 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `lints.early.inputs` | `["input", "include", "subfile"]` | commands the sketch follows into the file they name |
 | `lints.early.labels` | `["label"]` | commands the sketch reads as defining a label |
 | `lints.early.packages` | `["usepackage", "RequirePackage"]` | commands it reads as loading packages |
-| `lints.early.references` | `["ref", "eqref", "pageref", "autoref", "name…` | commands it reads as referring to labels |
-| `lints.early.verbatim` | `["verbatim", "verbatim*", "Verbatim", "lstli…` | environments the sketch reads verbatim |
+| `lints.early.references` | `["ref", "eqref", "pageref", "autoref", "nameref…` | commands it reads as referring to labels |
+| `lints.early.verbatim` | `["verbatim", "verbatim*", "Verbatim", "lstlisti…` | environments the sketch reads verbatim |
 | `lints.ellipsis-dots.center` | `"=+-<>"` | after or before these, an ellipsis should be \cdots, as chktex's CenterDots |
-| `lints.foreign-read.kinds` | `["tex", "ltx", "sty", "cls", "clo", "def", "…` | endings of files that projects share. Only your own config sets them, so a document cannot turn the finding off |
+| `lints.foreign-read.kinds` | `["tex", "ltx", "sty", "cls", "clo", "def", "cfg…` | endings of files that projects share. Only your own config sets them, so a document cannot turn the finding off |
 | `lints.indistinct-colors.apart` | `30.0` | CIELAB distance from which two colors differ for normal vision |
 | `lints.indistinct-colors.below` | `15.0` | CIELAB distance under which two simulated colors look alike |
 | `lints.links.cache_days` | `7` | days an answer is kept in the cache folder before the link is asked again |
@@ -353,8 +331,8 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `lints.low-contrast-color.large_ratio` | `3.0` | the ratio large text needs |
 | `lints.low-contrast-color.ratio` | `4.5` | the contrast ratio text needs |
 | `lints.microtype-available.characters` | `2500` | justified text the body must set before microtype is suggested, about a page |
-| `lints.runnable-write.endings` | `["sh", "bash", "zsh", "fish", "bat", "cmd", …` | file endings without the dot. Only your own config sets them |
-| `lints.runnable-write.names` | `["latexmkrc", ".latexmkrc", "arararc.yaml", …` | whole file names. Only your own config sets them |
+| `lints.runnable-write.endings` | `["sh", "bash", "zsh", "fish", "bat", "cmd", "ps…` | file endings without the dot. Only your own config sets them |
+| `lints.runnable-write.names` | `["latexmkrc", ".latexmkrc", "arararc.yaml", ".a…` | whole file names. Only your own config sets them |
 | `lints.spelled-out-macro.equivalence` | `"glyphs"` | when a typed word is the command's: exact, glyphs, case or letters |
 | `lints.spelled-out-macro.min_length` | `3` | words shorter than this are left alone |
 | `lints.style-prompt.categories` | `["style"]` | rule categories the editor may ask about |
@@ -380,7 +358,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `load.alone` | `"article"` | the class a package analyzed alone is loaded under. The file is read as a document loads it. Empty reads it by itself |
-| `load.build_extensions` | `["aux", "toc", "lof", "lot", "loa", "lol", "…` | endings of files an earlier build left on disk. Read only with build_files on |
+| `load.build_extensions` | `["aux", "toc", "lof", "lot", "loa", "lol", "out…` | endings of files an earlier build left on disk. Read only with build_files on |
 | `load.build_files` | `false` | read the .aux, .toc, .bbl and others an earlier build left. Off, satex works them out itself |
 | `load.classes` | `true` | read the class \documentclass loads. Off, \section and friends look undefined |
 | `load.expect` | `[]` | classes and packages a package or class needs loaded before it, when you analyze that file alone |
@@ -429,6 +407,28 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | --- | --- | --- |
 | `magic.arara` | `true` | read % arara: lines as the build's steps |
 | `magic.prefixes` | `["!TeX", "!BIB"]` | heads of key = value comments, matched ignoring case |
+
+</details>
+
+<details><summary><code>package_clones</code> what `satex query clones` reads and reports of the code packages share. A command, a brace and a run of text are one token each</summary>
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `package_clones.definers` | `"\\\\(\\w*@)?(\\w*def\|g?let\|futurelet\|(re)?new\…` | a regex on the commands that define the name after them. A copy may rename such a name |
+| `package_clones.family_share` | `0.5` | packages that share at least this part of the larger one are one family |
+| `package_clones.files` | `["*.sty", "*.cls", "*.def", "*.tex", "*.ldf", "…` | globs on the names of the files read. Font definitions (*.fd) are written by tools and left out |
+| `package_clones.folders` | `["tex"]` | the folders of a TEXMF tree that are read |
+| `package_clones.ignore` | `["**/latex-dev/**"]` | globs on paths that are not read. TeX Live installs the pre-releases in latex-dev beside the releases |
+| `package_clones.jobs` | `0` | threads that read and compare. 0 takes limits.threads, and half the cores if that is 0 too |
+| `package_clones.max_changed` | `0.3` | the share of a copy's commands and values that may be changed |
+| `package_clones.min_tokens` | `60` | tokens a copied block or file must hold |
+| `package_clones.min_variety` | `0.3` | a stretch of 256 tokens is a table of data, no block, when fewer than this share of its windows differ in more than their values |
+| `package_clones.partners` | `32` | how many files with the same window one file is compared with. The report counts the windows more files share |
+| `package_clones.rows` | `20` | the most rows each part of the text report shows. --format json lists all |
+| `package_clones.seed` | `12` | tokens of a window whose hash finds candidates |
+| `package_clones.similarity` | `0.8` | the share of matching tokens two copies need. Inserted and deleted tokens count against it |
+| `package_clones.window` | `13` | of this many windows in a row one is kept. Equal runs of seed + window - 1 tokens are always found |
+| `package_clones.within` | `false` | report copies within one package too |
 
 </details>
 
@@ -496,9 +496,9 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `profiles.literate.answer` | `"y"` | docstrip's "Overwrite it? [y/n]" |
 | `profiles.literate.interaction` | `"errorstopmode"` | a batch file is run at a terminal |
 | `profiles.package.at_letter` | `true` | @ is a letter, as in every .sty |
-| `profiles.package.lint_off` | `["analysis-imprecision", "unused-label", "mi…` |  rules that do not fit a library: it has no document of its own to build or typeset, it programs in primitives, loads each package its users' macros need, and defines colors for them |
-| `profiles.plain.lint_off` | `["analysis-imprecision", "unused-label", "mi…` | rules that do not fit plain TeX |
-| `profiles.test.lint_off` | `["analysis-imprecision", "preamble-cost", "p…` |  rules that read a test as a hand-built document: it sets sentinels it overwrites before reading, programs in primitives, and l3build, not its preamble, decides how it is built |
+| `profiles.package.lint_off` | `["analysis-imprecision", "unused-label", "micro…` |  rules that do not fit a library: it has no document of its own to build or typeset, it programs in primitives, loads each package its users' macros need, and defines colors for them |
+| `profiles.plain.lint_off` | `["analysis-imprecision", "unused-label", "micro…` | rules that do not fit plain TeX |
+| `profiles.test.lint_off` | `["analysis-imprecision", "preamble-cost", "prim…` |  rules that read a test as a hand-built document: it sets sentinels it overwrites before reading, programs in primitives, and l3build, not its preamble, decides how it is built |
 
 </details>
 
@@ -559,7 +559,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `updates.archives` | `["https://mirrors.ctan.org/install{install}"…` | where a release's files come from, tried in order: a zip or a file:// folder, with {install} and {path} from the record. Only your own config sets it |
+| `updates.archives` | `["https://mirrors.ctan.org/install{install}", "…` | where a release's files come from, tried in order: a zip or a file:// folder, with {install} and {path} from the record. Only your own config sets it |
 | `updates.changes` | `false` | run the newest release of each outdated package and list what it defines differently: commands, environments, options |
 | `updates.fetch` | `false` | ask the index and the archives over HTTPS. Off, only the cache and file:// sources serve. Only your own config sets it |
 | `updates.index` | `"https://ctan.org/json/2.0/pkg/{name}"` | the release record of package {name}, with its version number and date. A file:// path serves a local copy. Only your own config sets it |
@@ -861,7 +861,7 @@ stubs:
 | `limits.checkpoint_meet_steps` | `4194304` | after an edit far from every saved state the old text is run again to save states around it, at most this many steps past the edit. `0` never does |
 | `limits.seconds` | `600` | stops the run, lints after it share the same budget. Building a shared cache (kernel, class, package) is not counted |
 | `limits.degrade_at_percent` | `100` (off) | past that share of `limits.steps`, halves the time-only limits, reported as `precision-degraded` |
-| `limits.threads` | `0` (`min(4, cores)`) | file scans only, the interpreter is one thread |
+| `limits.threads` | `0` (each kind of work picks: 4 for file scans, 8 for reading caches, every core for `satex cache build`) | all parallel work around the interpreter, which is one thread |
 | `limits.build_runs` | `5` | rounds of the build until its auxiliary files (`.aux`, `.toc`, …) stop changing. Past them the build stops and reports `build_runs`. `1` runs once and reads no file an earlier round wrote ([stage 9](how-satex-works.md#9-files-and-repeated-runs)) |
 | `limits.build_widen_after` | `3` | the round after which a file whose lines changed in two rounds in a row is read as the join of both texts |
 | `limits.widen_after` | `3` | passes of a loop followed exactly before values that still change become ranges ([stage 7](how-satex-works.md#7-loops-and-recursion)) |

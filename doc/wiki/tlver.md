@@ -43,7 +43,7 @@ A name a macro defines when it runs is never settled absent: the run did not cal
 An option is "no" only where its package is missing. A package that is present may take any option as a key or through `\DeclareOption*`.
 
 A key the document gives is the macro its family stores it in: `\includegraphics[alt=…]` asks for `\KV@Gin@alt`.
-A key the run lacks is named as its family stores the other keys, so a release that had it answers (fancyvrb's `file_ext`); a name no release defines gives no row.
+A key the run lacks is named as its family stores the other keys, so a release that had it answers (fancyvrb's `file_ext`). A name no release defines gives no row.
 A load option no file declares is a key of the package's option families (biblatex's `pluralothers`).
 A value is the macro the key's code builds from it, such as `\pgfk@/pgfplots/compat/general/1.18/.@cmd` for `compat=1.18`.
 It is "no" only where that code tests for the macro.

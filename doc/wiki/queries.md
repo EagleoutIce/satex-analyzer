@@ -20,6 +20,7 @@ This page is the reference for the queries. A query prints facts one run of the 
 - [scope](#scope): the control sequences visible at `--at` for completion (since 0.2.11)
 - [explain](#explain): what each named control sequence means and where it comes from (since 0.2.11)
 - [controls](#controls): everything a switch, option or conditional governs, or without a name the ones in effect (since 0.2.11)
+- [feature-model](#feature-model): a package's options and keys as a feature model: types, defaults and what setting each implies, overrides or excludes (since 0.2.11)
 
 **[What the run did](#what-the-run-did)**
 
@@ -98,9 +99,9 @@ The token stream the mouth produces under the LaTeX category codes, before anyth
 
 ### options
 
-`--for NAME` lists the keys an environment's or command's optional argument accepts. SaTeX follows what the command's code calls until it reaches a key-setting call (keyval, xkeyval, pgfkeys, l3keys, or a package's own copy such as enumitem's) and lists the keys of the family it used, with their `choices` where the code picks among values. Internal keys (with `@`) are left out. An optional argument that takes no keys (enumerate's label template) is reported as `positional`.
+`--for NAME` lists the keys an environment's or command's optional argument accepts. SaTeX follows what the command's code calls until it reaches a key-setting call (keyval, xkeyval, pgfkeys, l3keys, or a package's own copy such as enumitem's) and lists the keys of the family it used, with their `choices` where the code picks among values. Where the document calls the command with keys, the families its calls looked those keys up in decide, so a setter that dispatches through a scratch macro (`\KOMAoptions`, beamer's `frame`, `\chemsetup`) lists its keys too. Internal keys (with `@`) are left out. An optional argument that takes no keys (enumerate's label template) is reported as `positional`.
 
-This needs call arguments recorded (`record_arguments`). `satex query options` and an `options` entry in a [request](#json-requests) turn that on. So does a `trace` entry.
+This needs call arguments recorded (`record_arguments`). `satex query options`, `controls` and `pgfkeys` and such entries in a [request](#json-requests) turn that on. So does a `trace` entry.
 
 `mybanner` in `samples/mypackage.sty` takes an optional argument but reads it directly (`[plain]`, no keys), so it comes back `positional`:
 
@@ -112,16 +113,16 @@ positional  \mybanner  takes an optional argument (\mybanner[plain]) not read th
 
 ### pgfkeys
 
-Every key defined at the end of the run, whichever system stores it (`dialect`: `pgfkeys`, `l3keys`, or `keyval` for `\define@key`, kvoptions and xkeyval, as `family/key`), and what each does (`initial`, `code`, `code args`, `style`, `is family`, `is choice`, `is if`, l3keys' `choice`). A choice lists its values in `choices` (the values' own rows carry `value_of`), `argument` says when a key needs a value (`required`) or takes none (`forbidden`), `defined` is the line that declared it, `package` the package whose load did, `may` that it was defined on undecided paths only, and `internal` that no key list can set it (a part with `@` or `__`, a handler such as `.unknown`). `--prefix PATH` narrows to one path, e.g. `/tikz/pingu`, `siunitx/round-mode` or `Hyp/`.
+Every key defined at the end of the run, whichever system stores it (`dialect`: `pgfkeys`, `l3keys`, or `keyval` for `\define@key`, kvoptions and xkeyval, as `family/key`), and what each does (`initial`, `code`, `code args`, `style`, `style args` (`.style n args`, where `.append style` leaves a `style`), `is family`, `is choice`, `is if`, `store in`, `estore in`, `forward to`, `link`, `search also`, l3keys' `choice`). `target` names what a handler points at: the macro `.store in` sets, the key `.forward to` and `.link` reach, the paths `.search also` tries. `initial` is the value the key held before the document set it (pgf's `.initial`, l3keys' `.initial:n`, a package's own setting at load). A choice lists its values in `choices` (the values' own rows carry `value_of`), `argument` says when a key needs a value (`required`) or takes none (`forbidden`, also for a kvoptions void option, whose stored `\KVO@VOID@` is no default), `defined` is the line that declared it, `package` the package whose load did, `may` that it was defined on undecided paths only, and `internal` that no key list can set it (a part with `@` or `__`, a handler such as `.unknown`). `--prefix PATH` narrows to one path, e.g. `/tikz/pingu`, `siunitx/round-mode` or `Hyp/`.
 
 ```text
 $ satex query pgfkeys -f samples/keys.tex
-kind       key                       value                     default                   detail    file            
-is family  /demo                     \edef \pgfkeysdefaultpa…                                      keys.tex        @ keys.tex:5:1
-style      /demo/color               \pgfkeysalso {fill=#1, …  red                                 keys.tex        @ keys.tex:5:1
-is if      /demo/draft               \pgfkeys@handle@boolean…  true                                keys.tex        @ keys.tex:5:1
-initial    /demo/family              /demo                                                         keys.tex        @ keys.tex:5:1
-code args  /demo/label               \def \demolabel {#1: #2}                                      keys.tex        @ keys.tex:5:1
+kind         name                      key                       value                     default                   detail    file            
+is family    \pgfk@/demo/.@cmd         /demo                     \edef \pgfkeysdefaultpa…                                      keys.tex        @ keys.tex:5:1
+style        \pgfk@/demo/color/.@cmd   /demo/color               \pgfkeysalso {fill=#1, …  red                                 keys.tex        @ keys.tex:5:1
+is if        \pgfk@/demo/draft/.@cmd   /demo/draft               \pgfkeys@handle@boolean…  true                                keys.tex        @ keys.tex:5:1
+initial      \pgfk@/demo/family        /demo/family              /demo                                                         keys.tex        @ keys.tex:5:1
+code args    \pgfk@/demo/label/.@cmd   /demo/label               \def \demolabel {#1: #2}                                      keys.tex        @ keys.tex:5:1
 … 2083 more lines omitted
 ```
 
@@ -132,6 +133,25 @@ The names the installed packages define, read off their text, each with the file
 ### library
 
 Every name a document or a package author writes that the installation defines (no `@` internals, no expl3 `__` privates), and the run's pgfkeys and l3keys, each with its kind (`command`, `environment`, `key`), the files that define it and what its package's documentation says: the first sentence (`text`), the usage line (`usage`) and the manual (`link`). The first file is the one to load, or the one the run itself read the name from: the kernel's `\textbf`, the class's `\section`. The site's [library search](https://eagleoutice.github.io/satex-analyzer/search/) ranks these rows as you type.
+
+### feature-model
+
+A package's options and keys as a feature model. `satex query feature-model PKG…` covers each named package, and without a name the packages the document loads (a `.sty` or `.cls` analyzed alone covers itself). Features are `\DeclareOption`s, keyval, kvoptions and xkeyval keys, pgfkeys and l3keys, each with its `type` (`flag`, `bool`, `choice`, `value`, `style`) and default. A choice's values stand under it as alternatives. A default is what the package stored for the key. It is `unknown` where the stored default is code SaTeX cannot read as a value.
+
+SaTeX sets each feature alone, from the state at `\begin{document}`, with an unknown value where it takes one, and records what the code read and wrote. A feature `implies` the features whose code it ran or whose value it stored. `applies` gives the value it gave them, so `a5paper` shows `paper=a5`. Two features `override` each other when they write the same state to different values. Features that each write one name to a value of their own form a `group`, named by what they write, with the other members as `alternatives`: article's `10pt`, `11pt` and `12pt` (`\@ptsize`) or amsart's `leqno` and `reqno` (`\iftagsleft@`). The document may give several, and one holds: the last that runs. `\ProcessOptions` runs options in the order the package declared them, `\ProcessOptions*` and key setters in the order given. Names defined over and over (`\reserved@a`, `\@gtempa`) are scratch and tie no features. One `excludes` another when setting both raises an error that neither raises alone. `sets` names the switches it sets, `loads` the packages it asks for. `effects` says how sure this is: `exact`, `may` where the run passed unknown values, and `unknown` where it was cut short or met code it could not follow.
+
+`initial` is true for the options the package's own `\ExecuteOptions` runs before the document's. `usage` is `load` for a key that may only be set while its package loads (l3keys' `.usage = load`): set later it raises an error, so its effects are those of the code it had at load. A `\DeclareOption{x}` beside a key `x` is one feature, the one the load ran. `governs` names what the package defines in the arm of a switch the feature sets, and `loads` adds the packages that arm loads: a `draft` option that sets `\ifpkg@draft` governs the code between `\ifpkg@draft` and its `\else` or `\fi` in the package's file. Only the arm the document's load took defined anything the run saw.
+
+`value` is the state a feature writes as the document leaves it, `?` where paths differ. `applied` lists the places the document set the feature. `may` is true when the feature is not defined on every path.
+
+`--format uvl` writes the model in the [Universal Variability Language](https://universal-variability-language.github.io/), and `--format dot` as a Graphviz graph. Constraints that only may hold are UVL comments and dashed edges, so are overrides and groups: a configurator may select both, the later one wins.
+
+```text
+$ satex query feature-model -f samples/mypackage.sty --format uvl
+features
+    document
+        optional
+```
 
 ## What the run did
 
@@ -646,12 +666,12 @@ The scratch document is the root's preamble as written, the body definitions the
 
 # Controls
 
-`satex query controls NAME…` shows what a switch, package option or conditional governs. With several names, the `for` column says which. Without a name it lists the switches in effect, the options each load passed (`given at load`: a later `\KOMAoptions` or `\hypersetup` can change them) and the options each package offers (`--all` includes the kernel's and packages'). That analyzes the document's own switches as undecided and is slower. The kernel's and the packages' switches keep their values.
+`satex query controls NAME…` shows what a switch, package option or conditional governs. With several names, the `for` column says which. It shows what stands in the project's files (`--all` adds the kernel's and packages' code). Without a name it lists the switches in effect, the options each load passed (`given at load`), the options a setter called later changes (`set later`, as `\KOMAoptions{paper=letter}` does, with the call in `by`) and the options each package offers, `(default)` on those its `\ExecuteOptions` runs (`--all` includes the kernel's and packages'). That analyzes the document's own switches as undecided and is slower. The kernel's and the packages' switches keep their values.
 
 ```text
 $ satex query controls my@draft my@wide -f samples/mypackage.sty
 tag     name         for       means                     value  governs  detail    file           
-switch  \ifmy@draft  my@draft                            false  6                  mypackage.sty  @ mypackage.sty:6:7
+switch  \ifmy@draft  my@draft                            false  4                  mypackage.sty  @ mypackage.sty:6:7
 switch  \ifmy@wide   my@wide                             false  0                  mypackage.sty  @ mypackage.sty:7:7
 use     \newcommand  my@draft  \ifmy@draft, the switch…                  \ifmy@d…  mypackage.sty  @ mypackage.sty:29:3
 macro   \mymode      my@draft  \ifmy@draft, the switch…                  \ifmy@d…  mypackage.sty  @ mypackage.sty:29:15
@@ -672,6 +692,7 @@ macro   \mymode      my@draft  \ifmy@draft, the switch…                  \ifmy
   * `options`: `name` (required).
   * `explain`: `names` (array), `all` (bool), `at` (a place as in [Locations](#locations)). Its answer also holds `hints`, the notes the CLI prints as a footer.
   * `controls`: `names` (array), `all` (bool).
+  * `feature-model`: `names` (array).
   * `scope`: `all` (bool), `lean` (bool). Every name in force at the document's end, as `satex query scope` lists them. `lean` gives the short form completion uses.
   * `slice`: `names` (array), `at` (a range as for `--at`), `forward` (bool). One of `names` and `at` is required.
   * `providers`: `names` (array). For each name, the installed package or class that defines it while loading the fewest files.

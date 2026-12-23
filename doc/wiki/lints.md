@@ -806,7 +806,7 @@ Fix by deleting the first definition, or by checking which one was meant.
 
 Asks the host of each link the document and its cited entries give, and the DOI resolver of each DOI. A link is dead where the host answers 404 or 410, or no such host exists. A DOI is dead where the resolver does not know it. A link that gives no answer in time, or one that says nothing of it (403, 503), is a note.
 
-Off unless `lints.links.network` is on in the user's own config: a project's config cannot turn it on. Answers are kept for `lints.links.cache_days`. `satex lint` waits `lints.links.wait` seconds for them in all, an editor shows them at its next lint. `concurrency` and `host-interval-ms` bound the requests.
+Off unless `lints.links.network` is on in the user's own config: a project's config cannot turn it on. Answers are kept for `lints.links.cache_days`. `satex lint` waits `lints.links.wait` seconds for them in all, an editor shows them at its next lint. `concurrency` and `host_interval_ms` bound the requests.
 
 ### delimiter-not-followed
 
@@ -1193,7 +1193,7 @@ See [The TeXbook, chapter 5](https://ctan.org/pkg/texbook).
 
 **hand-set number and unit**
 
-`2ms` sets the number and the unit as one word, so the line may break between them and the unit is italic in math. The [SI brochure](https://www.bipm.org/en/publications/si-brochure) (9th ed., § 5.4.3) asks for a non-breaking space and an upright unit, and [siunitx](https://ctan.org/pkg/siunitx) does both.
+`2ms` sets the number and the unit as one word, so the line may break between them and the unit is italic in math. The [SI brochure](https://www.bipm.org/en/publications/si-brochure) (9th ed., [§ 5.4.3](https://www.bipm.org/en/publications/si-brochure)) asks for a non-breaking space and an upright unit, and [siunitx](https://ctan.org/pkg/siunitx) does both.
 
 The rule reads what the run typeset: a digit run followed by letters with no space token between them, where the unit is an SI symbol and the document set it itself. A single italic letter in a formula (`$2N$`) is a variable.
 
@@ -2198,7 +2198,7 @@ See [chktex 26](https://www.nongnu.org/chktex/), [tex.web § 1043](https://githu
 
 A name the document keeps in one place, `\newcommand\model{TinyNet}` or a glossary entry `name={cellR}`, should be written through it everywhere. A copy typed out by hand stays behind when the name changes, and a glossary misses the use.
 
-The rule reads the characters the run set. A word whose characters come from the replacement text of one of the document's own macros is that macro's word, when the macro sets that one word and nothing else. The same word typed in the document's prose is reported, once per place, when it looks like a name (`TinyNet`, `cellR`, `CI`): an everyday word a macro holds (`main`) is not. "The same" is a level of the one equivalence ladder every comparison of text uses (`lints.spelled-out-macro.equivalence`): `exact`, `glyphs` (the default: a ligature is its letters, any spaces one space), `case` or `letters`. Words shorter than `min-length` (3) are left alone.
+The rule reads the characters the run set. A word whose characters come from the replacement text of one of the document's own macros is that macro's word, when the macro sets that one word and nothing else. The same word typed in the document's prose is reported, once per place, when it looks like a name (`TinyNet`, `cellR`, `CI`): an everyday word a macro holds (`main`) is not. "The same" is a level of the one equivalence ladder every comparison of text uses (`lints.spelled-out-macro.equivalence`): `exact`, `glyphs` (the default: a ligature is its letters, any spaces one space), `case` or `letters`. Words shorter than `min_length` (3) are left alone.
 
 Fix by writing the command there: `\model{}` or `\gls{cellr}`. It is unsafe: the command may set more than its word in another context.
 
@@ -2596,7 +2596,7 @@ See [chktex 21](https://www.nongnu.org/chktex/), [The TeXbook, chapter 9](https:
 
 **unit repeated in every cell**
 
-A unit repeated in every cell of a column says the same thing on each line and pushes the numbers out of alignment. The [SI brochure](https://www.bipm.org/en/publications/si-brochure) (9th ed., § 5.4.1) heads such a column with the quantity and its unit, as `Time / ms`. With [siunitx](https://ctan.org/pkg/siunitx), `{Time / \unit{ms}}` over an `S` column of bare numbers.
+A unit repeated in every cell of a column says the same thing on each line and pushes the numbers out of alignment. The [SI brochure](https://www.bipm.org/en/publications/si-brochure) (9th ed., [§ 5.4.1](https://www.bipm.org/en/publications/si-brochure)) heads such a column with the quantity and its unit, as `Time / ms`. With [siunitx](https://ctan.org/pkg/siunitx), `{Time / \unit{ms}}` over an `S` column of bare numbers.
 
 See [SI brochure § 5.4.1](https://www.bipm.org/en/publications/si-brochure), [siunitx § \unit](https://ctan.org/pkg/siunitx).
 
