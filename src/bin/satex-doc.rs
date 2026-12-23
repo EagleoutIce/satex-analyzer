@@ -2339,7 +2339,7 @@ fn enum_list(variants: &[&str]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{label, linkify_citations, pick, stamp_of, without_cache_state};
+    use super::{Command, label, linkify_citations, own_cache, pick, stamp_of, without_cache_state};
 
     /// Intuition: a label is program output in Mermaid syntax, where `"` ends it, `#` starts an entity and
     /// `\n` breaks a line (`\newcount` would lose its first letters). A pattern matching nothing fails the
