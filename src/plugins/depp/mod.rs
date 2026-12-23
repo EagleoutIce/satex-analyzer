@@ -290,7 +290,6 @@ mod tests {
         assert_eq!(seen, [("amsmath", Some("hard")), ("xcolor", Some("soft"))]);
     }
 
-
     /// Intuition: a typo in `depp.rules` matched nothing and said nothing, so every package read as unused.
     #[test]
     fn a_rule_that_is_no_pattern_is_said() {

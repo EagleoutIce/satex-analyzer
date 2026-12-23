@@ -46,7 +46,7 @@ test("an answer for a caret or example that is gone is dropped", () => {
 test("failures that stop an update are said, and a failed load is not kept", () => {
   assert.match(src, /configKeys = null; toast\(/, 'the schema is asked again after a failed load');
   assert.match(src, /That setting was not applied/);
-  assert.match(body('async function siteOpen('), /try \{ await typedTools\(p\); \} finally \{ if \(wait\) toast\.off\(note\); \}/);
+  assert.match(body('async function siteOpen('), /try \{ await typedTools\(spot\.now\(\)\); \} finally \{ if \(wait\) toast\.off\(note\); \}/);
 });
 
 test("a click on the page under the boot card is applied once the card is gone", () => {

@@ -589,3 +589,32 @@ fn a_font_loaded_on_one_arm_keeps_the_others_loaded() {
     }
     assert_eq!(crate::support::presence(&analysis, "changed"), "?", "either font may have it");
 }
+
+/// Intuition: XeTeX reads a token list between two characters of different classes, so what xeCJK does there
+/// (fonts, glue, groups) is part of the run. Pins which lists are read, and in which order: between two
+/// characters, at both ends of a run, across an expansion, `\char`, a `\chardef` name and an ignored character,
+/// and again for a character that `\futurelet` in the list gave back. Each used to be skipped in silence.
+#[test]
+fn xetex_reads_the_lists_between_character_classes() {
+    if !installed() {
+        return;
+    }
+    const SETUP: &str = r"\def\log#1{\xdef\out{\out#1,}}\def\out{}\XeTeXinterchartokenstate=1
+        \XeTeXcharclass`\a=1 \XeTeXcharclass`\b=2 \XeTeXcharclass`\i=4096 \chardef\cb=`\b \def\e{}\def\mb{b}
+        \XeTeXinterchartoks 0 1 {\log{01}}\XeTeXinterchartoks 1 0 {\log{10}}\XeTeXinterchartoks 1 2 {\log{12}}
+        \XeTeXinterchartoks 2 2 {\log{22}}\XeTeXinterchartoks 4095 1 {\log{B1}}\XeTeXinterchartoks 4095 2 {\log{B2}}
+        \XeTeXinterchartoks 1 4095 {\log{1B}}\XeTeXinterchartoks 2 4095 {\log{2B}}";
+    let bodies = [
+        r"xabx", r"ab a", r"bb", r"a{b}", r"a\relax b", r"a\mb", r"a\e b", r"a\cb", r"a\char`\b a", r"aib", r"ai", r"ia",
+        r"a\count1=1 b", r"a\kern1ptb", r"a\noexpand\e b", r"a\hbox{b}a",
+        r"\XeTeXinterchartokenstate=0 ab\XeTeXinterchartokenstate=1 ab",
+        r"\XeTeXinterchartoks 1 2 {\log{P}\futurelet\x\e}ab", r"\XeTeXinterchartoks 1 2 {\log{Z}z}ab",
+        r"\XeTeXinterchartoks 1 2 {}ab", r"\XeTeXinterchartoks 1 2 {\def\y##1{\log{Y}}\y}abb",
+    ];
+    for body in bodies {
+        let source = format!(r"{SETUP}\setbox0\hbox{{{body}}}");
+        // What the installed XeTeX leaves in `\out`; skipped without it.
+        let Some(truth) = crate::support::engine_out("xetex", &source) else { return };
+        assert_eq!(out_in(Engine::XeTeX, &source), truth, "{body}");
+    }
+}

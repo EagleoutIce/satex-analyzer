@@ -475,8 +475,9 @@ fn run() -> Result<(), String> {
     }
     cli.command = cli.command.take().map(|c| c.folded(cli.format));
     cli.set = every_set(std::env::args().skip(1), std::mem::take(&mut cli.set));
-    // `satex compile DOCUMENT`: the document as `-f` names it
-    if let Some(Command::Compile { document: Some(doc), .. }) = &cli.command {
+    // `satex lint DOCUMENT` and `satex compile DOCUMENT`: the document as `-f` names it
+    if let Some(Command::Compile { document: Some(doc), .. } | Command::Lint { document: Some(doc), .. }) = &cli.command
+    {
         if let Some(f) = cli.file.as_ref().filter(|f| *f != doc) {
             return Err(format!("two documents: -f {} and {}", f.display(), doc.display()));
         }
@@ -498,6 +499,13 @@ fn run() -> Result<(), String> {
     if let Some(Command::Query { name: Some(name), list: false, request: None, text, prefix, for_, .. }) = &cli.command
     {
         satex::cli::query::known(name, text.is_some(), prefix.is_some(), for_.as_deref())?;
+    }
+    // a query's words are names: a file among them would be passed over (`clones` compares folders)
+    if let Some(Command::Query { name, args, .. }) = &cli.command
+        && name.as_deref() != Some("clones")
+        && let Some(file) = args.iter().find(|a| names_an_input(Path::new(a)))
+    {
+        return Err(format!("`{file}` is a file or folder: name it with -f {file}"));
     }
     if let Some(Command::Completions { shell, target }) = &cli.command {
         return completions(shell, target.as_deref());
@@ -566,6 +574,9 @@ fn run() -> Result<(), String> {
     {
         let (cfg, _) = configure_at(&cli, Some(file.as_path()), None)?;
         if let Some(package) = satex::project::archive::open(&file, &cfg)? {
+            if !file.is_dir() && matches!(cli.command, Some(Command::Lint { fix: true, .. })) {
+                return Err(format!("{}: --fix does not write into an archive. Unpack it first", file.display()));
+            }
             cli.set.extend(satex::project::archive::settings(&package));
             let every = matches!(cli.command, Some(Command::Lint { .. }));
             let roots = package.roots.into_iter().take(if every { usize::MAX } else { 1 }).collect();
@@ -602,6 +613,16 @@ fn run() -> Result<(), String> {
     run_on(&mut cli, None, smallest, piped, false)
 }
 
+/// Whether a word of the command line is a file or folder meant as the input: one spelled as a path or as
+/// a TeX file or archive. A switch or command name that happens to name a folder is not.
+fn names_an_input(path: &Path) -> bool {
+    let spelled = path.components().count() > 1
+        || path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            ["tex", "sty", "cls", "dtx", "ins", "zip", "tar", "gz", "tgz", "xz", "txz", "bz2", "tbz2"].contains(&e)
+        });
+    spelled && path.exists()
+}
+
 /// The command on each of `roots`: one root runs as `-f` would name it.
 fn run_roots(cli: &mut Cli, roots: Vec<PathBuf>, explaining: bool) -> Result<(), String> {
     if roots.len() < 2 {
@@ -627,7 +648,6 @@ fn run_roots(cli: &mut Cli, roots: Vec<PathBuf>, explaining: bool) -> Result<(),
     }
 }
 
-/// One run of the command on `file`, on what `cli` names, or on the `piped` text.
 /// The document an input file `path` is read through: none for a document, a literate source
 /// (`.dtx`, `.ins`), or a file no project document names.
 fn root_of_input(cli: &Cli, path: &std::path::Path, text: &str) -> Option<PathBuf> {
@@ -684,6 +704,7 @@ fn with_part(text: &str, root: &Path, part: &Path) -> Option<String> {
     (!list.split(',').any(|p| p.trim() == name)).then(|| format!("{}{name},{}", &text[..at], &text[at..]))
 }
 
+/// One run of the command on `file`, on what `cli` names, or on the `piped` text.
 /// `alone`: `file` is analyzed as it is, never through a root that names it.
 fn run_on(
     cli: &mut Cli,

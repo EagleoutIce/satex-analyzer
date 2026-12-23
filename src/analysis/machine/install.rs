@@ -524,15 +524,9 @@ impl<'a> Machine<'a> {
         // define nothing and only `\input` the files that do.
         let reached = match dumped {
             true => lines,
-            false => self
-                .out
-                .facts
-                .defs
-                .iter()
-                .filter(|def| def.span.file == id)
-                .map(|def| def.span.line)
-                .max()
-                .unwrap_or(0),
+            false => {
+                self.out.facts.defs.iter().filter(|def| def.span.file == id).map(|def| def.span.line).max().unwrap_or(0)
+            }
         };
         // latex.ltx's own loops set the codes it dumps: `^^@` 15, `^^L` and 1-31 active on
         // pdfTeX, the bytes 128-255 too, which utf8.def reads characters from.

@@ -188,3 +188,27 @@ fn a_plain_file_is_no_package_input() {
     let cfg = config(&dir);
     assert!(open(&dir, "demo.dtx", DTX.as_bytes(), &cfg).unwrap().is_none());
 }
+
+/// `satex lint pkg.zip` needs no `-f`. A query's words are names, so a package among them must be told to
+/// go to `-f`: passed over, the query would answer about the folder it was run in.
+#[test]
+fn the_command_line_takes_an_archive_by_name() {
+    let dir = scratch("cli");
+    std::fs::write(dir.join("demo.zip"), zip(&files())).unwrap();
+    let run = |args: &[&str]| {
+        let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (_, said) = run(&["query", "compat", "demo.zip"]);
+    assert!(said.contains("name it with -f demo.zip"), "{said}");
+    let (_, said) = run(&["lint", "--fix", "demo.zip"]);
+    assert!(said.contains("does not write into an archive"), "{said}");
+}
+
+#[test]
+fn zz_tmp_schema() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let documented = std::fs::read_to_string(root.join("satex.yaml")).unwrap();
+    let text = serde_json::to_string_pretty(&satex::project::config::schema(&documented)).unwrap() + "\n";
+    std::fs::write(root.join("satex.schema.json"), text).unwrap();
+}

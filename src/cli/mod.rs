@@ -134,6 +134,9 @@ pub enum Command {
     // One listing instead of the findings, or one way to fix: a flag another one overrides is refused.
     #[command(group(clap::ArgGroup::new("listing")), group(clap::ArgGroup::new("fixing")))]
     Lint {
+        /// The document or package to lint, as `-f` names it: also a folder or an archive of a package.
+        #[arg(value_name = "DOCUMENT")]
+        document: Option<std::path::PathBuf>,
         /// Filter expression, for example `severity=warning and code~^unused`.
         #[arg(long, value_name = "EXPR", help_heading = "Selection")]
         filter: Option<String>,

@@ -61,9 +61,10 @@ impl Machine<'_> {
         }
         // The character a list was put before begins no run again: its list is still on top, read out.
         let marker = self.engine_sym(RUN_CHAR);
-        let backed_up = self.input.last().is_some_and(|f| {
-            read_out(f) && matches!(f, Frame::Tokens { expanding: Some(s), .. } if *s == marker)
-        });
+        let backed_up = self
+            .input
+            .last()
+            .is_some_and(|f| read_out(f) && matches!(f, Frame::Tokens { expanding: Some(s), .. } if *s == marker));
         let known = c < u32::from(crate::engine::tex::UNKNOWN_HEX_OTHER);
         let class = known.then(|| self.engine_slot_int("charclass.", &format!("charclass.{c}"))).flatten();
         if class == Some(IGNORED) {
@@ -81,7 +82,11 @@ impl Machine<'_> {
                 let c = match (token.tok, char::from_u32(c)) {
                     (Tok::Chr(..), _) | (_, None) => token,
                     (_, Some(c)) => {
-                        let cat = if self.category_of(token) == Some(Catcode::Letter) { Catcode::Letter } else { Catcode::Other };
+                        let cat = if self.category_of(token) == Some(Catcode::Letter) {
+                            Catcode::Letter
+                        } else {
+                            Catcode::Other
+                        };
                         Token::new(Tok::Chr(c, cat), token.span)
                     }
                 };
@@ -116,7 +121,11 @@ impl Machine<'_> {
         match list {
             Some(list) if list.is_empty() => false,
             Some(list) if state.is_some() && ignored.is_some() => {
-                if noexpanded { self.unread_noexpanded(token) } else { self.unread(token) }
+                if noexpanded {
+                    self.unread_noexpanded(token)
+                } else {
+                    self.unread(token)
+                }
                 self.push_inter_char(list, token.span);
                 true
             }

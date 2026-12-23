@@ -279,8 +279,7 @@ fn numbered(report: &mut Report) {
             edits = edits.zip(load).map(|(edits, load)| [edits, load].concat());
         }
         let how = if keys.is_empty() { String::new() } else { format!(" with enumitem's `{options}`") };
-        let fix =
-            Fix::new(format!("use `enumerate`{how} and drop the hand-written labels"), applicability, edits);
+        let fix = Fix::new(format!("use `enumerate`{how} and drop the hand-written labels"), applicability, edits);
         report.add_fix(
             list.begin,
             "itemize",

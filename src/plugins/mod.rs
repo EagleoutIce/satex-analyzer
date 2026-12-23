@@ -96,7 +96,9 @@ impl Kernel {
             return Some(Kernel::Context);
         }
         // AMS-TeX is loaded by `\input amstex`, also in a file that opens with `\documentstyle{amsppt}`, which no LaTeX does.
-        if code_words(source).iter().any(|&(w, rest)| w == "input" && input_name(rest).trim_end_matches(".tex") == "amstex")
+        if code_words(source)
+            .iter()
+            .any(|&(w, rest)| w == "input" && input_name(rest).trim_end_matches(".tex") == "amstex")
         {
             return Some(Kernel::Amstex);
         }
@@ -624,7 +626,8 @@ mod kernel_tests {
             "\\global\\let\\byebye = \\end\n",
             "\\input plain.tex\n",
         ];
-        let amstex = ["\\input amstex\n\\documentstyle{amsppt}\n\\document\n\\enddocument\n", "\\input amstex.tex\n\\end"];
+        let amstex =
+            ["\\input amstex\n\\documentstyle{amsppt}\n\\document\n\\enddocument\n", "\\input amstex.tex\n\\end"];
         let latex = ["\\documentclass{article}\n\\begin{document}\\bye\\end{document}\n", "\\begin {document}\\end\n"];
         let none = [
             "\\section{A}\n% end with \\bye\n",
@@ -634,7 +637,12 @@ mod kernel_tests {
             "\\begin{itemize}\\item A\\end {itemize}\n",
         ];
         for lead in ["", "% a comment\n", "\n\n", "Grüße.\n"] {
-            for (texts, kernel) in [(&plain[..], Some(Kernel::Plain)), (&amstex, Some(Kernel::Amstex)), (&latex, Some(Kernel::Latex)), (&none, None)] {
+            for (texts, kernel) in [
+                (&plain[..], Some(Kernel::Plain)),
+                (&amstex, Some(Kernel::Amstex)),
+                (&latex, Some(Kernel::Latex)),
+                (&none, None),
+            ] {
                 for s in texts {
                     assert_eq!(Kernel::detect(&format!("{lead}{s}")), kernel, "{lead:?}{s:?}");
                 }

@@ -4995,7 +4995,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-
     /// Intuition: a typo in `conventions.internal` made no name internal and said nothing.
     #[test]
     fn an_internal_pattern_that_is_none_is_said() {

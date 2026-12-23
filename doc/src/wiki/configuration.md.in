@@ -153,9 +153,9 @@ A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) list
 
 ## Packages as shipped
 
-`satex -f PKG lint` takes a package as CTAN or GitHub ships it: a folder, a `.zip`, a `.tar` (plain, `.gz`, `.xz` or `.bz2`) or a single `.dtx`, `.ins`, `.sty` or `.cls`. The kind comes from the first bytes, not the name. An archive is unpacked once, into a folder named by its SHA-256 under the cache folder, and later runs reuse it. An entry with an absolute path, a `..` or a drive refuses the whole archive, and links are never made.
+`satex lint PKG` (or `-f PKG` with any command) takes a package as CTAN or GitHub ships it: a folder, a `.zip`, a `.tar` (plain, `.gz`, `.xz` or `.bz2`) or a single `.dtx`, `.ins`, `.sty` or `.cls`. The kind comes from the first bytes, not the name. An archive is unpacked once, into a folder named by its SHA-256 under the cache folder, and later runs reuse it. An entry with an absolute path, a `..` or a drive refuses the whole archive, and links are never made.
 
-A package is analyzed as itself. `lint` checks each documented source (with each file docstrip makes of it and its documentation), each `.sty` or `.cls` no batch file writes, and each document in it. Any other command, such as `satex query compat -f pkg.tar.gz`, takes the first of them. The `.ins` files run in the engine (`load.unpack`), so a package with no `.sty` yet has the one docstrip writes, and its folders stand on the search path ahead of the distribution: `\usepackage{pkg}` loads this version. What the run cannot decide of a generated file stays unknown.
+A package is analyzed as itself. `lint` checks each documented source (with each file docstrip makes of it and its documentation), each `.sty` or `.cls` no batch file writes, and each document in it. Any other command, such as `satex query compat -f pkg.tar.gz` (a query takes the input by `-f` only), takes the first of them. The `.ins` files run in the engine (`load.unpack`), so a package with no `.sty` yet has the one docstrip writes, and its folders stand on the search path ahead of the distribution: `\usepackage{pkg}` loads this version. What the run cannot decide of a generated file stays unknown.
 
 `archive:` bounds what unpacks: `max_size` (all files together, which also stops a compression bomb), `max_files` and `max_file`.
 

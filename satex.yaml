@@ -613,7 +613,7 @@ texmf:  # where a run looks for the installation besides texlive
     #! affects: precision
     #! example: off: with no kpsewhich and no roots, no package is found
 
-archive:  # what a package given as an archive may unpack to (`satex -f pkg.zip lint`)
+archive:  # what a package given as an archive may unpack to (`satex lint pkg.zip`)
   max_size: 512MiB  # most bytes all files of an archive may have together once unpacked. A larger one is refused
     #! affects: soundness
     #! example: `max_size: 64MiB` refuses a bomb that unpacks to gigabytes
