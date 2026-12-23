@@ -523,7 +523,7 @@ button.small { padding: .05rem .6rem; font-size: .78rem; border-radius: var(--r-
 .statdetail .stat-pop { position: fixed; right: 1rem; left: auto; bottom: 2.9rem; max-width: calc(100vw - 2rem); }
 .stat-pop dt { color: var(--muted); } .stat-pop dd { margin: 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .stat-pop dd:empty::before { content: "–"; color: var(--muted); }
-.toast { position: fixed; left: 50%; bottom: 1.4rem; transform: translate(-50%, 1rem); opacity: 0; pointer-events: none; z-index: 30; max-width: calc(100% - 32px);
+.toast { position: fixed; left: 50%; bottom: calc(var(--bar-h-bottom, 0px) + 1.4rem); transform: translate(-50%, 1rem); opacity: 0; pointer-events: none; z-index: 30; max-width: calc(100% - 32px);
   background: var(--fg); color: var(--bg); padding: .5rem 1rem; border-radius: 999px; box-shadow: var(--shadow); font-size: .9rem; transition: opacity .2s var(--ease), transform .2s var(--ease); }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 .toast:has(.toast-undo) { pointer-events: auto; }
@@ -752,7 +752,7 @@ main td .badges, main td .cat { white-space: nowrap; }
 .ts-toggle input:checked::after { left: calc(100% - .7rem - 2px); background: var(--accent); }
 .ts-toggle input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ts-toggle:hover { color: var(--fg); }
-.typeset .ts-at { flex: none; box-sizing: border-box; width: 3.5ch; color: var(--muted); font-family: var(--mono, monospace); font-size: 12px; text-align: right; }
+.typeset .ts-at { flex: none; box-sizing: border-box; width: 3.5ch; color: var(--muted); font-family: var(--mono, monospace); font-size: 12px; text-align: right; user-select: none; }
 /* Loading the playground: a thin bar before the status text. */
 /* the site's one progress bar: a share that grows smoothly, or a shimmer while the total is unknown */
 .sx-progress { position: relative; display: inline-block; flex: 0 0 auto; width: 7rem; height: .4rem; margin-right: .5rem; vertical-align: middle; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -988,9 +988,12 @@ button.apply:hover:not(:disabled) { border-color: currentColor; }
 .stat-btn b { color: var(--fg); font-weight: 600; }
 /* one size for the playground's big dialogs (Library, Draw, Settings, Caches): most of a desktop, all of a phone */
 :root { --dialog-w: min(1400px, 92vw, calc(100vw - 1rem)); }
-.cache-dialog { width: var(--dialog-w); max-width: none; height: min(86vh, 52rem); padding: 0; border: 1px solid var(--border); border-radius: 12px;
+.cache-dialog { width: var(--dialog-w); max-width: none; height: min(86dvh, 52rem); padding: 0; border: 1px solid var(--border); border-radius: 12px;
   background: var(--panel); color: var(--fg); box-shadow: 0 18px 50px rgb(0 0 0 / .25); }
 .cache-dialog[open] { display: flex; flex-direction: column; }
+/* one rule for every dialog: never taller than the visible viewport (a rotated phone, the keyboard up); a body that does not fit scrolls under its header */
+.cache-dialog { max-height: calc(100dvh - 1rem); }
+.cache-dialog > header { position: sticky; top: 0; z-index: 2; background: var(--panel); }
 .cache-dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(2px); }
 .cache-dialog > header, .cache-dialog > footer { display: flex; align-items: center; gap: .5rem; margin: 0; padding: .6rem 1rem; }
 .cache-dialog > header { border-bottom: 1px solid var(--border); }
@@ -1174,7 +1177,7 @@ code, .tname, .ts-file, .o-file, .tr-at, .place, .loc, .cache-name { text-transf
 @media (max-width: 36rem) { .lib-list li { flex-wrap: wrap; row-gap: 0; } .lib-list .lib-use { max-width: none; flex: 1 1 0; } .lib-list .lib-does { order: 9; flex: 1 1 100%; } }
 .lib-with { display: inline; } .lib-with summary { display: inline; cursor: pointer; font-size: .72rem; color: var(--muted); } .lib-with[open] { white-space: normal; }
 .lib-tag, .lib-pkg { font-size: .7rem; color: var(--muted); white-space: nowrap; } .lib-pkg { margin-left: auto; }
-.cache-dialog.newdoc-dialog { height: fit-content; max-height: min(86vh, 52rem); width: min(40rem, calc(100vw - 2rem)); }
+.cache-dialog.newdoc-dialog { height: fit-content; max-height: min(86dvh, 52rem); width: min(40rem, calc(100vw - 2rem)); }
 .newdoc-dialog .nd-pane { display: grid; gap: .6rem; padding: .2rem 1rem .6rem; } .newdoc-dialog .lib-bar { padding: 0 1rem; }
 .newdoc-dialog .nd-row { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; } .newdoc-dialog .nd-row > span:first-child { min-width: 7.5rem; color: var(--muted); }
 .newdoc-dialog .nd-row > select, .newdoc-dialog .nd-row > input { flex: 1; min-width: 12rem; }
@@ -1182,7 +1185,7 @@ code, .tname, .ts-file, .o-file, .tr-at, .place, .loc, .cache-name { text-transf
 .newdoc-dialog .nd-header { margin: 0; padding: .5rem .7rem; border-radius: 8px; border: 1px solid var(--border); background: var(--sunk); white-space: pre-wrap; word-break: break-all; user-select: all; }
 .newdoc-dialog .nd-files { margin: 0; padding-left: 1.2rem; max-height: 30vh; overflow: auto; font-size: .85rem; } .newdoc-dialog .nd-main code { font-weight: 700; }
 .newdoc-dialog .try-bar { padding: .6rem 1rem 1rem; justify-content: space-between; }
-.cache-dialog.try-dialog { height: fit-content; max-height: min(86vh, 52rem); width: min(44rem, calc(100vw - 2rem)); }
+.cache-dialog.try-dialog { height: fit-content; max-height: min(86dvh, 52rem); width: min(44rem, calc(100vw - 2rem)); }
 .try-box { display: flex; gap: .5rem; align-items: flex-start; margin: .5rem 1rem; } .try-box textarea { flex: 1; min-width: 0; font: .85rem/1.45 ui-monospace, Menlo, monospace; resize: vertical; }
 .try-bar { display: flex; align-items: center; gap: 1rem; margin: 0 1rem .4rem; font-size: .76rem; } .try-bar .ts-toggle { margin-left: 0; }
 .try-out { overflow: auto; padding: 0 1rem .8rem; } .try-out:empty { display: none; } .try-out .typeset { max-height: none; }
@@ -1241,7 +1244,7 @@ details[open] > .cfg-subhead::before { rotate: 45deg; }
 .cfg-value { margin: 0; min-width: 0; } .cfg-value :is(input[type=text], input[type=number], select) { width: 100%; box-sizing: border-box; padding: .2rem .5rem; border: 1px solid var(--border); border-radius: 6px; background-color: var(--sunk); color: var(--fg); font-size: .8rem; }
 .cache-dialog.ask-dialog { height: fit-content; width: min(32rem, calc(100vw - 2rem)); }
 /* a type plugin's view (src/lsp/plugins, rendered by views.js) */
-.cache-dialog.view-dialog { height: fit-content; max-height: 90vh; width: min(40rem, calc(100vw - 1rem)); }
+.cache-dialog.view-dialog { height: fit-content; max-height: 90dvh; width: min(40rem, calc(100vw - 1rem)); }
 .view-body { padding: 1rem; overflow: auto; }
 /* a widget's undo and redo in its header, as the table dialog has them (playground.js moves them there) */
 .hd-hist { display: inline-flex; gap: .1rem; margin-left: auto; } .hd-hist:empty { display: none; } .hd-hist + .hd-feedback { margin-left: .2rem; }
@@ -1258,7 +1261,7 @@ details[open] > .cfg-subhead::before { rotate: 45deg; }
 .cm-tooltip-autocomplete .cm-completionDetail .cm-hex { font: .8rem ui-monospace, monospace; }
 .ask-foot { display: flex; justify-content: flex-end; gap: .5rem; margin: .8rem 0 0; padding: .6rem 1rem; border-top: 1px solid var(--border); }
 /* a fixed size: the pad never moves under the pen while the results fill in */
-.cache-dialog.draw-dialog { height: min(86vh, 52rem); } .draw-dialog .draw-box { flex: 1; min-height: 0; } .draw-dialog .draw-list { max-height: 100%; overflow: auto; }
+.cache-dialog.draw-dialog { height: min(86dvh, 52rem); } .draw-dialog .draw-box { flex: 1; min-height: 0; } .draw-dialog .draw-list { max-height: 100%; overflow: auto; }
 .draw-about { font-size: .8rem; max-width: 26rem; } .draw-tools { display: flex; gap: .3rem; align-items: center; align-self: stretch; } .draw-tools .pill svg { width: .95rem; height: .95rem; }
 .draw-pop { position: fixed; inset: auto 1rem 1rem auto; margin: 0; } .draw-about summary { cursor: pointer; }
 .draw-page { margin: 0; background: var(--bg); color: var(--fg); } .draw-solo { height: 100dvh; margin: 0; padding: .5rem 1rem; box-sizing: border-box; display: flex; flex-direction: column; } .draw-solo .draw-box { flex: 1; min-height: 0; } .draw-box > .draw-results { max-height: 100%; }
@@ -1499,6 +1502,12 @@ dialog[autofocus]:focus-visible { outline: none; }
 .draw-grip:hover, .draw-grip:focus-visible { opacity: 1; outline: none; background-image: linear-gradient(135deg, transparent 48%, var(--accent) 48% 60%, transparent 60% 74%, var(--accent) 74% 86%, transparent 86%); }
 .draw-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (max-width: 52rem) { .draw-dialog .draw-pad { width: min(var(--draw-w, 100%), 100%); max-width: none; align-self: center; } }
+@media (max-height: 34rem) {
+  .cache-dialog.draw-dialog { height: calc(100dvh - 1rem); }
+  .draw-dialog > :not(header, footer, template), .draw-dialog .draw-box, .draw-dialog .draw-results { flex: none; min-height: auto; max-height: none; overflow: visible; }
+  .draw-dialog .draw-pad { width: min(var(--draw-w, 100%), 100%, 52dvh); }
+  .draw-dialog .draw-list { max-height: none; overflow: visible; }
+}
 
 
 .tr-bar { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: .3rem 0; } #trace-step { font-variant-numeric: tabular-nums; min-width: 9ch; }
@@ -2151,6 +2160,8 @@ body.pdf-moving, body.pdf-moving * { cursor: grabbing !important; user-select: n
 /* the bar's containment makes it a stacking context: raised, its menus (layers, view) open over the pages, not under them */
 .pdf-bar { position: relative; z-index: 7; }
 @container (max-width: 44rem) { .pdf-bar :is(.pdf-layers summary span, .fold-label) { display: none; } .pdf-bar .pdf-state { min-width: 4.5rem; } }
+/* a phone's bar: the state keeps a row of its own and wraps, so the controls beside it stay reachable and the words whole */
+@container (max-width: 28rem) { .pdf-bar .pdf-state { flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; } }
 .lib-list { position: relative; }
 .lib-list.lib-loading::before { content: ""; position: sticky; top: 0; display: block; height: 2px; margin-bottom: -2px; z-index: 2; background: linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 40% 100% no-repeat; animation: lib-slide 1s linear infinite; }
 @keyframes lib-slide { from { background-position: -40% 0; } to { background-position: 140% 0; } }
@@ -2171,7 +2182,7 @@ body.pdf-moving, body.pdf-moving * { cursor: grabbing !important; user-select: n
 .cfg-compact .cfg-row { padding: .35rem .4rem; gap: .2rem .7rem; align-items: center; }
 .cfg-compact .cfg-wide .cfg-what { grid-column: auto; } .cfg-compact .cfg-wide .cfg-value { grid-column: 2; grid-row: auto; } .cfg-compact .cfg-wide > :nth-child(3) { grid-column: 3; grid-row: auto; }
 /* the settings dialog is as tall as its content, up to the page */
-#play-config { height: fit-content; max-height: min(86vh, 52rem); min-height: 18rem; }
+#play-config { height: fit-content; max-height: min(86dvh, 52rem); min-height: 18rem; }
 #play-config .cfg-yed { flex: 0 1 auto; min-height: 12rem; overflow: auto; }
 #play-config .cfg-yed .cm-editor { height: auto; min-height: 12rem; }
 /* the settings: one quiet hover for tabs, cards and buttons, no lift (the list's scroll edge would cut it); the count left, the rest flush right */
@@ -2283,6 +2294,7 @@ a.cmd-edit:hover, a.cmd-edit:focus-visible { background: color-mix(in srgb, var(
   .phone-only[aria-pressed=true]::after { transform: none; }
   .play-split[data-view=editor] .side-tabs [role=tab]::after { transform: scaleX(0); }
   .play-split[data-view=editor] .side-tabs [role=tab][aria-selected=true] { color: var(--muted); }
+  .side-tabs > :is(button, [role=tab]):focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 8px; }
   /* the caches: a card per entry */
   .cache-table thead { display: none; }
   .cache-table, .cache-table tbody { display: block; }

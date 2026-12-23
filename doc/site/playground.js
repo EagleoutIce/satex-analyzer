@@ -120,7 +120,8 @@
     const set = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
     const phone = matchMedia('(max-width: 36rem)'), splitEl = document.querySelector('.play-split'), editorTab = $('phone-editor');
     // a phone shows the editor or one panel, the bottom bar switches
-    const view = (v) => { splitEl.dataset.view = v; editorTab.setAttribute('aria-pressed', String(v === 'editor')); };
+    // back on the Editor tab the editor takes the focus again: its panel was hidden, which dropped the focus to the page
+    const view = (v) => { splitEl.dataset.view = v; editorTab.setAttribute('aria-pressed', String(v === 'editor')); if (ready && v === 'editor') editor?.refocus?.(); };
     let ready = false;
     const show = (id) => {
       if (ready && phone.matches) view('panel');
@@ -409,6 +410,9 @@
   const noteText = (text) => String(text).replace(/`([^`\n]+)`/g, '$1');
   function toast(text, ms = 2600) {
     toastBox.textContent = noteText(text);
+    // above whatever bar stands at the page's bottom (a phone's status bar and tabs), as tall as it measures now
+    const bar = document.querySelector('.statusbar')?.getBoundingClientRect();
+    toastBox.style.setProperty('--bar-h-bottom', `${bar && bar.height ? Math.max(0, Math.round(innerHeight - bar.top)) : 0}px`);
     toastBox.classList.add('on');
     clearTimeout(toastTimer);
     if (ms != null) toastTimer = setTimeout(() => toastBox.classList.remove('on'), ms);
@@ -4291,6 +4295,12 @@
   libSearch.oninput = libraryShow;
   libInternal.onchange = libraryLoad;
   // a dialog whose opener is gone (a button of the closed overflow menu) gives the focus back to the page: the editor takes it
+  // a press on plain chrome (no control, no text, no panel of its own) leaves the focus on the page: the editor takes it, as after a dialog
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    if (!(t instanceof Element) || e.pointerType === 'touch' || t.closest('a, button, input, select, textarea, summary, label, dialog, [tabindex], [contenteditable], .cm-editor, #play-pdf, #play-typeset, .ctx, .pa-menu')) return;
+    requestAnimationFrame(() => { if (document.activeElement === document.body && !document.querySelector('dialog[open]') && getSelection()?.isCollapsed !== false) editor?.refocus?.(); });
+  });
   document.addEventListener('close', (e) => { if (e.target instanceof HTMLDialogElement) requestAnimationFrame(() => { if (document.activeElement === document.body) editor?.refocus?.(); }); }, true);
   $('lib-open').onclick = () => { $('play-library').showModal(); libraryLoad(); $('lib-search').focus(); };
   $('try-open').onclick = () => { tryNote(); $('play-try').showModal(); $('lib-text').focus(); };
