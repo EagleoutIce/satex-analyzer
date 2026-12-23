@@ -727,6 +727,27 @@ fn expand_all(mut todo: Vec<&str>) -> HashMap<&str, Result<String, String>> {
     let (total, start, done) = (todo.len(), Instant::now(), AtomicUsize::new(0));
     let (last, first): (Vec<&str>, Vec<&str>) = todo.into_iter().partition(|d| d.contains("satex cache"));
     let mut out = HashMap::new();
+    // One line rewritten in place on a terminal, a line per tenth in a log; the slowest are named at the end.
+    let live = std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let slow = Mutex::new(Vec::new());
+    let say = |n: usize, t: f32, d: &str| {
+        let all = start.elapsed().as_secs();
+        slow.lock().expect("slow").push((t, d.to_string()));
+        let filled = n * 20 / total.max(1);
+        let what: String = d.chars().take(60).collect();
+        let line = format!(
+            "satex-doc: [{}{}] {n}/{total} {}m{:02}s · {what}",
+            "#".repeat(filled),
+            "·".repeat(20 - filled),
+            all / 60,
+            all % 60
+        );
+        if live {
+            eprint!("\r\x1b[K{line}");
+        } else if n == total || n * 10 / total.max(1) != (n - 1) * 10 / total.max(1) {
+            eprintln!("{line}");
+        }
+    };
     for batch in [first, last] {
         let next = AtomicUsize::new(0);
         let results = Mutex::new(Vec::new());
@@ -737,8 +758,7 @@ fn expand_all(mut todo: Vec<&str>) -> HashMap<&str, Result<String, String>> {
                         let took = Instant::now();
                         let r = expand(d);
                         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                        let (t, all) = (took.elapsed().as_secs_f32(), start.elapsed().as_secs());
-                        eprintln!("satex-doc: [{n}/{total} {}m{:02}s] {t:.1}s {d}", all / 60, all % 60);
+                        say(n, took.elapsed().as_secs_f32(), d);
                         results.lock().expect("results").push((d, r));
                     }
                 });
@@ -746,6 +766,15 @@ fn expand_all(mut todo: Vec<&str>) -> HashMap<&str, Result<String, String>> {
         });
         out.extend(results.into_inner().expect("results"));
     }
+    let mut slow = slow.into_inner().expect("slow");
+    slow.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let named: Vec<String> =
+        slow.iter().take(3).map(|(t, d)| format!("{t:.0}s {}", d.chars().take(50).collect::<String>())).collect();
+    let all = start.elapsed().as_secs();
+    if live {
+        eprint!("\r\x1b[K");
+    }
+    eprintln!("satex-doc: {total} examples in {}m{:02}s, slowest: {}", all / 60, all % 60, named.join(" · "));
     out
 }
 

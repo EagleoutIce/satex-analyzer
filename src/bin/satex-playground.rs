@@ -22,7 +22,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use satex::cli::gui::{compile, http};
 
+/// When this process started: a build's last line says how long it took in all.
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 fn main() -> ExitCode {
+    STARTED.get_or_init(std::time::Instant::now);
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
@@ -101,7 +105,8 @@ fn finish(root: &Path, site: &Path, profile: &str, _lock: &std::fs::File) -> Res
         .map_err(|message| format!("{message}. The fast build stays"))?;
     compile::warm(&compile::root(site), &examples);
     satex::cli::gui::built(site);
-    say("built whole. Reload the page to load this build");
+    let took = STARTED.get().map_or(0, |t| t.elapsed().as_secs());
+    say(&format!("built whole in {}m{:02}s. Reload the page to load this build", took / 60, took % 60));
     docs
 }
 
