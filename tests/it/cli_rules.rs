@@ -648,6 +648,35 @@ fn a_chapter_in_a_subfolder_is_read_through_its_root() {
     assert!(!stdout.contains("never defined") && !stdout.contains("begin{document}"), "{stdout}");
 }
 
+/// Intuition: a copy of the project in a folder below (a backup, a build copy) names the same files, yet
+/// reads its own. Bug pinned: `satex lint -f part.tex` took the copy's document as the root, which
+/// does not read this `part.tex`, and gave up on it. The root that spells the file's path from its
+/// own folder is the one that reads it.
+#[test]
+fn an_input_is_read_through_the_root_beside_it_not_through_a_copy_below() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("root-beside"));
+    std::fs::create_dir_all(dir.join("backup")).unwrap();
+    let main = "\\documentclass{article}\n\\begin{document}\n\\input{part}\n\\end{document}\n";
+    for at in ["backup/main.tex", "main.tex"] {
+        std::fs::write(dir.join(at), main).unwrap();
+    }
+    for at in ["backup/part.tex", "part.tex"] {
+        std::fs::write(dir.join(at), "\\section{Part}\nText.\n").unwrap();
+    }
+    let out = crate::support::satex()
+        .args(["lint", "-f", "part.tex", "--format", "json"])
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("its root ./main.tex") || stderr.contains("its root main.tex"), "{stderr}");
+    assert!(!stderr.contains("analyzed alone"), "{stderr}");
+}
+
 /// A chapter `\includeonly` leaves out is the one being drafted next. Read alone it has no class, so
 /// `\chapter` is undefined; read as its root reads it, it has its preamble. Bug pinned: `satex lint -f
 /// chapters/method.tex` gave 11 false findings, `\chapter` never defined among them. Its own fault is still found.

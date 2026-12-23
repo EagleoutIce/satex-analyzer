@@ -1585,3 +1585,27 @@ fn definitions_and_explain_agree_on_takes() {
     assert_eq!(listed("\\twice"), Some(json!({ "min": 1, "max": 1 })));
     assert_eq!(listed("\\more").and_then(|t| t.get("max").cloned()), Some(Json::Null));
 }
+
+/// Intuition: `--at` asks what a name means at a place, and before its definition a user's macro means
+/// nothing. The fallback for names the run never defines (their kernel meaning holds throughout) also
+/// served a name defined later: line 1 answered the final body as "package kernel". A place is read as
+/// every `--at` reads it, so `2:1` is line 2, column 1, not line 1 of a file called `2`.
+#[test]
+fn explain_at_a_place_before_the_definition_has_no_meaning() {
+    let analysis = analyze("\\relax\n\\def\\twice#1{#1#1}\n\\twice{a}\n");
+    let at = |place: &str| {
+        let at = query::parse_explain_at(place).unwrap();
+        query::explain_at(&analysis, &["\\twice".into(), "twice".into()], false, Some(&at)).unwrap()
+    };
+    let (records, hints) = at("1");
+    assert!(records.is_empty(), "{records:?}");
+    assert_eq!(hints.len(), 1, "said once, however often the name was given: {hints:?}");
+    assert!(hints[0].contains("no meaning at 1"), "{hints:?}");
+    for place in ["3", "3:1"] {
+        let (records, _) = at(place);
+        assert_eq!(str_field(&records[0], "body"), Some("#1#1"), "{place}");
+    }
+    // `\relax` is the kernel's throughout
+    let relax = query::explain_at(&analysis, &["relax".into()], false, Some(&query::parse_explain_at("1").unwrap()));
+    assert_eq!(relax.unwrap().0.len(), 1);
+}

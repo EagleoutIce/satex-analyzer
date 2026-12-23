@@ -633,7 +633,12 @@ fn root_of_input(cli: &Cli, path: &std::path::Path, text: &str) -> Option<PathBu
         rel.is_some_and(|r| std::fs::read_to_string(root).is_ok_and(|t| t.contains(&r)))
     };
     let roots = |(k, d): (usize, &std::path::Path)| match k {
-        0 => scan(cli, d, false).naming_roots(path),
+        // of several naming it, one that spells its path comes first: a copy of the project in a folder below reads its own
+        0 => {
+            let mut roots = scan(cli, d, false).naming_roots(path);
+            roots.sort_by_key(|root| !spelled(root));
+            roots
+        }
         _ => scan(cli, d, true).naming_roots(path).into_iter().filter(spelled).collect(),
     };
     let named = || folders.enumerate().map(roots).find(|r| !r.is_empty())?.into_iter().next();

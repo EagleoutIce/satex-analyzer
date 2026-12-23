@@ -7063,6 +7063,7 @@ pub fn explain_at(
 ) -> Result<(Vec<Record>, Vec<String>), String> {
     let mut out = Vec::new();
     let mut hints = Vec::new();
+    let mut asked = BTreeSet::new();
     for raw in names {
         if raw.trim().is_empty() {
             return Err("no control sequence named: give a name such as `\\par`".into());
@@ -7074,6 +7075,10 @@ pub fn explain_at(
             .flatten()
             .filter(|&s| analysis.env.is_defined(s));
         let Some(sym) = active.or_else(|| analysis.interner.lookup(name)) else { continue };
+        // a name given twice (`\\x x`) is answered once
+        if !asked.insert(sym) {
+            continue;
+        }
         let total = analysis.facts.defs.iter().filter(|d| d.name == sym).count();
         if let Some(at) = at {
             let boundary = explain_boundary(analysis, at)?;

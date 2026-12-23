@@ -765,3 +765,19 @@ fn playground_slices_typeset_their_line_like_the_original() {
     }
     assert!(failures.is_empty(), "slices typeset differently:\n{}", failures.join("\n"));
 }
+
+/// A slice is a copy beside the project. `slice --out .` wrote the cut-down text over the document it
+/// was cut from, and nothing said so: the document was gone. The folder holding the document is refused.
+#[test]
+fn a_slice_is_never_written_over_its_document() {
+    let directory = scratch("slice-over-itself");
+    let source = "\\documentclass{article}\n\\newcommand\\keep{kept}\n\\newcommand\\cut{cut}\n\\begin{document}\n\\keep\n\\end{document}\n";
+    std::fs::write(directory.join("doc.tex"), source).unwrap();
+    let output = crate::support::satex()
+        .args(["slice", "\\keep", "--out", ".", "-f", "doc.tex"])
+        .current_dir(&directory)
+        .output()
+        .expect("satex runs");
+    assert!(!output.status.success() && String::from_utf8_lossy(&output.stderr).contains("the document itself"));
+    assert_eq!(std::fs::read_to_string(directory.join("doc.tex")).unwrap(), source);
+}

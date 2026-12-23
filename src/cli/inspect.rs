@@ -97,6 +97,10 @@ fn write_project(
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let main_path = context.analysis.main_path();
     let main_name = main_path.file_name().map(std::path::PathBuf::from).unwrap_or_else(|| "main.tex".into());
+    // The slice is a copy beside the project: written over the document it was cut from, the document would be gone.
+    if crate::project::paths::same_file(&dir.join(&main_name), main_path) {
+        return Err(format!("{} holds the document itself: name another folder", dir.display()));
+    }
     std::fs::write(dir.join(&main_name), &text)
         .map_err(|e| format!("cannot write {}: {e}", dir.join(&main_name).display()))?;
     // A standalone slice carries its files inside.

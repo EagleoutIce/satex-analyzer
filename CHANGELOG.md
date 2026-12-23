@@ -129,6 +129,9 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Places.** `--at`, `--from`, `--to` and `--inject` read `[FILE:]LINE[:COL]` by one rule and refuse line 0, and a line past the end of its file is an error in `scope`, `slice` and `explain` alike.
 - `fix` **Explain at.** `explain NAME --at LINE` on a line without a construct answers with what holds there.
 - `fix` **JSON line end.** `summary --format json` ends with a line end.
+- `fix` **Slice over itself.** `slice --out` refuses the folder of the document it cuts, which it wrote over before.
+- `fix` **Project copies.** An input file in a copy of the project below its root is read through the copy's root.
+- `fix` **Names given twice.** `explain` answers a name given twice once.
 
 ### Editors
 
