@@ -9,6 +9,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 
 ### Playground
 
+- `fix` **Typing echo.** Text typed in the Typeset view shows once, and the caret keeps its place after a macro's text and when a build lands.
 - `fix` **Draw a figure.** A picture inserted before its package is fetched loads that package alone, and the figure editor opens.
 - `feat` **Draw a figure.** Insert > Pictures > Draw a figure and the Figure button of the Draw dialog open the figure editor with the pen. [`f04ebea`](https://github.com/EagleoutIce/satex-analyzer/commit/f04ebea)
 - `fix` **No kernel builds.** A run in the browser never builds a kernel its bundle lacks and goes on with that kernel's commands unknown.
@@ -166,6 +167,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Paired displays.** `$$ a $$ $$ b $$` on one line becomes two `\[ \]` pairs.
 - `fix` **Recovery brace.** TeX's `}` before `\right` is no longer offered as a fix when the `{` is a misplaced delimiter.
 - `fix` **Kept arguments.** A package cache stored by a run that keeps no call arguments is no longer served to `feature-model`, `controls` or the editor, which lost `\ExecuteOptions` defaults.
+- `fix` **Cache bound exact.** The caches stay within `limits.cache_size` to the byte, also when another run holds one of them.
 
 ### Editors
 

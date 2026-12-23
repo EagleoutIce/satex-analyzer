@@ -262,6 +262,7 @@ pub struct Limits {
         /// Calls met once that are remembered, to record a call only when met again.
     pub call_memo_entries: u32 = 100_000,
         /// What the kept effects may hold in all: past it the least recently used give way.
+    #[serde(serialize_with = "exact_size")]
     pub call_memo_bytes: bytesize::ByteSize = bytesize::ByteSize::gib(1),
         /// Experimental: a build's reruns take its first run's kept effects and calls met once; 2: the first
         /// run also keeps calls met once. 0 off.
@@ -348,6 +349,7 @@ pub struct Limits {
         /// The Rust stack of a run: the threads satex starts have it, and a run on a thread with
         /// less than half of it free moves to a fresh one ([`on_stack`]). A run that used a
         /// quarter is cut there (`limit-reached`): `nesting` is meant to cut first, at any stack.
+    #[serde(serialize_with = "exact_size")]
     pub stack: bytesize::ByteSize = bytesize::ByteSize::mib(if cfg!(target_os = "emscripten") { 4 } else { 256 }),
         /// Environments a completion's probe tries a command in when alone it raises an error
         /// before reading its arguments (`\caption` outside a float). Editor only.
@@ -366,16 +368,18 @@ pub struct Limits {
         /// What this run may hold at once, written as `ulimit` takes it (`512M`, `4GiB`). Zero
         /// lifts the limit. Only the `satex` binary counts allocations, so a library user gets no
         /// limit.
+    #[serde(serialize_with = "exact_size")]
     pub memory: bytesize::ByteSize = bytesize::ByteSize::gib(8),
         /// What the checkpoints a run keeps for its reruns may copy together. Past it every other
         /// one goes, as past their number. Zero leaves only their number as the bound. The ones
         /// where the document begins stay outside it. Results never depend on it, only how far
         /// back a rerun resumes.
+    #[serde(serialize_with = "exact_size")]
     pub checkpoint_memory: bytesize::ByteSize = bytesize::ByteSize::gib(1),
         /// What the checkpoints kept on disk for the next process may take together, in the cache
         /// directory, so a command-line run resumes after an edit as the editor does. The least
         /// recently used document's go first. Zero keeps none on disk.
-    #[serde(serialize_with = "user_only")]
+    #[serde(serialize_with = "user_size")]
     pub checkpoint_disk: bytesize::ByteSize = bytesize::ByteSize::gib(4),
         /// The steps of a run, those served from caches among them, from which on its checkpoints
         /// are kept on disk: writing and reading them back takes longer than a shorter run.
@@ -401,7 +405,7 @@ pub struct Limits {
     pub threads: usize = 0,
         /// How much the caches in the cache directory may take together.
         /// The least recently used go first. Zero lifts the bound.
-    #[serde(serialize_with = "user_only")]
+    #[serde(serialize_with = "user_size")]
     pub cache_size: bytesize::ByteSize = bytesize::ByteSize::gib(2),
 }
 }
@@ -746,6 +750,7 @@ area! {
         /// stopped and started again, three tries per preamble. 0: no limit.
         pub format_timeout: u32 = 120,
         /// The largest request the local page servers (`satex gui`, the playground's) take.
+        #[serde(serialize_with = "exact_size")]
         pub max_request: bytesize::ByteSize = bytesize::ByteSize::mib(256),
         /// A PDF viewer to open after a build: `none`, `auto` (the system's
         /// default opener), or a program. Only the user's own config sets it.
@@ -1024,6 +1029,7 @@ area! {
         /// Seconds a download may take before it is given up.
         pub timeout: u32 = 20,
         /// The most an archive may unpack to.
+        #[serde(serialize_with = "exact_size")]
         pub max_bytes: bytesize::ByteSize = bytesize::ByteSize::mib(50),
         /// The most files an archive may hold.
         pub max_files: usize = 2000,
@@ -1054,6 +1060,7 @@ area! {
         /// Seconds a download may take.
         pub timeout: u32 = 20,
         /// The most a release archive may unpack to.
+        #[serde(serialize_with = "exact_size")]
         pub max_bytes: bytesize::ByteSize = bytesize::ByteSize::mib(50),
         /// The most files a release archive may hold.
         pub max_files: usize = 5000,
@@ -3997,6 +4004,24 @@ pub(crate) fn user_only<T: Serialize, S: serde::Serializer>(value: &T, serialize
     if MARKING.get() { serializer.serialize_str(USER_ONLY) } else { value.serialize(serializer) }
 }
 
+/// A size as the user reads it ("45.4 MiB") where that reads back as the same bytes, else as exact bytes. The shortened form
+/// alone rounded a bound by up to 52 kB each time a configuration went through text, so a copy pruned to another bound.
+pub(crate) fn exact_size<S: serde::Serializer>(size: &bytesize::ByteSize, serializer: S) -> Result<S::Ok, S::Error> {
+    if !serializer.is_human_readable() {
+        return size.serialize(serializer);
+    }
+    let shown = size.to_string();
+    match shown.parse::<bytesize::ByteSize>() {
+        Ok(back) if back == *size => serializer.serialize_str(&shown),
+        _ => serializer.serialize_str(&format!("{}B", size.as_u64())),
+    }
+}
+
+/// [`user_only`] for a size ([`exact_size`]).
+pub(crate) fn user_size<S: serde::Serializer>(size: &bytesize::ByteSize, serializer: S) -> Result<S::Ok, S::Error> {
+    if MARKING.get() { serializer.serialize_str(USER_ONLY) } else { exact_size(size, serializer) }
+}
+
 /// The dotted path of every setting marked [`user_only`].
 pub fn user_keys() -> &'static [String] {
     static KEYS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -4525,6 +4550,19 @@ pub fn schema(documented: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: a configuration copied through text must prune to the bound it was given. Bug pinned: sizes were written as
+    /// "45.4 MiB", so a probe run's copy of `limits.cache_size` was off by up to 52 kB and left the directory over the bound (CI).
+    #[test]
+    fn a_size_survives_a_copy_through_text() {
+        for bytes in [47_629_207u64, 57_101_996, 1, 2 << 30, 0] {
+            let mut cfg = Config::default();
+            cfg.limits.cache_size = bytesize::ByteSize::b(bytes);
+            let text = serde_json::to_string(&cfg).unwrap();
+            let back: Config = serde_json::from_str(&text).unwrap();
+            assert_eq!(back.limits.cache_size.as_u64(), bytes, "{text}");
+        }
+    }
 
     /// Intuition: the browser's build defaults `cache.kernel_build` off and reads the kernel and package caches
     /// a native build shipped, under keys of the interpretation. A `cache` setting in that key made every

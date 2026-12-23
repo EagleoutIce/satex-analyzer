@@ -565,10 +565,12 @@ pub fn prune_caches(dir: &Path, keep: Keep) -> Pruned {
         }
     }
     let mut remove = |path: &Path, bytes: u64| {
-        if remove_with_lock(path) {
+        let removed = remove_with_lock(path);
+        if removed {
             pruned.files += 1;
             pruned.bytes += bytes;
         }
+        removed
     };
     let mut live: crate::fixed::HashSet<String> = [cache_key().to_string()].into_iter().collect();
     kernels.sort_by_key(|(stamp, ..)| std::cmp::Reverse(*stamp));
@@ -597,11 +599,23 @@ pub fn prune_caches(dir: &Path, keep: Keep) -> Pruned {
     if bound > 0 {
         kept.sort_by_key(|(stamp, ..)| std::cmp::Reverse(*stamp));
         // Caches that stay regardless of age count first.
-        let mut total: u64 = kept.iter().filter(|k| !k.3).map(|k| k.1).sum();
+        let fixed: u64 = kept.iter().filter(|k| !k.3).map(|k| k.1).sum();
+        let (mut total, mut stayed) = (fixed, Vec::new());
         for (_, bytes, path, _) in kept.into_iter().filter(|k| k.3) {
             total += bytes;
-            if total > bound {
-                remove(&path, bytes);
+            if total <= bound || !remove(&path, bytes) {
+                stayed.push((bytes, path));
+            }
+        }
+        // A cache another process holds cannot go now, and the older ones went for it: the directory is over its bound
+        // unless newer ones go too, least recently used first. The ones this process uses are held and refuse.
+        let mut left = fixed + stayed.iter().map(|(bytes, _)| bytes).sum::<u64>();
+        for (bytes, path) in stayed.iter().rev() {
+            if left <= bound {
+                break;
+            }
+            if remove(path, *bytes) {
+                left -= bytes;
             }
         }
     }
@@ -1589,6 +1603,35 @@ mod tests {
         std::fs::write(dir.join(name(key).replace("0123", "4567")), b"").unwrap();
         let reason = miss_reason(&dir, &dir.join(name(key)));
         assert!(reason.contains("under another key"), "{reason}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Intuition: the bound is on the directory, not on the caches that happen to be free. Bug pinned: the oldest cache was one a
+    /// process runs on, so the cache crossing the bound stayed and nothing newer was tried: a run's store left the directory over
+    /// its bound (CI). The newer caches go, least recently used first, until it holds.
+    #[test]
+    fn a_cache_in_use_that_crosses_the_bound_does_not_leave_the_directory_over_it() {
+        let key = cache_key();
+        let dir = std::env::temp_dir().join(format!("satex-prune-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes = 100;
+        let ago = |s: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(s);
+        // oldest first: the one in use, then two idle ones
+        let names = ["used", "older", "newer"].map(|n| dir.join(format!("package-{n}-{key}-1.postcard")));
+        std::fs::File::create(dir.join(format!("format-pdftex-2026-{key}-1.postcard"))).unwrap();
+        for (path, age) in names.iter().zip([300, 200, 100]) {
+            let file = std::fs::File::create(path).unwrap();
+            file.set_len(bytes).unwrap();
+            file.set_modified(ago(age)).unwrap();
+        }
+        touch(&names[0]);
+        std::fs::File::options().append(true).open(&names[0]).unwrap().set_modified(ago(300)).unwrap();
+        prune_caches(&dir, keep(250));
+        let left: Vec<bool> = names.iter().map(|n| n.exists()).collect();
+        IN_USE.lock().unwrap().remove(&names[0]);
+        assert_eq!(left, [true, false, true], "what is in use stays and the least recently used of the rest goes");
+        assert!(dir_size(&dir) <= 250, "{}", dir_size(&dir));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
