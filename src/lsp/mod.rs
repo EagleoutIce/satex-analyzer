@@ -1387,7 +1387,9 @@ impl Engine {
         self.dirty.retain(|d| d != uri);
         let Some(doc) = self.docs.get_mut(uri) else { return };
         let changed = !doc.analysis.as_ref().is_some_and(|a| Rc::ptr_eq(a, &analysis));
-        let preamble = text.split("\\begin{document}").next().unwrap_or_default().to_string();
+        let preamble = text
+            [..crate::engine::tex::uncommented_text(&text).find("\\begin{document}").unwrap_or(text.len())]
+            .to_string();
         let same = self.preamble_texts.insert(uri.clone(), preamble.clone()).is_some_and(|p| p == preamble);
         if changed
             && let Some(old) = &doc.analysis

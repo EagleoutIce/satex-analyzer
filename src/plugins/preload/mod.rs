@@ -36,7 +36,16 @@ pub fn from_command(command: &str) -> Option<String> {
 /// the preamble at `\endofdump`, a format dumped by hand at `\dump` (The
 /// TeXbook, appendix A). A preamble with neither ends where the body begins.
 pub fn dumped_part(text: &str) -> &str {
-    let end = ["\\endofdump", "\\dump", "\\begin{document}"].iter().filter_map(|marker| text.find(marker)).min();
+    // Offsets stand: a comment is blanked, not cut.
+    let read = crate::engine::tex::uncommented_text(text);
+    // `\dumpfile` is no `\dump`.
+    let whole = |marker: &str, at: usize| {
+        marker.ends_with('}') || !read[at + marker.len()..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '@')
+    };
+    let end = ["\\endofdump", "\\dump", "\\begin{document}"]
+        .iter()
+        .filter_map(|marker| read.match_indices(marker).map(|(at, _)| at).find(|&at| whole(marker, at)))
+        .min();
     match end {
         Some(at) => &text[..at],
         None => text,
@@ -102,5 +111,14 @@ mod tests {
     #[test]
     fn cuts_at_the_first_marker_whichever_it_is() {
         assert_eq!(dumped_part("\\usepackage{a}\n\\begin{document}\\dump"), "\\usepackage{a}\n");
+    }
+
+    /// Intuition: TeX dumps where it reads `\dump`, not where a comment names it or a longer name
+    /// begins with it. A cut there lost the macros after it, reported undefined in the document.
+    #[test]
+    fn a_comment_or_a_longer_name_is_no_dump_point() {
+        for before in ["% then \\dump\n\\def\\a{}\n", "\\dumpfile\n", "\\%\\relax % \\begin{document}\n"] {
+            assert_eq!(dumped_part(&format!("{before}\\dump\nrest")), before);
+        }
     }
 }

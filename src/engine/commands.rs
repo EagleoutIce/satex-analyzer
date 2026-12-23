@@ -1440,8 +1440,9 @@ impl Machine<'_> {
         (metrics, size.as_dimen(), hyph.clone())
     }
 
-    fn font_count(&mut self) -> u32 {
-        self.engine_int("fonts").and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
+    /// How many fonts are loaded (`None`: the paths disagree).
+    fn font_count(&mut self) -> Option<u32> {
+        self.fixed_engine_int("fonts").and_then(|n| u32::try_from(n).ok())
     }
 
     pub(crate) fn font_name(&mut self, font: u32) -> Option<String> {
@@ -1744,9 +1745,20 @@ impl Machine<'_> {
             .collect();
     }
 
-    /// The fonts loaded, in the order they loaded (`fontat.⟨k⟩`).
+    /// The fonts loaded, in the order they loaded (`fontat.⟨k⟩`). Where that order is not known,
+    /// every font some path loaded, by number.
     fn fonts_loaded(&mut self) -> Vec<u32> {
-        (1..=self.font_count()).filter_map(|k| u32::try_from(self.engine_int(&format!("fontat.{k}"))?).ok()).collect()
+        let ordered = self.font_count().and_then(|n| {
+            (1..=n).map(|k| u32::try_from(self.fixed_engine_int(&format!("fontat.{k}"))?).ok()).collect()
+        });
+        ordered.unwrap_or_else(|| {
+            let prefix = format!("{ENGINE}font");
+            let named = self.bound_shaped(&prefix, ".name");
+            let number = |s: Sym| self.name(s).strip_prefix(&prefix)?.strip_suffix(".name")?.parse().ok();
+            let mut fonts: Vec<u32> = named.into_iter().filter_map(number).collect();
+            fonts.sort_unstable();
+            fonts
+        })
     }
 
     /// Where `\fontid` counts it: the how-manyth font loaded (`None`: not known).
@@ -1785,11 +1797,16 @@ impl Machine<'_> {
 
     /// Counts a new font `font` loaded: the how-manyth it is, and the last.
     fn font_added(&mut self, font: u32) {
-        let order = self.font_count() + 1;
-        self.set_engine("fonts", Value::Int(order.into()), true);
-        self.set_engine(&format!("fontat.{order}"), Value::Int(font.into()), true);
+        let order = self.font_count().map(|n| i64::from(n) + 1);
+        match order {
+            Some(k) => self.set_engine(&format!("fontat.{k}"), Value::Int(font.into()), true),
+            // It may stand at any place.
+            None => self.weaken_engine("fontat.", true),
+        }
+        let order = order.map_or(Value::Unknown, Value::Int);
+        self.set_engine("fonts", order.clone(), true);
         self.set_engine("lastfont", Value::Int(font.into()), true);
-        self.set_font_field(font, "order", Value::Int(order.into()));
+        self.set_font_field(font, "order", order);
     }
 
     /// tex.web § 232: every math family starts at `\nullfont`.
@@ -1984,10 +2001,11 @@ impl Machine<'_> {
         let face = crate::engine::tfm::named_face(&roots, &family, &style);
         // The fonts loaded before this one.
         let Some(order) = self.font_order(font) else { return Some(None) };
-        let loaded = self.fonts_loaded();
-        if loaded.len() != self.font_count() as usize {
+        // An order known on one path says nothing of the fonts before it where the paths disagree.
+        if self.font_count().is_none() {
             return Some(None);
         }
+        let loaded = self.fonts_loaded();
         let earlier: Vec<u32> = loaded.into_iter().take(order.saturating_sub(1) as usize).collect();
         for earlier in earlier {
             let Some((other, other_style, other_features, other_size)) = request(self, earlier) else { continue };
@@ -2810,10 +2828,10 @@ impl Machine<'_> {
                 let font = self.scan_int();
                 let global = self.take_global();
                 // The how-manyth font loaded, as `\fontid` counts.
-                let count = i64::from(self.font_count());
-                let known = font.filter(|f| (0..=count).contains(f)).and_then(|k| match k {
+                let count = self.font_count().map(i64::from);
+                let known = font.and_then(|k| match k {
                     0 => Some(0),
-                    k => self.engine_int(&format!("fontat.{k}")),
+                    k => (1..=count?).contains(&k).then(|| self.engine_int(&format!("fontat.{k}")))?,
                 });
                 self.set_engine("font", known.map_or(Value::Unknown, Value::Int), global);
             }

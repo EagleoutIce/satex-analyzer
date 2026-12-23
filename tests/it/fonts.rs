@@ -565,3 +565,27 @@ fn xetex_opens_a_font_fontconfig_finds_by_name() {
     let (scripts, kind) = out.split_once(',').unwrap_or_default();
     assert!(scripts.parse::<u32>().is_ok_and(|n| n > 0) && kind == "2", "{out}");
 }
+
+/// Intuition: a `\font` on one arm of an undecided test leaves the number of fonts unknown, not zero.
+/// Read as zero, the fonts loaded before were no longer listed, and an assignment to the
+/// `\hyphenchar` of an unknown font left theirs standing.
+#[test]
+fn a_font_loaded_on_one_arm_keeps_the_others_loaded() {
+    if !installed() {
+        return;
+    }
+    let source = format!(
+        "{}{}",
+        crate::support::PRELUDE,
+        r"\font\f=cmr10 at 11.3pt \ifnum\pdfuniformdeviate2=0 \font\g=cmr10 at 12.3pt \fi \font\h=cmr10 at 13.3pt
+          \ifnum\pdfuniformdeviate2=0 \let\k=\f \else \let\k=\h \fi \hyphenchar\k=77
+          \ifnum\hyphenchar\f=77 \def\changed{}\fi"
+    );
+    let analysis = Machine::analyze(&source, None, &crate::support::bare());
+    let sizes: Vec<_> = analysis.fonts.values().map(|f| f.size).collect();
+    for tenths in [113, 123, 133] {
+        let size = tenths * 65536 / 10;
+        assert!(sizes.iter().any(|s| (s - size).abs() <= 1), "{tenths}: {sizes:?}");
+    }
+    assert_eq!(crate::support::presence(&analysis, "changed"), "?", "either font may have it");
+}

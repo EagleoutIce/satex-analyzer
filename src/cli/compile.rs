@@ -1822,7 +1822,8 @@ impl Dump {
     /// The format of `source`'s preamble, or None if there is none to dump. It lives in `root`,
     /// under a directory keyed by project and preamble: another never takes its place.
     fn of(source: &str, file: &str, job: &str, dir: &Path, root: &Path, shell: bool) -> Option<Dump> {
-        let preamble = &source[..source.find("\\begin{document}")?];
+        // A comment that names `\begin{document}` ends no preamble: what follows it counts for the key.
+        let preamble = &source[..crate::engine::tex::uncommented_text(source).find("\\begin{document}")?];
         // a `%&format` line picks a format of its own
         if source.starts_with("%&") {
             return None;
@@ -3017,6 +3018,24 @@ fn record(path: &Path, line: Option<u64>, error: bool, code: &str, message: Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: a comment that names `\\begin{document}` ends no preamble. Cut there, an edit
+    /// after it kept the key, and the build read the format of the old preamble.
+    #[test]
+    fn an_edit_below_a_comment_that_names_the_body_makes_a_new_format() {
+        let dir = std::env::temp_dir().join(format!("satex-dump-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let head = |value: &str| {
+            let text = format!(
+                "\\documentclass{{article}}\n% before \\begin{{document}}\n\\def\\v{{{value}}}\n\\begin{{document}}\\v\\end{{document}}\n"
+            );
+            Dump::of(&text, "main.tex", "main", &dir, &dir.join("keep"), false).map(|d| (d.head, d.preamble))
+        };
+        let (old, new) = (head("old").unwrap(), head("new").unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_ne!(old.0, new.0);
+        assert!(old.1.ends_with("\\def\\v{old}\n"), "{}", old.1);
+    }
 
     /// A Lua error has no `!` in the log: its reason stands above, TeX's line below. Pins a LuaLaTeX
     /// build that "failed without a TeX error", and a traceback read as errors of its own.
