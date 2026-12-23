@@ -879,6 +879,106 @@ fn a_served_runs_lint_is_kept_until_a_file_it_read_changes() {
     assert!(!stderr.contains(kept) && third.contains("undefinedtwo") && !third.contains("undefinedone"), "{third}");
 }
 
+/// Intuition: which other documents read a file is no part of the key a lint is kept under, so the offer to
+/// delete an entry of a shared `.bib` is decided when the findings are handed out, not stored with them. A second
+/// document naming the file withdraws the offer from a lint served from the cache, and removing it restores it,
+/// both without linting again. Pins a kept lint offering (or withholding) the deletion it was stored with.
+#[test]
+fn a_kept_lint_offers_a_deletion_only_while_no_other_document_reads_the_file() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-kept-shared"));
+    let doc = |key: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\nSee~\\cite{{{key}}}.\n\\bibliographystyle{{plain}}\n\\bibliography{{refs}}\n\\end{{document}}\n"
+        )
+    };
+    std::fs::write(dir.join("main.tex"), doc("a")).unwrap();
+    std::fs::write(dir.join("refs.bib"), "@book{a, title={A}}\n@book{b, title={B}}\n").unwrap();
+    // the second document exists from the start, so no new file changes what the run is stored under
+    std::fs::write(dir.join("other.tex"), doc("b").replace("{refs}", "{mine}")).unwrap();
+    let kept = "findings kept from the last lint";
+    let offers = |dir: &std::path::Path| {
+        let (json, stderr) = lint_in(dir, "main.tex", &["--format", "json", "-v"]);
+        let found: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+        let record = found.iter().find(|r| r["code"] == "uncited-bibliography-entry").expect("`b` is never cited");
+        (record.get("edits").is_some(), stderr.contains(kept))
+    };
+    assert_eq!(offers(&dir), (true, false), "the first lint stores the offer");
+    std::fs::write(dir.join("other.tex"), doc("b")).unwrap();
+    assert_eq!(offers(&dir), (false, true), "a second document reads the file: no offer, from the kept lint");
+    std::fs::write(dir.join("other.tex"), doc("b").replace("{refs}", "{mine}")).unwrap();
+    assert_eq!(offers(&dir), (true, true), "the offer returns from the kept lint");
+}
+
+/// Intuition: the readers of a file are the workspace's roots, found where `satex lint` finds roots, not just the
+/// folders beside the document. A root in a sibling folder that names the `.bib` withdraws the deletion offer;
+/// alone, the document is offered the deletion, as an unsafe fix. Pins a lookup that saw only two folders.
+#[test]
+fn a_root_in_a_sibling_folder_withdraws_the_deletion_offer() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-sibling-root"));
+    let doc = |key: &str, bib: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\nSee~\\cite{{{key}}}.\n\\bibliographystyle{{plain}}\n\\bibliography{{{bib}}}\n\\end{{document}}\n"
+        )
+    };
+    for folder in ["a", "b"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    std::fs::write(dir.join("a/main.tex"), doc("a", "refs")).unwrap();
+    std::fs::write(dir.join("a/refs.bib"), "@book{a, title={A}}\n@book{b, title={B}}\n").unwrap();
+    let offer = |dir: &std::path::Path| {
+        let (json, _) = lint_in(dir, "a/main.tex", &["--format", "json"]);
+        let found: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+        let record = found.iter().find(|r| r["code"] == "uncited-bibliography-entry").expect("`b` is never cited");
+        record.get("edits").map(|_| record["applicability"].as_str().unwrap_or_default().to_string())
+    };
+    assert_eq!(offer(&dir).as_deref(), Some("unsafe"), "alone, the deletion is offered");
+    std::fs::write(dir.join("b/other.tex"), doc("b", "../a/refs")).unwrap();
+    assert_eq!(offer(&dir), None, "a root in a sibling folder reads the file");
+}
+
+/// Intuition: one rule holds for every file but the main one: a fix that deletes or rewrites text in a file another
+/// root reads is not offered, whatever its extension. A chapter two documents `\\input` keeps its unused label; a
+/// chapter only one reads is fixed; the main file's own fixes are untouched by the other root.
+#[test]
+fn a_chapter_two_roots_read_is_never_rewritten() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-shared-chapter"));
+    let doc = |input: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\label{{mine}}\n\\input{{{input}}}\n\\end{{document}}\n"
+        )
+    };
+    for folder in ["a", "b"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    std::fs::write(dir.join("a/main.tex"), doc("chap")).unwrap();
+    std::fs::write(dir.join("a/chap.tex"), "Text.\\label{unused}\n").unwrap();
+    let offers = |dir: &std::path::Path| {
+        let (json, _) = lint_in(dir, "a/main.tex", &["--format", "json"]);
+        let found: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+        let has = |file: &str| {
+            let found = found
+                .iter()
+                .filter(|r| r["code"] == "unused-label" && r["path"].as_str().is_some_and(|p| p.ends_with(file)));
+            let found: Vec<_> = found.collect();
+            assert!(!found.is_empty(), "an unused label in {file}");
+            found.iter().all(|r| r.get("edits").is_some())
+        };
+        (has("a/chap.tex"), has("a/main.tex"))
+    };
+    assert_eq!(offers(&dir), (true, true), "one root reads the chapter: it keeps its fixes");
+    std::fs::write(dir.join("b/other.tex"), doc("../a/chap")).unwrap();
+    assert_eq!(offers(&dir), (false, true), "two roots read it: not rewritten; the main file still is");
+}
+
 /// Intuition: a probe loads a candidate package once to see whether it defines a name; its verdict is kept whole.
 /// Storing the package's interpreted cache besides doubled the probe's cost, and as there is one such cache per
 /// package, it took the place of the document's own. Pins: no package cache of a probed package is written.

@@ -34,6 +34,19 @@ const MAX_DEPTH: usize = 4;
 const BUILD_FILES: [&str; 7] =
     ["latexmkrc", ".latexmkrc", "Makefile", "justfile", "arara.yaml", "tectonic.toml", super::l3build::FILE];
 
+static WORKSPACE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// The folders an editor opened: its workspace, searched for roots as `satex lint` searches the current directory.
+pub fn set_workspace(folders: Vec<PathBuf>) {
+    *WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()) = folders;
+}
+
+/// The folders whose documents are the workspace's roots: the editor's, else the current directory.
+pub fn workspace() -> Vec<PathBuf> {
+    let set = WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if set.is_empty() { std::env::current_dir().into_iter().collect() } else { set }
+}
+
 pub fn scan(root: &Path) -> Discovery {
     scan_in(root, &crate::project::config::Config::discover(root), false)
 }
@@ -365,6 +378,17 @@ impl Discovery {
         }
         // nearest first: the document that names the file itself before one naming that document
         set.into_iter().filter(|p| self.documents.contains(p)).collect()
+    }
+
+    /// Whether a root of the workspace other than `own` reads `file`, directly or through inputs: a fix that
+    /// deletes or rewrites its content changes what that root reads too.
+    pub fn read_by_other(&self, file: &Path, own: &Path) -> bool {
+        let roots = self.roots();
+        let other = |root: &PathBuf| {
+            !crate::project::paths::same_file(root, own)
+                && roots.iter().any(|r| crate::project::paths::same_file(r, root))
+        };
+        self.naming_roots(file).iter().any(other)
     }
 
     /// `seeds` and the project files they name, transitively (`forward`),

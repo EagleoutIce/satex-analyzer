@@ -2,7 +2,7 @@
 //! read off the source where the run raised it. A fix that gives the output TeX's recovery gives is
 //! safe; one that guesses what the text meant needs a review.
 
-use crate::engine::builtins::{LoadKind, expandable};
+use crate::engine::builtins::{LoadKind, ModeCmd, Primitive, expandable};
 use crate::engine::tex::{Catcode, Meaning, Span, Tok};
 use crate::linter::fix::{Applicability, Edit, Edits, Fix, Pos, Scan, insert};
 
@@ -140,14 +140,28 @@ fn close_group(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     // No `{` of the file's text is open: TeX inserted the group's `{` too (`$x^$`), and a
     // lone `}` would close nothing. The pair it stands for is written instead, for review.
     let mut before = Scan::at(&text, Pos::new(1, 1), edits.cats(span.file))?;
-    let mut depth = 0usize;
+    // Whether each open `{` follows `\left`, `\right` or `\middle`: a misplaced delimiter, not a group.
+    let scans = |n: Option<&str>| {
+        n.and_then(|n| edits.analysis.interner.lookup(n)).is_some_and(|s| {
+            matches!(edits.analysis.env.meaning(s).prim(), Some(Primitive::Mode(ModeCmd::LeftRight { .. })))
+        })
+    };
+    let (mut open, mut after_delimiter) = (Vec::new(), false);
     while let Some(l) = before.advance().filter(|l| l.start < token.start) {
         match l.tok {
-            Tok::Chr(_, Catcode::Begin) => depth += 1,
-            Tok::Chr(_, Catcode::End) => depth = depth.saturating_sub(1),
+            Tok::Chr(_, Catcode::Begin) => open.push(after_delimiter),
+            Tok::Chr(_, Catcode::End) => drop(open.pop()),
+            Tok::Chr(_, Catcode::Space) => continue,
             _ => {}
         }
+        after_delimiter = scans(before.name(&l));
     }
+    // `\left{ x \right}`: TeX's `}` before `\right` leaves the delimiter wrong and the source unbalanced
+    // once that is fixed, so the recovery is no repair; `delimiter-not-followed` fixes the delimiters.
+    if open.last() == Some(&true) && scans(scan.name(&token)) {
+        return None;
+    }
+    let depth = open.len();
     match depth {
         0 => one(
             format!("write the group `{{}}` before `{what}`"),

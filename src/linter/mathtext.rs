@@ -360,7 +360,12 @@ fn math_shift_dollars(report: &mut Report) {
     let mut files = Files::default();
     let mut seen = HashSet::default();
     let mut findings = Vec::new();
-    for region in regions(view) {
+    let split: Vec<Region> = regions(view)
+        .into_iter()
+        .flat_map(|whole| files.get(&edits, whole.first.file).map(|lexed| split_displays(view, lexed, whole)))
+        .flatten()
+        .collect();
+    for region in split {
         let Some(lexed) = files.get(&edits, region.first.file) else { continue };
         let Some(open) = opening(lexed, &region) else { continue };
         if !seen.insert((region.first.file, lexed.tokens[open.start].start)) {
@@ -404,6 +409,36 @@ fn math_shift_dollars(report: &mut Report) {
             Fix::new(format!("write `{open} … {close}`"), Applicability::Safe, edit),
         );
     }
+}
+
+/// A region cut where two math shifts stand side by side between two set characters: the run saw one
+/// display close and the next open there (`$$ a $$ $$ b $$`), so each gets its own delimiters.
+fn split_displays(view: &View, lexed: &Lexed, whole: Region) -> Vec<Region> {
+    let mut out: Vec<Region> = Vec::new();
+    let mut previous = None;
+    for i in whole.start..whole.end {
+        let Some(span) = view.span(i) else { continue };
+        let cut = previous.is_some_and(|before: Span| {
+            let (from, to) = (lexed.at(Pos::of(before)) + 1, lexed.at(Pos::of(span)));
+            (from..to.min(from + lexed.near)).any(|k| lexed.shift(k) && lexed.shift(k + 1))
+        });
+        match out.last_mut().filter(|_| !cut) {
+            Some(last) => {
+                last.end = i + 1;
+                last.last = span;
+            }
+            None => out.push(Region {
+                start: i,
+                end: i + 1,
+                first: span,
+                last: span,
+                after: previous.or(whole.after),
+                ..whole
+            }),
+        }
+        previous = Some(span);
+    }
+    out
 }
 
 /// The last run of math shift characters between the character set before the region and its first character.
@@ -859,8 +894,7 @@ fn ellipsis_dots(report: &mut Report) {
         let finding = match want {
             Some(want) => {
                 let message = format!("three periods, not an ellipsis: `{want}` sets one");
-                let with = spelled(view, range.end, want);
-                Rewrite::new(range, "ellipsis", message, with).fix(format!("write `{want}`"))
+                Rewrite::new(range, "ellipsis", message, want).fix(format!("write `{want}`"))
             }
             None => Rewrite::told(
                 range,
@@ -907,14 +941,6 @@ fn doubled_punctuation(report: &mut Report) {
         let message = format!("doubled punctuation: `{pair}` sets two marks in a row, where one belongs");
         let gone = view.char_at(at).unwrap_or_default();
         report.rewrite(Rewrite::new(at..at + 1, "doubled", message, "").fix(format!("delete the extra `{gone}`")));
-    }
-}
-
-/// A control word swallows the space after it, so one that must keep it needs `{}` (tex.web § 354).
-fn spelled(view: &View, after: usize, command: &str) -> String {
-    match view.char_at(after) {
-        Some(' ') => format!("{command}{{}}"),
-        _ => command.to_string(),
     }
 }
 

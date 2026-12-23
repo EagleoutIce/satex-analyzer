@@ -843,7 +843,7 @@ fn said_unchecked(
 pub fn lint(analysis: &Analysis) -> Vec<Record> {
     use crate::caches::document::Kept;
     let lint = || crate::analysis::probe::within_run(analysis.started, || lint_run(analysis, false, |_| true));
-    let Some(stored) = analysis.stored else { return lint() };
+    let Some(stored) = analysis.stored else { return served(analysis, lint()) };
     let key = format!("lint of {stored:016x}");
     let kept = match Kept::find::<String>(&key, &analysis.settings) {
         Ok((json, _)) => match serde_json::from_str(&json) {
@@ -851,7 +851,7 @@ pub fn lint(analysis: &Analysis) -> Vec<Record> {
                 if analysis.settings.verbose >= 1 {
                     crate::util::progress::note!("satex: findings kept from the last lint of this run");
                 }
-                return records;
+                return served(analysis, records);
             }
             Err(_) => None,
         },
@@ -863,6 +863,26 @@ pub fn lint(analysis: &Analysis) -> Vec<Record> {
         && let Ok(json) = serde_json::to_string(&records)
     {
         kept.keep(analysis, &json);
+    }
+    served(analysis, records)
+}
+
+/// The findings as they are handed out: a fix that deletes or rewrites text in a file another document reads
+/// loses its edits ([`fix::Sources::changeable`]). Decided here, after the stored findings join the fresh ones,
+/// since which documents read a file is no part of the key a lint is stored under.
+pub fn served(analysis: &Analysis, mut records: Vec<Record>) -> Vec<Record> {
+    let sources = fix::Sources::default();
+    let changeable = |edits: Option<&serde_json::Value>| {
+        let list = edits.and_then(|v| v.as_array());
+        list.is_none_or(|list| list.iter().filter_map(fix::Edit::from_json).all(|e| sources.changeable(analysis, &e)))
+    };
+    for record in &mut records {
+        if !changeable(record.get("edits")) {
+            ["edits", "applicability", "alternatives"].iter().for_each(|k| _ = record.remove(*k));
+        }
+        if let Some(serde_json::Value::Array(others)) = record.get_mut("alternatives") {
+            others.retain(|f| changeable(f.get("edits")));
+        }
     }
     records
 }
@@ -998,7 +1018,10 @@ pub fn settled(code: &str) -> bool {
 
 /// [`lint_document`] of the rules [`settled`] holds for: they may read an unfinished build.
 pub fn lint_settled(analysis: &Analysis) -> Vec<Record> {
-    crate::analysis::probe::within_run(analysis.started, || lint_run(analysis, true, |r| r.needs() <= Needs::Names))
+    let found = crate::analysis::probe::within_run(analysis.started, || {
+        lint_run(analysis, true, |r| r.needs() <= Needs::Names)
+    });
+    served(analysis, found)
 }
 
 /// [`lint`]'s findings in the document's own files (`origin` `document`), the others never built.
@@ -1012,7 +1035,7 @@ pub fn lint_document_keeping(analysis: &Analysis, prior: Option<(&Analysis, &Kep
     let mut kept = Kept::of(analysis);
     let lint = || lint_kept(analysis, true, |_| true, prior, &mut kept);
     let records = crate::analysis::probe::within_run(analysis.started, lint);
-    (records, kept)
+    (served(analysis, records), kept)
 }
 
 /// [`lint_document`] of a run's prefix ([`crate::analysis::machine::streaming`]), for the lines read so far.

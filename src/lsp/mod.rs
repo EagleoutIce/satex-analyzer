@@ -191,6 +191,7 @@ pub fn serve(cfg: Config, configure: Configure, root: PathBuf, main: Option<Path
             hovers.retain(|(_, n), m| !names.contains(n) && !names_one(m));
         }
     }));
+    crate::plugins::discovery::set_workspace(named.clone());
     let engine = std::thread::Builder::new()
         .stack_size(cfg.limits.stack.as_u64() as usize)
         .spawn(move || {

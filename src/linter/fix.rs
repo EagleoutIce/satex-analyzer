@@ -57,6 +57,10 @@ pub struct Sources {
     texts: RefCell<HashMap<String, Option<Rc<Text>>>>,
     /// [`editable`] canonicalizes the file and each installation root, so it runs once per path, not per fix.
     editable: RefCell<HashMap<String, bool>>,
+    /// [`Sources::shared`], once per path: it reads every document of the folders.
+    shared: RefCell<HashMap<String, bool>>,
+    /// The workspace folders searched for roots, each once.
+    scans: RefCell<HashMap<std::path::PathBuf, Rc<crate::plugins::discovery::Discovery>>>,
     cats: RefCell<HashMap<FileId, CatcodeTable>>,
 }
 
@@ -103,6 +107,51 @@ impl Sources {
         }
         let known = editable(analysis, path);
         self.editable.borrow_mut().insert(path.to_string(), known);
+        known
+    }
+}
+
+impl Sources {
+    /// Whether the fix `edit` may be applied: its file is editable, and an edit that deletes or rewrites
+    /// text does not land in a file another document reads (a `.bib` two documents share).
+    pub(crate) fn changeable(&self, analysis: &Analysis, edit: &Edit) -> bool {
+        self.editable(analysis, &edit.path) && (edit.start == edit.end || !self.shared(analysis, &edit.path))
+    }
+
+    /// Whether a root of the workspace other than the analyzed one reads the file at `path`. The main file
+    /// itself never asks, so a document with edits only there searches nothing. The search is the one `satex lint` makes for its roots, once per [`Sources`], with the run's own scan
+    /// standing for the main file's folder.
+    fn shared(&self, analysis: &Analysis, path: &str) -> bool {
+        if let Some(&known) = self.shared.borrow().get(path) {
+            return known;
+        }
+        let (file, main) = (Path::new(path), Path::new(analysis.file_name(analysis.main_file)));
+        let known = !crate::project::paths::same_file(file, main)
+            && {
+                let own = match crate::project::paths::dir_of(main) {
+                    dir if dir.as_os_str().is_empty() => std::env::current_dir().unwrap_or_default(),
+                    dir => dir,
+                };
+                // only a workspace the document stands in: another folder says nothing about its readers
+                let holds = |dir: &std::path::PathBuf| matches!((dir.canonicalize(), own.canonicalize()), (Ok(d), Ok(o)) if o.starts_with(&d));
+                let mut folders: Vec<_> = crate::plugins::discovery::workspace().into_iter().filter(holds).collect();
+                folders.push(own.clone());
+                folders.dedup_by(|a, b| crate::project::paths::same_file(a, b));
+                folders.iter().any(|dir| {
+                    match crate::project::paths::same_file(dir, &own) && analysis.settings.plugins.discovery {
+                        true => analysis.plugins.discovery.read_by_other(file, main),
+                        false => {
+                            let mut scans = self.scans.borrow_mut();
+                            let found = scans.entry(dir.clone()).or_insert_with(|| {
+                                let walkers = analysis.settings.limits.walkers();
+                                Rc::new(crate::plugins::discovery::scan_with(dir, walkers, &analysis.settings))
+                            });
+                            Rc::clone(found).read_by_other(file, main)
+                        }
+                    }
+                })
+            };
+        self.shared.borrow_mut().insert(path.to_string(), known);
         known
     }
 }

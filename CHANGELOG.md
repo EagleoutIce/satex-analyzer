@@ -137,6 +137,10 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Toggles govern.** `satex query controls` follows etoolbox toggles and nested switches into both arms.
 - `fix` **Library switches.** A switch kvoptions declares for a package is that package's own.
 - `fix` **Primitive tests.** `satex query controls '\ifnum'` finishes and lists only the project's tests, and `controls ''` is an error.
+- `fix` **Shared files.** A fix that deletes or rewrites text in a file another document reads is no longer offered.
+- `fix` **Delimited dots.** A control word written by a fix is followed by `{}` before a letter, so `Wait...then` becomes `Wait\dots{}then`.
+- `fix` **Paired displays.** `$$ a $$ $$ b $$` on one line becomes two `\[ \]` pairs.
+- `fix` **Recovery brace.** TeX's `}` before `\right` is no longer offered as a fix when the `{` is a misplaced delimiter.
 
 ### Editors
 

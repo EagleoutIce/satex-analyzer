@@ -12,7 +12,7 @@ use satex::project::config::{Config, Load};
 use satex::queries::query::Record;
 
 pub(crate) struct Fixed {
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     pub(crate) text: String,
     pub(crate) remaining: Vec<Record>,
 }
@@ -23,7 +23,7 @@ impl Drop for Fixed {
     }
 }
 
-fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
+pub(crate) fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = crate::support::tmp_root().join(format!("satex-fix-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -851,6 +851,16 @@ fn math_command_in_plain_tex_takes_dollars() {
 /// An article whose body is `body`.
 fn article(body: &str) -> String {
     format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n")
+}
+
+// A replacement the fix writes must not change how the text around it reads.
+fix_cases! {
+    /// `\dots` before a letter reads on into `\dotsthen`: the control word is delimited, as it is
+    /// before a space and at a line's end. Pins `Wait...then` becoming an undefined control sequence.
+    an_inserted_control_word_is_delimited_before_a_letter("ellipsis-letter", article("Wait...then go.\nFoo... \nBar...\n"), "ellipsis-dots", true, &article("Wait\\dots{}then go.\nFoo\\dots{} \nBar\\dots{}\n"));
+    /// Each `$$ ... $$` has its own opening and closing pair in the run, so two displays on one line become two.
+    /// Pins `$$ a $$ $$ b $$` becoming one `\[ a $$ $$ b \]`.
+    two_displays_on_one_line_are_two_fixes("shift-two", article("$$ a $$ $$ b $$\n"), "math-shift-dollars", false, &article("\\[ a \\] \\[ b \\]\n"));
 }
 
 // TeX's own errors, each with the edit that repairs it (`raised-error`): the fixed text runs and pdflatex accepts it.

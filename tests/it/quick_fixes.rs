@@ -1,7 +1,7 @@
 //! Quick fixes for LaTeX errors and warnings on packages, files, references and
 //! citations: applying a finding's edits gives the expected text, and a rerun no longer reports it.
 
-use crate::fix::{BODY, check, fix, fix_files, lint_codes};
+use crate::fix::{BODY, check, fix, fix_files, lint_codes, project};
 use crate::support::installed;
 
 const BIB: &str = "@book{knuth1984,\n  author = {Donald Knuth},\n  title = {The TeXbook},\n  year = {1984}\n}\n";
@@ -34,7 +34,7 @@ fn an_unknown_package_is_deleted() {
     check(&fixed, &format!("\\documentclass{{article}}\n\\usepackage{{amsmath}}\n{BODY}"));
 }
 
-/// Fixes the undefined `\\{name}` of `body`, asserting a package of `packages` is loaded
+/// Fixes the undefined `\{name}` of `body`, asserting a package of `packages` is loaded
 /// and the rerun finds the name defined.
 fn loads_a_package(name: &str, body: &str, packages: &[&str]) {
     let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
@@ -108,7 +108,7 @@ fn a_tikz_arrow_tip_loads_its_library() {
     );
 }
 
-/// A library joins the document's own `\\usetikzlibrary` list in the list's separator, not a second call.
+/// A library joins the document's own `\usetikzlibrary` list in the list's separator, not a second call.
 #[test]
 fn a_tikz_arrow_tip_library_joins_the_list() {
     if !installed() {
@@ -256,4 +256,98 @@ fn a_bundle_offers_packages_from_its_shipped_names() {
     let _ = std::fs::remove_dir_all(&dir);
     let all: Vec<_> = records.iter().filter(|r| r["code"] == "undefined-control-sequence").collect();
     assert!(edits.contains("usepackage{booktabs}"), "{all:?}");
+}
+
+/// Intuition: the `}` TeX inserts before `\right` when a `{` stands open is its recovery, not what the
+/// author meant, and the delimiter was the slip. Pins `$\left{ x \right}$` becoming `\left{ x }\right}` by a
+/// safe fix, and a stray `}` left after both fixes: only the delimiter fix may apply, and it balances.
+#[test]
+fn a_recovery_brace_before_right_is_no_fix() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n$\\left{ x \\right}$\n\\end{document}\n";
+    let dir = crate::support::tmp_root().join(format!("satex-qf-left-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("doc.tex");
+    std::fs::write(&path, source).unwrap();
+    let cfg = satex::project::config::Config {
+        load: satex::project::config::Load { classes: true, ..Default::default() },
+        ..crate::support::config()
+    };
+    let analysis = satex::analysis::machine::Machine::analyze(source, Some(&path), &cfg);
+    let keep = |r: &satex::queries::query::Record| r["origin"] == "document";
+    let records: Vec<_> = satex::linter::lint(&analysis).into_iter().filter(|r| keep(r)).collect();
+    let raised = |r: &&satex::queries::query::Record| r["code"] == "raised-error" && r.get("edits").is_some();
+    assert!(records.iter().filter(raised).all(|r| r["applicability"] != "safe"), "{records:?}");
+    let main = analysis.file_name(analysis.main_file).to_string();
+    let outcome = satex::linter::apply::fixpoint(&main, &cfg, records, &keep, true);
+    let (_, text) = outcome.changed.values().next().expect("the delimiter fix applied");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(text, "\\documentclass{article}\n\\begin{document}\n$\\left\\{ x \\right\\}$\n\\end{document}\n");
+}
+
+/// Intuition: a stub for a missing key goes to the end of the database the document loads, so every
+/// entry already there stays. Pins reports that `--unsafe-fixes` left one stub where a database stood.
+#[test]
+fn a_citation_stub_is_appended_to_the_database() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\nSee~\\cite{keep,nokey}.\n\\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n";
+    let entry = "@book{keep, title={Keep me}, year={1999}}\n";
+    let fixed =
+        fix_files("qf-stub-append", &[("doc.tex", source), ("refs.bib", entry)], "undefined-citation", true, false);
+    let bib = std::fs::read_to_string(fixed.dir.join("refs.bib")).unwrap();
+    assert_eq!(bib, format!("{entry}\n@misc{{nokey,\n  title = {{TODO}}\n}}\n"));
+}
+
+const TWO_ENTRIES: &str = "@book{a, title={A}}\n@book{b, title={B}}\n";
+
+fn cites(key: &str) -> String {
+    format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\nSee~\\cite{{{key}}}.\n\\bibliographystyle{{plain}}\n\\bibliography{{refs}}\n\\end{{document}}\n"
+    )
+}
+
+/// Intuition: a database is shared by design. Deleting the entry this document does not cite takes it
+/// from every other document that reads the file, so no deletion is offered while another one does.
+/// Pins `--fix --unsafe-fixes` emptying a `refs.bib` a second document still cites from.
+#[test]
+fn an_entry_a_second_document_may_cite_is_never_deleted() {
+    if !installed() {
+        return;
+    }
+    let (first, second) = (cites("a"), cites("b"));
+    let dir = project("qf-shared-bib", &[("doc.tex", &first), ("other.tex", &second), ("refs.bib", TWO_ENTRIES)]);
+    let path = dir.join("doc.tex");
+    let cfg = satex::project::config::Config {
+        load: satex::project::config::Load { classes: true, ..Default::default() },
+        ..crate::support::config()
+    };
+    let analysis = satex::analysis::machine::Machine::analyze(&first, Some(&path), &cfg);
+    let keep = |r: &satex::queries::query::Record| r["code"] == "uncited-bibliography-entry";
+    let records: Vec<_> = satex::linter::lint(&analysis).into_iter().filter(|r| keep(r)).collect();
+    let main = analysis.file_name(analysis.main_file).to_string();
+    let outcome = satex::linter::apply::fixpoint(&main, &cfg, records.clone(), &keep, true);
+    let bib = std::fs::read_to_string(dir.join("refs.bib")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!records.is_empty(), "the finding stays");
+    assert!(records.iter().all(|r| r.get("edits").is_none()), "{records:?}");
+    assert!(outcome.changed.is_empty() && bib == TWO_ENTRIES, "{bib}");
+}
+
+/// Intuition: a document with its own database may drop what it never cites, but only when asked
+/// for with `--unsafe-fixes`: plain `--fix` leaves the file as the author wrote it.
+#[test]
+fn an_uncited_entry_of_an_own_database_is_deleted_only_unsafely() {
+    if !installed() {
+        return;
+    }
+    let source = cites("a");
+    let files = [("doc.tex", source.as_str()), ("refs.bib", TWO_ENTRIES)];
+    let kept = fix_files("qf-own-bib-safe", &files, "uncited-bibliography-entry", false, false);
+    assert_eq!(std::fs::read_to_string(kept.dir.join("refs.bib")).unwrap(), TWO_ENTRIES);
+    let fixed = fix_files("qf-own-bib-unsafe", &files, "uncited-bibliography-entry", true, false);
+    assert_eq!(std::fs::read_to_string(fixed.dir.join("refs.bib")).unwrap(), "@book{a, title={A}}\n");
 }

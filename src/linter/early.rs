@@ -251,7 +251,7 @@ pub fn lint(source: &str, main: &Path, cfg: &Config) -> (Analysis, Vec<Record>) 
     if !cfg.lints.early.enabled || crate::project::literate::Literate::of(main).is_some() {
         return (analysis, Vec::new());
     }
-    let mut records = super::lint_run(&analysis, true, |r| r.needs() < Needs::Run);
+    let mut records = super::served(&analysis, super::lint_run(&analysis, true, |r| r.needs() < Needs::Run));
     for record in &mut records {
         record.insert("provisional".into(), json!(true));
         record.insert("assumes".into(), json!("early-standard-names"));

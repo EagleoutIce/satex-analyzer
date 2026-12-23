@@ -433,11 +433,23 @@ pub fn replace(
     range: std::ops::Range<usize>,
     with: &str,
 ) -> Option<Vec<Edit>> {
-    let (first, last) = view.literal(range)?;
+    let (first, last) = view.literal(range.clone())?;
     let (path, _) = edits.text(first.file)?;
     let start = Pos::new(first.line, first.col);
     let end = Pos::new(last.line, last.col + 1);
-    Some(vec![Edit { path, start, end, replacement: with.to_string() }])
+    let replacement = delimited(with, view.char_at(range.end));
+    Some(vec![Edit { path, start, end, replacement }])
+}
+
+/// A control word swallows the space after it and reads on into a letter, so one that ends the
+/// replacement needs `{}` before either (tex.web § 354).
+fn delimited(with: &str, next: Option<char>) -> String {
+    let word = with.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let ends_in_word = word.len() < with.len() && word.ends_with('\\') && !word.ends_with("\\\\");
+    match next {
+        Some(c) if ends_in_word && (c.is_alphabetic() || c.is_whitespace()) => format!("{with}{{}}"),
+        _ => with.to_string(),
+    }
 }
 
 /// A finding over set characters, with the text that belongs there. Emitted by [`crate::linter::Report::rewrite`].
