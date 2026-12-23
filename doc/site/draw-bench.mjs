@@ -715,6 +715,14 @@ shapes.push(
     ]]),
   ]),
 );
+// SET=everyday: instead, the everyday symbols of e2e/fixtures/draw-everyday.mjs, each in several drawings; right is one of
+// the row's codes (not its glyph) among the symbol's commands
+if (process.env.SET === 'everyday') {
+  const { drawings, holds } = await import('./e2e/fixtures/draw-everyday.mjs');
+  const codes = (want) => { const has = holds(want); return { test: (t) => has(t.slice(t.indexOf(' ') + 1)) }; };
+  shapes.splice(0, shapes.length, ...drawings().map(([sym, v, want, st]) => [v, `${sym} ${v}`, st, codes(want), 1]));
+}
+const quick = process.env.SET === 'everyday';
 const names = new Set(), seen = shapes.map((s) => s[1]).filter((n) => names.has(n) || !names.add(n));
 if (seen.length) throw new Error('duplicate shape names ' + seen);
 
@@ -732,7 +740,7 @@ await pg.route(
 );
 pg.on('pageerror', (e) => console.log('pageerror', e.message));
 pg.on('console', (m) => m.type() === 'error' && console.log('console', m.text()));
-await pg.goto(`http://127.0.0.1:${process.env.PORT ?? 8000}/draw/index.html?theme=light`);
+await pg.goto(`http://127.0.0.1:${process.env.PORT ?? 8000}/draw/index.html?theme=${process.env.THEME ?? 'light'}`);
 await pg.waitForSelector('#draw-pad');
 // PKGS=all: every package on, to check that more packages never show fewer matches (compare `count` of two OUT files)
 if (process.env.PKGS === 'all') {
@@ -764,7 +772,7 @@ for (const [cat, name, strokes, re, want] of shapes) {
     for (const p of s) await pg.mouse.move(c[0] + p[0] * c[2], c[1] + p[1] * c[2]);
     await pg.mouse.up();
   }
-  await pg.waitForTimeout(300);
+  await pg.waitForTimeout(quick ? 120 : 300);
   await pg.waitForFunction(
     () =>
       !document.querySelector('#draw-list.refining') &&
@@ -772,9 +780,9 @@ for (const [cat, name, strokes, re, want] of shapes) {
     null,
     { timeout: 240000 },
   );
-  await pg.waitForTimeout(400);
-  for (let i = 0; i < 6; i++) await pg.evaluate(() => document.querySelector('[data-more]')?.click());
-  await pg.waitForTimeout(300);
+  await pg.waitForTimeout(quick ? 120 : 400);
+  for (let i = 0; i < (quick ? 0 : 6); i++) await pg.evaluate(() => document.querySelector('[data-more]')?.click());
+  if (!quick) await pg.waitForTimeout(300);
   if (sweep) {
     for (const [label, cfg] of Object.entries(sweep)) {
       await pg.evaluate(async (cfg) => {

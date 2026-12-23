@@ -427,6 +427,14 @@ self.satexDraw = (
           d[cell * t + b[1]] += w * fb;
         }
       }
+      // blurred by [1 2 1] / 4 along each side of the grid: a line drawn a cell off still meets its glyph's
+      for (const step of [t, g * t]) {
+        const c = d.slice();
+        for (let i = 0; i < d.length; i++) {
+          const at = Math.floor(i / step) % g;
+          d[i] = (2 * c[i]! + c[at ? i - step : i]! + c[at < g - 1 ? i + step : i]!) / 4;
+        }
+      }
       for (let i = 0; i < d.length; i++) d[i] /= bones.length;
       return d;
     }
@@ -814,8 +822,10 @@ self.satexDraw = (
     : s.bitmap
     ? DRAW.plain + (s.name.includes('{') ? DRAW.call : 0)
     : 0);
-  /** Whether `s` is a command of LaTeX itself. */
-  const everyday = (s: Sym) => s.pkg === 'kernel' && /^\\[a-z]+$/i.test(s.name);
+  /** Whether `s` is LaTeX's own: a command of it (`\\alpha`, `\\{`) or a character typed as itself (`+`, `<`), not a letter or digit. */
+  const everyday = (s: Sym) => s.pkg === 'kernel' && /^(\\[a-z]+|\\[^a-z]|[^a-z0-9\\])$/i.test(s.name);
+  /** Whether `s` needs nothing more loaded: a name in force, or a character typed as itself. */
+  const ready = (s: Sym, force: Set<string>) => force.has(s.name) || !s.name.startsWith('\\');
   const drawKind = (s: Sym) => (s.cls === 'alpha' ? 'letter' : 'symbol');
   /** Whether `s` is of the kind the filter asks: a letter, a symbol, or one of the symbol list's categories. */
   const kindMatches = (s: Sym, kind: string) => {
@@ -1031,7 +1041,7 @@ self.satexDraw = (
       (1 - DRAW.alias * Math.min(5, (setters.get(s.ch) ?? 1) - 1));
     // a picture scores half again worse: a font's glyph of the shape wins
     const cost = (s: Sym): [number, number] => [
-      (force.has(s.name) ? 1 : DRAW.foreign) * (s.bitmap ? DRAW.pixel : 1) * trust(s),
+      (ready(s, force) ? 1 : DRAW.foreign) * (s.bitmap ? DRAW.pixel : 1) * trust(s),
       (ranked.get(s)! * 0.05 + prior(s)) * trust(s),
     ];
     current.cost = cost;
@@ -1215,7 +1225,7 @@ self.satexDraw = (
   function rowView(table: SymTable, source: Map<string, string>, force: Set<string>) {
     const icon = (ICON as Record<string, string>)[label] ?? ICON.Insert;
     const from = (x: Sym) => source.get(x.name) ?? x.pkg;
-    const missing = (x: Sym) => doc && !force.has(x.name);
+    const missing = (x: Sym) => doc && !ready(x, force);
     const off = (x: Sym) => (missing(x) ? ' draw-off' : '');
     const loaded = (pkg: string) => [...source.values()].includes(pkg) || pkg === 'kernel';
     const button = (cls: string, attrs: string, title: string, body: string) =>

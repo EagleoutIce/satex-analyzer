@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { sleep } from '../lib.mjs';
 import { setText } from '../engine.mjs';
 import { open } from './tikz.mjs';
+import { drawings, holds } from '../fixtures/draw-everyday.mjs';
 
 const J = JSON.stringify;
 /** The pad's inked pixels. */
@@ -69,18 +70,31 @@ export async function draw(p, sc) {
     if (fit.over) fail('the page scrolls sideways');
     if (fit.out.length) fail(`outside the dialog: ${fit.out.join(', ')}`);
     if (fit.contrast < 0.5) fail(`the ink hardly shows on the pad (contrast ${fit.contrast.toFixed(2)})`);
-  } else if (sc.check === 'rank') {
-    // each symbol drawn plainly (fixtures/draw-strokes.json, strokes in [-1, 1]) is among the first `sc.top` rows
-    const shapes = JSON.parse(readFileSync(new URL('../fixtures/draw-strokes.json', import.meta.url), 'utf8'));
-    for (const [name, { re, strokes }] of Object.entries(shapes)) {
+  } else if (sc.check === 'rank' || sc.check === 'everyday') {
+    // rank: each symbol drawn plainly (fixtures/draw-strokes.json, strokes in [-1, 1]) is among the first `sc.top` rows;
+    // everyday: drawings of fixtures/draw-everyday.mjs, all of `sc.only`'s symbols or else one of each in turn (its first
+    // drawing plain, the next reversed, …), right first at least `sc.top1` of the time and among the first five `sc.top5`
+    const shapes = sc.check === 'rank'
+      ? Object.entries(JSON.parse(readFileSync(new URL('../fixtures/draw-strokes.json', import.meta.url), 'utf8'))).map(([name, { re, strokes }]) => [name, (t) => new RegExp(re).test(t), strokes])
+      : drawings().filter(([sym], i) => sc.only ? sc.only.includes(sym) : i % 8 === Math.floor(i / 8) % 8).map(([sym, v, want, strokes]) => [`${sym} ${v}`, holds(want), strokes]);
+    const ranks = [];
+    for (const [name, has, strokes] of shapes) {
       await p.click('#draw-clear');
       for (const st of strokes) await stroke(p, st.map(([x, y]) => [0.5 + 0.4 * x, 0.5 + 0.4 * y]));
-      await sleep(400);
+      await sleep(sc.check === 'rank' ? 400 : 150);
       if (!await p.until(`!document.querySelector('#draw-list.refining') && document.querySelectorAll('#draw-list .draw-glyph').length > 0`, 240000)) { fail(`${name}: no list`); continue; }
-      await sleep(400);
-      const rows = await p.eval(`[...document.querySelectorAll('#draw-list > li.draw-row')].map((li) => [...li.querySelectorAll('code')].map((c) => c.textContent).join(' '))`), k = rows.findIndex((t) => new RegExp(re).test(t));
+      await sleep(sc.check === 'rank' ? 400 : 150);
+      const rows = await p.eval(`[...document.querySelectorAll('#draw-list > li.draw-row')].map((li) => [...li.querySelectorAll('code')].map((c) => c.textContent).join(' '))`), k = rows.findIndex(has);
       (r.info.ranks ??= {})[name] = k < 0 ? null : k + 1;
-      if (k < 0 || k >= sc.top) fail(`${name}: want a place in the first ${sc.top}, got ${k < 0 ? `none of ${rows.length}` : k + 1} (top: ${rows.slice(0, 3).join(' | ').slice(0, 120)})`);
+      ranks.push(k);
+      if (sc.check === 'rank' && (k < 0 || k >= sc.top)) fail(`${name}: want a place in the first ${sc.top}, got ${k < 0 ? `none of ${rows.length}` : k + 1} (top: ${rows.slice(0, 3).join(' | ').slice(0, 120)})`);
+    }
+    if (sc.check === 'everyday') {
+      const share = (n) => ranks.filter((k) => k >= 0 && k < n).length / ranks.length;
+      Object.assign(r.info, { top1: share(1), top5: share(5) });
+      const missed = Object.entries(r.info.ranks).filter(([, k]) => k !== 1).map(([n, k]) => `${n} (${k ?? '-'})`).join(', ').slice(0, 300);
+      if (share(1) < sc.top1) fail(`first ${(100 * share(1)).toFixed(1)} % of ${ranks.length}, want ${100 * sc.top1} %; not first: ${missed}`);
+      if (share(5) < sc.top5) fail(`among the first five ${(100 * share(5)).toFixed(1)} %, want ${100 * sc.top5} %`);
     }
   } else if (sc.check === 'ink') {
     // formulas drawn as a whole, each symbol read: in pixels of the wide pad (512 x 256), put in and inserted as one

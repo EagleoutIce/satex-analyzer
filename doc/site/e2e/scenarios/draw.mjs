@@ -26,4 +26,8 @@ export default [
     steps: 'as draw-figure at phone width: the Figure button fits the dialog, no sideways scroll' },
   { kind: 'draw', name: 'draw-rank', check: 'rank', top: 3,
     steps: 'hello.tex; Draw a symbol, draw α (in one stroke and in two), β, ∑, ∫, →, ∞, ∈, ⊂ plainly, one after another: each one\'s command is among the first three rows (was: α came after \faAndroid and \propto, β beyond 19)' },
+  { kind: 'draw', name: 'draw-plus', check: 'everyday', only: ['+'], top1: 1, top5: 1,
+    steps: 'hello.tex; Draw a symbol, draw + in nine ways (plain, strokes the other way round, wobbly, tilted, narrow, flat, lopsided, slanted, and a user\'s with the bar high and an upturn): + is the first row each time (was: \\Uparrow, harpoons and \\rfloor first, + 15th)' },
+  { kind: 'draw', name: 'draw-everyday', check: 'everyday', top1: 0.8, top5: 0.9,
+    steps: 'hello.tex; Draw a symbol, the 74 everyday symbols of fixtures/draw-everyday.mjs, each in one of its eight drawings: at least 80 % first and 90 % among the first five (2026-12-23: 81 % and 92 %; every earlier version at most 78 % first)' },
 ];

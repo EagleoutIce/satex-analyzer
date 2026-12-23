@@ -43,7 +43,7 @@ const AREAS = { 'typing-pdf': typingPdf, 'titles-footnotes': titles, math, click
 export const SCENARIOS = Object.entries(AREAS).flatMap(([area, list]) => list.map((sc) => ({ area, ...sc })));
 
 export const TIERS = {
-  quick: ['title-human', 'prose-burst', 'caption', 'pagebreak', 'fz-thanks-mark', 'click-footnote', 'click-macro-start',
+  quick: ['title-human', 'draw-plus', 'prose-burst', 'caption', 'pagebreak', 'fz-thanks-mark', 'click-footnote', 'click-macro-start',
     'math-display-preview', 'select-backspace', 'tint-bang', 'tint-hello', 'col-align', 'forest-child', 'tc-src-ref', 'dbl-pdf-tikz',
     'plain-before-number', 'click-date-thesis', 'newpara-pdf', 'newpara-ts', 'after-macro-pdf', 'gutter-marker', 'close-untouched-page', 'close-edited-x', 'tab-memory', 'chrome-mouse', 'phone-chrome',
     ...edits.map((sc) => sc.name)],
