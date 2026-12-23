@@ -243,11 +243,15 @@ fn tex_web_citation(prefix: &str, cite: &str) -> Option<String> {
 fn linkify_prose(text: &str, master: &Regex, aliases: &[Alias], last_url: &mut Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
+    // The link just written, by where it ends: a `§` right after it cites its work (`[csquotes](…) § 3.1`).
+    let mut linked: Option<(usize, String)> = None;
     for caps in master.captures_iter(text) {
         let m = caps.get(0).expect("regex match always has group 0");
         out.push_str(&text[last..m.start()]);
         last = m.end();
+        let after_link = linked.take().filter(|(end, _)| text[*end..m.start()].trim().is_empty()).map(|(_, url)| url);
         if let Some(link) = caps.name("link") {
+            linked = link_href(link.as_str()).map(|url| (link.end(), url.to_string()));
             // Only a link into tex.web is a citation a bare `§` continues;
             // any other link (a SaTeX source, a wiki page) is not.
             if link_href(link.as_str()).is_some_and(|url| url.starts_with(Source::TeXWeb.url())) {
@@ -290,6 +294,10 @@ fn linkify_prose(text: &str, master: &Regex, aliases: &[Alias], last_url: &mut O
             } else {
                 out.push_str(m.as_str());
             }
+        } else if let (Some(bare), Some(url)) =
+            (caps.name("bare"), after_link.filter(|u| u.starts_with("http") && !u.starts_with(Source::TeXWeb.url())))
+        {
+            out.push_str(&format!("[{}]({url})", bare.as_str()));
         } else if let Some(bare) = caps.name("bare") {
             // A `§` with no source named before it is tex.web's, whose sections are whole numbers. Right after a word
             // it is that word's: a work without an alias (`booktabs § 2`, `PDF reference § 8.9`).
