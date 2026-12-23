@@ -263,13 +263,12 @@ impl<'a> Machine<'a> {
                 if let Some(capture) = &mut self.package_capture {
                     capture.log.define(fact.clone(), relative);
                 }
-                let declared = self.name(by);
-                if fact.mac.is_none()
-                    && self.name(name).len() > 2
-                    && self.name(name).starts_with("if")
-                    && (declared.starts_with("new") || declared.starts_with("provide"))
-                    && self.project_file(span.file)
-                {
+                let switch = match &fact.mac {
+                    None => self.name(name).len() > 2 && self.name(name).starts_with("if"),
+                    Some(m) => m.is_toggle(),
+                };
+                // Declared by the project, whatever declares it (`\newif`, kvoptions' `\DeclareBoolOption`).
+                if switch && !fact.redefines && self.project_file(span.file) {
                     self.carried.own_switches.insert(name);
                 }
                 if existing.is_none() {
@@ -340,12 +339,18 @@ impl<'a> Machine<'a> {
                 self.site_text(i, span, stands)
             }
         };
-        self.definition_again(i, certain, mac);
+        self.definition_again(i, certain, mac, Rc::clone(&self.cds));
     }
 
-    /// Fact `i` made again at its site, now.
-    pub(super) fn definition_again(&mut self, i: usize, certain: bool, mac: Option<Rc<MacroDef>>) {
-        crate::analysis::facts::Definition::rerun(&mut self.out.facts.defs, i, certain, mac);
+    /// Fact `i` made again at its site, now, under `cds`.
+    pub(super) fn definition_again(
+        &mut self,
+        i: usize,
+        certain: bool,
+        mac: Option<Rc<MacroDef>>,
+        cds: Rc<Vec<crate::analysis::graph::ControlDep>>,
+    ) {
+        crate::analysis::facts::Definition::rerun(&mut self.out.facts.defs, i, certain, mac, &cds);
         let made = &mut self.scratch.defs_made;
         if made.len() <= i {
             made.resize(i + 1, 0);

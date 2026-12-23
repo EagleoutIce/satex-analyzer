@@ -330,9 +330,7 @@ impl<'a> Machine<'a> {
             capture.log.touched.insert((span, name), earlier);
         }
         if !watch && let Some(site) = self.expansion_sites.get(&(span, name)) {
-            let previous = &mut self.out.facts.expansions[site.fact()];
-            previous.count = previous.count.saturating_add(1);
-            previous.mode = previous.mode.union(self.mode);
+            self.out.facts.expansions[site.fact()].again(1, self.mode, &self.cds);
             return f(site);
         }
         let (active, written) = (self.open_depth(name) > 0, self.env.assignments);
@@ -354,9 +352,7 @@ impl<'a> Machine<'a> {
             let read = self.source_progress;
             site.unread = if site.source == read { site.unread.saturating_add(1) } else { 1 };
             site.source = read;
-            let previous = &mut self.out.facts.expansions[site.fact()];
-            previous.count = previous.count.saturating_add(1);
-            previous.mode = previous.mode.union(self.mode);
+            self.out.facts.expansions[site.fact()].again(1, self.mode, &self.cds);
             return f(site);
         }
         let made = fact(self, 1, arguments);
@@ -824,6 +820,11 @@ impl<'a> Machine<'a> {
         }
         if self.message_output_only(sym, &m, span) {
             return;
+        }
+        if self.opened_toggle(sym, &m) {
+            let meaning = MeaningKind::Macro(definition.unwrap_or(node));
+            self.count_expansion(sym, span, meaning, Some(node), Vec::new());
+            return self.undecided_toggle(sym, &m, span);
         }
         if self.unrecorded && self.cfg.fast && self.expand_concrete(sym, &m, span, node) {
             return;

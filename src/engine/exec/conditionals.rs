@@ -13,14 +13,7 @@ impl Machine<'_> {
             *gaps = crate::analysis::machine::UNSURE;
         }
         self.command_level = false;
-        // `satex query controls` asks what a switch governs, which only has an
-        // answer if the switch is left undecided.
-        let opaque = !self.building_kernel && self.cfg.opaque_conditionals.iter().any(|wanted| {
-            crate::analysis::facts::switches_named(&self.out.interner, &self.out.facts.defs, wanted).iter().any(|(n, _)| n == self.name(by))
-                // Only the document's own switches. The kernel's and packages' drive
-                // code never meant to run both ways.
-                || (wanted == crate::project::config::EVERY_SWITCH && self.carried.own_switches.contains(&by) && self.is_switch(by))
-        });
+        let opaque = self.opened(by, cond, span);
         let kind = self.if_type(cond, by, negate);
         let cond = if opaque { Cond::Opaque } else { cond };
         if cond == Cond::Case {
@@ -89,10 +82,122 @@ impl Machine<'_> {
         match taken {
             Some(holds) => self.enter_arm(holds, by, span, base, kind, None),
             None => {
+                if opaque {
+                    self.select_inside(span);
+                }
                 let switch = (cond == Cond::Opaque && !opaque).then_some(negate);
                 self.undecided(by, span, base, kind, Some((refine, narrow, switch)))
             }
         }
+    }
+
+    /// Whether the conditional `by` at `span` is left undecided on request: `satex query controls` asks what it governs,
+    /// which only has an answer if both arms run. A test with operands (`\ifnum`) and the constant `\iftrue` are
+    /// opened only where the project's text has them: library loops end by theirs.
+    pub(crate) fn opened(&self, by: Sym, cond: Cond, span: Span) -> bool {
+        if self.building_kernel || self.cfg.opaque_conditionals.is_empty() {
+            return false;
+        }
+        let name = self.name(by);
+        let switch = matches!(cond, Cond::True | Cond::False)
+            && !crate::engine::builtins::primitive_names(self.out.plugins.engine).contains_key(name);
+        (switch || self.project_file(span.file))
+            && (self.opens_own(by) && self.is_switch(by)
+                || self.cfg.opaque_conditionals.iter().any(|wanted| self.names_switch(wanted, name)))
+    }
+
+    /// Whether `wanted` names the switch `name` ([`crate::analysis::facts::switches_named`]), reading only
+    /// the definitions made since the last ask.
+    fn names_switch(&self, wanted: &str, name: &str) -> bool {
+        let defs = &self.out.facts.defs;
+        let mut memo = self.opened_names.borrow_mut();
+        let (seen, names) = memo.entry(wanted.to_string()).or_default();
+        if *seen > defs.len() {
+            (*seen, *names) = (0, Vec::new());
+        }
+        if *seen < defs.len() {
+            for (n, _) in crate::analysis::facts::switches_named(&self.out.interner, defs.iter_from(*seen), wanted) {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+            *seen = defs.len();
+        }
+        names.iter().any(|n| n == name)
+    }
+
+    /// Whether `by` is a switch of the project, and those are open: on request, or in an arm of another opened
+    /// one, as the switch around governs both arms of the one inside. The kernel's and packages' switches drive
+    /// code never meant to run both ways.
+    fn opens_own(&self, by: Sym) -> bool {
+        self.carried.own_switches.contains(&by)
+            && (!self.cds.is_empty()
+                || self.cfg.opaque_conditionals.iter().any(|w| w == crate::project::config::EVERY_SWITCH))
+    }
+
+    /// Whether a call of `sym`, meaning `m`, is a toggle's test left undecided on request ([`Machine::opened`]).
+    pub(crate) fn opened_toggle(&self, sym: Sym, m: &crate::engine::tex::MacroDef) -> bool {
+        !self.cfg.opaque_conditionals.is_empty()
+            && !self.building_kernel
+            && m.is_toggle()
+            // By its short name only a toggle the project declared: `\reserved@a` is no toggle `a`.
+            && (self.opens_own(sym)
+                || self.cfg.opaque_conditionals.iter().any(|w| {
+                    w == self.name(sym)
+                        || self.carried.own_switches.contains(&sym)
+                            && crate::analysis::facts::toggle_named(self.name(sym), w)
+                }))
+    }
+
+    /// An opened toggle's test: `\t{A}{B}` runs as the undecided conditional `\if… A\else B\fi`.
+    pub(crate) fn undecided_toggle(&mut self, sym: Sym, m: &crate::engine::tex::MacroDef, span: Span) {
+        let mut arms = self.read_arguments(sym, m);
+        let no = arms.pop().unwrap_or_default();
+        self.unread_arms(arms.pop().unwrap_or_default(), no, span);
+        let base = self.conds.len();
+        self.undecided(sym, span, base, None, None);
+    }
+
+    /// `\if…\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi{A}{B}` picks its arm after the `\fi`, where
+    /// nothing says what it depends on. Behind an opened test it reads as `\if… A\else B\fi`.
+    fn select_inside(&mut self, span: Span) {
+        let mut read = Vec::new();
+        let mut picks = Vec::new();
+        while read.len() < 6 {
+            let Some(t) = self.next_token() else { break };
+            read.push(t);
+            let fits = match (t.cs().map(|s| self.env.meaning(s)), read.len()) {
+                (Some(Meaning::Macro(m)), 2 | 5) => m.selects().map(|pick| picks.push((t, m.clone(), pick))).is_some(),
+                (Some(Meaning::Primitive(p)), n) => {
+                    matches!((p, n), (Primitive::ExpandAfter, 1 | 4) | (Primitive::Else, 3) | (Primitive::Fi, 6))
+                }
+                _ => false,
+            };
+            if !fits {
+                break;
+            }
+        }
+        match &picks[..] {
+            [(t, m, (n, yes)), (_, _, (k, no))] if read.len() == 6 && n == k && t.cs().is_some() => {
+                let arguments = self.read_arguments(t.cs().expect("checked"), m);
+                let arm = |k: &Option<u8>| {
+                    k.and_then(|k| arguments.get(usize::from(k).checked_sub(1)?)).cloned().unwrap_or_default()
+                };
+                self.unread_arms(arm(yes), arm(no), span);
+            }
+            _ => self.unread_all(&read),
+        }
+    }
+
+    /// Puts back `yes\else no\fi`, its closers frozen: no redefinition reaches them.
+    fn unread_arms(&mut self, yes: Vec<Token>, no: Vec<Token>, span: Span) {
+        let mut frozen = |name: &str, p: Primitive| {
+            let sym = self.intern(&format!("{}{name}", crate::engine::tex::FROZEN));
+            self.env.set(sym, Binding::builtin(Meaning::Primitive(p)), true);
+            Token::new(Tok::Cs(sym), span)
+        };
+        let (or, fi) = (frozen("else", Primitive::Else), frozen("fi", Primitive::Fi));
+        self.push_tokens(yes.into_iter().chain([or]).chain(no).chain([fi]).collect());
     }
 
     /// What an undecided test teaches each arm, holding and failing, of

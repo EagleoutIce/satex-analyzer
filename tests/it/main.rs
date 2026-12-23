@@ -57,6 +57,7 @@ mod compile;
 mod completions;
 mod compliance_matrix;
 mod context;
+mod controls;
 mod corpus;
 mod counterexamples;
 mod crash;

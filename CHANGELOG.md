@@ -132,6 +132,10 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Slice over itself.** `slice --out` refuses the folder of the document it cuts, which it wrote over before.
 - `fix` **Project copies.** An input file in a copy of the project below its root is read through the copy's root.
 - `fix` **Names given twice.** `explain` answers a name given twice once.
+- `fix` **Controls stay scoped.** `satex query controls` no longer lists code that also runs outside the conditional, and a switch at a line start governs its arm.
+- `fix` **Toggles govern.** `satex query controls` follows etoolbox toggles and nested switches into both arms.
+- `fix` **Library switches.** A switch kvoptions declares for a package is that package's own.
+- `fix` **Primitive tests.** `satex query controls '\ifnum'` finishes and lists only the project's tests, and `controls ''` is an error.
 
 ### Editors
 

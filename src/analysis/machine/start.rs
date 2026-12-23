@@ -275,6 +275,7 @@ impl<'a> Machine<'a> {
             budget: None,
             format_progress: None,
             building_kernel: false,
+            opened_names: Default::default(),
             unrecorded: false,
             cached_lines: 0,
             progress_next: 0,

@@ -61,17 +61,24 @@ impl Definition {
 
     /// A site's definition run again: certain only if every run was. Writes only a change, so a
     /// shared chunk stays shared.
-    pub fn rerun(defs: &mut crate::fixed::Chunked<Definition>, i: usize, certain: bool, mac: Option<Rc<MacroDef>>) {
+    pub fn rerun(
+        defs: &mut crate::fixed::Chunked<Definition>,
+        i: usize,
+        certain: bool,
+        mac: Option<Rc<MacroDef>>,
+        cds: &[ControlDep],
+    ) {
         let same = |d: &Definition| match (&d.mac, &mac) {
             (Some(a), Some(b)) => Rc::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
-        if defs.get(i).is_some_and(|d| d.certain <= certain && same(d)) {
+        if defs.get(i).is_some_and(|d| d.certain <= certain && same(d) && d.cds.iter().all(|c| cds.contains(c))) {
             return;
         }
         let previous = &mut defs[i];
         previous.certain &= certain;
         previous.mac = mac;
+        keep_common(&mut previous.cds, cds);
     }
 }
 
@@ -150,6 +157,24 @@ pub struct Expansion {
     /// The call read tokens before it ran, so a catcode change it makes (as `\url`'s) cannot reach it.
     #[serde(default)]
     pub tokenized: bool,
+}
+
+impl Expansion {
+    /// The use met `n` times more, in `mode` under `cds`.
+    pub fn again(&mut self, n: u32, mode: crate::engine::mode::Modes, cds: &[ControlDep]) {
+        (self.count, self.mode) = (self.count.saturating_add(n), self.mode.union(mode));
+        // The conditions an undefined name was met under tell a possible error from a certain one.
+        if !self.meaning.undefined() {
+            keep_common(&mut self.cds, cds);
+        }
+    }
+}
+
+/// A site met again depends on what governs every run of it, as its vertex does.
+fn keep_common(cds: &mut Vec<ControlDep>, again: &[ControlDep]) {
+    if !cds.is_empty() {
+        cds.retain(|c| again.contains(c));
+    }
 }
 
 /// How a `\usepackage`-family [`Load`] turned out: read, skipped by
@@ -1058,12 +1083,17 @@ impl Facts {
     }
 }
 
+/// Whether `name` holds the toggle `wanted`: its name behind the store's prefix (etoolbox's `etb@tgl@⟨name⟩`).
+pub fn toggle_named(name: &str, wanted: &str) -> bool {
+    !wanted.is_empty() && name.strip_suffix(wanted).is_some_and(|head| head.is_empty() || head.ends_with('@'))
+}
+
 /// The conditionals a user-given name may mean, by LaTeX's conventions: the name, the `\\newif` switch
 /// `\\ifname`, and the switches the option `name` sets via its handler `\\ds@name` (read from its
 /// definitions, as `\\ProcessOptions` lets it to `\\relax`).
-pub fn switches_named(
+pub fn switches_named<'a>(
     interner: &crate::engine::tex::Interner,
-    defs: &crate::fixed::Chunked<Definition>,
+    defs: impl Iterator<Item = &'a Definition>,
     wanted: &str,
 ) -> Vec<(String, String)> {
     let mut out = vec![
@@ -1071,7 +1101,7 @@ pub fn switches_named(
         (format!("if{wanted}"), format!("the switch `\\newif` makes for `{wanted}`")),
     ];
     let Some(handler) = interner.lookup(&format!("ds@{wanted}")) else { return out };
-    let bodies = defs.iter().filter(|d| d.name == handler).filter_map(|d| d.mac.as_deref());
+    let bodies = defs.filter(|d| d.name == handler).filter_map(|d| d.mac.as_deref());
     for t in bodies.flat_map(|m| m.replacement_text.iter()) {
         let Some(name) = t.cs().map(|s| interner.name(s)) else { continue };
         let stem = name.strip_suffix("true").or_else(|| name.strip_suffix("false"));

@@ -1691,6 +1691,8 @@ impl Machine<'_> {
             return false;
         } else if self.cfg.trace && self.traced_load() {
             "the run traces"
+        } else if !self.cfg.opaque_conditionals.is_empty() && self.project_file(file) {
+            "its switches are left undecided"
         } else if self.on_paths() || !self.cds.is_empty() || self.conds.iter().any(|c| c.dep) {
             "it is loaded under a conditional"
         } else if self.mode != crate::engine::mode::Modes::VERTICAL {
@@ -2308,6 +2310,7 @@ impl Machine<'_> {
             budget,
             format_progress: _,
             building_kernel: _,
+            opened_names: _,
             unrecorded: _,
             region: _,
             guard: _,
@@ -3661,15 +3664,15 @@ impl Machine<'_> {
             let (span, key) = (span_in(d.span, site), span_in(d.key, site));
             let existing = self.definition_sites.get(&(key, d.name, d.package)).copied();
             let fresh = existing.is_some_and(|i| self.context_is_new(i, d.name, span, d.package, &d.context));
+            let cds = self.resolve_cds(&st, &mut ids, &reached, before, site, &d.cds);
             if let Some(i) = existing.filter(|_| !fresh) {
-                self.definition_again(i, d.certain, mac);
+                self.definition_again(i, d.certain, mac, Rc::new(cds));
                 let fact = self.out.facts.defs[i].clone();
                 if let Some(rec) = self.package_capture.as_mut() {
                     rec.log.define(fact, d.relative);
                 }
                 continue;
             }
-            let cds = self.resolve_cds(&st, &mut ids, &reached, before, site, &d.cds);
             if existing.is_none() {
                 self.definition_sites.insert_mut((key, d.name, d.package), self.out.facts.defs.len());
             }
@@ -3718,9 +3721,13 @@ impl Machine<'_> {
             self.note_replayed_site(key, e.mode);
             if let Some(existing) = self.expansion_sites.get(&key) {
                 let fact = existing.fact();
-                let previous = &mut self.out.facts.expansions[fact];
-                previous.count = previous.count.saturating_add(e.count);
-                previous.mode = previous.mode.union(e.mode);
+                let cds = match &e.fact {
+                    Some(f) if !self.out.facts.expansions[fact].cds.is_empty() => {
+                        self.resolve_cds(&st, &mut ids, &reached, before, site, &f.cds)
+                    }
+                    _ => Vec::new(),
+                };
+                self.out.facts.expansions[fact].again(e.count, e.mode, &cds);
                 sites.push((key, fact, e.repeats, e.current));
                 continue;
             }

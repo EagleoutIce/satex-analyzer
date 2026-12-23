@@ -2824,6 +2824,8 @@ pub struct Machine<'a> {
     /// format once it ends ([`crate::analysis::graph::Calls`]), so none is recorded on the way.
     /// What only a document's run reads is not read meanwhile ([`Machine::kernel_keys`]).
     pub(crate) building_kernel: bool,
+    /// Per name asked to be left undecided: how many definitions were read, and the switches it names.
+    pub(crate) opened_names: std::cell::RefCell<HashMap<String, (usize, Vec<String>)>>,
     /// What the run records of calls and reads is dropped: the kernel's build, and the sandbox a
     /// written line runs in, of which only the names it defines are asked.
     pub(crate) unrecorded: bool,

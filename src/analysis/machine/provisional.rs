@@ -213,7 +213,7 @@ type Definitions = crate::fixed::Chunked<crate::analysis::facts::Definition>;
 /// The definitions of a run rejoining the last one: this run's (`mine`), then the rows the last run
 /// added after `at`. A row made again since (`made`) has the text it left, certain only if all were
 /// ([`crate::analysis::facts::Definition::rerun`]). `sites` as for [`rows_by_site`]. Also gives this run's row of each one
-/// made again. `None` where such a row is not held by both, or only the last run's was uncertain before.
+/// made again. `None` where such a row is not held by both, or only the last run's was uncertain or outside a conditional before.
 pub(super) fn definitions_by_site(
     mine: &Definitions,
     at: &Definitions,
@@ -245,10 +245,10 @@ pub(super) fn definitions_by_site(
     }
     let mut out = mine.clone();
     for (&r, &h) in &again {
-        if !at[r].certain && mine[h].certain {
+        if !at[r].certain && mine[h].certain || mine[h].cds.iter().any(|c| !at[r].cds.contains(c)) {
             return None;
         }
-        crate::analysis::facts::Definition::rerun(&mut out, h, end[r].certain, end[r].mac.clone());
+        crate::analysis::facts::Definition::rerun(&mut out, h, end[r].certain, end[r].mac.clone(), &end[r].cds);
     }
     out.extend(end.iter_from(n).cloned());
     Some((out, again.into_iter().collect()))

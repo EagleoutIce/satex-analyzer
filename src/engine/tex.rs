@@ -2473,12 +2473,17 @@ impl Mouth {
     }
 
     /// Whether [`Mouth::next_with`] takes a plain letter, other character or space next: no escape,
-    /// no unknown stand-in, no line start.
+    /// no unknown stand-in, no line start. A line's end is one only where it gives a space, else the read
+    /// goes on in the next line.
     pub fn types_next(&self, cats: &CatcodeTable) -> bool {
         self.col != 1
             && self.force_eof.is_none()
             && self.reduced.is_none()
             && self.peek_at(0).is_some_and(|c| {
+                if matches!(c, '\n' | '\r') {
+                    return self.state == LineState::Middle
+                        && self.line_end.char().is_some_and(|c| cats.get(c) == Catcode::Eol && !cats.is_unknown(c));
+                }
                 c < Self::PRIVATE
                     && !cats.is_unknown(c)
                     && match cats.get(c) {
@@ -3695,6 +3700,22 @@ impl MacroDef {
 
     pub fn arity(&self) -> u8 {
         self.arg_spec.as_ref().map_or(self.parameter_text.arity, ArgSpec::arity)
+    }
+
+    /// Of a macro whose text is one of its arguments or none (`\@firstoftwo`, `\@gobble`): how many it
+    /// takes and which it is.
+    pub fn selects(&self) -> Option<(u8, Option<u8>)> {
+        let arity = self.undelimited().filter(|&n| n > 0)?;
+        match self.replacement_text[..] {
+            [] => Some((arity, None)),
+            [Token { tok: Tok::Param(k), .. }] => Some((arity, Some(k))),
+            _ => None,
+        }
+    }
+
+    /// Whether the macro picks one of two arguments: a toggle's value (etoolbox's `\newtoggle`).
+    pub fn is_toggle(&self) -> bool {
+        matches!(self.selects(), Some((2, Some(_))))
     }
 
     /// How many undelimited parameters the macro takes, if that is all its parameter text is:

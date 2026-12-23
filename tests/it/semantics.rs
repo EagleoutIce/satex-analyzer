@@ -1142,7 +1142,7 @@ fn a_switch_asked_about_governs_both_arms() {
     let defined = names(&analysis);
     assert!(defined.iter().any(|n| n == "a"), "then arm: {defined:?}");
     assert!(defined.iter().any(|n| n == "b"), "else arm: {defined:?}");
-    let governed = query::controls(&analysis, "ifdraft");
+    let governed = query::controls(&analysis, "ifdraft", false);
     let macros: Vec<_> = governed.iter().filter(|r| r["tag"] == "macro").collect();
     assert_eq!(macros.len(), 2, "both arms are recorded: {governed:?}");
 }
@@ -1160,7 +1160,7 @@ fn a_switch_is_asked_about_by_its_stem_or_its_option() {
             ..crate::support::config()
         };
         let analysis = Machine::analyze(source, None, &cfg);
-        let governed = query::controls(&analysis, asked);
+        let governed = query::controls(&analysis, asked, false);
         let macros: Vec<_> = governed.iter().filter(|r| r["tag"] == "macro").collect();
         assert_eq!(macros.len(), 2, "`{asked}` governs both arms: {governed:?}");
     }

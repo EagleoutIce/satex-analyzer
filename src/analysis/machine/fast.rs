@@ -471,6 +471,8 @@ impl Machine<'_> {
             Meaning::Macro(m) if m.outer && self.scanner != crate::analysis::machine::Scanner::Normal => Kind::No,
             Meaning::Macro(m) => Kind::Macro(m.clone()),
             Meaning::Primitive(P::ExpandAfter) => Kind::After,
+            // Left undecided on request: its paths are the full machine's.
+            Meaning::Primitive(P::If(cond)) if self.opened(s, *cond, t.span) => Kind::No,
             Meaning::Primitive(
                 p @ (P::Fi
                 | P::Else
@@ -1170,6 +1172,7 @@ impl Machine<'_> {
     /// point, a font pick it watches, a message it assumes writes only.
     pub(super) fn call_hooked(&self, sym: crate::engine::tex::Sym, m: &Rc<MacroDef>) -> bool {
         self.join_hooks.contains(&sym)
+            || self.opened_toggle(sym, m)
             || self
                 .join_commands
                 .iter()

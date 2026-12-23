@@ -127,15 +127,24 @@ fn write_project(
 }
 
 pub fn controls(context: &Context, names: &[String], all: bool) -> Result<Output, String> {
+    if names.iter().any(|n| crate::engine::tex::bare_name(n).is_empty()) {
+        return Err("an empty name names no switch or option".into());
+    }
     let records = query::controls_of(context.analysis, names, all);
+    let more = match (names.is_empty(), all) {
+        (_, true) => 0,
+        (true, false) => {
+            let why = "`--all` adds the switches and options the kernel and the packages bring".into();
+            return Ok(Output::Partial(records, why));
+        }
+        (false, false) => query::controls_of(context.analysis, names, true).len() - records.len(),
+    };
+    if more > 0 {
+        return Ok(Output::Partial(records, format!("`--all` adds {more} in the kernel and the packages")));
+    }
     if records.is_empty() && !names.is_empty() {
         let why = format!("`{}` is no switch or option the run reached, and governs nothing", names.join("`, `"));
         return Ok(Output::Partial(records, why));
     }
-    Ok(match (names.is_empty(), all) {
-        (true, false) => {
-            Output::Partial(records, "`--all` adds the switches and options the kernel and the packages bring".into())
-        }
-        _ => Output::Records(records),
-    })
+    Ok(Output::Records(records))
 }

@@ -3822,8 +3822,7 @@ impl Machine<'_> {
                 Use::Definition(..) => continue,
             };
             let Some(fact) = self.met_fact(&memo, i, at, name) else { continue };
-            let e = &mut self.out.facts.expansions[fact];
-            (e.count, e.mode) = (e.count.saturating_add(n), e.mode.union(mode));
+            self.out.facts.expansions[fact].again(n, mode, &self.cds);
         }
         self.note_uses(&uses);
         let place = self.file_call.map_or(Span::default(), |c| c.1);

@@ -3,7 +3,7 @@
 use super::*;
 
 impl<'a> Machine<'a> {
-    pub(super) fn read_arguments(&mut self, sym: Sym, m: &MacroDef) -> Vec<Vec<Token>> {
+    pub(crate) fn read_arguments(&mut self, sym: Sym, m: &MacroDef) -> Vec<Vec<Token>> {
         let outer = std::mem::replace(&mut self.long_argument, m.long);
         let interrupted = std::mem::take(&mut self.runaway);
         let scanner = std::mem::replace(&mut self.scanner, Scanner::Matching(sym));

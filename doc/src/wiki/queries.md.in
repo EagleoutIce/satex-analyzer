@@ -367,7 +367,7 @@ The scratch document is the root's preamble as written, the body definitions the
 
 # Controls
 
-`satex query controls NAME…` shows what a switch, package option or conditional governs. With several names, the `for` column says which. Without a name it lists the switches in effect, the options each load passed (`given at load`: a later `\KOMAoptions` or `\hypersetup` can change them) and the options each package offers (`--all` includes the kernel's and packages'). That analyzes the document's own switches as undecided and is slower. The kernel's and the packages' switches keep their values.
+`satex query controls NAME…` shows what a switch, package option or conditional governs. With several names, the `for` column says which. It shows what stands in the project's files (`--all` adds the kernel's and packages' code). Without a name it lists the switches in effect, the options each load passed (`given at load`: a later `\KOMAoptions` or `\hypersetup` can change them) and the options each package offers (`--all` includes the kernel's and packages'). That analyzes the document's own switches as undecided and is slower. The kernel's and the packages' switches keep their values.
 
 {{run(8): satex query controls my@draft my@wide -f samples/mypackage.sty}}
 

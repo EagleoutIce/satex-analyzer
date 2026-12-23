@@ -4111,24 +4111,39 @@ fn macro_switch(analysis: &Analysis, def: &crate::analysis::facts::Definition) -
     }
 }
 
+/// Whether `def` declares a toggle (etoolbox's `\newtoggle`): a macro that selects one of two arguments.
+fn declares_toggle(analysis: &Analysis, def: &crate::analysis::facts::Definition) -> bool {
+    let by = analysis.interner.name(def.by);
+    (by.starts_with("new") || by.starts_with("provide")) && def.mac.as_ref().is_some_and(|m| m.is_toggle())
+}
+
+/// The value of a toggle, by the argument it selects.
+fn toggle_truth(analysis: &Analysis, name: Sym) -> Option<&'static str> {
+    let (_, pick) = analysis.env.meaning(name).as_macro()?.selects()?;
+    Some(if pick? == 1 { "true" } else { "false" })
+}
+
 pub fn switches(analysis: &Analysis, all: bool) -> Vec<Record> {
     let main = analysis.main_file;
+    let governs = governed_counts(analysis, all);
     let mut out = Vec::new();
     let mut seen: BTreeMap<String, ()> = BTreeMap::new();
     for def in &analysis.facts.defs {
         let name = analysis.interner.name(def.name);
         let dialect = analysis.interner.name(def.by);
+        let toggle = declares_toggle(analysis, def);
         let truth = match &def.mac {
+            Some(_) if toggle => toggle_truth(analysis, def.name),
             Some(_) => macro_switch(analysis, def),
             None => switch_truth(analysis, def.name),
         };
-        if def.mac.is_some() && truth.is_none() {
+        if def.mac.is_some() && truth.is_none() && !toggle {
             continue;
         }
         // A `\newif` conditional, or any name meaning `\iftrue` or `\iffalse` (`\let\my@ifdraft\iffalse`).
         let declared = (dialect.starts_with("new") || dialect.starts_with("provide"))
             && (name.starts_with("if") || dialect.contains("if"));
-        if truth.is_none() && !declared {
+        if truth.is_none() && !declared && !toggle {
             continue;
         }
         if !all && def.span.file != main {
@@ -4138,13 +4153,12 @@ pub fn switches(analysis: &Analysis, all: bool) -> Vec<Record> {
             continue;
         }
         let value = truth.unwrap_or("undecided");
-        let governs = governed_count(analysis, def.name);
         let mut record = place(analysis, def.span);
         record.insert("tag".into(), json!("switch"));
         record.insert("name".into(), json!(analysis.interner.cs(def.name)));
         record.insert("by".into(), json!(format!("\\{dialect}")));
         record.insert("value".into(), json!(value));
-        record.insert("governs".into(), json!(governs));
+        record.insert("governs".into(), json!(governs.get(&def.name).unwrap_or(&0)));
         out.push(record);
     }
     for load in &analysis.facts.loads {
@@ -4164,13 +4178,31 @@ pub fn switches(analysis: &Analysis, all: bool) -> Vec<Record> {
     out
 }
 
-/// How much a switch decides: the definitions and uses recorded under it.
-fn governed_count(analysis: &Analysis, name: Sym) -> usize {
-    let under = |cds: &[crate::analysis::graph::ControlDep]| {
-        cds.iter().any(|cd| analysis.graph.vertex(cd.on).is_some_and(|vertex| vertex.name == name))
-    };
-    analysis.facts.defs.iter().filter(|def| under(&def.cds)).count()
-        + analysis.facts.expansions.iter().filter(|use_| under(&use_.cds)).count()
+/// What conditionals govern: each definition and use recorded under one, with its dependences, the
+/// conditionals' own tokens left out. Without `all` only what stands in the project's files.
+fn governed(
+    analysis: &Analysis,
+    all: bool,
+) -> impl Iterator<Item = (&[crate::analysis::graph::ControlDep], Span, &'static str, Sym)> {
+    use crate::engine::builtins::Primitive::{Else, Fi, If, Or};
+    let shown: Vec<bool> = (0..analysis.files.len()).map(|f| all || analysis.project_file(f as FileId)).collect();
+    let defs = analysis.facts.defs.iter().map(|d| (&d.cds[..], d.span, d.tag, d.name));
+    let uses = (analysis.facts.expansions.iter())
+        .filter(|e| !e.cds.is_empty())
+        .filter(|e| !matches!(analysis.env.meaning(e.name).prim(), Some(Else | Or | Fi | If(_))))
+        .map(|e| (&e.cds[..], e.span, "use", e.name));
+    defs.chain(uses)
+        .filter(move |(cds, span, ..)| !cds.is_empty() && shown.get(usize::from(span.file)).is_none_or(|s| *s))
+}
+
+/// How many rows [`controls`] gives each conditional.
+fn governed_counts(analysis: &Analysis, all: bool) -> HashMap<Sym, usize> {
+    let mut out = HashMap::default();
+    for (cds, ..) in governed(analysis, all) {
+        let by: BTreeSet<Sym> = cds.iter().filter_map(|cd| Some(analysis.graph.vertex(cd.on)?.name)).collect();
+        by.into_iter().for_each(|name| *out.entry(name).or_default() += 1);
+    }
+    out
 }
 
 /// How many options a package's row names before it is cut short.
@@ -4565,14 +4597,14 @@ fn option_handler(analysis: &Analysis, package: &str) -> (Vec<String>, Vec<Strin
 }
 
 /// `satex query controls`: what each of `names` governs, or with none named the document's switches
-/// (all with `all`), in document order. Several names share one table; each row's `for` names its name.
+/// (all with `all`), in document order. `all` adds what stands in the kernel and the packages. Several names share one table; each row's `for` names its name.
 pub fn controls_of(analysis: &Analysis, names: &[String], all: bool) -> Vec<Record> {
     let mut records = if names.is_empty() {
         switches(analysis, all)
     } else {
         let mut out = Vec::new();
         for name in names {
-            for mut record in controls(analysis, name) {
+            for mut record in controls(analysis, name, all) {
                 record.insert("for".into(), json!(crate::engine::tex::bare_name(name)));
                 out.push(record);
             }
@@ -4583,25 +4615,20 @@ pub fn controls_of(analysis: &Analysis, names: &[String], all: bool) -> Vec<Reco
     records
 }
 
-pub fn controls(analysis: &Analysis, name: &str) -> Vec<Record> {
-    let wanted = crate::analysis::facts::switches_named(
-        &analysis.interner,
-        &analysis.facts.defs,
-        crate::engine::tex::bare_name(name),
-    );
-    let governed = |cds: &[crate::analysis::graph::ControlDep]| -> Option<String> {
-        cds.iter().find_map(|cd| {
-            let vertex = analysis.graph.vertex(cd.on)?;
-            let rendered = analysis.interner.name(vertex.name);
-            wanted.iter().any(|(w, _)| w == rendered).then(|| format!("\\{rendered} = {}", cd.taken))
-        })
-    };
-    // What the name was taken to mean, said on every row it answers.
-    let means = |detail: &str| -> Option<String> {
-        let switch = detail.trim_start_matches('\\').split(' ').next()?;
-        let (_, how) = wanted.iter().find(|(w, _)| w == switch).filter(|(_, how)| !how.is_empty())?;
-        Some(format!("\\{switch}, {how}"))
-    };
+/// What `name` governs, in the project's files or (`all`) also in the kernel and the packages.
+pub fn controls(analysis: &Analysis, name: &str, all: bool) -> Vec<Record> {
+    let bare = crate::engine::tex::bare_name(name);
+    if bare.is_empty() {
+        return Vec::new();
+    }
+    let mut wanted = crate::analysis::facts::switches_named(&analysis.interner, analysis.facts.defs.iter(), bare);
+    let toggles: BTreeSet<Sym> =
+        analysis.facts.defs.iter().filter(|d| declares_toggle(analysis, d)).map(|d| d.name).collect();
+    for full in toggles.into_iter().map(|t| analysis.interner.name(t)) {
+        if full != bare && crate::analysis::facts::toggle_named(full, bare) {
+            wanted.push((full.to_string(), format!("the toggle `{bare}`")));
+        }
+    }
     // the switch itself, as `controls` without a name lists it, so a switch nothing was seen to depend on
     // still answers with its value and place
     let named = |r: &Record| {
@@ -4610,37 +4637,29 @@ pub fn controls(analysis: &Analysis, name: &str) -> Vec<Record> {
     };
     let mut out: Vec<Record> =
         switches(analysis, true).into_iter().filter(|r| r["tag"] == "switch" && named(r)).collect();
-    for def in &analysis.facts.defs {
-        let Some(branch) = governed(&def.cds) else { continue };
-        let mut record = place(analysis, def.span);
-        if let Some(means) = means(&branch) {
-            record.insert("means".into(), json!(means));
+    for (cds, span, tag, name) in governed(analysis, all) {
+        // One row names every switch asked for it depends on: an option may set several.
+        let (mut means, mut detail) = (Vec::new(), Vec::new());
+        for cd in cds {
+            let Some(vertex) = analysis.graph.vertex(cd.on) else { continue };
+            let switch = analysis.interner.name(vertex.name);
+            let Some((_, how)) = wanted.iter().find(|(w, _)| w == switch) else { continue };
+            detail.push(format!("\\{switch} = {}", cd.taken));
+            // What the name was taken to mean, said on every row it answers.
+            if !how.is_empty() {
+                means.push(format!("\\{switch}, {how}"));
+            }
         }
-        record.insert("tag".into(), json!(def.tag));
-        record.insert("name".into(), json!(analysis.interner.cs(def.name)));
-        record.insert("detail".into(), json!(branch));
-        out.push(record);
-    }
-    for expansion in &analysis.facts.expansions {
-        let Some(branch) = governed(&expansion.cds) else { continue };
-        if matches!(
-            analysis.env.meaning(expansion.name).prim(),
-            Some(
-                crate::engine::builtins::Primitive::Else
-                    | crate::engine::builtins::Primitive::Or
-                    | crate::engine::builtins::Primitive::Fi
-                    | crate::engine::builtins::Primitive::If(_)
-            )
-        ) {
+        if detail.is_empty() {
             continue;
         }
-        let mut record = place(analysis, expansion.span);
-        if let Some(means) = means(&branch) {
-            record.insert("means".into(), json!(means));
+        let mut record = place(analysis, span);
+        if !means.is_empty() {
+            record.insert("means".into(), json!(means.join(", ")));
         }
-        record.insert("tag".into(), json!("use"));
-        record.insert("name".into(), json!(analysis.interner.cs(expansion.name)));
-        record.insert("detail".into(), json!(branch));
+        record.insert("tag".into(), json!(tag));
+        record.insert("name".into(), json!(analysis.interner.cs(name)));
+        record.insert("detail".into(), json!(detail.join(", ")));
         out.push(record);
     }
     out

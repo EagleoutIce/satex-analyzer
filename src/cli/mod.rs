@@ -260,7 +260,7 @@ pub enum Command {
         /// Repeatable.
         #[arg(value_name = "NAME")]
         names: Vec<String>,
-        /// Include the switches and options the kernel and the packages bring.
+        /// Include what stands in the kernel and the packages: their switches and options, or their code NAME governs.
         #[arg(long)]
         all: bool,
     },
