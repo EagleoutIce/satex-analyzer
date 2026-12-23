@@ -234,7 +234,20 @@ fn stored_runs_stay_within_the_size_bound() {
     let bound = size(&cache);
     run("c", Some(bound));
     let after = stored(&cache);
-    assert!(size(&cache) <= bound, "the bound holds after a document's store: {} of {bound}", size(&cache));
+    // each cache file and its size, newest last: which store ran past the bound
+    let listing = |cache: &Path| {
+        let mut all: Vec<_> = (std::fs::read_dir(cache).unwrap().flatten())
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.file_name(), e.metadata().ok()?.len())))
+            .collect();
+        all.sort();
+        all.into_iter().map(|(_, n, len)| format!("{} {len}", n.to_string_lossy())).collect::<Vec<_>>().join("\n")
+    };
+    assert!(
+        size(&cache) <= bound,
+        "the bound holds after a document's store: {} of {bound}\n{}",
+        size(&cache),
+        listing(&cache)
+    );
     assert!(after.iter().any(|n| !before.contains(n)), "the run just stored stays: {after:?}");
 
     let prune = crate::support::satex()
