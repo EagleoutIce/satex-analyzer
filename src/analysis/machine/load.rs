@@ -141,7 +141,9 @@ impl<'a> Machine<'a> {
         } else {
             LoadStatus::NotFound
         };
-        let resolved = if status == LoadStatus::NotFound {
+        // web2c's pipe input `\input |"cmd"` reads what a program prints: unknown text, as a file a program may have written
+        let piped = status == LoadStatus::NotFound && kind == LoadKind::Input && name.starts_with('|');
+        let resolved = if status == LoadStatus::NotFound && !piped {
             let base = self.base.clone();
             self.early_tool_file(name);
             let mut found = self.resolver.resolve(&search, kind, &base);
@@ -155,7 +157,7 @@ impl<'a> Machine<'a> {
         };
         // A file this run wrote is read as written (tex.web § 537). One a program may have
         // written holds text from outside the run: an unknown line, any lines.
-        let written = match self.written_text(&search).filter(|_| status == LoadStatus::NotFound) {
+        let written = match self.written_text(&search).filter(|_| status == LoadStatus::NotFound && !piped) {
             Some(None) if resolved.is_none() && self.engine_int(&format!("written.{name}")) != Some(1) => {
                 self.read_outside = true;
                 // the program's file, not the document's
@@ -163,6 +165,13 @@ impl<'a> Machine<'a> {
                 Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY))
             }
             text => text.flatten(),
+        };
+        let written = match piped {
+            true => {
+                self.read_outside = true;
+                Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY))
+            }
+            false => written,
         };
         let resolved = match (&written, resolved) {
             (Some(_), None) => Some(self.base.join(&search)),

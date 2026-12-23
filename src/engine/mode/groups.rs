@@ -887,9 +887,6 @@ impl Machine<'_> {
                 {
                     n.para.lost = true;
                 }
-                if vadjust && self.mode.meets(Modes::RESTRICTED_HORIZONTAL) {
-                    self.tpl_fail();
-                }
                 self.open_list(Some(group::INSERT), Modes::INTERNAL_VERTICAL, u8::from(vadjust), span);
                 self.normal_paragraph(true);
             }

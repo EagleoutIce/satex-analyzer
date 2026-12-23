@@ -1189,6 +1189,48 @@ impl<'a> Machine<'a> {
         Some((at, Some(text)))
     }
 
+    /// One `\indexentry` argument split by makeindex's special characters: per level its sort key and
+    /// its shown text (they differ after the actual character), and the page format after the
+    /// encapsulator. A quoted character is plain.
+    fn index_entry(entry: &str, marks: IndexMarks) -> (Vec<String>, Vec<String>, Option<String>) {
+        let (mut keys, mut shown) = (Vec::new(), Vec::new());
+        let (mut key, mut text, mut after_actual) = (String::new(), String::new(), false);
+        let mut chars = entry.chars();
+        let mut format = None;
+        while let Some(c) = chars.next() {
+            match c {
+                c if c == marks.quote => {
+                    if let Some(c) = chars.next() {
+                        key.push(c);
+                        text.push(c);
+                    }
+                }
+                c if c == marks.level => {
+                    keys.push(std::mem::take(&mut key).to_lowercase());
+                    shown.push(std::mem::take(&mut text));
+                    after_actual = false;
+                }
+                c if c == marks.actual && !after_actual => {
+                    after_actual = true;
+                    text.clear();
+                }
+                c if c == marks.encap => {
+                    format = Some(chars.collect::<String>());
+                    break;
+                }
+                c => {
+                    if !after_actual {
+                        key.push(c);
+                    }
+                    text.push(c);
+                }
+            }
+        }
+        keys.push(key.to_lowercase());
+        shown.push(text);
+        (keys, shown, format)
+    }
+
     /// The `.ind` makeindex makes from the `.idx` the run wrote, in its default style:
     /// sorted by sort key (`key@shown`), sub-entries after `!`, one entry's pages merged,
     /// a page format after `|` (`|textbf`). None without index entries.
@@ -1198,18 +1240,16 @@ impl<'a> Machine<'a> {
         let Some(idx) = idx else { return Some((at, None)) };
         // (sort keys, shown levels, page as printed)
         let mut entries: Vec<(Vec<String>, Vec<String>, String)> = Vec::new();
+        // `doc` writes its entries for makeindex's `gind.ist`, any other class for the default style.
+        let marks = match analysis.files.iter().any(|f| f.path.ends_with("/doc.sty")) {
+            true => IndexMarks { actual: '=', quote: '!', level: '>', encap: '|' },
+            false => IndexMarks { actual: '@', quote: '"', level: '!', encap: '|' },
+        };
         for line in idx.lines() {
             let Some(rest) = line.trim().strip_prefix("\\indexentry{") else { continue };
             let Some((entry, page)) = rest.rsplit_once("}{") else { continue };
             let page = page.trim_end_matches('}');
-            let (entry, format) = entry.split_once('|').map_or((entry, None), |(e, f)| (e, Some(f)));
-            let (keys, shown): (Vec<String>, Vec<String>) = entry
-                .split('!')
-                .map(|level| match level.split_once('@') {
-                    Some((key, shown)) => (key.to_lowercase(), shown.to_string()),
-                    None => (level.to_lowercase(), level.to_string()),
-                })
-                .unzip();
+            let (keys, shown, format) = Self::index_entry(entry, marks);
             let page = match format {
                 Some(f) if !f.starts_with('(') && !f.starts_with(')') => format!("\\{f}{{{page}}}"),
                 _ => page.to_string(),
@@ -1717,5 +1757,47 @@ impl Deferred<'_> {
     /// Writes them ([`checkpoint::Checkpoints::to_disk`]).
     pub fn store(self) {
         self.checkpoints.to_disk(&self.path);
+    }
+}
+
+/// The special characters of a makeindex style: what `\index` arguments are split by.
+#[derive(Clone, Copy)]
+struct IndexMarks {
+    actual: char,
+    quote: char,
+    level: char,
+    encap: char,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GIND: IndexMarks = IndexMarks { actual: '=', quote: '!', level: '>', encap: '|' };
+    const DEFAULT: IndexMarks = IndexMarks { actual: '@', quote: '"', level: '!', encap: '|' };
+
+    /// The `.idx` of `doc` is written for `gind.ist`: `=` shows another text than the sort key, `!` quotes the next
+    /// character and `>` opens a sublevel. Read with the default style, makeindex's `!` split an entry like
+    /// `\verb*&!\x&` into levels and the `.ind` the run read back was garbage (a `&` outside any table).
+    #[test]
+    fn a_doc_index_entry_splits_by_the_gind_style() {
+        let (keys, shown, format) = Machine::index_entry(r"environments>save=\ttfamily save|hdpindex{usage}", GIND);
+        assert_eq!(keys, ["environments", "save"]);
+        assert_eq!(shown, ["environments", r"\ttfamily save"]);
+        assert_eq!(format.as_deref(), Some("hdpindex{usage}"));
+        let (keys, shown, _) = Machine::index_entry(r"x=\verb*&!\x&", GIND);
+        assert_eq!(
+            (keys.as_slice(), shown.as_slice()),
+            (["x".to_string()].as_slice(), [r"\verb*&\x&".to_string()].as_slice())
+        );
+    }
+
+    /// Without `doc`, makeindex's default style holds: `@` shows another text, `"` quotes and `!` opens a sublevel.
+    #[test]
+    fn a_default_index_entry_splits_by_the_default_style() {
+        let (keys, shown, format) = Machine::index_entry(r#"b@\emph{B}!c"!d"#, DEFAULT);
+        assert_eq!(keys, ["b", "c!d"]);
+        assert_eq!(shown, [r"\emph{B}", "c!d"]);
+        assert_eq!(format, None);
     }
 }

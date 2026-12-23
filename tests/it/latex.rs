@@ -7856,3 +7856,44 @@ fn a_metadata_field_is_its_last_setting() {
         }
     }
 }
+
+/// A robust command at a row's start is not expanded while TeX looks for `\noalign` (tex.web § 785, e-TeX's
+/// protected macros), so LaTeX's `\vspace` there runs inside the first cell, where it is a `\vadjust`. satex gave up the
+/// cell's template at that `\vadjust`, left the `u` part's group open and broke every row after it
+/// (logicproof's `\\` redefinition, `\cr` followed by `\vspace`).
+#[test]
+fn a_vspace_at_a_row_start_leaves_the_template_alone() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"\documentclass{article}
+\begin{document}
+\begin{tabular}{c}
+a\cr\vspace{1pt}b\cr
+c
+\end{tabular}
+\end{document}",
+    );
+    assert_eq!(raised(&analysis), Vec::<String>::new());
+}
+
+/// expl3's `\sys_get_shell:nnN` reads a program's output as `\input | "cmd"` and ends the read at `\everyeof`. The
+/// output is unknown text, and the call must get past it (stex.cls, anything asking `kpsewhich`). Bug: the file name
+/// stopped at the space after `|`, the quoted command was typeset and `\__sys_get_do:Nw` ran into the paragraph end.
+#[test]
+fn a_piped_input_reads_unknown_text_up_to_everyeof() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"\documentclass{article}
+\begin{document}
+\ExplSyntaxOn
+\sys_get_shell:nnN { kpsewhich ~ article.cls } { } \l_tmpa_tl
+\ExplSyntaxOff
+Text.
+\end{document}",
+    );
+    assert_eq!(raised(&analysis), Vec::<String>::new());
+}

@@ -42,6 +42,9 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Stale format.** `satex compile` dumps the preamble anew after an edit below a comment that names `\begin{document}`.
 - `fix` **Dump point.** A comment that names `\dump` no longer ends a `%&` preamble.
 - `fix` **Font table.** A font loaded on one branch only no longer hides the fonts loaded before it.
+- `fix` **Vspace rows.** A `\vspace` at the start of a table row no longer leaves its cell open and breaks the rows after it.
+- `fix` **Doc indexes.** The index a `doc` run reads back follows gind.ist, so entries with `=`, `!` and `>` no longer make garbage.
+- `fix` **Piped input.** `\input |"cmd"` reads unknown text up to `\everyeof`, so expl3 shell calls such as stex's no longer fail.
 - `fix` **Diffs on Windows.** `satex lint --diff` names a file below the working directory as `a/x.tex`, as git does.
 - `fix` **Library keys.** A pgf key such as `as node` no longer counts as a macro, so tikz stays the package of `\node`.
 - `feat` **GitHub Action.** An action runs `satex lint` in CI and annotates the pull request. [`cc2175c`](https://github.com/EagleoutIce/satex-analyzer/commit/cc2175c)

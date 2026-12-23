@@ -284,6 +284,9 @@ pin! {
 
 // Part 37: alignment (tex.web § 768-812).
 pin! {
+    /// `\vadjust` in a cell (tex.web §§ 796, 1099): the cell keeps its template, so the `v` part still closes the `u` part's group.
+    /// Lost, the group stayed open to the end and LaTeX's `\vspace` at a row start (a `\vadjust` there) broke every row after it.
+    p_vadjust_cell_template: r#"\setbox0\vbox{\halign{\begingroup#\endgroup\cr\vadjust{}a\cr}\xdef\R{\the\currentgrouptype}}"# => "4";
     /// `\crcr` (tex.web § 785): ignored right after a `\cr`, otherwise ends the row.
     p_crcr: r#"\count1=0 \halign{\global\advance\count1 1 #\cr a\crcr\crcr b\crcr}\edef\R{\the\count1}"# => "2";
     /// `\span` (tex.web § 789): merges two columns, so the second template is used inside the first cell.

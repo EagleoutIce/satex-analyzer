@@ -504,6 +504,8 @@ impl Machine<'_> {
                             any_quote = true;
                         }
                         Some((' ', _)) if quoted => name.push(' '),
+                        // web2c's pipe input `\input |"cmd"` (expl3's `\sys_get_shell:nnN` spaces it): the command is the quoted part after
+                        Some((' ', _)) if name == "|" => {}
                         Some((' ', _)) => break,
                         Some((
                             c,
