@@ -290,3 +290,21 @@ fn a_successor_that_lacks_a_used_command_gets_no_fix() {
     );
     used("lost-option", "\\usepackage{enumerate,xcolor}\n", "x");
 }
+
+/// Intuition: the kernel's `\begin{document}` hook loads `epstopdf-base` for graphicx under pdfTeX.
+/// The document never named it, so it is no request of the document, and `preamble-cost` counts only
+/// the `\usepackage` lines. Pins a match of the file name against the bodies of the macros a call hands
+/// on to, which stood the load at `\begin{document}` (samples/paper.tex: "5 packages requested directly").
+#[test]
+fn a_load_the_kernel_hook_makes_is_not_the_documents() {
+    if !installed() {
+        return;
+    }
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let document = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\nx\n\\end{document}\n";
+    let analysis = Machine::analyze(document, None, &cfg);
+    let main = analysis.main_file;
+    let own: Vec<_> = analysis.facts.loads.iter().filter(|l| l.span.file == main).map(|l| l.name.as_str()).collect();
+    assert!(!own.contains(&"epstopdf-base"), "{own:?}");
+    assert!(own.contains(&"graphicx"), "{own:?}");
+}

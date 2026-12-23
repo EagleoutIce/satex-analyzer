@@ -1,0 +1,6 @@
+% options a package runs itself before the document's (\ExecuteOptions), as article's letterpaper and 10pt
+\DeclareOption{a}{\def\exo@a{a}}
+\DeclareOption{b}{\def\exo@b{b}}
+\DeclareOption{c}{\def\exo@c{c}}
+\ExecuteOptions{a,c}
+\ProcessOptions\relax

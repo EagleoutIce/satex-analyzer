@@ -1,0 +1,12 @@
+\ProvidesPackage{fmgov}[2026/01/01 v1 feature model fixture: code a switch governs]
+% an option sets a switch; the code after \ProcessOptions acts on it (o1's pka)
+\newif\iffmgov@draft
+\DeclareOption{draft}{\fmgov@drafttrue}
+\DeclareOption{final}{\fmgov@draftfalse}
+\ProcessOptions\relax
+\iffmgov@draft
+  \def\fmgov@mode{DRAFT}
+  \RequirePackage{fmdep}
+\else
+  \def\fmgov@mode{FINAL}
+\fi

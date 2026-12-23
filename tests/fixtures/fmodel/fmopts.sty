@@ -1,0 +1,9 @@
+\ProvidesPackage{fmopts}[2026/01/01 v1 feature model fixture: LaTeX2e options]
+\newif\iffm@draft
+\DeclareOption{draft}{\fm@drafttrue}
+\DeclareOption{final}{\fm@draftfalse}
+\DeclareOption{fast}{\ExecuteOptions{draft}}
+\DeclareOption{strict}{\iffm@draft\PackageError{fmopts}{strict needs final}{}\fi}
+\DeclareOption*{\PackageWarning{fmopts}{Unknown option \CurrentOption}}
+\ExecuteOptions{final}
+\ProcessOptions\relax

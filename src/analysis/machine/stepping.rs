@@ -986,7 +986,13 @@ impl<'a> Machine<'a> {
     pub(super) fn guard_line(&mut self) -> bool {
         self.walked += self.env.walked.take();
         let per = self.walk_per_step();
-        let spent = self.out.steps.saturating_sub(self.guard.step) + self.walked / per;
+        let walk = self.walked / per;
+        let spent = self.out.steps.saturating_sub(self.guard.step) + walk;
+        // Under a budget (a probe or sandbox run) no line guard applies: the work walked between steps counts
+        // as steps, so the budget bounds the work as the line guard does.
+        if self.budget.is_some() && !self.building_kernel {
+            self.out.steps += walk;
+        }
         (self.guard.step, self.walked) = (self.out.steps, self.walked % per);
         let at = self.position_span();
         let key = self.guard_key(at);

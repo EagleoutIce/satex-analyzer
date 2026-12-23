@@ -1,0 +1,11 @@
+\ProvidesPackage{fmgrp}[2026/01/01 v1 feature model fixture: option groups]
+% three sizes write one macro, two numbering sides one switch: each set overrides its own
+\newif\iffmg@left
+\newcommand\fmg@size{0}
+\DeclareOption{10pt}{\renewcommand\fmg@size{0}}
+\DeclareOption{11pt}{\renewcommand\fmg@size{1}}
+\DeclareOption{12pt}{\renewcommand\fmg@size{2}}
+\DeclareOption{leqno}{\fmg@lefttrue}
+\DeclareOption{reqno}{\fmg@leftfalse}
+\ExecuteOptions{10pt,reqno}
+\ProcessOptions\relax

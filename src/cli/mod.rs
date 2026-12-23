@@ -709,14 +709,15 @@ impl Command {
         matches!(self, Command::Trace { .. })
     }
 
-    /// Whether to keep each argument a call read: the `options` query needs a key family's name from a `\setkeys`-family argument (`record_arguments` in `satex.yaml`, off by default: keeping every argument costs memory on large documents).
     /// Whether the command idles between requests (editor server, playground), so it hands freed memory back.
     pub fn idles(&self) -> bool {
         matches!(self, Command::Lsp { .. } | Command::Gui { .. })
     }
 
+    /// Whether to keep each argument a call read, as [`query::reads_arguments`] says (`record_arguments` in
+    /// `satex.yaml`, off by default: keeping every argument costs memory on large documents).
     pub fn wants_arguments(&self) -> bool {
-        matches!(self, Command::Query { name: Some(n), request: None, .. } if n == "options")
+        matches!(self, Command::Query { name: Some(n), request: None, .. } if query::reads_arguments(n))
             || matches!(self, Command::Trace { interactive: true, .. })
     }
 
@@ -742,6 +743,7 @@ impl Command {
     /// after it would break: notes go to stderr.
     pub fn writes_document(&self) -> bool {
         matches!(self, Command::Dependencies)
+            || matches!(self, Command::Query { name: Some(n), .. } if n == "feature-model")
     }
 
     pub fn reports_gaps(&self) -> bool {
@@ -765,6 +767,9 @@ impl Command {
                 (format == Format::Text, "text")
             }
             Command::Dependencies => (matches!(format, Format::Text | Format::Json | Format::Dot), "text, json or dot"),
+            Command::Query { name: Some(n), .. } if n == "feature-model" => {
+                (generic || matches!(format, Format::Uvl | Format::Dot), "text, json, csv, markdown, uvl or dot")
+            }
             Command::Trace { .. } => (generic || format == Format::Compact, "text, json, csv, markdown or compact"),
             _ => (generic, "text, json, csv or markdown"),
         };
@@ -807,13 +812,14 @@ impl Command {
 
     pub fn run(&self, context: &Context, out: &mut impl Write) -> Result<Output, String> {
         match self {
-            Command::Query { name, filter, text, prefix, for_, list, .. } => query::run(
+            Command::Query { name, filter, text, prefix, for_, args, list, .. } => query::run(
                 context,
                 name.as_deref(),
                 filter.as_deref(),
                 text.as_deref(),
                 prefix.as_deref(),
                 for_.as_deref(),
+                args,
                 *list,
                 out,
             ),

@@ -1,0 +1,6 @@
+\ProvidesPackage{fmxkv}[2026/01/01 v1 feature model fixture: xkeyval]
+\RequirePackage{xkeyval}
+\define@boolkey{fmxkv.sty}[fmxkv@]{shadow}[true]{}
+\define@choicekey{fmxkv.sty}{align}{left,right,center}{\def\fmxkv@align{#1}}
+\DeclareOptionX{border}[1pt]{\def\fmxkv@border{#1}}
+\ProcessOptionsX

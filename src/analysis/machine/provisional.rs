@@ -609,7 +609,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     let crate::analysis::facts::Facts { defs, touched: _, job_ended: _, written_files, absent, found, unread: _, raw_read, shapes, types, length_fonts, vars,
         letters, expansions, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, raised, spaces,
         kept_spaces, paragraph_enders, conditionals, quantities, colors, items, color_uses, color_stack, text,
-        overfull, lines: line_reads, label_counters: _ } = facts;
+        overfull, lines: line_reads, label_counters: _, reads } = facts;
     // spliced, it is no stored copy
     *stored = None;
     let (n, a) = (&new.facts, &at.facts);
@@ -701,6 +701,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (rows(&n.letters, &a.letters, letters, |r| s(&r.0)), "letters"),
         (joined || rows(&n.expansions, &a.expansions, expansions, |r| s(&r.span)), "expansions"),
         (rows(&n.loads, &a.loads, loads, |r| s(&r.span)), "loads"),
+        (rows(&n.reads, &a.reads, reads, |r| s(&r.1)), "names read"),
         // Raised in a package's file by a call on an edited line: that call's place moved.
         (rows(&n.occurrences, &a.occurrences, occurrences, |r| {
             s(&r.span) || [r.expanded, r.call.map(|c| c.1), r.site.map(|c| c.1), r.arg.map(|a| a.1)].iter().flatten().any(s)

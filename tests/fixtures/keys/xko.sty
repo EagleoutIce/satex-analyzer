@@ -1,0 +1,7 @@
+\ProvidesPackage{xko}
+\RequirePackage{xkeyval}
+\define@key{xko}{size}[10pt]{\def\xkosize{#1}}
+\define@choicekey{xko}{shape}[\val\nr]{round,square}[round]{\def\xkoshape{\val}}
+\DeclareOptionX{color}{\def\xkocolor{#1}}
+\ProcessOptionsX\relax
+\endinput

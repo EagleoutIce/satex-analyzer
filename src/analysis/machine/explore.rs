@@ -2609,10 +2609,16 @@ impl Machine<'_> {
         let (bound, hard) = (self.alike_bound(), self.path_bound());
         let span = self.position_span();
         let (mut i, before) = (0, paths.parked.len());
+        // Each pair tried is work, charged as a step: a crowd of many paths spends the line's budget.
+        let mut tried = 0;
         while paths.parked.len() > bound && i < paths.parked.len() {
             let joined = (i + 1..paths.parked.len()).find_map(|j| {
                 let (a, b) = (&paths.parked[i], &paths.parked[j]);
-                if (a.crowded && b.crowded) || !alike(a, b) || !self.reads_alike(a, b) {
+                if a.crowded && b.crowded {
+                    return None;
+                }
+                tried += 1;
+                if !alike(a, b) || !self.reads_alike(a, b) {
                     return None;
                 }
                 if paths.parked.len() <= hard
@@ -2634,6 +2640,7 @@ impl Machine<'_> {
             let (joined, _) = self.join_configs(fork, &widen(a), &widen(b), None, true);
             paths.parked.push(joined);
         }
+        self.env.walked.add(tried);
         // The rest cannot be joined now. Try again only when more paths wait.
         paths.parked.iter_mut().for_each(|c| c.crowded = true);
         paths.crowded = paths.parked.len();

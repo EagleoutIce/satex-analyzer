@@ -1,0 +1,7 @@
+% a setter that dispatches its keys through a scratch macro (as KOMA's \KOMAoptions and beamer's frame),
+% a command and an environment
+\RequirePackage{keyval}
+\define@key{DSP}{alpha}{\def\dsp@alpha{#1}}
+\define@key{DSP}{beta}[on]{\def\dsp@beta{#1}}
+\newcommand\dspset[1]{\edef\@tempb{\noexpand\setkeys{DSP}{#1}}\@tempb}
+\newenvironment{dspbox}[1][]{\dspset{#1}}{}

@@ -1,0 +1,14 @@
+\ProvidesPackage{fmpgf}[2026/01/01 v1 feature model fixture: pgfkeys and pgfopts]
+\RequirePackage{pgfopts}
+\newif\iffmpgf@fancy
+\pgfkeys{/fmpgf/.is family, /fmpgf/.cd,
+  mode/.is choice,
+  mode/fast/.code={\def\fmpgf@mode{fast}},
+  mode/slow/.code={\def\fmpgf@mode{slow}},
+  fancy/.is if=fmpgf@fancy,
+  width/.initial=1cm,
+  size/.code={\pgfkeysalso{width=#1}},
+  preset/.style={mode=fast, fancy},
+  plain/.code={\iffmpgf@fancy\PackageError{fmpgf}{plain after fancy}{}\fi},
+}
+\ProcessPgfOptions{/fmpgf}

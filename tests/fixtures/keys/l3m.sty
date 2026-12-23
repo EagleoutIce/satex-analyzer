@@ -1,0 +1,8 @@
+% l3keys package options in a module named unlike the package (as widows-and-orphans' fmwao)
+\ProvidesExplPackage{l3m}{2026/01/01}{1}{l3keys options in another module}
+\keys_define:nn {lmx}
+  {
+    on .bool_set:N = \l_lmx_on_bool,
+    on .initial:n = true,
+  }
+\ProcessKeyOptions[lmx]

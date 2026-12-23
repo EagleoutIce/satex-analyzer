@@ -55,6 +55,16 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `feat` **Every package key.** `satex query pgfkeys` lists keyval, kvoptions, xkeyval and l3keys keys too, with their choices, defaults, value rules and declaring line. [`90ddc2c`](https://github.com/EagleoutIce/satex-analyzer/commit/90ddc2c)
 - `fix` **Package options.** `controls` lists the options a package passes on or reads through kvoptions or l3keys, and finds a switch by any spelling. [`90ddc2c`](https://github.com/EagleoutIce/satex-analyzer/commit/90ddc2c) [`90ddc2c`](https://github.com/EagleoutIce/satex-analyzer/commit/90ddc2c)
 - `feat` **Fewer commands.** `summary`, `scope`, `explain`, `controls`, `tokens`, `updates` and `clones` are `satex query` names, and the old commands stay hidden for one release. [`3159a2c`](https://github.com/EagleoutIce/satex-analyzer/commit/3159a2c)
+- `fix` **Option defaults.** `controls` marks the options a package's `\ExecuteOptions` runs as `(default)`.
+- `fix` **Setter keys.** `options` lists the keys of `\KOMAoptions`, beamer's `frame`, `\chemsetup` and other setters that dispatch through a scratch macro.
+- `feat` **Key handlers.** `pgfkeys` names the target of `.store in`, `.forward to`, `.link` and `.search also`, and the initial value of l3keys and keyval keys.
+- `fix` **Key options.** `controls` lists options of l3keys modules named unlike their package and no xkeyval keys outside the file's family, and marks `key=value` options as given.
+- `feat` **Feature models.** `satex query feature-model` lists a package's options and keys and what each implies, overrides or excludes, also as UVL or DOT.
+- `perf` **Sandbox budgets.** Probe and key runs count the work of joining paths as steps, so hyperref's feature model is about 40 times faster (603 s to 13 s).
+- `feat` **Option groups.** `feature-model` groups the options that write one name, marks the ones `\ExecuteOptions` runs and keys that only work at load, and names the code under the switch an option sets.
+- `fix` **Later options.** `controls` lists the package options a later `\KOMAoptions` or another setter changes.
+- `fix` **pgfopts options.** `controls` offers the keys a pgfopts package takes as options.
+- `fix` **Void options.** A kvoptions void option shows no `\KVO@VOID@` default, and `.style n args` keys show as `style args`.
 - `fix` **Numbered file names.** `\input{part-\the\count0}` with an unknown number reaches the end of the document instead of stopping at the step limit of its line.
 - `fix` **Math italic correction.** `\/` in math is a kern of 0, so a URL with a hyphen keeps its size known and an acmart title page forks 20 times less.
 - `fix` **Engine banner.** `\pdftexbanner` is the installed pdfTeX's, so hyperxmp's PDF producer no longer forks every acmart document.

@@ -972,6 +972,11 @@ pub struct Facts {
     /// The document's commands whose code ran `\par` (tex.web § 1094), e.g. `\section` via `\@startsection`.
     #[serde(default)]
     pub paragraph_enders: crate::fixed::HashSet<Sym>,
+    /// Per document call (its name and place), each macro taking arguments it formed with `\csname` and read
+    /// whose name holds a key the call's text gives: the keys a setter looked up (`\hypersetup{colorlinks}`
+    /// reads `\KV@Hyp@colorlinks`). Made when the run ends.
+    #[serde(default)]
+    pub reads: Vec<(Sym, Span, Sym)>,
     /// What TeX packs wider than its target (tex.web §§ 664-666), keyed by the user's call that ended it and the [`Wide`] kind.
     #[serde(default)]
     pub overfull: crate::fixed::HashMap<(Span, Wide), Overfull>,

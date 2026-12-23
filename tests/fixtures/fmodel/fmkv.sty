@@ -1,0 +1,10 @@
+\ProvidesPackage{fmkv}[2026/01/01 v1 feature model fixture: kvoptions]
+\RequirePackage{kvoptions}
+\SetupKeyvalOptions{family=fmkv,prefix=fmkv@}
+\DeclareBoolOption{color}
+\DeclareComplementaryOption{mono}{color}
+\DeclareStringOption[a4]{paper}
+\DeclareVoidOption{compact}{\setkeys{fmkv}{paper=a5,color=false}}
+% an alias: the option applies another key
+\DeclareVoidOption{a5paper}{\setkeys{fmkv}{paper=a5}}
+\ProcessKeyvalOptions*

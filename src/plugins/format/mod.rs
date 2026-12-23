@@ -24,8 +24,10 @@ named_enum! {
         Csv => "csv",
         /// A Markdown table, for a report or a pull request.
         Markdown => "markdown",
-        /// Graphviz, for `satex query dependency-graph`.
+        /// Graphviz, for `satex query dependency-graph` and `feature-model`.
         Dot => "dot",
+        /// The Universal Variability Language, for `satex query feature-model`.
+        Uvl => "uvl",
         /// GitHub Actions annotations.
         Github => "github",
         /// SARIF 2.1.0, for code scanning.
@@ -64,7 +66,7 @@ impl Format {
             Format::Json => crate::queries::query::render_json(records),
             Format::Csv => render::csv(records),
             Format::Markdown => render::markdown(records),
-            Format::Dot | Format::Github => render::github(records),
+            Format::Dot | Format::Uvl | Format::Github => render::github(records),
             Format::Sarif => render::sarif(records, version),
             Format::Lsp => render::lsp(records),
             Format::Texlog => render::texlog(records),

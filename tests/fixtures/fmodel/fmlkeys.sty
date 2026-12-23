@@ -1,0 +1,13 @@
+\ProvidesExplPackage{fmlkeys}{2026/01/01}{1}{feature model fixture: l3keys}
+\keys_define:nn { fmlkeys }
+  {
+    round .choice: ,
+    round / up .code:n = { \tl_set:Nn \l__fmlkeys_round_tl { up } } ,
+    round / down .code:n = { \tl_set:Nn \l__fmlkeys_round_tl { down } } ,
+    draft .bool_set:N = \l__fmlkeys_draft_bool ,
+    draft .default:n = true ,
+    sep .tl_set:N = \l__fmlkeys_sep_tl ,
+    sep .initial:n = { ; } ,
+    quick .meta:n = { round = up , draft } ,
+  }
+\ProcessKeyOptions [ fmlkeys ]

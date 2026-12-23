@@ -1,0 +1,8 @@
+\ProvidesPackage{fmload}[2026/01/01 v1 feature model fixture: a load-only key]
+\DeclareKeys[fmload]
+  {
+    draft .code = \def\fmload@mode{draft},
+    draft .usage = load,
+    wide .code = \def\fmload@wide{1},
+  }
+\ProcessKeyOptions[fmload]

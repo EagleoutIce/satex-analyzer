@@ -1198,7 +1198,7 @@ impl DependencyGraph {
     }
 
     /// Names defined over and over, like `\toks@`: a definition of one is read only soon after it is made.
-    fn scratch_names(&self) -> crate::fixed::HashSet<Sym> {
+    pub fn scratch_names(&self) -> crate::fixed::HashSet<Sym> {
         self.definitions().filter(|&(_, n)| n >= SCRATCH_DEFS).map(|(name, _)| name).collect()
     }
 

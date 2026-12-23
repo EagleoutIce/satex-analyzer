@@ -1393,6 +1393,18 @@ pub fn relate(m: &mut Machine) {
     let mut lines = std::mem::take(&mut m.written_lines);
     let reads = std::mem::take(&mut m.name_reads).list;
     trace_back(m, &mut lines, &reads);
+    // A key the call's text gives (`fragile` of `\begin{frame}[fragile]`), stored as a macro taking its value:
+    // not the keys the package's own code sets on the way (a theme's colour boxes).
+    let given = |r: &NameRead| {
+        let items = r.context.parts.iter().flat_map(|p| p.text.split(','));
+        let keys: Vec<&str> = items.filter_map(|i| Some(i.split('=').next()?.trim())).collect();
+        within(m.name(r.name), &keys).is_some()
+    };
+    let taking = |m: &Machine, s| m.env.meaning(s).as_macro().is_some_and(|d| d.arity() > 0);
+    let mut kept: Vec<_> =
+        reads.iter().filter(|r| taking(m, r.name) && given(r)).map(|r| (r.call, r.span, r.name)).collect();
+    kept.dedup();
+    m.out.facts.reads = kept;
     let mut shapes: Vec<Shape> = Vec::new();
     let mut declared: Vec<(usize, String, usize)> = Vec::new();
     for (i, line) in lines.iter().enumerate() {

@@ -11,6 +11,13 @@ use crate::queries::query::{self, Query, Record};
 
 /// The query `name` names, with the flags only some queries take checked against it: what
 /// `satex query` tells before any analysis runs.
+/// Whether the query `name` reads what calls were given, kept only when `record_arguments` is on: `options`
+/// a key family out of a `\setkeys`-family call, `controls` the options `\ExecuteOptions` ran (the defaults),
+/// `pgfkeys` the value a key's code first ran with (its `initial`). A `trace` step names its call's arguments too.
+pub fn reads_arguments(name: &str) -> bool {
+    matches!(name, "options" | "controls" | "pgfkeys" | "feature-model")
+}
+
 pub fn known(name: &str, text: bool, prefix: bool, for_: Option<&str>) -> Result<Query, String> {
     let query =
         Query::parse(name).ok_or_else(|| format!("unknown query `{name}`. `satex query --list` names them all"))?;
@@ -38,6 +45,7 @@ pub fn run(
     text: Option<&str>,
     prefix: Option<&str>,
     for_: Option<&str>,
+    args: &[String],
     list: bool,
     out: &mut impl Write,
 ) -> Result<Output, String> {
@@ -63,6 +71,17 @@ pub fn run(
         (Query::Produces, Some(text), _) => return kept(query::produces(context.analysis, context.source, text)),
         (Query::Pgfkeys, ..) => return kept(query::all_keys(context.analysis, prefix)),
         (Query::Options, _, Some(for_)) => return kept(query::options(context.analysis, for_)),
+        (Query::FeatureModel, ..) => {
+            let records = crate::queries::features::feature_model(context.analysis, args);
+            super::known_fields(&filter, &records, "record")?;
+            let records: Vec<Record> = records.into_iter().filter(|r| filter.accepts(r)).collect();
+            use crate::plugins::format::Format;
+            if matches!(context.format, Format::Uvl | Format::Dot) {
+                let _ = write!(out, "{}", crate::queries::features::render(&records, context.format == Format::Dot));
+                return Ok(Output::Done);
+            }
+            return Ok(Output::Records(records));
+        }
         _ => {}
     }
     let all = match query {
@@ -367,10 +386,8 @@ pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> 
         cfg.trace_lines = Some((line, to.0));
         (cfg.trace_col, cfg.trace_end_col) = (col.max(1), to.1);
     }
-    // The `options` query reads a key family out of a `\setkeys`-family
-    // call's argument, which is only kept when this is on (see
-    // `Command::wants_arguments`); a `trace` step names its call's arguments.
-    if queries.iter().any(|q| matches!(q.get("type").and_then(Json::as_str), Some("options" | "trace"))) {
+    if queries.iter().any(|q| q.get("type").and_then(Json::as_str).is_some_and(|t| t == "trace" || reads_arguments(t)))
+    {
         cfg.record_arguments = true;
     }
     let analysis = Machine::analyze(&source, Some(&file), &cfg);
@@ -467,6 +484,7 @@ fn answer(analysis: &crate::analysis::machine::Analysis, source: &str, entry: &J
             };
         }
         "controls" => query::controls_of(analysis, &strings("names"), flag("all")),
+        "feature-model" => crate::queries::features::feature_model(analysis, &strings("names")),
         // Every name in force at the document's end, as `satex query scope` lists them.
         "scope" if flag("lean") => query::scope_lean(analysis, flag("all")),
         "scope" => query::scope(analysis, None, flag("all")),

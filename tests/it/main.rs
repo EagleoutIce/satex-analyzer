@@ -78,6 +78,7 @@ mod engine_trace;
 mod engine_truth;
 mod explain;
 mod fast_oracle;
+mod feature_model;
 mod files;
 mod fix;
 mod fonts;

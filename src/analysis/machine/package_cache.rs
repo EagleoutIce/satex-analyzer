@@ -1969,6 +1969,8 @@ impl Machine<'_> {
             paragraph_enders: _,
             overfull: _,
             lines: _,
+            // Made when the run ends, of the names read ([`crate::analysis::observe::relate`]).
+            reads: _,
             literals,
             raised,
             items,
