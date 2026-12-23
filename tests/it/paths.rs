@@ -450,3 +450,35 @@ fn a_file_a_program_of_the_run_wrote_is_no_document_code() {
     ];
     assert_eq!(found, want);
 }
+
+/// Intuition: a file that is there but refused (no read permission) is not an absent file. Its size
+/// is not known, while a missing one surely has the empty size. Pins a read error answered as "no file", which made
+/// `\pdffilesize` empty and the document take the "absent" branch on every path. The file lies outside the
+/// document's folder: of a file inside, the run asks only how long its size is.
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_is_not_an_absent_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-refused-{}", std::process::id())));
+    std::fs::create_dir_all(dir.join("paper")).unwrap();
+    let locked = dir.join("locked.dat");
+    std::fs::write(&locked, "data\n").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o200)).unwrap();
+    // Where the permission does not bind (root), the file reads and there is nothing to pin.
+    let binds = std::fs::read(&locked).is_err();
+    let probe = "\\def\\empty{}\\edef\\Size{\\pdffilesize{NAME}}\\ifx\\Size\\empty \\def\\absent{}\\fi\n";
+    let seen = |name: &str| {
+        let source = format!("{}{}", crate::support::PRELUDE, probe.replace("NAME", name));
+        let doc = dir.join("paper/doc.tex");
+        std::fs::write(&doc, &source).unwrap();
+        let analysis = Machine::analyze(&source, Some(&doc), &crate::support::bare());
+        crate::support::presence(&analysis, "absent")
+    };
+    let (refused, missing) = (seen("../locked.dat"), seen("../missing.dat"));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(missing, "1", "a missing file has no size");
+    if binds {
+        assert_ne!(refused, "1", "a refused file is not surely absent");
+    }
+}

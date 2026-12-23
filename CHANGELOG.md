@@ -167,6 +167,7 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `fix` **Paired displays.** `$$ a $$ $$ b $$` on one line becomes two `\[ \]` pairs.
 - `fix` **Recovery brace.** TeX's `}` before `\right` is no longer offered as a fix when the `{` is a misplaced delimiter.
 - `fix` **Kept arguments.** A package cache stored by a run that keeps no call arguments is no longer served to `feature-model`, `controls` or the editor, which lost `\ExecuteOptions` defaults.
+- `fix` **Unreadable files.** A file that is there but cannot be read is unknown, not absent, and an unreadable `.bib` gives a warning.
 - `fix` **Cache bound exact.** The caches stay within `limits.cache_size` to the byte, also when another run holds one of them.
 
 ### Editors

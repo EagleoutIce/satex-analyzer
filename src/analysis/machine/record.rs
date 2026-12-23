@@ -875,6 +875,7 @@ mod tests {
         // satex's own, each with a rule or a note that reads it
         let own = [
             "argument-ends-in-unknown",
+            "bib-unreadable",
             "missing-end",
             "no-format",
             "preload-unreadable",

@@ -482,7 +482,7 @@ fn splice_text(
     *spots = new.at.iter().chain(&spots[k..]).copied().collect();
     *site = new.site.iter().chain(&site[k..]).copied().collect();
     *page_drawn |= new.page_drawn;
-    *open = open.iter().map(|&x| shift(x, by).unwrap_or(x)).collect();
+    *open = open.iter().map(|&x| shift(x, by)).collect::<Option<_>>().ok_or("open")?;
     *hyphenated = match *hyphenated == at.hyphenated {
         true => new.hyphenated,
         false => shift(*hyphenated, by).ok_or("hyphenated")?,

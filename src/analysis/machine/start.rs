@@ -990,9 +990,20 @@ impl<'a> Machine<'a> {
     /// stays no input (an entry removed from the `.bib` leaves its `\cite` undefined).
     fn tool_files(analysis: &mut Analysis, base: &Path, path: &Path) -> Vec<PathBuf> {
         let mut gone = Vec::new();
-        for (at, text) in
-            [Machine::virtual_bbl(analysis, base, path), Machine::virtual_ind(analysis, path)].into_iter().flatten()
-        {
+        let mut unreadable = Vec::new();
+        let made = [Machine::virtual_bbl(analysis, base, path, &mut unreadable), Machine::virtual_ind(analysis, path)];
+        for file in unreadable {
+            analysis.facts.diagnostics.push(crate::analysis::facts::Diagnostic {
+                severity: Severity::Warning,
+                code: "bib-unreadable",
+                message: format!("cannot read {}: the citations from it are not known", file.display()),
+                span: Span::default(),
+                count: 1,
+                origin: None,
+                after: 0,
+            });
+        }
+        for (at, text) in made.into_iter().flatten() {
             match (text, at.file_name()) {
                 (Some(text), Some(name)) => analysis.written.push((name.to_string_lossy().into(), Some(text))),
                 (None, _) if crate::project::overlay::holds(&at) => gone.push(at),
@@ -1086,7 +1097,7 @@ impl<'a> Machine<'a> {
         // What the run wrote so far, related as its end relates it: the same keys, the same file.
         let mut so_far = self.clone();
         crate::analysis::observe::relate(&mut so_far);
-        if let Some((at, Some(text))) = Machine::virtual_bbl(&so_far.out, &base, &main) {
+        if let Some((at, Some(text))) = Machine::virtual_bbl(&so_far.out, &base, &main, &mut Vec::new()) {
             crate::project::overlay::set(&at, text);
         }
     }
@@ -1094,7 +1105,14 @@ impl<'a> Machine<'a> {
     /// The `.bbl` the build's bibliography tool would make from the
     /// entries the document cites, as satex writes it: where it goes and
     /// its text. None without a bibliography database or a citation.
-    pub(super) fn virtual_bbl(analysis: &Analysis, base: &Path, path: &Path) -> Option<(PathBuf, Option<String>)> {
+    /// A database that cannot be read is pushed to `unreadable`, and the file is then any text: its
+    /// entries may be cited, so a `.bbl` made from the readable ones would be a claim about them.
+    pub(super) fn virtual_bbl(
+        analysis: &Analysis,
+        base: &Path,
+        path: &Path,
+        unreadable: &mut Vec<PathBuf>,
+    ) -> Option<(PathBuf, Option<String>)> {
         // The keys of `kind`, each once, in first-use order.
         let distinct = |kind: OccKind| {
             let mut keys: Vec<&str> = Vec::new();
@@ -1106,13 +1124,21 @@ impl<'a> Machine<'a> {
             keys
         };
         let (keys, databases) = (distinct(OccKind::Cite), distinct(OccKind::Bibliography));
-        let texts: Vec<String> = databases
-            .iter()
-            .filter_map(|name| crate::plugins::bib::resolve(analysis, name))
+        let mut texts: Vec<String> = Vec::new();
+        for file in databases.iter().filter_map(|name| crate::plugins::bib::resolve(analysis, name)) {
             // An open `.bib` is read as the editor holds it.
-            .filter_map(|file| crate::project::overlay::read_to_string(&file).ok())
-            .collect();
+            match crate::project::overlay::read_to_string(&file) {
+                Ok(text) => texts.push(text),
+                Err(_) => unreadable.push(file),
+            }
+        }
         let at = Machine::bbl_path(base, path)?;
+        if !unreadable.is_empty() && !keys.is_empty() {
+            if crate::project::overlay::holds(&at) {
+                return None;
+            }
+            return Some((at, Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY))));
+        }
         let all = keys.contains(&"*");
         if texts.is_empty() || keys.is_empty() {
             return Some((at, None));

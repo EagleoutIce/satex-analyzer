@@ -183,3 +183,33 @@ fn the_last_runs_files_are_there_for_lua_too() {
     assert!(got.iter().any(|p| p == "See 2.") && got.iter().any(|p| p == "See 1."), "{got:?}");
     assert!(got.iter().any(|p| p.starts_with("1First")), "the contents: {got:?}");
 }
+
+/// Intuition: a `.bib` that cannot be read may hold any key. Pins a database dropped without a word:
+/// the `.bbl` was made from the other databases alone, so a citation of the unreadable one was set
+/// as sure undefined text. Now the `.bbl` is any text, the citation is not sure, and a warning names the file.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_database_leaves_its_citations_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-bbl-unreadable"));
+    std::fs::write(dir.join("main.tex"), bibtex("\\cite{knuth}", "plain")).unwrap();
+    let bib = dir.join("refs.bib");
+    std::fs::write(&bib, "@book{knuth, title={T}}\n").unwrap();
+    std::fs::set_permissions(&bib, std::fs::Permissions::from_mode(0o200)).unwrap();
+    // Where the permission does not bind (root) the file reads and there is nothing to pin.
+    if std::fs::read(&bib).is_ok() {
+        return;
+    }
+    let ask = |what: &str| {
+        let args = ["query", what, "--format", "json", "-f", "main.tex"];
+        let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let (diagnostics, typeset) = (ask("diagnostics"), ask("typeset"));
+    std::fs::set_permissions(&bib, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(diagnostics.contains("bib-unreadable"), "{diagnostics}");
+    assert!(!typeset.contains("\"detail\": \"See [1]."), "a citation of an unreadable database is not sure: {typeset}");
+}

@@ -404,10 +404,15 @@ pub fn walk(root: &Path, id: &str) -> Result<Shard, DbError> {
     let year = crate::caches::distribution::released(&dist)
         .or_else(|| root.components().rev().find_map(|c| c.as_os_str().to_str()?.parse().ok()))
         .ok_or_else(|| DbError::Corrupt(format!("{}: no TeX Live year", root.display())))?;
-    let latex = std::fs::read_to_string(dist.join("tex/latex/base/latex.ltx")).unwrap_or_default();
-    let braced = |m| crate::caches::distribution::braced_after(&latex, m).unwrap_or_default();
-    let kernel_date = braced("\\fmtversion").replace('/', "-");
-    let release = format!("{kernel_date} patch level {}", braced("\\def\\patch@level"));
+    // The kernel's date keys the shard: an unreadable `latex.ltx` or a missing date would key every such tree alike.
+    let ltx = dist.join("tex/latex/base/latex.ltx");
+    let latex = std::fs::read_to_string(&ltx).map_err(|e| DbError::Corrupt(format!("{}: {e}", ltx.display())))?;
+    let braced = |m| {
+        crate::caches::distribution::braced_after(&latex, m)
+            .ok_or_else(|| DbError::Corrupt(format!("{}: no {m}", ltx.display())))
+    };
+    let kernel_date = braced("\\fmtversion")?.replace('/', "-");
+    let release = format!("{kernel_date} patch level {}", braced("\\def\\patch@level")?);
     let owners: HashMap<String, String> = super::tlpdb::read(root)
         .unwrap_or_default()
         .into_iter()

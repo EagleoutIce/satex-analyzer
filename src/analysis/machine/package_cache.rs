@@ -3602,7 +3602,7 @@ impl Machine<'_> {
                 {
                     value = Value::Int(new);
                 }
-                meaning = Meaning::Register(kind, u16::try_from(new).unwrap_or(index));
+                meaning = Meaning::Register(kind, u16::try_from(new).map_err(|_| ("a register past the last", true))?);
             } else if !values.contains_key(sym)
                 && let (Some((RegKind::Count, _)), Value::Int(v)) =
                     (storage_register(self.out.interner.name(*sym)), &value)

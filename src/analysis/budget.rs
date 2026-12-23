@@ -321,7 +321,14 @@ pub fn charged() -> usize {
     if !WHOLE.load(Ordering::Relaxed) || RUNS.load(Ordering::Relaxed) > 1 {
         return own;
     }
-    own.max(TOTAL.load(Ordering::Relaxed).max(0) as usize).max(resident())
+    charge(own, TOTAL.load(Ordering::Relaxed).max(0) as usize, resident())
+}
+
+/// The charge of a run alone in the binary: its own count, the process's count, and the resident
+/// size where it can be read. An unreadable resident size is no evidence of a small one, so the
+/// charge then stays on the counted bytes, which the allocator tallies without any file.
+fn charge(own: usize, total: usize, resident: Option<usize>) -> usize {
+    own.max(total).max(resident.unwrap_or(total))
 }
 
 /// Bytes live in the whole process, every run's.
@@ -331,25 +338,28 @@ pub fn live() -> usize {
 }
 
 /// Resident bytes, re-read every [`RESIDENT_EVERY`] ms or after the count moves by a 64th of the limit
-/// (a file read is too slow per check). 0 where unknown.
-fn resident() -> usize {
+/// (a file read is too slow per check). None where unknown.
+fn resident() -> Option<usize> {
     static CLOCK: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
     static READ_AT: AtomicUsize = AtomicUsize::new(0);
     static READ_WITH: AtomicUsize = AtomicUsize::new(0);
-    static LAST: AtomicUsize = AtomicUsize::new(0);
+    static LAST: AtomicUsize = AtomicUsize::new(UNKNOWN);
     let now = CLOCK.elapsed().as_millis() as usize + RESIDENT_EVERY;
     let total = TOTAL.load(Ordering::Relaxed).max(0) as usize;
     let moved = total.abs_diff(READ_WITH.load(Ordering::Relaxed)) > LIMIT.load(Ordering::Relaxed) / 64;
     let at = READ_AT.load(Ordering::Relaxed);
     if at != 0 && now < at + RESIDENT_EVERY && !moved {
-        return LAST.load(Ordering::Relaxed);
+        return Some(LAST.load(Ordering::Relaxed)).filter(|&b| b != UNKNOWN);
     }
     READ_AT.store(now, Ordering::Relaxed);
     READ_WITH.store(total, Ordering::Relaxed);
-    let bytes = read_resident().unwrap_or(0);
-    LAST.store(bytes, Ordering::Relaxed);
+    let bytes = read_resident();
+    LAST.store(bytes.unwrap_or(UNKNOWN), Ordering::Relaxed);
     bytes
 }
+
+/// The cached resident size when the last read failed.
+const UNKNOWN: usize = usize::MAX;
 
 /// Milliseconds between two reads of the resident size.
 const RESIDENT_EVERY: usize = 50;
@@ -412,6 +422,15 @@ mod tests {
         assert!(!Counter::new().admit(LIMIT + 2, LIMIT + 1, LIMIT));
         // No limit, no refusal.
         assert!(Counter::new().admit(usize::MAX, usize::MAX, 0));
+    }
+
+    /// A resident size that cannot be read must not look like a small process: the charge falls back
+    /// to the counted bytes and never drops below them, so the memory limit still fires.
+    #[test]
+    fn an_unreadable_resident_size_is_not_zero() {
+        assert_eq!(charge(10, 500, None), 500);
+        assert_eq!(charge(10, 500, Some(900)), 900);
+        assert_eq!(charge(10, 500, Some(0)), 500);
     }
 
     #[test]

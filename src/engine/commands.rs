@@ -3619,13 +3619,19 @@ impl Machine<'_> {
 
     /// The bytes of the file the engine finds by `name`: what this run wrote
     /// to it, else what is on disk. `Some(None)` when there is none, `None`
-    /// when the run wrote it with what it holds unknown.
+    /// when the run wrote it with what it holds unknown or the file is there and cannot be read.
     pub(crate) fn input_bytes(&mut self, name: &str) -> Option<Option<Vec<u8>>> {
         if let Some(Some(text)) = self.written_text(name) {
             return Some(Some(crate::engine::source::encode(&text).into_owned()));
         }
         let path = self.find_input(name)?;
-        Some(path.and_then(|path| self.read_for_bytes(&path).ok()))
+        let Some(path) = path else { return Some(None) };
+        match self.read_for_bytes(&path) {
+            Ok(bytes) => Some(Some(bytes)),
+            // Only a missing file is absent: a refused read leaves the bytes unknown.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
+            Err(_) => None,
+        }
     }
 
     /// A file read for its bytes (`\pdfmdfivesum file`, `\pdffilesize`): a package cache stamps it.
