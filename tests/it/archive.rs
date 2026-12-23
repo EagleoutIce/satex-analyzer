@@ -204,11 +204,3 @@ fn the_command_line_takes_an_archive_by_name() {
     let (_, said) = run(&["lint", "--fix", "demo.zip"]);
     assert!(said.contains("does not write into an archive"), "{said}");
 }
-
-#[test]
-fn zz_tmp_schema() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let documented = std::fs::read_to_string(root.join("satex.yaml")).unwrap();
-    let text = serde_json::to_string_pretty(&satex::project::config::schema(&documented)).unwrap() + "\n";
-    std::fs::write(root.join("satex.schema.json"), text).unwrap();
-}

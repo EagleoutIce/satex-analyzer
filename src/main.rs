@@ -568,8 +568,9 @@ fn run() -> Result<(), String> {
     let _turn = std::env::var_os(satex::cli::compile::ASIDE).and_then(|_| satex::cli::cache::background::aside_turn());
     // A package given as a folder or an archive is analyzed as itself: `lint` checks each of its sources,
     // documented sources and documents, any other command the one that stands for it. Its files stand
-    // on the search path ahead of the distribution.
-    if let Some(file) = cli.file.clone().filter(|f| f != Path::new("-"))
+    // on the search path ahead of the distribution. A pipe is neither: opening one waits for its writer, and
+    // reading it takes the text from the run.
+    if let Some(file) = cli.file.clone().filter(|f| f.is_dir() || f.is_file())
         && cli.command.as_ref().is_some_and(Command::needs_source)
     {
         let (cfg, _) = configure_at(&cli, Some(file.as_path()), None)?;
