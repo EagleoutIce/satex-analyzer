@@ -469,18 +469,9 @@ pub(crate) fn stamps_for(roots: &[PathBuf], cache: Option<&Path>) -> Vec<TreeSta
 
 /// The value stored at `file`, if it decodes and `ok` accepts it. A value in use is the last to be pruned.
 fn read_versioned<T: serde::de::DeserializeOwned>(file: &Path, ok: impl FnOnce(&T) -> bool) -> Option<T> {
-    let value = postcard::from_bytes(&std::fs::read(file).ok()?).ok().filter(ok)?;
+    let value = super::kept(file).filter(ok)?;
     crate::caches::format::touch(file);
     Some(value)
-}
-
-/// Stores `value` at `file`, best effort.
-fn write_versioned<T: Serialize>(file: &Path, value: &T) {
-    if let Ok(bytes) = postcard::to_allocvec(value)
-        && std::fs::create_dir_all(file.parent().unwrap_or(Path::new("."))).is_ok()
-    {
-        let _ = crate::caches::format::write_atomic(file, &bytes);
-    }
 }
 
 fn read_cached_index(dir: &Path, roots: &[PathBuf]) -> Option<Files> {
@@ -494,7 +485,7 @@ fn read_cached_index(dir: &Path, roots: &[PathBuf]) -> Option<Files> {
 
 fn write_cached_index(dir: &Path, roots: &[PathBuf], files: Files) -> Files {
     let cached = CachedIndex { version: INDEX_VERSION, files };
-    write_versioned(&index_cache_file(dir, roots), &cached);
+    super::keep(&index_cache_file(dir, roots), &cached);
     cached.files
 }
 
@@ -731,7 +722,7 @@ pub(crate) fn probed(
     if let (Some((file, path)), Some(mark), false) = (&file, mark, answer.is_empty()) {
         let probe =
             CachedProbe { version: PROBE_VERSION, program: path.display().to_string(), mark, answer: answer.clone() };
-        write_versioned(file, &probe);
+        super::keep(file, &probe);
     }
     answer
 }
@@ -785,7 +776,7 @@ pub fn engine_banner(program: &'static str) -> Option<String> {
     use std::sync::{Mutex, OnceLock};
     static BANNERS: OnceLock<Mutex<HashMap<&'static str, Option<String>>>> = OnceLock::new();
     let banners = BANNERS.get_or_init(Default::default);
-    let mut banners = banners.lock().unwrap_or_else(|e| e.into_inner());
+    let mut banners = crate::util::lock(banners);
     banners
         .entry(program)
         .or_insert_with(|| {

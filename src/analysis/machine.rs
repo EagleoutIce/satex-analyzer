@@ -1128,6 +1128,10 @@ impl Analysis {
     pub fn file_name(&self, id: FileId) -> &str {
         self.files.get(id as usize).map_or(NO_FILE, |f| f.path.as_str())
     }
+    /// The root document's path.
+    pub fn main_path(&self) -> &std::path::Path {
+        self.file_name(self.main_file).as_ref()
+    }
     /// The name the file is read as: for a `.dtx` read as a product of it (`load.product`), the product's.
     pub fn read_as(&self, id: FileId) -> &str {
         match id == self.main_file && self.literate.is_some() && !self.settings.load.product.is_empty() {
@@ -2578,6 +2582,9 @@ pub struct Machine<'a> {
     /// How often a call site's repeats from before a package load were read on: a package
     /// recording that never did leaves its cache's key on them open.
     pub(super) recent_sites_used: std::cell::Cell<u64>,
+    /// How often the `\write18` access was asked for ([`Machine::shell_escape`]): a package
+    /// recording that never did leaves its cache's key on it open.
+    pub(super) shell_escape_used: std::cell::Cell<u64>,
     /// How often a stream was set, and the count at each stream's last setting.
     stream_writes: u64,
     streams_written: Rc<HashMap<i64, u64>>,

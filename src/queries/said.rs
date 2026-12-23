@@ -80,15 +80,12 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
         run.defs.get(&sym).into_iter().flatten().map(|&i| &analysis.facts.defs[i]).collect();
     defs.sort_by_key(|d| (d.tag == "alias", d.node));
     // the document's own definition is not what a manual says of its namesake
-    let own = defs
-        .iter()
-        .filter(|d| d.tag != "alias" && super::query::origin(analysis, d.span.file) == "document")
-        .any(|d| {
-            at.map_or_else(
-                || d.mac.as_ref().is_some_and(|m| meaning.as_macro() == Some(m)),
-                |(path, line)| d.span.line as usize == line && analysis.files[usize::from(d.span.file)].path == path,
-            )
-        });
+    let own = defs.iter().filter(|d| d.tag != "alias" && analysis.project_file(d.span.file)).any(|d| {
+        at.map_or_else(
+            || d.mac.as_ref().is_some_and(|m| meaning.as_macro() == Some(m)),
+            |(path, line)| d.span.line as usize == line && analysis.files[usize::from(d.span.file)].path == path,
+        )
+    });
     let docs = analysis.settings.plugins.docs && !primitive && !own;
     let file = |f: crate::engine::tex::FileId| analysis.files.get(usize::from(f)).map(|f| PathBuf::from(&f.path));
     // The definers, first first: the format, each package that defines it, then those that only alias it.

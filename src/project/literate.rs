@@ -169,7 +169,7 @@ pub fn unpack(batch: &Path, source: Option<&str>, cfg: &Config) -> Arc<Products>
         (&source, cfg.analysis_key()).hash(&mut hasher);
         hasher.finish()
     };
-    let memo = MEMO.lock().unwrap_or_else(|e| e.into_inner());
+    let memo = crate::util::lock(&MEMO);
     let holds = |kept: &&Kept| {
         kept.batch == batch
             && kept.key == key
@@ -191,7 +191,7 @@ pub fn unpack(batch: &Path, source: Option<&str>, cfg: &Config) -> Arc<Products>
     overlay::served(&reads);
     let trees = crate::caches::distribution::stamps_for(&run.distribution.roots, None);
     let products = Arc::new(written(&run));
-    let mut memo = MEMO.lock().unwrap_or_else(|e| e.into_inner());
+    let mut memo = crate::util::lock(&MEMO);
     memo.retain(|kept| kept.batch != batch);
     memo.push(Kept { batch: batch.to_path_buf(), key, trees, reads, products: products.clone() });
     products

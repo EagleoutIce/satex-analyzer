@@ -739,7 +739,7 @@ fn clones(report: &mut Report) {
         return;
     }
     let sources = report.edits().sources;
-    let main = std::path::Path::new(analysis.file_name(analysis.main_file));
+    let main = analysis.main_path();
     let frozen = crate::linter::Frozen::new(&analysis.settings.project, &[crate::project::paths::dir_of(main)]);
     let bodies = verbatim::map(analysis, sources);
     let start = report.index().document_start();

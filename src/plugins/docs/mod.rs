@@ -9,7 +9,7 @@ mod labels;
 mod ltxdoc;
 pub(crate) mod markup;
 pub mod mined;
-mod texdoc;
+pub(crate) mod texdoc;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

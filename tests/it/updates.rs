@@ -88,6 +88,22 @@ fn the_same_version_is_current() {
     assert_eq!(field(&demo(&dir, &cfg), "status"), "current");
 }
 
+/// Intuition: a `file://` URL is a URL: `%20` in it is the space of the folder's name. Pins: the
+/// index and the archives are found in a folder whose name an editor or a script escaped; the
+/// text after `file://` was read as the path, so `a%20b` named no folder and the row was unknown.
+#[test]
+fn a_file_url_names_its_path_decoded() {
+    if !crate::support::installed() {
+        return;
+    }
+    let (dir, mut cfg) = setup("a b", "1.0", "2021-03-04");
+    let base = satex::util::url::file_url(&dir);
+    assert!(base.contains("%20"), "{base}");
+    cfg.updates.index = format!("{base}/ctan/{{name}}.json");
+    cfg.updates.archives = vec![format!("{base}/mirror{{path}}")];
+    assert_eq!(field(&demo(&dir, &cfg), "status"), "current");
+}
+
 /// Intuition: no record (offline, fetching off, not on CTAN) knows nothing. Pins: a missing
 /// record never reads as up to date.
 #[test]

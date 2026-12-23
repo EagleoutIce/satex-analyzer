@@ -519,7 +519,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         .occurrences
         .iter()
         .filter(|o| o.kind.role().is_some())
-        .filter(|o| origin(analysis, o.span.file) == "document")
+        .filter(|o| analysis.project_file(o.span.file))
         .filter(|o| body.is_none_or(|b| b.file != o.span.file || (b.line, b.col) < (o.span.line, o.span.col)))
         .map(|o| (o.span, o.kind.as_str(), o.key.as_str()))
         .collect();
@@ -1254,9 +1254,7 @@ fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
     let mut open: Vec<(&str, Span, bool)> = Vec::new();
     let mut written = written_by(analysis);
     // a build file read back (`.ind`, `.bbl`) draws nothing the document wrote
-    let ours = |o: &&crate::analysis::facts::Occurrence| {
-        origin(analysis, o.span.file) == "document" && analysis.project_file(o.span.file)
-    };
+    let ours = |o: &&crate::analysis::facts::Occurrence| analysis.project_file(o.span.file);
     for o in analysis.facts.occurrences.iter().filter(ours) {
         match o.kind {
             OccKind::BeginEnvironment => open.push((o.key.as_str(), o.span, false)),
@@ -1303,7 +1301,7 @@ fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
     }
     let covered = |s: Span| held[..held.partition_point(|h| h.0 <= key(s))].last().is_some_and(|h| key(s) <= h.1);
     for (at, sketch) in crate::queries::picture::inline(analysis, covered) {
-        let ours = origin(analysis, at.file) == "document" && analysis.project_file(at.file);
+        let ours = analysis.project_file(at.file);
         let frames = ["\\begin", "\\end"].iter().any(|c| source.from(analysis, at).is_some_and(|t| t.starts_with(c)));
         let to = source.call_end(analysis, at).unwrap_or(at);
         let i = inked.partition_point(|s| *s < key(at));
@@ -1394,7 +1392,7 @@ pub(crate) fn environments(analysis: &Analysis) -> Vec<(Span, Span, String)> {
     let mut open: Vec<(&str, Span)> = Vec::new();
     let mut out = Vec::new();
     let mut written = written_by(analysis);
-    for o in analysis.facts.occurrences.iter().filter(|o| origin(analysis, o.span.file) == "document") {
+    for o in analysis.facts.occurrences.iter().filter(|o| analysis.project_file(o.span.file)) {
         match o.kind {
             OccKind::BeginEnvironment if o.key != "document" && written(&o.key, o.span) => {
                 open.push((o.key.as_str(), o.span))
@@ -1439,7 +1437,7 @@ fn glyphs(analysis: &Analysis) -> (Vec<String>, Vec<Option<String>>) {
         .collect();
     let mut held: Option<(usize, u32)> = None;
     // A native font's TECkit mapping (`tex-text`): its runs of characters and what replaces each.
-    let base = crate::project::paths::dir_of(std::path::Path::new(analysis.file_name(analysis.main_file)));
+    let base = crate::project::paths::dir_of(analysis.main_path());
     let mut maps: HashMap<String, Option<HashMap<String, String>>> = HashMap::default();
     let mut map_of = |font: u16| {
         let name = crate::engine::native::font_mapping(&analysis.fonts.get(&u32::from(font))?.name)?.to_string();
@@ -2254,7 +2252,7 @@ fn paragraph(analysis: &Analysis, at: Span, marked: &str, causes: Vec<Cause>, ke
                 let site = vertex.map(|v| v.span).unwrap_or_default();
                 let (test, reads) = test_text(analysis, site);
                 // A test in library code is named by what it tested, at the user's line that led there.
-                match origin(analysis, site.file) == "document" && !test.is_empty() {
+                match analysis.project_file(site.file) && !test.is_empty() {
                     true => (mark, site.line, test, reads, String::new()),
                     false => {
                         // a name the run made up (an unknown value's) says less than its place
@@ -3412,7 +3410,7 @@ fn whole_inputs(
 /// `slice.standalone`: the reconstruction as one file compiling in an empty directory. Local files go
 /// in front as `filecontents*`; [`stand_ins`] has swapped the graphics.
 fn standalone(analysis: &Analysis, text: &str, inlined: &BTreeMap<FileId, BTreeSet<u32>>) -> String {
-    let main = Path::new(analysis.file_name(analysis.main_file));
+    let main = analysis.main_path();
     let root = std::fs::canonicalize(main).ok().and_then(|p| Some(p.parent()?.to_path_buf())).unwrap_or_default();
     let local = |path: &Path| !analysis.distribution.roots.iter().any(|root| path.starts_with(root));
     let written =
@@ -3524,7 +3522,7 @@ fn example_image(dir: &Path, file: &str, options: &str) -> Option<String> {
 /// bibliographies it names, each at the path an exported project keeps it (relative to the main file).
 /// Only files the text names are listed, so a slice that never reaches a figure does not pull its image.
 pub fn project_files(analysis: &Analysis, text: &str) -> Vec<(PathBuf, PathBuf)> {
-    let main_dir = Path::new(analysis.file_name(analysis.main_file)).parent().unwrap_or_else(|| Path::new(""));
+    let main_dir = analysis.main_path().parent().unwrap_or_else(|| Path::new(""));
     let local = |path: &Path| !analysis.distribution.roots.iter().any(|root| path.starts_with(root));
     // Both sides canonical: `-f paper.tex` has folder `""`, and its copy is named by the absolute path.
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -4850,7 +4848,7 @@ fn internal_name(analysis: &Analysis, name: &str) -> bool {
 /// what `package` shows.
 pub(crate) fn origin_of(analysis: &Analysis, package: Option<Sym>, file: FileId) -> (u8, Json) {
     // A package the project ships is that package (`mypackage`), not the document.
-    let ours = origin(analysis, file) == "document";
+    let ours = analysis.project_file(file);
     match package {
         Some(sym) => (if ours { 0 } else { 1 }, json!(analysis.interner.name(sym))),
         None if ours => (0, json!("document")),
@@ -5805,7 +5803,7 @@ fn insert_creates(record: &mut Record, analysis: &Analysis, sym: Sym) {
         .facts
         .expansions
         .iter()
-        .filter(|e| origin(analysis, e.span.file) == "document")
+        .filter(|e| analysis.project_file(e.span.file))
         .filter_map(|e| Some((e.node?, e.name, e.depth, (e.span.file, e.span.line, e.span.col))))
         .filter(|(.., at)| !loading.contains(at))
         .map(|(node, name, depth, _)| (node, name, depth))
@@ -5894,7 +5892,7 @@ fn documentation(
         let what = if is_class { "class" } else { "package" };
         return Some((format!("{what} {pkg}"), ctan(analysis, pkg, path)));
     }
-    let source2e = || ("The LaTeX2e sources, source2e".to_string(), texdoc("source2e"));
+    let source2e = || ("The LaTeX2e sources, source2e".to_string(), crate::plugins::docs::texdoc::url("source2e"));
     let engine = analysis.plugins.engine;
     // the kernel's `\let\MessageBreak\relax` is the kernel's command, not the primitive
     let renamed = kernel
@@ -5917,13 +5915,13 @@ fn documentation(
     let home = analysis.kernel_sites.get(&sym).and_then(|s| analysis.files.get(usize::from(s.file)));
     let expl3 = home.is_some_and(|f| f.path.contains("expl3"));
     if name.contains("__") && name.contains(':') {
-        return Some(("source3".into(), texdoc("source3")));
+        return Some(("source3".into(), crate::plugins::docs::texdoc::url("source3")));
     }
     if name.contains(':') || expl3 {
-        return Some(("interface3".into(), texdoc("interface3")));
+        return Some(("interface3".into(), crate::plugins::docs::texdoc::url("interface3")));
     }
     Some(match guides(analysis).get(name) {
-        Some(guide) => (guide.clone(), texdoc(guide)),
+        Some(guide) => (guide.clone(), crate::plugins::docs::texdoc::url(guide)),
         None => source2e(),
     })
 }
@@ -6007,7 +6005,7 @@ pub(crate) fn describe_meaning(analysis: &Analysis, name: &str, meaning: &Meanin
     // the document's own `\def\bar` is not the kernel's: satex's line is about that one
     let own = (analysis.facts.defs.iter().rev())
         .find(|d| d.mac.as_ref().zip(meaning.as_macro()).is_some_and(|(a, b)| std::rc::Rc::ptr_eq(a, b)))
-        .is_some_and(|d| origin(analysis, d.span.file) == "document");
+        .is_some_and(|d| analysis.project_file(d.span.file));
     (!own).then_some(does)
 }
 
@@ -6028,11 +6026,6 @@ fn document(
     }
 }
 
-/// A manual on texdoc.org, which serves the same PDF a local `texdoc` opens.
-pub fn texdoc(name: &str) -> String {
-    format!("https://texdoc.org/serve/{name}/0")
-}
-
 /// The page of `manual` that documents `name`, with an anchor where it has one per command.
 fn reference_link(manual: &str, name: &str) -> String {
     use crate::engine::builtins as b;
@@ -6047,10 +6040,10 @@ fn reference_link(manual: &str, name: &str) -> String {
             };
             format!("https://www.tug.org/utilities/plain/cseq.html#{anchor}-rp")
         }
-        b::ETEX => texdoc("etex_man"),
-        b::PDFTEX => texdoc("pdftex"),
-        b::XETEX => texdoc("xetex-reference"),
-        b::LUATEX => texdoc("luatex"),
+        b::ETEX => crate::plugins::docs::texdoc::url("etex_man"),
+        b::PDFTEX => crate::plugins::docs::texdoc::url("pdftex"),
+        b::XETEX => crate::plugins::docs::texdoc::url("xetex-reference"),
+        b::LUATEX => crate::plugins::docs::texdoc::url("luatex"),
         other => unreachable!("a manual without a page: {other}"),
     }
 }
@@ -6202,7 +6195,7 @@ fn redefinition_chain(analysis: &Analysis, def: &crate::analysis::facts::Definit
         // a hook-run definition names no package: its file does
         let named = match package {
             Some(p) => Some(analysis.interner.name(p).to_string()),
-            None if origin(analysis, span.file) == "library" => {
+            None if !analysis.project_file(span.file) => {
                 Path::new(&analysis.file_name(span.file)).file_stem().and_then(|n| n.to_str()).map(str::to_string)
             }
             None => None,
@@ -7245,7 +7238,7 @@ pub fn docs(analysis: &Analysis) -> Vec<Record> {
 pub fn providers(analysis: &Analysis, names: &[String]) -> Vec<Record> {
     let exports = crate::caches::exports::Exports::of(
         &analysis.distribution.roots,
-        crate::caches::format::default_cache_dir().as_deref(),
+        crate::caches::format::enabled_cache_dir(&analysis.settings).as_deref(),
         &crate::caches::exports::definers(analysis, &analysis.settings.conventions.definers),
     );
     names

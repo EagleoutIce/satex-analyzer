@@ -39,7 +39,7 @@ struct Packer {
 impl Packer {
     /// As many blocks at a time as threads, up to 8.
     fn new(block: usize) -> Self {
-        let batch = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        let batch = crate::util::cores().min(8);
         Packer { raw: vec![Vec::with_capacity(block)], sizes: Vec::new(), packed: Vec::new(), block, batch }
     }
 
@@ -417,7 +417,7 @@ impl<'a> Checkpoints<'a> {
         let stored =
             (&self.setup, &self.source, self.every, self.steps, &self.used, &self.texts, &self.log, &list, &end);
         let label = Label { version: VERSION, document: std::path::absolute(path).unwrap_or_default() };
-        let temporary = format::temporary_for(&file);
+        let temporary = crate::util::temporary_for(&file);
         let written = (|| -> Result<(), Failure> {
             std::fs::create_dir_all(&dir)?;
             let mut out = std::io::BufWriter::new(std::fs::File::create(&temporary)?);

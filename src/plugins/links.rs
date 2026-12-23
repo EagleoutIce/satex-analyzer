@@ -205,10 +205,7 @@ fn load(dir: Option<&Path>) -> HashMap<String, Kept> {
 /// Writes the answers to `dir`. A cache that cannot be written only means asking again.
 fn save(dir: &Path, known: &HashMap<String, Kept>) {
     let Ok(text) = serde_json::to_vec(known) else { return };
-    let (file, tmp) = (cache_file(dir), dir.join(format!("links.json.{}", std::process::id())));
-    let _ = std::fs::create_dir_all(dir)
-        .and_then(|()| std::fs::write(&tmp, text))
-        .and_then(|()| std::fs::rename(&tmp, file));
+    let _ = crate::util::write_atomic(&cache_file(dir), &text);
 }
 
 /// Answers to `probes` known now or within `wait`. Others are asked on for a later call.
@@ -217,7 +214,7 @@ fn save(dir: &Path, known: &HashMap<String, Kept>) {
 pub fn answers(probes: &[Probe], net: &Net, wait: Duration) -> HashMap<Probe, Answer> {
     let deadline = Instant::now() + wait;
     let fresh = i64::from(net.cache_days) * 86_400;
-    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = crate::util::lock(&STATE);
     let state = guard.get_or_insert_default();
     let dir = net.dir.clone();
     if !state.known.contains_key(&dir) {
@@ -252,7 +249,7 @@ pub fn answers(probes: &[Probe], net: &Net, wait: Duration) -> HashMap<Probe, An
 /// A worker: asks what the queue holds, each host no faster than its interval.
 fn work() {
     loop {
-        let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = crate::util::lock(&STATE);
         let state = guard.get_or_insert_default();
         let Some((net, probe)) = state.queue.pop_front() else {
             state.workers -= 1;
@@ -264,7 +261,7 @@ fn work() {
         drop(guard);
         std::thread::sleep(at.saturating_duration_since(Instant::now()));
         let answer = ask(&probe, &net);
-        let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = crate::util::lock(&STATE);
         let state = guard.get_or_insert_default();
         let known = state.known.entry(net.dir.clone()).or_default();
         known.insert(probe.key(), (answer, now()));

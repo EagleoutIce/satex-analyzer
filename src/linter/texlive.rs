@@ -284,7 +284,7 @@ pub fn unverified(rows: &[Row], set: VerSet) -> (Vec<&Row>, Vec<usize>) {
 /// unknown. Only `satex query compat` does this: a lint never runs anything.
 pub fn complete(analysis: &Analysis) -> Result<(), String> {
     let settings = &analysis.settings;
-    let Some(cache) = settings.cache.dir.clone().or_else(crate::caches::format::default_cache_dir) else {
+    let Some(cache) = crate::caches::format::cache_dir(settings) else {
         return Ok(());
     };
     // each loaded file's installation: the folder above it holding `tlpkg/texlive.tlpdb`
@@ -305,7 +305,7 @@ pub fn complete(analysis: &Analysis) -> Result<(), String> {
 
 /// The version database under the satex cache, `None` without one.
 pub fn open(settings: &crate::project::config::Config) -> Option<Box<dyn TlDb>> {
-    let dir = settings.cache.dir.clone().or_else(crate::caches::format::default_cache_dir)?;
+    let dir = crate::caches::format::cache_dir(settings)?;
     crate::tlver::load(&dir).ok()
 }
 

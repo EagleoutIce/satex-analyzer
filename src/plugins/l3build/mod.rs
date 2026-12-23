@@ -371,7 +371,7 @@ fn evaluate(root: &Path, build: &str, defaults: Option<&Path>, seconds: u32) -> 
     static STOPPED: std::sync::Mutex<Option<Stopped>> = std::sync::Mutex::new(None);
     let path = root.join(build);
     let state = (path.clone(), std::fs::metadata(&path).and_then(|m| m.modified()).ok());
-    if STOPPED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().contains(&state) {
+    if crate::util::lock(&STOPPED).get_or_insert_default().contains(&state) {
         return None;
     }
     let texlua = crate::project::paths::which("texlua").ok()?;
@@ -398,7 +398,7 @@ fn evaluate(root: &Path, build: &str, defaults: Option<&Path>, seconds: u32) -> 
     let output = command.output();
     let _ = std::fs::remove_file(&script);
     if output.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::Interrupted) && late() {
-        STOPPED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(state);
+        crate::util::lock(&STOPPED).get_or_insert_default().insert(state);
         crate::project::config::warn(format!(
             "satex: {}: not finished after {seconds} s (`l3build.seconds`) and stopped: only its plain assignments are read",
             path.display()

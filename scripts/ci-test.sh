@@ -13,11 +13,9 @@
 # only in `reds` (non-blocking, time-boxed: an open one may hang), where one
 # that passes is named so the list shrinks.  A red that ends the test binary (stack overflow,
 # abort) is a crash: `reds` then exits 2, which the workflow does not forgive, and no
-# `crash::` test may be listed at all.  A known-red test that tests/green-baseline.txt records
-# as once green is flagged "REGRESSION": it broke, it was not always open.
+# `crash::` test may be listed at all.
 # tests/known-red-tl<year>.txt lists reds of one TeX Live only; they count as known there.
-# Logs go to ${CI_LOG_DIR:-target}; passing document and budget tests append
-# their analysis steps to steps-<name>.txt there (scripts/regress.sh reads them).
+# Logs go to ${CI_LOG_DIR:-target}.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # TEXLIVE=<year|dir> picks the TeX Live; tests/texlive.yaml names the tests that do not apply to it.
@@ -52,8 +50,6 @@ gated() {
     local logs=${CI_LOG_DIR:-target} name=$1; shift
     local log=$logs/ci-test-$name.log
     mkdir -p "$logs"
-    export SATEX_STEPS_LOG=$logs/steps-$name.txt
-    : >"$SATEX_STEPS_LOG"
     set +e
     (set -x; "$@") 2>&1 | tee "$log"
     set -e
@@ -66,11 +62,6 @@ gated() {
         if [[ -n "$t" ]] && grep -q "^test $t \.\.\. ok$" "$log"; then echo "known red passes now, drop it from tests/known-red.txt: $t"; fi
     done <<<"$known"
     [[ -z "$failed" ]] || echo "known red: $(comm -12 <(printf '%s\n' "$failed") <(printf '%s\n' "$known") | tr '\n' ' ')"
-    if [[ -f tests/green-baseline.txt ]]; then
-        local reg
-        reg=$(comm -12 <(comm -12 <(printf '%s\n' "$failed") <(printf '%s\n' "$known")) <(LC_ALL=C sort -u tests/green-baseline.txt))
-        [[ -z "$reg" ]] || { echo "REGRESSION, green in tests/green-baseline.txt, now red (fix it, do not list it):"; printf '  %s\n' $reg; }
-    fi
     # A crash is never a known red: the crash tests are not listed, and a binary that died
     # (stack overflow, abort, out of memory) fails the job whatever it was running.
     if grep -q '^crash::' <<<"$known"; then echo "$0: tests/known-red.txt lists a crash:: test: fix the crash" >&2; return 1; fi

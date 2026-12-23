@@ -385,7 +385,7 @@ impl<'a> Machine<'a> {
             if cached.is_err() && self.cfg.cache.kernel_build {
                 let target = cache_file(directory, keys[0]);
                 building = crate::caches::format::building(&target);
-                _building = Some(building.lock().unwrap_or_else(|e| e.into_inner()));
+                _building = Some(crate::util::lock(&building));
                 // The background builder takes none: no run waits on it.
                 _across = (!self.cfg.cache.index.background)
                     .then(|| {
@@ -872,10 +872,7 @@ will look undefined",
     }
 
     pub(super) fn cache_dir(&self) -> Option<PathBuf> {
-        if !self.cfg.cache.enabled {
-            return None;
-        }
-        self.cfg.cache.dir.clone().or_else(format::default_cache_dir)
+        crate::caches::format::enabled_cache_dir(&self.cfg)
     }
 
     /// The table a LaTeX format hands a document. A package or class read as the main file has `@`

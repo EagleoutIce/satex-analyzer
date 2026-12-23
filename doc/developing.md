@@ -129,7 +129,7 @@ Run the tier script itself outside a slot, or it runs all shards in its own.
 All shards share the suite's caches in `target/scratch/test-cache`, so the kernel and every package are built once.
 A shard killed by the OOM killer reruns its unfinished tests, then one at a time, and names what still does not finish.
 `scripts/precommit.sh` runs `fast` and then `slow`.
-Per edit run `changed`, before a commit `fast`, and for everything `scripts/regress.sh` (the full suite, `cargo test --profile fast --test it` alone also works).
+Per edit run `changed`, before a commit `fast`, and before a push `slow` too (`cargo test --profile fast --test it` alone also works).
 Every tier run records its failures in `target/scratch/last-failed.txt`, and the next run starts with those tests.
 `FAIL_FAST=1` (always with `changed`) runs the rest in a cheap and then a dear batch and stops after the first batch that fails.
 Each failure is named on stderr the moment a shard reports it, with the seconds since the start.
@@ -165,25 +165,6 @@ CI runs the suite on the current TeX Live and on TeX Live 2022 and 2019.
 `TEXLIVE` also takes an installation directory. `scripts/test-tier.sh` and `scripts/ci-test.sh` accept it too.
 The same file lists tests that do not run on a TeX Live older than a given year, each with the feature that installation lacks.
 A test that satex gets wrong on an old TeX Live is a bug. It stays red and is not listed there.
-
-### One command for CI
-
-`scripts/regress.sh` runs what CI runs: the 8 shards, `lib`, the quick modules and compliance, each through the known-red gate of `scripts/ci-test.sh`.
-
-```sh
-scripts/regress.sh                      # full, the source of truth
-scripts/regress.sh --changed            # only the modules tests/changed-map.txt maps the changed files to
-scripts/regress.sh budgets:: latex::x   # just these test filters
-scripts/regress.sh --record             # full, then rewrite the two baselines
-# options: --profile P (default ci)  --target-dir D  --jobs J  --shards N  --base REF
-```
-
-It prints the passed count, the known red tests, NEW failures, known reds that pass now, and exits 1 on a new failure. Two baselines catch what the known-red list hides:
-
-- `tests/green-baseline.txt` lists tests that passed in the last recorded full run. A known-red test in it is reported as a REGRESSION, and so is a listing of one in `tests/known-red.txt`. Fix such a test and do not list it.
-- `tests/steps-baseline.txt` holds the analysis steps of the document and budget tests (`documents::<id>/<main>`, `budgets::<name>`). A test whose steps grew over 20% is flagged as a warning. Tests append their count to `$SATEX_STEPS_LOG` through `support::record_steps`.
-
-Record the baselines from a green full run when a change lowers steps or fixes tests on purpose. A path in `src/` that `tests/changed-map.txt` has no rule for runs the full mode.
 
 ### Memory
 

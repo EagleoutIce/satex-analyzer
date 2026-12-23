@@ -104,6 +104,14 @@ A GitHub Action, the real docstrip for `.dtx` sources, version checks against Te
 - `feat` **Version database reads.** The TeX Live database records which files read and load each name, and `report --files` names partly extracted files. [`11dea62`](https://github.com/EagleoutIce/satex-analyzer/commit/11dea62)
 - `feat` **Package name clashes.** `satex lint -f pkg.sty` names TeX Live files that define the same commands. [`ced46ba`](https://github.com/EagleoutIce/satex-analyzer/commit/ced46ba)
 - `fix` **Cache size bound.** Kept lint values no longer push the cache past `limits.cache_size`. [`593647a`](https://github.com/EagleoutIce/satex-analyzer/commit/593647a)
+- `fix` **Atomic writes.** Every cache and every file a fix rewrites is written to a temporary of its own and renamed, so two runs never share one.
+- `fix` **File URLs.** A `file://` address with `%20` or a drive letter names its path in `satex updates` and the typeset previews.
+- `fix` **Root search.** `--no-config`, `--config` and `--set` reach the search for root documents.
+- `fix` **Positions.** `--at`, `--from`, `--to` and `--inject` read `LINE[:COL]` by one rule and refuse line 0.
+- `fix` **Shell escape.** A package cache is rebuilt for a changed `-shell-escape` only if the package asks for it.
+- `fix` **Time limit.** `limits.seconds` no longer cuts the kernel or a package cache while it is built, which repeated the cut in every run.
+- `fix` **Provider cache.** `satex query providers` follows `cache.dir` and `cache.enabled`.
+- `docs` **Compile delay.** `satex.yaml` states the built-in `playground.compile_after` of 1000.
 
 ### Editors
 

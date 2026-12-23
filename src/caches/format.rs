@@ -192,7 +192,7 @@ pub struct Format {
 /// Diagnostic codes, fact tags and metadata are `&'static str`; cached ones are interned once per process.
 pub(crate) fn leak(text: &str) -> &'static str {
     static SEEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut seen = crate::util::lock(&SEEN);
     if let Some(found) = seen.iter().find(|s| **s == text) {
         return found;
     }
@@ -223,7 +223,7 @@ pub(crate) fn content_hash(path: &Path) -> Option<u64> {
         return Some(bytes_hash(text.as_bytes()));
     }
     let stamp = stamp(path)?;
-    let memo = HASHES.lock().unwrap_or_else(|e| e.into_inner());
+    let memo = crate::util::lock(&HASHES);
     if let Some((known, hash)) = memo.known.get(path)
         && *known == stamp
     {
@@ -231,7 +231,7 @@ pub(crate) fn content_hash(path: &Path) -> Option<u64> {
     }
     drop(memo);
     let hash = bytes_hash(&std::fs::read(path).ok()?);
-    let mut memo = HASHES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut memo = crate::util::lock(&HASHES);
     memo.known.insert(path.to_path_buf(), (stamp, hash));
     memo.dirty = true;
     Some(hash)
@@ -252,14 +252,13 @@ type StoredHashes = Vec<(String, (u64, u64), u64)>;
 
 /// Take in the hashes an earlier run left in `dir`, once per process.
 pub(crate) fn load_hashes(dir: &Path) {
-    let mut memo = HASHES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut memo = crate::util::lock(&HASHES);
     if !memo.loaded.insert(dir.to_path_buf()) {
         return;
     }
-    let Ok(bytes) = std::fs::read(dir.join(HASHES_FILE)) else { return };
+    let Some(stored) = super::kept::<StoredHashes>(&dir.join(HASHES_FILE)) else { return };
     // In use by every run, so never the least recently used.
     touch(&dir.join(HASHES_FILE));
-    let Ok(stored) = postcard::from_bytes::<StoredHashes>(&bytes) else { return };
     for (path, stamp, hash) in stored {
         memo.known.entry(PathBuf::from(path)).or_insert((stamp, hash));
     }
@@ -268,7 +267,7 @@ pub(crate) fn load_hashes(dir: &Path) {
 /// Leave this process's hashes in `dir` for the next run, if it made any.
 pub(crate) fn save_hashes(dir: &Path) {
     let stored: StoredHashes = {
-        let mut memo = HASHES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut memo = crate::util::lock(&HASHES);
         if !std::mem::take(&mut memo.dirty) {
             return;
         }
@@ -283,8 +282,7 @@ pub(crate) fn save_hashes(dir: &Path) {
         all.sort();
         all
     };
-    let Ok(bytes) = postcard::to_allocvec(&stored) else { return };
-    let _ = write_atomic(&dir.join(HASHES_FILE), &bytes);
+    super::keep(&dir.join(HASHES_FILE), &stored);
 }
 
 /// The folders this process stored package caches in since [`tidy`] last saw them.
@@ -293,12 +291,12 @@ static STORED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
 
 /// A package cache was stored in `dir`.
 pub(crate) fn stored(dir: &Path) {
-    STORED.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.into());
+    crate::util::lock(&STORED).insert(dir.into());
 }
 
 /// A run ended: in `dir`, where it stored package caches, save the hashes and prune to `bound`, once for all.
 pub(crate) fn tidy(dir: &Path, keep: Keep) {
-    if STORED.lock().unwrap_or_else(|e| e.into_inner()).remove(dir) {
+    if crate::util::lock(&STORED).remove(dir) {
         save_hashes(dir);
         prune_caches(dir, keep);
     }
@@ -378,7 +376,7 @@ impl Roots {
 pub(crate) fn building(target: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
     type Locks = std::collections::BTreeMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>;
     static BUILDING: std::sync::Mutex<Locks> = std::sync::Mutex::new(Locks::new());
-    BUILDING.lock().unwrap_or_else(|e| e.into_inner()).entry(target.to_path_buf()).or_default().clone()
+    crate::util::lock(&BUILDING).entry(target.to_path_buf()).or_default().clone()
 }
 
 pub fn default_cache_dir() -> Option<PathBuf> {
@@ -388,10 +386,14 @@ pub fn default_cache_dir() -> Option<PathBuf> {
     }
 }
 
-/// The cache directory to use, when `cfg.cache.enabled`: `cfg.cache.dir` or
-/// the platform default.
+/// The cache directory: `cache.dir`, or the default one.
+pub fn cache_dir(cfg: &crate::project::config::Config) -> Option<PathBuf> {
+    cfg.cache.dir.clone().or_else(default_cache_dir)
+}
+
+/// [`cache_dir`], when `cache.enabled`.
 pub fn enabled_cache_dir(cfg: &crate::project::config::Config) -> Option<PathBuf> {
-    cfg.cache.enabled.then(|| cfg.cache.dir.clone().or_else(default_cache_dir)).flatten()
+    cfg.cache.enabled.then(|| cache_dir(cfg)).flatten()
 }
 
 /// The file in the cache directory that keeps what the stages of a run on `file` took.
@@ -649,7 +651,7 @@ pub(crate) struct BuildLock(#[allow(dead_code)] std::fs::File, PathBuf);
 
 impl Drop for BuildLock {
     fn drop(&mut self) {
-        HELD.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
+        crate::util::lock(&HELD).remove(&self.1);
     }
 }
 
@@ -659,11 +661,11 @@ impl Drop for BuildLock {
 /// The wait is bounded by `wait`, after which the run builds itself. No step budget sees a wait, so an unbounded one could hang.
 pub(crate) fn build_lock(target: &Path, wait: std::time::Duration) -> Option<BuildLock> {
     let path = target.with_extension("building.lock");
-    if !HELD.lock().unwrap_or_else(|e| e.into_inner()).insert(path.clone()) {
+    if !crate::util::lock(&HELD).insert(path.clone()) {
         return None;
     }
     let Ok(file) = open_rw(&path, true) else {
-        HELD.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
+        crate::util::lock(&HELD).remove(&path);
         return None;
     };
     let lock = BuildLock(file, path);
@@ -722,7 +724,7 @@ pub(crate) fn touch(path: &Path) {
     let Some(file) = in_use_mark(path, true, cache) else { return };
     // Without file locks (the browser's) no other process prunes.
     let _ = file.try_lock_shared();
-    IN_USE.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf(), file);
+    crate::util::lock(&IN_USE).insert(path.to_path_buf(), file);
 }
 
 /// Whether some process runs on the cache at `path` ([`touch`]): its file is locked.
@@ -746,7 +748,7 @@ fn in_use_mark(path: &Path, create: bool, cache: std::fs::File) -> Option<std::f
 pub fn release_name(source: &Path) -> String {
     static MEMO: std::sync::LazyLock<std::sync::Mutex<crate::fixed::HashMap<PathBuf, String>>> =
         std::sync::LazyLock::new(Default::default);
-    if let Some(known) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).get(source) {
+    if let Some(known) = crate::util::lock(&MEMO).get(source) {
         return known.clone();
     }
     let year = std::fs::File::open(source).ok().and_then(|file| {
@@ -758,7 +760,7 @@ pub fn release_name(source: &Path) -> String {
         (year.chars().all(|c| c.is_ascii_digit()) && version.get(4..5) == Some("-")).then(|| year.to_string())
     });
     let name = year.unwrap_or_else(|| tree_name(source));
-    MEMO.lock().unwrap_or_else(|e| e.into_inner()).insert(source.to_path_buf(), name.clone());
+    crate::util::lock(&MEMO).insert(source.to_path_buf(), name.clone());
     name
 }
 
@@ -770,21 +772,6 @@ pub fn tree_name(source: &Path) -> String {
         .find(|part| part.len() == 4 && part.chars().all(|c| c.is_ascii_digit()))
         .map(str::to_string)
         .unwrap_or_else(|| source.file_stem().and_then(|s| s.to_str()).unwrap_or("format").to_string())
-}
-
-/// A temporary file beside `target`, unique per process and call, renamed into place so readers never see half a file.
-pub(crate) fn temporary_for(target: &Path) -> PathBuf {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    target.with_extension(format!("{}-{n}.tmp", std::process::id()))
-}
-
-/// Writes `bytes` to `target` through a [`temporary_for`] it; a failed write leaves no temporary behind.
-pub(crate) fn write_atomic(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let temporary = temporary_for(target);
-    std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, target)).inspect_err(|_| {
-        let _ = std::fs::remove_file(&temporary);
-    })
 }
 
 /// How many `entries` there are, and their total size.
@@ -961,7 +948,7 @@ impl Format {
         save_hashes(dir);
         let target = cache_file(dir, source, engine, preload, roots);
         let Some(_lock) = StoreLock::try_take(&target) else { return Ok(()) };
-        write_atomic(&target, &bytes)?;
+        crate::util::write_atomic(&target, &bytes)?;
         prune(dir, source, engine, keep);
         Ok(())
     }

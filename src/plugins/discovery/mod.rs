@@ -35,12 +35,13 @@ const BUILD_FILES: [&str; 7] =
     ["latexmkrc", ".latexmkrc", "Makefile", "justfile", "arara.yaml", "tectonic.toml", super::l3build::FILE];
 
 pub fn scan(root: &Path) -> Discovery {
-    scan_with(root, 1, &crate::project::config::Config::discover(root))
+    scan_in(root, &crate::project::config::Config::discover(root), false)
 }
 
-/// [`scan`] of the files in `root` itself: a folder above a chapter may hold any tree.
-pub fn scan_top(root: &Path) -> Discovery {
-    walk(root, 1, &crate::project::config::Config::discover(root), 1)
+/// [`scan`] under the settings `cfg`. `top`: only the files in `root` itself, as a folder above a
+/// chapter may hold any tree.
+pub fn scan_in(root: &Path, cfg: &crate::project::config::Config, top: bool) -> Discovery {
+    walk(root, 1, cfg, if top { 1 } else { MAX_DEPTH })
 }
 
 /// Bytes read to tell a document from an input: `\documentclass` and the

@@ -1,7 +1,7 @@
 # Changed path (bash glob, first match wins) -> test filters (name substrings).
-# Used by scripts/test-tier.sh changed and scripts/regress.sh --changed.
-# `all` means the full mode.  tests/it/<m>.rs maps to <m>:: by itself.
-# A src/ path with no rule: regress.sh runs everything, test-tier.sh changed runs the quick tier.
+# Used by scripts/test-tier.sh changed.
+# `all` means the fast tier.  tests/it/<m>.rs maps to <m>:: by itself.
+# A src/ path with no rule adds the quick tier.
 src/lsp/*             lsp:: completions:: positions:: rename::
 src/queries/rename.rs rename::
 src/queries/*         lsp:: completions:: docs::

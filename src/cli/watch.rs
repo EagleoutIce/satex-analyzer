@@ -118,22 +118,14 @@ fn one_line(text: &str) -> String {
     }
 }
 
-/// Writes `text` to `path` through a temporary file renamed over it, only if the content differs.
-/// A non-regular file (a device, a pipe) is written in place: a rename would replace it, and a read may never end.
+/// Writes `text` to `path` ([`crate::util::write_atomic`]), only if the content differs.
+/// A non-regular file (a device, a pipe) is never read: the read may never end.
 pub fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
-    if std::fs::metadata(path).is_ok_and(|there| !there.is_file()) {
-        return std::fs::OpenOptions::new().write(true).open(path)?.write_all(text.as_bytes());
-    }
-    if std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
+    let regular = !std::fs::metadata(path).is_ok_and(|there| !there.is_file());
+    if regular && std::fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
         return Ok(());
     }
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
-    }
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let temporary = path.with_file_name(format!(".{name}.satex-{}.tmp", std::process::id()));
-    std::fs::write(&temporary, text)?;
-    std::fs::rename(&temporary, path).inspect_err(|_| drop(std::fs::remove_file(&temporary)))
+    crate::util::write_atomic(path, text.as_bytes())
 }
 
 /// Each `--output FORMAT=FILE` is written with the findings, `-` for standard output. Never over a file

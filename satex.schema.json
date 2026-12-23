@@ -8017,7 +8017,7 @@
           "x-affects": [
             "output"
           ],
-          "x-example": "`compile_after: 1000`: the PDF follows a second after the edits rest"
+          "x-example": "`compile_after: 0`: the PDF is built only on request"
         },
         "compile_rest": {
           "default": 0,

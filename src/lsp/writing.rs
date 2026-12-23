@@ -29,7 +29,7 @@ pub(super) fn own_macros(a: &Analysis) -> Vec<(String, String, &Definition)> {
         let Some(m) = d.mac.as_ref().filter(|m| m.arity() == 0 && d.depth == 0) else { continue };
         let name = a.interner.name(d.name);
         let in_force = a.env.meaning(d.name).as_macro().is_some_and(|f| f.replacement_text == m.replacement_text);
-        let own = d.context.is_empty() && crate::queries::query::origin(a, d.span.file) == "document";
+        let own = d.context.is_empty() && a.project_file(d.span.file);
         let once = count[&d.name] == 1 && d.certain && d.stated;
         if !own || !once || !in_force || !name.bytes().all(|c| c.is_ascii_alphabetic()) {
             continue;

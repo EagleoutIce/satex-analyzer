@@ -1182,9 +1182,9 @@ playground:  # what only the web playground reads
   check_delay: 400  # how long the analysis waits after the last key, in ms. A command still being typed waits at least 1.5 s
     #! affects: speed
     #! example: `check_delay: 1000`: fewer runs on a slow machine
-  compile_after: 0  # how long the edits rest before a PDF build, in ms. 0 builds only on request. The Compile menu sets it too
+  compile_after: 1000  # how long the edits rest before a PDF build, in ms. 0 builds only on request. The Compile menu sets it too
     #! affects: output
-    #! example: `compile_after: 1000`: the PDF follows a second after the edits rest
+    #! example: `compile_after: 0`: the PDF is built only on request
   compile_rest: 0  # with automatic compile on: how long the edits rest before a build on this machine's TeX (satex gui), in ms. 0 waits for the analysis
     #! affects: speed
     #! example: `compile_rest: 60`: the PDF follows the keys, comment edits build too

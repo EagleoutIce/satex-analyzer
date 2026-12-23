@@ -537,7 +537,7 @@ impl<'a> Machine<'a> {
         } else if used >= self.cfg.limits.facts {
             ("fact budget", "facts")
         } else if self.cfg.limits.seconds > 0
-            && (self.started.elapsed().saturating_sub(self.out.caching).as_secs() >= self.cfg.limits.seconds
+            && (self.clocked().as_secs() >= self.cfg.limits.seconds
                 || CUT_NOW.get() && !self.reading_format() && self.out.steps >= RUN_CUT_AFTER.get())
         {
             ("time limit", "seconds")

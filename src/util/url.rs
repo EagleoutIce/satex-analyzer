@@ -55,6 +55,11 @@ pub fn from_file_url(url: &str) -> Option<PathBuf> {
     path_in(url, NATIVE).map(PathBuf::from)
 }
 
+/// The path `text` names: a `file://` URL decoded ([`from_file_url`]), anything else as it stands.
+pub fn path_of(text: &str) -> PathBuf {
+    from_file_url(text).unwrap_or_else(|| text.into())
+}
+
 /// A drive letter upper-cased: VS Code sends `file:///c%3A/…` for a file the
 /// run recorded as `C:\…`, and the two have to name the same path.
 fn upper_drive(rooted: &str, syntax: Syntax) -> String {
@@ -91,6 +96,14 @@ fn url_in(text: &str, syntax: Syntax) -> String {
 
 fn path_in(url: &str, syntax: Syntax) -> Option<String> {
     let rest = url.strip_prefix("file://")?;
+    // `file://C:/x`, a drive where the host belongs, is the path it means.
+    let rooted;
+    let rest = if syntax.has_drive(rest) {
+        rooted = format!("/{rest}");
+        &rooted
+    } else {
+        rest
+    };
     let (authority, path) = match rest.find('/') {
         Some(cut) => (&rest[..cut], &rest[cut..]),
         None => (rest, "/"),
@@ -123,6 +136,8 @@ mod tests {
         assert_eq!(path_in("file:///C:/foo.tex", WINDOWS).unwrap(), r"C:\foo.tex");
         // VS Code encodes the colon and lower-cases the drive.
         assert_eq!(path_in("file:///c%3A/foo.tex", WINDOWS).unwrap(), r"C:\foo.tex");
+        // A drive where the host belongs is the path it means, not a share.
+        assert_eq!(path_in("file://C:/a b/foo.tex", WINDOWS).unwrap(), r"C:\a b\foo.tex");
         for path in [r"C:\foo.tex", r"C:\Program Files\tex\a.sty", r"\\host\share\a.tex"] {
             assert_eq!(path_in(&url_in(path, WINDOWS), WINDOWS).unwrap(), path, "{path}");
         }

@@ -13,7 +13,7 @@
 2.504 assertions::thepage_compares_the_counter_whatever_prints_it
 4.419 budgets::a_dropped_error_path_does_not_weigh_on_later_joins
 0.303 budgets::a_growing_document_stays_under_its_memory_limit
-2.222 budgets::a_kernel_build_over_the_seconds_limit_stops_with_the_limit_named
+2.222 budgets::a_kernel_build_is_bounded_by_its_steps_not_by_the_seconds_limit
 0.803 budgets::a_run_stopped_before_the_body_reports_only_the_stop
 1.579 budgets::a_seconds_limit_stops_the_run
 1.442 budgets::an_unknown_font_size_does_not_multiply_paths

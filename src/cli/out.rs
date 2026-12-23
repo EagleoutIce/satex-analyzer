@@ -8,7 +8,7 @@ static FAILED: Mutex<Option<io::Error>> = Mutex::new(None);
 
 /// Remembers an error of standard output for [`written`].
 pub fn failed(error: &io::Error) {
-    let mut first = FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut first = crate::util::lock(&FAILED);
     first.get_or_insert_with(|| match error.raw_os_error() {
         Some(code) => io::Error::from_raw_os_error(code),
         None => io::Error::new(error.kind(), error.to_string()),
@@ -40,7 +40,7 @@ impl Write for Out {
 /// Whether all output so far arrived. A reader that went away (`| head`) has what it wanted.
 pub fn written() -> Result<(), String> {
     let _ = stdout().flush();
-    match FAILED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    match crate::util::lock(&FAILED).as_ref() {
         Some(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(format!("standard output: {error}")),
         _ => Ok(()),
     }

@@ -339,9 +339,7 @@ fn library(keep: &Path) -> Option<PathBuf> {
     }
     let lib = keep.join(format!("snap-{:016x}.so", fnv(LIBRARY)));
     if !lib.is_file() {
-        let next = lib.with_extension("so.next");
-        std::fs::write(&next, LIBRARY).ok()?;
-        std::fs::rename(&next, &lib).ok()?;
+        crate::util::write_atomic(&lib, LIBRARY).ok()?;
     }
     Some(lib)
 }

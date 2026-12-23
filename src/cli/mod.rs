@@ -200,7 +200,7 @@ pub enum Command {
     Scope {
         /// Position as `[FILE:]LINE:COL`, the main file without FILE. Omit it
         /// for the end of the document.
-        #[arg(long, value_name = "[FILE:]LINE:COL")]
+        #[arg(long, value_name = "[FILE:]LINE[:COL]")]
         at: Option<String>,
         /// Filter expression, for example `tag=switch and package~^my`.
         #[arg(long, value_name = "EXPR")]
@@ -233,7 +233,7 @@ pub enum Command {
         names: Vec<String>,
         /// Slice on whatever is at this position instead. The main file
         /// unless a file the run read is named.
-        #[arg(long, value_name = "[FILE:]LINE:COL")]
+        #[arg(long, value_name = "[FILE:]LINE[:COL]")]
         at: Option<String>,
         /// Slice on every occurrence or definition a query accepts instead
         /// of a name or a position, e.g. `kind=begin-environment and
@@ -900,13 +900,12 @@ pub fn known_fields(filter: &crate::queries::query::Filter, found: &[Record], wh
     Err(format!("no {what} has the field `{field}`. They have: {}", fields.join(", ")))
 }
 
-/// `LINE:COL`, or a bare `LINE`: its first column.
-pub fn parse_position(text: &str) -> Result<(u32, u32), String> {
-    let (line, col) = text.split_once(':').unwrap_or((text, "1"));
-    Ok((
-        line.trim().parse().map_err(|_| "line must be a number")?,
-        col.trim().parse().map_err(|_| "column must be a number")?,
-    ))
+/// `LINE:COL`, or a bare `LINE` with the column `bare`.
+pub fn parse_position(text: &str, bare: u32) -> Result<(u32, u32), String> {
+    let bad = |()| format!("`{text}` is no position: use LINE or LINE:COL, lines from 1");
+    let (line, col) = text.split_once(':').map_or((text, None), |(line, col)| (line, Some(col)));
+    let line = line.trim().parse().ok().filter(|&line| line > 0).ok_or_else(|| bad(()))?;
+    Ok((line, col.map_or(Ok(bare), |col| col.trim().parse().map_err(|_| bad(())))?))
 }
 
 /// `LINE:COL`, or `FILE:LINE:COL` for a position in a file the run read
@@ -928,10 +927,7 @@ pub fn parse_place(text: &str) -> Result<crate::queries::query::At, String> {
         [_, file] if end.is_some() && !numeric(file) => (Some(file.to_string()), &text[file.len() + 1..]),
         _ => (None, text),
     };
-    let (line, col) = match (end, rest.contains(':')) {
-        (Some(_), false) => (rest.trim().parse().map_err(|_| "line must be a number")?, 1),
-        _ => parse_position(rest)?,
-    };
+    let (line, col) = parse_position(rest, 1)?;
     Ok(crate::queries::query::At { file, line, col, end })
 }
 
@@ -955,7 +951,6 @@ pub fn split_file(text: &str) -> (Option<String>, &str) {
     (Some(parts[..n].join(":")), &text[rest..])
 }
 
-/// The one file `--from`, `--to` and `--lines` agree on, if they name any.
 /// `text` with `inject` put before the character at `line` and `col`
 /// (both from 1; `col` 0 is the start of the line), and the position just
 /// after it: what `--inject` reads.
@@ -980,6 +975,7 @@ pub fn inject_text(text: &str, line: u32, col: u32, inject: &str) -> Result<(Str
     Ok((out, (line + lines, end_col)))
 }
 
+/// The one file `--from`, `--to` and `--lines` agree on, if they name any.
 pub fn trace_file(specs: &[Option<&str>]) -> Result<Option<String>, String> {
     let mut found: Option<String> = None;
     for spec in specs.iter().flatten() {
@@ -998,10 +994,13 @@ pub fn trace_file(specs: &[Option<&str>]) -> Result<Option<String>, String> {
 #[cfg(test)]
 mod position_tests {
     /// `slice --at 40` names line 40 from its first column; it said "expected LINE:COL".
+    /// Lines count from 1: `scope --at 0` listed the end of the document as if no place was given.
     #[test]
     fn a_bare_line_is_its_first_column() {
-        assert_eq!(super::parse_position("40"), Ok((40, 1)));
-        assert_eq!(super::parse_position("40:7"), Ok((40, 7)));
-        assert!(super::parse_position("x").is_err());
+        assert_eq!(super::parse_position("40", 1), Ok((40, 1)));
+        assert_eq!(super::parse_position("40:7", 1), Ok((40, 7)));
+        for bad in ["x", "4:x", "0", "0:3"] {
+            assert!(super::parse_position(bad, 1).is_err(), "{bad}");
+        }
     }
 }

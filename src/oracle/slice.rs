@@ -343,7 +343,7 @@ pub fn check_all(doc: &Document, slices: &[(String, u32, PathBuf)], jobs: usize)
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some((file, line, dir)) = slices.get(i) else { break };
                     let v = doc.check(file, *line, dir);
-                    verdicts.lock().unwrap_or_else(|e| e.into_inner())[i] = v;
+                    crate::util::lock(&verdicts)[i] = v;
                 }
             });
         }

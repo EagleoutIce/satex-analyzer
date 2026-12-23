@@ -170,9 +170,7 @@ fn spawn(keep: &Path) -> Option<std::process::Child> {
     let child = engine.spawn().ok()?;
     let text = format!("{}\n{}\n{}\n{}\n", child.id(), minute(), format_stamp(&command), command.join("\n"));
     // whole or not at all: the build polls for it while it is written
-    let (record, part) = (record_path(keep), record_path(keep).with_extension("part"));
-    std::fs::write(&part, text).ok()?;
-    std::fs::rename(&part, &record).ok()?;
+    crate::util::write_atomic(&record_path(keep), text.as_bytes()).ok()?;
     Some(child)
 }
 
@@ -223,7 +221,7 @@ pub fn reclaim(path: &Path) {
 
 /// Writes `text` to `path` through a new file put in its place: a pipe there is replaced, never fed.
 pub fn put(path: &Path, text: &[u8]) -> std::io::Result<()> {
-    let next = path.with_file_name(format!(".{}.next", path.file_name().and_then(|n| n.to_str()).unwrap_or("file")));
+    let next = crate::util::temporary_for(path);
     std::fs::write(&next, text)?;
     std::fs::rename(&next, path)
 }

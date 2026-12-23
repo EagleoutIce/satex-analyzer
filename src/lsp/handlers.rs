@@ -766,7 +766,7 @@ fn typesets(analysis: &Analysis, name: &str, path: &str, at: Pos) -> String {
         .facts
         .expansions
         .iter()
-        .filter(|e| e.name == sym && query::origin(analysis, e.span.file) == "document")
+        .filter(|e| e.name == sym && analysis.project_file(e.span.file))
         .map(|e| e.span)
         .collect();
     calls.sort_by_key(|s| (s.file, s.line, s.col));
@@ -2374,7 +2374,7 @@ fn defined_with(analysis: &Analysis, prefix: &str, typed: &str) -> BTreeSet<Stri
 /// pgf's own names are defined by its library code, not listed.
 fn node_names<'a>(analysis: &'a Analysis, typed: &str) -> BTreeSet<&'a str> {
     (analysis.facts.defs.iter())
-        .filter(|d| crate::queries::query::origin(analysis, d.span.file) == "document")
+        .filter(|d| analysis.project_file(d.span.file))
         .filter_map(|d| analysis.interner.name(d.name).strip_prefix("pgf@sh@ns@"))
         .filter(|n| n.starts_with(typed) && !n.is_empty() && !analysis.settings.conventions.is_internal(n))
         .collect()
@@ -3136,7 +3136,7 @@ fn command_items(
     let mut used: crate::fixed::HashMap<crate::engine::tex::Sym, u32> = crate::fixed::HashMap::default();
     let mut document: crate::fixed::HashMap<crate::engine::tex::FileId, bool> = crate::fixed::HashMap::default();
     for e in &analysis.facts.expansions {
-        let own = *document.entry(e.span.file).or_insert_with(|| query::origin(analysis, e.span.file) == "document");
+        let own = *document.entry(e.span.file).or_insert_with(|| analysis.project_file(e.span.file));
         // the name being typed is no use: a half-typed `\t` would beat `\textbf`
         let typing = (e.span.file, e.span.line) == (file, pos.line)
             && (1..=analysis.interner.name(e.name).chars().count() as u32 + 1)
@@ -3703,7 +3703,7 @@ pub fn document_symbols(analysis: &Analysis, path: &str, doc: &Text) -> Option<V
         }
     }
     for def in analysis.facts.defs.iter().filter(|d| here(d.span.file)) {
-        if query::origin(analysis, def.span.file) == "document" {
+        if analysis.project_file(def.span.file) {
             out.push(symbol(analysis.interner.cs(def.name), SymbolKind::FUNCTION, def.span.line, def.span.col));
         }
     }

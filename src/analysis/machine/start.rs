@@ -259,6 +259,7 @@ impl<'a> Machine<'a> {
             streams_read: Default::default(),
             outer_calls_used: Default::default(),
             recent_sites_used: Default::default(),
+            shell_escape_used: Default::default(),
             stream_writes: 0,
             streams_written: Rc::default(),
             outputs: Rc::default(),
@@ -546,7 +547,7 @@ impl<'a> Machine<'a> {
         if names.is_empty() {
             return (first, later);
         }
-        let cache = cfg.cache.enabled.then(|| cfg.cache.dir.clone().or_else(format::default_cache_dir)).flatten();
+        let cache = crate::caches::format::enabled_cache_dir(cfg);
         let exports = crate::caches::exports::Exports::of(
             &first.distribution.roots,
             cache.as_deref(),

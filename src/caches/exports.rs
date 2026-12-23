@@ -162,9 +162,7 @@ fn pairs<'a>(
 /// The definers of a run: the kernel's, those its packages use, and `extra` from `conventions.definers`.
 pub fn definers(analysis: &crate::analysis::machine::Analysis, extra: &[String]) -> Vec<String> {
     let path = |file: crate::engine::tex::FileId| {
-        (crate::queries::query::origin(analysis, file) != "document")
-            .then(|| analysis.files.get(usize::from(file)).map(|f| f.path.clone()))
-            .flatten()
+        (!analysis.project_file(file)).then(|| analysis.files.get(usize::from(file)).map(|f| f.path.clone())).flatten()
     };
     let mut out = written(&analysis.facts.defs, &analysis.interner, path);
     out.extend(analysis.format.iter().flat_map(|f| f.definers.iter().cloned()));
@@ -187,8 +185,7 @@ impl Exports {
         });
         if let Some(cached) = file
             .as_ref()
-            .and_then(|f| std::fs::read(f).ok())
-            .and_then(|b| postcard::from_bytes::<Exports>(&b).ok())
+            .and_then(|f| super::kept::<Exports>(f))
             .filter(|e| e.version == VERSION && e.stamps == stamps && e.definers == definers)
         {
             file.iter().for_each(|f| crate::caches::format::touch(f));
@@ -261,12 +258,8 @@ impl Exports {
         for (family, (i, _)) in families {
             exports.defines.insert(format!("mathfont:{family}"), vec![i]);
         }
-        if let Some(file) = file
-            && let Ok(bytes) = postcard::to_allocvec(&exports)
-        {
-            let _ = std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
-            // whole or not at all: other processes read it while this one writes
-            let _ = crate::caches::format::write_atomic(&file, &bytes);
+        if let Some(file) = file {
+            super::keep(&file, &exports);
         }
         exports
     }

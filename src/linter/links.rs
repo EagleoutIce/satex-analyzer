@@ -205,7 +205,7 @@ fn written(report: &Report) -> Vec<Written> {
             continue;
         }
         // the document's own calls, not a package's or a style's (`\url{#1}` in a definition)
-        if report.index().origin(x.span.file) != "document" {
+        if !report.index().own(x.span.file) {
             continue;
         }
         let path = analysis.file_name(x.span.file).to_string();
@@ -262,7 +262,7 @@ fn joined(text: &str) -> String {
 
 /// Where the replacement texts of the document's own macros name a command.
 fn macro_text(report: &Report) -> crate::fixed::HashSet<Span> {
-    let own = report.analysis().facts.defs.iter().filter(|d| report.index().origin(d.span.file) == "document");
+    let own = report.analysis().facts.defs.iter().filter(|d| report.index().own(d.span.file));
     let tokens = own.filter_map(|d| d.mac.as_deref()).flat_map(|m| m.replacement_text.iter());
     tokens.filter(|t| t.cs().is_some()).map(|t| t.span).collect()
 }
@@ -566,7 +566,7 @@ fn checked(report: &Report) -> Option<(Vec<Written>, HashMap<Probe, Answer>)> {
     }
     probes.sort_by(|a, b| a.url.cmp(&b.url));
     probes.dedup();
-    let dir = analysis.settings.cache.dir.clone().or_else(crate::caches::format::default_cache_dir);
+    let dir = crate::caches::format::cache_dir(&analysis.settings);
     let setup = net::Net {
         timeout: std::time::Duration::from_secs(cfg.timeout.into()),
         redirects: cfg.redirects,

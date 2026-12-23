@@ -147,7 +147,7 @@ fn slot(source: &str, path: Option<&Path>, cfg: &Config) -> Option<(PathBuf, Opt
     if off || !overlay::is_empty() {
         return None;
     }
-    let dir = cfg.cache.dir.clone().or_else(format::default_cache_dir)?;
+    let dir = crate::caches::format::cache_dir(cfg)?;
     let absolute = path.map(|p| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let settings = cfg.analysis_key();
     let mut key = Digest::new();
@@ -185,8 +185,7 @@ impl Kept {
         key.put(source);
         let file = dir.join(format!("kept-{:016x}.postcard", key.0));
         let served = || {
-            let bytes = std::fs::read(&file).ok()?;
-            let (trees, reads, value): (Vec<TreeStamp>, Vec<Read>, T) = postcard::from_bytes(&bytes).ok()?;
+            let (trees, reads, value): (Vec<TreeStamp>, Vec<Read>, T) = super::kept(&file)?;
             let holds = trees.iter().all(TreeStamp::stands) && reads.iter().all(Read::holds);
             // a log around it holds on what the value stands on
             holds.then(|| crate::project::overlay::served(&reads)).map(|()| (value, reads))
@@ -207,8 +206,7 @@ impl Kept {
         let reads = reads_of(run, self.recorder.reads());
         crate::project::overlay::served(&reads);
         // It grows the directory after the run's own store pruned it, so the size bound applies here too.
-        if let Ok(bytes) = postcard::to_allocvec(&(trees, &reads, value))
-            && format::write_atomic(&self.file, &bytes).is_ok()
+        if super::keep(&self.file, &(trees, &reads, value))
             && let Some(dir) = self.file.parent()
         {
             format::prune_caches(dir, self.keep);
@@ -456,7 +454,7 @@ fn renew(file: &Path, label: Label, mut head: Head, text: u64, edits: Vec<(Strin
     let (Ok(mut bytes), Ok(head)) = (postcard::to_allocvec(&label), postcard::to_allocvec(&head)) else { return };
     bytes.extend_from_slice(&head);
     bytes.extend_from_slice(rest);
-    let _ = format::write_atomic(file, &bytes);
+    let _ = crate::util::write_atomic(file, &bytes);
 }
 
 /// The project's files the run read, with their texts: what a later edit is told from. A file
@@ -572,7 +570,7 @@ impl Recording {
         };
         if let Some(dir) = self.file.parent()
             && std::fs::create_dir_all(dir).is_ok()
-            && format::write_atomic(&self.file, &bytes).is_ok()
+            && crate::util::write_atomic(&self.file, &bytes).is_ok()
         {
             // Files named by the settings too (before one file per document) are never read again.
             let legacy = |name: &str| own_name(name) && name.len() == "document-.postcard".len() + 16;

@@ -66,7 +66,7 @@ fn outcome_of(states: &[&str], exhausted: bool) -> (&'static str, Option<String>
 /// holds [`MEMORY_PER_WORKER`] each, since the budget counts the whole process.
 fn workers(cfg: &Config) -> usize {
     let threads = match cfg.limits.threads {
-        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        0 => crate::util::cores(),
         n => n,
     };
     let memory = cfg.limits.memory.as_u64();
@@ -179,8 +179,7 @@ pub fn prepare(
     preamble: Option<&Path>,
     progress: &mut dyn FnMut(&str),
 ) -> Result<Vec<Prepared>, String> {
-    let directory =
-        cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir).ok_or(super::NO_DIRECTORY)?;
+    let directory = crate::caches::format::cache_dir(cfg).ok_or(super::NO_DIRECTORY)?;
     let base = directory.join("index");
     std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
     // Nothing configured or named: prepare what ordinary runs (`cache.index.auto`) found expensive,

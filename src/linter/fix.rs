@@ -121,7 +121,7 @@ pub fn editable(analysis: &Analysis, path: &str) -> bool {
         .iter()
         .filter_map(|root| root.canonicalize().ok())
         .any(|root| canonical.starts_with(root));
-    let main = Path::new(analysis.file_name(analysis.main_file)).canonicalize();
+    let main = analysis.main_path().canonicalize();
     let project = main.ok().map(|main| crate::project::paths::dir_of(&main));
     !installed && project.is_some_and(|root| canonical.starts_with(root))
 }

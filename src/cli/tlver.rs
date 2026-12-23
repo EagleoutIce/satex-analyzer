@@ -119,9 +119,7 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
             if !got.eq_ignore_ascii_case(want.trim()) {
                 return Err(format!("{url}: SHA-256 {got}, expected {want}").into());
             }
-            let base = dir.join("base");
-            std::fs::create_dir_all(&base)?;
-            std::fs::write(base.join("base.tlp"), &bytes)?;
+            crate::util::write_atomic(&dir.join("base/base.tlp"), &bytes)?;
             let (store, path) = extract::build_dir(&dir, false)?;
             summary(&store, &path)
         }

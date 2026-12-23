@@ -427,7 +427,7 @@ pub mod fixed {
 
     impl<T: Clone> Clone for Mutex<T> {
         fn clone(&self) -> Self {
-            Mutex(std::sync::Mutex::new(self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()))
+            Mutex(std::sync::Mutex::new(crate::util::lock(&self.0).clone()))
         }
     }
 

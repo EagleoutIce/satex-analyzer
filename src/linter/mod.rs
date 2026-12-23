@@ -454,7 +454,7 @@ impl<'a> Report<'a> {
     /// Whether a finding at `span` is kept: the editor wants only the document's own.
     /// A rule asks before costly work on a finding.
     pub fn wanted(&self, span: Span) -> bool {
-        !self.document || self.index.origin(span.file) == "document"
+        !self.document || self.index.own(span.file)
     }
 
     pub fn add(&mut self, span: Span, name: &str, message: String, fix: Option<String>) {
@@ -717,7 +717,7 @@ impl<'a> Report<'a> {
         let Some((sym, at)) = self.index().call(o) else { return (o.span, None) };
         let name = self.cs(sym);
         let defs = &self.analysis.facts.defs;
-        let def = defs.iter().find(|d| d.name == sym && self.index().origin(d.span.file) == "document");
+        let def = defs.iter().find(|d| d.name == sym && self.index().own(d.span.file));
         let note = match def {
             Some(d) => format!(" (via `{name}`, defined at {})", self.place(d.span)),
             None => format!(" (via `{name}`)"),
@@ -884,7 +884,7 @@ pub fn with_products(
     lint: impl Fn(&Analysis) -> Vec<Record>,
 ) -> Vec<Record> {
     use crate::project::config::Profile;
-    let main = std::path::Path::new(analysis.file_name(analysis.main_file));
+    let main = analysis.main_path();
     let dtx = analysis.literate == Some(crate::project::literate::Literate::Dtx);
     if !dtx || !analysis.settings.load.product.is_empty() {
         return found;
@@ -1317,7 +1317,7 @@ fn lint_kept(
         r.get("severity").and_then(|v| v.as_str()) == Some("error")
             || !r.get("path").and_then(|v| v.as_str()).is_some_and(written_by_run)
     });
-    let main = std::path::Path::new(analysis.file_name(analysis.main_file));
+    let main = analysis.main_path();
     let frozen = Frozen::new(&analysis.settings.project, &[crate::project::paths::dir_of(main)]);
     // A frozen file is not the author's to fix, but an error raised there still stops the build:
     // it stays, without edits (a template's title page given a missing image by the document).

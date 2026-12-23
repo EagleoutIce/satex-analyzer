@@ -85,7 +85,7 @@ const SLACK: u64 = 120;
 /// `satex lint` on `dir/main.tex` as a user runs it: the whole build, on the default stack,
 /// with no stored run and no wall clock, so only step limits stop it and load cannot fail it.
 /// Errors count only where the document builds (`clean`).
-fn reaches_its_end(tag: &str, dir: &Path, clean: bool) -> Result<(), String> {
+fn reaches_its_end(dir: &Path, clean: bool) -> Result<(), String> {
     let args = ["lint", "-f", "main.tex", "--format", "json", "--stats-json"];
     let limits = ["--set", "limits.seconds=0", "--set", "cache.document=false"];
     let (out, err) = crate::crash::child(dir, &[&args[..], &limits[..]].concat(), "", None)?;
@@ -95,7 +95,6 @@ fn reaches_its_end(tag: &str, dir: &Path, clean: bool) -> Result<(), String> {
     if stats["exhausted"] != false || stats["limits_hit"] != 0 {
         return Err(format!("a limit stopped or cut the run ({} hit, {steps} steps)", stats["limits_hit"]));
     }
-    crate::support::record_steps(&format!("templates::{tag}"), steps);
     if steps * 100 > DEAREST * SLACK {
         return Err(format!("{steps} steps, over the budget of {DEAREST} + {}%", SLACK - 100));
     }
@@ -118,7 +117,7 @@ fn templates_reach_their_end(k: usize) {
         return;
     }
     let failed: Vec<String> = (crate::crash::templates("templates-end", k).iter())
-        .filter_map(|(id, dir)| reaches_its_end(id, dir, current(id)).err().map(|why| format!("{id}: {why}")))
+        .filter_map(|(id, dir)| reaches_its_end(dir, current(id)).err().map(|why| format!("{id}: {why}")))
         .collect();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
@@ -134,7 +133,7 @@ fn site_examples_reach_their_end(k: usize) {
     for (name, path) in crate::part(crate::crash::site_examples(), k) {
         let dir = crate::crash::folder(&format!("templates-site-{name}"), path.parent());
         std::fs::copy(&path, dir.join("main.tex")).expect("the example is copied");
-        failed.extend(reaches_its_end(&format!("site-{name}"), &dir, false).err().map(|why| format!("{name}: {why}")));
+        failed.extend(reaches_its_end(&dir, false).err().map(|why| format!("{name}: {why}")));
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

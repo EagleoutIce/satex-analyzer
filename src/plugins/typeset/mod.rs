@@ -194,7 +194,7 @@ pub(crate) struct Fonts<'a> {
 
 impl<'a> Fonts<'a> {
     pub(crate) fn of(analysis: &'a Analysis) -> Fonts<'a> {
-        let base = crate::project::paths::dir_of(std::path::Path::new(analysis.file_name(analysis.main_file)));
+        let base = crate::project::paths::dir_of(analysis.main_path());
         Fonts { analysis, base, read: Default::default() }
     }
 

@@ -124,7 +124,7 @@ fn bibtex_command_under_biblatex(report: &mut Report) {
         let name = analysis.interner.name(expansion.name);
         let span = expansion.span;
         if !matches!(name, "bibliographystyle" | "bibliography")
-            || index.origin(span.file) != "document"
+            || !index.own(span.file)
             || !index.error_spans().contains(&span)
             || !seen.insert(span)
         {
@@ -250,7 +250,7 @@ fn missing_bibliography(report: &mut Report) {
         return;
     }
     let span = report.site(cite).0;
-    let main = std::path::Path::new(analysis.file_name(analysis.main_file));
+    let main = analysis.main_path();
     let dir = crate::project::paths::dir_of(main);
     let mut bases: Vec<String> = std::fs::read_dir(&dir)
         .into_iter()

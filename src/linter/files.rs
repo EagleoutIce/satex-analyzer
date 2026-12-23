@@ -61,7 +61,7 @@ fn named_at(report: &Report, file: &Path) -> Span {
     let analysis = report.analysis();
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-    let own = (0..analysis.files.len() as crate::engine::tex::FileId).filter(|&f| report.index.origin(f) == "document");
+    let own = (0..analysis.files.len() as crate::engine::tex::FileId).filter(|&f| report.index.own(f));
     let spots: Vec<_> = own.filter_map(|f| Some((f, report.edits().text(f)?.1))).collect();
     let at = |word: &str| {
         spots.iter().find_map(|(f, text)| {

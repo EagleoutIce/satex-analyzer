@@ -12,6 +12,11 @@ use crate::project::config::DocsConfig;
 
 pub struct Texdoc;
 
+/// A manual on texdoc.org, which serves the same PDF a local `texdoc` opens.
+pub fn url(name: &str) -> String {
+    format!("https://texdoc.org/serve/{name}/0")
+}
+
 /// A manual: its name and whether it shows the code, which l3doc turns on
 /// with `\EnableImplementation`.
 struct Manual {
@@ -48,7 +53,7 @@ impl super::DocPlugin for Texdoc {
         for e in entries {
             let rank = |m: &Manual| (m.name != e.from, m.code != (e.audience == Audience::Code));
             if let Some(m) = manuals.iter().filter(|m| m.reads.contains(&e.from)).min_by_key(|m| rank(m)) {
-                e.link = Some((format!("texdoc {}", m.name), crate::queries::query::texdoc(&m.name)));
+                e.link = Some((format!("texdoc {}", m.name), url(&m.name)));
             }
         }
     }

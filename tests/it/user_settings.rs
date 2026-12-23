@@ -75,6 +75,23 @@ fn a_user_setting_is_documented_as_one() {
     }
 }
 
+/// Intuition: the repository's `satex.yaml` is where a user reads what a setting is when left out, so
+/// every value it writes is the built-in one. Pins: it said `playground.compile_after: 0` ("builds
+/// only on request") while the playground built a second after the edits rest.
+/// `profiles` holds what each kind of input changes, no defaults.
+#[test]
+fn the_reference_file_states_the_defaults() {
+    let mut said = Config::default();
+    said.merge(&Path::new(env!("CARGO_MANIFEST_DIR")).join("satex.yaml")).unwrap();
+    let (said, real) = (serde_json::to_value(&said).unwrap(), serde_json::to_value(Config::default()).unwrap());
+    let at = |tree: &serde_json::Value, key: &str| key.split('.').fold(tree.clone(), |t, k| t[k].clone());
+    let differ: Vec<String> = (keys().keys())
+        .filter(|key| !key.starts_with("profiles.") && at(&said, key) != at(&real, key))
+        .map(|key| format!("{key}: {} in satex.yaml, {} built in", at(&said, key), at(&real, key)))
+        .collect();
+    assert!(differ.is_empty(), "{differ:#?}");
+}
+
 /// What `yaml` as a project's `satex.yaml` makes of the settings, `profile` applied.
 fn project(name: &str, yaml: &str, profile: Profile) -> Config {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-user-settings-{name}")));

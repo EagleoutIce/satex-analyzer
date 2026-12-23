@@ -328,7 +328,7 @@ fn package_load_order(report: &mut Report) {
         let load = by_name.get(interner.name(d.package?)).copied()?;
         (load.file == Some(d.span.file)).then_some(load)
     };
-    let uses = analysis.facts.expansions.iter().filter(|e| index.origin(e.span.file) == "document");
+    let uses = analysis.facts.expansions.iter().filter(|e| index.own(e.span.file));
     let used: HashSet<Sym> = uses.clone().map(|e| e.name).collect();
     // The definitions the document's uses read: the meaning in force there, not one a package restored
     // or made in a group.
@@ -346,7 +346,7 @@ fn package_load_order(report: &mut Report) {
     let place = |l: &Load| loads.iter().position(|x| std::ptr::eq(x, l)).unwrap_or_default();
     // A name the document defines itself is its own by the time it uses it: a scratch name
     // (`\\@tempa`, `\\do`) every file defines before use.
-    let here = |d: &&Definition| d.package.is_none() && index.origin(d.span.file) == "document";
+    let here = |d: &&Definition| d.package.is_none() && index.own(d.span.file);
     let defined_here: HashSet<Sym> = analysis.facts.defs.iter().filter(here).map(|d| d.name).collect();
     for def in defs {
         let made = *first.entry(def.name).or_insert(def);

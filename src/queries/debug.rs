@@ -9,7 +9,7 @@
 use crate::analysis::machine::{Analysis, Event, Step};
 use crate::engine::tex::{Meaning, Span, Sym, detokenize};
 use crate::fixed::HashMap;
-use crate::queries::query::{Record, origin, place};
+use crate::queries::query::{Record, place};
 use serde_json::{Map, Value as Json, json};
 use std::collections::BTreeSet;
 
@@ -68,8 +68,7 @@ pub fn within<R: Fields>(steps: &[R], at: usize) -> &[R] {
 /// Whether a step belongs to the document's own files, and is no bookkeeping on an internal register
 /// (`\^^Bcount188`, named by a control character) the kernel's allocators keep.
 pub fn user_code(analysis: &Analysis, event: &Event) -> bool {
-    origin(analysis, event.span.file) == "document"
-        && !analysis.interner.name(event.name).starts_with(|c: char| c.is_control())
+    analysis.project_file(event.span.file) && !analysis.interner.name(event.name).starts_with(|c: char| c.is_control())
 }
 
 /// Each step to `keep`, with what a macro call inserts and the text a step set at its own position (`\meaning`,

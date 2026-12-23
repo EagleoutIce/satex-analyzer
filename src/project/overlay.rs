@@ -295,15 +295,11 @@ pub fn read_to_string(path: &Path) -> std::io::Result<String> {
 pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
     let original = std::fs::read(path).unwrap_or_default();
     let text = if crlf(&original) { to_crlf(text) } else { text.to_string() };
-    match std::str::from_utf8(&original) {
-        Ok(_) => std::fs::write(path, text),
-        // Latin-1 is what `read_to_string` decoded, and only it reverses byte for byte;
-        // a fix that inserts a character outside it leaves no choice but UTF-8.
-        Err(_) if text.chars().all(|c| c as u32 <= 0xFF) => {
-            std::fs::write(path, text.chars().map(|c| c as u32 as u8).collect::<Vec<u8>>())
-        }
-        Err(_) => std::fs::write(path, text),
-    }
+    // Latin-1 is what `read_to_string` decoded, and only it reverses byte for byte;
+    // a fix that inserts a character outside it leaves no choice but UTF-8.
+    let latin1 = std::str::from_utf8(&original).is_err() && text.chars().all(|c| c as u32 <= 0xFF);
+    let bytes = if latin1 { text.chars().map(|c| c as u32 as u8).collect() } else { text.into_bytes() };
+    crate::util::write_atomic(path, &bytes)
 }
 
 /// Whether every line ending in `bytes` is a CRLF.

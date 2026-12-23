@@ -93,4 +93,32 @@ fn line_formats_lint_every_root() {
     let json =
         crate::support::satex().args(["--no-config", "lint", "--format", "json"]).current_dir(&dir).output().unwrap();
     assert!(!json.status.success() && String::from_utf8_lossy(&json.stderr).contains("name one with -f"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: the documents of a folder are found under the settings the run itself gets. Pins:
+/// without `-f`, the search read the folder's `satex.yaml` whatever the command line said, so
+/// `--no-config` still warned about that file, and `--set project.root=…` named no root.
+#[test]
+fn the_search_for_roots_reads_the_command_lines_settings() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("flags");
+    std::fs::write(dir.join("satex.yaml"), "project: {ignore_other_configs: true}\nno_such_setting: 1\n").unwrap();
+    let run = |flags: &[&str]| {
+        let out = crate::support::satex()
+            .args(flags)
+            .args(["query", "files", "--format", "json", "--set", "limits.seconds=0"])
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("satex runs");
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (ok, said) = run(&["--no-config"]);
+    assert!(!said.contains("no_such_setting"), "--no-config reads no satex.yaml: {said}");
+    assert!(!ok && said.contains("each a root"), "two roots, one JSON document: {said}");
+    let (ok, said) = run(&["--no-config", "--set", "project.root=b.tex"]);
+    assert!(ok, "the root the command line names is the one: {said}");
 }

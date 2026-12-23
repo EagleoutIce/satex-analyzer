@@ -360,9 +360,7 @@ pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> 
     if let Some(inject) = body.get("inject") {
         let text = inject.get("text").and_then(Json::as_str).ok_or("`inject` has no `text`")?;
         let at = inject.get("at").and_then(Json::as_str).ok_or("`inject` has no `at`")?;
-        let (line, col) = at.split_once(':').unwrap_or((at, "0"));
-        let bad = || format!("`{at}` is no position: use LINE or LINE:COL");
-        let (line, col): (u32, u32) = (line.trim().parse().map_err(|_| bad())?, col.trim().parse().map_err(|_| bad())?);
+        let (line, col) = super::parse_position(at, 0)?;
         let (with, to) = super::inject_text(&source, line, col, text)?;
         restore = Some(std::mem::replace(&mut source, with.clone()));
         crate::project::overlay::set(&file, with);

@@ -100,7 +100,7 @@ fn write_project(
 ) -> Result<Output, String> {
     let text = query::reconstruct(context.analysis, records, context.source);
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let main_path = Path::new(context.analysis.file_name(context.analysis.main_file));
+    let main_path = context.analysis.main_path();
     let main_name = main_path.file_name().map(std::path::PathBuf::from).unwrap_or_else(|| "main.tex".into());
     std::fs::write(dir.join(&main_name), &text)
         .map_err(|e| format!("cannot write {}: {e}", dir.join(&main_name).display()))?;

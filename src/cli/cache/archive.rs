@@ -59,7 +59,7 @@ pub fn export(
         entries.iter().filter_map(|(n, _)| Some((n.clone(), cache_holds(n)?.to_string()))).collect();
     let archive = Archive { magic: MAGIC.into(), key: cache_key().into(), entries };
     let bytes = postcard::to_allocvec(&archive).map_err(|e| e.to_string())?;
-    std::fs::write(&target, &bytes).map_err(|e| format!("{}: {e}", target.display()))?;
+    crate::util::write_atomic(&target, &bytes).map_err(|e| format!("{}: {e}", target.display()))?;
     if json {
         let value = serde_json::json!({ "archive": target.display().to_string(), "entries": count, "bytes": bytes.len(), "holds": holds });
         let _ = writeln!(out, "{value}");
@@ -99,7 +99,7 @@ pub fn import(directory: &Path, source: &Path, json: bool, out: &mut impl Write)
                 } else if name == HASHES_FILE && target.exists() {
                     Some("this directory has its own".to_string())
                 } else {
-                    crate::caches::format::write_atomic(&target, &data).err().map(|e| e.to_string())
+                    crate::util::write_atomic(&target, &data).err().map(|e| e.to_string())
                 };
                 match reason {
                     Some(reason) => skipped.push(format!("skipped {name}: {reason}")),

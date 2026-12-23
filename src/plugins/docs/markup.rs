@@ -445,7 +445,7 @@ fn sectioning(file: &Path, text: &str) -> Vec<String> {
             break;
         };
         let Ok(code) = std::fs::read_to_string(&path) else { break };
-        let mut cache = CLASSES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = crate::util::lock(&CLASSES);
         names.extend(
             cache.get_or_insert_with(HashMap::new).entry(path).or_insert_with(|| starts_sections(&code)).clone(),
         );

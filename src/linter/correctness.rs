@@ -692,11 +692,11 @@ fn undefined_control_sequences(report: &mut Report) {
                 // Suggest a spelling only for names of four letters or more, and where the document spells the name: shorter ones are one letter from too many others (`\ref` from `\def`).
                 let near = (severity == Severity::Error
                     && raw.chars().count() > 3
-                    && report.index().origin(expansion.span.file) == "document")
-                    .then(|| {
-                        let known = known.get_or_insert_with(|| scope_names(report.analysis));
-                        nearest.entry(expansion.name).or_insert_with(|| closest(raw, known).map(str::to_string)).clone()
-                    });
+                    && report.index().own(expansion.span.file))
+                .then(|| {
+                    let known = known.get_or_insert_with(|| scope_names(report.analysis));
+                    nearest.entry(expansion.name).or_insert_with(|| closest(raw, known).map(str::to_string)).clone()
+                });
                 let help = match near.flatten() {
                     _ if elsewhere.is_some() => format!("use `{name}` where it is defined"),
                     Some(other) => {
@@ -1260,7 +1260,7 @@ fn new_redefines(report: &mut Report) {
         .facts
         .expansions
         .iter()
-        .filter(|e| index.origin(e.span.file) == "document")
+        .filter(|e| index.own(e.span.file))
         .filter_map(|e| Some((e.node?, e.span, e.name)))
         .collect();
     calls.sort_by_key(|c| c.0);
@@ -1602,18 +1602,16 @@ fn catcode_escapes_group(report: &mut Report) {
 /// Whether the document's text holds `character` after `at`: later in that file, or in another one.
 fn written_after(report: &Report, character: char, at: Span) -> bool {
     let files = report.analysis.files.iter().enumerate();
-    files
-        .filter(|(id, _)| {
-            crate::engine::tex::FileId::try_from(*id).is_ok_and(|id| report.index().origin(id) == "document")
-        })
-        .any(|(id, file)| {
+    files.filter(|(id, _)| crate::engine::tex::FileId::try_from(*id).is_ok_and(|id| report.index().own(id))).any(
+        |(id, file)| {
             let Some(text) = crate::project::overlay::peek(std::path::Path::new(&file.path)) else { return false };
             let same = id == usize::from(at.file);
             text.lines().zip(1u32..).any(|(line, n)| match same && n <= at.line {
                 true => n == at.line && line.matches(character).nth(1).is_some(),
                 false => line.contains(character),
             })
-        })
+        },
+    )
 }
 
 fn expl_syntax_left_on(report: &mut Report) {
@@ -1909,7 +1907,7 @@ fn expl3_signature_mismatch(report: &mut Report) {
         let name = analysis.interner.name(def.name);
         let Some(declared) = crate::engine::tex::expl3_arity(name) else { continue };
         // A name a package builds for the document (mathtools' `\MT_delim_abs_nostar:`) is not the document's.
-        if !def.spelled && crate::queries::query::origin(analysis, def.span.file) == "document" {
+        if !def.spelled && analysis.project_file(def.span.file) {
             continue;
         }
         // Only the meaning in force is what calls and probes describe.

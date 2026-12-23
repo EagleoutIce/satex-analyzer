@@ -721,7 +721,7 @@ fn expand_all(mut todo: Vec<&str>) -> HashMap<&str, Result<String, String>> {
         let free = fs::read_to_string("/proc/meminfo").ok().and_then(|m| {
             m.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.trim().strip_suffix(" kB")?.parse::<usize>().ok())
         });
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let cores = satex::util::cores();
         free.map_or(cores, |kb| cores.min(kb >> 21).max(1))
     });
     let (total, start, done) = (todo.len(), Instant::now(), AtomicUsize::new(0));

@@ -576,14 +576,14 @@ fn run() -> Result<(), String> {
     let here = std::env::current_dir().unwrap_or_default();
     // A document piped in, read once. Empty stdin (`</dev/null`) is nothing piped. Unnamed, stdin is
     // read only where no root document is: an editor's or CI's open pipe never holds a project's run.
-    let found = (reads_input && !named_stdin).then(|| satex::plugins::discovery::scan(&here));
+    let found = (reads_input && !named_stdin).then(|| scan(&cli, &here, false));
     let unnamed = !satex::util::progress::terminal(io::stdin()) && found.as_ref().is_some_and(|f| f.roots().is_empty());
     let piped = match reads_input && (named_stdin || unnamed) {
         true => Some(read_stdin()?).filter(|text| named_stdin || !text.trim().is_empty()),
         false => None,
     };
     if reads_input && piped.is_none() {
-        let roots = input_for(found.unwrap_or_else(|| satex::plugins::discovery::scan(&here)), &here, explaining)?;
+        let roots = input_for(found.unwrap_or_else(|| scan(&cli, &here, false)), &here, explaining)?;
         if roots.len() < 2 {
             return run_on(&mut cli, roots.into_iter().next(), explaining, None, false);
         }
@@ -614,7 +614,7 @@ fn run() -> Result<(), String> {
 /// One run of the command on `file`, on what `cli` names, or on the `piped` text.
 /// The document an input file `path` is read through: none for a document, a literate source
 /// (`.dtx`, `.ins`), or a file no project document names.
-fn root_of_input(path: &std::path::Path, text: &str) -> Option<PathBuf> {
+fn root_of_input(cli: &Cli, path: &std::path::Path, text: &str) -> Option<PathBuf> {
     use satex::plugins::discovery;
     let literate = path.extension().is_some_and(|e| matches!(e.to_str(), Some("dtx" | "ins" | "fdd" | "sty" | "cls")));
     if literate || discovery::is_document(text) {
@@ -637,8 +637,8 @@ fn root_of_input(path: &std::path::Path, text: &str) -> Option<PathBuf> {
         rel.is_some_and(|r| std::fs::read_to_string(root).is_ok_and(|t| t.contains(&r)))
     };
     let roots = |(k, d): (usize, &std::path::Path)| match k {
-        0 => discovery::scan(d).naming_roots(path),
-        _ => discovery::scan_top(d).naming_roots(path).into_iter().filter(spelled).collect(),
+        0 => scan(cli, d, false).naming_roots(path),
+        _ => scan(cli, d, true).naming_roots(path).into_iter().filter(spelled).collect(),
     };
     let named = || folders.enumerate().map(roots).find(|r| !r.is_empty())?.into_iter().next();
     discovery::declared_root(path, text).or_else(named).filter(|root| !satex::project::paths::same_file(root, path))
@@ -691,7 +691,7 @@ fn run_on(
     // reads `\\section` as undefined.
     let mut through = None;
     if let Some(path) = cli.file.clone().filter(|_| cli.command().needs_source() && !alone)
-        && let Some(root) = root_of_input(&path, &source)
+        && let Some(root) = root_of_input(cli, &path, &source)
     {
         eprintln!("satex: {} is read through its root {}", path.display(), root.display());
         source = satex::project::overlay::read_to_string(&root).map_err(|e| format!("{}: {e}", root.display()))?;
@@ -1249,15 +1249,21 @@ fn configure(cli: &Cli, source: Option<&str>) -> Result<(Config, Vec<PathBuf>), 
     configure_at(cli, asked.as_deref().or(cli.file.as_deref()), source)
 }
 
-/// [`configure`] for another document than the command line's: the language server's roots.
-fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<(Config, Vec<PathBuf>), String> {
+/// The settings of the files and flags for the folder `dir`, and the files: `--no-config` or its
+/// discovered layers, the block of the profile `profile` picks, `--config`, `--set`.
+fn layered(
+    cli: &Cli,
+    dir: &Path,
+    profile: impl FnOnce(&Config) -> Result<Option<satex::project::config::Profile>, String>,
+) -> Result<(Config, Vec<PathBuf>), String> {
     if cli.no_config && cli.config.is_some() {
         return Err("`--no-config` and `--config` contradict each other".into());
     }
     let (mut cfg, mut layers) =
-        if cli.no_config { (Config::default(), Vec::new()) } else { Config::discover_layers(&base_dir(file)) };
-    let profile = resolve_profile(cli, file, &cfg, source)?;
-    cfg.apply_profile(profile)?;
+        if cli.no_config { (Config::default(), Vec::new()) } else { Config::discover_layers(dir) };
+    if let Some(profile) = profile(&cfg)? {
+        cfg.apply_profile(profile)?;
+    }
     if let Some(path) = &cli.config {
         cfg.merge(path)?;
         layers.push(path.clone());
@@ -1267,6 +1273,20 @@ fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<
             assignment.split_once('=').ok_or_else(|| format!("--set {assignment}: expected PATH=VALUE"))?;
         cfg.set(path.trim(), value)?;
     }
+    Ok((cfg, layers))
+}
+
+/// The documents in and below `dir` (`top`: in it alone), found under the settings the command
+/// line gives that folder, as a run on one of them reads them. Settings it cannot read are told by that run.
+fn scan(cli: &Cli, dir: &Path, top: bool) -> satex::plugins::discovery::Discovery {
+    let cfg = layered(cli, dir, |_| Ok(None)).map_or_else(|_| Config::default(), |(cfg, _)| cfg);
+    satex::plugins::discovery::scan_in(dir, &cfg, top)
+}
+
+/// [`configure`] for another document than the command line's: the language server's roots.
+fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<(Config, Vec<PathBuf>), String> {
+    let profile = |cfg: &Config| resolve_profile(cli, file, cfg, source).map(Some);
+    let (mut cfg, layers) = layered(cli, &base_dir(file), profile)?;
     if let Some(range) = cli.command.as_ref().and_then(Command::texlive) {
         cfg.texlive.restrict(range)?;
     }
@@ -1293,21 +1313,13 @@ fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<
         cfg.trace_state |= *state || screen;
         cfg.trace_file = satex::cli::trace_file(&[from.as_deref(), to.as_deref(), lines.as_deref()])?;
         if let Some(from) = from {
-            let (_, from) = satex::cli::split_file(from);
-            let (line, col) = from.split_once(':').unwrap_or((from, "0"));
-            let bad = || format!("`{from}` is no position: use LINE or LINE:COL");
-            let line: u32 = line.trim().parse().map_err(|_| bad())?;
-            cfg.trace_col = col.trim().parse().map_err(|_| bad())?;
+            let line;
+            (line, cfg.trace_col) = satex::cli::parse_position(satex::cli::split_file(from).1, 0)?;
             cfg.trace_lines = Some((line, u32::MAX));
         }
         if let Some(to) = to {
-            let (_, to) = satex::cli::split_file(to);
-            let (line, col) = to.split_once(':').unwrap_or((to, ""));
-            let bad = || format!("`{to}` is no position: use LINE or LINE:COL");
-            let line: u32 = line.trim().parse().map_err(|_| bad())?;
-            if !col.trim().is_empty() {
-                cfg.trace_end_col = col.trim().parse().map_err(|_| bad())?;
-            }
+            let line;
+            (line, cfg.trace_end_col) = satex::cli::parse_position(satex::cli::split_file(to).1, cfg.trace_end_col)?;
             cfg.trace_lines = Some((cfg.trace_lines.map_or(0, |(a, _)| a), line));
         }
         if lines.is_some() {
@@ -1579,7 +1591,7 @@ fn log_gaps(analysis: &Analysis, cfg: &Config) {
         return;
     }
     let Some(path) =
-        cfg.gaps.file.clone().or_else(|| satex::caches::format::default_cache_dir().map(|dir| dir.join("gaps.ndjson")))
+        cfg.gaps.file.clone().or_else(|| satex::caches::format::cache_dir(cfg).map(|dir| dir.join("gaps.ndjson")))
     else {
         return;
     };
@@ -1658,9 +1670,7 @@ fn inject(cli: &Cli, source: &mut String, text: &str, at: &str) -> Result<Inject
     // The main file named by its path is the main file: its text is `source`.
     let main = cli.file.as_deref().and_then(|p| p.canonicalize().ok());
     let file = file.filter(|name| base_dir(cli.file.as_deref()).join(name).canonicalize().ok() != main);
-    let (line, col) = pos.split_once(':').unwrap_or((pos, "0"));
-    let bad = || format!("`{at}` is no position: use [FILE:]LINE or [FILE:]LINE:COL");
-    let (line, col): (u32, u32) = (line.trim().parse().map_err(|_| bad())?, col.trim().parse().map_err(|_| bad())?);
+    let (line, col) = satex::cli::parse_position(pos, 0)?;
     let from = (line, col.max(1));
     match &file {
         None => {

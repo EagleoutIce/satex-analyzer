@@ -298,8 +298,7 @@ fn prints(
             .reduce(|a, b| a.components().zip(b.components()).take_while(|(x, y)| x == y).map(|(x, _)| x).collect());
         let name = folder.map_or(0, |f| bytes_hash(f.as_os_str().as_encoded_bytes()));
         let file = cache.map(|dir| dir.join(format!("{name:016x}.bin")));
-        let kept = file.as_ref().and_then(|f| std::fs::read(f).ok());
-        let mut kept = kept.and_then(|b| postcard::from_bytes::<Kept>(&b).ok()).filter(|k| k.0 == key);
+        let mut kept = file.as_ref().and_then(|f| crate::caches::kept::<Kept>(f)).filter(|k| k.0 == key);
         let mut kept = kept.take().map(|k| k.1).unwrap_or_default();
         let before = kept.len();
         let old: Vec<(usize, Option<Print>)> =
@@ -326,13 +325,8 @@ fn prints(
             out[i] = print;
         }
         // a cache that cannot be written only reads the files again next time
-        if let Some(file) = file.filter(|_| changed)
-            && let Ok(bytes) = postcard::to_allocvec(&(&key, keep))
-        {
-            let next = file.with_extension(format!("{}.tmp", std::process::id()));
-            let _ = std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))
-                .and_then(|()| std::fs::write(&next, bytes))
-                .and_then(|()| std::fs::rename(&next, &file));
+        if let Some(file) = file.filter(|_| changed) {
+            crate::caches::keep(&file, &(&key, keep));
         }
     }
     Ok(out)
@@ -502,7 +496,7 @@ fn changes(search: &Search, pair: &Pair, cfg: &PackageClones) -> Option<Changes>
 /// The copies among `sources`. With `cache` the files' hashes are kept in that folder.
 pub fn search(sources: &[Source], cfg: &PackageClones, cache: Option<&Path>) -> Result<Found, String> {
     let reader = Reader::new(cfg)?;
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let cores = crate::util::cores();
     let jobs = if cfg.jobs == 0 { (cores / 2).max(1) } else { cfg.jobs };
     let prints = prints(sources, &reader, jobs, cache)?;
     let package = |i: usize| sources[i].package.as_str();

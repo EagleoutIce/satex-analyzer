@@ -131,8 +131,11 @@ pub(super) const STREAMS: &str = "open read streams";
 const OUTER_CALLS: &str = "outer enclosing expansions";
 /// The root part of the call sites whose repeats still count.
 const RECENT_SITES: &str = "recent call sites";
+/// The root part of the `\write18` access: most packages never ask, and a build file that grants
+/// it rebuilt every one of them.
+const SHELL_ESCAPE: &str = "shell escape";
 /// Root parts a recording that never looked at them leaves open, in [`Machine::open_counts`] order.
-const OPENABLE: [&str; 3] = [STREAMS, OUTER_CALLS, RECENT_SITES];
+const OPENABLE: [&str; 4] = [STREAMS, OUTER_CALLS, RECENT_SITES, SHELL_ESCAPE];
 
 /// Whether a tree keyed `stored` serves a load whose state is `root`: every
 /// part equal, or left open.
@@ -947,11 +950,7 @@ fn decode_effect(bytes: &[u8], syms: &[Sym], files: &[FileId], moved: &Relocated
         .enumerate()
         .flat_map(|(kind, list)| list.iter().map(move |b| (kind as u8, &***b)))
         .collect();
-    let threads = if bytes.len() < PARALLEL_BYTES {
-        1
-    } else {
-        std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_THREADS).min(jobs.len())
-    };
+    let threads = if bytes.len() < PARALLEL_BYTES { 1 } else { crate::util::cores().min(MAX_THREADS).min(jobs.len()) };
     let next = std::sync::atomic::AtomicUsize::new(0);
     let run = crate::analysis::budget::Run::current();
     let work = || {
@@ -1344,7 +1343,7 @@ pub(super) struct Recorder {
     /// again; there the recording makes way.
     until: Option<u32>,
     /// [`Machine::open_counts`] when the recording began.
-    open_from: [u64; 3],
+    open_from: [u64; 4],
     /// [`Machine::site_progress`] when the recording began: a site at it counts repeats from before.
     progress: u64,
     /// [`Machine::stream_writes`] when the recording began.
@@ -1730,11 +1729,17 @@ impl Machine<'_> {
     }
 
     /// How often the state each of [`OPENABLE`] keys on was looked at.
-    fn open_counters(&self) -> [&std::cell::Cell<u64>; 3] {
-        [&self.streams_used, &self.outer_calls_used, &self.recent_sites_used]
+    fn open_counters(&self) -> [&std::cell::Cell<u64>; 4] {
+        [&self.streams_used, &self.outer_calls_used, &self.recent_sites_used, &self.shell_escape_used]
     }
 
-    fn open_counts(&self) -> [u64; 3] {
+    /// The `\write18` access in effect, counted as looked at ([`SHELL_ESCAPE`]).
+    pub(crate) fn shell_escape(&self) -> crate::project::config::ShellEscape {
+        self.shell_escape_used.set(self.shell_escape_used.get() + 1);
+        self.out.plugins.shell_escape()
+    }
+
+    fn open_counts(&self) -> [u64; 4] {
         self.open_counters().map(|c| c.get())
     }
 
@@ -1752,9 +1757,12 @@ impl Machine<'_> {
             parts.push(("engine".into(), std::mem::replace(&mut hash, Digest::new()).0));
             let roots = self.cache_roots();
             let local = |p: &PathBuf| PathBuf::from(roots.canonical(&p.display().to_string()));
-            let settings = self.cfg.interpretation(&local, self.out.plugins.shell_escape());
+            // the `\write18` access is a part of its own, open where no one asked
+            let settings = self.cfg.interpretation(&local, Default::default());
             hash.write(serde_json::to_string(&settings).unwrap_or_default().as_bytes());
             parts.push(("configuration".into(), std::mem::replace(&mut hash, Digest::new()).0));
+            hash.put(&(SHELL_ESCAPE, self.out.plugins.shell_escape().level()));
+            parts.push((SHELL_ESCAPE.into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&(self.prefixes.global, self.prefixes.long, self.prefixes.outer, self.prefixes.protected));
             hash.put(&self.after_assignment);
             hash.put(&(self.long_argument, self.runaway, self.out.document_depth));
@@ -2098,6 +2106,7 @@ impl Machine<'_> {
             streams_read: _,
             outer_calls_used: _,
             recent_sites_used: _,
+            shell_escape_used: _,
             stream_writes: _,
             streams_written: _,
             scratch: _,
@@ -4593,6 +4602,16 @@ impl Machine<'_> {
         self.start_segment();
     }
 
+    /// The time `limits.seconds` counts. None of a shared cache being built (the kernel's, a package's or
+    /// a class's): one-time work with step bounds of its own, which a cut would repeat in every run.
+    pub(in crate::analysis) fn clocked(&self) -> std::time::Duration {
+        let loads = self.suspended.iter().map(|s| (s.kind, s.started));
+        let mut loads = loads.chain(self.package_capture.as_ref().map(|r| (r.kind, r.started)));
+        let building = loads.find(|(kind, _)| *kind != LoadKind::Input).map(|(_, at)| at.elapsed());
+        let spent = self.started.elapsed().saturating_sub(self.out.caching + building.unwrap_or_default());
+        if self.building_kernel { Default::default() } else { spent }
+    }
+
     /// Package file ended or recording stopped: store and finish. The node
     /// the stored chain ends at, for a `suspend`ed recording to resume from.
     pub(super) fn finish_recording(&mut self, suspend: bool) -> Option<(Option<u32>, Option<u64>)> {
@@ -4678,7 +4697,7 @@ impl Machine<'_> {
             file.trees.truncate(1);
         }
         // Streamed: the file is held as read, plus the chain, not a third copy.
-        let temporary = crate::caches::format::temporary_for(&rec.cache);
+        let temporary = crate::util::temporary_for(&rec.cache);
         let written = std::fs::File::create(&temporary).ok().and_then(|out| {
             let mut out = std::io::BufWriter::new(out);
             postcard::to_io(&file, &mut out).ok()?;
@@ -5906,7 +5925,7 @@ mod tests {
     /// Insert `bogus` trees while storing (optionally keep existing tree).
     /// Tests the window between segment selection and store.
     fn grafting(name: &str, bogus: usize, keep: bool) -> (Option<u32>, Option<usize>) {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::util::lock(&SERIAL);
         let dir = project(name);
         // First run records package; second replays what fits, records rest (holds tree index).
         let first = analyze(&dir, PLAIN);
@@ -5993,7 +6012,7 @@ mod tests {
         if !installed() {
             return;
         }
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::util::lock(&SERIAL);
         let dir = project("unapplied");
         let first = analyze(&dir, PLAIN);
         let path = cache_of(&first, "guard").expect("a cache for guard");
@@ -6031,7 +6050,7 @@ mod tests {
         if !installed() {
             return;
         }
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::util::lock(&SERIAL);
         let dir = project("at-once");
         let direct = [PLAIN, FLAGGED].map(|doc| facts(&analyze(&dir, doc)));
         let dir = project("at-once");
@@ -6072,7 +6091,7 @@ mod tests {
         if !installed() {
             return;
         }
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::util::lock(&SERIAL);
         let dir = project("streamy");
         std::fs::write(dir.join("streamy.sty"), STREAMY).expect("streamy.sty");
         std::fs::write(dir.join("streamy-data.tex"), "first\nsecond\nthird\n").expect("data");
@@ -6105,7 +6124,7 @@ mod tests {
         if !installed() {
             return;
         }
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::util::lock(&SERIAL);
         let dir = project("namey");
         let package = "\\ProvidesPackage{namey}[2020/01/01 v1]\n\\edef\\nameya{\\pdfuniformdeviate 10 }\n\
 \\edef\\nameyb{\\pdfuniformdeviate 10 }\n\\relax\n";
@@ -6133,7 +6152,7 @@ mod tests {
         if !installed() {
             return;
         }
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::util::lock(&SERIAL);
         let dir = project("counted");
         let outer = "\\ProvidesPackage{outer}[2020/01/01 v1]\n\\def\\outera{}\n\\relax\n\\RequirePackage{guard}\n\\def\\outerb{}\n";
         std::fs::write(dir.join("outer.sty"), outer).expect("outer.sty");

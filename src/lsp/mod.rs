@@ -1522,7 +1522,7 @@ impl Engine {
         let open: Vec<PathBuf> = self.docs.values().map(|d| d.path.clone()).filter(|_| !orphan).collect();
         let open: Vec<&Path> = open.iter().map(PathBuf::as_path).collect();
         // the lint of the run this one may be apart from an edit: its findings stand where the edit left them
-        let root = canonical(Path::new(analysis.file_name(analysis.main_file)));
+        let root = canonical(analysis.main_path());
         // what the rules read of the disk, the findings stand on too
         let recorder = crate::project::overlay::Recorder::start();
         let (mut published, candidates) = self.serving(|engine| {
@@ -2060,7 +2060,7 @@ impl Engine {
         let name = |sym| analysis.interner.name(sym).to_string();
         let loads: Vec<String> = analysis.facts.loads.iter().map(|l| l.name.clone()).collect();
         let same = self.preambles.insert(uri.clone(), loads.clone()).is_some_and(|before| before == loads);
-        let dir = crate::project::paths::dir_of(Path::new(analysis.file_name(analysis.main_file)));
+        let dir = crate::project::paths::dir_of(analysis.main_path());
         // The project's own names: defined in the document or a project file (a written `.aux` among them), whatever
         // package read it.
         let own: std::collections::HashSet<String> = analysis
@@ -2137,10 +2137,7 @@ impl Engine {
             .map(|((_, n), m)| (n, m))
             .collect();
         if let Ok(bytes) = serde_json::to_vec(&kept) {
-            let temporary = path.with_extension("tmp");
-            if std::fs::write(&temporary, bytes).is_ok() {
-                let _ = std::fs::rename(&temporary, path);
-            }
+            let _ = crate::util::write_atomic(path, &bytes);
         }
     }
 
@@ -2377,10 +2374,8 @@ impl Engine {
                 let closed = self.docs.remove(&uri).map(|d| d.path);
                 // a file's root is the one an open document showed, not one closed since
                 let docs = &self.docs;
-                let roots: HashSet<PathBuf> = (docs.values())
-                    .filter_map(|d| d.analysis.as_ref())
-                    .map(|a| canonical(Path::new(a.file_name(a.main_file))))
-                    .collect();
+                let roots: HashSet<PathBuf> =
+                    (docs.values()).filter_map(|d| d.analysis.as_ref()).map(|a| canonical(a.main_path())).collect();
                 self.owners.retain(|_, root| roots.contains(&canonical(root)));
                 self.actions.remove(&uri);
                 self.dirty.retain(|d| d != &uri);

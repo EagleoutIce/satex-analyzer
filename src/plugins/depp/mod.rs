@@ -164,12 +164,8 @@ impl Depp {
             }
         }
 
-        let base = crate::project::paths::dir_of(Path::new(analysis.file_name(analysis.main_file)));
-        let jobname = Path::new(analysis.file_name(analysis.main_file))
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("texput")
-            .to_string();
+        let base = crate::project::paths::dir_of(analysis.main_path());
+        let jobname = analysis.main_path().file_stem().and_then(|s| s.to_str()).unwrap_or("texput").to_string();
         // `dependency-file=jobname` writes `\jobname-DEPENDS.txt`, the default `CTAN` writes `DEPENDS.txt` (depp.dtx).
         let name = match option("dependency-file").as_deref() {
             None | Some("CTAN") => "DEPENDS.txt".to_string(),

@@ -27,7 +27,7 @@ pub fn files(analysis: &Analysis, sources: &Sources) -> Vec<File> {
     let mut seen = HashSet::default();
     let mut out = Vec::new();
     for id in 0..analysis.files.len() as FileId {
-        if crate::queries::query::origin(analysis, id) != "document" {
+        if !analysis.project_file(id) {
             continue;
         }
         let path = analysis.file_name(id).to_string();
@@ -256,7 +256,7 @@ pub fn code(analysis: &Analysis, sources: &Sources) -> (Bodies, Bodies) {
         .filter_map(|o| Some((o.span, Some(undefined_environment(&o.key)?), true)));
     let mut seen = HashSet::default();
     for (span, name, undefined) in commands.chain(environments) {
-        if !seen.insert((span, name)) || crate::queries::query::origin(analysis, span.file) != "document" {
+        if !seen.insert((span, name)) || !analysis.project_file(span.file) {
             continue;
         }
         let Some(text) = sources.get(analysis.file_name(span.file)) else { continue };
@@ -279,7 +279,7 @@ pub fn code(analysis: &Analysis, sources: &Sources) -> (Bodies, Bodies) {
         }
     }
     // An argument TeX scanned a number or length from is data, whatever it left over (`\cline{1-1,2-2}` sets `,2-2`).
-    let document = |file: FileId| crate::queries::query::origin(analysis, file) == "document";
+    let document = |file: FileId| analysis.project_file(file);
     out.inline.extend(crate::analysis::roles::scanned_arguments(analysis).iter().filter(|a| document(a.0)));
     (verbatim, Bodies::of(&out))
 }

@@ -14,7 +14,8 @@ pub fn answer(facts: &mut Facts, path: &str, params: &Json) -> Json {
     let at = |k: &str| params["position"][k].as_u64().and_then(|v| u32::try_from(v).ok());
     let (Some(line), Some(col)) = (at("line"), at("character")) else { return Json::Null };
     let want = params["char"].as_str().and_then(|c| c.chars().next());
-    let path = params["path"].as_str().map_or(path, |p| p.strip_prefix("file://").unwrap_or(p));
+    let named = params["path"].as_str().map(crate::util::url::path_of);
+    let path = named.as_deref().and_then(std::path::Path::to_str).unwrap_or(path);
     let same =
         |f| a.file_name(f) == path || std::path::Path::new(path).ends_with(a.file_name(f).trim_start_matches("./"));
     let text = &a.facts.text;

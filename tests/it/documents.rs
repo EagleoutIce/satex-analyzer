@@ -107,7 +107,6 @@ fn check_with(
     }
     let steps = analysis.steps - analysis.load_steps;
     eprintln!("{id}/{main}: {steps} analysis steps, {} loading", analysis.load_steps);
-    crate::support::record_steps(&format!("documents::{id}/{main}"), steps);
     if steps >= budget {
         failures.push(format!("{steps} analysis steps ({} loading), budget {budget}", analysis.load_steps));
     }
@@ -830,7 +829,6 @@ fn cut_inside_library_call_drops_the_call() {
     assert!(defined(&a, "SatexReachedEnd"), "{}", crate::support::presence(&a, "SatexReachedEnd"));
     assert_eq!(count(&a, "caused-library-error"), 0, "{:#?}", codes(&a));
     let steps = a.steps - a.load_steps;
-    crate::support::record_steps("cut-library", steps);
     assert!(steps < CUT_LIBRARY_STEPS, "{steps} analysis steps, budget {CUT_LIBRARY_STEPS}");
 }
 

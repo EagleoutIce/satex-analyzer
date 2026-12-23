@@ -130,7 +130,7 @@ fn catcodes(text: &str) -> CatcodeTable {
 /// Every site defining `\name` in the files the document's source loads,
 /// breadth first from the main file and `current`.
 pub fn sites(analysis: &Analysis, current: &str, name: &str) -> Vec<Site> {
-    let main = PathBuf::from(analysis.file_name(analysis.main_file));
+    let main = analysis.main_path().to_path_buf();
     let base = main.parent().map(Path::to_path_buf).unwrap_or_default();
     RESOLVERS.with_borrow_mut(|resolvers| {
         let resolver = resolvers

@@ -13,10 +13,7 @@ pub mod build;
 /// What a cache command says when no folder can be found: the cause and the way out.
 pub(crate) const NO_DIRECTORY: &str = "no cache directory: no home folder is known. Set cache.dir or SATEX_CACHE";
 
-/// The cache directory in effect: `cache.dir:` or `--set cache.dir=...`, else the platform default.
-fn directory(cfg: &Config) -> Option<std::path::PathBuf> {
-    cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir)
-}
+use crate::caches::format::cache_dir as directory;
 
 /// Status of the kernel and package caches, printed by `satex cache` without
 /// a further action. It reads the cache files only: a missing kernel cache is

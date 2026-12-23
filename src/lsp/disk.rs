@@ -159,7 +159,7 @@ impl Engine {
         let places: Vec<(super::Uri, Vec<PathBuf>, Option<PathBuf>, bool)> = (self.docs.iter())
             .filter_map(|(uri, doc)| {
                 let analysis = doc.analysis.as_ref()?;
-                let root = Path::new(analysis.file_name(analysis.main_file));
+                let root = analysis.main_path();
                 let dirs = vec![self.searched(&doc.path), crate::project::paths::dir_of(root)];
                 Some((uri.clone(), dirs, Some(canonical(root)), !discovery::is_document(&doc.text)))
             })

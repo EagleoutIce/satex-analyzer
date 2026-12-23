@@ -166,7 +166,7 @@ impl Calls {
             let mut callees: std::collections::HashMap<Sym, Vec<Sym>> = Default::default();
             for e in &analysis.facts.expansions {
                 if let Some(w) = e.within
-                    && crate::queries::query::origin(analysis, e.span.file) != "document"
+                    && !analysis.project_file(e.span.file)
                 {
                     callees.entry(w).or_default().push(e.name);
                 }

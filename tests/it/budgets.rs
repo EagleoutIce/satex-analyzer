@@ -17,7 +17,6 @@ fn fresh(name: &str) -> PathBuf {
 
 fn within(what: &str, steps: u64, measured: u64) {
     eprintln!("budget {what}: {steps} (measured {measured})");
-    crate::support::record_steps(&format!("budgets::{}", what.replace(' ', "_")), steps);
     assert!(steps * 100 <= measured * SLACK, "{what}: {steps} steps, measured {measured}, fail at +20%");
 }
 
@@ -122,9 +121,12 @@ fn recorded_lists_past_their_limit_are_reported() {
     assert!(named(&cfg), "the reached limit was not named");
 }
 
-// termination: a kernel build is bounded by `limits.seconds` too.
+/// Intuition: the kernel's cache serves every later run, so a document's `limits.seconds` does not count
+/// its build: `limits.format_steps` bounds it. This test once pinned the opposite (the build stopped at
+/// the seconds limit), under which a limit shorter than the build cut it in every run and no run ever
+/// got a kernel.
 #[test]
-fn a_kernel_build_over_the_seconds_limit_stops_with_the_limit_named() {
+fn a_kernel_build_is_bounded_by_its_steps_not_by_the_seconds_limit() {
     // A kernel without expl3 (before 2020-02) is built well within the smallest limit, one second.
     if !crate::support::installed() || !crate::support::kernel_has("\\ExplSyntaxOn") {
         return;
@@ -135,14 +137,9 @@ fn a_kernel_build_over_the_seconds_limit_stops_with_the_limit_named() {
         ..crate::support::config()
     };
     cfg.limits.seconds = 1;
-    let start = crate::support::worked();
     let analysis = Machine::analyze("", Some(&dir.join("kernel.tex")), &cfg);
-    let took = crate::support::worked() - start;
-    assert!(took.as_secs() < 20, "the build took {took:?}");
-    let hit =
-        analysis.facts.diagnostics.iter().any(|d| d.code == "limit-reached" && d.message.contains("limits.seconds"));
-    assert!(hit, "no seconds limit named");
-    assert!(!analysis.format.as_ref().expect("a format").complete(), "the kernel was read to the end");
+    assert!(!analysis.stopped(), "{:?}", analysis.limits);
+    assert!(analysis.format.as_ref().expect("a format").complete(), "the kernel was cut");
 }
 
 #[test]

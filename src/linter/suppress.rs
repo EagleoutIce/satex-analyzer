@@ -185,7 +185,7 @@ pub fn apply(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
     let mut by_file: HashMap<String, FileSuppressions> = HashMap::default();
     let mut extra = Vec::new();
     for id in 0..analysis.files.len() as crate::engine::tex::FileId {
-        if crate::queries::query::origin(analysis, id) != "document" {
+        if !analysis.project_file(id) {
             continue;
         }
         let path = analysis.file_name(id).to_string();

@@ -396,7 +396,7 @@ fn primitive_tex_command(report: &mut Report) {
             .flatten();
         let name = report.cs(expansion.name);
         // The document's files read `@` as other, so a kernel `\@namedef` there breaks the line.
-        let document = report.index().origin(expansion.span.file) == "document";
+        let document = report.index().own(expansion.span.file);
         // The spelled-out command expands one step later than the primitive, which an `\expandafter` chain may count on.
         let alternate = role.map(|role| {
             let found = match roles.iter().find(|(seen, _)| *seen == (role, document)) {

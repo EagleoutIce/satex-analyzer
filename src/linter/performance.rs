@@ -246,7 +246,7 @@ fn repeated_test(report: &mut Report) {
     }
     let graph = &analysis.calls;
     for (outer, inner) in nested {
-        if crate::queries::query::origin(analysis, inner.at.file) != "document" {
+        if !analysis.project_file(inner.at.file) {
             continue;
         }
         let name = outer.name;
@@ -301,9 +301,7 @@ fn unused_package(report: &mut Report) {
     let analysis = report.analysis();
     // The document's own package loads: none of them, none unused.
     let own = |load: &&crate::analysis::facts::Load| {
-        load.kind.is_package()
-            && load.status == LoadStatus::Read
-            && crate::queries::query::origin(analysis, load.span.file) == "document"
+        load.kind.is_package() && load.status == LoadStatus::Read && analysis.project_file(load.span.file)
     };
     let asked: Vec<(&crate::analysis::facts::Load, Sym)> = (analysis.facts.loads.iter().filter(own))
         .filter_map(|l| Some((l, analysis.interner.lookup(&l.name)?)))
@@ -442,8 +440,7 @@ fn consumed_names(
     let loads: crate::fixed::HashSet<Span> =
         analysis.facts.loads.iter().filter(|l| l.kind.is_package()).map(|l| l.span).collect();
     // per file, not per call: the origin compares paths
-    let in_document: Vec<bool> =
-        (0..analysis.files.len()).map(|f| crate::queries::query::origin(analysis, f as _) == "document").collect();
+    let in_document: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as _)).collect();
     let own = |e: &&crate::analysis::facts::Expansion| {
         e.within.is_none()
             && in_document.get(e.span.file as usize).copied().unwrap_or(false)

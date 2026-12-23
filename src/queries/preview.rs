@@ -454,12 +454,7 @@ fn sprite_of(analysis: &Analysis, key: &str) -> Option<String> {
 fn save(path: Option<&std::path::Path>, svgs: &BTreeMap<String, String>) {
     let drawn: BTreeMap<&String, &String> = svgs.iter().filter(|(key, svg)| whole(key, svg)).collect();
     if let (Some(path), Ok(json)) = (path, serde_json::to_vec(&drawn)) {
-        let _ = path.parent().map(std::fs::create_dir_all);
-        // this process's: another one saving at once never writes into it
-        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(tmp, path);
-        }
+        let _ = crate::util::write_atomic(path, &json);
     }
 }
 

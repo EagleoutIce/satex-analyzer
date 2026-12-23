@@ -1316,7 +1316,7 @@ pub(crate) fn absent_primitives(
     kept: impl FnOnce(&str, &dyn Fn() -> Vec<String>) -> Vec<String>,
 ) -> &'static crate::fixed::HashSet<String> {
     static SETS: Mutex<Vec<(Engine, &'static crate::fixed::HashSet<String>)>> = Mutex::new(Vec::new());
-    let mut sets = SETS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut sets = crate::util::lock(&SETS);
     if let Some((_, s)) = sets.iter().find(|(e, _)| *e == engine) {
         return s;
     }
@@ -2218,7 +2218,7 @@ pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
 /// The primitive each name starts as in `engine`, computed once per engine.
 pub fn primitive_names(engine: Engine) -> &'static HashMap<String, Primitive> {
     static TABLES: Mutex<Vec<(Engine, &'static HashMap<String, Primitive>)>> = Mutex::new(Vec::new());
-    let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tables = crate::util::lock(&TABLES);
     if let Some((_, t)) = tables.iter().find(|(e, _)| *e == engine) {
         return t;
     }

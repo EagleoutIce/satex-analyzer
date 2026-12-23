@@ -262,7 +262,7 @@ pub struct Index<'a> {
     error_spans: OnceCell<HashSet<Span>>,
     unsure: OnceCell<HashMap<Span, Option<Unsure>>>,
     sites: OnceCell<Sites>,
-    origins: RefCell<Vec<Option<&'static str>>>,
+    origins: RefCell<Vec<Option<bool>>>,
     live: OnceCell<Vec<bool>>,
     objects: OnceCell<Vec<(Span, Span, &'static str)>>,
     /// The `.bib` databases and the style's model, for the rules on them.
@@ -340,15 +340,15 @@ impl<'a> Index<'a> {
     /// not the document's: a macro body or a package's code.
     pub fn call(&self, o: &Occurrence) -> Option<(Sym, Span)> {
         let bodies = self.bodies.get_or_init(|| {
-            let defs = self.analysis.facts.defs.iter().filter(|d| self.origin(d.span.file) == "document");
+            let defs = self.analysis.facts.defs.iter().filter(|d| self.own(d.span.file));
             defs.filter_map(|d| d.mac.as_ref()).flat_map(|m| m.replacement_text.iter().map(|t| t.span)).collect()
         });
-        let foreign = self.origin(o.span.file) != "document" || bodies.contains(&o.span);
+        let foreign = !self.own(o.span.file) || bodies.contains(&o.span);
         // The innermost command of the call's own text (`\begin{nb}` inside
         // `\sbox{…}{…}`) is closer than the call, for an occurrence at it too.
         let outer = o.call.is_some_and(|(_, at)| at == o.span);
-        let inner = o.site.filter(|(_, at)| (foreign || outer) && self.origin(at.file) == "document");
-        inner.or(o.call.filter(|(_, at)| foreign && *at != o.span && self.origin(at.file) == "document"))
+        let inner = o.site.filter(|(_, at)| (foreign || outer) && self.own(at.file));
+        inner.or(o.call.filter(|(_, at)| foreign && *at != o.span && self.own(at.file)))
     }
 
     pub fn document_start(&self) -> Option<Span> {
@@ -434,15 +434,16 @@ impl<'a> Index<'a> {
         self.unsure.get_or_init(build).get(&span)?.as_ref()
     }
 
-    /// [`crate::queries::query::origin`], which compares whole paths, per file
-    /// rather than per finding.
+    /// Whether `file` is the document's own ([`Analysis::project_file`], which compares
+    /// whole paths), kept per file rather than asked per finding.
+    pub fn own(&self, file: FileId) -> bool {
+        let own = || self.analysis.project_file(file);
+        self.origins.borrow_mut().get_mut(file as usize).map_or_else(own, |slot| *slot.get_or_insert_with(own))
+    }
+
+    /// `document` or `library`, as [`crate::queries::query::origin`] names [`Self::own`].
     pub fn origin(&self, file: FileId) -> &'static str {
-        let mut origins = self.origins.borrow_mut();
-        match origins.get_mut(file as usize) {
-            Some(Some(known)) => known,
-            Some(slot) => slot.insert(crate::queries::query::origin(self.analysis, file)),
-            None => crate::queries::query::origin(self.analysis, file),
-        }
+        if self.own(file) { "document" } else { "library" }
     }
 
     /// Whether the document wrote `def`: made outside any package, by a

@@ -419,7 +419,7 @@ impl Limits {
         /// threads than this buy nothing.
         const ENOUGH: usize = 4;
         match self.threads {
-            0 => std::thread::available_parallelism().map_or(1, |n| n.get()).min(ENOUGH),
+            0 => crate::util::cores().min(ENOUGH),
             n => n,
         }
     }
@@ -522,7 +522,7 @@ pub fn record_style_choice(dir: &Path, code: &str, choice: StyleChoice) -> Resul
         StyleChoice::Keep => with_listed(&text, &["lints", "style-prompt"], "keep", code),
     }
     .ok_or_else(|| format!("{}: no flow list to add `{code}` to", path.display()))?;
-    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::util::write_atomic(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
 }
 
@@ -550,15 +550,7 @@ pub fn record_scalar(file: &Path, path: &[&str], key: &str, value: &str) -> Resu
     if crlf {
         text = text.replace('\n', "\r\n");
     }
-    let temporary = dir.join(format!(".{name}.tmp"));
-    std::fs::write(&temporary, text).map_err(at(&temporary))?;
-    if let Ok(meta) = std::fs::metadata(file) {
-        let _ = std::fs::set_permissions(&temporary, meta.permissions());
-    }
-    std::fs::rename(&temporary, file).map_err(|e| {
-        let _ = std::fs::remove_file(&temporary);
-        at(file)(e)
-    })
+    crate::util::write_atomic(file, text.as_bytes()).map_err(at(file))
 }
 
 /// `name: {k: v, …}` at `indent` as a block: the header and a line per
@@ -1769,7 +1761,7 @@ impl Conventions {
     /// Whether `name` (without its backslash) is internal by `internal`.
     pub fn is_internal(&self, name: &str) -> bool {
         static COMPILED: std::sync::Mutex<Vec<(String, Option<regex::Regex>)>> = std::sync::Mutex::new(Vec::new());
-        let mut compiled = COMPILED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut compiled = crate::util::lock(&COMPILED);
         self.internal.iter().any(|pattern| {
             let at = match compiled.iter().position(|(p, _)| p == pattern) {
                 Some(at) => at,
@@ -3937,7 +3929,7 @@ fn anchor_frozen(value: &mut serde_yaml_ng::Value, path: &Path) {
 pub(crate) fn warn(notice: String) {
     WARNED.with_borrow_mut(|w| w.iter_mut().for_each(|w| w.push(notice.clone())));
     static SAID: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
-    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    let mut said = crate::util::lock(&SAID);
     if said.get_or_insert_default().insert(notice.clone()) {
         crate::util::progress::message(format_args!("{notice}"));
     }

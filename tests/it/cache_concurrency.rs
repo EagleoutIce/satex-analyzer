@@ -141,3 +141,32 @@ fn one_document_in_many_processes_at_once_reports_one_answer() {
     assert!(packages > 0, "the race stored the packages it read: {left:?}");
     assert_eq!(left.iter().filter(|n| n.ends_with(".tmp")).count(), 0, "{left:?}");
 }
+
+/// Writers of one file each write a temporary of their own and rename it into place. With one
+/// shared temporary (`blobs.part`) the first rename took it away under the others: their rename
+/// failed, or put half of another writer's bytes in place for a reader to choke on.
+#[test]
+fn writers_of_one_file_share_no_temporary() {
+    use satex::tlver::extract::{Blob, Blobs, Layer, Status};
+    const WRITERS: usize = 8;
+    const ROUNDS: usize = 40;
+    const ENTRIES: u64 = 2000;
+    let dir =
+        crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-atomic-{}", std::process::id())));
+    let layer = &Layer(dir.clone());
+    let blobs: &Blobs =
+        &(0..ENTRIES).map(|n| ((n, n.to_string()), Blob { status: Status::Ok, ..Blob::default() })).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..WRITERS {
+            scope.spawn(move || {
+                for _ in 0..ROUNDS {
+                    layer.save_blobs(blobs).expect("every write lands");
+                    assert_eq!(layer.load().expect("a reader sees a whole file").1.len(), blobs.len());
+                }
+            });
+        }
+    });
+    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, ["blobs.tlb"], "no temporary stays");
+    let _ = std::fs::remove_dir_all(&dir);
+}

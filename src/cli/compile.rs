@@ -144,7 +144,7 @@ struct Place {
 
 impl Place {
     fn of(analysis: &crate::analysis::machine::Analysis) -> Place {
-        let main = PathBuf::from(analysis.file_name(analysis.main_file));
+        let main = analysis.main_path().to_path_buf();
         let main = main.canonicalize().unwrap_or(main);
         let dir =
             main.parent().map(Path::to_path_buf).filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| ".".into());
@@ -240,7 +240,7 @@ pub fn watch(
                 _ if !alone => None,
                 (Some(read), _, Some((b, n))) => {
                     let run = context.analysis;
-                    crate::lsp::output_holds(run, Path::new(run.file_name(run.main_file)), read, &[b, n])
+                    crate::lsp::output_holds(run, run.main_path(), read, &[b, n])
                 }
                 (None, Some(judge), Some((b, n))) => judge.holds(b, n),
                 _ => None,
@@ -335,7 +335,7 @@ impl Judge {
             }
             *lock(&ready) = Some(started.elapsed().as_secs_f64());
             Board::new().fresh("skips", "ready");
-            let name = PathBuf::from(run.file_name(run.main_file));
+            let name = run.main_path().to_path_buf();
             for (built, now, answer) in asked {
                 let _ = answer.send(crate::lsp::output_holds(&run, &name, &read, &[&built, &now]));
             }

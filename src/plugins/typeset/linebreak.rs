@@ -207,7 +207,8 @@ pub fn answer(facts: &mut Facts, path: &str, params: &Json) -> Json {
     };
     let Some(indent) = indent else { return Json::Null };
     // the file the line is in, when not the document's own
-    let path = params["path"].as_str().map_or(path, |p| p.strip_prefix("file://").unwrap_or(p));
+    let named = params["path"].as_str().map(crate::util::url::path_of);
+    let path = named.as_deref().and_then(std::path::Path::to_str).unwrap_or(path);
     match lines(facts, path, line, &words, indent) {
         Some((lines, widths)) => json!({ "lines": lines, "widths": widths }),
         None => Json::Null,

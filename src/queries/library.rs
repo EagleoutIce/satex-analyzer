@@ -54,7 +54,7 @@ pub fn library(analysis: &Analysis) -> Vec<Record> {
         let file = match meaning {
             Meaning::Macro(_) => {
                 let at = defined_at(analysis, sym);
-                if crate::queries::query::origin(analysis, at.file) != "document" {
+                if !analysis.project_file(at.file) {
                     analysis
                         .files
                         .get(at.file as usize)
@@ -156,7 +156,7 @@ fn document(analysis: &Analysis, roots: &[PathBuf], rows: &mut BTreeMap<String, 
         }
     }
     let jobs: Vec<(Dirs, Vec<String>)> = by_dirs.into_iter().collect();
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let threads = crate::util::cores().min(8);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mined: Vec<(String, crate::plugins::docs::Entry)> = std::thread::scope(|s| {
         let workers: Vec<_> = (0..threads)

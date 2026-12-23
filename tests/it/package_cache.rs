@@ -897,6 +897,48 @@ fn a_stream_the_package_never_reads_does_not_key_its_cache() {
     same_facts(&run_cold(&dir, &other), &warm);
 }
 
+/// Intuition: the `\\write18` access is state only for a package that asks for it. A build file
+/// granting it (`-shell-escape` in a latexmkrc) is no reason to read every package again: the
+/// cache serves the load, and reports as a read does. The one package that tests `\\pdfshellescape`
+/// is read again and sees the access in effect. Bug: the access was part of every package's key,
+/// so two projects sharing a cache rebuilt all 17 packages of a tikz document for it.
+#[test]
+fn the_shell_escape_keys_only_a_package_that_asks_for_it() {
+    use satex::project::config::ShellEscape;
+    let dir = project("shell-escape");
+    std::fs::write(dir.join("asks.sty"), "\\ProvidesPackage{asks}\n\\ifnum\\pdfshellescape=1 \\def\\mayrun{}\\fi\n")
+        .expect("asks.sty");
+    let document = preamble("\\usepackage{asks}");
+    let with = |access| analyze(&dir, &document, &Config { shell_escape: Some(access), ..latex(&dir) });
+    assert!(undefined(&with(ShellEscape::None), "mayrun"));
+    let granted = with(ShellEscape::Full);
+    assert_eq!(served(&granted, "outer"), Some(true), "{:?}", granted.package_caches);
+    assert_eq!(served(&granted, "asks"), Some(false), "{:?}", granted.package_caches);
+    assert!(defined(&granted, "mayrun"), "the package sees the access in effect");
+    let again = with(ShellEscape::None);
+    assert_eq!(served(&again, "asks"), Some(true), "{:?}", again.package_caches);
+    assert!(undefined(&again, "mayrun"));
+}
+
+/// Intuition: building a package's cache is one-time work, so `limits.seconds` does not count it:
+/// the next run is served and has the whole limit for the document. Bug: only a finished build was
+/// left out, so a limit that fell inside a build cut it, nothing was stored, and every later run
+/// repeated the same cut.
+#[test]
+fn the_time_limit_does_not_cut_a_cache_being_built() {
+    let dir = project("slow-build");
+    let slow = "\\ProvidesPackage{slow}\n\\newcount\\slown\n\\loop\\advance\\slown 1 \\ifnum\\slown<4000000 \\repeat\n";
+    std::fs::write(dir.join("slow.sty"), slow).expect("slow.sty");
+    let mut cfg = latex(&dir);
+    cfg.limits.seconds = 1;
+    let built = std::time::Instant::now();
+    let cold = analyze(&dir, &preamble("\\usepackage{slow}"), &cfg);
+    assert!(built.elapsed().as_secs() >= 1, "the build outlasts the limit, or this tests nothing");
+    assert!(!cold.stopped(), "{:?}", cold.limits);
+    let warm = analyze(&dir, &preamble("\\usepackage{slow}"), &cfg);
+    assert_eq!(served(&warm, "slow"), Some(true), "{:?}", warm.package_caches);
+}
+
 /// Intuition: a package that opens, tests and closes its own stream (TeX Live 2022's
 /// `\\IfFileExists` is `\\openin`+`\\ifeof`) reads only what it set itself. Another stream the
 /// document holds open does not key its cache, and the replay closes its stream as reading does.

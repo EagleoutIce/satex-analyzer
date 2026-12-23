@@ -521,19 +521,8 @@ fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     match old {
         Some(old) if old == bytes => Ok(()),
         Some(old) if std::str::from_utf8(&old).is_err() => Err(std::io::Error::other("not UTF-8: left as it is")),
-        _ => {
-            // Whole or not at all, so a build copying the project never reads half a file. A link's target is written.
-            let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-            let dir = path.parent().unwrap_or(path);
-            std::fs::create_dir_all(dir)?;
-            let tmp =
-                dir.join(format!(".{}.satex-save", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
-            std::fs::write(&tmp, bytes)?;
-            if let Ok(m) = std::fs::metadata(path) {
-                std::fs::set_permissions(&tmp, m.permissions())?;
-            }
-            std::fs::rename(&tmp, path)
-        }
+        // Whole or not at all, so a build copying the project never reads half a file.
+        _ => crate::util::write_atomic(path, &bytes),
     }
 }
 

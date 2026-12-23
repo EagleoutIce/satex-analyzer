@@ -82,14 +82,7 @@ type BlobList = Vec<((u64, String), Blob)>;
 
 fn save<T: Serialize>(path: &Path, value: &T) -> Result<(), DbError> {
     let raw = postcard::to_allocvec(value).map_err(|e| DbError::Corrupt(e.to_string()))?;
-    write_atomic(path, &zstd::bulk::compress(&raw, 19)?)
-}
-
-/// Writes `bytes` beside `path` and renames them into place, so a reader never sees half a file.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DbError> {
-    let tmp = path.with_extension("part");
-    std::fs::write(&tmp, bytes)?;
-    Ok(std::fs::rename(tmp, path)?)
+    Ok(crate::util::write_atomic(path, &zstd::bulk::compress(&raw, 19)?)?)
 }
 
 /// The shards and blobs of the `base` then the `local` layer of `dir`.
@@ -197,7 +190,7 @@ pub fn build_dir(dir: &Path, force: bool) -> Result<(Store, PathBuf), DbError> {
     let (shards, blobs) = load_layers(dir)?;
     let store = build(shards, &blobs, force)?;
     let out = dir.join("db.tlv");
-    write_atomic(&out, &store.encode())?;
+    crate::util::write_atomic(&out, &store.encode())?;
     Ok((store, out))
 }
 

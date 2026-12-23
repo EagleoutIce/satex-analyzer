@@ -26,7 +26,6 @@ analysis/machine/start.rs project
 analysis/observe.rs plugins
 analysis/probe.rs project
 analysis/roles.rs project
-caches/exports.rs queries
 engine/builtins.rs plugins
 engine/builtins.rs project
 engine/commands.rs analysis
@@ -67,7 +66,6 @@ engine/ucommands.rs analysis
 engine/umath.rs analysis
 lsp/handlers.rs cli
 lsp/mod.rs cli
-plugins/docs/texdoc.rs queries
 plugins/format/mod.rs cli
 plugins/format/mod.rs queries
 plugins/mod.rs linter

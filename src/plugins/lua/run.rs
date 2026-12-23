@@ -1574,7 +1574,7 @@ fn ini_version<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -
 
 /// `status.shell_escape`: what `\shellescape` gives (LuaTeX manual, "status").
 fn shell_escape<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
-    ret(lua, run.borrow().m.out.plugins.shell_escape().level())
+    ret(lua, run.borrow().m.shell_escape().level())
 }
 
 /// `status.filename`: the file TeX reads, named as kpathsea found it: a name relative to

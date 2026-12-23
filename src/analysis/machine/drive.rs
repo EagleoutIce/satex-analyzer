@@ -561,7 +561,7 @@ impl<'a> Machine<'a> {
             let (read, all) = if past { (0, 0) } else { (read, all) };
             let label = if past { format!("{label} · {} steps", compact_count(self.out.steps)) } else { label };
             let limit = self.cfg.limits.seconds;
-            let clock = (limit > 0).then(|| (self.started.elapsed().saturating_sub(self.out.caching).as_secs(), limit));
+            let clock = (limit > 0).then(|| (self.clocked().as_secs(), limit));
             // Lines read so far: the furthest line seen in every file.
             for f in &self.input {
                 if let Frame::File { mouth, .. } = f {

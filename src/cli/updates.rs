@@ -18,7 +18,7 @@ use crate::project::config::{Config, TemplatesConfig, UpdatesConfig};
 use crate::queries::query::{Record, identification};
 
 pub fn run(analysis: &Analysis, cfg: &Config) -> Result<Output, String> {
-    let dir = cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir).map(|d| d.join("updates"));
+    let dir = crate::caches::format::cache_dir(cfg).map(|d| d.join("updates"));
     let mut seen = BTreeSet::new();
     let mut rows = Vec::new();
     for load in &analysis.facts.loads {
@@ -108,8 +108,7 @@ fn release(name: &str, u: &UpdatesConfig, dir: Option<&Path>) -> Result<(Value, 
     if let Some(f) = file.filter(|_| !url.starts_with("file://")) {
         // a cache that cannot be written only asks again next time
         let entry = json!({ "url": url, "fetched": now, "record": record });
-        let _ = std::fs::create_dir_all(f.parent().unwrap_or(Path::new(".")))
-            .and_then(|()| std::fs::write(&f, entry.to_string()));
+        let _ = crate::util::write_atomic(&f, entry.to_string().as_bytes());
     }
     Ok((record, true))
 }
@@ -126,7 +125,7 @@ fn limits(u: &UpdatesConfig) -> TemplatesConfig {
 
 /// The body at `url`: a `file://` path is read, anything else needs `updates.fetch`.
 fn bytes(url: &str, u: &UpdatesConfig) -> Result<Vec<u8>, String> {
-    if let Some(p) = url.strip_prefix("file://") {
+    if let Some(p) = crate::util::url::from_file_url(url) {
         return std::fs::read(p).map_err(|e| format!("{url}: {e}"));
     }
     if !u.fetch {
@@ -137,8 +136,8 @@ fn bytes(url: &str, u: &UpdatesConfig) -> Result<Vec<u8>, String> {
 
 /// The files of a release: a `file://` folder, else a zip.
 fn files(url: &str, u: &UpdatesConfig) -> Result<Vec<(String, Vec<u8>)>, String> {
-    match url.strip_prefix("file://").map(Path::new).filter(|p| p.is_dir()) {
-        Some(dir) => crate::lsp::templates::folder(dir, &limits(u)),
+    match crate::util::url::from_file_url(url).filter(|p| p.is_dir()) {
+        Some(dir) => crate::lsp::templates::folder(&dir, &limits(u)),
         None => crate::lsp::templates::unzip(&bytes(url, u)?, &limits(u)),
     }
 }
@@ -195,7 +194,7 @@ fn changes(
     let ext = if kind == LoadKind::Class { "cls" } else { "sty" };
     let dir = dir.ok_or("no cache directory to unpack the release into")?;
     let newer = unpacked(name, &format!("{name}.{ext}"), record, &cfg.updates, dir)?;
-    let old = surface(&probe(name, kind, path.parent().unwrap_or(Path::new(".")), cfg), name);
+    let old = surface(&probe(name, kind, &crate::project::paths::dir_of(path), cfg), name);
     let new = surface(&probe(name, kind, &newer, cfg), name);
     let mut out = Record::new();
     let (mut internal, mut lists) = ([0; 3], [Vec::new(), Vec::new(), Vec::new()]);
