@@ -387,6 +387,7 @@ use crate::engine::tex::Span;
 offset_first!(
     (u32, Span),
     (u32, Span, bool),
+    (u32, Span, u32, u16),
     (u32, Align),
     (u32, u16),
     (u32, crate::engine::value::Scaled),
@@ -471,6 +472,7 @@ fn splice_text(
         page_drawn,
         breaks,
         lines,
+        lost,
     } = end;
     let per_char = spots.len() >= k && site.len() >= k && spots[..k] == at.at[..] && site[..k] == at.site[..];
     if !per_char || new.open != at.open || new.open_pages != at.open_pages {
@@ -504,7 +506,7 @@ fn splice_text(
         (offsets(&new.poses, &at.poses, poses, lens), "text poses"),
         (offsets(&new.backgrounds, &at.backgrounds, backgrounds, lens), "text backgrounds"),
         (offsets(&new.breaks, &at.breaks, breaks, lens), "text breaks"),
-        (offsets(&new.lines, &at.lines, lines, lens), "text lines"),
+        (offsets(&new.lines, &at.lines, lines, lens), "text lines"), (offsets(&new.lost, &at.lost, lost, lens), "text lost"),
         (offsets(&new.indents, &at.indents, indents, lens), "text indents"),
     ];
     lists.into_iter().find(|(ok, _)| !ok).map_or(Ok(by), |(_, what)| Err(what))

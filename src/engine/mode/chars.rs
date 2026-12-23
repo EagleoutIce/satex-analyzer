@@ -62,7 +62,33 @@ impl Machine<'_> {
         n
     }
 
-    /// A character with no metrics, or missing from its font: its box widens the list, but
+    /// The current font's metrics are known and lack `c`: TeX sets no node for it (tex.web § 1036
+    /// `char_warning`). Whether it does. Native fonts, math (which has its own check) and the
+    /// characters of unknown text are not decided here.
+    pub(crate) fn char_lacking(&mut self, c: u32) -> bool {
+        if self.mode.within(Modes::ANY_MATH) {
+            return false;
+        }
+        let Some(font) = self.current_font().filter(|&f| self.native_shaping(f).is_none()) else { return false };
+        let (metrics, ..) = self.char_font(font);
+        let absent = metrics.is_some_and(|m| !m.has_char(c));
+        // an unknown character may be one the font has: it stays a hole in the text
+        absent && !char::from_u32(c).is_some_and(crate::engine::tex::is_unknown_char)
+    }
+
+    /// tex.web §§ 1034-1036: a character the font lacks only adjusts the space factor. The word
+    /// before it ends at it, not at the right boundary (§ 1038: the lookahead found a character).
+    pub(super) fn missing_char(&mut self, c: u32) {
+        if let Some(n) = self.natural.as_mut().filter(|n| n.pending.is_some()) {
+            n.no_boundary = true;
+        }
+        self.end_word();
+        let Some(mut n) = *self.natural else { return };
+        n.space_factor = self.space_factor_after(c, n.space_factor);
+        *self.natural = Some(n);
+    }
+
+    /// A character with no metrics: its box widens the list, but
     /// it is still a character node for `\lastskip` and sets the space factor (tex.web § 1034).
     pub(super) fn unmetered_char(&mut self, c: u32) {
         self.end_word();

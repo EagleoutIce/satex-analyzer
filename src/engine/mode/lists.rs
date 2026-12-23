@@ -693,7 +693,7 @@ impl Machine<'_> {
         if !metrics.has_char(c) {
             return match char::from_u32(c).and_then(crate::engine::tex::unknown_number_chars) {
                 Some(chars) => self.unknown_number_char(c, &metrics, size, chars, count),
-                None => self.unmetered_char(c),
+                None => self.missing_char(c),
             };
         }
         // The list is changed in place: a copy of it is large.

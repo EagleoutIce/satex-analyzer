@@ -7,6 +7,11 @@ use satex::project::config::{Config, Load};
 
 /// The paragraphs satex says the document typesets, spaces collapsed.
 fn typeset_of(name: &str, source: &str) -> Vec<String> {
+    typeset_and_lint(name, source).0
+}
+
+/// [`typeset_of`] and the `(line, col)` of each `missing-character` finding.
+fn typeset_and_lint(name: &str, source: &str) -> (Vec<String>, Vec<(i64, i64)>) {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-audit-sv-{name}")));
     let path = dir.join("doc.tex");
     std::fs::write(&path, source).expect("the source");
@@ -15,9 +20,15 @@ fn typeset_of(name: &str, source: &str) -> Vec<String> {
     let mut rows = Vec::new();
     satex::queries::query::typeset_each(&analysis, &mut |r| rows.push(r));
     let text = |r: &satex::queries::query::Record| r["detail"].as_str().unwrap_or("").replace('·', "");
-    (rows.iter().filter(|r| r["kind"] == "paragraph"))
+    let paragraphs = (rows.iter().filter(|r| r["kind"] == "paragraph"))
         .map(|r| text(r).split_whitespace().collect::<Vec<_>>().join(" "))
-        .collect()
+        .collect();
+    let lost = satex::linter::lint(&analysis)
+        .iter()
+        .filter(|r| r["code"] == "missing-character")
+        .map(|r| (r["line"].as_i64().unwrap_or(0), r["col"].as_i64().unwrap_or(0)))
+        .collect();
+    (paragraphs, lost)
 }
 
 fn document(preamble: &str, body: &str) -> String {
@@ -81,4 +92,43 @@ fn an_empty_document_typesets_nothing() {
     assert_eq!(typeset_of("empty-body", &document("", "\\relax")), Vec::<String>::new());
     let boxed = typeset_of("empty-picture", &document("", "\\begin{picture}(1,1)\\end{picture}"));
     assert_eq!(boxed, ["▢ picture"]);
+}
+
+/// Intuition: a font that lacks a character sets nothing for it (tex.web § 1036: `char_warning`, no
+/// node), where satex widened the line and set the character as if it were there. Plain TeX reads the
+/// UTF-8 bytes of `Grüße` as 8-bit characters, and cmr10 has only 128 of them. pdftex with
+/// `\tracinglostchars=1` logs four `Missing character: There is no ^^c3 in font cmr10!` (the bytes
+/// C3 BC C3 9F) and the PDF text is `Gre ok`; satex printed `GrÃ¼Ãe ok` and said nothing. The finding
+/// stands at each of the four bytes.
+#[test]
+fn a_character_the_font_lacks_is_not_set_and_is_reported() {
+    let (text, lost) = typeset_and_lint("lost", "Gr\u{fc}\u{df}e ok\n\\bye\n");
+    assert_eq!(text, ["Gre ok"]);
+    assert_eq!(lost, [(1, 3), (1, 4), (1, 5), (1, 6)]);
+}
+
+/// Intuition: the same decision for `\char`. pdftex on `\char"C3 x\char"41` in cmr10 gives `xA` (one
+/// missing character logged). The lost character is no text and the ones after it still are.
+#[test]
+fn a_char_the_font_lacks_is_dropped() {
+    let (text, lost) = typeset_and_lint("lost-char", "\\char\"C3 x\\char\"41\n\\bye\n");
+    assert_eq!(text, ["xA"]);
+    assert_eq!(lost.len(), 1);
+}
+
+/// Intuition: the check follows the font in force, not the character. pdflatex with T1 sets `\char"C3`
+/// as `Ã` (no log entry), and with the default OT1 drops it (`x ab` for `\char"C3 x \textbf{a\char"C3 b}`,
+/// two missing characters, in cmr10 and cmbx10).
+#[test]
+fn a_font_that_has_the_character_sets_it() {
+    if !crate::support::installed() {
+        return;
+    }
+    let (text, lost) =
+        typeset_and_lint("lost-t1", &document("\\usepackage[T1]{fontenc}\n", "\\char\"C3 x \\textit{\\char\"C3}"));
+    assert_eq!(text, ["Ãx Ã"]);
+    assert!(lost.is_empty());
+    let (text, lost) = typeset_and_lint("lost-ot1", &document("", "\\char\"C3 x \\textbf{a\\char\"C3 b}"));
+    assert_eq!(text, ["x ab"]);
+    assert_eq!(lost.len(), 2);
 }

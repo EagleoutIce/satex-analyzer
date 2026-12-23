@@ -98,6 +98,7 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | C055 | [`metadata-after-class`](#metadata-after-class) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | DocumentMetadata after documentclass | 0.2.5 | — |
 | S036 | [`microtype-available`](#microtype-available) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | <span class="eng" title="only under pdftex, luatex">pdftex, luatex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | microtype not loaded | 0.1.0 | — |
 | C065 | [`missing-bibliography`](#missing-bibliography) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | citations without a bibliography | 0.2.5 | — |
+| C084 | [`missing-character`](#missing-character) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | character the font does not have | 0.2.11 | — |
 | C031 | [`missing-dependency`](#missing-dependency) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | package missing from the dependency file | 0.1.0 | — |
 | C047 | [`missing-end`](#missing-end) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | document has no end | 0.2.0 | — |
 | C009 | [`missing-graphic`](#missing-graphic) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | image missing for this output | 0.1.0 | — |
@@ -335,7 +336,7 @@ See [chktex 7](https://www.nongnu.org/chktex/), [The TeXbook, chapter 9](https:/
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### already-defined
 
@@ -367,7 +368,7 @@ There is nothing to fix in the document. Raising the limits in `satex.yaml` or n
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### assertion-proved
 
@@ -407,7 +408,7 @@ See [Assertions](#assertions).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### assumption-made
 
@@ -441,7 +442,7 @@ See [cleveref § 2](https://ctan.org/pkg/cleveref), [hyperref § 4](https://ctan
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### bibliography-entry-missing-field
 
@@ -515,7 +516,7 @@ See [latexmk § $bibtex_use](https://ctan.org/pkg/latexmk).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### build-command-placeholders
 
@@ -561,7 +562,7 @@ See [pdftex § -file-line-error](https://ctan.org/pkg/pdftex), [luatex § -synct
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### build-missing-custom-dependency
 
@@ -641,7 +642,7 @@ See [latexmk § CUSTOM DEPENDENCIES](https://ctan.org/pkg/latexmk).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### catcode-escapes-group
 
@@ -735,7 +736,7 @@ See [lmodern § Latin Modern](https://ctan.org/pkg/lm), [fntguide § 5](https://
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### conflicting-bibliography-fields
 
@@ -795,7 +796,7 @@ Fix by deleting the first definition, or by checking which one was meant.
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### dead-link
 
@@ -879,7 +880,7 @@ Fix by deleting the extra mark.
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### duplicate-bibliography-entry
 
@@ -941,7 +942,7 @@ See [xcolor § 2.5](https://ctan.org/pkg/xcolor).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### duplicate-label
 
@@ -989,7 +990,7 @@ See [chktex 11](https://www.nongnu.org/chktex/), [The TeXbook, chapter 18](https
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### environment-mismatch
 
@@ -1029,7 +1030,7 @@ See [The LaTeX Companion § 16.3](https://ctan.org/pkg/tlc3-examples).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### expected-load
 
@@ -1085,7 +1086,7 @@ See [interface3 § Naming functions and variables](https://ctan.org/pkg/l3kernel
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### expl3-signature-mismatch
 
@@ -1121,7 +1122,7 @@ See [interface3 § Naming functions and variables](https://ctan.org/pkg/l3kernel
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### figure-without-description
 
@@ -1153,7 +1154,7 @@ See [tex.web § 1275](https://github.com/TeX-Live/texlive-source/blob/a786ab9896
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### graphic-without-alt
 
@@ -1249,7 +1250,7 @@ See [btxdoc § The entries](https://ctan.org/pkg/bibtex), [biblatex §2.1](https
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### ignored-verbatim-tail
 
@@ -1312,7 +1313,7 @@ See [WCAG 2.2 § 1.4.1](https://www.w3.org/TR/WCAG22/).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### invalid-bibliography-field-value
 
@@ -1388,7 +1389,7 @@ See [WCAG 2.2 § 1.4.3](https://www.w3.org/TR/WCAG22/).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### malformed-bibliography-entry
 
@@ -1476,7 +1477,7 @@ See [chktex 40](https://www.nongnu.org/chktex/), [The TeXbook, chapter 18](https
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### math-script-braces
 
@@ -1514,7 +1515,7 @@ See [chktex 45](https://www.nongnu.org/chktex/), [chktex 46](https://www.nongnu.
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### math-still-open
 
@@ -1562,7 +1563,7 @@ See [microtype § 1](https://ctan.org/pkg/microtype), [pdftex § \pdfprotrudecha
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### missing-bibliography
 
@@ -1573,6 +1574,20 @@ See [microtype § 1](https://ctan.org/pkg/microtype), [pdftex § \pdfprotrudecha
 The document cites, but no `\bibliography`, `\addbibresource` or `thebibliography` says where the entries stand: every citation prints `?`, and BibTeX stops with `I found no \bibdata command`.
 
 The quick fix names the `.bib` files beside the main file: with biblatex `\addbibresource` in the preamble and `\printbibliography` at the end, else `\bibliographystyle{plain}` and `\bibliography` at the end.
+
+### missing-character
+
+<p class="badges"><code class="num" title="rule number">C084</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**character the font does not have**
+
+A character the current font has no glyph for is dropped: TeX sets nothing, adds no space and only writes `Missing character: There is no ^^c3 in font cmr10!` to the log, where `\tracinglostchars` asks for it ([tex.web § 1036](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20193)). The text then lacks the letter, as `Gre` for `Grüße` written in UTF-8 in plain TeX, whose 8-bit fonts read each byte of a UTF-8 character as a character of its own.
+
+The rule reads the font's TFM metrics: it reports a character only where the font is known and really lacks it, once for each place the document wrote it. Fonts satex has no metrics for, and the native fonts of XeTeX and LuaTeX, are not checked.
+
+Fix by choosing a font encoding or an input encoding that has the character (`\usepackage[T1]{fontenc}`, `\usepackage[utf8]{inputenc}`), or a font that has it.
+
+See [tex.web § 1036](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L20193).
 
 ### missing-dependency
 
@@ -1644,7 +1659,7 @@ See [chktex 2](https://www.nongnu.org/chktex/), [The TeXbook, chapter 14](https:
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### misspelled-magic-comment
 
@@ -1674,7 +1689,7 @@ The quick fix writes where it leads now. The new place may be a different page t
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### new-redefines
 
@@ -1720,7 +1735,7 @@ See [siunitx § 4.13](https://ctan.org/pkg/siunitx).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### open-at-end
 
@@ -1794,7 +1809,7 @@ See [tex.web § 889](https://github.com/TeX-Live/texlive-source/blob/a786ab98962
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### package-after-preamble
 
@@ -1866,7 +1881,7 @@ See [chktex 36](https://www.nongnu.org/chktex/), [chktex 37](https://www.nongnu.
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### pdf-string-drops
 
@@ -1989,7 +2004,7 @@ See [chktex 38](https://www.nongnu.org/chktex/).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### raised-error
 
@@ -2048,7 +2063,7 @@ See [biblatex §3.1.2.1](https://ctan.org/pkg/biblatex), [btxdoc § The entries]
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### reference-name-mismatch
 
@@ -2240,7 +2255,7 @@ See [latex-lab § latex-lab-math](https://ctan.org/pkg/latex-lab).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### tagging-incompatible-package
 
@@ -2276,7 +2291,7 @@ See [latex-lab § documentmetadata-support](https://ctan.org/pkg/latex-lab).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### tagging-unsupported-engine
 
@@ -2346,7 +2361,7 @@ Fix by saving the image without transparency and interlacing, on the color of th
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### unbalanced-brackets
 
@@ -2408,7 +2423,7 @@ See [btxdoc § 2.1](https://ctan.org/pkg/bibtex).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### undefined-bibliography-string
 
@@ -2588,7 +2603,7 @@ See [SI brochure § 5.4.1](https://www.bipm.org/en/publications/si-brochure), [s
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### unknown-bibliography-entry-type
 
@@ -2644,7 +2659,7 @@ Fix by correcting the code, or removing it if the rule was renamed or never exis
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### unnumbered-label
 
@@ -2716,7 +2731,7 @@ See [amsmath § 3.1](https://ctan.org/pkg/amsmath).
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### unresolved-file
 
@@ -2836,7 +2851,7 @@ See [chktex 20](https://www.nongnu.org/chktex/), [chktex 44](https://www.nongnu.
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (84 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (85 rules)</h3>
 
 ### utf8-read-as-bytes
 

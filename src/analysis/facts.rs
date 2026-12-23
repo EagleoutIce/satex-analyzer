@@ -499,6 +499,11 @@ pub struct Text {
     pub rules: Vec<(u32, Rule, Span, u32)>,
     /// Alignment parts (`\halign`, a `tabular`), `\hbox to` boxes and leaders in the line, as the characters before each.
     pub align: Vec<(u32, Align)>,
+    /// Characters the current font has no glyph for (tex.web § 1036): the characters before, where the
+    /// document wrote it, its code and the [`Spot::font_state`]. Nothing is set for them, so they have no
+    /// entry in [`Text::chars`].
+    #[serde(default)]
+    pub lost: Vec<(u32, Span, u32, u16)>,
     /// For a character set in math mode: its index and the math code
     /// (`\mathcode`: class, family and slot) it was set with, ascending.
     pub math: Vec<(u32, u16)>,

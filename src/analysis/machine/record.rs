@@ -78,10 +78,29 @@ impl<'a> Machine<'a> {
     /// Character `c` of the current font set at `span`. A space in the text is glue, so slot 32 of an 8-bit font, where one
     /// shows something, is the visible space.
     pub(crate) fn note_char(&mut self, c: u32, span: Span) {
+        if self.char_lacking(c) {
+            return self.note_lost(c, span);
+        }
         match char::from_u32(c) {
             Some(' ') if !crate::engine::source::reads_unicode() => self.note_text('\u{2423}', span),
             Some(c) => self.note_text(c, span),
             None => {}
+        }
+    }
+
+    /// A character the font lacks: no text, a fact where the document wrote it.
+    fn note_lost(&mut self, c: u32, span: Span) {
+        if self.output_active() || self.package().is_some() || self.reading_format() {
+            return;
+        }
+        self.text_broken = true;
+        // The character's own place, or the call that made it.
+        let site = if self.own_file(span.file) { span } else { self.call_site(span) };
+        let state = self.observed_font_state();
+        let text = &mut self.out.facts.text;
+        let here = text.at.len() as u32;
+        if text.lost.len() < self.cfg.limits.facts && !text.lost.iter().rev().take(4).any(|l| l.1 == site && l.2 == c) {
+            text.lost.push((here, site, c, state));
         }
     }
 

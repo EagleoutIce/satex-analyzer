@@ -883,3 +883,29 @@ fn a_value_minus_itself_is_zero() {
         ["rsix", "lin", "expr", "div", "round", "draw", "join", "same", "ovf"].iter().map(|n| arms(n)).collect();
     assert_eq!(got, ["10", "10", "10", "??", "??", "??", "??", "10", "??"]);
 }
+
+/// tex.web § 1038: the right boundary character only meets a word's last character where the word
+/// ends at a space, a box edge or the like. A character the font lacks is looked ahead like any
+/// character (§ 1036 drops it after the lookahead), so the word before it ends without the boundary.
+/// The font `kb` has `A` kerned by 1em against its boundary character and no `B`; `pdftex -ini`:
+/// `\wd0` is 20pt for `A` and for `AC`, and 10pt for `A\char66` (no boundary kern).
+#[test]
+fn a_missing_character_ends_the_word_before_it_without_the_boundary() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-missing-boundary"));
+    let pl = "(FAMILY KB)\n(DESIGNSIZE R 10.0)\n(FONTDIMEN (SLANT R 0.0) (SPACE R 0.5) (QUAD R 1.0))\n\
+(BOUNDARYCHAR O 27)\n(LIGTABLE (LABEL C A) (KRN O 27 R 1.0) (STOP))\n\
+(CHARACTER C A (CHARWD R 1.0) (CHARHT R 1.0))\n(CHARACTER C C (CHARWD R 1.0) (CHARHT R 1.0))\n";
+    std::fs::write(dir.join("kb.pl"), pl).expect("the property list");
+    let made = std::process::Command::new("pltotf").args(["kb.pl", "kb.tfm"]).current_dir(&dir).output();
+    assert!(made.is_ok_and(|o| o.status.success()), "pltotf makes the font");
+    for (word, width) in [("A", "20.0pt"), ("AC", "20.0pt"), ("A\\char66", "10.0pt"), ("A\\char66 C", "20.0pt")] {
+        let source = format!("{PRELUDE}\\font\\f=kb \\f\\setbox0\\hbox{{{word}}}\\edef\\R{{\\the\\wd0}}\n");
+        let path = dir.join("doc.tex");
+        std::fs::write(&path, &source).expect("the source");
+        let analysis = run(&source, Some(&path), Some(Engine::PdfTeX));
+        assert_eq!(body(&analysis, "R"), width, "{word}");
+    }
+}

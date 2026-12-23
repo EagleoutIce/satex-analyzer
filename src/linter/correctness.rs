@@ -204,6 +204,31 @@ Fix by saving the file in the encoding the document declares, or by declaring
         run: utf8_read_as_bytes,
     },
     Rule {
+        code: "missing-character",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Warning,
+        summary: "character the font does not have",
+        explanation: "\
+A character the current font has no glyph for is dropped: TeX sets nothing, adds no
+space and only writes `Missing character: There is no ^^c3 in font cmr10!` to
+the log, where `\\tracinglostchars` asks for it (tex.web § 1036).  The text then
+lacks the letter, as `Gre` for `Grüße` written in UTF-8 in plain TeX, whose
+8-bit fonts read each byte of a UTF-8 character as a character of its own.
+
+The rule reads the font's TFM metrics: it reports a character only where the
+font is known and really lacks it, once for each place the document wrote it.
+Fonts satex has no metrics for, and the native fonts of XeTeX and LuaTeX, are
+not checked.
+
+Fix by choosing a font encoding or an input encoding that has the character
+(`\\usepackage[T1]{fontenc}`, `\\usepackage[utf8]{inputenc}`), or a font that has it.",
+        references: &[Ref { source: Source::TeXWeb, at: "1036" }],
+        fixes: &[],
+        engines: &[],
+        run: missing_character,
+    },
+    Rule {
         code: "missing-end",
         since: "0.2.0",
         category: Category::Correctness,
@@ -865,6 +890,24 @@ fn open_at_end(report: &mut Report) {
         let (span, via) = crate::linter::shared::requested_at(analysis, report.text(), d.span);
         let message = via.map_or_else(|| d.message.clone(), |via| format!("reading {via}: {}", d.message));
         report.add(span, "", message, None);
+    }
+}
+
+fn missing_character(report: &mut Report) {
+    let analysis = report.analysis();
+    for &(_, span, code, state) in &analysis.facts.text.lost {
+        if !analysis.project_file(span.file) {
+            continue;
+        }
+        let state = analysis.font_states.get(usize::from(state)).filter(|_| state != 0);
+        let font = state.and_then(|s| analysis.fonts.get(&u32::from(s.font))).map_or("in force", |f| &f.name);
+        let shown = char::from_u32(code).filter(|c| !c.is_control());
+        let name = match code {
+            0..=255 => format!("^^{code:02x}"),
+            _ => format!("U+{code:04X}"),
+        };
+        let seen = shown.map_or(String::new(), |c| format!(" ({c})"));
+        report.add(span, "", format!("the font {font} has no character {name}{seen}: nothing is set"), None);
     }
 }
 
