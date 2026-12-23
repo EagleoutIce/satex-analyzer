@@ -46,7 +46,9 @@ fn program(source: &str) -> String {
     source.lines().next().and_then(|l| l.rsplit('=').next()).unwrap_or("").trim().to_string()
 }
 
-/// The first `! ` error line the real engine prints on `path`; `Err` when the engine is absent.
+/// The first `! ` error line the real engine prints on `path`; `Err` when the engine is absent or cannot run the
+/// file (no format: `I can't find the format file`). Such a run prints no error line either, and once read as the
+/// engine's verdict "no error" (CI's container, xetex without `xetex.fmt`).
 fn engine_error(program: &str, path: &PathBuf) -> Result<Option<String>, ()> {
     satex::project::paths::which(program).map_err(|_| ())?;
     let dir = crate::support::scratch_dir(
@@ -60,6 +62,11 @@ fn engine_error(program: &str, path: &PathBuf) -> Result<Option<String>, ()> {
         .output()
         .map_err(|_| ())?;
     let said = String::from_utf8_lossy(&out.stdout);
+    // the engine read the file when it wrote its log
+    if !dir.join(path.with_extension("log").file_name().unwrap()).is_file() {
+        eprintln!("{program} did not run {}: {}", path.display(), said.lines().take(3).collect::<Vec<_>>().join(" / "));
+        return Err(());
+    }
     Ok(said.lines().find_map(|l| l.strip_prefix("! ").map(str::to_string)))
 }
 
