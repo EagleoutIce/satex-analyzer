@@ -1598,7 +1598,8 @@ impl Engine {
     }
 
     /// [`Self::publish_lint`]. Trial documents (which package gives a missing name) take seconds: the names are marked
-    /// without them, and [`Self::search`] adds what they say. The page sends one answer per message: it has both at once.
+    /// without them, and [`Self::search`] adds what they say. A server of one thread (the page's, `satex gui`'s) sends one
+    /// answer per message: it has both at once.
     fn publish_run(
         &mut self,
         analysis: &Rc<Analysis>,
@@ -1606,7 +1607,7 @@ impl Engine {
         versions: &[(PathBuf, i32)],
         shift: Option<plugins::incremental::Shift>,
     ) {
-        if cfg!(target_os = "emscripten") {
+        if self.inbox.is_none() {
             return self.publish_lint(analysis, path, versions, shift);
         }
         let left = crate::linter::shared::left();

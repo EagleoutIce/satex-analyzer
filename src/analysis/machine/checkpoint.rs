@@ -1928,8 +1928,13 @@ impl<'a> Checkpoints<'a> {
         // states compare with the last run's where it may rejoin it, and its kept effects of the run
         // before (`limits.call_memo_carry`) mean what they meant. A rerun of the same text meets
         // nothing, and numbers as a run from the start does.
-        if self.meet {
-            m.out.graph.goes_on();
+        // Per file of the last run's, whether the build writes it.
+        let built: Vec<bool> = self.end.as_ref().map_or_else(Vec::new, |end| {
+            end.out.files.iter().map(|f| end.out.build_file(Path::new(&f.path))).collect()
+        });
+        let loose = |f: FileId| built.get(usize::from(f)).is_some_and(|b| *b);
+        if let Some(end) = self.end.as_ref().filter(|_| self.meet) {
+            m.out.graph.goes_on(&end.out.graph, loose);
         }
         let carry = self.memo_carry.take().filter(|_| !self.meet);
         let like_last = change.is_some() || !self.meet;
@@ -1975,8 +1980,6 @@ impl<'a> Checkpoints<'a> {
         // The most a rejoin can skip lies between the last run's states ahead.
         let worth = old.first().map_or(0, |c| skippable(&old, c.machine.out.steps)) >= self.least;
         if let Some(end) = self.end.as_ref().filter(|e| !self.meet && self.cfg.cache.rejoin && worth && read(e)) {
-            let files = &end.out.files;
-            let loose = |f: FileId| files.get(usize::from(f)).is_some_and(|f| end.out.build_file(Path::new(&f.path)));
             let (had, seeded) = (m.out.graph.len(), m.out.graph.seed(&end.out.graph, loose));
             self.seeded += u32::from(seeded.is_ok());
             numbered_alike = seeded.is_ok();

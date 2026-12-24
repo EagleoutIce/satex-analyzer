@@ -3094,7 +3094,8 @@ pub struct Machine<'a> {
     /// A paragraph just ended and no space followed yet: a `\penalty` of 10000 now keeps it with
     /// what comes next ([`crate::analysis::facts::Text::kept`]).
     pub(crate) par_kept: bool,
-    /// The spaces outside package code whose glue no material followed yet on its list.
+    /// The spaces outside package code whose glue no material followed yet on its list, the outer lists' first
+    /// ([`Machine::spaces_wait`]).
     pub(crate) open_spaces: Vec<Span>,
     /// The open space an `\unskip` took last: glue appended next is it put back,
     /// as LaTeX's `\sw@slant` does around an italic correction.

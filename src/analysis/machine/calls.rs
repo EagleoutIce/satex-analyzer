@@ -203,6 +203,9 @@ pub(crate) struct MemoStart {
     context: (Vec<crate::analysis::graph::ControlDep>, usize, Option<NodeId>),
     /// The call its own was made in.
     outer: Option<NodeId>,
+    /// How many calls were open, its own the last, and [`crate::analysis::graph::CallGraph::turn`] ([`Use::Call`]).
+    open: u32,
+    turn: u32,
     /// Where the document's call stands ([`Machine::call_site`]). A color use there is the replay's.
     place: Option<Span>,
     /// Where a register assigned for a macro is defined ([`Machine::file_call`]).
@@ -234,6 +237,10 @@ pub(crate) enum Use {
     /// A `\csname` formed a name from the user's text there, after this prefix
     /// ([`crate::analysis::observe::slot`]): an argument's token stands at the replay's.
     Slot(Span, Sym),
+    /// This name (`None`: the document) called that one, and whether its own text named it
+    /// ([`super::Analysis::observed`]). Last, in the log: one more than the calls open, where that was past the
+    /// innermost recording's call, else 0. In a kept effect: 1 where past its own, so that the caller is the replay's.
+    Call(Option<Sym>, Sym, bool, u32),
 }
 
 impl Use {
@@ -254,6 +261,7 @@ impl Use {
             Use::Definition((at, name, ..)) => (at, !name.0),
             Use::Type(at, _) => (at, u32::MAX),
             Use::Slot(at, prefix) => (at, !prefix.0 ^ 1),
+            Use::Call(by, name, ..) => (Span { line: by.map_or(0, |s| s.0), ..Span::default() }, name.0),
         };
         let h = (u64::from(at.line) << 32 | u64::from(at.col)) ^ u64::from(at.file) << 48 ^ u64::from(n);
         h.wrapping_mul(FIBONACCI)
@@ -473,6 +481,9 @@ pub(crate) struct Memo {
     /// The text each definition site the run met was left with: a replay gives the site's
     /// fact that text, as the run did ([`Machine::site_rerun`]).
     texts: Rc<[DefText]>,
+    /// Each name it defined, with all it was left calling, and those its own text names: a replay leaves it so.
+    #[serde(default)]
+    calling: Rc<[Calling]>,
     /// The environments its call was in ([`super::nest_id`]).
     nest: u32,
     /// The expl3 variables it passed in the user's files ([`crate::analysis::facts::Facts::vars`]):
@@ -518,6 +529,9 @@ pub(crate) struct Memo {
     #[serde(skip)]
     held: std::cell::Cell<crate::engine::env::Moment>,
 }
+
+/// A name, what it calls, and what its own text was seen to call ([`Memo::calling`]).
+type Calling = (Sym, Box<[Sym]>, Box<[Sym]>);
 
 /// The facts of a kept effect's expansion sites as last found, one per use: a fact names its
 /// site, so it is read again instead of looked up ([`Machine::met_fact`]). And [`Memo::wrote`],
@@ -895,6 +909,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
         && (&e.pinned, &e.carried_spans, &e.fixed) == (&n.pinned, &n.carried_spans, &n.fixed)
         && e.sites == n.sites
         && e.opens == n.opens
+        && e.calling == n.calling
         && e.texts.len() == n.texts.len()
         && e.texts.iter().zip(n.texts.iter()).all(|(a, b)| {
             a.0 == b.0
@@ -1755,6 +1770,8 @@ impl Machine<'_> {
                         mints: self.mints,
                         context: (self.cds.to_vec(), self.env.group_level(), self.within.last().map(|w| w.1)),
                         outer: self.within.iter().nth_back(1).map(|w| w.1),
+                        open: self.within.len() as u32,
+                        turn: self.out.calls.turn(),
                         place: Some(self.call_site(Span::default())).filter(|s| *s != Span::default()),
                         made_at: self.file_call.map_or(Span::default(), |c| c.1),
                         occ: (self.raise(), self.raised(), self.text_site, self.package()),
@@ -3778,6 +3795,28 @@ impl Machine<'_> {
             _ => None,
         });
         let texts = texts.collect();
+        let defined = |name| self.out.calls.anew_since(name, start.turn);
+        let calling = uses.iter().filter_map(|&(u, _)| match u {
+            Use::Definition((_, name, ..)) => Some((name, defined(name)?, self.out.observed.callees(name))),
+            _ => None,
+        });
+        let mut calling: Vec<Calling> = calling.collect();
+        calling.sort_unstable_by_key(|c| c.0);
+        calling.dedup_by_key(|c| c.0);
+        let past = |at: u32| (1..=start.open).contains(&at);
+        // One it defined, and called from outside its own call: which calls are a replay's is not known.
+        if uses.iter().any(|&(u, _)| matches!(u, Use::Call(Some(by), .., at) if past(at) && defined(by).is_some())) {
+            return None;
+        }
+        let uses: Rc<[(Use, u32)]> = match uses.iter().any(|(u, _)| matches!(u, Use::Call(.., 1..))) {
+            true => (uses.iter())
+                .map(|&(u, n)| match u {
+                    Use::Call(by, name, seen, at) => (Use::Call(by, name, seen, past(at).into()), n),
+                    u => (u, n),
+                })
+                .collect(),
+            false => uses,
+        };
         let reader = self.out.graph.reader;
         let calls = [start.context.2, start.outer];
         let edges = self.out.graph.calls.since(start.edges, reader, start.assignments, calls, start.made_at);
@@ -3790,7 +3829,7 @@ impl Machine<'_> {
         // What it met at a token a pinned read holds is met where that token stands.
         carried.extend(uses.iter().filter_map(|(u, _)| match *u {
             Use::Type(at, _) | Use::Slot(at, _) | Use::Expansion(at, ..) => held.has(&at).then_some(at),
-            Use::Definition(..) => None,
+            Use::Definition(..) | Use::Call(..) => None,
         }));
         carried.sort_unstable_by_key(|s| span_key(*s));
         carried.dedup();
@@ -3804,6 +3843,7 @@ impl Machine<'_> {
             breaks: crate::analysis::observe::breaks_since(self, start.breaks),
             told: (!said.is_empty() || !after.is_empty()).then(|| Rc::new(Told { said, after })),
             texts,
+            calling: calling.into(),
             nest: start.nest,
             uses,
             logged,
@@ -3901,14 +3941,20 @@ impl Machine<'_> {
         // Its uses at its arguments' tokens and in its environments are the replay's: so the records around it meet them.
         let nest = self.nest();
         let uses: Rc<[(Use, u32)]> = match moved.lines {
-            0 if nest == memo.nest => memo.uses.clone(),
+            0 if nest == memo.nest && !memo.uses.iter().any(|(u, _)| matches!(u, Use::Call(.., 1))) => {
+                memo.uses.clone()
+            }
             _ => (memo.uses.iter())
-                .map(|&(u, n)| match u {
-                    Use::Expansion(at, name, mode) => (Use::Expansion(moved.at(at), name, mode), n),
-                    Use::Type(at, ty) => (Use::Type(moved.at(at), ty), n),
-                    Use::Slot(at, p) => (Use::Slot(moved.at(at), p), n),
-                    // Found by `stands`.
-                    u => (u.under(memo.nest, nest).unwrap_or(u), n),
+                .map(|&(u, n)| {
+                    let here = match u {
+                        Use::Expansion(at, name, mode) => Use::Expansion(moved.at(at), name, mode),
+                        Use::Type(at, ty) => Use::Type(moved.at(at), ty),
+                        Use::Slot(at, p) => Use::Slot(moved.at(at), p),
+                        Use::Call(_, name, seen, 1) => self.callee(name, seen),
+                        // Found by `stands`.
+                        u => u.under(memo.nest, nest).unwrap_or(u),
+                    };
+                    (here, n)
                 })
                 .collect(),
         };
@@ -3929,10 +3975,25 @@ impl Machine<'_> {
                     }
                     continue;
                 }
+                Use::Call(by, name, seen, _) => {
+                    if let Some(by) = by {
+                        self.out.calls.add(by, name);
+                        if seen {
+                            self.out.observed.add(by, name);
+                        }
+                    }
+                    continue;
+                }
                 Use::Definition(..) => continue,
             };
             let Some(fact) = self.met_fact(&memo, i, at, name) else { continue };
             self.out.facts.expansions[fact].again(n, mode, &self.cds);
+        }
+        for (name, calls, seen) in memo.calling.iter() {
+            self.out.calls.define(*name, calls.iter().copied());
+            self.out.observed.clear(*name);
+            seen.iter().for_each(|&s| self.out.observed.add(*name, s));
+            self.out.graph.callees_forgotten();
         }
         self.note_uses(&uses);
         let place = self.file_call.map_or(Span::default(), |c| c.1);
@@ -4023,6 +4084,21 @@ impl Machine<'_> {
         }
     }
 
+    /// The innermost open call calls `name` ([`Use::Call`]).
+    pub(super) fn note_callee(&mut self, name: Sym) {
+        if self.env.memo_recording() && !self.unrecorded {
+            let seen = self.within.last().is_some_and(|w| self.out.observed.links(w.0, name));
+            self.note_use(self.callee(name, seen), 1);
+        }
+    }
+
+    /// The log's entry of [`Machine::note_callee`].
+    fn callee(&self, name: Sym, seen: bool) -> Use {
+        let (by, open) = (self.within.last().map(|w| w.0), self.within.len() as u32);
+        let own = self.call_recs.iter().rev().find_map(|r| r.memo.as_ref()).is_none_or(|m| open >= m.open);
+        Use::Call(by, name, seen, if own { 0 } else { open + 1 })
+    }
+
     /// A recorded run met `u` `n` times: adds to an entry of `u` that every open recording
     /// holds and no part ([`Self::uses_since`]), so a loop's log grows by its distinct sites.
     /// [`counted`] reads that alike: same sums, same first entries.
@@ -4031,7 +4107,7 @@ impl Machine<'_> {
             return;
         }
         let count = &mut self.memo_uses_count;
-        if count.1 != Some(u) {
+        if count.1 != Some(u) && !matches!(u, Use::Call(..)) {
             *count = (count.0 + 1, Some(u));
         }
         let (base, slot) = (self.memo_uses_base, &mut self.memo_use_recent[u.slot()]);
@@ -4158,7 +4234,7 @@ impl Machine<'_> {
                             Some(Use::Definition(site)) => self.definition_sites.get(&site).is_some(),
                             _ => false,
                         },
-                        Use::Type(..) | Use::Slot(..) => true,
+                        Use::Type(..) | Use::Slot(..) | Use::Call(..) => true,
                     })
             },
             &|| {

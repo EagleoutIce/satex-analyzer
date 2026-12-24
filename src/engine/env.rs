@@ -6520,6 +6520,7 @@ mod tests {
             graf: None,
             looks: Default::default(),
             direction: Some(0),
+            spaces: None,
         };
         let (before, after) = (nest(1), nest(2));
         env.push_group(GroupKind::Simple, Span::default());

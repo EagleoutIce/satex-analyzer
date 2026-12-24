@@ -795,7 +795,7 @@ impl Machine<'_> {
         self.par_inserted = None;
         if self.mode.meets(Modes::HORIZONTAL) {
             // § 816: the last glue goes, and glue before it only widens the last line's end
-            self.open_spaces.clear();
+            self.open_spaces.truncate(self.spaces_wait());
             self.taken_space = None;
             self.set_badness(None);
         }

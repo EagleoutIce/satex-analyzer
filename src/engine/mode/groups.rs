@@ -72,7 +72,11 @@ impl Machine<'_> {
             self.set_prevgraf(Value::Int(0));
             outer
         });
-        self.env.set_nest(Nest { graf, ..self.nest_here(code, true, part) });
+        self.env.set_nest(Nest {
+            graf,
+            spaces: Some(self.open_spaces.len() as u32),
+            ..self.nest_here(code, true, part)
+        });
         *self.material = 0;
         // tex.web § 1083: a box's horizontal list starts at 1000. A
         // vertical list's items are recorded for `\vsplit`.
@@ -112,6 +116,7 @@ impl Machine<'_> {
             graf: None,
             looks,
             direction: Some(0),
+            spaces: None,
         }
     }
 
@@ -261,10 +266,17 @@ impl Machine<'_> {
             }
             return;
         }
+        // The spaces of the lists around it go on waiting. The last glue of an `\hbox` stays in it.
+        let mut spaces = std::mem::take(&mut self.open_spaces);
+        let own = spaces.split_off(nest.spaces.map_or(spaces.len(), |n| spaces.len().min(n as usize)));
+        if self.mode.meets(Modes::RESTRICTED_HORIZONTAL) {
+            own.into_iter().for_each(|s| self.out.facts.kept_spaces.insert_mut(s, ()));
+        }
         // tex.web § 1085: a `\vbox` ends the paragraph still open in it.
         if self.mode.meets(Modes::HORIZONTAL) {
             self.end_graf();
         }
+        self.open_spaces = spaces;
         self.mode = nest.mode;
         self.list = nest.list;
         let material = std::mem::replace(&mut *self.material, nest.material);

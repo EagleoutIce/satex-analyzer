@@ -2799,7 +2799,10 @@ fn a_call_that_ends_in_letters_replays_its_work_and_sets_them_anew() {
         "\\def\\a#1{\\spin V\\relax A#1 w}",
     ] {
         let defs = format!("\\catcode`\\@=11 {defs}");
-        let (on, off) = memo_on_off(&spun(&defs, uses));
+        // each effect looked up: which are exact, not which are worth a look
+        let mut cfg = crate::support::config();
+        cfg.limits.call_memo_dry = 0;
+        let (on, off) = memo_on_off_with(&spun(&defs, uses), None, cfg);
         // two calls' work at least: 300 rounds of `\\spin`, more than ten tokens each
         assert!(on.call_memo[2] > 2 * 300 * 10, "{defs}: the later calls replay: {:?}", on.call_memo);
         assert_ne!(text_of(&off, "wide"), text_of(&off, "huge@"), "{defs}: the fonts differ");
@@ -3072,6 +3075,15 @@ fn memo_on_off(text: &str) -> (Analysis, Analysis) {
 /// [`memo_on_off`] of the file `path`, with the `fast` tier or without.
 fn memo_on_off_in(text: &str, path: Option<&std::path::Path>, fast: bool) -> (Analysis, Analysis) {
     let on = satex::project::config::Config { fast, ..crate::support::config() };
+    memo_on_off_with(text, path, on)
+}
+
+/// [`memo_on_off_in`] under the settings `on`.
+fn memo_on_off_with(
+    text: &str,
+    path: Option<&std::path::Path>,
+    on: satex::project::config::Config,
+) -> (Analysis, Analysis) {
     let mut off = on.clone();
     off.limits.call_memo_steps = 0;
     let run = |cfg| Machine::analyze(text, path, &crate::support::alone(cfg));
@@ -3943,38 +3955,49 @@ fn a_key_in_every_kind_of_line_takes_the_last_runs_rest() {
     let text = every_kind_of_line(OF);
     let dir = crate::support::tmp_root().join("incremental-every-kind");
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let main = dir.join("main.tex");
     let cfg = crate::support::config();
-    let mut wrong = Vec::new();
-    for (at, keys, meets) in edits {
-        // each place in a document just opened, as the edits before would move it
-        let mut checkpoints = Checkpoints::new(&cfg);
-        std::fs::write(&main, &text).unwrap();
-        let first = Machine::build(&mut checkpoints, &text, &main, &cfg, true);
-        let (_, kept) = satex::linter::lint_document_keeping(&first, None);
-        let mut linted = (first, kept);
-        let at = at.replace('@', &AT.to_string());
-        // `y^2` stands in every section
-        let from = text.find(&format!("Plain{AT} ")).unwrap() - 60;
-        let place = from + text[from..].find(&at).unwrap() + at.len();
-        for (n, key) in keys.into_iter().enumerate() {
-            let edited = format!("{}{key}{}", &text[..place], &text[place..]);
-            std::fs::write(&main, &edited).unwrap();
-            let run = Machine::build(&mut checkpoints, &edited, &main, &cfg, true);
-            let (met, (ran, all)) = (checkpoints.converged.clone(), checkpoints.ran);
-            let (found, kept) = satex::linter::lint_document_keeping(&run, Some((&linted.0, &linted.1)));
-            let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
-            let differs = first_difference(&said(&run), &said(&full));
-            if differs.is_some() || found != satex::linter::lint_document(&full) {
-                wrong.push(format!("{key:?} after {at:?}: not a fresh run's result, from {differs:?}"));
+    let check = |edits: &[(&str, [&str; 2], bool)], dir: std::path::PathBuf| {
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("main.tex");
+        let mut wrong = Vec::new();
+        for &(at, keys, meets) in edits {
+            // each place in a document just opened, as the edits before would move it
+            let mut checkpoints = Checkpoints::new(&cfg);
+            std::fs::write(&main, &text).unwrap();
+            let first = Machine::build(&mut checkpoints, &text, &main, &cfg, true);
+            let (_, kept) = satex::linter::lint_document_keeping(&first, None);
+            let mut linted = (first, kept);
+            let at = at.replace('@', &AT.to_string());
+            // `y^2` stands in every section
+            let from = text.find(&format!("Plain{AT} ")).unwrap() - 60;
+            let place = from + text[from..].find(&at).unwrap() + at.len();
+            for (n, key) in keys.into_iter().enumerate() {
+                let edited = format!("{}{key}{}", &text[..place], &text[place..]);
+                std::fs::write(&main, &edited).unwrap();
+                let run = Machine::build(&mut checkpoints, &edited, &main, &cfg, true);
+                let (met, (ran, all)) = (checkpoints.converged.clone(), checkpoints.ran);
+                let (found, kept) = satex::linter::lint_document_keeping(&run, Some((&linted.0, &linted.1)));
+                let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
+                let differs = first_difference(&said(&run), &said(&full));
+                if differs.is_some() || found != satex::linter::lint_document(&full) {
+                    wrong.push(format!("{key:?} after {at:?}: not a fresh run's result, from {differs:?}"));
+                }
+                if n == 1 && meets && (met.is_none() || ran * SHARE > all) {
+                    wrong.push(format!("{key:?} after {at:?}: met {met:?}, ran {ran} of {all} steps"));
+                }
+                linted = (run, kept);
             }
-            if n == 1 && meets && (met.is_none() || ran * SHARE > all) {
-                wrong.push(format!("{key:?} after {at:?}: met {met:?}, ran {ran} of {all} steps"));
-            }
-            linted = (run, kept);
         }
-    }
+        wrong
+    };
+    // a whole run each way per key: a few places at a time
+    const AT_ONCE: usize = 6;
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        let (check, dir) = (&check, &dir);
+        let some = edits.chunks(edits.len().div_ceil(AT_ONCE)).enumerate();
+        let run: Vec<_> = some.map(|(n, some)| s.spawn(move || check(some, dir.join(n.to_string())))).collect();
+        run.into_iter().flat_map(|t| t.join().expect("the places are checked")).collect()
+    });
     let _ = std::fs::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
@@ -4105,7 +4128,7 @@ fn the_first_key_in_a_new_place_runs_a_small_share() {
     }
     const OF: usize = 60;
     const SHARE: u64 = 8;
-    let text = every_kind_of_line(OF);
+    let mut text = every_kind_of_line(OF);
     let dir = crate::support::tmp_root().join("incremental-first-key");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -4114,7 +4137,7 @@ fn the_first_key_in_a_new_place_runs_a_small_share() {
     // as many states as a document some ten times as long has
     cfg.limits.checkpoint_steps /= 10;
     cfg.stream.enabled = true;
-    (cfg.stream.after_ms, cfg.stream.every_ms, cfg.stream.share_percent) = (0, 0, 100);
+    (cfg.stream.after_ms, cfg.stream.every_ms) = (0, 0);
     let mut checkpoints = Checkpoints::new(&cfg);
     std::fs::write(&main, &text).unwrap();
     Machine::build(&mut checkpoints, &text, &main, &cfg, true);
@@ -4125,6 +4148,7 @@ fn the_first_key_in_a_new_place_runs_a_small_share() {
     {
         wrong.push(format!("the last state copied {last} bytes, an early one {early}: {copies:?}"));
     }
+    // each key into the text the one before left
     for at in [55, 20, 40] {
         let edited = text.replacen(&format!("Plain{at} "), &format!("Plain{at}x "), 1);
         assert_ne!(edited, text);
@@ -4145,6 +4169,7 @@ fn the_first_key_in_a_new_place_runs_a_small_share() {
                 prefixes.get()
             ));
         }
+        text = edited;
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

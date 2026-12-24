@@ -623,8 +623,15 @@ impl Machine<'_> {
 
     /// Material follows the open spaces' glue: they show.
     pub(super) fn spaces_followed(&mut self) {
-        let spans = std::mem::take(&mut self.open_spaces);
-        spans.into_iter().for_each(|s| self.out.facts.kept_spaces.insert_mut(s, ()));
+        let from = self.spaces_wait();
+        self.open_spaces.drain(from..).for_each(|s| self.out.facts.kept_spaces.insert_mut(s, ()));
         self.taken_space = None;
+    }
+
+    /// Where this list's own begin among the open spaces: those before are of the lists around its box.
+    pub(super) fn spaces_wait(&self) -> usize {
+        let open = self.open_spaces.len();
+        let outer = (open > 0).then(|| self.env.nests().rev().find_map(|n| n?.spaces)).flatten();
+        outer.map_or(0, |n| open.min(n as usize))
     }
 }

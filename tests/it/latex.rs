@@ -4301,7 +4301,8 @@ fn heavy_lines_after_a_cut_take_less_each() {
     let budget = 100_000;
     let steps = |lines: usize| {
         let mut cfg = crate::support::config();
-        (cfg.limits.line_steps, cfg.limits.text_line_steps) = (budget, budget);
+        // the text's budget alone: `\begin{document}` may take more
+        cfg.limits.text_line_steps = budget;
         let text = heavy.repeat(lines);
         let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{text}\\end{{document}}\n");
         let a = satex::analysis::machine::Machine::analyze(&source, None, &cfg);

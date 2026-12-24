@@ -68,6 +68,7 @@ impl Machine<'_> {
             self.out.calls.add(caller, sym);
         }
         self.observe_call(sym, span);
+        self.note_callee(sym);
         (node, defs.first().copied())
     }
 

@@ -848,8 +848,12 @@ impl DependencyGraph {
     }
 
     /// An edited text's run goes on from this state of the last run, whose later states number every
-    /// vertex here alike ([`DependencyGraph::holds`]).
-    pub(crate) fn goes_on(&mut self) {
+    /// vertex here alike ([`DependencyGraph::holds`]), up to its `end`: where the edit before made vertices of
+    /// its own there, they keep their numbers ([`DependencyGraph::seed`]).
+    pub(crate) fn goes_on(&mut self, end: &Self, loose: impl Fn(FileId) -> bool) {
+        if self.seed.is_none() || self.seed(end, loose).is_ok() {
+            return;
+        }
         let n = self.vertices.len() as u32;
         if let Some(seed) = &mut self.seed {
             seed.hi = n;
@@ -1442,10 +1446,12 @@ pub struct CallGraph {
     changed: crate::fixed::Chunked<u32>,
     #[serde(with = "crate::fixed::flat")]
     anew: crate::fixed::Chunked<Vec<u32>>,
-    /// Per node, how often its calls were forgotten ([`CallGraph::clear`]); past the end never. Not compared: it
-    /// tells a name defined again to what it was from one left alone ([`CallGraph::spliced`]).
+    /// Per node, the [`CallGraph::turn`] its calls were last forgotten at ([`CallGraph::clear`]); 0 and past the end
+    /// never. Not compared: it tells a name defined again to what it was from one left alone ([`CallGraph::spliced`]).
     #[serde(with = "crate::fixed::flat")]
     cleared: crate::fixed::Chunked<u32>,
+    /// How often a name's calls were forgotten.
+    turn: u32,
     /// While a package cache is captured: each distinct `node` and `add` since the last
     /// `clear` of its name, and every `clear`, in order.
     log: Option<(crate::fixed::LookupSet<CallEvent>, Vec<CallEvent>)>,
@@ -1586,10 +1592,30 @@ impl CallGraph {
             if !self.calls(i).is_empty() {
                 self.calls_mut(i).clear();
             }
+            self.turn += 1;
             self.cleared.resize(i + 1, 0);
-            self.cleared[i] = self.cleared[i].wrapping_add(1);
+            self.cleared[i] = self.turn;
         }
         self.note(CallEvent::Clear(s));
+    }
+
+    pub(crate) fn turn(&self) -> u32 {
+        self.turn
+    }
+
+    /// What `s` calls, where its calls were forgotten after `turn`.
+    pub(crate) fn anew_since(&self, s: Sym, turn: u32) -> Option<Box<[Sym]>> {
+        let i = self.get(s).filter(|&i| self.cleared.get(i).is_some_and(|&at| at > turn))?;
+        Some(self.called_by(i))
+    }
+
+    /// The names `s` calls.
+    pub(crate) fn callees(&self, s: Sym) -> Box<[Sym]> {
+        self.get(s).map_or_else(Default::default, |i| self.called_by(i))
+    }
+
+    fn called_by(&self, i: usize) -> Box<[Sym]> {
+        self.calls(i).iter().map(|&j| self.name(j as usize)).collect()
     }
 
     /// `s` was defined anew: it calls `callees` and nothing else.
@@ -1628,8 +1654,12 @@ impl CallGraph {
     }
 
     /// Whether `from` calls `to` already and no log waits for the edge.
-    pub fn has(&mut self, from: Sym, to: Sym) -> bool {
-        self.log.is_none() && self.get(from).zip(self.get(to)).is_some_and(|(a, b)| self.calls(a).contains(&(b as u32)))
+    pub fn has(&self, from: Sym, to: Sym) -> bool {
+        self.log.is_none() && self.links(from, to)
+    }
+
+    pub(crate) fn links(&self, from: Sym, to: Sym) -> bool {
+        self.get(from).zip(self.get(to)).is_some_and(|(a, b)| self.calls(a).contains(&(b as u32)))
     }
 
     pub fn add(&mut self, from: Sym, to: Sym) {
@@ -1652,41 +1682,38 @@ impl CallGraph {
     /// or grown, so the first `at.len()` names are `at`'s. A name the run cleared has the calls it left it,
     /// whatever it called before. `None` where the run added to a name whose calls `new` and `at` hold otherwise.
     pub fn spliced(&self, new: &CallGraph, at: &CallGraph) -> Option<CallGraph> {
-        if new == at {
+        if new == at && new.turn == at.turn {
             return Some(self.clone());
         }
         let n = at.len();
         if self.len() < n || !self.names().take(n).eq(at.names()) {
             return None;
         }
-        let calls = |g: &CallGraph, i: usize| -> Vec<Sym> { g.calls(i).iter().map(|&j| g.name(j as usize)).collect() };
-        let of = |g: &CallGraph, s: Sym| g.get(s).map_or_else(Vec::new, |i| calls(g, i));
         let mut out = new.clone();
         let log = out.log.take();
         // The names the run made, in the order it made them.
         for s in self.names().skip(n) {
             out.node(s);
         }
-        let clears = |g: &CallGraph, i: usize| g.cleared.get(i).copied().unwrap_or(0);
         for (i, s) in self.names().enumerate() {
-            let before = if i < n { clears(at, i) } else { 0 };
-            let cleared = clears(self, i).wrapping_sub(before);
-            if i < n && cleared == 0 && self.calls(i) == at.calls(i) {
+            let cleared = self.cleared.get(i).and_then(|t| t.checked_sub(at.turn)).filter(|&t| t > 0);
+            if i < n && cleared.is_none() && self.calls(i) == at.calls(i) {
                 continue;
             }
-            if cleared == 0 && of(new, s) != of(at, s) {
+            if cleared.is_none() && new.callees(s) != at.callees(s) {
                 return None;
             }
-            let to: Vec<u32> = calls(self, i).into_iter().map(|t| out.node(t) as u32).collect();
+            let to: Vec<u32> = self.called_by(i).iter().map(|&t| out.node(t) as u32).collect();
             let a = out.node(s);
             if out.calls(a) != to {
                 *out.calls_mut(a) = to;
             }
-            if cleared > 0 {
+            if let Some(after) = cleared {
                 out.cleared.resize(a + 1, 0);
-                out.cleared[a] = out.cleared[a].wrapping_add(cleared);
+                out.cleared[a] = new.turn + after;
             }
         }
+        out.turn = new.turn + (self.turn - at.turn);
         out.log = log;
         Some(out)
     }
@@ -2081,6 +2108,26 @@ mod seeded {
         assert_eq!(call(&mut g, 7, 3, 5), x);
         assert_eq!(call(&mut g, 7, 4, 5), y, "numbered as the last run did");
         assert_eq!(g.made(), 2);
+    }
+
+    /// Intuition: edits are typed one after another, each run from an earlier state of the run before, whose vertices it
+    /// numbers alike. Bug pinned: the first edit's own vertices were not among them, so the second edit gave their
+    /// numbers to others, met no state of the last run and ran to the document's end.
+    #[test]
+    fn an_edits_run_numbers_what_the_edit_before_made() {
+        let mut first = DependencyGraph::default();
+        let (x, y) = (call(&mut first, 1, 1, 5), call(&mut first, 1, 9, 5));
+        let mut state = DependencyGraph::default();
+        assert!(state.seed(&first, |_| false).is_ok());
+        let mut end = state.clone();
+        assert_eq!(call(&mut end, 1, 1, 5), x);
+        let own = call(&mut end, 1, 2, 5);
+        assert_eq!(call(&mut end, 1, 9, 5), y);
+        let mut next = state;
+        next.goes_on(&end, |_| false);
+        assert_eq!(call(&mut next, 1, 4, 5), NodeId::at(3), "a new one comes after them");
+        assert_eq!(call(&mut next, 1, 2, 5), own);
+        assert!(next.holds(&end));
     }
 
     /// An unmade vertex that moves to a new site leaves its old site to the made one there.

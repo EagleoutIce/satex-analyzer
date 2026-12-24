@@ -365,7 +365,8 @@ impl Machine<'_> {
             self.count_shrink(-1);
         }
         if removed == Removed::Glue {
-            self.taken_space = self.open_spaces.pop();
+            let own = self.open_spaces.len() > self.spaces_wait();
+            self.taken_space = own.then(|| self.open_spaces.pop()).flatten();
         }
         self.end_word();
         let Some(mut n) = *self.natural else { return };

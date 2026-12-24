@@ -172,6 +172,10 @@ pub struct Nest {
     /// The direction of the box the group makes (LuaTeX), `None` where it is not known.
     #[serde(default)]
     pub direction: Option<i64>,
+    /// How many spaces waited for material on the enclosing lists ([`crate::analysis::machine::Machine::spaces_wait`]),
+    /// where the group opened a list of its own.
+    #[serde(default)]
+    pub spaces: Option<u32>,
 }
 
 /// A count of looks at the list's size, and of all at the list ([`crate::analysis::machine::Machine::list_looks`]), not part of what the group saved: any two compare equal.
@@ -239,6 +243,7 @@ impl Nest {
             from: self.from.min(other.from),
             carried: self.carried.min(other.carried),
             literals: self.literals.min(other.literals),
+            spaces: self.spaces.zip(other.spaces).map(|(a, b)| a.min(b)),
             writes: self.writes.min(other.writes),
             conds: self.conds.min(other.conds),
             graf: self.graf.zip(other.graf).map(|(a, b)| a.join(&b)),

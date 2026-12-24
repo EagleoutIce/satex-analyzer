@@ -55,9 +55,10 @@ pub(super) struct Streaming(
 /// The file edited since the last run, its first and last changed line.
 pub(super) type Edited = (std::path::PathBuf, u32, u32);
 
-/// A prefix costs as much as all before it, so a resumed run hands on none before it made this share of its steps
-/// itself: what stands before is the last run's, whose findings show. An error on an edited line does not wait.
-const NEW: u64 = 8;
+/// A prefix costs as much as all before it: what a step of the run costs, in steps a prefix concludes. A resumed run
+/// hands on none before its own steps bring its prefix within `stream.share_percent`: what stands before is the last
+/// run's, whose findings show. An error on an edited line does not wait.
+const CONCLUDED: u64 = 128;
 
 impl Analysis {
     /// Whether this is a prefix of a run that goes on.
@@ -111,8 +112,10 @@ impl Machine<'_> {
     pub(super) fn prefix_due(&mut self) -> bool {
         // Until it is due the clock is read as often as the budgets read it, not at every command.
         let steps = self.out.steps;
+        let share = u64::from(self.cfg.stream.share_percent.clamp(1, 100));
         let waits = |s: &&mut Box<Streaming>| {
-            steps.wrapping_sub(s.4) >= super::CHECK_INTERVAL && steps.saturating_sub(s.5).saturating_mul(NEW) >= steps
+            let own = steps.saturating_sub(s.5).saturating_mul(CONCLUDED * share);
+            steps.wrapping_sub(s.4) >= super::CHECK_INTERVAL && own >= steps.saturating_mul(100 - share)
         };
         let Some(stream) = self.checkpoints.stream.as_mut().filter(waits) else { return false };
         if Instant::now() < stream.2 {

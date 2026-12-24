@@ -275,7 +275,8 @@ fn gui_runs_the_shown_document_first_and_no_other_unasked() {
 fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
     let text = |extra: &str, body: &str| {
         format!(
-            "\\documentclass{{article}}\n\\def\\quokka#1{{#1}}{extra}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+            // no format gives these characters their meaning
+            "\\catcode`\\{{=1 \\catcode`\\}}=2 \\catcode`\\#=6 \\documentclass{{article}}\n\\def\\quokka#1{{#1}}{extra}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
         )
     };
     let first = text("", "x");

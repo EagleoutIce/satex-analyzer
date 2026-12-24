@@ -9270,16 +9270,18 @@ fn closing_an_unsaved_buffer_reads_the_file_from_disk_again() {
         "textDocument/didChange",
         json!({ "textDocument": { "uri": chap, "version": 2 }, "contentChanges": [{ "text": "\\def\\foo{}\n" }] }),
     );
-    let main_of = |server: &mut Server| loop {
+    // the trials of the run before may publish it once more, for the text before
+    let main_until = |server: &mut Server, wanted: bool| loop {
         let p = server.published();
-        if p["params"]["uri"] == uri {
-            return p;
+        if p["params"]["uri"] == uri && undefined(&p) == wanted {
+            return;
         }
     };
-    assert!(!undefined(&main_of(&mut server)), "the unsaved buffer defines \\foo");
+    // the unsaved buffer defines `\foo`
+    main_until(&mut server, false);
     server.notify("textDocument/didClose", json!({ "textDocument": { "uri": chap } }));
-    let after = main_of(&mut server);
-    assert!(undefined(&after), "the disk's chap.tex defines nothing: {after}");
+    // the disk's chap.tex defines nothing
+    main_until(&mut server, true);
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }
