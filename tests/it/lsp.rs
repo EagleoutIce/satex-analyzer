@@ -83,7 +83,8 @@ impl Server {
     /// `\usepackage`/`\documentclass` goto-definition needs the real kernel and search.
     fn start_with(cache: &std::path::Path, cwd: &std::path::Path, args: &[&str]) -> Server {
         let mut command = crate::support::satex();
-        command.args(["lsp"]).args(args).current_dir(cwd).env("SATEX_CACHE", cache);
+        // what a list holds is asked here, not how soon: a loaded machine would get the short one (`lsp.answer_ms`)
+        command.args(["lsp", "--set", "lsp.answer_ms=0"]).args(args).current_dir(cwd).env("SATEX_CACHE", cache);
         Server::spawn(command)
     }
 
@@ -3797,6 +3798,50 @@ fn completion_answers_while_a_run_goes_on() {
         assert!(labels(&items).contains(&wanted), "{wanted}: {:?}", labels(&items));
     }
     server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Intuition: a list that comes late is worth nothing, so a completion never waits for the engine past
+/// `lsp.answer_ms`, whatever holds it. Here all of it does: an empty cache means a kernel to build, no name index and no
+/// run. The text's own names answer meanwhile, and the list says it is not all. Bug pinned: the first questions after a
+/// document opened waited up to 33 s for the kernel.
+#[test]
+fn a_completion_never_waits_for_a_cold_start() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\begin{document}\n\\section{One}\\label{sec:one}\n\\sec\n\\ref{sec\n\\ref{sec:two}\n\\end{document}\n";
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-cold-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let wait = Duration::from_millis(satex::project::config::LspConfig::default().answer_ms);
+    let set = ["--set", "limits.seconds=0", "--set", &format!("lsp.answer_ms={}", wait.as_millis())];
+    let mut server = Server::start_with(&dir.join(".cache"), &dir, &set);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    let uri = fixture_uri(&dir.join("main.tex"));
+    server.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
+    );
+    for (line, wanted) in [(3u32, "section"), (4, "sec:two"), (3, "section")] {
+        let character = text.lines().nth(line as usize).unwrap().len();
+        let start = std::time::Instant::now();
+        let id = server.request(
+            "textDocument/completion",
+            json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character } }),
+        );
+        let list = server.response(id)["result"].clone();
+        let took = start.elapsed();
+        assert!(took < crate::support::under_load(Duration::from_secs(1)), "{wanted}: {took:?}");
+        assert_eq!(list["isIncomplete"], true, "{wanted}: the rest is still to come");
+        let items = completion_items(&list);
+        assert!(labels(&items).contains(&wanted), "{wanted}: {:?}", labels(&items));
+    }
+    // the kernel is still being built: the server ends with it
+    drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -7628,6 +7628,16 @@
           ],
           "x-example": "`0`: a laptop on battery computes a hover only when asked for it"
         },
+        "answer_ms": {
+          "default": 600,
+          "description": "how long a completion waits at most. Then it lists what is known so far, and the next key asks again. 0 always waits for the full list",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`200`: a list opens within 200 ms, even while the kernel is still being built"
+        },
         "client_check_ms": {
           "default": 2000,
           "description": "how often the server checks that its editor still runs, and exits when it is gone. 0 never checks",

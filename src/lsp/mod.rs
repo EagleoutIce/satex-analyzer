@@ -24,6 +24,7 @@ pub use disk::Configure;
 pub use handlers::{completion, insertion};
 pub mod knowledge;
 mod labels;
+mod offers;
 pub(crate) mod plugins;
 pub mod registry;
 mod search;
@@ -96,6 +97,8 @@ struct Kept {
     /// Texts opened or changed, counted as they arrive and as the engine takes them. A run that started with fewer
     /// taken is stale.
     edits: std::sync::atomic::AtomicU64,
+    /// What a completion lists where the engine does not answer in time.
+    offers: std::sync::Mutex<offers::Offers>,
 }
 
 impl std::ops::Deref for Kept {
@@ -365,6 +368,9 @@ fn main_loop(
                         // action) must not block the requests behind it.
                         let (handed, reached) = crossbeam_channel::bounded::<()>(1);
                         let (engine, out) = (engine_tx.clone(), client.out.clone());
+                        let within = Duration::from_millis(setup.lsp.answer_ms);
+                        let offers = (req.method == "textDocument/completion" && !within.is_zero())
+                            .then(|| (hovers.clone(), asked_text(&req, &texts)));
                         std::thread::spawn(move || {
                             let mut handed = Some(handed);
                             let mut send = |m| {
@@ -372,7 +378,10 @@ fn main_loop(
                                 handed.take().map(|h| h.send(()));
                                 sent
                             };
-                            let response = respond(&mut send, req);
+                            let response = match offers {
+                                Some((hovers, text)) => offered(&mut send, req, within, &hovers, &text),
+                                None => respond(&mut send, req),
+                            };
                             let _ = out.send(Message::Response(with_cards(response, cards)).into());
                         });
                         // The request reaches the engine before the next edit does: it is of the text it saw.
@@ -699,6 +708,29 @@ fn respond(send: Send<'_>, req: Request) -> Response {
     }
 }
 
+/// The text of the document `req` asks about, empty when it is not open.
+fn asked_text(req: &Request, texts: &HashMap<Uri, String>) -> String {
+    let uri = req.params.pointer("/textDocument/uri").and_then(Json::as_str).and_then(|u| u.parse::<Uri>().ok());
+    uri.and_then(|uri| texts.get(&uri).cloned()).unwrap_or_default()
+}
+
+/// A completion's answer: the engine's if it comes `within`, else what is known without it ([`offers`]). No lock,
+/// cache or build the engine waits for holds it longer.
+fn offered(send: Send<'_>, req: Request, within: Duration, hovers: &Hovers, text: &str) -> Response {
+    let p: CompletionParams = match serde_json::from_value(req.params.clone()) {
+        Ok(p) => p,
+        Err(_) => return respond(send, req),
+    };
+    let (uri, at) = (p.text_document_position.text_document.uri, p.text_document_position.position);
+    let until = std::time::Instant::now() + within;
+    let (reply, answer) = crossbeam_channel::bounded(1);
+    send(EngineMsg::Completion(uri.clone(), at, Some(until), reply));
+    match answer.recv_deadline(until) {
+        Ok(list) => Response::new_ok(req.id, list),
+        Err(_) => Response::new_ok(req.id, crate::util::lock(&hovers.offers).known(&uri, text, at)),
+    }
+}
+
 /// Hands one message to the engine: a channel to its thread, or the engine itself.
 type Send<'a> = &'a mut dyn FnMut(EngineMsg) -> bool;
 
@@ -791,7 +823,7 @@ fn dispatch(engine_tx: Send<'_>, req: Request) -> Result<Json, Failure> {
         }),
         "textDocument/completion" => call(engine_tx, params, |p: CompletionParams, r| {
             let q = p.text_document_position;
-            EngineMsg::Completion(q.text_document.uri, q.position, r)
+            EngineMsg::Completion(q.text_document.uri, q.position, None, r)
         }),
         "completionItem/resolve" => {
             call(engine_tx, params, |item: lsp_types::CompletionItem, r| EngineMsg::Resolve(Box::new(item), r))
@@ -989,7 +1021,8 @@ enum EngineMsg {
     Hover(Uri, Position, Sender<Option<Hover>>),
     Definition(Uri, Position, Sender<Option<lsp_types::GotoDefinitionResponse>>),
     References(Uri, Position, bool, Sender<Option<Vec<Location>>>),
-    Completion(Uri, Position, Sender<lsp_types::CompletionResponse>),
+    /// Until when its asker waits, if not for ever ([`offered`]).
+    Completion(Uri, Position, Option<std::time::Instant>, Sender<lsp_types::CompletionResponse>),
     /// A completion item's documentation, asked once it is selected.
     Resolve(Box<lsp_types::CompletionItem>, Sender<lsp_types::CompletionItem>),
     SignatureHelp(Uri, Position, Sender<Option<lsp_types::SignatureHelp>>),
@@ -1576,6 +1609,24 @@ impl Engine {
         if self.named.insert(root.map(Path::to_path_buf).unwrap_or_default(), hash.finish()) != Some(hash.finish()) {
             let params = serde_json::json!({ "file": root, "records": records });
             let _ = self.outbox.send(Notification::new(NAMES.into(), params));
+        }
+    }
+
+    /// The names in force in `analysis`, for the completions that do not wait ([`offers`]): of the documents it answers
+    /// for, or of every document where none does (the installation's). The page keeps its own ([`Self::send_names`]).
+    fn keep_names(&self, analysis: &Analysis) {
+        if self.inbox.is_none() || analysis.stopped() {
+            return;
+        }
+        let runs = |d: &Doc| d.analysis.as_ref().is_some_and(|a| std::ptr::eq(&**a, analysis));
+        let of: Vec<Uri> = self.docs.iter().filter(|(_, d)| runs(d)).map(|(uri, _)| uri.clone()).collect();
+        let mut names = crate::queries::query::scope_names(analysis);
+        names.retain(|n| n.chars().all(|c| c.is_alphabetic() || c == '@'));
+        let names = std::sync::Arc::new(names);
+        let mut offers = crate::util::lock(&self.hovers.offers);
+        match of.is_empty() {
+            true => offers.named(None, names),
+            false => of.into_iter().for_each(|uri| offers.named(Some(uri), names.clone())),
         }
     }
 
@@ -2362,6 +2413,7 @@ impl Engine {
                 engine.actions.values().for_each(|fixes| drop(fixes.actions()));
                 crate::queries::query::probe_common(&analysis);
                 engine.send_names(&analysis, Some(analysis.main_path()));
+                engine.keep_names(&analysis);
             });
         });
         if done.is_none() {
@@ -2530,7 +2582,7 @@ impl Engine {
         self.heard = Some(std::time::Instant::now());
         if let EngineMsg::CodeAction(uri, at, _)
         | EngineMsg::Highlight(uri, at, _)
-        | EngineMsg::Completion(uri, at, _)
+        | EngineMsg::Completion(uri, at, ..)
         | EngineMsg::SignatureHelp(uri, at, _) = &msg
         {
             self.caret = Some((uri.clone(), at.line + 1));
@@ -2546,6 +2598,7 @@ impl Engine {
                 if self.blank.is_none() {
                     let blank = Rc::new(Machine::analyze("", None, self.cfg));
                     self.send_names(&blank, None);
+                    self.keep_names(&blank);
                     self.blank = Some(blank);
                 }
                 self.docs.insert(uri.clone(), Doc { text, version, path, analysis: None, analyzed: None, shift: None });
@@ -2575,6 +2628,7 @@ impl Engine {
                     }]);
                 }
                 self.edited.remove(&uri);
+                crate::util::lock(&self.hovers.offers).close(&uri);
                 self.store_hovers(&uri);
                 self.stores.remove(&uri);
                 let closed = self.docs.remove(&uri).map(|d| d.path);
@@ -2854,7 +2908,9 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             });
             let _ = reply.send(result.flatten());
         }
-        EngineMsg::Completion(uri, pos, reply) => {
+        // its asker has gone on with what is known: those behind it wait for nothing
+        EngineMsg::Completion(_, _, Some(until), _) if until <= std::time::Instant::now() => {}
+        EngineMsg::Completion(uri, pos, _, reply) => {
             let path = path_of(docs, &uri);
             let result = crate::util::progress::because("completion", || {
                 with_doc_or(docs, blank, &uri, |analysis, text| {
@@ -2885,6 +2941,11 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                 if data.is_object() && data.get("uri").is_none() {
                     data["uri"] = serde_json::json!(uri.as_str());
                 }
+            }
+            if !cfg!(target_os = "emscripten")
+                && let Some(doc) = docs.get(&uri)
+            {
+                crate::util::lock(&hovers.offers).keep(&uri, &doc.text, pos, items);
             }
             let _ = reply.send(result);
         }

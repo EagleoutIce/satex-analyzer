@@ -1,0 +1,231 @@
+//! What a completion lists where the engine does not answer within `lsp.answer_ms`, whatever holds it (a kernel built,
+//! another process's lock, a run between two pauses): the lists it gave before, the names of the last run and the words
+//! the text has in the same kind of place. Read on the connection's side, so it waits for nothing the engine does.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use lsp_types::{CompletionItem, CompletionList, CompletionTextEdit, InsertTextFormat, Position, Uri};
+
+use crate::fixed::HashMap;
+
+/// The most items listed, and the most lists kept.
+const SHOWN: usize = 200;
+const KEPT: usize = 64;
+
+#[derive(Default)]
+pub(super) struct Offers {
+    /// The engine's last list per document and [`Place::kind`].
+    lists: HashMap<(Uri, String), Arc<Vec<CompletionItem>>>,
+    /// The commands in force at the end of a document's last run, the installation's under none.
+    names: HashMap<Option<Uri>, Arc<Vec<String>>>,
+}
+
+/// Where a completion is asked.
+#[derive(Debug, PartialEq)]
+pub(super) struct Place {
+    /// `\` for a command's name, else the command whose argument is open and what stands before the word in its item:
+    /// `\cite{`, `\includegraphics[width=`.
+    kind: String,
+    typed: String,
+}
+
+fn letter(c: char) -> bool {
+    c.is_alphabetic() || c == '@'
+}
+
+/// The characters of a name in an argument, as [`super::handlers::completion`] replaces them.
+fn name_char(c: char) -> bool {
+    c.is_alphanumeric() || ":-_./*@".contains(c)
+}
+
+impl Place {
+    /// The place at `pos` of `text`, none where no command stands before it on its line.
+    pub(super) fn at(text: &str, pos: Position) -> Option<Place> {
+        let line = text.lines().nth(pos.line as usize)?;
+        let mut units = 0;
+        let end = line.char_indices().find(|(_, c)| {
+            let here = units >= pos.character as usize;
+            units += c.len_utf16();
+            here
+        });
+        let before = &line[..end.map_or(line.len(), |(i, _)| i)];
+        let head = before.trim_end_matches(letter);
+        // an even run of `\` is control symbols, no name's start (tex.web §354)
+        if (head.len() - head.trim_end_matches('\\').len()) % 2 == 1 {
+            return Some(Place { kind: "\\".into(), typed: before[head.len()..].into() });
+        }
+        let head = before.trim_end_matches(name_char);
+        let call = &head[head.rfind('\\')? + 1..];
+        let name = &call[..call.find(|c: char| !letter(c))?];
+        let open = call.rfind(['{', '['])?;
+        let inside = &call[open + 1..];
+        if name.is_empty() || inside.contains(['}', ']']) {
+            return None;
+        }
+        let item = inside.rsplit(',').next().unwrap_or_default().trim_start();
+        let kind = format!("\\{name}{}{item}", &call[open..=open]);
+        Some(Place { kind, typed: before[head.len()..].into() })
+    }
+
+    /// Whether `label` fits what is typed; a name with `@` only where one is typed.
+    fn fits(&self, label: &str) -> bool {
+        label.to_lowercase().contains(&self.typed.to_lowercase())
+            && (self.kind != "\\" || self.typed.contains('@') || !label.contains('@'))
+    }
+
+    /// The words `text` has in this kind of place, without the one typed.
+    fn words<'t>(&self, text: &'t str) -> impl Iterator<Item = &'t str> {
+        let part = if self.kind == "\\" { letter } else { name_char };
+        text.match_indices(self.kind.as_str())
+            .map(move |(i, kind)| &text[i + kind.len()..])
+            .map(move |rest| &rest[..rest.find(|c: char| !part(c)).unwrap_or(rest.len())])
+            .filter(move |word| !word.is_empty() && *word != self.typed)
+    }
+}
+
+impl Offers {
+    /// The engine's answer `items` at `pos` of `text`, kept without what holds only at that place: its item's word is
+    /// what is typed wherever it is listed again, and one that edits elsewhere too is left out.
+    pub(super) fn keep(&mut self, uri: &Uri, text: &str, pos: Position, items: &[CompletionItem]) {
+        let Some(place) = Place::at(text, pos).filter(|_| !items.is_empty()) else { return };
+        let start = pos.character.saturating_sub(place.typed.encode_utf16().count() as u32);
+        let start = Position { line: pos.line, character: start };
+        let items = items.iter().filter(|i| i.additional_text_edits.is_none()).filter_map(|i| {
+            let mut item = i.clone();
+            match item.text_edit.take() {
+                Some(CompletionTextEdit::Edit(edit)) if edit.range.start != start => return None,
+                Some(CompletionTextEdit::InsertAndReplace(_)) => return None,
+                Some(_) if item.insert_text.is_none() => item.insert_text_format = Some(InsertTextFormat::PLAIN_TEXT),
+                _ => {}
+            }
+            Some(item)
+        });
+        let items = Arc::new(items.collect());
+        if self.lists.len() >= KEPT {
+            self.lists.clear();
+        }
+        self.lists.insert((uri.clone(), place.kind), items);
+    }
+
+    /// The commands in force at the end of the run that answers for `uri`, or in every document.
+    pub(super) fn named(&mut self, uri: Option<Uri>, names: Arc<Vec<String>>) {
+        self.names.insert(uri, names);
+    }
+
+    pub(super) fn close(&mut self, uri: &Uri) {
+        self.lists.retain(|(u, _), _| u != uri);
+        self.names.remove(&Some(uri.clone()));
+    }
+
+    /// What is known at `pos` of `text` now. Never said to be all: the next key asks again.
+    pub(super) fn known(&self, uri: &Uri, text: &str, pos: Position) -> CompletionList {
+        let Some(place) = Place::at(text, pos) else {
+            return CompletionList { is_incomplete: true, items: Vec::new() };
+        };
+        let kept = self.lists.get(&(uri.clone(), place.kind.clone()));
+        let mut items: Vec<CompletionItem> =
+            kept.into_iter().flat_map(|l| l.iter()).filter(|i| place.fits(&i.label)).cloned().collect();
+        let mut had: HashSet<String> = items.iter().map(|i| i.label.clone()).collect();
+        let mut names: Vec<&str> = Vec::new();
+        if place.kind == "\\" {
+            let run = self.names.get(&Some(uri.clone())).or_else(|| self.names.get(&None));
+            names = run.into_iter().flat_map(|n| n.iter()).map(String::as_str).collect();
+            // those that begin with what is typed first
+            names.sort_by_key(|n| (!n.starts_with(&place.typed), *n));
+        }
+        // after the engine's own, whose order says how well they fit
+        for (rank, word) in place.words(text).map(|w| (0, w)).chain(names.into_iter().map(|n| (1, n))) {
+            if items.len() >= SHOWN {
+                break;
+            }
+            if place.fits(word) && had.insert(word.to_string()) {
+                let sort_text = Some(format!("~{rank}{:04}", items.len()));
+                items.push(CompletionItem { label: word.to_string(), sort_text, ..Default::default() });
+            }
+        }
+        CompletionList { is_incomplete: true, items }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn end(line: &str) -> Position {
+        Position { line: 0, character: line.encode_utf16().count() as u32 }
+    }
+
+    fn at(line: &str) -> Option<(String, String)> {
+        Place::at(line, end(line)).map(|p| (p.kind, p.typed))
+    }
+
+    fn labels(list: &CompletionList) -> Vec<&str> {
+        list.items.iter().map(|i| i.label.as_str()).collect()
+    }
+
+    /// Intuition: the same kind of place is found again whatever its other items and options are.
+    #[test]
+    fn a_place_is_named_by_its_command_and_bracket() {
+        let is = |line: &str, kind: &str, typed: &str| {
+            assert_eq!(at(line), Some((kind.into(), typed.into())), "{line}");
+        };
+        is("ä \\sec", "\\", "sec");
+        is("\\", "\\", "");
+        is("\\usepackage[utf8]{input", "\\usepackage{", "input");
+        is("see \\cite{knuth:84, lam", "\\cite{", "lam");
+        is("\\includegraphics[width=.5", "\\includegraphics[width=", ".5");
+        assert_eq!(at("\\\\foo"), None);
+        assert_eq!(at("\\emph{a} (b"), None);
+        assert_eq!(at("plain"), None);
+    }
+
+    /// Intuition: with no run ended and no list given, the text itself still says what stands in such a place.
+    #[test]
+    fn a_cold_start_lists_the_words_of_the_text() {
+        let uri: Uri = "file:///a.tex".parse().unwrap();
+        let text = "\\sec\n\\section{A}\\label{fig:a}\\begin{figure}\n\\ref{fig:b}\n";
+        let offers = Offers::default();
+        let list = offers.known(&uri, text, end("\\sec"));
+        assert!(list.is_incomplete);
+        assert_eq!(labels(&list), ["section"]);
+        let list = offers.known(&uri, &format!("\\begin{{fi\n{text}"), end("\\begin{fi"));
+        assert_eq!(labels(&list), ["figure"]);
+    }
+
+    /// Intuition: a kept list is of another line, so its edits would write there. Its items write their word where they
+    /// are listed now, and one that also edits elsewhere is not kept.
+    #[test]
+    fn a_kept_list_holds_at_another_line() {
+        let uri: Uri = "file:///a.tex".parse().unwrap();
+        let line = "\\cite{lam";
+        let range = |start| lsp_types::Range { start: Position { line: 0, character: start }, end: end(line) };
+        let edit = |start| lsp_types::TextEdit { range: range(start), new_text: "x}".into() };
+        let item = |label: &str, start: u32| CompletionItem {
+            label: label.into(),
+            text_edit: Some(CompletionTextEdit::Edit(edit(start))),
+            ..Default::default()
+        };
+        let loads = CompletionItem { additional_text_edits: Some(vec![edit(0)]), ..item("lamport:load", 6) };
+        let mut offers = Offers::default();
+        offers.keep(&uri, line, end(line), &[item("lamport", 6), item("lampe", 0), loads, item("knuth", 6)]);
+        let list = offers.known(&uri, "\n\\cite{lam", Position { line: 1, character: 9 });
+        assert_eq!(labels(&list), ["lamport"]);
+        assert!(list.items[0].text_edit.is_none());
+        offers.close(&uri);
+        assert!(offers.known(&uri, line, end(line)).items.is_empty());
+    }
+
+    /// Intuition: a document's own run says its names; before it, those of every document stand.
+    #[test]
+    fn names_follow_the_run() {
+        let uri: Uri = "file:///a.tex".parse().unwrap();
+        let mut offers = Offers::default();
+        let names = |n: &[&str]| Arc::new(n.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        offers.named(None, names(&["relax", "@relax", "norelax"]));
+        assert_eq!(labels(&offers.known(&uri, "\\rel", end("\\rel"))), ["relax", "norelax"]);
+        assert_eq!(labels(&offers.known(&uri, "\\@rel", end("\\@rel"))), ["@relax"]);
+        offers.named(Some(uri.clone()), names(&["relative"]));
+        assert_eq!(labels(&offers.known(&uri, "\\rel", end("\\rel"))), ["relative"]);
+    }
+}

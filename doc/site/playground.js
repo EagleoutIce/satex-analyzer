@@ -1301,7 +1301,7 @@
   let answerKept = false;
   /** The items offered at `position`. What the page knows of the place (the last run's names in force, the server's last
    * list there, the bundle's names) answers at once, whatever the worker does: a key never waits for it. The server's
-   * own list replaces it once the word rests. Only a place the page knows nothing of waits for the server.
+   * own list replaces it once the word rests. A place the page knows nothing of waits for the server, FIRST_MS at most.
    * `patient`: the server's own answer, never the page's standing in (the Type mode's list asked again). */
   function completions(position, start = position.character, place = null, file = uri(), patient = false) {
     answerKept = false;
@@ -1334,20 +1334,23 @@
       return asked.get(k);
     };
     if (patient) return ask();
-    // no run of this root ended: the page has the kernel's names only, not the class's nor the packages' (`\\subsection`,
-    // where `\\subsectionmark` fits as well), which the server reads off the preamble at the run's next pause
-    if (place === '\\' && !ranNames() && !prefetching) {
+    // the server's list where it comes in time, else what the page has, and the server's once it is there: a kernel
+    // built or a run between two pauses holds no list
+    const soon = () => {
       const answer = ask(), at = { v: version, file, head: editor.cursor()[1] };
       return Promise.race([answer, new Promise((late) => setTimeout(late, FIRST_MS, null))]).then((r) => {
         if (r?.length) return r;
         keptShown = answerKept = true;
-        if (r == null) answer.then((r) => { if (r.length && stayed(at) && document.querySelector('.cm-tooltip-autocomplete')) editor.refresh?.(); });
+        if (r == null) answer.then((r) => { if (!r.length || !stayed(at)) return; if (document.querySelector('.cm-tooltip-autocomplete')) editor.refresh?.(); else if (retryCompletion) editor.complete?.(); });
         return now;
       });
-    }
+    };
+    // no run of this root ended: the page has the kernel's names only, not the class's nor the packages' (`\\subsection`,
+    // where `\\subsectionmark` fits as well), which the server reads off the preamble at the run's next pause
+    if (place === '\\' && !ranNames() && !prefetching) return soon();
     // the server is asked once the run ends, and an open list then takes its items (`refreshKept`)
     if (running && kept) { keptShown = answerKept = true; return now; }
-    if (!now.length) return ask();
+    if (!now.length) return prefetching ? ask() : soon();
     answerKept = true;
     if (!prefetching) refine(ask);
     return now;
@@ -11728,7 +11731,7 @@
     document.body.append(box);
     const input = box.querySelector('input'), list = box.querySelector('ul');
     input.focus();
-    const raw = await Promise.resolve(completions({ line: o.line - 1, character: span[0] }, span[0], placeAt(line.slice(0, span[0])), uri(file))).catch(() => []);
+    const raw = await Promise.resolve(completions({ line: o.line - 1, character: span[0] }, span[0], placeAt(line.slice(0, span[0])), uri(file), true)).catch(() => []);
     const doc = (i) => (typeof i.documentation === 'string' ? i.documentation : i.documentation?.value ?? '').replace(/\s+/g, ' ').slice(0, 140);
     // a label's kind and place (Figure 1 · §2 Methodology · p. 1) from the run's aux files, as the editor's hover tells it
     const aux = o.kind === 'ref' ? await pdfAux() : [];

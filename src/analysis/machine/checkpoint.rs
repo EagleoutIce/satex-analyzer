@@ -216,6 +216,8 @@ pub(super) struct Taking<'a> {
     /// read in the skipped stretch, and the steps skipped.
     rejoined: Option<Box<(Machine<'a>, Drive, Vec<crate::project::overlay::Read>)>>,
     skipped: u64,
+    /// The states so passed over.
+    passed: Vec<Checkpoint<'a>>,
     /// How many of this run's files the last run's states were matched against ([`Machine::probe_convergence`]).
     met_files: usize,
     /// Line starts a rerun did not compare with the last run's states ([`Machine::probe_convergence`]),
@@ -262,6 +264,7 @@ impl<'a> Taking<'a> {
             provisional: None,
             rejoined: None,
             skipped: 0,
+            passed: Vec::new(),
             met_files: 0,
             unprobed: [0; 2],
             source,
@@ -289,6 +292,36 @@ pub(super) struct Prior<'a> {
     /// to its end ([`edited_lines`] needs it open). Keyed by path: the run resumes before the file
     /// opens and gives it the number it meets it under.
     pub(super) window: Option<(PathBuf, u32, u32)>,
+}
+
+/// The states of the run before that a rerun passed over ([`Machine::rejoin`]), in run order, each stretch after the
+/// state it met: a run of the rerun's text goes on from them where the rerun did ([`Checkpoints::plant`]).
+struct Passed<'a> {
+    states: Vec<Checkpoint<'a>>,
+    /// What the run before read.
+    log: Vec<crate::project::overlay::Read>,
+    /// The rerun's ([`Taking::since`], [`Taking::parted`]).
+    since: (u64, usize, u32),
+    parted: provisional::Parted,
+}
+
+impl<'a> Passed<'a> {
+    /// The run before, as far as its states stand before `line` of the file at `at` in the text `source`.
+    fn before(&self, at: &Path, line: u32, source: &str) -> Prior<'a> {
+        let from = self.states.first().map_or(0, |c| c.reads);
+        let stands = |c: &Checkpoint<'a>| {
+            let (m, log) = (&c.machine, self.log.get(from..c.reads)?);
+            let of = |mouth: &&Rc<Mouth>| Path::new(&m.out.files[usize::from(mouth.file)].path) == at;
+            let before = match open_mouths(&m.input).find(of) {
+                Some(mouth) => mouth.position().0 < line,
+                None => !log.iter().any(|r| r.text() && r.path == at),
+            };
+            let (mut input, mut drive) = (m.input.clone(), c.drive.clone());
+            let read = before && reread(&m.out, &mut input, &mut drive, log, source, &mut HashMap::default()).is_ok();
+            read.then(|| Checkpoint { machine: Rc::new(Machine { input, ..Machine::clone(m) }), drive, ..c.clone() })
+        };
+        Prior { stale: self.states.iter().map_while(stands).collect(), log: self.log.clone(), ..Prior::default() }
+    }
 }
 
 /// A file, and the line where it changed.
@@ -736,6 +769,7 @@ impl Machine<'_> {
                 taking.prior.stale.clear();
                 return;
             }
+            let had = taking.passed.len();
             let rejoined = self.rejoin(&old);
             if self.cfg.verbose >= 2 {
                 let why = rejoined.err().unwrap_or("goes on from a later state of the last run");
@@ -751,6 +785,12 @@ impl Machine<'_> {
                     a.facts.defs.len(),
                     b.facts.defs.len()
                 );
+            }
+            // Before the states it passed over: where a later run goes on to them.
+            if rejoined.is_ok()
+                && let Some(taking) = self.checkpoints.on.as_mut().filter(|t| t.least == 0)
+            {
+                taking.passed.insert(had, old);
             }
             return;
         }
@@ -1291,8 +1331,11 @@ impl Machine<'_> {
             );
         }
         let Some(taking) = self.checkpoints.on.as_mut() else { return Err("no checkpoints") };
-        // The states after it stay: the run may meet them again.
-        taking.prior.stale.drain(..=i);
+        // The states after it stay: the run may meet them again. A process that stays keeps those before for later edits.
+        let passed = taking.prior.stale.drain(..=i);
+        if taking.least == 0 {
+            taking.passed.extend(passed);
+        }
         // The drive loop keeps a checkpoint here and halts ([`Machine::spliced`]).
         (taking.rejoined, taking.skipped) = (Some(Box::new((*end, drive, stretch))), skipped);
         Ok(())
@@ -1747,6 +1790,8 @@ pub struct Checkpoints<'a> {
     /// process that stays, whose placed states serve later edits too. A run that ends the process has
     /// only its own steps to save (`cache.rejoin_steps`, [`Machine::build`]).
     pub(super) least: u64,
+    /// What the last rerun passed over.
+    passed: Option<Passed<'a>>,
     /// The last build run's kept effects, for its rerun ([`super::calls::MemoCarry`]).
     pub(super) memo_carry: Option<Rc<super::calls::MemoCarry>>,
     /// The names of a run made without these states, which the next run numbers alike ([`Machine::analyze_after`]).
@@ -1773,7 +1818,7 @@ impl<'a> Checkpoints<'a> {
     /// Drops all an earlier run kept: the next one starts from nothing.
     pub(super) fn forget(&mut self) {
         (self.setup, self.list, self.log, self.end) = (None, Vec::new(), Vec::new(), None);
-        (self.pending, self.memo_carry, self.buried) = (None, None, None);
+        (self.pending, self.memo_carry, self.buried, self.passed) = (None, None, None, None);
         self.meet = true;
     }
 
@@ -1786,7 +1831,7 @@ impl<'a> Checkpoints<'a> {
     /// run looked up resolves as before. The first that resolves otherwise goes, and every later one
     /// with it. What a run read is checked at its resume ([`reread`]).
     pub fn outside_changed(&mut self) {
-        self.end = None;
+        (self.end, self.passed) = (None, None);
         let _files = self.placed_files();
         let Some(mut now) = self.list.first().map(|c| c.machine.resolver.fresh()) else { return };
         let mut holds = |c: &mut Checkpoint<'a>| {
@@ -1878,6 +1923,7 @@ impl<'a> Checkpoints<'a> {
             buried: None,
             meet: true,
             least: 0,
+            passed: None,
             memo_carry: None,
             names: None,
         }
@@ -1982,6 +2028,7 @@ impl<'a> Checkpoints<'a> {
             Some(resumed) => resumed,
             None => {
                 self.log.clear();
+                self.passed = None;
                 let (m, id) = Machine::begin(source, path, self.cfg);
                 // A literate source is read through docstrip's view.
                 if m.out.literate.is_some() {
@@ -2130,24 +2177,7 @@ impl<'a> Checkpoints<'a> {
         m.env.kind_touched.track(Vec::new(), now, m.out.steps);
         let (clock, from) = (std::time::Instant::now(), m.out.steps);
         m.stream(id, source, streamed);
-        m.run_guarded();
-        let mut skipped = 0;
-        // Halted where it rejoined the last run: it goes on from that run's state.
-        while let Some(next) = m.checkpoints.on.as_mut().and_then(|t| t.rejoined.take()) {
-            let (mut on, stream) = (m.checkpoints.on.take(), m.checkpoints.stream.take());
-            let (next, drive, stretch) = *next;
-            m = next;
-            // After the checkpoint kept where it rejoined: what the stretch read counts from there on.
-            if let Some(t) = on.as_mut() {
-                t.log.extend(crate::project::overlay::log(true));
-                t.log.extend(stretch);
-                // The state gone on from has its own file table.
-                t.met_files = 0;
-            }
-            skipped += on.as_ref().map_or(0, |t| t.skipped);
-            (m.checkpoints.on, m.checkpoints.stream, m.checkpoints.resume) = (on, stream, Some(Box::new(drive)));
-            m.run_guarded();
-        }
+        let skipped = run_on(&mut m);
         m.stream_end();
         let unwanted = m.out.exhausted && crate::analysis::probe::unwanted();
         if unwanted
@@ -2182,6 +2212,12 @@ impl<'a> Checkpoints<'a> {
                 );
             }
             self.hooks.provisional = taking.provisional.take().map(|(.., then)| then);
+            // An edit's run parts from this text only past the states that stand before it. A rerun's are its own.
+            if !self.meet {
+                let (states, since, parted) = (std::mem::take(&mut taking.passed), taking.since, taking.parted);
+                self.passed =
+                    (!states.is_empty()).then(|| Passed { states, log: taking.prior.log.clone(), since, parted });
+            }
             (self.list, self.log, self.every) = (taking.list, taking.log, taking.every);
             self.converged = taking.converged;
             if self.defer_drops {
@@ -2333,23 +2369,34 @@ impl<'a> Checkpoints<'a> {
         crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
         let own_log = crate::project::overlay::own_log();
         let from = m.out.steps;
+        // The last run went on from states of the run before here: so does this one, up to the edit.
+        let fresh = Taking::new(&m, self.every, self.least, Rc::from(source));
+        let (prior, since, parted) = match &self.passed {
+            Some(passed) => (passed.before(&at, change.lo, source), passed.since, passed.parted),
+            None => (Prior::default(), fresh.since, fresh.parted),
+        };
         m.checkpoints.on = Some(Box::new(Taking {
             log: self.log.clone(),
+            prior,
+            since,
+            parted,
             edit: Some((at.clone(), change.lo)),
             past: Some((at, change.hi.0, self.cfg.limits.checkpoints_after_edit)),
             until: Some(until),
-            ..Taking::new(&m, self.every, self.least, Rc::from(source))
+            ..fresh
         }));
-        m.run_guarded();
+        let skipped = run_on(&mut m);
         drop((own_log, before));
-        let Some(taking) = m.checkpoints.on.take() else { return false };
-        self.placed = m.out.steps - from;
+        let Some(mut taking) = m.checkpoints.on.take() else { return false };
+        // The state it stood on, kept again where it went on from it.
+        taking.list.retain(|c| skipped == 0 || c.machine.out.steps != from);
+        self.placed = m.out.steps - from - skipped;
         if self.cfg.verbose >= 2 {
             crate::util::progress::note!(
                 "satex: placed {} checkpoints around the edit in {:.2}s, {} steps",
                 taking.list.len(),
                 clock.elapsed().as_secs_f64(),
-                m.out.steps - from
+                self.placed
             );
         }
         if taking.list.is_empty() || log.get(..taking.log.len()) != Some(&taking.log[..]) {
@@ -2528,6 +2575,28 @@ impl<'a> Checkpoints<'a> {
         old.reverse();
         (None, edit, old)
     }
+}
+
+/// Runs `m` to its halt. Halted where it rejoined the last run, it goes on from that run's state: the steps so skipped.
+fn run_on(m: &mut Machine) -> u64 {
+    m.run_guarded();
+    let mut skipped = 0;
+    while let Some(next) = m.checkpoints.on.as_mut().and_then(|t| t.rejoined.take()) {
+        let (mut on, stream) = (m.checkpoints.on.take(), m.checkpoints.stream.take());
+        let (next, drive, stretch) = *next;
+        *m = next;
+        // After the checkpoint kept where it rejoined: what the stretch read counts from there on.
+        if let Some(t) = on.as_mut() {
+            t.log.extend(crate::project::overlay::log(true));
+            t.log.extend(stretch);
+            // The state gone on from has its own file table.
+            t.met_files = 0;
+        }
+        skipped += on.as_ref().map_or(0, |t| t.skipped);
+        (m.checkpoints.on, m.checkpoints.stream, m.checkpoints.resume) = (on, stream, Some(Box::new(drive)));
+        m.run_guarded();
+    }
+    skipped
 }
 
 /// Points `input` and every path of `drive` at the current file contents. Succeeds if each file in

@@ -950,6 +950,9 @@ lsp:  # how satex lsp serves an editor
   pause_ms: 10  # how long a run goes on at most before it answers hover, completion and widgets from the last run. Lower answers sooner
     #! affects: speed
     #! example: `50`: requests during a run wait up to 50 ms
+  answer_ms: 600  # how long a completion waits at most. Then it lists what is known so far, and the next key asks again. 0 always waits for the full list
+    #! affects: speed
+    #! example: `200`: a list opens within 200 ms, even while the kernel is still being built
   provisional: true  # a build run that another run follows publishes its findings at once, marked provisional (dimmed). The build's last run replaces them
     #! affects: speed
     #! example: `false`: a big document shows its findings only once the build's files are at rest
