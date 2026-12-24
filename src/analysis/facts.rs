@@ -172,9 +172,7 @@ impl Expansion {
 
 /// A site met again depends on what governs every run of it, as its vertex does.
 fn keep_common(cds: &mut Vec<ControlDep>, again: &[ControlDep]) {
-    if !cds.is_empty() {
-        cds.retain(|c| again.contains(c));
-    }
+    cds.retain(|c| again.contains(c));
 }
 
 /// How a `\usepackage`-family [`Load`] turned out: read, skipped by

@@ -125,12 +125,6 @@ pub fn writable(name: &str) -> bool {
     !name.is_empty() && !name.contains("__") && name.chars().all(|c| c.is_alphabetic() || matches!(c, '_' | ':' | '*'))
 }
 
-/// Whether the name is part of an interface: [`writable`], and not `internal` by the project's
-/// conventions.
-pub fn public(name: &str, internal: impl Fn(&str) -> bool) -> bool {
-    writable(name) && !internal(name)
-}
-
 /// Whether the interner's name is one TeX code can write: not a numbered register's slot or
 /// another name the analysis makes.
 fn written_name(name: &str) -> bool {
@@ -148,6 +142,18 @@ impl Footprint {
             t.reads.iter().for_each(|(sym, bits)| *read.entry(*sym).or_insert(0) |= bits);
             t.writes.iter().for_each(|(sym, bits)| *wrote.entry(*sym).or_insert(0) |= bits);
         }
+        // A write as first noted, before a definition of the file says more.
+        let noted = |name: &str, guard, read, meaning| Write {
+            name: name.to_string(),
+            kind: None,
+            guard,
+            read,
+            meaning,
+            certain: true,
+            digest: None,
+            public: writable(name) && !a.settings.conventions.is_internal(name),
+            line: None,
+        };
         let parts = |sym: Sym| read.get(&sym).and_then(|bits| Parts::of(*bits)).unwrap_or_default();
         // The file's unit: its own text and that of its `\input` files. What the kernel's commands
         // wrote for it has no text of its own: only that it was written is known.
@@ -204,34 +210,16 @@ impl Footprint {
                 ));
                 hash.0
             });
-            let write = writes.entry(spelled).or_insert_with(|| Write {
-                name: spelled.to_string(),
-                kind: None,
-                guard: if at_load { read.guard(true) } else { Guard::Later },
-                read,
-                meaning: true,
-                certain: true,
-                digest: None,
-                public: public(spelled, |n| a.settings.conventions.is_internal(n)),
-                line: None,
-            });
+            let guard = if at_load { read.guard(true) } else { Guard::Later };
+            let write = writes.entry(spelled).or_insert_with(|| noted(spelled, guard, read, true));
             (write.kind, write.digest, write.line) = (Some(d.tag.to_string()), digest, Some(d.span.line));
             write.certain &= d.certain;
         }
         // What the commands it called wrote for it, and what it only assigned.
         for (&sym, &bits) in wrote.iter().filter(|(sym, _)| written_name(name(**sym))) {
             let read = parts(sym);
-            writes.entry(name(sym)).or_insert_with(|| Write {
-                name: name(sym).to_string(),
-                kind: None,
-                guard: read.guard(bits & ReadKind::Meaning.bit() != 0),
-                read,
-                meaning: bits & ReadKind::Meaning.bit() != 0,
-                certain: true,
-                digest: None,
-                public: public(name(sym), |n| a.settings.conventions.is_internal(n)),
-                line: None,
-            });
+            let meaning = bits & ReadKind::Meaning.bit() != 0;
+            writes.entry(name(sym)).or_insert_with(|| noted(name(sym), read.guard(meaning), read, meaning));
         }
         // Tokens of the file in a text that stands at the end: hook code, a patched body.
         for (_, text) in a.env.macros() {
@@ -281,13 +269,6 @@ impl Footprint {
                     .iter()
                     .any(|d| d.span.file == file && d.severity == crate::analysis::facts::Severity::Unsupported),
         }
-    }
-
-    /// Of every package and class file the run loaded, in the order their loads ended.
-    pub fn all(a: &Analysis) -> Vec<(FileId, Footprint)> {
-        let mut seen = BTreeSet::new();
-        let files = a.facts.touched.iter().map(|(file, _)| *file).filter(|file| seen.insert(*file));
-        files.map(|file| (file, Footprint::of(a, file))).collect()
     }
 
     /// The file a package or class name was loaded from.

@@ -367,16 +367,21 @@ pub fn probe(analysis: &Analysis, sym: Sym, at: State) -> Option<Probed> {
     }
     let cfg = sandbox_config(&analysis.settings);
     let found = crate::util::progress::because("its arguments", || Prober::derive_in(&cfg, analysis, sym, at, None));
-    remember(analysis, &cfg, (sym, at), found.clone());
+    remember(&analysis.probes, &cfg, (sym, at), found.clone());
     found
 }
 
-/// Keeps `found` as the probe of `key`. One cut by a lint's deadline is no answer for a later hover.
-fn remember(analysis: &Analysis, cfg: &Config, key: (Sym, State), found: Option<Probed>) {
+/// Keeps `found` under `key`. One cut by a lint's deadline is no answer for a later hover.
+fn remember<K: std::hash::Hash + Eq, V, S: std::hash::BuildHasher>(
+    cache: &std::sync::Mutex<std::collections::HashMap<K, V, S>>,
+    cfg: &Config,
+    key: K,
+    found: V,
+) {
     if whole(cfg)
-        && let Ok(mut probes) = analysis.probes.lock()
+        && let Ok(mut cache) = cache.lock()
     {
-        probes.insert(key, found);
+        cache.insert(key, found);
     }
 }
 
@@ -393,7 +398,7 @@ pub fn probe_inside(analysis: &Analysis, sym: Sym) -> Option<Probed> {
     // where the document calls it first, then the closest by code
     let tried = called_in(analysis, sym).into_iter().chain(rare_environments(analysis, sym));
     let found = tried.take(analysis.settings.limits.probe_contexts).find_map(inside)?;
-    remember(analysis, &cfg, (sym, State::End), Some(found.clone()));
+    remember(&analysis.probes, &cfg, (sym, State::End), Some(found.clone()));
     Some(found)
 }
 
@@ -451,10 +456,12 @@ fn rare_environments(analysis: &Analysis, sym: Sym) -> Vec<Sym> {
     for n in envs.iter().flat_map(|(_, c)| c) {
         *reached.entry(*n).or_default() += 1;
     }
-    let mut ranked: Vec<(u64, Sym)> = (envs.iter())
-        .map(|(env, c)| (c.iter().map(|n| 1_000_000 / reached[n]).sum(), *env))
-        .filter(|&(shared, _)| shared > 0)
-        .collect();
+    by_shared(analysis, envs.iter().map(|(env, c)| (c.iter().map(|n| 1_000_000 / reached[n]).sum::<u64>(), *env)))
+}
+
+/// The environments sharing something, the most first, then by name.
+fn by_shared<T: Ord + Default + Copy>(analysis: &Analysis, shared: impl Iterator<Item = (T, Sym)>) -> Vec<Sym> {
+    let mut ranked: Vec<(T, Sym)> = shared.filter(|&(shared, _)| shared > T::default()).collect();
     ranked.sort_by_key(|&(shared, env)| (std::cmp::Reverse(shared), analysis.interner.name(env).to_string()));
     ranked.into_iter().map(|(_, env)| env).collect()
 }
@@ -496,11 +503,7 @@ pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::rol
             }
         }
     }
-    if whole(&cfg)
-        && let Ok(mut cache) = analysis.probed_roles.lock()
-    {
-        cache.insert(name, found.clone());
-    }
+    remember(&analysis.probed_roles, &cfg, name, found.clone());
     found
 }
 
@@ -581,14 +584,10 @@ pub(crate) fn all_environments(analysis: &Analysis) -> Vec<Sym> {
 fn candidate_environments(analysis: &Analysis, sym: Sym) -> Vec<Sym> {
     let reach = closure(analysis, sym);
     // the environments sharing most of `sym`'s reach first: the cap keeps the closest, never an arbitrary few
-    let mut ranked: Vec<(usize, Sym)> = all_environments(analysis)
-        .into_iter()
-        .filter(|&env| env != sym)
-        .map(|env| (closure(analysis, env).intersection(&reach).count(), env))
-        .filter(|&(shared, _)| shared > 0)
-        .collect();
-    ranked.sort_by_key(|&(shared, env)| (std::cmp::Reverse(shared), analysis.interner.name(env).to_string()));
-    ranked.into_iter().take(MAX_CONTEXTS).map(|(_, env)| env).collect()
+    let envs = all_environments(analysis).into_iter().filter(|&env| env != sym);
+    let mut ranked = by_shared(analysis, envs.map(|env| (closure(analysis, env).intersection(&reach).count(), env)));
+    ranked.truncate(MAX_CONTEXTS);
+    ranked
 }
 
 /// The `\errmessage` a bare call to `sym` reaches: nothing follows it, as `\item` alone in a document. Outside any
@@ -742,11 +741,7 @@ pub fn probe_contexts(analysis: &Analysis, sym: Sym) -> Vec<(Option<Sym>, Option
     };
     let mut found = vec![bare(None)];
     found.extend(candidate_environments(analysis, sym).into_iter().map(|env| bare(Some(env))));
-    if whole(&analysis.settings)
-        && let Ok(mut cache) = analysis.context_probes.lock()
-    {
-        cache.insert(sym, found.clone());
-    }
+    remember(&analysis.context_probes, &analysis.settings, sym, found.clone());
     found
 }
 
@@ -1207,8 +1202,7 @@ fn sample(kind: &str) -> &'static str {
     match kind {
         "number" => "1",
         "mudimen" | "muglue" => "1mu",
-        "cs" => "\\ifP",
-        k if k == SWITCH => "\\ifP",
+        "cs" | SWITCH => "\\ifP",
         _ => "1pt",
     }
 }

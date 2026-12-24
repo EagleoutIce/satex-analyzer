@@ -90,8 +90,6 @@ pub fn csname(m: &mut Machine, name: &str, span: Span, next: Option<Token>) {
     // `\cref@getref` takes `\r@⟨label⟩@cref` this way.
     if matches!(role, CsnameRole::Use | CsnameRole::Test | CsnameRole::LetTo) {
         read_name(m, name);
-    }
-    if matches!(role, CsnameRole::Use | CsnameRole::Test | CsnameRole::LetTo) {
         named_color(m, name, role, span);
     }
 }
@@ -298,13 +296,9 @@ fn declared_spec(m: &mut Machine, color_name: &str) -> Option<(crate::engine::va
         let model_text = crate::engine::tex::text_of(&e.arguments[3], &m.out.interner);
         let spec = crate::engine::tex::text_of(&e.arguments[4], &m.out.interner);
         let model = crate::engine::value::Model::parse(model_text.trim())?;
-        let span = e.arguments[4].first().map(|t| t.span).unwrap_or(span_of(e));
+        let span = e.arguments[4].first().map(|t| t.span).unwrap_or(e.span);
         Some((model, spec, span))
     })
-}
-
-fn span_of(e: &crate::analysis::facts::Expansion) -> Span {
-    e.span
 }
 
 /// Split `toks` into `n` balanced brace groups written back to back

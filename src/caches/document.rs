@@ -55,9 +55,15 @@ pub fn stored(dir: &Path) -> Vec<Stored> {
 /// Whether the file at `path` decodes as a stored run of this version: head and analysis.
 pub fn decodes(path: &Path) -> bool {
     let Ok(bytes) = std::fs::read(path) else { return false };
-    let Ok((label, rest)) = postcard::take_from_bytes::<Label>(&bytes) else { return false };
-    let Ok((_, rest)) = postcard::take_from_bytes::<Head>(rest) else { return false };
+    let Ok((label, _, rest)) = split_head(&bytes) else { return false };
     label.version == VERSION && crate::fixed::shared::with(|| postcard::from_bytes::<Analysis>(rest)).is_ok()
+}
+
+/// A stored run's label and head, and the analysis still encoded behind them.
+fn split_head(bytes: &[u8]) -> Result<(Label, Head, &[u8]), postcard::Error> {
+    let (label, rest) = postcard::take_from_bytes(bytes)?;
+    let (head, rest) = postcard::take_from_bytes(rest)?;
+    Ok((label, head, rest))
 }
 
 fn own_name(name: &str) -> bool {
@@ -325,11 +331,7 @@ fn serve(
     let mut stored = std::fs::File::open(file).map_err(|_| none("none stored".into()))?;
     let mut bytes = Vec::new();
     stored.by_ref().take(HEAD_READ).read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;
-    let parse = |bytes: &[u8]| -> Result<(Head, usize), postcard::Error> {
-        let (_, rest): (Label, _) = postcard::take_from_bytes(bytes)?;
-        let (head, rest): (Head, _) = postcard::take_from_bytes(rest)?;
-        Ok((head, bytes.len() - rest.len()))
-    };
+    let parse = |bytes: &[u8]| split_head(bytes).map(|(_, head, rest)| (head, bytes.len() - rest.len()));
     let (head, at) = match parse(&bytes) {
         Err(_) if bytes.len() as u64 == HEAD_READ => {
             stored.read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;

@@ -632,6 +632,14 @@ type ParamTypes = Vec<(usize, Ty)>;
 /// the braced ones, or among the `[…]` ones when the last is `true`.
 type Typed = Vec<(String, usize, Ty, bool)>;
 
+/// A file's text and where its lines start.
+fn lined_text(analysis: &Analysis, file: crate::engine::tex::FileId) -> Option<(String, Vec<usize>)> {
+    let path = &analysis.files.get(usize::from(file))?.path;
+    let text = crate::project::overlay::read_to_string(std::path::Path::new(path)).ok()?;
+    let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
+    Some((text, starts))
+}
+
 /// The run's typed tokens ([`crate::analysis::facts::Facts::types`]), each matched to
 /// the braced argument of the command its source text stands in. A
 /// definition's body is no argument (`\def\x{…}`), and a name the run
@@ -647,12 +655,7 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
     let bodies: Vec<crate::engine::tex::Span> =
         defs.filter_map(|d| d.mac.as_ref()?.replacement_text.first().map(|t| t.span)).collect();
     for at in bodies.iter().chain(analysis.facts.types.keys()) {
-        texts.entry(at.file).or_insert_with(|| {
-            let path = &analysis.files.get(usize::from(at.file))?.path;
-            let text = crate::project::overlay::read_to_string(std::path::Path::new(path)).ok()?;
-            let lines = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
-            Some((text, lines))
-        });
+        texts.entry(at.file).or_insert_with(|| lined_text(analysis, at.file));
     }
     let source = |at: crate::engine::tex::Span| -> Option<(&str, usize)> {
         let (text, lines) = texts.get(&at.file)?.as_ref()?;
@@ -916,15 +919,7 @@ fn calls(analysis: &Analysis) -> Vec<Call> {
         .chain(colors)
         .chain(loads)
         .filter_map(|(at, own, key, kind)| {
-            let (text, starts) = texts
-                .entry(at.file)
-                .or_insert_with(|| {
-                    let path = &analysis.files.get(usize::from(at.file))?.path;
-                    let text = crate::project::overlay::read_to_string(std::path::Path::new(path)).ok()?;
-                    let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
-                    Some((text, starts))
-                })
-                .as_ref()?;
+            let (text, starts) = texts.entry(at.file).or_insert_with(|| lined_text(analysis, at.file)).as_ref()?;
             // A value written later (biblatex's `.bcf`, at the start of the
             // document) stands where the document's call gave it.
             let rest = |at: crate::engine::tex::Span| {

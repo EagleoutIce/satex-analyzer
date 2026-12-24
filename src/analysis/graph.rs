@@ -703,8 +703,13 @@ impl DependencyGraph {
             }
             return id;
         }
+        self.append(vertex)
+    }
+
+    /// A new vertex at its site, without edges.
+    fn append(&mut self, vertex: Vertex) -> NodeId {
         let id = NodeId::at(self.vertices.len());
-        self.sites.insert_mut(site, id);
+        self.sites.insert_mut((vertex.span, vertex.name, vertex.tag), id);
         self.edges.push_vertex();
         self.vertices.push(vertex);
         self.stamp_new();
@@ -885,14 +890,10 @@ impl DependencyGraph {
         if let Some(id) = self.overflow {
             return id;
         }
-        let id = NodeId::at(self.vertices.len());
         if self.cap > 0 && self.vertices.len() + 1 >= self.cap {
-            self.overflow = Some(id);
+            self.overflow = Some(NodeId::at(self.vertices.len()));
         }
-        self.sites.insert_mut((span, name, tag), id);
-        self.edges.push_vertex();
-        self.vertices.push(Vertex { tag, name, key, span, cds: cds.to_vec(), within });
-        self.stamp_new();
+        let id = self.append(Vertex { tag, name, key, span, cds: cds.to_vec(), within });
         self.new_edges(id, within, cds);
         id
     }

@@ -482,12 +482,6 @@ pub struct Keep {
     pub versions: usize,
 }
 
-/// Remove other interpreters' caches of this family once they exceed `bound` bytes. A kernel costs minutes to build,
-/// so the rule is a size, not a count: a count would evict reusable caches in a nearly empty directory.
-fn prune(dir: &Path, source: &Path, engine: &str, keep: Keep) {
-    prune_family(dir, &family(source, engine), cache_key(), keep);
-}
-
 /// Delete `path` and its lock, which would otherwise pile up one per key.
 fn remove_with_lock(path: &Path) -> bool {
     // Take the lock first: unlinking a cache another process holds would let two writers both believe they hold it.
@@ -963,7 +957,7 @@ impl Format {
         let target = cache_file(dir, source, engine, preload, roots);
         let Some(_lock) = StoreLock::try_take(&target) else { return Ok(()) };
         crate::util::write_atomic(&target, &bytes)?;
-        prune(dir, source, engine, keep);
+        prune_family(dir, &family(source, engine), cache_key(), keep);
         Ok(())
     }
 
@@ -1207,6 +1201,15 @@ mod tests {
     /// The default of `cache.keep_versions`.
     const KEEP_OTHER_VERSIONS: usize = 4;
 
+    /// An empty directory of this process for one test.
+    fn scratch(tag: &str) -> PathBuf {
+        let name = format!("target/scratch/{tag}-{}", std::process::id());
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     fn keep(bytes: u64) -> Keep {
         Keep { bytes, versions: KEEP_OTHER_VERSIONS }
     }
@@ -1214,9 +1217,7 @@ mod tests {
     /// A store waits for another writer of the same file, then adds its variant: skipped, a site build shipped no pgfcore for slides.tex and the browser built it.
     #[test]
     fn a_store_lock_held_elsewhere_is_waited_for() {
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("target/scratch/store-lock-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("store-lock");
         let target = dir.join("package-x.postcard");
         let held = StoreLock::try_take(&target).expect("free");
         assert!(StoreLock::try_take(&target).is_none(), "held");
@@ -1233,9 +1234,7 @@ mod tests {
     /// Bug pinned: an unbounded wait hung every later run behind a stopped builder.
     #[test]
     fn a_build_lock_held_elsewhere_is_waited_on_for_the_bound_only() {
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("target/scratch/build-lock-held-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("build-lock-held");
         let target = dir.join("k.cache");
         // another open file description stands for another process
         let other = open_rw(&target.with_extension("building.lock"), true).unwrap();
@@ -1252,9 +1251,7 @@ mod tests {
     /// Bug pinned: chemfig's manual probe hung when a second build run took the lock its first still held.
     #[test]
     fn a_build_lock_this_process_holds_is_not_waited_on() {
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("target/scratch/build-lock-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("build-lock");
         let target = dir.join("package-x.postcard");
         let held = build_lock(&target, std::time::Duration::ZERO).expect("the first take");
         assert!(build_lock(&target, std::time::Duration::ZERO).is_none(), "the second take waits on nothing");
@@ -1517,9 +1514,7 @@ mod tests {
 
     #[test]
     fn a_pruned_family_leaves_no_lock_behind() {
-        let dir = std::env::temp_dir().join(format!("satex-locks-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("locks");
         let family = "format-pdftex-2026";
         let make = |interpreter: &str, key: &str, bytes: u64| {
             for extension in ["postcard", "lock"] {
@@ -1548,9 +1543,7 @@ mod tests {
 
     #[test]
     fn a_cache_another_process_holds_is_not_evicted() {
-        let dir = std::env::temp_dir().join(format!("satex-held-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("held");
         let family = "format-pdftex-2026";
         let path = |interpreter: &str| dir.join(format!("{family}-{interpreter}-1.postcard"));
         // Six other builds, newest first. The four newest are kept whatever the bound, so `held` and `also` are the two it would evict.
@@ -1589,9 +1582,7 @@ mod tests {
         // A name from before keys replaced encoding versions is another build's.
         assert!(!is_current_cache(&format!("format-pdftex-2026-v9-s2{key}-0123.postcard")));
         // A build whose key extends this one's is another build to `miss_reason`.
-        let dir = std::env::temp_dir().join(format!("satex-miss-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("miss");
         // Another engine's kernel is no candidate: it says nothing of this one (the playground's pdfTeX kernel
         // was reported as another build's when a XeTeX run missed its own).
         std::fs::write(dir.join(format!("format-xetex-2026-{key}-0123.postcard")), b"").unwrap();
@@ -1612,9 +1603,7 @@ mod tests {
     #[test]
     fn a_cache_in_use_that_crosses_the_bound_does_not_leave_the_directory_over_it() {
         let key = cache_key();
-        let dir = std::env::temp_dir().join(format!("satex-prune-over-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("prune-over");
         let bytes = 100;
         let ago = |s: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(s);
         // oldest first: the one in use, then two idle ones
@@ -1640,9 +1629,7 @@ mod tests {
     #[test]
     fn pruning_leaves_a_cache_a_process_runs_on() {
         let key = cache_key();
-        let dir = std::env::temp_dir().join(format!("satex-prune-used-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("prune-used");
         let bytes = 100;
         let names = ["used", "idle"].map(|n| dir.join(format!("package-{n}-{key}-1.postcard")));
         for path in &names {
@@ -1669,10 +1656,7 @@ mod tests {
     #[test]
     fn kernel_caches_lists_this_builds_kernels_from_file_names() {
         let (key, other) = (cache_key(), format!("{}x", cache_key()));
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("target/scratch/kernel-caches-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("kernel-caches");
         let file = |name: String, bytes: u64| std::fs::File::create(dir.join(name)).unwrap().set_len(bytes).unwrap();
         file(format!("format-pdftex-2026-{key}-1.postcard"), 30);
         file(format!("format-luatex-2025-{key}-2.postcard"), 20);
@@ -1688,9 +1672,7 @@ mod tests {
     #[test]
     fn pruning_keeps_what_a_build_can_read_within_the_bound() {
         let key = cache_key();
-        let dir = std::env::temp_dir().join(format!("satex-prune-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("prune");
         let file = |name: &str, bytes: u64, age: u64| {
             let path = dir.join(name);
             let f = std::fs::File::create(&path).unwrap();

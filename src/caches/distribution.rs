@@ -290,15 +290,16 @@ fn fallback_roots(year: Option<u32>, platform: Platform, on_path: Option<PathBuf
 pub(crate) fn released(root: &Path) -> Option<u32> {
     let text = root.ancestors().take(2).find_map(|d| std::fs::read_to_string(d.join("release-texlive.txt")).ok())?;
     let line = text.lines().next()?;
-    line.rsplit(' ').next()?.parse().ok().filter(|y| (1990..=2100).contains(y))
+    year(line.rsplit(' ').next()?)
+}
+
+/// `text` as the year of a release.
+fn year(text: &str) -> Option<u32> {
+    text.parse().ok().filter(|y| (1990..=2100).contains(y))
 }
 
 fn year_in(path: &Path) -> Option<u32> {
-    path.components().find_map(|component| {
-        let text = component.as_os_str().to_str()?;
-        let year: u32 = text.parse().ok()?;
-        (1990..=2100).contains(&year).then_some(year)
-    })
+    path.components().find_map(|component| year(component.as_os_str().to_str()?))
 }
 
 /// File names, each with the directories holding it in search order. A line a name, sorted, and

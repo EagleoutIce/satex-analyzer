@@ -144,13 +144,7 @@ fn pairs<'a>(
             }
             // a word of letters and others closed right after it: no argument made of code
             Tok::Chr(_, Catcode::Letter | Catcode::Other) if braced => {
-                let word: String = tokens[k..]
-                    .iter()
-                    .map_while(|t| match t.tok {
-                        Tok::Chr(c, Catcode::Letter | Catcode::Other) => Some(c),
-                        _ => None,
-                    })
-                    .collect();
+                let word = letters(tokens[k..].iter());
                 let after = tokens.get(k + word.chars().count())?;
                 matches!(after.tok, Tok::Chr(_, Catcode::End)).then(|| (t.span.line, cmd, word))
             }
@@ -195,15 +189,13 @@ impl Exports {
         let mut found: Vec<(String, PathBuf)> = crate::caches::distribution::files_with(roots, ".sty");
         found.extend(crate::caches::distribution::files_with(roots, ".cls"));
         // pgf's and TikZ's libraries, which declare arrow tips, shapes and keys
-        found.extend(
-            crate::caches::distribution::files_with(roots, ".code.tex")
-                .into_iter()
-                .filter(|(name, _)| name.starts_with("tikzlibrary") || name.starts_with("pgflibrary")),
-        );
+        let code = crate::caches::distribution::files_with(roots, ".code.tex");
+        let library =
+            |(name, _): &&(String, PathBuf)| name.starts_with("tikzlibrary") || name.starts_with("pgflibrary");
+        found.extend(code.iter().filter(library).cloned());
         let position: HashMap<String, u32> =
             found.iter().enumerate().map(|(i, (name, _))| (name.clone(), i as u32)).collect();
-        let code: HashMap<String, PathBuf> =
-            crate::caches::distribution::files_with(roots, ".code.tex").into_iter().collect();
+        let code: HashMap<String, PathBuf> = code.into_iter().collect();
         let definers: HashSet<&str> = definers.iter().map(String::as_str).collect();
         for (i, (name, path)) in found.iter().enumerate() {
             exports.files.push(name.clone());
@@ -285,14 +277,7 @@ impl Exports {
             .iter()
             .map(|n| self.defines.get(n).map(|f| f.iter().copied().collect()).unwrap_or_default())
             .collect();
-        let loaded_by = self.loaded_by();
-        let mut candidates: HashSet<u32> = HashSet::default();
-        let mut queue: Vec<u32> = wanted.iter().flatten().copied().collect();
-        while let Some(f) = queue.pop() {
-            if candidates.len() < 4096 && candidates.insert(f) {
-                queue.extend(loaded_by[f as usize].iter().copied());
-            }
-        }
+        let candidates = closure(self.loaded_by(), wanted.iter().flatten().copied().collect(), 4096);
         let mut out: Vec<(String, usize, bool, usize)> = candidates
             .into_iter()
             .filter_map(|c| {
@@ -426,13 +411,7 @@ impl Exports {
 
     /// How many files load `file`, directly or through others.
     fn users(&self, file: u32) -> usize {
-        let (loaded_by, mut seen, mut queue) = (self.loaded_by(), HashSet::default(), vec![file]);
-        while let Some(f) = queue.pop() {
-            if seen.insert(f) {
-                queue.extend(loaded_by[f as usize].iter().copied());
-            }
-        }
-        seen.len()
+        closure(self.loaded_by(), vec![file], usize::MAX).len()
     }
 
     fn position(&self) -> &HashMap<String, u32> {
@@ -538,21 +517,25 @@ impl Exports {
 
     /// Whether `file` loads `other`, directly or through what it loads.
     pub fn reaches(&self, file: &str, other: &str) -> bool {
-        let at = |n: &str| self.files.iter().position(|f| f == n).map(|i| i as u32);
+        let at = |n: &str| self.position().get(n).copied();
         at(file).zip(at(other)).is_some_and(|(a, b)| a != b && self.reach(a).contains(&b))
     }
 
     /// `file` and what it loads, transitively.
     fn reach(&self, file: u32) -> HashSet<u32> {
-        let mut seen: HashSet<u32> = HashSet::default();
-        let mut queue = vec![file];
-        while let Some(f) = queue.pop() {
-            if seen.insert(f) {
-                queue.extend(self.loads[f as usize].iter().copied());
-            }
-        }
-        seen
+        closure(&self.loads, vec![file], usize::MAX)
     }
+}
+
+/// The files `queue` leads to over `next`, themselves included, at most `cap`.
+fn closure(next: &[Vec<u32>], mut queue: Vec<u32>, cap: usize) -> HashSet<u32> {
+    let mut seen: HashSet<u32> = HashSet::default();
+    while let Some(f) = queue.pop() {
+        if seen.len() < cap && seen.insert(f) {
+            queue.extend(next[f as usize].iter().copied());
+        }
+    }
+    seen
 }
 
 /// Whether the text of `file` defines `name` with one of `definers`. Names are read once per
@@ -574,6 +557,17 @@ pub fn defined_in(file: &Path, definers: &HashSet<&str>, name: &str) -> bool {
 /// The names `text` defines with one of `definers` (the run's, [`definers`]), as the index reads a package.
 pub fn defines(text: &str, definers: &HashSet<&str>) -> Vec<String> {
     scan(text, definers).0
+}
+
+/// The run of letters and other characters `tokens` starts with.
+fn letters<'a>(tokens: impl Iterator<Item = &'a crate::engine::tex::Token>) -> String {
+    use crate::engine::tex::{Catcode, Tok};
+    tokens
+        .map_while(|t| match t.tok {
+            Tok::Chr(c, Catcode::Letter | Catcode::Other) => Some(c),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Names defined after one of `definers`, files loaded, and the names a document can write that
@@ -612,17 +606,11 @@ fn scan(text: &str, definers: &HashSet<&str>) -> (Vec<String>, Vec<String>, Vec<
                 // a code file the package reads as its own text (`tikz.sty`'s `\input{tikz.code.tex}`)
                 "input" => {
                     let braced = group(&tokens[i + 1..]);
-                    let bare = || -> String {
-                        (tokens[i + 1..]
-                            .iter()
-                            .skip_while(|t| matches!(t.tok, Tok::Chr(_, crate::engine::tex::Catcode::Space))))
-                        .map_while(|t| match t.tok {
-                            Tok::Chr(c, crate::engine::tex::Catcode::Letter | crate::engine::tex::Catcode::Other) => {
-                                Some(c)
-                            }
-                            _ => None,
-                        })
-                        .collect()
+                    let bare = || {
+                        let space = |t: &&crate::engine::tex::Token| {
+                            matches!(t.tok, Tok::Chr(_, crate::engine::tex::Catcode::Space))
+                        };
+                        letters(tokens[i + 1..].iter().skip_while(space))
                     };
                     let name = if braced.is_empty() { bare() } else { braced };
                     if name.ends_with(".code.tex") {
