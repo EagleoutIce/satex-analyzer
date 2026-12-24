@@ -243,7 +243,7 @@ fn read(text: &str, mut strings: Option<&mut Vec<(String, String)>>) -> Vec<Entr
             }
         }
         if entry.year.is_empty() {
-            entry.year = field(&entry, &["date"]).unwrap_or_default().chars().take(4).collect();
+            entry.year = year_of(&entry);
         }
         out.push(entry);
     }
@@ -669,7 +669,7 @@ fn bibtex_bbl(entries: &[&Entry], style: &Style) -> String {
     let mut out = format!("\\begin{{thebibliography}}{{{}}}\n", "9".repeat(entries.len().to_string().len()));
     for e in entries {
         let (who, more) = listed(field(e, &["author", "editor"]).unwrap_or_default());
-        let year = field(e, &["year", "date"]).map(|y| y.chars().take(4).collect::<String>()).unwrap_or_default();
+        let year = year_of(e);
         let author = who
             .iter()
             .map(|(l, f)| if f.is_empty() { l.clone() } else { format!("{f} {l}") })

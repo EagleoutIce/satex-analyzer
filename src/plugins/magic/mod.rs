@@ -37,6 +37,11 @@ impl Default for MagicConfig {
     }
 }
 
+/// The value of the first comment with `key`, in any case.
+pub fn value<'a>(magic: &'a [Magic], key: &str) -> Option<&'a str> {
+    magic.iter().find(|m| m.key.eq_ignore_ascii_case(key)).map(|m| m.value.as_str())
+}
+
 /// [`scan`] with the comments `cfg` makes magic.
 pub fn scan_with(source: &str, cfg: &MagicConfig) -> Vec<Magic> {
     // the leading block ends at the first line with code

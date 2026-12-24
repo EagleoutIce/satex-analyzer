@@ -171,15 +171,22 @@ pub fn scan_with(root: &Path, threads: usize, cfg: &crate::project::config::Conf
     walk(root, threads, cfg, MAX_DEPTH)
 }
 
-fn walk(root: &Path, threads: usize, cfg: &crate::project::config::Config, depth: usize) -> Discovery {
-    // The empty path (`Path::parent` of a bare file name) walks nothing; it means the current directory.
-    let root = match root.as_os_str().is_empty() {
-        true => Path::new("."),
-        false => root,
-    };
+/// The empty path (`Path::parent` of a bare file name) walks nothing; it means the current directory.
+fn here(root: &Path) -> &Path {
+    if root.as_os_str().is_empty() { Path::new(".") } else { root }
+}
+
+/// A walk of `root` down to `depth`. A project outside a repository (a playground) keeps its `.gitignore`.
+fn walker(root: &Path, depth: usize) -> ignore::WalkBuilder {
     let mut builder = ignore::WalkBuilder::new(root);
-    // A project outside a repository (a playground) keeps its `.gitignore`.
-    builder.max_depth(Some(depth)).threads(threads.max(1)).require_git(false);
+    builder.max_depth(Some(depth)).require_git(false);
+    builder
+}
+
+fn walk(root: &Path, threads: usize, cfg: &crate::project::config::Config, depth: usize) -> Discovery {
+    let root = here(root);
+    let mut builder = walker(root, depth);
+    builder.threads(threads.max(1));
     let mut files = match threads > 1 {
         true => {
             let collected = std::sync::Mutex::new(Vec::new());
@@ -223,17 +230,6 @@ fn walk(root: &Path, threads: usize, cfg: &crate::project::config::Config, depth
         };
         list.push(file.path);
     }
-    for list in [
-        &mut found.documents,
-        &mut found.inputs,
-        &mut found.classes,
-        &mut found.packages,
-        &mut found.build,
-        &mut found.bibliographies,
-        &mut found.literate,
-    ] {
-        list.sort();
-    }
     if let Some(named) = &cfg.project.root {
         found.declared_root = Some(root.join(named));
     }
@@ -253,7 +249,7 @@ fn walk(root: &Path, threads: usize, cfg: &crate::project::config::Config, depth
 /// folders and files that may change it, there or not, and the project's file
 /// names, minus those a build or SaTeX writes (its cache may lie in the project).
 pub fn surroundings(root: &Path, cfg: &crate::project::config::Config) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let root = if root.as_os_str().is_empty() { Path::new(".") } else { root };
+    let root = here(root);
     let mut watched = crate::project::build_files::Project::places(root, &cfg.l3build);
     watched.extend(crate::project::config::Config::places(root));
     let mut names = Vec::new();
@@ -261,9 +257,7 @@ pub fn surroundings(root: &Path, cfg: &crate::project::config::Config) -> (Vec<P
     let cached = |path: &Path| {
         cache.is_some() && std::path::absolute(path).ok().as_deref().and_then(Path::parent) == cache.as_deref()
     };
-    let mut builder = ignore::WalkBuilder::new(root);
-    builder.max_depth(Some(MAX_DEPTH)).require_git(false);
-    for entry in builder.build().flatten() {
+    for entry in walker(root, MAX_DEPTH).build().flatten() {
         let path = entry.path();
         if entry.file_type().is_some_and(|kind| kind.is_dir()) {
             watched.extend([path.to_path_buf(), path.join(".gitignore"), path.join(".ignore")]);
@@ -284,10 +278,7 @@ pub fn surroundings(root: &Path, cfg: &crate::project::config::Config) -> (Vec<P
 /// The project files under `root` (the walk's depth and ignores) that `hit`
 /// accepts. Read only when asked, so files a build writes never change what discovery found.
 pub fn files_where(root: &Path, hit: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
-    let root = if root.as_os_str().is_empty() { Path::new(".") } else { root };
-    let mut builder = ignore::WalkBuilder::new(root);
-    builder.max_depth(Some(MAX_DEPTH)).require_git(false);
-    builder
+    walker(here(root), MAX_DEPTH)
         .build()
         .flatten()
         .filter(|e| e.file_type().is_some_and(|k| k.is_file()) && hit(e.path()))
@@ -333,9 +324,8 @@ impl Discovery {
         // Only the project's own build files name its root: a vendored
         // bundle's `build.lua` names that bundle's examples.
         let top = |b: &&PathBuf| b.parent().is_some_and(|d| d == self.root || d.as_os_str().is_empty());
-        let hinted =
-            self.build.iter().filter(top).any(|b| head_of(b).contains(name)) || head_of(path).contains("% arara:");
         let head = head_of(path);
+        let hinted = self.build.iter().filter(top).any(|b| head_of(b).contains(name)) || head.contains("% arara:");
         let reads = self.inputs.iter().filter(|input| names(&head, input)).count();
         (
             !hinted,

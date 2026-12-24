@@ -389,14 +389,12 @@ impl Plugins {
         if let Some(engine) = cfg.engine {
             return engine;
         }
-        magic::scan_with(source, &cfg.magic)
-            .iter()
-            .find(|m| m.key.eq_ignore_ascii_case("TeX program"))
-            .and_then(|m| Engine::from_program(&m.value))
-            .unwrap_or(match Kernel::detect(source) {
+        magic::value(&magic::scan_with(source, &cfg.magic), "TeX program").and_then(Engine::from_program).unwrap_or(
+            match Kernel::detect(source) {
                 Some(Kernel::Context) => Engine::LuaTeX,
                 _ => Engine::PdfTeX,
-            })
+            },
+        )
     }
 
     /// Records how `kind` was decided, replacing any earlier note.
@@ -408,11 +406,7 @@ impl Plugins {
     /// What the source says: magic comments, and the engine they name.
     pub fn read_magic(&mut self, source: &str, cfg: &magic::MagicConfig) {
         self.magic = magic::scan_with(source, cfg);
-        let Some(program) =
-            self.magic.iter().find(|m| m.key.eq_ignore_ascii_case("TeX program")).map(|m| m.value.clone())
-        else {
-            return;
-        };
+        let Some(program) = magic::value(&self.magic, "TeX program").map(str::to_string) else { return };
         // a configured engine wins, the magic comment only narrows a default
         if self.sources.contains(&(Kind::Engine, "configured")) {
             return;
@@ -457,11 +451,7 @@ impl Plugins {
     }
 
     fn sniff_kernel(&mut self, source: &str, base: &std::path::Path) {
-        let named = self
-            .magic
-            .iter()
-            .find(|m| m.key.eq_ignore_ascii_case("TeX program"))
-            .map(|m| m.value.trim().to_ascii_lowercase());
+        let named = magic::value(&self.magic, "TeX program").map(|v| v.trim().to_ascii_lowercase());
         let (kernel, how) = match named.as_deref() {
             Some("context" | "contextjit" | "luametatex" | "mtxrun") => (Kernel::Context, "magic comment"),
             // An engine started under its own name loads plain TeX's format, not LaTeX's.
@@ -506,9 +496,8 @@ impl Plugins {
     /// Auxiliary tools a build runs: those the packages imply, the build configuration names, or the output target needs.
     /// biblatex's backend is `% !BIB program`, else `backend`.
     pub fn read_tools(&mut self, loads: &[(String, Vec<String>)], project: &Project, backend: bib::Backend) {
-        let magic = self.magic.iter().find(|m| m.key.eq_ignore_ascii_case("BIB program"));
-        let backend = magic
-            .and_then(|m| tool::Tool::bib(&m.value))
+        let backend = magic::value(&self.magic, "BIB program")
+            .and_then(tool::Tool::bib)
             .or(tool::Tool::bib(backend.as_str()))
             .unwrap_or(tool::Tool::Biber);
         let add = |tool: tool::Tool, tools: &mut Vec<tool::Tool>| {

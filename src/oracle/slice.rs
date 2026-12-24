@@ -96,7 +96,7 @@ fn region(dir: &Path, pdf: &str, file: &str, line: u32) -> Option<(i64, [f64; 4]
         .filter(|(_, path)| path.replace("/./", "/").ends_with(&wanted))
         .map(|(tag, _)| tag.to_string())
         .collect();
-    let sp = |n: &str| n.parse::<f64>().ok().map(|n| n / 65536.0 * 72.0 / 72.27);
+    let sp = |n: &str| n.parse::<f64>().ok().map(bp);
     // Open boxes: whether an hbox, and its rectangle top-down.
     let mut open: Vec<(bool, [f64; 4])> = Vec::new();
     let (mut page, mut found): (i64, Option<(i64, [f64; 4])>) = (0, None);
@@ -147,16 +147,21 @@ fn region(dir: &Path, pdf: &str, file: &str, line: u32) -> Option<(i64, [f64; 4]
     let (first, [x0, top, x1, bottom]) = found?;
     let bytes = std::fs::read(dir.join(pdf)).ok()?;
     let (_, height) = crate::engine::pdfbox::page_box(&bytes, "media", first)?;
-    let height = height as f64 / 65536.0 * 72.0 / 72.27;
+    let height = bp(height as f64);
     Some((first, [x0 - PAD, height - bottom - PAD, x1 + PAD, height - top + PAD]))
 }
 
-/// The region of `pdf` cut out as a page of its own, rendered: the PNG and the text on it.
+/// Scaled points as PDF points.
+fn bp(sp: f64) -> f64 {
+    sp / 65536.0 * 72.0 / 72.27
+}
+
 /// Whether `tool` runs here.
 fn installed(tool: &str) -> bool {
     Command::new(tool).arg("-v").output().is_ok()
 }
 
+/// The region of `pdf` cut out as a page of its own, rendered: the PNG and the text on it.
 fn cut(dir: &Path, pdf: &str, (page, [x0, y0, x1, y1]): (i64, [f64; 4]), name: &str) -> Option<(PathBuf, String)> {
     let source = format!(
         "\\documentclass{{standalone}}\\usepackage{{graphicx}}\\begin{{document}}\
@@ -293,8 +298,7 @@ impl Document {
             (None, Some(_)) => return Verdict::Mismatch("the slice typesets the line, the original nothing".into()),
             (Some(b), Some(a)) => (b, a),
         };
-        let size =
-            |r: [f64; 4]| ((r[2] - r[0]) * 100.0).round() as i64 * 1_000_000 + ((r[3] - r[1]) * 100.0).round() as i64;
+        let size = |r: [f64; 4]| [r[2] - r[0], r[3] - r[1]].map(|side| (side * 100.0).round() as i64);
         if size(before.1) != size(after.1) {
             return Verdict::Mismatch(format!("the region is {:?} instead of {:?}", after.1, before.1));
         }

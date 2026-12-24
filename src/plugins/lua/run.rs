@@ -141,6 +141,13 @@ struct Shared {
     ran: Cell<u64>,
 }
 
+impl Shared {
+    fn clear_failure(&self) {
+        self.failed.set(false);
+        self.failed_writes.set(None);
+    }
+}
+
 /// One run as a package cache keeps it. Lua is deterministic given what its library calls answer, so running
 /// it again under the kept answers ([`replay`]) leaves the state it left. What it did to TeX is TeX's effect.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -797,8 +804,7 @@ fn enter(
                     break;
                 }
                 if let Some(shared) = lua.app_data_ref::<Shared>() {
-                    shared.failed.set(false);
-                    shared.failed_writes.set(None);
+                    shared.clear_failure();
                 }
                 {
                     let mut run = run.borrow_mut();
@@ -837,8 +843,7 @@ fn enter(
             run.borrow_mut().at = None;
             if !done.is_empty() {
                 if let Some(shared) = lua.app_data_ref::<Shared>() {
-                    shared.failed.set(false);
-                    shared.failed_writes.set(None);
+                    shared.clear_failure();
                 }
                 result = Ok(());
                 texts = done;
@@ -1406,23 +1411,22 @@ fn field<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R
     let mut run = run.borrow_mut();
     let m = &mut *run.m;
     let class = classify(m, t);
-    let cs = match t.tok {
-        Tok::Cs(sym) => Some(m.name(sym).to_string()),
-        Tok::Chr(c, Catcode::Active) => Some(c.to_string()),
-        _ => None,
-    };
-    let Some((cmd, mode, expandable, protected)) = class else {
-        return match key.as_str() {
-            "csname" => ret(lua, cs),
-            "active" => ret(lua, matches!(t.tok, Tok::Chr(_, Catcode::Active))),
-            _ => ret(lua, marker(lua)?),
-        };
-    };
+    match key.as_str() {
+        "csname" => {
+            let cs = match t.tok {
+                Tok::Cs(sym) => Some(m.name(sym).to_string()),
+                Tok::Chr(c, Catcode::Active) => Some(c.to_string()),
+                _ => None,
+            };
+            return ret(lua, cs);
+        }
+        "active" => return ret(lua, matches!(t.tok, Tok::Chr(_, Catcode::Active))),
+        _ => {}
+    }
+    let Some((cmd, mode, expandable, protected)) = class else { return ret(lua, marker(lua)?) };
     match key.as_str() {
         "command" => ret(lua, command(cmd)),
         "cmdname" => ret(lua, cmd),
-        "csname" => ret(lua, cs),
-        "active" => ret(lua, matches!(t.tok, Tok::Chr(_, Catcode::Active))),
         "expandable" => ret(lua, expandable),
         "protected" => ret(lua, protected),
         "mode" => match mode {
@@ -1453,25 +1457,27 @@ fn field<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R
 
 fn scan_string<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let mut run = run.borrow_mut();
-    let body = run.m.read_general_text();
-    let body = run.m.expand_tokens(Rc::from(body));
-    // Comparing unknown text is a test with two outcomes.
-    match run.m.text_known(&body) {
-        Some(text) => ret(lua, text),
-        None => ret(lua, marker(lua)?),
-    }
+    let body = general_text(run.m, true);
+    text_value(run.m, lua, &body)
 }
 
 fn scan_argument<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let expand = !matches!(arg(&args, 0), LV::Boolean(false));
     let mut run = run.borrow_mut();
-    let mut body = run.m.read_general_text();
-    if expand {
-        body = run.m.expand_tokens(Rc::from(body));
-    }
+    let body = general_text(run.m, expand);
     run.m.ambient_pin(std::slice::from_ref(&body));
+    text_value(run.m, lua, &body)
+}
+
+/// The general text the input holds, expanded if `expand`.
+fn general_text(m: &mut Machine, expand: bool) -> Vec<Token> {
+    let body = m.read_general_text();
+    if expand { m.expand_tokens(Rc::from(body)) } else { body }
+}
+
+fn text_value(m: &mut Machine, lua: &State, body: &[Token]) -> R<MultiValue> {
     // Comparing unknown text is a test with two outcomes.
-    match run.m.text_known(&body) {
+    match m.text_known(body) {
         Some(text) => ret(lua, text),
         None => ret(lua, marker(lua)?),
     }
@@ -1512,10 +1518,7 @@ fn scan_toks<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     }
     let expand = matches!(arg(&args, 1), LV::Boolean(true));
     let mut run = run.borrow_mut();
-    let mut body = run.m.read_general_text();
-    if expand {
-        body = run.m.expand_tokens(Rc::from(body));
-    }
+    let body = general_text(run.m, expand);
     run.m.ambient_pin(std::slice::from_ref(&body));
     if run.m.has_unknown(&body) {
         return unknown(lua);
@@ -1769,29 +1772,27 @@ fn tex_tprint<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
 
 /// `tex.write`: other characters and spaces, tokens as they are.
 fn tex_write<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
-    let mut run = run.borrow_mut();
-    let span = run.span;
-    for v in args.iter() {
-        let (mut strings, mut tokens) = (Vec::new(), Vec::new());
-        printed(lua, v, &mut strings, &mut tokens)?;
-        tokens.extend(strings.concat().chars().map(|c| {
-            let cat = if c == ' ' { Catcode::Space } else { Catcode::Other };
-            Token::new(Tok::Chr(c, cat), span)
-        }));
-        run.out.push(Pending::Tokens(tokens));
-    }
-    ret(lua, ())
+    written(&mut run.borrow_mut(), lua, args.iter(), super::string_tokens)
 }
 
 /// `tex.cprint(cat, …)`: every character in category `cat`.
 fn tex_cprint<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let cat = plain_catcode(lua, int(lua, &arg(&args, 0))?)?;
-    let mut run = run.borrow_mut();
-    let span = run.span;
-    for v in args.iter().skip(1) {
+    let chars = |text: &str, span| text.chars().map(|c| Token::new(Tok::Chr(c, cat), span)).collect();
+    written(&mut run.borrow_mut(), lua, args.iter().skip(1), chars)
+}
+
+/// Puts each value into the input, its strings' characters as `chars` gives them.
+fn written<'v>(
+    run: &mut Run,
+    lua: &State,
+    values: impl Iterator<Item = &'v LV>,
+    chars: impl Fn(&str, Span) -> Vec<Token>,
+) -> R<MultiValue> {
+    for v in values {
         let (mut strings, mut tokens) = (Vec::new(), Vec::new());
         printed(lua, v, &mut strings, &mut tokens)?;
-        tokens.extend(strings.concat().chars().map(|c| Token::new(Tok::Chr(c, cat), span)));
+        tokens.extend(chars(&strings.concat(), run.span));
         run.out.push(Pending::Tokens(tokens));
     }
     ret(lua, ())
@@ -1867,14 +1868,9 @@ fn register_set<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
     let global = matches!(arg(&args, 1), LV::Boolean(true));
     let mut run = run.borrow_mut();
     let span = run.span;
-    // `tex.settoks`: a string's characters, spaces of category 10, the rest 12, as `tex.write` gives them.
+    // `tex.settoks`: a string's characters as `tex.write` gives them.
     let value = match (kind, arg(&args, 3)) {
-        (RegKind::Toks, v @ LV::String(_)) => Value::Toks(
-            text(lua, &v)?
-                .chars()
-                .map(|c| Token::new(Tok::Chr(c, if c == ' ' { Catcode::Space } else { Catcode::Other }), span))
-                .collect(),
-        ),
+        (RegKind::Toks, v @ LV::String(_)) => Value::Toks(super::string_tokens(&text(lua, &v)?, span).into()),
         (RegKind::Count | RegKind::Dimen, v @ (LV::Integer(_) | LV::Number(_))) => match kind {
             RegKind::Count => Value::Int(int(lua, &v)?),
             _ => Value::Dimen(int(lua, &v)?),

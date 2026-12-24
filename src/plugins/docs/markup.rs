@@ -157,13 +157,7 @@ fn command<'a>(rest: &'a str, code: bool, out: &mut String) -> &'a str {
             out.push_str(&format!("{tick}{verb}{tick}"));
             after
         }
-        _ if dropped(name) => {
-            let mut rest = rest;
-            while let Some((_, after)) = group(rest, '{', '}').or_else(|| group(rest, '[', ']')) {
-                rest = after;
-            }
-            rest
-        }
+        _ if dropped(name) => arguments(rest).1,
         "LaTeXe" => {
             out.push_str("LaTeX2e");
             rest
@@ -190,6 +184,27 @@ fn command<'a>(rest: &'a str, code: bool, out: &mut String) -> &'a str {
     }
 }
 
+/// The bracket that closes `open`.
+fn closing(open: char) -> char {
+    match open {
+        '{' => '}',
+        '[' => ']',
+        '(' => ')',
+        '<' => '>',
+        _ => '⟩',
+    }
+}
+
+/// The `{…}` and `[…]` arguments `s` starts with, and what follows them.
+fn arguments(mut s: &str) -> (Vec<&str>, &str) {
+    let mut args = Vec::new();
+    while let Some((arg, rest)) = group(s, '{', '}').or_else(|| group(s, '[', ']')) {
+        args.push(arg);
+        s = rest;
+    }
+    (args, s)
+}
+
 /// The usage of `\name` in `line`, rendered as code: the name and the
 /// arguments right after it, when it has one.
 pub fn usage(line: &str, name: &str) -> Option<String> {
@@ -205,12 +220,8 @@ pub fn usage(line: &str, name: &str) -> Option<String> {
         loop {
             let spaced = rest.trim_start();
             let gap = if spaced.len() < rest.len() { " " } else { "" };
-            let close = match spaced.chars().next() {
-                Some('{') => '}',
-                Some('[') => ']',
-                Some('⟨') => '⟩',
-                Some('(') => ')',
-                Some('<') => '>',
+            let open = match spaced.chars().next() {
+                Some(open @ ('{' | '[' | '⟨' | '(' | '<')) => open,
                 Some('*') => {
                     out.push_str(gap);
                     out.push('*');
@@ -219,7 +230,7 @@ pub fn usage(line: &str, name: &str) -> Option<String> {
                 }
                 _ => break,
             };
-            let open = spaced.chars().next().unwrap_or_default();
+            let close = closing(open);
             let Some((body, after)) = group(spaced, open, close) else { break };
             out.push_str(&format!("{gap}{open}{body}{close}"));
             rest = after;
@@ -269,12 +280,7 @@ pub fn description(after: &str, usage_of: Option<&str>) -> Option<String> {
         let line = start.split('\n').next().unwrap_or_default();
         if meta(line) {
             let len = start[1..].chars().take_while(char::is_ascii_alphabetic).count() + 1;
-            let mut tail = &start[len..];
-            let mut args = Vec::new();
-            while let Some((a, t)) = group(tail, '{', '}').or_else(|| group(tail, '[', ']')) {
-                args.push(a);
-                tail = t;
-            }
+            let (args, mut tail) = arguments(&start[len..]);
             // `\DescribeMacro\emforce`: its argument unbraced
             if args.is_empty()
                 && let Some((_, t)) = argument(tail).filter(|_| tail.starts_with('\\'))
@@ -337,11 +343,7 @@ fn placeholders_only(line: &str) -> bool {
     let mut rest = line.trim();
     let mut any = false;
     while let Some(open @ ('{' | '[' | '(')) = rest.chars().next() {
-        let close = match open {
-            '{' => '}',
-            '[' => ']',
-            _ => ')',
-        };
+        let close = closing(open);
         let Some((inner, after)) = group(rest, open, close) else { return false };
         any |= inner.contains('⟨');
         rest = after.trim_start();
@@ -397,12 +399,25 @@ pub fn variants(opts: &str, names: Vec<String>) -> Vec<String> {
 /// options, names and what follows.
 pub fn anchors<'a>(doc: &'a str, env: &str) -> impl Iterator<Item = (usize, &'a str, &'a str, &'a str)> {
     let open = format!("\\begin{{{env}}}");
-    let at: Vec<usize> = doc.match_indices(&open).map(|(i, _)| i).collect();
-    at.into_iter().filter(|&i| !quoted(doc, i)).filter_map(move |i| {
+    unquoted(doc, &open).into_iter().filter_map(move |i| {
         let rest = &doc[i + open.len()..];
         let (opts, rest) = group(rest, '[', ']').unwrap_or(("", rest));
         let (list, after) = group(rest, '{', '}')?;
         Some((i, opts, list, after))
+    })
+}
+
+/// Where `needle` stands in `doc` outside verbatim text.
+pub fn unquoted(doc: &str, needle: &str) -> Vec<usize> {
+    doc.match_indices(needle).map(|(at, _)| at).filter(|&at| !quoted(doc, at)).collect()
+}
+
+/// The `\begin{env}…\end{env}` blocks of `doc`: where each starts, its body and what follows.
+pub fn environments<'a>(doc: &'a str, env: &str) -> impl Iterator<Item = (usize, &'a str, &'a str)> {
+    let (open, end) = (format!("\\begin{{{env}}}"), format!("\\end{{{env}}}"));
+    unquoted(doc, &open).into_iter().filter_map(move |at| {
+        let (body, after) = doc[at + open.len()..].split_once(&end)?;
+        Some((at, body, after))
     })
 }
 
@@ -419,7 +434,7 @@ pub fn quoted(doc: &str, at: usize) -> bool {
 pub fn placeholders(mut rest: &str) -> String {
     let mut out = String::new();
     while let Some(open @ ('{' | '[')) = rest.chars().next() {
-        let close = if open == '{' { '}' } else { ']' };
+        let close = closing(open);
         let Some((arg, after)) = group(rest, open, close) else { break };
         out.push_str(&format!("{open}⟨{}⟩{close}", render(arg, true)));
         rest = after;

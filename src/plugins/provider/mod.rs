@@ -50,21 +50,19 @@ impl Provider {
 
     /// Detect the installed provider by checking which locator is available.
     pub fn detect() -> Option<Provider> {
-        [Provider::TexLive, Provider::MikTeX, Provider::Tectonic]
-            .into_iter()
-            .find(|provider| crate::project::paths::which(provider.locator()).is_ok())
+        Provider::ALL.iter().copied().find(|provider| crate::project::paths::which(provider.locator()).is_ok())
     }
 
     /// The installed version, asked once per installation and cached against the
     /// program's own stamp, since starting the engine costs more than the rest of a warm run.
     pub fn version(self, cache: Option<&std::path::Path>) -> Option<String> {
-        let (program, argument) = match self {
-            Provider::TexLive => ("tex", "--version"),
-            Provider::MikTeX => ("miktex", "--version"),
-            Provider::Tectonic => ("tectonic", "--version"),
+        let program = match self {
+            Provider::TexLive => "tex",
+            Provider::MikTeX => "miktex",
+            Provider::Tectonic => "tectonic",
         };
         let answer = crate::caches::distribution::probed(program, "version", cache, || {
-            let Ok(output) = std::process::Command::new(program).arg(argument).output() else {
+            let Ok(output) = std::process::Command::new(program).arg("--version").output() else {
                 return Vec::new();
             };
             let Ok(text) = String::from_utf8(output.stdout) else { return Vec::new() };

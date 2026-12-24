@@ -105,7 +105,7 @@ fn ris(text: &str) -> Vec<Entry> {
             continue;
         }
         let Some((ty, entry)) = e.as_mut() else { continue };
-        let container = if matches!(entry.kind.as_str(), "article") { "journal" } else { "booktitle" };
+        let container = container(&entry.kind);
         let v = tex(value);
         match tag {
             "ER" => out.extend(e.take().map(|(_, x)| x)),
@@ -172,7 +172,7 @@ fn refer(text: &str) -> Vec<Entry> {
             continue;
         }
         let entry = e.get_or_insert_with(|| Entry { kind: "misc".into(), ..Entry::default() });
-        let container = if entry.kind == "article" { "journal" } else { "booktitle" };
+        let container = container(&entry.kind);
         match tag {
             "T" => put(entry, "title", &v),
             "J" => put(entry, "journal", &v),
@@ -233,7 +233,7 @@ fn csl_item(item: &serde_json::Value) -> Entry {
         e.key = id.to_string();
     }
     put(&mut e, "title", &s("title"));
-    put(&mut e, if kind == "article" { "journal" } else { "booktitle" }, &s("container-title"));
+    put(&mut e, container(kind), &s("container-title"));
     for role in ["author", "editor"] {
         for n in item[role].as_array().into_iter().flatten() {
             let name = match (n["family"].as_str(), n["given"].as_str(), n["literal"].as_str()) {
@@ -342,6 +342,11 @@ fn atom(text: &str) -> Vec<Entry> {
         .collect()
 }
 
+/// The field a title's container goes in, by the entry's type.
+fn container(kind: &str) -> &'static str {
+    if kind == "article" { "journal" } else { "booktitle" }
+}
+
 /// dblp's search answer (`/search/publ/api?format=json`): each hit's record, keyed as dblp keys it.
 fn dblp(text: &str) -> Vec<Entry> {
     let Ok(json) = serde_json::from_str::<serde_json::Value>(text) else { return Vec::new() };
@@ -369,7 +374,7 @@ fn dblp(text: &str) -> Vec<Entry> {
                 let name = name.trim_end_matches(|c: char| c.is_ascii_digit()).trim();
                 put(&mut e, "author", &tex(name));
             }
-            put(&mut e, if kind == "article" { "journal" } else { "booktitle" }, &s("venue"));
+            put(&mut e, container(kind), &s("venue"));
             for f in ["volume", "number", "pages", "year", "doi"] {
                 put(&mut e, f, &s(f));
             }

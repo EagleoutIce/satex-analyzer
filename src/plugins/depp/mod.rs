@@ -66,6 +66,11 @@ fn package_of(path: &str, rules: &[regex::Regex], renames: &BTreeMap<String, Str
     Some(renames.get(&found).cloned().unwrap_or(found))
 }
 
+/// The entries of a comma-separated option value.
+fn words(value: &str) -> Vec<String> {
+    crate::engine::tex::comma_split(value).into_iter().map(|s| s.trim().to_string()).collect()
+}
+
 /// A package the run needs: where it is first loaded, and which of its
 /// files it reads.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -142,9 +147,7 @@ impl Depp {
         if option("package").is_some_and(|v| v != "false") {
             needed.retain(|n| n.package != "latex");
         }
-        let ignored: Vec<String> = option("ignore")
-            .map(|v| crate::engine::tex::comma_split(&v).into_iter().map(|s| s.trim().to_string()).collect())
-            .unwrap_or_default();
+        let ignored: Vec<String> = option("ignore").map(|v| words(&v)).unwrap_or_default();
         needed.retain(|n| !ignored.contains(&n.package));
 
         // `add-binaries` adds `latex-bin` and `luatex` under LuaTeX, or the packages it names.
@@ -152,9 +155,7 @@ impl Depp {
         let mut binaries = Vec::new();
         if let Some(value) = option("add-binaries").filter(|v| v != "false") {
             binaries = match option("set-binaries") {
-                Some(list) => {
-                    crate::engine::tex::comma_split(&list).into_iter().map(|s| s.trim().to_string()).collect()
-                }
+                Some(list) => words(&list),
                 None => {
                     let mut list = vec!["latex-bin".to_string()];
                     if analysis.plugins.engine.has_luatex() {
@@ -164,7 +165,7 @@ impl Depp {
                 }
             };
             if value != "true" {
-                binaries.extend(crate::engine::tex::comma_split(&value).into_iter().map(|s| s.trim().to_string()));
+                binaries.extend(words(&value));
             }
         }
 

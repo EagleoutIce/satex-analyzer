@@ -86,8 +86,7 @@ impl Dirs {
             let under = |f: &Path, n: usize| package[..n].iter().fold(f.to_path_buf(), |p, c| p.join(c));
             let own = (1..=package.len()).rev().map(|n| under(&top.join(format), n)).find(|d| d.is_dir());
             own.or_else(|| {
-                let formats: Vec<PathBuf> =
-                    std::fs::read_dir(&top).into_iter().flatten().flatten().map(|e| e.path()).collect();
+                let formats: Vec<PathBuf> = entries_of(&top).collect();
                 (1..=package.len()).rev().find_map(|n| {
                     let mut found = formats.iter().map(|f| under(f, n)).filter(|d| d.is_dir());
                     found.next().filter(|_| found.next().is_none())
@@ -99,26 +98,33 @@ impl Dirs {
     }
 
     fn files(&self, config: &DocsConfig) -> Vec<PathBuf> {
-        let listed = |d: &Path| -> Vec<PathBuf> {
-            std::fs::read_dir(d).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())).collect()
-        };
         // and one folder down: KOMA-Script keeps its guide's sources in `source/latex/koma-script/doc`
         let mut out: Vec<PathBuf> = [&self.source, &self.doc]
             .into_iter()
             .flatten()
-            .flat_map(|d| listed(d))
-            .flat_map(|p| if p.is_dir() { listed(&p) } else { vec![p] })
+            .flat_map(|d| entries_of(d))
+            .flat_map(|p| if p.is_dir() { entries_of(&p).collect() } else { vec![p] })
             .filter(|p| p.extension().is_some_and(|e| config.extensions.iter().any(|m| e == m.as_str())) && p.is_file())
             .collect();
         // a translation (`common-fontsize-de.tex`) after the English text, whose entry the first found makes
         let translated = |p: &PathBuf| {
-            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            stem.rsplit_once('-')
+            stem(p)
+                .rsplit_once('-')
                 .is_some_and(|(_, l)| l.len() == 2 && l != "en" && l.chars().all(|c| c.is_ascii_lowercase()))
         };
         out.sort_by_key(|p| (translated(p), p.clone()));
         out
     }
+}
+
+/// The paths in `dir`, none if it cannot be read.
+fn entries_of(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
+}
+
+/// The file name of `p` without its extension, empty if it has none.
+fn stem(p: &Path) -> String {
+    p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// Every entry `plugins` find in `dirs`, by name: a user entry before an
@@ -225,10 +231,7 @@ fn catalogue(base: &Path) -> Option<Arc<Catalogue>> {
 
 /// The first sentence of a README's first paragraph of prose.
 fn readme(doc: &Path) -> Option<String> {
-    let path =
-        std::fs::read_dir(doc).ok()?.flatten().map(|e| e.path()).find(|p| {
-            p.file_stem().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("readme")) && p.is_file()
-        })?;
+    let path = entries_of(doc).find(|p| stem(p).eq_ignore_ascii_case("readme") && p.is_file())?;
     let text = std::fs::read_to_string(path).ok()?;
     let para = text
         .split("\n\n")

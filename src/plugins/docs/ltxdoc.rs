@@ -4,16 +4,16 @@
 use std::path::Path;
 
 use super::markup::{
-    Places, anchors, argument, description, group, names, placeholders, quoted, render, usage, variants,
+    Places, anchors, argument, description, environments, group, names, placeholders, render, unquoted, usage, variants,
 };
-use super::{Audience, DocPlugin, Entry};
+use super::{Audience, DocPlugin, Entry, stem};
 use crate::project::config::DocsConfig;
 
 pub struct Ltxdoc;
 
 impl DocPlugin for Ltxdoc {
     fn mine(&self, config: &DocsConfig, file: &Path, text: &str, out: &mut Vec<Entry>) {
-        let from = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let from = stem(file);
         let (doc, places) = Places::of(file, text);
         let entry = |name: String, usage: Option<String>, text: Option<String>, audience, at| Entry {
             name,
@@ -75,7 +75,7 @@ impl DocPlugin for Ltxdoc {
         // tikzpingus' `\showkeyexplain[/pingu/]{hat}{color}{default}`: the key in its group, prose after.
         for (command, nth) in &config.key_commands {
             let open = format!("\\{command}");
-            for (at, _) in doc.match_indices(&open).filter(|(at, _)| !quoted(&doc, *at)) {
+            for at in unquoted(&doc, &open) {
                 let rest = &doc[at + open.len()..];
                 if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
                     continue;
@@ -106,9 +106,7 @@ impl DocPlugin for Ltxdoc {
         }
         // KOMA-Script's `\begin{Declaration}\OptionVName{fontsize}{size}\end{Declaration}`, the prose after it
         for env in &config.declaration_environments {
-            let (open, end) = (format!("\\begin{{{env}}}"), format!("\\end{{{env}}}"));
-            for (at, _) in doc.match_indices(&open).filter(|(at, _)| !quoted(&doc, *at)) {
-                let Some((body, prose)) = doc[at + open.len()..].split_once(&end) else { continue };
+            for (at, body, prose) in environments(&doc, env) {
                 let text = description(prose, None);
                 for (command, kind) in &config.declaration_commands {
                     let named = format!("\\{command}");
@@ -196,9 +194,7 @@ impl DocPlugin for Ltxdoc {
         }
         // enumitem's and titlesec's `\begin{desc}` with a verbatim usage line, `|\titleformat{<command>}|`, prose after.
         for env in &config.usage_blocks {
-            let (open, end) = (format!("\\begin{{{env}}}"), format!("\\end{{{env}}}"));
-            for (at, _) in doc.match_indices(&open).filter(|(at, _)| !quoted(&doc, *at)) {
-                let Some((body, prose)) = doc[at + open.len()..].split_once(&end) else { continue };
+            for (at, body, prose) in environments(&doc, env) {
                 for line in body.lines().filter_map(|l| l.trim().strip_prefix('|')?.strip_suffix('|')) {
                     let Some(name) = verbatim_name(line) else { continue };
                     let usage = line.replace('<', "⟨").replace('>', "⟩");
@@ -222,7 +218,7 @@ impl DocPlugin for Ltxdoc {
             }
         }
         for anchor in config.describe.iter().map(|c| format!("\\{c}")) {
-            for (at, _) in doc.match_indices(&anchor).filter(|(at, _)| !quoted(&doc, *at)) {
+            for at in unquoted(&doc, &anchor) {
                 let Some((list, after)) = argument(&doc[at + anchor.len()..]) else { continue };
                 // an anchor in an environment's option (`\begin{definition}[\DescribeMacro\x]`)
                 let after = after.strip_prefix(']').unwrap_or(after);

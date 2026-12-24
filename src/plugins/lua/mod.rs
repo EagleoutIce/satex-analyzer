@@ -282,18 +282,17 @@ pub(super) fn print_tokens(m: &mut Machine, print: &Print, span: Span) -> Vec<To
         true => print.strings.iter().map(|s| format!("{s}\n")).collect::<String>(),
         false => print.strings.concat(),
     };
-    match print.table {
-        Some(-2) => string_tokens(&text, span),
-        Some(n) if n >= 0 => match stored(m, n) {
-            Some(table) => {
-                let saved = std::mem::replace(&mut *m.catcodes, table);
-                let tokens = m.tokenize_at(&text, span);
-                *m.catcodes = saved;
-                tokens
-            }
-            None => m.tokenize_at(&text, span),
-        },
-        _ => m.tokenize_at(&text, span),
+    if print.table == Some(-2) {
+        return string_tokens(&text, span);
+    }
+    match print.table.filter(|&n| n >= 0).and_then(|n| stored(m, n)) {
+        Some(table) => {
+            let saved = std::mem::replace(&mut *m.catcodes, table);
+            let tokens = m.tokenize_at(&text, span);
+            *m.catcodes = saved;
+            tokens
+        }
+        None => m.tokenize_at(&text, span),
     }
 }
 

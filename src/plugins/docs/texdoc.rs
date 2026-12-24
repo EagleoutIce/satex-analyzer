@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::markup::{group, lines};
-use super::{Audience, Dirs, Entry};
+use super::{Audience, Dirs, Entry, entries_of, stem};
 use crate::project::config::DocsConfig;
 
 pub struct Texdoc;
@@ -25,20 +25,11 @@ struct Manual {
     reads: HashSet<String>,
 }
 
-fn stem(p: &Path) -> String {
-    p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
 impl super::DocPlugin for Texdoc {
     fn link(&self, config: &DocsConfig, dirs: &Dirs, entries: &mut [Entry]) {
         let Some(doc) = &dirs.doc else { return };
-        let pdfs: HashSet<String> = std::fs::read_dir(doc)
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|e| e == "pdf"))
-            .map(|p| stem(&p))
-            .collect();
+        let pdfs: HashSet<String> =
+            entries_of(doc).filter(|p| p.extension().is_some_and(|e| e == "pdf")).map(|p| stem(&p)).collect();
         let sources: HashMap<String, PathBuf> = dirs.files(config).into_iter().map(|p| (stem(&p), p)).collect();
         let mut manuals: Vec<Manual> = sources
             .iter()

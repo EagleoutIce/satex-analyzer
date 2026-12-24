@@ -4,8 +4,8 @@
 
 use std::path::Path;
 
-use super::markup::{Places, description, group, quoted, render};
-use super::{Audience, DocPlugin, Entry};
+use super::markup::{Places, description, group, render, unquoted};
+use super::{Audience, DocPlugin, Entry, stem};
 use crate::project::config::DocsConfig;
 
 pub struct Labels;
@@ -15,11 +15,11 @@ const PARAGRAPHS: usize = 3;
 
 impl DocPlugin for Labels {
     fn mine(&self, config: &DocsConfig, file: &Path, text: &str, out: &mut Vec<Entry>) {
-        let from = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let from = stem(file);
         let (doc, places) = Places::of(file, text);
         for label in &config.labels {
             let open = format!("\\{label}");
-            for (at, _) in doc.match_indices(&open).filter(|(at, _)| !quoted(&doc, *at)) {
+            for at in unquoted(&doc, &open) {
                 let rest = &doc[at + open.len()..];
                 // `\item` and `\section`, not `\itemsep` or `\sectionmark`
                 if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
@@ -29,14 +29,8 @@ impl DocPlugin for Labels {
                 // `\item[label]`, `\section{title}`
                 let Some((head, after)) = group(rest, '[', ']').or_else(|| group(rest, '{', '}')) else { continue };
                 // a list item labelled with a bare word documents an option (grfguide's `\item[draft]`)
-                let name = match command(head) {
-                    Some(name) => name,
-                    None if label == "item" => match option_word(head) {
-                        Some(word) => format!("option:{word}"),
-                        None => continue,
-                    },
-                    None => continue,
-                };
+                let option = || (label == "item").then(|| option_word(head))?.map(|word| format!("option:{word}"));
+                let Some(name) = command(head).or_else(option) else { continue };
                 // its prose ends at the next label of its kind
                 let after = after.split(open.as_str()).next().unwrap_or(after);
                 // a label without prose (an option list's `\item[\cs{x}]`) says nothing of it

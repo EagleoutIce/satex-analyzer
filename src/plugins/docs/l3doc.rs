@@ -4,14 +4,14 @@
 use std::path::Path;
 
 use super::markup::{Places, anchors, description, names, render, usage, variants};
-use super::{Audience, DocPlugin, Entry};
+use super::{Audience, DocPlugin, Entry, stem};
 use crate::project::config::DocsConfig;
 
 pub struct L3doc;
 
 impl DocPlugin for L3doc {
     fn mine(&self, config: &DocsConfig, file: &Path, text: &str, out: &mut Vec<Entry>) {
-        let from = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let from = stem(file);
         let (doc, places) = Places::of(file, text);
         for env in config.l3doc_environments.iter().map(String::as_str) {
             for (at, opts, list, after) in anchors(&doc, env) {

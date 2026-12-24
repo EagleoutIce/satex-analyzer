@@ -239,18 +239,18 @@ impl L3build {
 
     /// The files a pattern list selects inside a directory variable.
     pub fn files(&self, dir: &str, patterns: &str) -> Vec<PathBuf> {
+        self.select(dir, &self.list(patterns))
+    }
+
+    fn select(&self, dir: &str, patterns: &[String]) -> Vec<PathBuf> {
         let base = self.dir(dir);
-        let mut out = Vec::new();
-        for pattern in self.list(patterns) {
-            let joined = base.join(&pattern);
-            let Some(joined) = joined.to_str() else { continue };
-            for path in crate::project::paths::glob(joined) {
-                if path.is_file() && !out.contains(&path) {
-                    out.push(path);
-                }
-            }
-        }
+        let mut out: Vec<PathBuf> = (patterns.iter())
+            .filter_map(|p| base.join(p).to_str().map(crate::project::paths::glob))
+            .flatten()
+            .filter(|path| path.is_file())
+            .collect();
         out.sort();
+        out.dedup();
         out
     }
 
@@ -279,15 +279,7 @@ impl L3build {
     /// The regression tests: the files `l3build.tests` selects in `testfiledir`
     /// (l3build manual, "Regression testing").
     pub fn tests(&self) -> Vec<PathBuf> {
-        let base = self.dir("testfiledir");
-        let mut out: Vec<PathBuf> = (self.tests.iter())
-            .filter_map(|p| base.join(p).to_str().map(crate::project::paths::glob))
-            .flatten()
-            .filter(|path| path.is_file())
-            .collect();
-        out.sort();
-        out.dedup();
-        out
+        self.select("testfiledir", &self.tests)
     }
 
     /// The engines `l3build check` runs every test with.
@@ -409,17 +401,12 @@ fn evaluate(root: &Path, build: &str, defaults: Option<&Path>, seconds: u32) -> 
     let mut vars = BTreeMap::new();
     let mut error = None;
     for line in text.lines() {
-        let mut parts = line.splitn(3, '\t');
-        let (Some(key), Some(kind), Some(value)) = (parts.next(), parts.next(), parts.next()) else {
-            if let Some(message) = line.strip_prefix("!\t") {
-                error = Some(message.to_string());
-            }
-            continue;
-        };
-        if key == "!" {
-            error = Some(format!("{kind}\t{value}"));
+        if let Some(message) = line.strip_prefix("!\t") {
+            error = Some(message.to_string());
             continue;
         }
+        let mut parts = line.splitn(3, '\t');
+        let (Some(key), Some(kind), Some(value)) = (parts.next(), parts.next(), parts.next()) else { continue };
         let (key, set) = match key.strip_prefix('=') {
             Some(key) => (key, true),
             None => (key, false),

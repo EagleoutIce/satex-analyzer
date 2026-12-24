@@ -6,6 +6,7 @@
 
 use super::Facts;
 use crate::analysis::facts::Text;
+use crate::analysis::machine::Analysis;
 use crate::engine::builtins::CodeTable;
 use crate::engine::linebreak::{Kp, Params, Tables, line_break, set_letters};
 use crate::engine::value::{Glue, Scaled, Stretch};
@@ -42,10 +43,7 @@ pub fn lines(
         }
         let state =
             count.into_iter().filter(|&(s, _)| s != 0).max_by_key(|&(s, n)| (n, std::cmp::Reverse(s))).map(|(s, _)| s);
-        state
-            .and_then(|s| facts.analysis.font_states.get(usize::from(s)))
-            .map(|s| u32::from(s.font))
-            .filter(|&f| f != 0)
+        state.and_then(|s| font_of(facts.analysis, s)).filter(|&f| f != 0)
     };
     // the parameters the run broke the paragraph's lines with: the last record within it
     // (ascending: found by halving, so a request costs the paragraph, not the document)
@@ -256,13 +254,14 @@ fn paragraph(facts: &Facts, path: &str, line: u32) -> Option<(usize, usize)> {
     Some((from, to))
 }
 
+fn font_of(analysis: &Analysis, state: u16) -> Option<u32> {
+    analysis.font_states.get(usize::from(state)).map(|s| u32::from(s.font))
+}
+
 /// The words of characters `from..to`: each with its font and the font of the
 /// space after it.
 fn old_words(text: &Text, facts: &Facts, from: usize, to: usize) -> Vec<(String, u32, u32)> {
-    let font = |i: usize| {
-        let s = text.at[i].font_state;
-        facts.analysis.font_states.get(usize::from(s)).map_or(0, |s| u32::from(s.font))
-    };
+    let font = |i: usize| font_of(facts.analysis, text.at[i].font_state).unwrap_or(0);
     let mut out: Vec<(String, u32, u32)> = Vec::new();
     let mut open = false;
     for (i, c) in text.chars.chars().enumerate().skip(from).take(to - from) {

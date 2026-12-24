@@ -148,8 +148,7 @@ fn allows_defined(analysis: &Analysis, name: &str, want: bool) -> bool {
             Some(may) => may.iter().any(|m| undefined(m) != want),
             None => true,
         },
-        m if want => !undefined(m) || !binding.certain,
-        m => undefined(m) || !binding.certain,
+        m => undefined(m) != want || !binding.certain,
     }
 }
 
