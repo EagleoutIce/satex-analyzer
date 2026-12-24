@@ -560,7 +560,8 @@ impl Sites {
 /// mentions it reads, and for `\let` the read of the meaning it copies.  A
 /// definition the document did not write is live whatever reads it, since
 /// the package that made it may read it later (`\lstset`'s literate text).
-/// The check a definer makes of the name it redefines (`\renewcommand`) is no use of it.
+/// The check a definer makes of the name it redefines (`\renewcommand`) is no use of it, unless it prints the text
+/// (`\meaning` in `\@onelevel@sanitize`, `\patchcmd`): what it defines is made of that.
 fn live_vertices(index: &Index) -> Vec<bool> {
     use crate::analysis::graph::{EdgeKind, VertexTag};
     let graph = &index.analysis.graph;
@@ -573,6 +574,7 @@ fn live_vertices(index: &Index) -> Vec<bool> {
         .collect();
     let own_check = |v: crate::engine::env::NodeId| {
         graph.vertex(v).is_some_and(|v| v.tag == VertexTag::Use && checked.contains(&(v.span, v.name)))
+            && !graph.outgoing(v).iter().any(|(_, kind)| kind.intersects(EdgeKind::DEFINED_BY))
     };
     let tag = |v: crate::engine::env::NodeId| graph.vertex(v).map(|v| v.tag);
     let definition = |v: crate::engine::env::NodeId| tag(v) == Some(VertexTag::VariableDefinition);

@@ -2115,6 +2115,19 @@ pub fn align(m: &mut Machine, mark: crate::analysis::facts::Align) {
     }
 }
 
+/// A paragraph in an alignment's cell ends. A `null` one makes no line (tex.web § 1096), so its begin goes too:
+/// LaTeX's `\everypar` ends each paragraph so, then begins it again after the hooks.
+pub fn cell_paragraph_ends(m: &mut Machine, null: bool) {
+    use crate::analysis::facts::Align;
+    let text = &mut m.out.facts.text;
+    if null && matches!(text.align.last(), Some(&(at, Align::Par(_))) if at as usize == text.at.len()) {
+        text.align.pop();
+        m.side_effects += 1;
+    } else {
+        align(m, Align::ParEnd);
+    }
+}
+
 /// Glue the user's text sets that may stretch or shrink, as an alignment mark with its spec:
 /// infinite stretch in a line is a [`crate::analysis::facts::Align::Fill`]. Not the output routine's.
 pub fn glue(m: &mut Machine, g: crate::engine::value::Glue, vertical: bool) {
@@ -2157,14 +2170,14 @@ pub fn page_fill(m: &mut Machine) {
         (false, true) => drop(text.open_pages.pop()),
         _ => {}
     }
-    let mut have = text.fills.iter().filter(|f| f.2 == shipped).count() as i64;
-    // a break that may have come before is sure by here: it moves here, sure
-    let mut sure_have = text.fills.iter().filter(|f| f.2 == shipped && f.1).count() as i64;
-    while sure_have < sure.min(have) {
-        let Some(k) = text.fills.iter().position(|f| f.2 == shipped && !f.1) else { break };
-        text.fills.remove(k);
+    let (mut sure_have, mut maybe) = (0i64, 0i64);
+    for f in text.fills.iter().filter(|f| f.2 == shipped) {
+        (sure_have, maybe) = if f.1 { (sure_have + 1, (maybe - 1).max(0)) } else { (sure_have, maybe + 1) };
+    }
+    let mut have = sure_have + maybe;
+    // a break that may have come before is sure by here: it moves here, sure ([`crate::analysis::facts::Text::filled`])
+    for _ in sure_have..sure.min(have) {
         text.fills.push((last_break(text), true, shipped));
-        sure_have += 1;
     }
     while have < may && text.fills.len() < m.cfg.limits.facts {
         text.fills.push((last_break(text), have < sure, shipped));

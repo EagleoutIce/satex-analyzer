@@ -190,15 +190,11 @@ impl<'a> Machine<'a> {
             Some((place, command)) if place == span => command,
             _ => span,
         };
-        let existing = self.definition_sites.get(&(site, name, self.package())).copied();
-        self.note_use(calls::Use::Definition(site, name, self.package()), 1);
-        // Kernel code re-run in a new environment (`\list`'s `\def\@itemlabel{#1}`) hits the same site each time.
-        // Without its own fact, the first context would be the only one `explain` ever finds.
-        let current_context = self.env_stack.clone();
-        let context_is_new =
-            existing.is_some_and(|i| self.context_is_new(i, name, span, self.package(), &current_context));
+        let def_site = (site, name, self.package(), self.nest());
+        let existing = self.definition_sites.get(&def_site).copied();
+        self.note_use(calls::Use::Definition(def_site), 1);
         // A package being cached records its fact even where this run has one for the site: a replay may not.
-        if existing.is_none() || self.package_capture.is_some() || context_is_new {
+        if existing.is_none() || self.package_capture.is_some() {
             {
                 let own_name = name_token.is_some_and(|t| {
                     let named = match t.tok {
@@ -258,7 +254,7 @@ impl<'a> Machine<'a> {
                     redefines,
                     certain,
                     cds: self.cds.to_vec(),
-                    context: Rc::from(current_context.as_slice()),
+                    context: Rc::from(&self.env_stack[..]),
                     via: self.within.last().map(|(sym, _)| *sym),
                     spelled: own_name,
                     // A macro body stands before the call that runs it.
@@ -282,17 +278,13 @@ impl<'a> Machine<'a> {
                         let runs = SiteRuns { runs: vec![(self.path_id, mac.clone(), key)], ..SiteRuns::default() };
                         self.scratch.site_texts.insert(self.out.facts.defs.len(), runs);
                     }
-                    self.definition_sites.insert_mut((site, name, fact.package), self.out.facts.defs.len());
-                    self.out.facts.defs.push(fact);
-                } else if context_is_new {
+                    self.definition_sites.insert_mut(def_site, self.out.facts.defs.len());
                     self.out.facts.defs.push(fact);
                 }
             }
         }
-        // A new context got its own fact above. Else the site's fact holds the text each path last gave it.
-        if let Some(i) = existing
-            && !context_is_new
-        {
+        // The site's fact holds the text each path last gave it.
+        if let Some(i) = existing {
             self.site_rerun(i, span, certain, mac);
         }
         // The kernel's own run defines nothing a document reports.

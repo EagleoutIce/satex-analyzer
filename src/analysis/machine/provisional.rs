@@ -524,7 +524,10 @@ fn splice_text(
         (offsets(&new.accents, &at.accents, accents, lens), "text accents"), (offsets(&new.unskips, &at.unskips, unskips, lens), "text unskips"),
         (offsets(&new.eaten, &at.eaten, eaten, lens), "text eaten"),
         (offsets(&new.shapes, &at.shapes, shapes, lens), "text shapes"), (offsets(&new.pages, &at.pages, pages, lens), "text pages"),
-        (offsets(&new.fills, &at.fills, fills, lens), "text fills"), (offsets(&new.frames, &at.frames, frames, lens), "text frames"),
+        // The rest counts them ([`crate::analysis::observe::page_fill`]).
+        (new.fills.iter().map(|f| (f.1, f.2)).eq(at.fills.iter().map(|f| (f.1, f.2)))
+            && offsets(&new.fills, &at.fills, fills, lens), "text fills"),
+        (offsets(&new.frames, &at.frames, frames, lens), "text frames"),
         (offsets(&new.poses, &at.poses, poses, lens), "text poses"),
         (offsets(&new.backgrounds, &at.backgrounds, backgrounds, lens), "text backgrounds"),
         (offsets(&new.breaks, &at.breaks, breaks, lens), "text breaks"),

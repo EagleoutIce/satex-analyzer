@@ -191,6 +191,8 @@ pub(crate) struct MemoStart {
     edges: crate::analysis::graph::charges::LogMark,
     /// [`Machine::memo_uses`]'s length at the start.
     uses: usize,
+    /// [`Machine::nest`] at the start.
+    nest: u32,
     /// [`Machine::memo_uses_count`] at the start.
     count: usize,
     /// [`Machine::mints`] at the start.
@@ -225,7 +227,8 @@ impl MemoStart {
 pub(crate) enum Use {
     /// With the mode it was met in: a run may change it on the way (a box, a paragraph's end).
     Expansion(Span, Sym, crate::engine::mode::Modes),
-    Definition(Span, Sym, Option<Sym>),
+    /// In the environments it was made in: the call's own are the replay's there ([`Use::under`]).
+    Definition(super::DefSite),
     /// What TeX read a token of the user's files as: an argument's token stands at the replay's.
     Type(Span, crate::analysis::roles::Ty),
     /// A `\csname` formed a name from the user's text there, after this prefix
@@ -234,11 +237,21 @@ pub(crate) enum Use {
 }
 
 impl Use {
+    /// This use, met by a call in the environments `was`, as a call in `now` meets it. `None` where it was made in
+    /// others and the two differ: which ones it is made in there is not known.
+    fn under(self, was: u32, now: u32) -> Option<Use> {
+        match self {
+            Use::Definition((.., nest)) if was != now && nest != was => None,
+            Use::Definition((at, name, package, _)) if was != now => Some(Use::Definition((at, name, package, now))),
+            u => Some(u),
+        }
+    }
+
     /// A cheap mix of its place and name: its high bits are a table's index.
     fn mix(&self) -> u64 {
         let (at, n) = match *self {
             Use::Expansion(at, name, ..) => (at, name.0),
-            Use::Definition(at, name, _) => (at, !name.0),
+            Use::Definition((at, name, ..)) => (at, !name.0),
             Use::Type(at, _) => (at, u32::MAX),
             Use::Slot(at, prefix) => (at, !prefix.0 ^ 1),
         };
@@ -272,8 +285,8 @@ pub(crate) struct SiteAgain {
     package: Option<Sym>,
 }
 
-/// A definition site a run met ([`Use::Definition`]) and the text it left the site's fact with.
-type DefText = ((Span, Sym, Option<Sym>), Option<Rc<crate::engine::tex::MacroDef>>);
+/// A definition site a run met, by its place in [`Memo::uses`], and the text it left the site's fact with.
+type DefText = (u32, Option<Rc<crate::engine::tex::MacroDef>>);
 
 /// What a run ended early left: the `\\endgroup` that ended it, if one did, and tokens ([`Memo::rest`]).
 type Rest = (Option<Token>, Rc<[Token]>);
@@ -460,6 +473,8 @@ pub(crate) struct Memo {
     /// The text each definition site the run met was left with: a replay gives the site's
     /// fact that text, as the run did ([`Machine::site_rerun`]).
     texts: Rc<[DefText]>,
+    /// The environments its call was in ([`super::nest_id`]).
+    nest: u32,
     /// The expl3 variables it passed in the user's files ([`crate::analysis::facts::Facts::vars`]):
     /// rows a run adds every time, so a replay adds them again.
     vars: Rc<[crate::analysis::facts::VarUse]>,
@@ -816,6 +831,12 @@ fn same_tokens(a: &[Token], b: &[Token]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.tok == y.tok && x.span == y.span)
 }
 
+/// Whether `e` meets the same sites as `n` where `n` ran ([`Use::under`]).
+fn uses_alike(e: &Memo, n: &Memo) -> bool {
+    let there = |u: Use| u.under(e.nest, n.nest);
+    e.uses.iter().zip(n.uses.iter()).all(|(a, b)| a.1 == b.1 && there(a.0) == Some(b.0))
+}
+
 /// `e` widened to stand for `n` too, where both made the same effect and read the same names
 /// alike but for one, which `e` may already hold several values of: its guard is then exactly
 /// the two guards' union. `None` where they differ otherwise, or that read would hold more
@@ -866,7 +887,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
         && e.logged == n.logged
         && e.names == n.names
         && e.args.iter().zip(n.args.iter()).all(|(a, b)| same_tokens(a, b))
-        && e.uses == n.uses
+        && uses_alike(e, n)
         && e.vars == n.vars
         && e.said().len() == n.said().len()
         && e.said().iter().zip(n.said()).all(|(a, b)| a.same(b))
@@ -1729,6 +1750,7 @@ impl Machine<'_> {
                         said: self.memo_said.len(),
                         edges: self.out.graph.calls.open(),
                         uses: self.memo_uses_base + self.memo_uses.len(),
+                        nest: self.nest(),
                         count: self.memo_uses_count.0,
                         mints: self.mints,
                         context: (self.cds.to_vec(), self.env.group_level(), self.within.last().map(|w| w.1)),
@@ -3584,6 +3606,10 @@ impl Machine<'_> {
         };
         let after = if closed { Vec::new() } else { self.env.after_from(depth, start.stand.after).to_vec() };
         let opens = self.env.opened_since(depth)?;
+        // A replay opens groups, not the environments they are: only a close it does itself ends one.
+        if self.nest() != start.nest && !(closed && opens.groups.is_empty()) {
+            return None;
+        }
         let list = self.list_ops(start, counts, now, want)?;
         // A replay would do the commands inside the groups it opens, and its other deeds before them.
         let deeds = said.iter().any(|s| matches!(s, SaidAgain::Did(..)));
@@ -3741,13 +3767,13 @@ impl Machine<'_> {
             carried.push(v.span);
         }
         let uses = self.uses_since(start.uses);
-        let texts = uses.iter().filter_map(|&(u, _)| match u {
-            Use::Definition(at, name, package) => {
-                let i = *self.definition_sites.get(&(at, name, package))?;
+        let texts = (0..).zip(uses.iter()).filter_map(|(k, &(u, _))| match u {
+            Use::Definition(site) => {
+                let i = *self.definition_sites.get(&site)?;
                 // On paths the site holds a join: this path's own text is the one it gave.
                 let runs = self.scratch.site_texts.get(&i).map(|s| &s.runs);
                 let own = runs.and_then(|r| r.iter().find(|r| r.0 == self.path_id)).map(|r| r.1.clone());
-                Some(((at, name, package), own.unwrap_or_else(|| self.out.facts.defs[i].mac.clone())))
+                Some((k, own.unwrap_or_else(|| self.out.facts.defs[i].mac.clone())))
             }
             _ => None,
         });
@@ -3778,6 +3804,7 @@ impl Machine<'_> {
             breaks: crate::analysis::observe::breaks_since(self, start.breaks),
             told: (!said.is_empty() || !after.is_empty()).then(|| Rc::new(Told { said, after })),
             texts,
+            nest: start.nest,
             uses,
             logged,
             args: rec.args.clone(),
@@ -3871,15 +3898,17 @@ impl Machine<'_> {
             }
         }
         self.remake_sites(&memo.sites, &|at| moved.at(at), call);
-        // Its uses at its arguments' tokens are the replay's: so the records around it meet them.
+        // Its uses at its arguments' tokens and in its environments are the replay's: so the records around it meet them.
+        let nest = self.nest();
         let uses: Rc<[(Use, u32)]> = match moved.lines {
-            0 => memo.uses.clone(),
+            0 if nest == memo.nest => memo.uses.clone(),
             _ => (memo.uses.iter())
                 .map(|&(u, n)| match u {
                     Use::Expansion(at, name, mode) => (Use::Expansion(moved.at(at), name, mode), n),
                     Use::Type(at, ty) => (Use::Type(moved.at(at), ty), n),
                     Use::Slot(at, p) => (Use::Slot(moved.at(at), p), n),
-                    u => (u, n),
+                    // Found by `stands`.
+                    u => (u.under(memo.nest, nest).unwrap_or(u), n),
                 })
                 .collect(),
         };
@@ -3937,8 +3966,10 @@ impl Machine<'_> {
         for (name, role) in memo.colors.iter() {
             crate::analysis::observe::color_use_named(self, name, *role, Span::default());
         }
-        for (site, mac) in memo.texts.iter() {
-            if let Some(&at) = self.definition_sites.get(site) {
+        for &(k, ref mac) in memo.texts.iter() {
+            if let Use::Definition(site) = uses[k as usize].0
+                && let Some(&at) = self.definition_sites.get(&site)
+            {
                 let certain = self.def_certain(mac.as_deref());
                 let mac = mac.as_ref().map(|mac| moved_text(mac, &places));
                 self.site_rerun(at, self.out.facts.defs[at].span, certain, mac);
@@ -4116,14 +4147,17 @@ impl Machine<'_> {
             &|| m.places(env, args).map(|p| places.replace(p)).is_some(),
             &|| !closes || env.group_kind() == Some(crate::engine::env::GroupKind::SemiSimple) && env.nest().is_none(),
             &|| {
-                let moved = Moved::of(&m.args, args);
+                let (moved, nest) = (Moved::of(&m.args, args), self.nest());
                 m.sites.iter().all(|s| self.site_ready(s))
                     && m.uses.iter().enumerate().all(|(i, (u, _))| match *u {
                         Use::Expansion(at, name, ..) => {
                             self.met_fact(m, i, moved.at(at), name).is_some()
                                 || m.sites.iter().any(|s| (s.at, s.name) == (at, name))
                         }
-                        Use::Definition(at, name, package) => self.definition_sites.get(&(at, name, package)).is_some(),
+                        Use::Definition(_) => match u.under(m.nest, nest) {
+                            Some(Use::Definition(site)) => self.definition_sites.get(&site).is_some(),
+                            _ => false,
+                        },
                         Use::Type(..) | Use::Slot(..) => true,
                     })
             },

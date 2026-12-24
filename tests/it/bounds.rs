@@ -264,7 +264,8 @@ fn build_lua_sees_its_bundle_only() {
 }
 
 /// `os.getenv` answers what the build of a document is known to depend on, and no other name. Pins: `\directlua`
-/// printed any variable, a CI token too, into the findings.
+/// printed any variable, a CI token too, into the findings. luaotfload's own are answered: it stopped at its first one, and
+/// every LuaLaTeX kernel stood on what it left.
 #[test]
 fn lua_sees_the_environment_only_where_named() {
     let cfg = |names: Option<&str>| {
@@ -284,7 +285,8 @@ fn lua_sees_the_environment_only_where_named() {
     assert_eq!(seen(cfg(None)), [false, false], "unknown");
     assert_eq!(seen(cfg(Some("PATH"))), [true, false]);
     let shown = satex::plugins::lua::run::LuaConfig::default();
-    assert!(shown.shows("TEXINPUTS") && !["HOME", "GITHUB_TOKEN", "TE"].iter().any(|n| shown.shows(n)));
+    assert!(shown.shows("TEXINPUTS") && shown.shows("LUAOTFLOAD_TRACE_SUBMODULES"));
+    assert!(!["HOME", "GITHUB_TOKEN", "TE"].iter().any(|n| shown.shows(n)));
 }
 
 /// What a run may do stays: a loop, a coroutine, a finalizer, a pattern and a file of ordinary size give their result.
@@ -393,14 +395,14 @@ fn a_zip_entry_is_as_long_as_it_says() {
 #[test]
 fn constants_expand_within_a_bound() {
     use satex::plugins::bib::database;
-    let title = |bib: &str| database([bib], &[("J".into(), "style".into())]).remove(0).title;
+    let title = |bib: &str| database([bib], &[("J".into(), "style".into())]).0.remove(0).title;
     assert_eq!(title("@string{a = \"x\"}\n@string{A = a # \"y\"}\n@book{k, title = a # j # { z}}"), "xystyle z");
     assert_eq!(title(&doubling(60)), "s60", "kept as written");
     assert_eq!(title(&doubling(4)).len(), 16 * 16);
     let start = crate::support::worked();
     let mut many: String = (0..60000).map(|i| format!("@string{{n{i} = \"v{i}\"}}\n")).collect();
     (0..2000).for_each(|i| many += &format!("@book{{k{i}, title = n{i} # n{}}}\n", 59999 - i));
-    assert_eq!(database([many.as_str()], &[])[1].title, "v1v59998");
+    assert_eq!(database([many.as_str()], &[]).0[1].title, "v1v59998");
     let took = crate::support::worked() - start;
     assert!(took.as_secs() < 5, "{took:?}");
 }

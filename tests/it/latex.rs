@@ -5090,9 +5090,9 @@ fn a_build_file_read_by_lines_reruns_for_those_lines() {
     // there, which only the whole file's text told it.
     let end = run(
         "end.tex",
-        "\\def\\Lines{one}\\openin2=\\jobname.lof \\ifeof2 \\else\\read2 to\\Head \\read2 to\\Tail \\ifeof2 \\else\\def\\Lines{two}\\fi\\fi\\closein2 \\immediate\\openout1=\\jobname.lof \\immediate\\write1{head}\\ifdefined\\Head \\immediate\\write1{\\Lines}\\fi\\immediate\\closeout1\n",
+        "\\def\\Lines{one}\\openin2=\\jobname.lof \\ifeof2 \\else\\read2 to\\Head \\read2 to\\Tail \\ifeof2 \\else\\def\\Lines{two}\\fi\\fi\\closein2 \\immediate\\openout1=\\jobname.lof \\immediate\\write1{head}\\ifdefined\\Head \\immediate\\write1{\\Lines}\\fi\\immediate\\closeout1 \\edef\\Last{\\Lines}\n",
     );
-    assert_eq!(crate::support::body(&end, "Lines"), "two");
+    assert_eq!(crate::support::body(&end, "Last"), "two");
     assert_eq!(end.build_runs, both.build_runs + 1);
     std::fs::remove_dir_all(dir).ok();
 }

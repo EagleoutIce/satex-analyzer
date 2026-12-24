@@ -2474,6 +2474,38 @@ fn a_replay_gives_its_definition_sites_their_last_text() {
     assert_eq!(first_difference(&said_but_steps(rerun), &said_but_steps(rerun_off)), None);
 }
 
+/// Intuition: a definition site has a fact for each nest of environments it ran in, with the text it had there, and
+/// a kept effect stands for a call only where the facts it adds to are there. So a call replays in an environment
+/// once it ran in it, and the facts are those of a run without kept effects. In the last row the call itself opens
+/// the environment.
+/// Bug pinned: a call kept outside environments replayed in one, whose facts were then missing. An edited document
+/// held others than a fresh run of it (`\stepcounter` in an equation, amsmath's `\futurelet` in a figure).
+#[test]
+fn a_replay_in_another_environment_keeps_its_facts() {
+    if !installed() {
+        return;
+    }
+    let setup = r"\newenvironment{one}{}{}\newenvironment{two}{}{}\newcommand\inside[1]{\begin{two}\keep{#1}\end{two}}";
+    for body in [
+        r"\keep{a}\keep{b}\begin{one}\keep{c}\keep{b}\end{one}\begin{two}\keep{b}\end{two}\keep{a}
+\begin{one}\begin{two}\keep{b}\keep{b}\end{two}\keep{b}\end{one}\begin{two}\keep{a}\keep{a}\end{two}",
+        r"\inside{a}\inside{a}\begin{one}\inside{a}\inside{a}\end{one}\inside{b}",
+    ] {
+        let text = format!(
+            "\\documentclass{{article}}\n{COUNTING}{KEEPING}{setup}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        );
+        let run = |steps| {
+            let mut cfg = crate::support::config();
+            cfg.limits.call_memo_steps = steps;
+            Machine::analyze(&text, None, &cfg)
+        };
+        let (on, off) = (run(crate::support::config().limits.call_memo_steps), run(0));
+        assert!(on.call_memo[1] > 0, "no call replays: {:?}", on.call_memo);
+        assert_eq!(fact_texts(&on, "last"), fact_texts(&off, "last"), "{body}");
+        assert_eq!(first_difference(&said_but_steps(&on), &said_but_steps(&off)), None, "{body}");
+    }
+}
+
 /// Each token of the user's files the text of `name` holds, with its place.
 fn text_places(analysis: &Analysis, name: &str) -> Vec<String> {
     let sym = analysis.interner.lookup(name);

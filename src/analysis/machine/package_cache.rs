@@ -2360,8 +2360,6 @@ impl Machine<'_> {
             color_specs: _,
             env,
             definition_sites: _,
-            // A cache of the facts, rebuilt from them.
-            recent_defs: _,
             site_one_ofs: _,
             expansion_sites: _,
             site_writes: _,
@@ -3830,10 +3828,10 @@ impl Machine<'_> {
                 continue;
             };
             let (span, key) = (span_in(d.span, site), span_in(d.key, site));
-            let existing = self.definition_sites.get(&(key, d.name, d.package)).copied();
-            let fresh = existing.is_some_and(|i| self.context_is_new(i, d.name, span, d.package, &d.context));
+            let def_site = (key, d.name, d.package, super::nest_id(&d.context));
+            let existing = self.definition_sites.get(&def_site).copied();
             let cds = self.resolve_cds(&st, &mut ids, &reached, before, site, &d.cds);
-            if let Some(i) = existing.filter(|_| !fresh) {
+            if let Some(i) = existing {
                 self.definition_again(i, d.certain, mac, Rc::new(cds));
                 let fact = self.out.facts.defs[i].clone();
                 if let Some(rec) = self.package_capture.as_mut() {
@@ -3841,9 +3839,7 @@ impl Machine<'_> {
                 }
                 continue;
             }
-            if existing.is_none() {
-                self.definition_sites.insert_mut((key, d.name, d.package), self.out.facts.defs.len());
-            }
+            self.definition_sites.insert_mut(def_site, self.out.facts.defs.len());
             self.out.facts.defs.push(Definition {
                 key,
                 name: d.name,
@@ -4592,7 +4588,8 @@ impl Machine<'_> {
         self.link_edges(from, name, defs, EdgeKind(EdgeKind::READS.0 | EdgeKind::MENTION.0));
     }
 
-    pub(super) fn link_edges(&mut self, from: NodeId, name: Sym, defs: &[NodeId], kind: EdgeKind) {
+    /// `from` depends on the definitions `defs` of `name`, as `kind` says.
+    pub(crate) fn link_edges(&mut self, from: NodeId, name: Sym, defs: &[NodeId], kind: EdgeKind) {
         let linked = self.package_capture.is_some() && !self.env.meaning_written(name);
         if linked {
             self.out.graph.begin_link(from, name, kind);
@@ -5697,22 +5694,21 @@ fn cut(text: &[Token], at: usize, len: usize, orig: &[Token]) -> Option<Rc<[Toke
 }
 
 /// One definition per site, as a replay leaves them: a site met again keeps its first
-/// fact, certain only if every one was, with the last text. A first one made in another
-/// environment stays a fact of its own ([`Machine::context_is_new`]).
+/// fact, certain only if every one was, with the last text. Each nest of environments
+/// is a site of its own ([`Machine::definition_sites`]).
 fn merge_sites(definitions: Vec<CachedDefinition>) -> Vec<CachedDefinition> {
-    let mut at: HashMap<(Span, Sym, Option<Sym>), usize> = HashMap::default();
-    let mut contexts: HashSet<(usize, Vec<Sym>)> = HashSet::default();
+    let mut at: HashMap<super::DefSite, usize> = HashMap::default();
     let mut out: Vec<CachedDefinition> = Vec::with_capacity(definitions.len());
     for d in definitions {
-        match at.get(&(d.key, d.name, d.package)) {
-            Some(&i) if out[i].context != d.context && contexts.insert((i, d.context.clone())) => out.push(d),
+        let site = (d.key, d.name, d.package, super::nest_id(&d.context));
+        match at.get(&site) {
             Some(&i) => {
                 let first = &mut out[i];
                 first.certain &= d.certain;
                 (first.mac, first.splice, first.edit, first.holes) = (d.mac, d.splice, d.edit, d.holes);
             }
             None => {
-                at.insert((d.key, d.name, d.package), out.len());
+                at.insert(site, out.len());
                 out.push(d);
             }
         }

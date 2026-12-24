@@ -673,18 +673,9 @@ impl<'a> Machine<'a> {
             .map(|here| here.line)
     }
 
-    /// Whether a definition at the site of fact `i` is made in environments no recent fact
-    /// of the name there is on record with: it then gets a fact of its own, read or served.
-    pub(super) fn context_is_new(
-        &mut self,
-        i: usize,
-        name: Sym,
-        span: Span,
-        package: Option<Sym>,
-        context: &[Sym],
-    ) -> bool {
-        let defs = &self.out.facts.defs;
-        defs[i].context.as_ref() != context && !self.recent_defs.any_recent(defs, 256, (name, span, package, context))
+    /// The environments a definition made now is in ([`super::nest_id`]).
+    pub(super) fn nest(&self) -> u32 {
+        super::nest_id(&self.env_stack)
     }
 
     /// Whether `file` is the document's own: the main file, or one beside

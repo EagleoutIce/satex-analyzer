@@ -847,6 +847,15 @@ impl DependencyGraph {
         self.seed.as_ref().is_some_and(|s| other.vertices.len() <= s.hi as usize)
     }
 
+    /// An edited text's run goes on from this state of the last run, whose later states number every
+    /// vertex here alike ([`DependencyGraph::holds`]).
+    pub(crate) fn goes_on(&mut self) {
+        let n = self.vertices.len() as u32;
+        if let Some(seed) = &mut self.seed {
+            seed.hi = n;
+        }
+    }
+
     fn push_site(
         &mut self,
         tag: VertexTag,

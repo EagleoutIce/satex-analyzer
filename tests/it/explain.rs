@@ -870,11 +870,11 @@ fn identical_redefinitions_in_different_environments_are_one_meaning() {
     assert_eq!(str_field(&records[0], "context"), Some("outside environments, in loud"));
 }
 
-/// A definition site run in a second environment gets a fact for it once while that fact is
-/// among the last 256 facts; after 300 other definitions the next run there gets one again.
-/// Pins the window `context_is_new` keeps, now read through an index of the facts.
+/// Intuition: a definition site has one fact per nest of environments it ran in, however much is defined in between.
+/// Bug class pinned: a fact was made again once 256 others stood after it, so which ones a run held hung on
+/// what it had replayed, and a run after an edit held others than a fresh one.
 #[test]
-fn a_context_fact_repeats_only_after_the_recent_window() {
+fn a_context_fact_is_made_once() {
     let analysis = analyze_kernel(
         r"\makeatletter
 \newcommand{\setgreet}{\def\greet{hi}}
@@ -888,7 +888,7 @@ fn a_context_fact_repeats_only_after_the_recent_window() {
 \begin{second}\end{second}",
     );
     let greet = analysis.facts.defs.iter().filter(|d| analysis.interner.name(d.name) == "greet").count();
-    assert_eq!(greet, 3, "first, second, and second again past the window");
+    assert_eq!(greet, 2, "one for first, one for second");
 }
 
 /// One definition site run in a second environment, the name undefined the first time and

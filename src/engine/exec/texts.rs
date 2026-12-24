@@ -295,8 +295,12 @@ impl Machine<'_> {
                             Tok::Chr(c, _) => self.active_sym(c),
                             _ => token.cs().unwrap_or(self.unknown),
                         };
-                        // Printing a meaning reads the definition (`\@onelevel@sanitize`).
-                        self.reference(sym, token.span);
+                        // Printing a meaning reads the definition (`\@onelevel@sanitize`): the text is made of it,
+                        // which a test of the name (`\newcommand`'s) is not.
+                        if let Some(read) = self.reference(sym, token.span) {
+                            let defs = self.env.defs(sym);
+                            self.link_edges(read, sym, &defs, crate::analysis::graph::EdgeKind::DEFINED_BY);
+                        }
                         // Unknown text in a body prints as typed text, not as the name standing for it (tex.web § 294);
                         // a known body's characters stand where the body was written.
                         if let Meaning::Macro(m) = self.env.meaning(sym) {

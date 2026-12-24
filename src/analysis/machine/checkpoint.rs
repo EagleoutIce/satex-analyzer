@@ -1375,7 +1375,8 @@ impl Machine<'_> {
             ((self.mode, self.list) != (old.mode, old.list), "mode"),
             (!lax && self.pages != old.pages, "pages"),
             (!lax && self.natural.peek() != old.natural.peek(), "page so far"),
-            (self.out.graph.len() != old.out.graph.len(), "graph"),
+            // Seeded, this run numbers the last one's vertices alike, however many it made itself.
+            (self.out.graph.len() != old.out.graph.len() && !self.out.graph.holds(&old.out.graph), "graph"),
             // In one order: the rest's records name files by number.
             (!self.out.files.iter().map(|f| &f.path).eq(old.out.files.iter().map(|f| &f.path)), "files read"),
             (counts(f) != counts(g), "facts"),
@@ -1927,6 +1928,9 @@ impl<'a> Checkpoints<'a> {
         // states compare with the last run's where it may rejoin it, and its kept effects of the run
         // before (`limits.call_memo_carry`) mean what they meant. A rerun of the same text meets
         // nothing, and numbers as a run from the start does.
+        if self.meet {
+            m.out.graph.goes_on();
+        }
         let carry = self.memo_carry.take().filter(|_| !self.meet);
         let like_last = change.is_some() || !self.meet;
         let last = self.end.as_ref().filter(|_| like_last);

@@ -532,6 +532,7 @@ pub struct Text {
     pub pages: Vec<(u32, Span, bool)>,
     /// Where a page passed another `\vsize` while pages break only where forced (`analysis.assume_forced_page_breaks`):
     /// `true` when the shortest page surely has passed it, else it may have. Then the pages shipped before it.
+    /// Only added to: a sure one stands for the first such row that may have been ([`Text::filled`]).
     pub fills: Vec<(u32, bool, u32)>,
     /// Pages, by pages shipped before, with no upper bound on their length.
     pub open_pages: Vec<u32>,
@@ -700,6 +701,18 @@ impl Text {
             start = at.end;
             Some(Run { chars: self.chars.chars().skip(at.start).take(n).collect(), at, font_state })
         })
+    }
+
+    /// The [`Text::fills`] there are: one that may have been moves to where it surely was.
+    pub fn filled(&self) -> Vec<(u32, bool, u32)> {
+        let mut out: Vec<(u32, bool, u32)> = Vec::new();
+        for &fill in &self.fills {
+            if let Some(k) = out.iter().position(|f| fill.1 && !f.1 && f.2 == fill.2) {
+                out.remove(k);
+            }
+            out.push(fill);
+        }
+        out
     }
 
     /// How many characters the body sets in justified paragraphs, a footnote or box in one as part of it.

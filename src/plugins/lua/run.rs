@@ -127,9 +127,18 @@ impl Default for LuaConfig {
             depth: 16,
             modules: 8,
             outcomes: 8,
-            environment: ["TEX*", "SOURCE_DATE_EPOCH", "FORCE_SOURCE_DATE", "OSFONTDIR", "LANG", "LC_*"]
-                .map(String::from)
-                .into(),
+            // luaotfload asks for its own while every LuaLaTeX kernel is built
+            environment: [
+                "TEX*",
+                "LUAOTFLOAD_*",
+                "SOURCE_DATE_EPOCH",
+                "FORCE_SOURCE_DATE",
+                "OSFONTDIR",
+                "LANG",
+                "LC_*",
+            ]
+            .map(String::from)
+            .into(),
         }
     }
 }

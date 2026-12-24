@@ -715,7 +715,8 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     // A page `\shipout`, after the paragraph it followed: its number and line.
     let mut pages = text.pages.iter().enumerate().peekable();
     // Pages filled before the `k`th shipped; pages break only where forced.
-    let filled = |k: usize, sure: bool| text.fills.iter().filter(|f| f.2 as usize <= k && (f.1 || !sure)).count();
+    let fills = text.filled();
+    let filled = |k: usize, sure: bool| fills.iter().filter(|f| f.2 as usize <= k && (f.1 || !sure)).count();
     // Unbounded page length before group `g` ends: any number of pages may have filled.
     let open = |g: usize| text.open_pages.iter().any(|&o| (o as usize) < g);
     // A page only some paths ship may be missing: each one lowers the least page number.
@@ -743,9 +744,9 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         record
     };
     // A page the run did not break though it filled: pdfTeX breaks it at or before here.
-    let mut fills = text.fills.iter().enumerate().peekable();
+    let mut next_fill = fills.iter().enumerate().peekable();
     let fill = |k: usize, sure: bool, at: Span| {
-        let shipped = text.fills[k].2 as usize;
+        let shipped = fills[k].2 as usize;
         let n = k + 1 + shipped;
         let lo = n - unsure(&text.pages[..shipped.min(text.pages.len())]);
         let mut record = place(analysis, at);
@@ -767,7 +768,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     let mut breaks = |out: &mut Rows, i: usize, site: Span| loop {
         let page = pages.peek().filter(|(_, p)| p.0 as usize <= i).map(|(k, _)| *k);
         if let Some((k, &(_, sure, _))) =
-            fills.next_if(|(_, f)| f.0 as usize <= i && page.is_none_or(|p| f.2 as usize <= p))
+            next_fill.next_if(|(_, f)| f.0 as usize <= i && page.is_none_or(|p| f.2 as usize <= p))
         {
             out.push(fill(k, sure, site));
         } else if let Some((k, &(_, at, _))) = pages.next_if(|(_, p)| p.0 as usize <= i) {

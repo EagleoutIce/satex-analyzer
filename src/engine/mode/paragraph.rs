@@ -816,7 +816,8 @@ impl Machine<'_> {
             return;
         }
         if self.in_cell() {
-            crate::analysis::observe::align(self, crate::analysis::facts::Align::ParEnd);
+            let null = self.natural.is_some_and(|n| n.tail[0] == Last::Empty);
+            crate::analysis::observe::cell_paragraph_ends(self, null);
         }
         let Some(mut n) = *self.natural else {
             self.block_ended();
