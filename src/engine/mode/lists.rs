@@ -281,6 +281,8 @@ impl Machine<'_> {
         if horizontal && matches!(item, Item::Glue(..) | Item::Kern(_) | Item::Penalty(_) | Item::Node(_)) {
             n.prior = false;
         }
+        // A kern or penalty of unknown size: no box ([`Natural::boxed_since_break`]).
+        let unknown = if horizontal { Last::UNKNOWN } else { Last::unknown(Some(false)) };
         match item {
             // Nothing or a whatsit: the tail is the new item or the old one, so a last glue, kern or penalty is in doubt.
             Item::Zero | Item::Mark(_) => {
@@ -311,10 +313,10 @@ impl Machine<'_> {
                     }
                     _ => {}
                 }
-                n.pushed(p.map_or(Last::UNKNOWN, Last::Penalty));
+                n.pushed(p.map_or(unknown, Last::Penalty));
             }
             Item::Kern(k) => {
-                n.push_advancing(horizontal, k.map_or(Dim::ANY, Dim::exact), k.map_or(Last::UNKNOWN, Last::Kern));
+                n.push_advancing(horizontal, k.map_or(Dim::ANY, Dim::exact), k.map_or(unknown, Last::Kern));
             }
             Item::Glue(w, spec) => {
                 // tex.web § 868: glue breaks only after a non-discardable node or a kern.

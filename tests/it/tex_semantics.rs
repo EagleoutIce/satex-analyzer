@@ -1415,6 +1415,38 @@ fn a_forced_break_moves_with_its_list() {
     );
 }
 
+/// Intuition: which box a register holds may depend on the path, and with it how many pages `\unvbox` ends and what a
+/// second use writes. Neither path's breaks may be forgotten, however many there are. Bug pinned: two boxes' breaks were
+/// joined one by one, so the longer list lost its end, and past seven runs the last one stood for all. A box taken out
+/// of a register was not seen as one before a break. Each row lists what pdfTeX gives over the seeds.
+#[test]
+fn a_joined_box_keeps_the_breaks_of_either() {
+    const COUNT: &str = r"\vsize=100pt \hsize=50pt \output={\global\advance\count7 by1 \setbox0\box255 \deadcycles=0 }";
+    const NINE: &str = r"\hbox{}\penalty-10001 \hbox{}\penalty-10002 \hbox{}\penalty-10003 \hbox{}\penalty-10004 \hbox{}\penalty-10005 \hbox{}\penalty-10006 \hbox{}\penalty-10007 \hbox{}\penalty-10008 \hbox{}\penalty-10009 ";
+    const MANY: &str = r"\hbox{}\penalty-10001 \hbox{}\penalty-10002 \hbox{}\penalty-10003 \hbox{}\penalty-10004 \hbox{}\penalty-10005 \hbox{}\penalty-10006 \hbox{}\penalty-10007 \hbox{}\penalty-10008 \hbox{}\penalty-10009 \hbox{}\penalty-10010 \hbox{}\penalty-10011 \hbox{}\penalty-10012 \hbox{}\penalty-10013 \hbox{}\penalty-10014 \hbox{}\penalty-10015 \hbox{}\penalty-10016 \hbox{}\penalty-10017 ";
+    let used = |on_0: &str, on_1: &str| {
+        format!(
+            r"{COUNT}\ifnum\n=0 \setbox1\vbox{{{on_0}}}\else\setbox1\vbox{{{on_1}}}\fi\unvbox1 \penalty-10000 \edef\R{{\the\count7}}"
+        )
+    };
+    let rows: [(&str, String, &[&str]); 10] = [
+        ("one break or two", used(r"\hbox{}\penalty-10000 ", r"\hbox{}\penalty-10000 \hbox{}\penalty-10001 "), &["1", "2"]),
+        ("two alike or three", used(r"\hbox{}\penalty-10000 \hbox{}\penalty-10000 ", r"\hbox{}\penalty-10000 \hbox{}\penalty-10000 \hbox{}\penalty-10000 "), &["2", "3"]),
+        ("none or two", used(r"\hbox{}", r"\hbox{}\penalty-10000 \hbox{}\penalty-10001 \hbox{}"), &["1", "3"]),
+        ("an empty box or one with a break", used("", r"\hbox{}\penalty-10000 "), &["0", "1"]),
+        ("a register never set", format!(r"{COUNT}\ifnum\n=0 \setbox1\vbox{{\hbox{{}}\penalty-10000 \hbox{{}}}}\fi\unvbox1 \penalty-10000 \edef\R{{\the\count7}}"), &["0", "2"]),
+        ("none or six, the last two like the first", used("", r"\hbox{}\penalty-10001 \hbox{}\penalty-10002 \hbox{}\penalty-10003 \hbox{}\penalty-10004 \hbox{}\penalty-10001 \hbox{}\penalty-10002 "), &["0", "6"]),
+        ("one break or nine", used(r"\hbox{}\penalty-10000 ", NINE), &["1", "9"]),
+        ("seventeen unlike", format!(r"{COUNT}\setbox1\vbox{{\halign{{#\cr\noalign{{{MANY}}}\cr}}}}\unvbox1 \penalty-10000 \edef\R{{\the\count7}}"), &["18"]),
+        ("a box taken out before the break", format!(r"{COUNT}\setbox1\vbox{{\hbox{{}}}}\setbox2\vbox{{\unvbox1 \penalty-10000 }}\unvbox2 \penalty-10000 \edef\R{{\the\count7}}"), &["1"]),
+        ("a write in one of two boxes, used twice", r"\immediate\openout3=joined.tex \relax\ifnum\n=0 \setbox0\hbox{\write3{i}}\else\setbox0\hbox{}\fi\shipout\copy0 \shipout\box0 \immediate\closeout3 \openin4=joined.tex \relax\endlinechar=-1 \def\R{}\def\z{\ifeof4 \else\read4 to\A \edef\R{\R\A}\expandafter\z\fi}\z".into(), &["", "ii"]),
+    ];
+    texts_stay_possible(ZERO_OR_ONE, &rows);
+    // One break or seventeen: more ways than satex follows, and it says so.
+    let analysis = analyze_plain(&format!("{ZERO_OR_ONE}{}", used(r"\hbox{}\penalty-10000 ", MANY)));
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "page-breaks-cut"));
+}
+
 /// Intuition: a penalty nobody knows may force a break or not, so both page counts are possible, on the page and
 /// between rows. pdfTeX gives 1 or 2 with the number, which is 0 or -10000.
 #[test]

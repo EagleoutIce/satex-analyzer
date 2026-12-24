@@ -578,7 +578,7 @@ impl Machine<'_> {
                     };
                 if let (true, Some(m), Some(n)) = (moves, natural, &mut *self.natural) {
                     let line = n.forced.is_empty() && self.list == Modes::INTERNAL_VERTICAL;
-                    n.forced.append(&m.list_breaks(!n.forced.is_empty()), line);
+                    n.forced.append(&m.list_breaks(!n.forced.is_empty()), Some(line));
                 }
             }
         } else if nest.code == Some(group::MATH_SHIFT) {

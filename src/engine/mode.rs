@@ -879,8 +879,8 @@ impl Natural {
     /// The forced breaks of a vertical list, with the box after the last one. `follow`: breaks came before the list.
     fn list_breaks(&self, follow: bool) -> Breaks {
         let mut breaks = self.forced;
-        if (follow || !breaks.is_empty()) && self.boxed_since_break() {
-            breaks.box_follows();
+        if follow || !breaks.is_empty() {
+            breaks.box_here(self.boxed_since_break());
         }
         breaks
     }
@@ -890,18 +890,29 @@ impl Natural {
         if breaks.is_empty() {
             return;
         }
-        self.forced.append(breaks, true);
+        self.forced.append(breaks, Some(true));
         self.pushed(Last::Penalty(EJECT_PENALTY));
-        if !breaks.end_in_break() {
-            self.pushed(Last::Other);
-        }
-        self.pushed(Last::UNKNOWN);
+        self.pushed(Last::unknown(breaks.end_boxed()));
     }
 
-    /// Whether a box or rule came onto the list after its last forced break, as far as the tail shows.
-    fn boxed_since_break(&self) -> bool {
-        let mut since = self.tail.iter().take_while(|l| !matches!(l, Last::Penalty(p) if *p <= EJECT_PENALTY));
-        since.any(|l| matches!(l, Last::Box | Last::Other | Last::HBox(_) | Last::VBox | Last::Node(RULE)))
+    /// Whether a box or rule came onto the list after its last forced break, `None` where the tail does not show it.
+    fn boxed_since_break(&self) -> Option<bool> {
+        // An item that may be a forced break itself may have taken a box before it.
+        let (mut none, mut some) = (Some(false), Some(true));
+        for last in &self.tail {
+            let reads = last.reads();
+            match last {
+                Last::Empty => return none,
+                Last::Penalty(p) if *p <= EJECT_PENALTY => return none,
+                _ if reads.boxed == Some(true) => return some,
+                _ if reads.boxed.is_none() => none = None,
+                _ => {}
+            }
+            if reads.penalty.is_none_or(|p| p.lo <= EJECT_PENALTY) {
+                some = None;
+            }
+        }
+        None
     }
 
     /// A list whose size satex lost but whose tail it still follows is not
@@ -1447,6 +1458,8 @@ pub struct Reads {
     pub mu: bool,
     pub kern: Option<Dim>,
     pub penalty: Option<crate::engine::value::Num>,
+    /// Whether the item is a box or rule (§ 1000), `None` where it may be.
+    pub boxed: Option<bool>,
 }
 
 impl Row {
@@ -1501,7 +1514,12 @@ impl Machine<'_> {
 
 impl Last {
     /// Any item at all.
-    pub const UNKNOWN: Last = Last::Unknown(Reads { skip: None, mu: false, kern: None, penalty: None });
+    pub const UNKNOWN: Last = Last::unknown(None);
+
+    /// An item only known to be a box or rule or not.
+    const fn unknown(boxed: Option<bool>) -> Last {
+        Last::Unknown(Reads { skip: None, mu: false, kern: None, penalty: None, boxed })
+    }
 
     /// The tail where two paths, or an item that may not have been
     /// appended, leave different ones: of different kinds, what each
@@ -1522,6 +1540,7 @@ impl Last {
                     mu: a.mu,
                     kern: a.kern.zip(b.kern).map(|(p, q)| p.join(q)),
                     penalty: a.penalty.zip(b.penalty).map(|(p, q)| p.join(&q)),
+                    boxed: a.boxed.filter(|_| a.boxed == b.boxed),
                 })
             }
         }
@@ -1579,13 +1598,17 @@ impl Last {
             mu: false,
             kern: Some(Dim::exact(0)),
             penalty: Some(crate::engine::value::Num::exact(0)),
+            boxed: Some(false),
         };
         match self {
             Last::Glue(_, skip, mu) => Reads { skip, mu, ..zero },
             Last::Kern(k) => Reads { kern: Some(Dim::exact(k)), ..zero },
             Last::Penalty(p) => Reads { penalty: Some(crate::engine::value::Num::exact(p)), ..zero },
             Last::Unknown(reads) => reads,
-            Last::Other | Last::Char(_) | Last::Empty | Last::Box | Last::HBox(_) | Last::VBox | Last::Node(_) => zero,
+            Last::Other | Last::Box | Last::HBox(_) | Last::VBox | Last::Node(RULE) => {
+                Reads { boxed: Some(true), ..zero }
+            }
+            Last::Char(_) | Last::Empty | Last::Node(_) => zero,
         }
     }
 
@@ -1725,16 +1748,34 @@ pub struct Forced {
     two: bool,
     reps: u16,
     half: bool,
-    /// Not every path has it ([`Breaks::join`]), or its penalty may force nothing.
-    maybe: bool,
+    may: May,
+}
+
+/// Whether a run of forced breaks is there.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default, serde::Serialize, serde::Deserialize)]
+enum May {
+    #[default]
+    Is,
+    /// Not on every path ([`Breaks::join`]), or its penalty may force nothing.
+    Be,
+    /// Any part of it: each break, the box before each, and one after the last.
+    BePart,
 }
 
 impl Forced {
     /// A box after a break, as a penalty of 10000 that forces nothing.
     const BOX: Forced = Forced::one((Some(INF_PENALTY as i32), true));
 
+    /// Any number of breaks.
+    const ANY: Forced = Forced::up_to(u16::MAX);
+
     const fn one(x: (Option<i32>, bool)) -> Forced {
-        Forced { unit: [x; 2], two: false, reps: 1, half: false, maybe: false }
+        Forced { unit: [x; 2], two: false, reps: 1, half: false, may: May::Is }
+    }
+
+    /// At most `reps` breaks, nothing known of them.
+    const fn up_to(reps: u16) -> Forced {
+        Forced { unit: [(None, true); 2], two: false, reps, half: false, may: May::BePart }
     }
 
     /// Whether it is the box after a break, and no break.
@@ -1745,7 +1786,7 @@ impl Forced {
     /// Appends `x` when it continues the run.
     fn take(&mut self, x: (Option<i32>, bool)) -> bool {
         match (self.two, self.half) {
-            _ if self.maybe || self.is_box() || self.reps == u16::MAX => return false,
+            _ if self.may != May::Is || self.is_box() || self.reps == u16::MAX => return false,
             (false, _) if x == self.unit[0] => self.reps += 1,
             (false, _) if self.reps == 1 => (self.unit[1], self.two) = (x, true),
             (true, false) if x == self.unit[0] => self.half = true,
@@ -1755,33 +1796,13 @@ impl Forced {
         true
     }
 
+    fn count(self) -> usize {
+        (1 + usize::from(self.two)) * usize::from(self.reps) + usize::from(self.half)
+    }
+
     /// The breaks in order.
     fn breaks(self) -> impl Iterator<Item = (Option<i32>, bool)> {
-        let n = 1 + usize::from(self.two);
-        (0..n * usize::from(self.reps) + usize::from(self.half)).map(move |k| self.unit[k % n])
-    }
-
-    /// The run as a box register's record holds it, and back ([`Forced::of`]).
-    fn facts(self) -> [Value; 8] {
-        let [(p, b), (q, c)] = self.unit;
-        let penalty = |p: Option<i32>| p.map_or(Value::Unknown, |p| Value::Int(p.into()));
-        let flag = |b: bool| Value::Int(b.into());
-        let reps = Value::Int(self.reps.into());
-        [penalty(p), flag(b), penalty(q), flag(c), flag(self.two), reps, flag(self.half), flag(self.maybe)]
-    }
-
-    /// A run a join of two boxes left open may be there.
-    fn of(facts: &[Value; 8]) -> Forced {
-        let int = |k: usize| facts[k].as_int();
-        let flag = |k: usize| int(k) != Some(0);
-        let penalty = |k: usize| int(k).and_then(|p| i32::try_from(p).ok());
-        Forced {
-            unit: [(penalty(0), flag(1)), (penalty(2), flag(3))],
-            two: flag(4),
-            reps: int(5).and_then(|n| u16::try_from(n).ok()).unwrap_or(1),
-            half: flag(6),
-            maybe: (0..7).any(|k| int(k).is_none()) || flag(7),
-        }
+        (0..self.count()).map(move |k| self.unit[k % (1 + usize::from(self.two))])
     }
 }
 
@@ -1798,25 +1819,34 @@ impl Breaks {
         self.0.iter().rposition(Option::is_some)
     }
 
-    /// Whether no box came after the last break.
-    fn end_in_break(&self) -> bool {
-        self.runs().last().is_some_and(|run| !run.is_box())
+    /// Whether a box came after the last break.
+    fn end_boxed(&self) -> Option<bool> {
+        match self.runs().last() {
+            Some(Forced::BOX) => Some(true),
+            Some(run) if run.may != May::Is => None,
+            _ => Some(false),
+        }
     }
 
-    /// Past [`FORCED`] the last slot stands for the rest.
-    fn push(&mut self, mut run: Forced) {
+    /// Past [`FORCED`] runs, the last ones are as many breaks that may be there. Any number takes in all that follow.
+    fn push(&mut self, run: Forced) {
         let i = self.last().map_or(0, |i| i + 1);
-        if i == FORCED {
-            if run.is_box() {
-                return;
+        match self.last().and_then(|i| self.0[i]) {
+            Some(Forced::ANY) => {}
+            Some(last) if i == FORCED => {
+                let both = u16::try_from(last.count() + run.count()).unwrap_or(u16::MAX);
+                self.0[FORCED - 1] = Some(Forced::up_to(both));
             }
-            run.unit[0].1 |= self.0[FORCED - 1].is_some_and(|f| f.breaks().any(|b| b.1));
+            _ => self.0[i] = Some(run),
         }
-        self.0[i.min(FORCED - 1)] = Some(run);
     }
 
     /// A forced break, `boxed` where a box came before it. Repeats share a run.
-    fn force(&mut self, penalty: Option<i32>, mut boxed: bool) {
+    fn force(&mut self, penalty: Option<i32>, boxed: Option<bool>) {
+        let mut boxed = boxed.unwrap_or_else(|| {
+            self.box_here(None);
+            false
+        });
         if let Some(i) = self.last().filter(|&i| self.0[i] == Some(Forced::BOX)) {
             (self.0[i], boxed) = (None, true);
         }
@@ -1827,54 +1857,90 @@ impl Breaks {
     }
 
     /// A penalty not known, which may force a break. The box before it is there either way.
-    fn may_force(&mut self, boxed: bool) {
-        if boxed {
-            self.push_box();
-        }
-        self.push(Forced { maybe: true, ..Forced::one((None, false)) });
+    fn may_force(&mut self, boxed: Option<bool>) {
+        self.box_here(boxed);
+        self.push(Forced { may: May::Be, ..Forced::one((None, false)) });
     }
 
-    fn push_box(&mut self) {
-        if self.last().is_none_or(|i| self.0[i] != Some(Forced::BOX)) {
-            self.push(Forced::BOX);
+    /// Whether a box stands after the last break.
+    fn box_here(&mut self, boxed: Option<bool>) {
+        match (boxed, self.last().and_then(|i| self.0[i])) {
+            (Some(false), _) | (_, Some(Forced::BOX)) => {}
+            (Some(true), _) => self.push(Forced::BOX),
+            (None, Some(last)) if last.is_box() => {}
+            (None, _) => self.push(Forced { may: May::Be, ..Forced::BOX }),
         }
     }
 
     /// A box comes after the breaks, if there are any.
     fn box_follows(&mut self) {
         if !self.is_empty() {
-            self.push_box();
+            self.box_here(Some(true));
         }
     }
 
     /// `more` go behind these, `boxed` where a box stood here since the last.
-    fn append(&mut self, more: &Breaks, boxed: bool) {
-        if boxed && !more.is_empty() {
-            self.push_box();
+    fn append(&mut self, more: &Breaks, boxed: Option<bool>) {
+        if !more.is_empty() {
+            self.box_here(boxed);
         }
         for run in more.runs() {
             match run {
-                Forced::BOX => self.push_box(),
-                Forced { maybe: true, .. } => self.push(run),
-                _ => run.breaks().for_each(|(p, boxed)| self.force(p, boxed)),
+                Forced::BOX => self.box_here(Some(true)),
+                Forced { may: May::Is, .. } => run.breaks().for_each(|(p, boxed)| self.force(p, Some(boxed))),
+                _ => self.push(run),
             }
         }
     }
 
-    /// The breaks of either of two lists: from the first that differs, each may be there or not.
-    fn join(self, other: Breaks) -> Breaks {
-        let (a, b) = (self.0, other.0);
-        let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-        let rest = a.iter().chain(&b).enumerate().filter(|(i, _)| i % FORCED >= same).filter_map(|(_, f)| *f);
-        let (mut joined, mut at) = (a, same);
-        joined[same..].fill(None);
-        for run in rest.map(|f| Forced { maybe: true, ..f }) {
-            if at < FORCED && !joined[same..at].contains(&Some(run)) {
-                joined[at] = Some(run);
-                at += 1;
-            }
+    /// The breaks of either of two lists: from the first run that differs, each may be there or not. More than
+    /// [`FORCED`] of them are any number.
+    pub(crate) fn join(self, other: Breaks) -> Breaks {
+        if self == other {
+            return self;
         }
-        Breaks(joined)
+        let same = self.0.iter().zip(&other.0).take_while(|(x, y)| x == y).count();
+        let maybe = |run: &Forced| Some(Forced { may: run.may.max(May::Be), ..*run });
+        let mut joined = self;
+        joined.0[same..].iter_mut().for_each(|run| *run = run.as_ref().and_then(maybe));
+        // The other's runs keep their order: one that is there already is searched behind the one before it.
+        let mut from = same;
+        for run in other.0[same..].iter().flatten().map(maybe) {
+            let free = joined.last().map_or(0, |i| i + 1);
+            let at = joined.0[from..].iter().position(|r| *r == run).map_or(free, |k| from + k);
+            if at == FORCED {
+                joined = self.up_to(same);
+                joined.push(Forced::ANY);
+                break;
+            }
+            (joined.0[at], from) = (run, at + 1);
+        }
+        joined
+    }
+
+    /// The first `n` runs.
+    fn up_to(mut self, n: usize) -> Breaks {
+        self.0[n..].fill(None);
+        self
+    }
+
+    /// Beside a list with none, which may hold a box.
+    pub(crate) fn or_none(self) -> Breaks {
+        let mut joined = self.join(Breaks::default());
+        joined.box_here(None);
+        joined
+    }
+
+    /// `next` came after `self` in a loop: what still changes is any number.
+    pub(crate) fn widen(self, next: Breaks) -> Breaks {
+        let joined = self.join(next);
+        if joined == self {
+            return self;
+        }
+        let same = self.0.iter().zip(&joined.0).take_while(|(x, y)| x == y).count();
+        let mut widened = self.up_to(same);
+        widened.push(Forced::ANY);
+        widened
     }
 }
 
@@ -2139,10 +2205,13 @@ impl Machine<'_> {
             // the `\write`s in it ship with each use ([`Machine::hold_writes`])
             let writes = self.box_fact(n, "wr");
             match &writes {
-                Value::Facts(w) if w.first() == Some(&Value::Int(0)) => self.release_writes(Some(w)),
                 Value::Facts(w) if w.first() == Some(&Value::Int(1)) => {}
-                // Paths left different boxes: which writes are in this one is not known.
-                _ if state == BoxState::Unknown || self.pending.len() > 1 => self.release_writes(None),
+                // Paths left different writes in it: which ones is not known.
+                Value::Facts(w) => {
+                    let known = w.len() % 2 == 1 && self.pending.len() < 2;
+                    self.release_writes(known.then_some(&w[..]));
+                }
+                _ if state == BoxState::Unknown => self.release_writes(None),
                 _ => {}
             }
             if let Value::Facts(writes) = writes
@@ -2450,16 +2519,15 @@ impl Machine<'_> {
 
     /// The forced breaks on register `n`'s list ([`Natural::list_breaks`]).
     fn box_breaks(&mut self, n: Option<i64>) -> Breaks {
-        let mut breaks = Breaks::default();
-        if let Some(Value::Facts(runs)) = n.map(|n| self.box_fact(n, "brk")) {
-            runs.as_chunks::<8>().0.iter().for_each(|run| breaks.push(Forced::of(run)));
+        match n.map(|n| self.box_fact(n, "brk")) {
+            Some(Value::Breaks(breaks)) => *breaks,
+            _ => Breaks::default(),
         }
-        breaks
     }
 
     fn set_box_breaks(&mut self, register: Option<i64>, breaks: &Breaks) {
         if !breaks.is_empty() {
-            self.set_box_slot(register, "brk", Value::Facts(breaks.runs().flat_map(Forced::facts).collect()));
+            self.set_box_slot(register, "brk", Value::Breaks(Rc::new(*breaks)));
         }
     }
 

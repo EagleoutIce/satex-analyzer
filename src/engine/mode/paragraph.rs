@@ -964,8 +964,10 @@ impl Machine<'_> {
             after.para.items = self.line_record(&before, &n);
             // A break that came last is an adjust's behind the last line; every other has a line after it.
             after.forced = n.forced;
-            if n.forced.end_in_break() {
+            let boxed = n.forced.end_boxed();
+            if !n.forced.is_empty() && boxed != Some(true) {
                 after.tail = [Last::UNKNOWN; TAIL];
+                (after.tail[0], after.tail[1]) = (Last::unknown(boxed), Last::Penalty(EJECT_PENALTY));
             }
         }
         // Where the mode was in doubt, the vertical list may be as it was.
@@ -1091,6 +1093,24 @@ impl Machine<'_> {
                 .any(|p| self.int_parameter(p).is_none_or(|v| v <= EJECT_PENALTY))
     }
 
+    /// The arm of an undecided choice about page breaks, `refused` where satex may not part more paths.
+    pub(super) fn arm_of(&mut self, arms: usize, refused: usize, span: Span) -> usize {
+        let (by, mut taken) = (self.intern("penalty"), None);
+        self.split(by, span, arms, |_, arm| {
+            taken = Some(arm);
+            true
+        });
+        taken.unwrap_or_else(|| {
+            self.breaks_cut(span);
+            refused
+        })
+    }
+
+    fn breaks_cut(&mut self, span: Span) {
+        let message = "more ways to break pages here than satex follows: page numbers from here on may differ";
+        self.diagnose(Severity::Imprecision, "page-breaks-cut", span, message.into());
+    }
+
     /// The forced breaks of material moved onto the page, read again as commands through names no document redefines.
     /// `sized`: its size is on the page already, so `\vbox{}` stands for a box, else one of unknown size. One that only
     /// may be there parts two paths.
@@ -1111,17 +1131,23 @@ impl Machine<'_> {
             true => vec![vbox, chr('{', Catcode::Begin), chr('}', Catcode::End)],
             false => vec![own(self, "\u{2}rows", vertical(Material::Rows { boxed: true }))],
         };
-        let by = self.intern("penalty");
         let mut text = Vec::new();
         for run in forced.runs() {
-            let mut there = true;
-            if run.maybe {
-                self.split(by, span, 2, |_, arm| {
-                    there = arm == 0;
-                    true
-                });
+            // A run that only may be there parts the paths, by how many of its breaks are.
+            let count = run.count();
+            let most = count.min(FORCED);
+            let (kept, box_after) = match run.may {
+                May::Is => (count, false),
+                May::Be => (count * (1 - self.arm_of(2, 0, span)), false),
+                May::BePart => {
+                    let arm = self.arm_of(2 * (most + 1), 2 * most, span);
+                    (arm / 2, arm % 2 == 1)
+                }
+            };
+            if run.may == May::BePart && kept == most && count > most {
+                self.breaks_cut(span);
             }
-            for (p, boxed) in run.breaks().filter(|_| there) {
+            for (p, boxed) in run.breaks().take(kept) {
                 if boxed {
                     text.extend_from_slice(&between);
                 }
@@ -1134,6 +1160,9 @@ impl Machine<'_> {
                     }
                     None => text.push(unknown),
                 }
+            }
+            if box_after {
+                text.extend_from_slice(&between);
             }
         }
         if !sized {

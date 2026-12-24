@@ -118,7 +118,7 @@ impl Machine<'_> {
                     // A list with no forced break brings none, whatever else it holds.
                     let breaks = *self.material & BREAKS;
                     let base = *self.natural;
-                    let boxed = base.is_some_and(|n| n.boxed_since_break());
+                    let boxed = base.and_then(|n| n.boxed_since_break());
                     self.unpackage(state, dims, first, solid, list.clone());
                     if calm {
                         *self.material = *self.material & !BREAKS | breaks;

@@ -149,6 +149,8 @@ pub enum Value {
     /// The facts a box register records beside its state and size. The fields are set together
     /// (tex.web § 1077), so one write per box; they join and widen one by one.
     Facts(Rc<[Value]>),
+    /// The forced breaks on a box register's list, one of its [`Value::Facts`].
+    Breaks(Rc<crate::engine::mode::Breaks>),
     /// A language's hyphenation patterns (tex.web § 934). No TeX code reads them, and a kernel
     /// holds millions, so they are no tokens.
     Chars(Rc<str>),
@@ -830,6 +832,7 @@ impl PartialEq for Value {
             (Value::Color(a), Value::Color(b)) => a == b,
             (Value::OneOf(a), Value::OneOf(b)) => a == b,
             (Value::Facts(a), Value::Facts(b)) => a == b,
+            (Value::Breaks(a), Value::Breaks(b)) => a == b,
             (Value::Chars(a), Value::Chars(b)) => a == b,
             (Value::List(a, x), Value::List(b, y)) => {
                 a == b
@@ -931,7 +934,7 @@ impl Value {
     /// itself. `None` for [`Value::Unknown`], which no set holds.
     fn members(&self) -> Option<Vec<Value>> {
         match self {
-            Value::Unknown | Value::Facts(_) => None,
+            Value::Unknown | Value::Facts(_) | Value::Breaks(_) => None,
             // Forms that differ join to their intervals.
             &Value::Num { quantity, num, .. } => Some(vec![Value::interval(quantity, num)]),
             Value::OneOf(set) => Some(set.to_vec()),
@@ -978,7 +981,11 @@ impl Value {
             return Value::Num { quantity: *q, num: a.join(b), form: Some(*f) };
         }
         if let (Value::Facts(a), Value::Facts(b)) = (&self, other) {
-            return Value::Facts(a.iter().zip(b.iter()).map(|(x, y)| x.clone().join(y, sets)).collect());
+            let field = |(x, y): (&Value, &Value)| x.join_part(y).unwrap_or_else(|| x.clone().join(y, sets));
+            return Value::Facts(a.iter().zip(b.iter()).map(field).collect());
+        }
+        if let Some(fields) = self.fields_or_none(other) {
+            return fields;
         }
         let (Some(a), Some(b)) = (self.members(), other.members()) else { return Value::Unknown };
         let set = Value::union(a, b);
@@ -992,11 +999,40 @@ impl Value {
         set.into_iter().map(|v| v.hull()).reduce(|a, b| Value::join_hulls(&a, &b)).unwrap_or(Value::Unknown)
     }
 
+    /// Two fields of a [`Value::Facts`] that are parts themselves, one of which may be missing. Breaks may be there or
+    /// not. A box's `\write`s that differ keep whether they were run (`0`: on no path), then unknown.
+    fn join_part(&self, other: &Value) -> Option<Value> {
+        let run = |v: &Value| matches!(v, Value::Facts(f) if f.first() != Some(&Value::Int(0)));
+        match (self, other) {
+            (Value::Breaks(a), Value::Breaks(b)) => Some(Value::Breaks(Rc::new(a.join(**b)))),
+            (Value::Breaks(a), _) | (_, Value::Breaks(a)) => Some(Value::Breaks(Rc::new(a.or_none()))),
+            (Value::Facts(a), Value::Facts(b)) if a == b => Some(self.clone()),
+            (Value::Facts(_), _) | (_, Value::Facts(_)) => {
+                Some(Value::Facts(Rc::from([Value::Int((run(self) || run(other)).into()), Value::Unknown])))
+            }
+            _ => None,
+        }
+    }
+
+    /// A [`Value::Facts`] beside a path with none: its parts may be there ([`Value::join_part`]).
+    fn fields_or_none(&self, other: &Value) -> Option<Value> {
+        let ((Value::Facts(a), Value::Unknown) | (Value::Unknown, Value::Facts(a))) = (self, other) else {
+            return None;
+        };
+        let parts: Vec<Value> = a.iter().map(|v| v.join_part(&Value::Unknown).unwrap_or(Value::Unknown)).collect();
+        parts.iter().any(|v| !matches!(v, Value::Unknown)).then(|| Value::Facts(parts.into()))
+    }
+
     /// [`Value::Facts`] widened field by field, `self` the older: a number whose bounds move goes to
     /// the end of its range, other changes to unknown. `None` for other kinds.
     pub fn widen_fields(&self, next: &Value) -> Option<Value> {
-        let (Value::Facts(a), Value::Facts(b)) = (self, next) else { return None };
+        let (Value::Facts(a), Value::Facts(b)) = (self, next) else { return self.fields_or_none(next) };
+        let part = |x: &Value, y: &Value| match (x, y) {
+            (Value::Breaks(a), Value::Breaks(b)) => Some(Value::Breaks(Rc::new(a.widen(**b)))),
+            _ => x.join_part(y),
+        };
         let field = |x: &Value, y: &Value| match (x.num(), y.num()) {
+            _ if let Some(v) = part(x, y) => v,
             _ if x == y => x.clone(),
             (Some((p, m)), Some((q, n))) if p == q && m.lo > m.hi => Value::interval(p, m.join(&n)),
             (Some((p, m)), Some((q, n))) if p == q => Value::interval(p, m.widen(&m.join(&n))),
@@ -1083,9 +1119,12 @@ impl Value {
             Value::Num { quantity: Quantity::Int, num, .. } => num.shown(false),
             Value::Num { quantity: Quantity::Dimen, num, .. } => num.shown(true),
             Value::OneOf(set) => format!("{{{}}}", set.iter().map(Value::render).collect::<Vec<_>>().join("|")),
-            Value::Unknown | Value::Num { .. } | Value::GlueNum { .. } | Value::List(..) | Value::Facts(_) => {
-                "⟨?⟩".into()
-            }
+            Value::Unknown
+            | Value::Num { .. }
+            | Value::GlueNum { .. }
+            | Value::List(..)
+            | Value::Facts(_)
+            | Value::Breaks(_) => "⟨?⟩".into(),
         }
     }
 }

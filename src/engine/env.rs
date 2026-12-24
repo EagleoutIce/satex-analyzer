@@ -5384,7 +5384,9 @@ fn join(a: Option<Binding>, b: Option<Binding>, sets: SetLimits, typed: Option<&
             Some(Binding { meaning, may, certain: false, value: Value::Unknown, ..x })
         }
         // Never assigned on the other path: its default there is not known here.
-        (Some(x), None) | (None, Some(x)) => Some(Binding { certain: false, value: Value::Unknown, ..x }),
+        (Some(x), None) | (None, Some(x)) => {
+            Some(Binding { certain: false, value: x.value.join(&Value::Unknown, sets), ..x })
+        }
         (Some(x), Some(y)) => {
             // The meanings either path may have given the name, or `None` if one is unknown.
             let members = |b: &Binding| match (&b.may, &b.meaning) {

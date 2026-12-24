@@ -248,7 +248,12 @@ impl<'a> Machine<'a> {
             return Some(Value::Facts(std::iter::once(Value::Int(1)).chain(writes[1..].iter().cloned()).collect()));
         }
         let span = self.file_call.map_or_else(Span::default, |(_, at)| at);
-        for pair in writes[1..].as_chunks::<2>().0 {
+        let (pairs, rest) = writes[1..].as_chunks::<2>();
+        if !rest.is_empty() {
+            // Paths left different ones in the box: any file may get any lines.
+            self.write_output(None, "");
+        }
+        for pair in pairs {
             let [Value::Int(stream), Value::Toks(text)] = pair else { continue };
             let shown = crate::analysis::observe::shipped_later(self, text);
             self.written(WriteText {
@@ -376,11 +381,11 @@ impl<'a> Machine<'a> {
     /// The job's log is open from the first line on (tex.web § 534), its text unknown.
     pub(crate) fn written_text(&self, name: &str) -> Option<Option<String>> {
         self.written_named(name)
-            .or_else(|| (Self::may_hold(&self.outputs, name) && !name.trim().is_empty()).then_some(None))
+            .or_else(|| (Self::may_have_made(&self.outputs, name) && !name.trim().is_empty()).then_some(None))
     }
 
     /// Whether the run may have made the file `name`, and may not: some path wrote it, or a program any file.
-    pub(super) fn may_hold(outputs: &Outputs, name: &str) -> bool {
+    pub(super) fn may_have_made(outputs: &Outputs, name: &str) -> bool {
         let one = |n: &str| outputs.contains_key(&format!("{MAY_OUTPUT}{n}"));
         let name = name.trim();
         let name = name.strip_prefix("./").unwrap_or(name);

@@ -425,13 +425,9 @@ impl Machine<'_> {
             return self.fire_up(p, before, span);
         }
         if may && self.page_touched && !self.output_active() {
-            let by = self.intern("penalty");
-            self.split(by, span, 2, |m, arm| {
-                if arm == 0 {
-                    m.fire_unknown(before, span);
-                }
-                true
-            });
+            if self.arm_of(2, 1, span) == 0 {
+                self.fire_unknown(before, span);
+            }
             if self.output_active() {
                 return;
             }

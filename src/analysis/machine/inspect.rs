@@ -31,7 +31,9 @@ fn value(v: &Value) -> Json {
         Value::Num { num, .. } => json!({ "interval": [num.lo, num.hi] }),
         Value::OneOf(set) => json!({ "set": set.iter().map(Value::render).collect::<Vec<_>>() }),
         Value::Unknown => json!({ "unknown": true }),
-        Value::GlueNum { .. } | Value::List(..) | Value::Facts(_) => json!({ "abstract": clip(format!("{v:?}")) }),
+        Value::GlueNum { .. } | Value::List(..) | Value::Facts(_) | Value::Breaks(_) => {
+            json!({ "abstract": clip(format!("{v:?}")) })
+        }
         v => json!({ "exact": v.render() }),
     };
     let mut out = known;
