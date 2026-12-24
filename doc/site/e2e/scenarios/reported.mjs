@@ -1,0 +1,60 @@
+// Faults users reported that no scenario held (tests/reports.yaml names each), done as the user did them (kinds/user.mjs).
+const BLIND = '\\documentclass{article}\n\\usepackage{blindtext}\n\\begin{document}\nA line.\n\n\\end{document}\n';
+const LINES = Array.from({ length: 150 }, (_, i) => `Line number ${i + 1} of the text.\n`).join('\n');
+/** The offers on screen after `ms`, their labels. */
+const offered = (ms) => `new Promise((r) => setTimeout(() => r([...document.querySelectorAll('.cm-tooltip-autocomplete li .cm-completionLabel')].map((x) => x.textContent).join(' ')), ${ms}))`;
+/** The ms from now until a finding's underline covers `text` in the editor, 'never' after 20 s. */
+const markedAfter = (text) => `new Promise((r) => { const t0 = performance.now(), look = () => { const dt = Math.round(performance.now() - t0);
+  if ([...document.querySelectorAll('#play-editor [class*=cm-lintRange]')].some((x) => x.textContent.includes(${JSON.stringify(text)}))) r(dt); else if (dt > 20000) r('never'); else requestAnimationFrame(look); }; look(); })`;
+/** The part of the page in the middle of the PDF pane: page and tenth of its height. */
+const PLACE = `(() => { const v = document.querySelector('#play-pdf .pdf-pages').getBoundingClientRect(), y = v.top + v.height / 2; const i = [...document.querySelectorAll('#play-pdf .pdf-pages .pdf-page')].findIndex((e) => e.getBoundingClientRect().bottom >= y);
+  const r = document.querySelectorAll('#play-pdf .pdf-pages .pdf-page')[i].getBoundingClientRect(); return i + 1 + ' ' + Math.round(10 * (y - r.top) / r.height); })()`;
+const UNDER_A_SECOND = /^\d{1,3}$/;
+
+export default [
+  { kind: 'user', name: 'u-blinddocument-bare', source: BLIND, do: [{ editor: 'A line.' }, { key: 'Enter' }, { type: '\\Blindd' }, { until: { sel: '.cm-tooltip-autocomplete li' }, ms: 15000 }, { js: offered(300) }, { key: 'Enter' }, { wait: 300 }, { type: ' Q' }],
+    expect: [{ js: /^Blinddocument( |$)/ }, { has: /\n\\Blinddocument Q\n/ }],
+    steps: 'blindtext loaded; "\\Blindd": \\Blinddocument is offered first, Enter writes it bare (was: \\blindtext offered, \\Blinddocument not, or with braces it does not read)' },
+  { kind: 'user', name: 'u-no-offers-in-no-argument', source: BLIND.replace('A line.', '\\Blinddocument'), do: [{ editor: '\\Blinddocument' }, { type: '{' }, { js: offered(1500) }],
+    expect: [{ js: /^$/ }],
+    steps: 'type "{" after \\Blinddocument, which reads no argument: nothing is offered (was: colors, TikZ keys and arrow tips)' },
+  { kind: 'user', name: 'u-unknown-marked-soon', example: 'thesis.tex', do: [{ editor: '\\begin{document}' }, { key: 'Enter' }, { type: '\\usepack ' }, { js: markedAfter('\\usepack') }],
+    expect: [{ js: UNDER_A_SECOND }],
+    steps: 'thesis.tex; "\\usepack " in the text: marked as unknown within a second of the last key (was: after more than three)' },
+  { kind: 'user', name: 'u-key-bold-plain-tex', source: '% !TeX program = pdftex\nAn example here.\n\\bye\n',
+    do: [{ editor: 'An', before: true }, { chord: 'ArrowRight', mods: 8 }, { chord: 'ArrowRight', mods: 8 }, { chord: 'b' }, { wait: 500 }],
+    expect: [{ not: /\\textbf/ }, { has: /\{\\bf An\} example here/ }],
+    steps: 'a plain TeX document; select "An", Ctrl+B: {\\bf An}, what plain TeX has (was: \\textbf, undefined there)' },
+  { kind: 'user', name: 'u-pdf-zoom-keeps-place', pdf: true, source: `\\documentclass{article}\n\\begin{document}\n${LINES}\n\\end{document}\n`, word: { word: ['1', 'number'] },
+    do: [{ wheel: { sel: '#play-pdf .pdf-pages' }, dy: 3500 }, { wait: 500 }, { js: `(${`self.__place = ${PLACE}`})` }, ...Array(4).fill({ click: { sel: '#pdf-zoom-in' } }), { wait: 800 }, { js: `${PLACE} === self.__place ? 'kept' : self.__place + ' -> ' + ${PLACE}` }],
+    expect: [{ js: /^kept$/ }],
+    steps: 'a document of several pages, built; wheel to a later page, zoom in four times: the same part of the same page stands in the middle (was: another page, a hundred pages off in a long document)' },
+  { kind: 'user', name: 'u-lstinline-is-code', example: 'thesis.tex', do: [{ click: { sel: '#play-files-tree .file[data-name="chapter.tex"]' } }, { wait: 1000 }, { editor: 'The same, inline: ' }, { wait: 500 },
+      { js: `(() => { const line = [...document.querySelectorAll('#play-editor .cm-line')].find((l) => l.textContent.startsWith('The same, inline')), walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT), looks = new Set(); let at = 0;
+        const from = line.textContent.indexOf('|') + 1, to = line.textContent.lastIndexOf('|');
+        for (let n; (n = walk.nextNode());) { const a = at; at += n.length; if (at > from && a < to) { const s = getComputedStyle(n.parentElement); looks.add([s.color, s.fontStyle, s.fontWeight].join(' ')); } } return looks.size + ' ' + [...looks].some((l) => /italic/.test(l)); })()` }],
+    expect: [{ js: /^1 false$/ }],
+    steps: 'thesis.tex, chapter.tex: the text of \\lstinline|\\section{x} 100% & $| looks alike throughout, as code (was: a command, a comment in italics from the % on)' },
+  { kind: 'user', name: 'u-tikz-edit-builds-fast', example: 'thesis.tex', do: [{ build: true }, { click: { sel: '#play-files-tree .file[data-name="chapter.tex"]' } }, { wait: 500 }, { editor: '{findings' }, { type: 's' }, { settle: true }, { build: true },
+      { type: 's' }, { settle: true }, { do: { mark: 'builds' } }, { js: `new Promise((r) => { const t0 = performance.now(), n = satexPdfWords().length, was = [...document.querySelectorAll('#play-pdf .pdf-page img')].map((i) => i.currentSrc).join(); document.getElementById('pdf-compile').click();
+        const look = () => { const dt = Math.round(performance.now() - t0), now = [...document.querySelectorAll('#play-pdf .pdf-page img')]; if (now.length && now.map((i) => i.currentSrc).join() !== was && now.every((i) => i.complete)) r(dt); else if (dt > 60000) r('never'); else requestAnimationFrame(look); }; look(); })` }],
+    expect: [{ js: /^(1?\d{1,3}|2000)$/ }],
+    steps: 'thesis.tex, built twice; a letter in a node of the chapter\'s tikzpicture, Compile: its page is drawn within 2 s' },
+  { kind: 'user', name: 'u-click-behind-typed-caption', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nA text.\n\\begin{table}[ht]\n  \\centering\n  \\begin{tabular}{ll}a & b\\\\ c & d\\end{tabular}\n  \\caption{Some values as you know.}\n\\end{table}\n\\end{document}\n', word: { word: 'know.' },
+    do: [{ pdf: 'know.', at: 'mid' }, { key: 'End' }, { type: ' They are like this.' },
+      { until: 'drawn', ms: 30000 }, { settle: true }, { wait: 1500 }, { pdf: 'this.', at: 'end' }, { type: 'Q' }, { wait: 500 }],
+    expect: [{ has: /\\caption\{Some values as you know\. They are like this\.Q\}/ }],
+    steps: 'a table caption, built; click it, End, type a sentence; once built, click behind its last point and type Q: Q stands behind the point (was: everything shifted, the point not reachable)' },
+  { name: 'caption-table', source: '\\documentclass{article}\n\\begin{document}\nA text.\n\\begin{table}[ht]\n  \\centering\n  \\begin{tabular}{ll}a & b\\\\ c & d\\end{tabular}\n  \\caption{Some values as you know}\n\\end{table}\n\\end{document}\n', example: 'hello.tex',
+    word: { word: 'know' }, src: /know(?=\})/, keys: [' like Quokka'], marker: 'Quokka', endWord: { word: 'Quokka' }, forward: true,
+    steps: 'a table caption; click its end, type " like Quokka": the echo keeps the caption one centered line, as the build sets it (was: the new words on a line of their own at the left margin)' },
+  { kind: 'user', name: 'u-ts-wider-column', source: '\\documentclass{article}\n\\begin{document}\n\\begin{tabular}{p{1.5cm}l}\nfirst second third fourth fifth & b\\\\\n\\end{tabular}\n\\end{document}\n',
+    do: [{ click: { sel: '.side-tabs [data-panel=play-typeset]' } }, { wait: 800 }, { editor: 'p{1' }, { type: '1' }, { settle: true }, { wait: 500 },
+      { js: `(() => { const top = (w) => { const walk = document.createTreeWalker(document.getElementById('play-typeset'), NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) { const k = n.data.indexOf(w); if (k < 0) continue; const r = document.createRange(); r.setStart(n, k); r.setEnd(n, k + w.length); return Math.round(r.getBoundingClientRect().top); } return null; }; return top('first') !== null && Math.abs(top('first') - top('fifth')) < 4 ? 'one line' : top('first') + ' ' + top('fifth'); })()` }],
+    expect: [{ js: /^one line$/ }],
+    steps: 'a p{1.5cm} column, Typeset shown; the width made 11.5cm: the cell\'s five words stand on one line (was: no preview of the wider column)' },
+  { kind: 'user', name: 'u-pdf-abstract-by-maketitle', pdf: true, source: '\\documentclass{amsart}\n\\title{A title}\n\\begin{document}\n\\begin{abstract}\nWe measure wombats here.\n\\end{abstract}\n\\maketitle\nThe text.\n\\end{document}\n', word: { word: 'wombats' },
+    do: [{ pdf: 'wombats', at: 'end' }, { type: 'Q' }, { wait: 500 }],
+    expect: [{ has: /We measure wombatsQ here/ }],
+    steps: 'amsart keeps the abstract and \\maketitle sets it; click the end of its word "wombats", type Q: written in the abstract (was: the click went to \\maketitle)' },
+];

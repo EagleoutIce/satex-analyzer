@@ -319,7 +319,8 @@ Images in git are as small as they get without loss: run `optipng -o5 -strip all
 
 The playground has two test suites. `node doc/site/views.test.mjs` runs the unit tests in `doc/site/tests` in seconds, with no browser.
 `scripts/e2e.sh quick` runs the browser scenarios of `doc/site/e2e` against a dev server of its own on a port of 8472–8479, in about five minutes (`full` runs every scenario, `perf` the timing bounds).
-Run both before a push that touches `doc/site`. The e2e suite is not in the pre-push hook or CI: it needs `cargo playground`'s build and its compile server. `doc/site/e2e/README.md` has the details and `doc/site/e2e/known-red.json` the known reds.
+Run both before a push that touches `doc/site`. The Pages workflow runs `quick` on every push to main and deploys nothing while a scenario is red. A release needs `scripts/e2e.sh release` (`doc/releasing.md`).
+A fault that a user reports gets an entry in `tests/reports.yaml` with the scenario or test that acts as the user did. `tests/it/reports.rs` fails for an entry without one, and no known-red list excuses it. `doc/site/e2e/README.md` has the details and `doc/site/e2e/known-red.json` the known reds.
 
 ## Regression checks
 

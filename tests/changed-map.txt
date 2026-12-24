@@ -2,6 +2,11 @@
 # Used by scripts/test-tier.sh changed.
 # `all` means the fast tier.  tests/it/<m>.rs maps to <m>:: by itself.
 # A src/ path with no rule adds the quick tier.
+tests/reports.yaml    reports::
+tests/known-red*      reports::
+doc/site/e2e/*        reports::
+scripts/release.sh    reports::
+scripts/e2e-stamp.sh  reports::
 src/lsp/*             lsp:: completions:: positions:: rename::
 src/queries/rename.rs rename::
 src/queries/*         lsp:: completions:: docs::

@@ -12,10 +12,16 @@ To cut a new release, use the `scripts/release.sh` script:
 scripts/release.sh <patch|minor|major> "<release-title>"
 ```
 
-Before it, write the user-visible changes as one-liners under "Unreleased" in `CHANGELOG.md`.
+Before it, write the user-visible changes as one-liners under "Unreleased" in `CHANGELOG.md`, commit, and run the browser scenarios:
+
+```bash
+scripts/e2e.sh release
+```
+
+It builds the playground from the clean work copy, runs every scenario of `doc/site/e2e` (one to two hours) and stamps the tree when all are green. A scenario that pins a user's report (`tests/reports.yaml`) counts as red even when `known-red.json` lists it. Without the stamp of exactly this tree the release scripts refuse. Only `CHANGELOG.md` and `doc/release-notes` may change after the run. The stamps lie in git's directory (`e2e-green/`).
 
 In order, the script does this:
-1. Verify the working tree is clean
+1. Verify the working tree is clean and its tree has the stamp
 2. Read the current version from Cargo.toml
 3. Bump the version according to the specified type (patch, minor, or major)
 4. Update Cargo.toml, Cargo.lock, CITATION.cff and the VS Code and IntelliJ plugin versions
@@ -25,13 +31,13 @@ In order, the script does this:
 The script will print two commands you must run manually:
 
 ```bash
-git commit -S -am 'build(release): vX.Y.Z, <what it brings>'
+git add -A && git commit -S -m 'build(release): vX.Y.Z, <what it brings>'
 git tag -a vX.Y.Z -m "Release vX.Y.Z"
 ```
 
 Pushing the tag (`git push origin vX.Y.Z`) starts the release workflow: it checks that the tag matches `Cargo.toml`, builds every target, attaches the archives and a `SHA256SUMS` file, and uses `doc/release-notes/X.Y.Z.md` as the notes (GitHub's generated notes when that file is missing). A tag with a `-` (`v1.2.0-rc1`) is published as a prerelease.
 
-Run `scripts/release-tag.sh --dry-run` first. It starts the release workflow on main with `publish=false`, which runs every job and uploads nothing: all five targets build, the archives download and get their checksums, the image builds, and `cargo publish --dry-run` packages the crate. Then run `scripts/release-tag.sh` without the flag. It tags and pushes only when that run and CI are green on the same commit, so no tag is spent on a broken target. Only a tag builds the ARM, macOS and Windows binaries otherwise.
+Run `scripts/release-tag.sh --dry-run` first. It starts the release workflow on main with `publish=false`, which runs every job and uploads nothing: all five targets build, the archives download and get their checksums, the image builds, and `cargo publish --dry-run` packages the crate. Then run `scripts/release-tag.sh` without the flag. It tags and pushes only when that run, CI and the Pages workflow are green on the same commit and its tree has the stamp, so no tag is spent on a broken target. Only a tag builds the ARM, macOS and Windows binaries otherwise.
 
 A step that fails after the tag needs no new tag. Fix the workflow on main, then run it again for the tag:
 

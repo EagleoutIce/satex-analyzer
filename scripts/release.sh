@@ -32,6 +32,9 @@ if [ -n "$(git ls-files --others --exclude-standard)" ]; then
     exit 1
 fi
 
+# Every fault a user reported is a browser scenario: no release without all of them green on this very tree
+scripts/e2e-stamp.sh check || exit 1
+
 # Get current version from Cargo.toml
 CURRENT_VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
 if [ -z "$CURRENT_VERSION" ]; then
@@ -126,6 +129,9 @@ swap "^version: ${CURRENT_VERSION}$" "version: ${NEW_VERSION}" CITATION.cff
 # Update Cargo.lock
 cargo update --offline -p "$(sed -n 's/^name = "\([^"]*\)"/\1/p' Cargo.toml | head -1)"
 
+# The bump changes no code: the prepared tree keeps the run's stamp, which release-tag.sh asks for
+scripts/e2e-stamp.sh bumped
+
 # Print summary
 echo "Prepared release v${NEW_VERSION}"
 echo ""
@@ -137,7 +143,7 @@ echo "  - CHANGELOG.md (Unreleased -> v${NEW_VERSION})"
 echo "  - doc/release-notes/${NEW_VERSION}.md (created)"
 echo ""
 echo "Next steps:"
-echo "  git commit -S -am 'build(release): v$NEW_VERSION, <what it brings>'"
+echo "  git add -A && git commit -S -m 'build(release): v$NEW_VERSION, <what it brings>'"
 echo "  git push origin main"
 echo "  scripts/release-tag.sh --dry-run   # every release job on main, uploads nothing. Tags only when it and CI are green"
 echo "A failed step after the tag: fix it on main, then gh workflow run release.yml --ref main -f tag=v${NEW_VERSION}"

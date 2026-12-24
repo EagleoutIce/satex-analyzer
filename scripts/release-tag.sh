@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tags and pushes the release Cargo.toml names, only when it can no longer fail on a target:
-# main is pushed, CI is green on it, and a release dry run passed on that same commit.
+# main is pushed, CI and the browser scenarios are green on it, and a release dry run passed on that same commit.
 # Usage: scripts/release-tag.sh [--dry-run]   (--dry-run starts the release dry run and waits for it)
 set -eu
 
@@ -22,6 +22,8 @@ if git ls-remote --exit-code origin "refs/tags/$TAG" > /dev/null; then
     die "$TAG exists: rerun it with gh workflow run release.yml --ref main -f tag=$TAG"
 fi
 
+scripts/e2e-stamp.sh check || die "every browser scenario must be green on what is tagged"
+
 # successful runs on HEAD of a workflow, for one event, whose title starts with $3
 green() {
     gh run list --workflow "$1" --commit "$HEAD" --event "$2" --status success --json displayTitle \
@@ -37,6 +39,8 @@ if [ "${1:-}" = --dry-run ]; then
 fi
 
 [ "$(green ci.yml push "")" -gt 0 ] || die "CI on $HEAD is not green (yet)"
+[ "$(($(green pages.yml push "") + $(green pages.yml workflow_dispatch "")))" -gt 0 ] ||
+    die "the Pages workflow, which runs the browser scenarios, is not green on $HEAD (yet)"
 [ "$(green release.yml workflow_dispatch "Release main (dry run)")" -gt 0 ] ||
     die "no green release dry run on $HEAD: scripts/release-tag.sh --dry-run"
 

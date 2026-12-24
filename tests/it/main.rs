@@ -133,6 +133,7 @@ mod progressive;
 mod quick_fixes;
 mod reference_learned_names;
 mod rename;
+mod reports;
 mod roots;
 mod safe_fixes;
 mod semantics;

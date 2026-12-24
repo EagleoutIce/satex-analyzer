@@ -2142,6 +2142,18 @@ fn a_label_a_macro_refers_to_is_used() {
     assert!(found.len() == 1 && found[0].contains("sec:2"), "{found:?}");
 }
 
+/// A label inside a margin note is written to the `.aux` with the page, as one in the text. Bug pinned: four labels in
+/// margin notes of an introduction were reported as missing.
+#[test]
+fn a_label_in_a_margin_note_is_defined() {
+    let body = "\\documentclass{article}\n\\begin{document}\nText\\marginpar{\\refstepcounter{figure}\\label{own}Note} and \\ref{own}.\n\\end{document}\n";
+    let Some(analysis) = latex(body) else { return };
+    let found = placed(&analysis, "undefined-reference");
+    assert!(found.is_empty(), "{found:?}");
+    let Some(analysis) = latex(&body.replace("\\label{own}", "")) else { return };
+    assert_eq!(placed(&analysis, "undefined-reference").len(), 1, "the rule reports a label nobody sets");
+}
+
 #[test]
 fn a_label_written_in_the_text_is_reported_where_it_stands() {
     let Some(analysis) = latex("\\documentclass{article}\n\\begin{document}\nx \\label{own}\n\\end{document}\n") else {

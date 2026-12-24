@@ -1,6 +1,8 @@
 #!/bin/sh
 # The playground's browser e2e suite (doc/site/e2e/README.md) against a dev server of its own:
-#   scripts/e2e.sh quick|full|perf [run.mjs options: --only a,b --area x --repeat 3 --out DIR]
+#   scripts/e2e.sh quick|full|perf [run.mjs options: --only a,b --area x --shard 1/3 --repeat 3 --out DIR]
+#   scripts/e2e.sh release   builds the playground from a clean work copy, runs every scenario and, when all are green, stamps
+#                            the tree (scripts/e2e-stamp.sh). scripts/release.sh refuses a tree without the stamp
 # Starts target/playground/satex-playground --dev on the first free port of 8472-8479, waits until it answers,
 # runs doc/site/e2e/run.mjs, and stops the server by its PID. Build the server first with `cargo playground`.
 # E2E_JOBS servers, each with a browser of its own, share the scenarios: on one server a page's build stops the one another
@@ -13,6 +15,16 @@ root=$(git rev-parse --show-toplevel)
 cd "$root"
 tier=${1:-quick}
 [ $# -gt 0 ] && shift
+# A stamp stands for this tree's own build and the whole suite: no option, no other server, site or sources.
+tree=
+if [ "$tier" = release ]; then
+    [ $# = 0 ] || { echo "e2e: release takes no options" >&2; exit 2; }
+    unset E2E_SERVER E2E_SITE E2E_SITE_SRC
+    tree=$(scripts/e2e-stamp.sh tree)
+    cargo playground --build-only
+    set -- --out "target/e2e/release-$tree"
+    tier=full
+fi
 server=${E2E_SERVER:-target/playground/satex-playground}
 [ -x "$server" ] || { echo "e2e: no $server (run cargo playground once)" >&2; exit 2; }
 
@@ -72,3 +84,7 @@ for port in $(echo "$ports" | tr , ' '); do
 done
 
 node doc/site/e2e/run.mjs --port "$ports" --tier "$tier" "$@"
+if [ -n "$tree" ]; then
+    [ "$(scripts/e2e-stamp.sh tree)" = "$tree" ] || { echo "e2e: the work copy changed during the run: no stamp" >&2; exit 1; }
+    scripts/e2e-stamp.sh write "$tree" "target/e2e/release-$tree/results.md"
+fi

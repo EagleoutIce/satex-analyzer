@@ -1,5 +1,5 @@
 // The playground's browser e2e suite (README.md). Needs a running `satex-playground --dev` (scripts/e2e.sh starts one).
-//   node doc/site/e2e/run.mjs --port 8472[,8473…] [--tier quick|full|perf] [--only a,b] [--area math,clicks] [--repeat 3] [--out DIR]
+//   node doc/site/e2e/run.mjs --port 8472[,8473…] [--tier quick|full|perf] [--only a,b] [--area math,clicks] [--shard 1/3] [--repeat 3] [--out DIR]
 // Writes results.md, results.json and a screenshot per failure into the run's own directory (default
 // target/e2e/<tier>-<time>/). Exit 1 on a failure that is not a known red (known-red.json).
 import { fork } from 'node:child_process';
@@ -36,6 +36,7 @@ import { swap } from './kinds/swap.mjs';
 import { memory } from './kinds/memory.mjs';
 import { cold } from './kinds/cold.mjs';
 import { offline } from './kinds/offline.mjs';
+import { braces } from './kinds/braces.mjs';
 import { SCENARIOS, TIERS } from './scenarios/index.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -54,13 +55,20 @@ const LIMIT = 1000 * +(process.env.E2E_LIMIT_S ?? (tier === 'quick' ? 300 : 1800
 const KNOWN = JSON.parse(readFileSync(new URL('known-red.json', import.meta.url), 'utf8'));
 // the kinds tests/known-red.txt explains
 for (const [id, k] of Object.entries(KNOWN)) if (!/^(soundness|ux|precision|speed|flaky)$/.test(k.kind)) throw new Error(`known-red.json: ${id} has no kind`);
-const RUN = { ...KINDS, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline };
+// tests/reports.yaml: the scenarios that pin what a user reported. No known-red entry excuses one.
+const REPORTED = new Set([...readFileSync(join(ROOT, 'tests/reports.yaml'), 'utf8').matchAll(/^ +e2e: \[(.*)\]$/gm)].flatMap((m) => m[1].split(',').map((n) => n.trim())));
+for (const n of REPORTED) if (!SCENARIOS.some((s) => s.name === n)) throw new Error(`tests/reports.yaml: no scenario ${n}`);
+const RUN = { ...KINDS, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline };
 
 // The kinds whose scenarios run beside others. The rest (timing, heavy documents, a stopped server) runs alone.
 const SIDE_BY_SIDE = new Set(['type', 'click', 'tint', 'select', 'col', 'forest', 'complete', 'dbl', 'foot', 'echo', 'gutter', 'close']);
 
-const picked = SCENARIOS.filter((sc) => only.length ? only.includes(sc.name)
+let picked = SCENARIOS.filter((sc) => only.length ? only.includes(sc.name)
   : (!areas.length || areas.includes(sc.area)) && (tier === 'full' || TIERS[tier].includes(sc.name)));
+// shard K of N takes every N-th scenario: the areas, whose scenarios take alike, spread over the shards
+const [shard, shards] = arg('shard', '1/1').split('/').map(Number);
+if (!(shard >= 1 && shard <= shards)) throw new Error(`--shard ${arg('shard')}: K/N`);
+picked = picked.filter((_, i) => i % shards === shard - 1);
 if (!picked.length) throw new Error('no scenario picked');
 for (const n of only) if (!SCENARIOS.some((s) => s.name === n)) throw new Error(`no scenario ${n}`);
 
@@ -135,7 +143,7 @@ function report(sc, r) {
   const fails = tier === 'perf' ? [...r.fails, ...r.perf] : r.fails;
   // a known red covers the failures its `match` (the root's symptom) names, all when it has none: another
   // failure of the same scenario is a FAIL still
-  const known = KNOWN[sc.name], covered = (f) => !known?.match || new RegExp(known.match).test(f);
+  const known = REPORTED.has(sc.name) ? null : KNOWN[sc.name], covered = (f) => !known?.match || new RegExp(known.match).test(f);
   r.status = !fails.length ? (known ? 'green-known' : 'pass') : known && !r.hung && fails.every(covered) ? 'known-red' : 'FAIL';
   (runs.get(sc.name) ?? runs.set(sc.name, []).get(sc.name)).push(r);
   const note = r.status === 'known-red' ? ` (known red, ${known.kind}, ${known.owner}: ${known.why})` : r.status === 'green-known' ? ' (listed in known-red.json: remove it)' : '';

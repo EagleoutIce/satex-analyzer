@@ -11,6 +11,7 @@ cargo playground                  # once: builds target/playground/satex-playgro
 scripts/e2e.sh quick              # the push check, about 5 min
 scripts/e2e.sh full               # every scenario
 scripts/e2e.sh perf               # timing bounds as failures
+scripts/e2e.sh release            # builds, runs full, stamps the tree for scripts/release.sh
 scripts/e2e.sh full --area math,clicks
 scripts/e2e.sh full --only caption,bold --repeat 3
 ```
@@ -28,6 +29,7 @@ node doc/site/e2e/run.mjs --port 8472 --tier quick
 | `--tier quick\|full\|perf` | which scenarios (`scenarios/index.mjs` `TIERS`), default quick |
 | `--only a,b` | these scenarios, whatever the tier |
 | `--area a,b` | the scenarios of these areas (file names in `scenarios/`) |
+| `--shard K/N` | every N-th of the scenarios picked, from the K-th |
 | `--repeat N` | N rounds; a scenario that passes in one and fails in another is `FLAKY` |
 | `--out DIR` | the run's directory, default `target/e2e/<tier>-<time>/` |
 | `--port N[,M…]`, `--url U` | the server, default `http://127.0.0.1:8472/play/`; several ports share the scenarios |
@@ -107,4 +109,12 @@ Put it into the area's file in `scenarios/`, with a `steps` line that says what 
 
 ## CI
 
-Not in CI. The Pages job has Node and a Chromium but serves the built site statically; these scenarios need `satex-playground --dev` (its compile endpoint and the dev sources). `quick` is a manual push check (doc/developing.md).
+The Pages workflow runs `quick` on every push to main, in three shards (`--shard K/3`) on the site it just built, and deploys only when they are green. A failed shard uploads its results and screenshots.
+
+## Release
+
+`scripts/e2e.sh release` builds the playground from a clean work copy, runs `full` and stamps the tree when it is green (`scripts/e2e-stamp.sh`). `scripts/release.sh` and `scripts/release-tag.sh` refuse a tree without the stamp.
+
+## Reported faults
+
+`tests/reports.yaml` lists every fault a user reported, with the scenarios (`e2e:`) and Rust tests (`it:`) that pin it. For those scenarios `known-red.json` excuses nothing: a failure is a `FAIL`.

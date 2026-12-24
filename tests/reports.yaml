@@ -1,0 +1,391 @@
+# Every fault a user reported, the most often repeated first, and the tests that hold it (tests/it/reports.rs,
+# doc/site/e2e/run.mjs): `e2e` scenarios act as the user did, `it` tests are of tests/it. No known-red list excuses one.
+# A list stands on one line. A new report of the same fault raises `times` and `seen`: its test missed something.
+
+- id: typing-in-real-time
+  seen: ['2026-11-22', '2026-12-24']
+  times: 9
+  must: 'Letters typed into the PDF or the editor show at once, also in a long document and while a run or a build goes on.'
+  e2e: [prose-burst, type-through-builds, burst-3rows, book-300-pages, asked-during-a-run, soak-200-edits]
+
+- id: tikz-on-the-page
+  seen: ['2026-11-25', '2026-12-21']
+  times: 7
+  must: 'Drawings are edited on the page: nodes drag with their edges, the grid, rotation, plus and free drawing act.'
+  e2e: [u-tikz-drag-node-text, tikz-drawing, tikz-thesis, figure-freehand, box-width, u-insert-figure-with-a-drawing]
+
+- id: compile-says-what-it-does
+  seen: ['2026-12-05', '2026-12-17']
+  times: 7
+  must: '`satex compile` says each step, whatever the terminal, and never ends without a result.'
+  it: ["compile::a_build_has_the_terminal_to_itself", "compile::the_board_says_the_formats_state_build_by_build", "compile::a_build_names_the_pdf_it_wrote_and_a_failed_one_none", "compile::the_full_screen_gives_the_terminal_back_at_q"]
+
+- id: gui-starts
+  seen: ['2026-12-05', '2026-12-17']
+  times: 6
+  must: '`satex gui` starts, serves its pages and builds, also from an installed binary.'
+  it: ["gui::gui_finds_the_site_the_last_playground_build_left", "gui::gui_language_server_answers_through_the_page_transport", "gui::gui_runs_the_shown_document_first_and_no_other_unasked"]
+
+- id: command-braces
+  seen: ['2026-11-19', '2026-12-24']
+  times: 5
+  must: 'Completing a command writes braces exactly where it must take an argument, the caret in them, whatever list it came from.'
+  e2e: [braces-at-rest, braces-in-a-run, braces-first-run, braces-next-visit, braces-not-loaded, u-usepackage-braces, u-usepackage-enter, u-usepackage-tab, tc-src-textbf, tc-src-command, tc-type-textbf, tc-type-textbf-run]
+
+- id: findings-follow-an-edit
+  seen: ['2026-11-22', '2026-12-24']
+  times: 5
+  must: 'The findings of a small edit show within two seconds, whatever example is open.'
+  e2e: [u-edit-latency-thesis, u-edit-latency-slides, m-lat-12, m-lat-21]
+
+- id: sum-typed
+  seen: ['2026-11-22', '2026-12-15']
+  times: 5
+  must: 'A formula typed letter by letter (`\su`, `\sum`) neither lags, flickers nor draws twice.'
+  e2e: [sum-kept, u-sum-keeps-its-gap, math-sum, demo-sum-typed, tc-type-sum-math, u-sum-sub-errors]
+
+- id: font-choices-shown
+  seen: ['2026-11-22', '2026-11-28']
+  times: 5
+  must: "The font menus draw each choice in its face, alike in every menu, take a font of the user's own, and stay open beside their submenu."
+  e2e: [u-bar-family-samples, u-menu-family-samples, u-bar-family-custom, u-math-font-custom, u-math-alphabets, u-pdf-bar-compact]
+
+- id: table-controls-in-reach
+  seen: ['2026-11-22', '2026-12-15']
+  times: 4
+  must: 'The controls of a table on the page stay while the pointer goes to them, and add, remove and move rows and columns.'
+  e2e: [table-col-insert, table-col-drag, table-col-delete-span, table-row-insert, table-row-delete, table-row-drag, table-edge-drag-calm, table-buttons-mouse]
+
+- id: pages-stay-put
+  seen: ['2026-11-25', '2026-12-15']
+  times: 4
+  must: 'A rebuild, a reload or typing leaves the pages scrolled where they were.'
+  e2e: [pdf-scroll-kept-on-rebuild, gloss-type-builds, u-pdf-place-reload]
+
+- id: bold-key
+  seen: ['2026-11-19', '2026-12-21']
+  times: 4
+  must: 'Ctrl+B wraps and unwraps a selection in every view, in the spelling the format has.'
+  e2e: [u-key-bold, u-key-bold-off, u-key-bold-plain-tex, u-pdf-ctrl-b-then-right]
+
+- id: click-where-clicked
+  seen: ['2026-11-22', '2026-12-21']
+  times: 4
+  must: "A click into the page's text puts the caret at the letter clicked, also after text was typed before it."
+  e2e: [click-caption, click-cell, click-footnote, click-heading, click-item, click-math-thesis, ts-click-shifted, pdf-click-shifted, u-click-behind-typed-caption]
+
+- id: completion-list-content
+  seen: ['2026-11-25', '2026-12-24']
+  times: 4
+  must: "The list offers what the place takes and nothing else: a loaded package's commands, no colors or keys where no argument is read."
+  e2e: [u-blinddocument-bare, u-no-offers-in-no-argument, u-ref-current-first, catcode-complete]
+
+- id: tree-buttons
+  seen: ['2026-11-25', '2026-12-17']
+  times: 4
+  must: "A tree's buttons stand at its node, in reach, and add at once."
+  e2e: [forest-child, forest-sibling, forest-plus-child, forest-plus-sibling, forest-plus-glide, forest-look-lsep]
+
+- id: context-menu
+  seen: ['2026-11-22', '2026-12-15']
+  times: 3
+  must: 'A right click opens the menu at once in the editor and on the pages, also during a run.'
+  e2e: [ctx-menus, u-pdf-finding-fix-menu]
+
+- id: commands-in-the-echo
+  seen: ['2026-11-22', '2026-12-16']
+  times: 3
+  must: 'A command typed on the page (`\cdot`, `\TeX`, a unit range) is drawn as it is typeset.'
+  e2e: [math-cdot-alpha, math-cdot-into, after-macro-pdf, u-pdf-backslash-first]
+
+- id: table-echo
+  seen: ['2026-11-22', '2026-12-24']
+  times: 3
+  must: 'Typing in a table keeps its other cells in place in the preview, and a wider column shows wider.'
+  e2e: [table-rows-l, table-rows-c, table-span-typed, table-par-p, u-ts-wider-column]
+
+- id: editor-to-page
+  seen: ['2026-12-04', '2026-12-21']
+  times: 3
+  must: 'Text typed in the editor shows on the page at once.'
+  e2e: [u-editor-echo-after-command, swap-editor-typing, auto-after-compile]
+
+- id: references-from-the-page
+  seen: ['2026-11-22', '2026-12-04']
+  times: 3
+  must: "Only a reference opens the reference dialog, at the entry it names, with each label's place."
+  e2e: [u-pdf-ref-plain-word, u-pdf-ref-where, u-ref-current-first]
+
+- id: index-and-bibliography-from-the-page
+  seen: ['2026-11-25', '2026-11-30']
+  times: 3
+  must: 'A printed index term or reference opens what it was made from.'
+  e2e: [gen-index-term, gen-index-page, gen-bib-field, gen-bib-title]
+  it: ["lsp::bibliography_and_index_managers_round_trip"]
+
+- id: one-color-package
+  seen: ['2026-11-25', '2026-12-15']
+  times: 3
+  must: 'A color asks for xcolor, never color, and is loaded once.'
+  e2e: [braces-not-loaded]
+  it: ["fix::an_undefined_name_offers_the_wider_package_only"]
+
+- id: locate-and-flip
+  seen: ['2026-12-15', '2026-12-15']
+  times: 3
+  must: 'The page of a place in the editor is found, and the panes change sides or go to a tab of their own.'
+  e2e: [u-locate-menu, u-locate-altclick, u-flip-panes, u-pdf-own-tab]
+
+- id: landing-example
+  seen: ['2026-11-22', '2026-12-15']
+  times: 3
+  must: "The landing page's window opens its example in the playground."
+  e2e: [landing-live-click]
+
+- id: offers-in-time
+  seen: ['2026-12-24', '2026-12-24']
+  times: 2
+  must: 'Offers come within a second of the key, also while the document is analyzed.'
+  e2e: [complete-while-busy, braces-in-a-run, braces-first-run, offers-in-every-state]
+
+- id: centered-echo
+  seen: ['2026-11-22', '2026-12-24']
+  times: 2
+  must: 'Centered text typed into (a title, a caption) stays centered while typing.'
+  e2e: [title-human, title-centered, caption, caption-table]
+
+- id: word-keys
+  seen: ['2026-11-22', '2026-12-20']
+  times: 2
+  must: "Ctrl and an arrow go by words on the page, Home and End to the line's ends."
+  e2e: [u-pdf-ctrl-left-words, u-pdf-ctrl-right-words, u-keys-heading-home, u-keys-ctrl-end]
+
+- id: fix-on-the-page
+  seen: ['2026-11-22', '2026-11-24']
+  times: 2
+  must: 'A finding on the page offers its fix and to ignore it, without flicker.'
+  e2e: [u-pdf-finding-fix-hover, u-pdf-finding-fix-menu, hover-finding-steady]
+
+- id: symbol-drawing
+  seen: ['2026-12-22', '2026-12-22']
+  times: 2
+  must: 'A drawn symbol or formula finds the one meant among the first.'
+  e2e: [draw-everyday, draw-rank, draw-plus, draw-formula, draw-formula-ink]
+
+- id: fix-builds-again
+  seen: ['2026-11-30', '2026-12-15']
+  times: 2
+  must: 'After a fix the build goes on, and the pages come back once there are any.'
+  e2e: [u-pages-after-failure, auto-after-compile]
+
+- id: no-download-for-examples
+  seen: ['2026-11-24', '2026-11-27']
+  times: 2
+  must: 'Every example is analyzed and built from the files the site brings.'
+  e2e: [examples-offline]
+
+- id: start-fast
+  seen: ['2026-12-15', '2026-12-24']
+  times: 2
+  must: "The playground shows its document's first findings soon after it opens."
+  e2e: [cold-first-findings]
+
+- id: tags-view
+  seen: ['2026-12-15', '2026-12-16']
+  times: 2
+  must: 'The tags of a tagged document are shown.'
+  e2e: [u-tags, u-tags-none]
+
+- id: package-key-help
+  seen: ['2026-12-15', '2026-12-17']
+  times: 2
+  must: "A hover shows the documentation, also of a package's keys."
+  it: ["lsp::hover_shows_the_mined_manual", "lsp::hovering_a_key_shows_its_definition"]
+
+- id: compile-watch-recovers
+  seen: ['2026-12-05', '2026-12-05']
+  times: 2
+  must: '`satex compile --watch` goes on after an error and builds once it is fixed.'
+  it: ["compile::a_watch_recovers_from_a_failing_build", "compile::a_watch_skips_only_edits_pdftex_cannot_read"]
+
+- id: bookmark-strings
+  seen: ['2026-12-17', '2026-12-17']
+  times: 2
+  must: 'A heading that a PDF bookmark cannot hold is reported with its fix.'
+  it: ["observed::a_bookmark_that_drops_heading_tokens_is_reported_with_its_fix"]
+
+- id: unknown-command-marked-soon
+  seen: ['2026-12-24', '2026-12-24']
+  times: 1
+  must: 'An unknown command is marked within a second of its last letter.'
+  e2e: [u-unknown-marked-soon]
+
+- id: bold-echo
+  seen: ['2026-11-25', '2026-11-25']
+  times: 1
+  must: 'Text typed inside a font command is drawn in that font before the build.'
+  e2e: [u-pdf-echo-bold-new, u-pdf-echo-italic-new, bold, emph]
+
+- id: empty-cell
+  seen: ['2026-11-22', '2026-11-22']
+  times: 1
+  must: 'An empty table cell takes a click and the text typed.'
+  e2e: [table-empty-cell-type]
+
+- id: double-click-overwrites
+  seen: ['2026-12-17', '2026-12-17']
+  times: 1
+  must: 'A word taken by double click is replaced by what is typed.'
+  e2e: [edit-type-dbl, edit-dbl-type, edit-dbl-heading, edit-dbl-backspace]
+
+- id: finding-marks-the-word
+  seen: ['2026-11-25', '2026-11-25']
+  times: 1
+  must: 'A finding marks its word on the page, not the line.'
+  e2e: [u-pdf-finding-mark-word]
+
+- id: tikz-insert-fast
+  seen: ['2026-11-23', '2026-11-23']
+  times: 1
+  must: 'Inserting a drawing writes it within a moment.'
+  e2e: [u-insert-tikz-picture, u-insert-forest-tree]
+
+- id: tikz-rebuild-fast
+  seen: ['2026-12-24', '2026-12-24']
+  times: 1
+  must: 'A rebuild after an edit in a drawing takes less than two seconds.'
+  e2e: [u-tikz-edit-builds-fast]
+
+- id: page-number-click
+  seen: ['2026-11-25', '2026-11-25']
+  times: 1
+  must: 'A click at the foot of a page writes nothing the page does not show.'
+  e2e: [gen-foot-empty-page, gen-foot-number, gen-foot-type]
+
+- id: explain-stays
+  seen: ['2026-11-27', '2026-11-27']
+  times: 1
+  must: 'The Explain tab shows the command at the caret, not grayed out.'
+  e2e: [u-explain-stays]
+
+- id: typeset-not-empty
+  seen: ['2026-11-30', '2026-11-30']
+  times: 1
+  must: "The Typeset view shows the document's text whenever there is any."
+  e2e: [typeset-lists-and-contents, ts-show-menu]
+
+- id: no-crash
+  seen: ['2026-12-19', '2026-12-19']
+  times: 1
+  must: 'No example crashes the analyzer, and a crashed one starts again.'
+  e2e: [examples-offline, crash-midrun, crash-panic, crash-oom]
+
+- id: tab-key
+  seen: ['2026-12-15', '2026-12-15']
+  times: 1
+  must: 'Tab enters a tab in the editor.'
+  e2e: [u-tab-enters-a-tab]
+
+- id: zoom-keeps-the-page
+  seen: ['2026-12-15', '2026-12-15']
+  times: 1
+  must: 'Zooming keeps the part of the page that is in view.'
+  e2e: [u-pdf-zoom-keeps-place]
+
+- id: inline-code-colored
+  seen: ['2026-12-24', '2026-12-24']
+  times: 1
+  must: 'Inline code in the editor is colored as code, not as the LaTeX it looks like.'
+  e2e: [u-lstinline-is-code]
+
+- id: image-crop
+  seen: ['2026-12-21', '2026-12-21']
+  times: 1
+  must: 'An image is cropped on the page and builds.'
+  e2e: [u-crop-image]
+
+- id: big-document-memory
+  seen: ['2026-12-17', '2026-12-17']
+  times: 1
+  must: 'A document of hundreds of pages holds only the pages near the view.'
+  e2e: [book-300-pages, big-40-pages, tab-memory]
+
+- id: glossary-keys
+  seen: ['2026-12-17', '2026-12-17']
+  times: 1
+  must: 'A key family is no glossary entry.'
+  it: ["lsp::a_key_family_is_no_glossary_entry"]
+
+- id: gui-root-kept
+  seen: ['2026-12-15', '2026-12-15']
+  times: 1
+  must: "A root chosen in `satex gui` is kept in the project's settings."
+  e2e: [u-root-from-scratch]
+  it: ["gui::gui_keeps_the_chosen_root_in_the_projects_config"]
+
+- id: compile-format-dump
+  seen: ['2026-12-06', '2026-12-06']
+  times: 1
+  must: 'A preamble that cannot be dumped as a format costs no build.'
+  it: ["compile::a_preamble_the_format_breaks_is_read_by_the_run", "compile::a_preamble_that_does_not_dump_whole_dumps_its_prefix", "compile::a_latexmk_build_dumps_with_its_rc_paths_and_asks_for_the_format_each_pass"]
+
+- id: failed-build-shows-no-old-pdf
+  seen: ['2026-12-19', '2026-12-19']
+  times: 1
+  must: 'A failed build never passes an older PDF off as its own, and says so.'
+  e2e: [swap-failed-build]
+  it: ["gui::a_build_without_pages_does_not_show_the_folders_pdf"]
+
+- id: lint-watch
+  seen: ['2026-12-14', '2026-12-14']
+  times: 1
+  must: '`satex lint --watch` prints each round in the format asked for.'
+  it: ["lint_watch::two_edits_are_two_rounds", "lint_watch::every_format_gives_one_document_per_round"]
+
+- id: comment-edit-is-free
+  seen: ['2026-12-14', '2026-12-14']
+  times: 1
+  must: 'An edit inside a comment costs no new run.'
+  it: ["document_cache::an_edit_inside_a_comment_serves_the_stored_run"]
+
+- id: color-named-once
+  seen: ['2026-12-15', '2026-12-15']
+  times: 1
+  must: 'Two definitions of a color are a conflict only where both are read and differ.'
+  it: ["colors::redefining_a_colour_with_the_same_value_is_not_reported", "colors::redefining_a_colour_with_a_different_value_is_reported"]
+
+- id: lint-exit-code
+  seen: ['2026-12-22', '2026-12-22']
+  times: 1
+  must: '`satex lint` fails for errors, for warnings only when asked.'
+  it: ["cli_rules::lint_exits_nonzero_on_what_fail_on_names"]
+
+- id: cache-status-reads-nothing
+  seen: ['2026-12-12', '2026-12-12']
+  times: 1
+  must: '`satex cache status` only reports: it reads no document and builds no cache.'
+  it: ["cache_cli::cache_status_never_reads_the_project", "cache_cli::cache_status_builds_no_kernel_cache"]
+
+- id: own-words-linted
+  seen: ['2026-11-22', '2026-11-22']
+  times: 1
+  must: 'A name typed out that a command of the document sets is reported.'
+  it: ["clones::a_word_a_command_sets_typed_out_is_reported"]
+
+- id: kernel-source-links
+  seen: ['2026-12-17', '2026-12-17']
+  times: 1
+  must: 'Following a command inside a kernel file leads on to its definition.'
+  it: ["lsp::a_definition_inside_a_file_the_document_read_jumps_on"]
+
+- id: label-in-a-margin-note
+  seen: ['2026-12-15', '2026-12-15']
+  times: 1
+  must: 'A label inside a margin note is defined for the references to it.'
+  it: ["chktex::a_label_in_a_margin_note_is_defined"]
+
+- id: abstract-from-the-page
+  seen: ['2026-12-05', '2026-12-05']
+  times: 1
+  must: "A click on an abstract's text goes to its source, whichever command sets it."
+  e2e: [u-pdf-abstract-by-maketitle]
