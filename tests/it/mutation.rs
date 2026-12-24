@@ -51,6 +51,97 @@ fn analyze(source: &str) -> Analysis {
     Machine::analyze(source, None, &cfg)
 }
 
+/// One mutant in this many runs in a normal test run, all with `SATEX_MUTANTS=all`, else `SHARE/SEED`.
+const CI_SHARE: (u64, u64) = (16, 0);
+
+fn corpus() -> satex::oracle::mutate::Corpus {
+    satex::oracle::mutate::Corpus::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
+        .expect("the operators and the ledger")
+}
+
+/// Intuition: a clean document with one known mistake (an operator of `tests/mutants/operators.yaml`) must report that
+/// mistake there and nothing else, have an error where TeX has one and none where it has none; and what TeX does not read
+/// (a comment, a second space, a name) must change nothing. TeX's word was recorded once (`tests/mutants/truth`).
+/// Pinned: every blind spot, false alarm and misplaced finding such an edit shows, at any place of the documents.
+fn mutants(k: usize) {
+    use satex::oracle::{mutant::pick, mutate, truth};
+    if !crate::support::installed() {
+        return;
+    }
+    let corpus = corpus();
+    let (share, seed) = std::env::var("SATEX_MUTANTS").map_or(CI_SHARE, |s| truth::parse_share(&s));
+    let (mut wrong, mut run, start) = (Vec::new(), 0, std::time::Instant::now());
+    // documents without truth are not clean, and `record` names them
+    for doc in crate::part(corpus.docs.iter().filter(|d| corpus.truth.contains_key(&d.id)), k) {
+        let dir =
+            crate::support::scratch_dir(crate::support::tmp_root().join("mutants").join(doc.id.replace('/', "-")));
+        let mut runner = mutate::Fresh::new(doc, &dir, crate::support::config()).expect("the document is written");
+        let analysis = runner.analysis.clone();
+        let base = mutate::Base::new(doc, &analysis);
+        let swept = mutate::sweep(doc, &base, &corpus, &|m| pick(seed, share, &doc.id, m), &mut runner);
+        run += swept.mutants;
+        wrong.extend(swept.failures.iter().map(|f| format!("{:?} {}\n  {}", f.kind, f.what, f.command())));
+    }
+    println!("{run} mutants, {:.1} a second", run as f64 / start.elapsed().as_secs_f64());
+    assert!(wrong.is_empty(), "{} of {run} mutants:\n{}", wrong.len(), wrong.join("\n"));
+}
+parts!(mutants_say_what_their_operator_says => mutants);
+
+/// Intuition: an operator that finds no place in any document tests nothing.
+/// Guards the list against words that match no fact any more.
+#[test]
+fn every_operator_has_places_with_truth() {
+    let corpus = corpus();
+    let has = |id: &str| corpus.truth.values().any(|t| t.rows.iter().any(|r| r.op == id && !r.refuted));
+    let idle: Vec<&str> = corpus.ops.iter().map(|o| o.id.as_str()).filter(|id| !has(id)).collect();
+    assert!(idle.is_empty(), "no place with truth: {idle:?}");
+}
+
+/// Intuition: a fault of soundness is parked only beside a red test that keeps saying so.
+#[test]
+fn every_ledger_entry_of_soundness_names_its_test() {
+    let tests: String = walkdir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it"));
+    let named = |t: &str| tests.contains(&format!("fn {}(", t.rsplit("::").next().unwrap_or(t)));
+    let lost: Vec<String> = (corpus().known.iter().filter(|k| k.kind == "soundness" && !named(&k.test)))
+        .map(|k| format!("{} {}: {}", k.op, k.place, k.test))
+        .collect();
+    assert!(lost.is_empty(), "no such test: {lost:?}");
+}
+
+/// The text of every `.rs` file in `dir`.
+fn walkdir(dir: std::path::PathBuf) -> String {
+    let files = std::fs::read_dir(dir).expect("the tests").flatten().map(|f| f.path());
+    files.filter(|p| p.extension().is_some_and(|e| e == "rs")).filter_map(|p| std::fs::read_to_string(p).ok()).collect()
+}
+
+/// Intuition: a document whose comments mark its faults (`tests/truth/AREA/NAME.tex`) is a mutant made by hand: each
+/// marked fault is found at its line, and no error or warning stands where no mark does.
+/// Pinned: faults of all areas SaTeX missed or saw where there are none.
+fn marked(k: usize) {
+    use satex::oracle::{mutate, truth};
+    if !crate::support::installed() {
+        return;
+    }
+    let docs = truth::marked(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
+    let rows: Vec<_> = crate::part(docs, k).collect();
+    crate::support::table(
+        &rows,
+        |d| &d.id,
+        |doc| {
+            let dir =
+                crate::support::scratch_dir(crate::support::tmp_root().join("marked").join(doc.id.replace('/', "-")));
+            let run = mutate::Fresh::new(doc, &dir, crate::support::config()).ok()?;
+            let wrong = truth::against_marks(
+                &doc.files[&doc.main],
+                &doc.main,
+                &satex::oracle::mutant::Runner::base(&run).found,
+            );
+            (!wrong.is_empty()).then(|| wrong.join("\n  "))
+        },
+    );
+}
+parts!(marked_documents_agree => marked);
+
 /// xorshift64* PRNG (seed can be replayed).
 struct Rng(u64);
 

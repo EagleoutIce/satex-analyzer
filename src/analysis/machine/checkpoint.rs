@@ -1164,6 +1164,11 @@ impl Machine<'_> {
         if more_lists {
             end.kp = self.kp.clone();
         }
+        let by = end.out.facts.text.at.len() as i64 - t.out.facts.text.at.len() as i64;
+        let open = t.env.nests().flatten().filter_map(|n| n.natural).chain(*t.natural.peek());
+        for list in open.filter_map(|n| n.para.items) {
+            end.kp.recount(list, [&self.kp, &c.kp, &t.kp], by);
+        }
         // Counts go on from this run's: the stretch's own counted on top.
         let reads = |slot: usize| t.streams_read[slot].get() > uses;
         let shift = |v: u64, by: (u64, u64)| (v + by.0).saturating_sub(by.1);
@@ -1231,8 +1236,9 @@ impl Machine<'_> {
     /// `t`'s places of its sites' rows in the facts tables, which a run made from `c` on, as this run's:
     /// a row `c` holds is the one this run holds for the site, and one made since comes after this
     /// run's ([`provisional::splice_out`] lays them out so). A site in a `loose` file (whose lines move
-    /// from run to run) is this run's, where the stretch left it alone. `Err` where a site's row is
-    /// one this run lacks, or the stretch moved.
+    /// from run to run) is this run's, where the stretch left it alone, and so is one only this run met:
+    /// met again, it counts there. `Err` where a site's row is one this run lacks, or the stretch moved or
+    /// made though this run has one.
     fn rows_renumbered(
         &self,
         c: &Machine,
@@ -1241,7 +1247,7 @@ impl Machine<'_> {
     ) -> Result<(), &'static str> {
         let (f, g) = (&c.out.facts, &self.out.facts);
         let at = |n: usize, a: usize, r: usize, was: Option<usize>, mine: Option<usize>| match r >= n {
-            true => Some(a + r - n),
+            true => mine.is_none().then_some(a + r - n),
             false => mine.filter(|_| was == Some(r)),
         };
         let (n, a) = (f.expansions.len(), g.expansions.len());
@@ -1269,7 +1275,7 @@ impl Machine<'_> {
         for k in gone {
             t.expansion_sites.remove(&k);
         }
-        let mine = self.expansion_sites.iter().filter(|(k, _)| loose(k.0.file));
+        let mine = self.expansion_sites.iter().filter(|(k, _)| loose(k.0.file) || t.expansion_sites.get(k).is_none());
         moved.extend(mine.map(|(k, s)| (*k, s.clone())).collect::<Vec<_>>());
         for (k, s) in moved {
             t.expansion_sites.insert_mut(k, s);
@@ -1295,12 +1301,16 @@ impl Machine<'_> {
         for k in gone {
             t.definition_sites.remove(&k);
         }
-        moved.extend(self.definition_sites.iter().filter(|(k, _)| loose(k.0.file)).map(|(k, r)| (*k, *r)));
-        for (k, row) in moved {
+        let mine = self.definition_sites.iter().filter(|(k, _)| loose(k.0.file) || t.definition_sites.get(k).is_none());
+        let mine: Vec<_> = mine.map(|(k, r)| (*k, *r)).collect();
+        let runs = |&(_, r): &(_, usize)| Some((r, self.scratch.site_texts.get(&r)?.clone()));
+        let own: Vec<_> = mine.iter().filter_map(runs).collect();
+        let renumbered = n != a || !moved.is_empty();
+        for (k, row) in moved.into_iter().chain(mine) {
             t.definition_sites.insert_mut(k, row);
         }
         // Keyed by a definition's row: each one a site names.
-        if n != a {
+        if renumbered {
             let texts = std::mem::take(&mut t.scratch.site_texts);
             for (r, runs) in texts {
                 let row = match r >= n {
@@ -1310,6 +1320,7 @@ impl Machine<'_> {
                 t.scratch.site_texts.insert(row, runs);
             }
         }
+        t.scratch.site_texts.extend(own);
         Ok(())
     }
 

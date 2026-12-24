@@ -89,10 +89,28 @@ pub(crate) struct Arena {
 impl Arena {
     /// `self` with every list `other` holds, under `other`'s names, plus its own new ones past them.
     /// Lists are asked for by name, so extra ones change nothing up to `most` (`limits.list_items`).
-    /// `None` where `other` holds over half of that bound, or is not `self` grown.
+    /// `None` where `other` holds over half of that bound, or is not `self` grown. The counts of its
+    /// lists stay `self`'s: an open paragraph shares its first items (the indent) with later ones, which
+    /// `other` counted last.
     pub(crate) fn grown(&self, other: &Arena, most: usize) -> Option<Arena> {
         let same = other.nodes.starts_with(&self.nodes) && other.texts.starts_with(&self.texts);
-        (same && other.nodes.len() <= most / 2).then(|| other.clone())
+        (same && other.nodes.len() <= most / 2).then(|| {
+            let mut all = other.clone();
+            let apart = self.chars.differing(&other.chars, |mine, theirs| mine.is_none() || mine == theirs);
+            apart.into_iter().for_each(|i| all.chars[i] = self.chars[i]);
+            all
+        })
+    }
+
+    /// The counts of the open list `id` where a run goes on from another run's state `then`: the items that
+    /// run pushed since both stood alike (`met`) count `by` characters more, the older ones as `mine`.
+    pub(crate) fn recount(&mut self, mut id: u32, [mine, met, then]: [&Arena; 3], by: i64) {
+        while let Some(i) = id.checked_sub(1).map(|i| i as usize) {
+            let (Some(&(_, before, _)), Some(&counted)) = (self.nodes.get(i), then.chars.get(i)) else { return };
+            let old = mine.chars.get(i).filter(|_| met.chars.get(i) == Some(&counted));
+            self.chars[i] = old.copied().unwrap_or_else(|| u32::try_from(i64::from(counted) + by).unwrap_or(counted));
+            id = before;
+        }
     }
 
     /// Whether `self` holds every list of `other` under the same names.

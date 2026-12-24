@@ -2813,20 +2813,16 @@ fn dependency_graph(analysis: &Analysis) -> Vec<Record> {
         .iter()
         .enumerate()
         .map(|(id, vertex)| {
+            // By target: the order they were added in depends on which kept effects were replayed.
+            let mut edges = analysis.graph.outgoing(NodeId::at(id)).to_vec();
+            edges.sort_unstable_by_key(|&(to, _)| to);
             let mut record = place(analysis, vertex.span);
             record.insert("node".into(), json!(id));
             record.insert("tag".into(), json!(vertex.tag.as_str()));
             record.insert("name".into(), json!(vertex.render(&analysis.interner)));
             record.insert(
                 "edges".into(),
-                json!(
-                    analysis
-                        .graph
-                        .outgoing(NodeId::at(id))
-                        .iter()
-                        .map(|(to, kind)| json!({ "to": to, "types": kind.names() }))
-                        .collect::<Vec<_>>()
-                ),
+                json!(edges.iter().map(|(to, kind)| json!({ "to": to, "types": kind.names() })).collect::<Vec<_>>()),
             );
             record.insert("controls".into(), json!(vertex.cds.len()));
             record
@@ -2873,13 +2869,15 @@ fn side_effects(analysis: &Analysis) -> Vec<Record> {
         .iter()
         .enumerate()
         .filter_map(|(id, vertex)| {
-            let caller = analysis
+            // The first in the files: the order the edges were added in depends on which kept effects
+            // were replayed.
+            let caused_by = analysis
                 .graph
                 .outgoing(NodeId::at(id))
                 .iter()
-                .find(|(_, kind)| kind.intersects(EdgeKind::SIDE_EFFECT_ON_CALL))
-                .map(|(to, _)| *to)?;
-            let caused_by = analysis.graph.vertex(caller)?;
+                .filter(|(_, kind)| kind.intersects(EdgeKind::SIDE_EFFECT_ON_CALL))
+                .filter_map(|&(to, _)| analysis.graph.vertex(to))
+                .min_by_key(|v| (v.span.file, v.span.line, v.span.col, analysis.interner.name(v.name)))?;
             let mut record = place(analysis, vertex.span);
             record.insert("name".into(), json!(vertex.render(&analysis.interner)));
             record.insert("tag".into(), json!(vertex.tag.as_str()));

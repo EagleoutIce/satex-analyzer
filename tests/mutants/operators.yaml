@@ -1,0 +1,343 @@
+# What people do wrong to a document, as edits of a clean one, and what must follow: from SaTeX (`expect`) and from TeX (`tex`).
+# The words are those of `src/oracle/mutate.rs` (`Find`, `Where`, `Put`, `Expect`, `Claim`). After a change to find, where,
+# allow or put: `satex-oracle --mutants record`.
+
+# ---- braces ----
+- id: arg-close-drop
+  why: a forgotten closing brace
+  find: {call: any}
+  where: {part: body, args: 1, not: [begin, end]}
+  put: {at: close, replace: ""}
+  expect: {add: [{code: error, at: [site, tex]}], after: true}
+  tex: {error: ""}
+  class: global
+- id: arg-open-drop
+  why: a forgotten opening brace
+  find: {call: any}
+  where: {part: body, args: 1, long: 2, not: [begin, end]}
+  put: {at: open, replace: ""}
+  expect: {add: [{code: error, at: [site, tex]}], after: true}
+  tex: {error: ""}
+  class: local
+- id: group-close-extra
+  why: a closing brace too many
+  find: {char: letter}
+  where: {part: body, mode: text, after: space, once: line}
+  put: {at: after, replace: "}"}
+  expect: {add: [{code: error, at: site}], after: true}
+  tex: {error: ["Too many }'s", "Extra }"]}
+  class: local
+- id: group-open-extra
+  why: an opening brace too many
+  find: {char: letter}
+  where: {part: body, mode: text, before: " ", once: line, env: [document]}
+  put: {at: before, replace: "{"}
+  expect: {add: [{code: open-at-end, at: end}], after: true}
+  tex: silent
+  class: global
+
+# ---- control sequences ----
+- id: cs-misspell
+  why: two letters of a command swapped
+  find: {call: any}
+  where: {part: body, not: [begin, end]}
+  put: {at: name, replace: "{swap}"}
+  expect: {add: [{code: undefined-control-sequence, at: site}], after: true}
+  tex: {error: Undefined control sequence}
+  class: local
+- id: cs-misspell-in-def
+  why: the same inside a definition that is used
+  find: {call: any}
+  where: {part: preamble}
+  allow: [in-definition]
+  put: {at: name, replace: "{swap}"}
+  expect: {add: [{code: undefined-control-sequence, at: site}], after: true}
+  tex: {error: Undefined control sequence}
+  class: global
+- id: cs-backslash-drop
+  why: a command without its backslash
+  find: {call: any}
+  where: {part: body}
+  put: {at: escape, replace: ""}
+  expect: {any: true}
+  class: local
+- id: arg-drop
+  why: a command without its argument takes the next token
+  find: {call: any}
+  where: {part: body, args: 1, not: [begin, end]}
+  put: {at: arg, replace: ""}
+  expect: {any: true}
+  class: local
+
+# ---- definitions ----
+- id: newcommand-twice
+  why: a definition pasted twice
+  find: {def: newcommand}
+  where: {part: preamble}
+  put: {at: line, replace: "{line}{line}"}
+  expect: {add: [{code: already-defined, at: new}]}
+  tex: {error: already defined}
+  class: global
+- id: renew-unknown
+  why: renewcommand of what is not there
+  find: {def: newcommand}
+  put: {at: by, replace: renewcommand}
+  expect: {add: [{code: not-defined, at: site}]}
+  tex: {error: undefined}
+  class: global
+- id: def-drop
+  why: a definition deleted that is still used
+  find: {def: newcommand}
+  where: {used: true}
+  put: {at: line, replace: ""}
+  expect: {add: [{code: undefined-control-sequence, at: use}], after: true}
+  tex: {error: Undefined control sequence}
+  class: global
+
+# ---- environments ----
+- id: env-end-swap
+  why: an environment closed as another
+  find: {occurrence: end-environment}
+  where: {part: body, not: [document, verse]}
+  put: {at: key, replace: verse}
+  expect: {add: [{code: environment-mismatch, at: site}], after: true}
+  tex: {error: ""}
+  class: global
+- id: env-end-drop
+  why: a forgotten end
+  find: {occurrence: end-environment}
+  where: {part: body, not: [document]}
+  put: {at: whole, replace: ""}
+  expect: {add: [{code: error, at: [site, tex]}], after: true}
+  tex: {error: ""}
+  class: global
+- id: env-begin-typo
+  why: two letters of an environment's name swapped
+  find: {occurrence: begin-environment}
+  where: {part: body}
+  put: {at: key, replace: "{swap}"}
+  expect: {add: [{code: undefined-environment, at: site}], after: true}
+  tex: {error: undefined}
+  class: global
+- id: doc-end-drop
+  why: the document's end cut off
+  find: {occurrence: end-environment}
+  where: {is: [document]}
+  put: {at: line, replace: ""}
+  expect: {add: [{code: missing-end, at: end}]}
+  tex: {error: Emergency stop}
+  class: global
+- id: item-drop
+  why: a list whose first item is not marked
+  find: {call: item}
+  where: {part: body, once: env}
+  put: {at: cs, replace: ""}
+  expect: {add: [{code: error, at: [site, tex]}], after: true}
+  tex: {error: missing \item}
+  class: global
+
+# ---- math ----
+- id: math-shift-drop
+  why: a formula not closed
+  find: {math: true}
+  where: {part: body}
+  put: {at: close, replace: ""}
+  expect: {add: [{code: math-still-open, at: site}], after: true}
+  tex: {error: ""}
+  class: global
+- id: math-shift-both
+  why: a script in text
+  find: {math: true}
+  where: {part: body, has: "^_"}
+  put: [{at: open, replace: ""}, {at: close, replace: ""}]
+  expect: {add: [{code: error, at: site}], after: true}
+  tex: {error: Missing $ inserted}
+  class: local
+- id: double-superscript
+  why: two superscripts on one symbol
+  find: {token: "^"}
+  where: {part: body}
+  put: {at: script, replace: "{script}{script}"}
+  expect: {add: [{code: error, at: site}]}
+  tex: {error: Double superscript}
+  class: local
+
+# ---- tables ----
+- id: amp-extra
+  why: a cell too many
+  find: {row: tabular}
+  put: {at: last, replace: " & x"}
+  expect: {add: [{code: error, at: site}]}
+  tex: {error: Extra alignment tab}
+  class: local
+- id: colspec-less
+  why: a column too few
+  find: {table: tabular}
+  put: {at: column, replace: ""}
+  expect: {add: [{code: error, at: rows}]}
+  tex: {error: Extra alignment tab}
+  class: global
+- id: amp-outside
+  why: an unescaped ampersand in text
+  find: {char: letter}
+  where: {part: body, mode: text, after: word, once: line, env: [document, itemize, enumerate, quote, abstract]}
+  put: {at: after, replace: " &"}
+  expect: {add: [{code: error, at: site}]}
+  tex: {error: Misplaced alignment tab character &}
+  class: local
+- id: row-end-drop
+  why: two rows run into one
+  find: {row: tabular}
+  put: {at: sep, replace: ""}
+  expect: {any: true}
+  class: local
+
+# ---- references ----
+- id: ref-typo
+  why: a reference to a label that is not there
+  find: {occurrence: ref}
+  where: {part: body}
+  put: {at: key, replace: "{key}x"}
+  expect: {add: [{code: undefined-reference, at: site}], may: [unused-label]}
+  tex: {warning: Reference}
+  class: global
+- id: label-rename
+  why: a label renamed, its references not
+  find: {occurrence: label}
+  where: {part: body, used: true}
+  put: {at: key, replace: "{key}x"}
+  expect: {add: [{code: undefined-reference, at: use}, {code: unused-label, at: site}]}
+  tex: {warning: Reference}
+  class: global
+- id: label-twice
+  why: a label copied with its figure
+  find: {occurrence: label}
+  where: {part: body}
+  put: {at: key, replace: "{other}"}
+  expect: {add: [{code: duplicate-label, at: later}], may: [undefined-reference, reference-name-mismatch, unused-label]}
+  tex: {warning: Label}
+  class: global
+- id: cite-typo
+  why: a citation of an entry that is not there
+  find: {occurrence: cite}
+  where: {part: body}
+  put: {at: key, replace: "{key}x"}
+  expect: {add: [{code: undefined-citation, at: site}], may: [uncited-bibliography-entry]}
+  tex: {warning: Citation}
+  class: global
+- id: bib-key-typo
+  why: an entry renamed in the bibliography, its citations not
+  find: {occurrence: bibitem}
+  where: {used: true}
+  put: {at: key, replace: "{key}x"}
+  expect: {add: [{code: undefined-citation, at: use}], may: [uncited-bibliography-entry]}
+  tex: {warning: Citation}
+  class: global
+- id: label-before-caption
+  why: a label before its caption takes the section's number
+  find: {occurrence: label}
+  where: {part: body, follows: caption}
+  put: [{at: whole, replace: ""}, {at: previous, replace: "{whole}{previous}"}]
+  expect: {add: [{code: label-before-caption, at: site}]}
+  tex: silent
+  class: global
+
+# ---- files and packages ----
+- id: package-drop
+  why: a package removed that is still used
+  find: {load: package}
+  where: {used: true}
+  put: {at: line, replace: ""}
+  expect: {add: [{code: [undefined-control-sequence, undefined-environment], at: tex}], after: true}
+  tex: {error: ndefined}
+  class: global
+- id: package-typo
+  why: two letters of a package's name swapped
+  find: {load: package}
+  put: {at: key, replace: "{swap}"}
+  expect: {add: [{code: [unknown-package-name, unresolved-file], at: site}], after: true}
+  tex: {error: not found}
+  class: global
+- id: package-late
+  why: a package loaded in the body
+  find: {load: package}
+  where: {part: preamble}
+  put: [{at: line, replace: ""}, {at: document, replace: "{line}"}]
+  expect: {add: [{code: package-after-preamble, at: new}], after: true}
+  tex: {error: ""}
+  class: global
+- id: input-typo
+  why: a chapter that is not there
+  find: {load: input}
+  put: {at: key, replace: "{key}x"}
+  expect: {add: [{code: unresolved-file, at: site}], after: true}
+  tex: {error: not found}
+  class: global
+- id: graphic-typo
+  why: a picture that is not there
+  find: {occurrence: graphics}
+  put: {at: key, replace: "{key}x"}
+  expect: {add: [{code: missing-graphic, at: site}]}
+  tex: {error: not found}
+  class: global
+
+# ---- typography ----
+- id: dash-short
+  why: a hyphen between numbers
+  find: {char: "--"}
+  where: {part: body, mode: text, before: digit, after: digit}
+  put: {at: whole, replace: "-"}
+  expect: {add: [{code: wrong-dash, at: site}]}
+  tex: silent
+  class: local
+- id: tie-to-space
+  why: a line may break before the number
+  find: {token: "~"}
+  where: {part: body, after: ref}
+  put: {at: whole, replace: " "}
+  expect: {add: [{code: missing-nonbreaking-space, at: site}]}
+  tex: silent
+  class: local
+- id: percent-bare
+  why: a percent sign that comments the rest of the line out
+  find: {char: digit}
+  where: {part: body, mode: text, after: word}
+  put: {at: after, replace: "%"}
+  expect: {add: [{code: unescaped-percent, at: site}], after: true}
+  class: local
+
+# ---- nothing may change ----
+- id: comment-edit
+  why: a comment is not read
+  find: {line: comment}
+  put: {at: end, replace: x}
+  tex: same
+  class: nothing
+- id: comment-add
+  why: the space before a comment stands for the line's end
+  find: {line: text}
+  where: {part: body, not_env: [verbatim, verbatim*, lstlisting, minted, alltt, filecontents]}
+  put: {at: end, replace: " % note"}
+  tex: same
+  class: nothing
+- id: space-double
+  why: several spaces are one
+  find: {space: true}
+  where: {part: body, mode: text, not_env: [verbatim, verbatim*, lstlisting, minted, alltt]}
+  put: {at: whole, replace: "  "}
+  tex: same
+  class: nothing
+- id: rename-label
+  why: a label is only a name
+  find: {occurrence: label}
+  where: {part: body, used: true}
+  put: {at: key, replace: "{key}q", uses: true}
+  tex: same
+  class: nothing
+- id: rename-command
+  why: a command is only a name
+  find: {def: newcommand}
+  where: {used: true}
+  put: {at: name, replace: "{name}q", uses: true}
+  tex: same
+  class: nothing

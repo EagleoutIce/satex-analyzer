@@ -371,9 +371,7 @@ impl<'a> Checkpoints<'a> {
         };
         let (setup, source, every, steps, used, texts, log, mut list, mut end) = stored;
         let counted = |m: &Machine| m.out.hot.is_some();
-        if super::super::HOT.load(std::sync::atomic::Ordering::Relaxed)
-            && !list.iter().map(|c| &*c.machine).chain(end.as_deref()).all(counted)
-        {
+        if super::super::counted() && !list.iter().map(|c| &*c.machine).chain(end.as_deref()).all(counted) {
             return checkpoints;
         }
         format::touch(&file);

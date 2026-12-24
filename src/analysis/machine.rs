@@ -364,6 +364,22 @@ pub struct FontUse {
 
 /// Set by `--stats`: the run then counts its work per source line.
 pub static HOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f`, whose runs on this thread count their work per source line.
+pub fn counting<T>(f: impl FnOnce() -> T) -> T {
+    let was = COUNTING.replace(true);
+    let out = f();
+    COUNTING.set(was);
+    out
+}
+
+/// Whether a run started here counts its work per source line.
+fn counted() -> bool {
+    HOT.load(std::sync::atomic::Ordering::Relaxed) || COUNTING.get()
+}
 
 /// Work per source line, keyed by file and line.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -447,12 +463,19 @@ impl Analysis {
         hot.line.1 += 1;
     }
 
-    /// The `n` hottest lines of each table, one line per table.
-    pub fn hotspots(&self, n: usize) -> Vec<String> {
-        let Some(hot) = &self.hot else { return Vec::new() };
+    /// The steps on each line, where the run counted them ([`counting`]).
+    pub fn line_steps(&self) -> LookupMap<(FileId, u32), u64> {
+        let Some(hot) = &self.hot else { return Default::default() };
         let mut steps = hot.steps.clone();
         *steps.entry(hot.line.0).or_default() += hot.line.1;
         steps.retain(|_, n| *n > 0);
+        steps
+    }
+
+    /// The `n` hottest lines of each table, one line per table.
+    pub fn hotspots(&self, n: usize) -> Vec<String> {
+        let Some(hot) = &self.hot else { return Vec::new() };
+        let steps = self.line_steps();
         let forks: u64 = hot.forks.values().sum();
         let (r, slots) = (
             crate::engine::env::RESUMES.load(std::sync::atomic::Ordering::Relaxed),

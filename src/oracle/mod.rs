@@ -2,7 +2,12 @@
 //! write which names are defined and every `\count`/`\dimen`; SaTeX's end
 //! state must allow each of them.
 
+pub mod mutant;
+pub mod mutate;
+pub mod session;
+pub mod shrink;
 pub mod slice;
+pub mod truth;
 
 use std::path::Path;
 use std::process::Command;

@@ -2434,9 +2434,15 @@ impl Engine {
         }
     }
 
-    /// `uri` analyzed for what it is now, where an answer edits its text.
+    /// `uri` analyzed for what it is now, where an answer edits its text. An edit still waiting in another open file
+    /// its run reads counts as one of its own.
     fn fresh(&mut self, uri: &Uri) {
-        if self.dirty.contains(uri) || self.docs.get(uri).is_some_and(|d| d.analysis.is_none()) {
+        let run = self.docs.get(uri).and_then(|d| d.analysis.clone());
+        let reads = |d: &Uri| {
+            let at = self.docs.get(d).map(|d| &d.path);
+            run.as_ref().zip(at).is_some_and(|(run, at)| run.files.iter().any(|f| Path::new(&f.path) == at))
+        };
+        if self.dirty.iter().any(|d| d == uri || reads(d)) || self.docs.contains_key(uri) && run.is_none() {
             self.analyze(uri);
         }
     }

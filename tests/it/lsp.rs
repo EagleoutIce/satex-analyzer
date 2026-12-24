@@ -1542,6 +1542,35 @@ mod roots {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Intuition: an answer about a document is of the texts as they stand, those of the open files it reads included.
+    /// Pins a query about the open root right after a key in its open included file: the key's run still waited for
+    /// the debounce, and the answer came from the run before it.
+    #[test]
+    fn a_query_about_the_open_root_sees_an_edit_waiting_in_an_included_file() {
+        if !crate::support::installed() {
+            return;
+        }
+        let main = "\\documentclass{article}\n\\begin{document}\n\\input{chap}\n\\end{document}\n";
+        let (mut server, _, dir) =
+            project_with("root-waiting", &[("main.tex", main), ("chap.tex", "\\label{disk}\n")], "main.tex", true);
+        let (uri, _) = open_file(&mut server, &dir, "chap.tex");
+        for (n, key) in ["one", "two", "three"].into_iter().enumerate() {
+            let text = format!("\\label{{{key}}}\n");
+            server.notify(
+                "textDocument/didChange",
+                json!({ "textDocument": { "uri": uri, "version": n + 2 }, "contentChanges": [{ "text": text }] }),
+            );
+            let request =
+                json!({ "file": dir.join("main.tex").display().to_string(), "queries": [{ "type": "occurrences" }] });
+            let id =
+                server.request("workspace/executeCommand", json!({ "command": "satex/query", "arguments": [request] }));
+            let reply = server.response(id);
+            assert!(reply["result"][0].to_string().contains(key), "{key}: {reply}");
+        }
+        server.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Spaces before the first command move its finding. The run ended inside the first line (`\bye`), which
     /// counted as a line no read reached. Pins a finding left at the line's start.
     #[test]
@@ -8822,6 +8851,69 @@ fn typing_a_command_ends_with_the_fresh_run_s_findings() {
     assert_eq!(messages(&last), messages(&fresh["params"]["diagnostics"]));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir2);
+}
+
+/// Intuition: a mistake typed into an open document and taken back leaves what was published when it was opened, and
+/// while it stands the editor shows what it shows for the same text just opened. Each run says how much of the
+/// document it ran, never more than all of it.
+/// Guards the way of an edit through the server (the mutants of `incremental.rs` skip it): versions, debounce, kept findings.
+#[test]
+fn a_mistake_typed_and_taken_back_publishes_what_opening_does() {
+    if !crate::support::installed() {
+        return;
+    }
+    const TEXT: &str = "\\documentclass{article}\n\\usepackage{amsmath}\n\\newcommand\\norm[1]{\\lVert #1\\rVert}\n\\begin{document}\n\\section{One}\\label{one}\n\
+        See \\ref{one} for $\\norm{x}$.\nA second line of it.\n\n\\begin{align}\n  a &= b\\label{eq}\n\\end{align}\nThen \\eqref{eq}.\n\\end{document}\n";
+    let mistakes = [
+        ("\\ref{one}", "\\ref{ones}"),
+        ("$\\norm{x}$", "$\\norm{x}"),
+        ("\\end{align}", ""),
+        ("\\usepackage{amsmath}\n", ""),
+        ("second line", "second\\undefined line"),
+        ("\\label{eq}", "\\label{one}"),
+    ];
+    let shown = |published: &Value| {
+        let rows = published["params"]["diagnostics"].as_array().unwrap().clone();
+        let mut rows: Vec<String> =
+            rows.iter().map(|d| format!("{} {} {}", d["range"], d["code"], d["message"])).collect();
+        rows.sort();
+        rows
+    };
+    let (mut server, uri, opened, dir) = open_loaded("mistakes", TEXT);
+    let opened = shown(&opened);
+    let mut version = 1;
+    let mut show = |server: &mut Server, text: &str| {
+        version += 1;
+        server.notify(
+            "textDocument/didChange",
+            json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text }] }),
+        );
+        loop {
+            let msg = server.read();
+            if msg["method"] == "satex/runInfo" {
+                let (ran, all) = (msg["params"]["ranSteps"].as_u64(), msg["params"]["steps"].as_u64());
+                assert!(ran <= all, "ran {ran:?} of {all:?} steps");
+            }
+            if msg["method"] == "textDocument/publishDiagnostics"
+                && !provisional(&msg)
+                && msg["params"]["version"] == version
+            {
+                break shown(&msg);
+            }
+        }
+    };
+    for (n, (from, to)) in mistakes.into_iter().enumerate() {
+        let text = TEXT.replacen(from, to, 1);
+        assert_ne!(text, TEXT);
+        let typed = show(&mut server, &text);
+        let (other, _, fresh, fresh_dir) = open_loaded(&format!("mistakes-{n}"), &text);
+        other.shutdown();
+        let _ = std::fs::remove_dir_all(&fresh_dir);
+        assert_eq!(typed, shown(&fresh), "{from:?} becomes {to:?}");
+        assert_eq!(show(&mut server, TEXT), opened, "{from:?} becomes {to:?}, and back");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A stray `}` after an environment raises TeX's "Too many }'s": the LSP

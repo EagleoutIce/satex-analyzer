@@ -1439,6 +1439,10 @@ pub struct CallGraph {
     changed: crate::fixed::Chunked<u32>,
     #[serde(with = "crate::fixed::flat")]
     anew: crate::fixed::Chunked<Vec<u32>>,
+    /// Per node, how often its calls were forgotten ([`CallGraph::clear`]); past the end never. Not compared: it
+    /// tells a name defined again to what it was from one left alone ([`CallGraph::spliced`]).
+    #[serde(with = "crate::fixed::flat")]
+    cleared: crate::fixed::Chunked<u32>,
     /// While a package cache is captured: each distinct `node` and `add` since the last
     /// `clear` of its name, and every `clear`, in order.
     log: Option<(crate::fixed::LookupSet<CallEvent>, Vec<CallEvent>)>,
@@ -1517,6 +1521,15 @@ impl CallGraph {
         (0..self.len()).flat_map(move |i| self.calls(i).iter().map(move |&j| (self.name(i), self.name(j as usize))))
     }
 
+    /// The names that call otherwise than in the format, in order, with what they call.
+    pub(crate) fn own(&self) -> impl Iterator<Item = (Sym, Vec<Sym>)> + '_ {
+        let n = self.base.nodes.len();
+        let named = |i: usize| self.calls(i).iter().map(|&j| self.name(j as usize)).collect();
+        (0..self.len())
+            .filter(move |&i| i >= n || self.calls(i) != self.base.calls(i))
+            .map(move |i| (self.name(i), named(i)))
+    }
+
     /// Whether the run, not the format, gave node `i` its calls.
     pub(crate) fn changed(&self, i: usize) -> bool {
         i >= self.base.nodes.len() || self.changed.get(i).is_some_and(|&at| at != Self::NONE)
@@ -1570,6 +1583,8 @@ impl CallGraph {
             if !self.calls(i).is_empty() {
                 self.calls_mut(i).clear();
             }
+            self.cleared.resize(i + 1, 0);
+            self.cleared[i] = self.cleared[i].wrapping_add(1);
         }
         self.note(CallEvent::Clear(s));
     }
@@ -1631,8 +1646,8 @@ impl CallGraph {
 
     /// This graph, with a run from `new` instead of `at` applied: `new`'s calls, plus what the
     /// run since `at` did to each name it touched. Names are only added and calls only cleared
-    /// or grown, so the first `at.len()` names are `at`'s. `None` where the run touched a name
-    /// whose calls `new` and `at` hold otherwise.
+    /// or grown, so the first `at.len()` names are `at`'s. A name the run cleared has the calls it left it,
+    /// whatever it called before. `None` where the run added to a name whose calls `new` and `at` hold otherwise.
     pub fn spliced(&self, new: &CallGraph, at: &CallGraph) -> Option<CallGraph> {
         if new == at {
             return Some(self.clone());
@@ -1649,16 +1664,25 @@ impl CallGraph {
         for s in self.names().skip(n) {
             out.node(s);
         }
+        let clears = |g: &CallGraph, i: usize| g.cleared.get(i).copied().unwrap_or(0);
         for (i, s) in self.names().enumerate() {
-            if i < n && self.calls(i) == at.calls(i) {
+            let before = if i < n { clears(at, i) } else { 0 };
+            let cleared = clears(self, i).wrapping_sub(before);
+            if i < n && cleared == 0 && self.calls(i) == at.calls(i) {
                 continue;
             }
-            if of(new, s) != of(at, s) {
+            if cleared == 0 && of(new, s) != of(at, s) {
                 return None;
             }
             let to: Vec<u32> = calls(self, i).into_iter().map(|t| out.node(t) as u32).collect();
             let a = out.node(s);
-            *out.calls_mut(a) = to;
+            if out.calls(a) != to {
+                *out.calls_mut(a) = to;
+            }
+            if cleared > 0 {
+                out.cleared.resize(a + 1, 0);
+                out.cleared[a] = out.cleared[a].wrapping_add(cleared);
+            }
         }
         out.log = log;
         Some(out)
@@ -1854,6 +1878,22 @@ mod call_splice_tests {
         // The rest adds to a name both starts recorded otherwise: unknown here, so refused.
         rest.add(Sym(3), Sym(1));
         assert!(rest.spliced(&new, &at).is_none());
+    }
+
+    /// Intuition: what the rest defines anew calls what it was given there, whatever either start had it call.
+    /// Bug pinned: a name the rest defined again to just what it was before (a font selected last) counted as left
+    /// alone, so after an edit it kept the calls of the edit's start.
+    #[test]
+    fn a_spliced_call_graph_takes_what_the_rest_defined_again() {
+        let (at, new) = (graph(&[(1, 2), (3, 9)]), graph(&[(1, 5), (3, 9)]));
+        let mut rest = at.clone();
+        rest.define(Sym(1), [Sym(2)].into_iter());
+        assert!(rest == at, "defined again to what it was");
+        let spliced = rest.spliced(&new, &at).expect("the rest's own definition stands");
+        assert_eq!(spliced.edges().collect::<Vec<_>>(), [(Sym(1), Sym(2)), (Sym(3), Sym(9))]);
+        // a state after the splice still tells the name was defined since
+        let onto = spliced.spliced(&graph(&[(1, 9), (3, 9)]), &new).expect("its own definition stands again");
+        assert_eq!(onto.edges().collect::<Vec<_>>(), [(Sym(1), Sym(2)), (Sym(3), Sym(9))]);
     }
 
     /// A graph over a format's shared calls equals one that made them itself, after any change.

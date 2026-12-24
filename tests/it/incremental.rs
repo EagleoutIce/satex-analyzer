@@ -3,74 +3,9 @@
 
 use crate::support::installed;
 use satex::analysis::machine::{Analysis, Checkpoints, Machine};
+use satex::oracle::mutant::{Class, Doc, Edit, Files, Kind, Mutant, Runner, apply, pick};
+use satex::oracle::session::{self, Checked, Session, Tally, first_difference, said};
 use std::path::Path;
-
-fn at(analysis: &Analysis, span: satex::engine::tex::Span) -> String {
-    format!("{}:{}:{}", analysis.file_name(span.file), span.line, span.col)
-}
-
-/// Compared: diagnostics, facts in recording order, typeset text, and TeX's step count
-/// ([`Analysis::tex_steps`]). Not the run's own step count: replayed kept effects leave theirs out,
-/// and which ones a run holds depends on its history.
-fn said(analysis: &Analysis) -> Vec<String> {
-    let name = |sym| analysis.interner.name(sym).to_string();
-    // Vertices compare by what they are: numbers differ between runs that may rejoin.
-    let meaning = |m: satex::analysis::facts::MeaningKind| match m {
-        satex::analysis::facts::MeaningKind::Macro(id) => match analysis.graph.vertex(id) {
-            Some(v) => format!("Macro({:?} {} {})", v.tag, name(v.name), at(analysis, v.span)),
-            None => "Macro(?)".to_string(),
-        },
-        other => format!("{other:?}"),
-    };
-    let diagnostics = analysis
-        .facts
-        .diagnostics
-        .iter()
-        .map(|d| format!("{:?}|{}|{}|{}|{}", d.severity, d.code, at(analysis, d.span), d.count, d.message));
-    let defs = analysis
-        .facts
-        .defs
-        .iter()
-        .map(|d| format!("def|{}|{}|{}|{}|{}", name(d.name), name(d.by), d.tag, at(analysis, d.span), d.certain));
-    let expansions = analysis
-        .facts
-        .expansions
-        .iter()
-        .map(|e| format!("use|{}|{}|{}|{}", name(e.name), at(analysis, e.span), e.count, meaning(e.meaning)));
-    let occurrences =
-        analysis.facts.occurrences.iter().map(|o| format!("occ|{:?}|{}|{}", o.kind, o.key, at(analysis, o.span)));
-    let summary = [format!("steps|{}", analysis.tex_steps()), format!("typeset|{}", analysis.typeset)];
-    diagnostics.chain(defs).chain(expansions).chain(occurrences).chain(summary).chain(keyed(analysis)).collect()
-}
-
-/// Facts by place in the project's files, in place order: a resumed run writes the edited lines'
-/// entries into the last run's tables. Package-file facts depend on what a cache served, which other
-/// tests compare. Each graph vertex is found at its site, and sites follow the vertices the edit moved.
-fn keyed(analysis: &Analysis) -> Vec<String> {
-    let facts = &analysis.facts;
-    let own = |at: &satex::engine::tex::Span| analysis.project_file(at.file);
-    let mut out: Vec<String> = Vec::new();
-    let place = |at: &satex::engine::tex::Span| self::at(analysis, *at);
-    out.extend(facts.types.iter().filter(|(at, _)| own(at)).map(|(at, ty)| format!("type|{}|{ty:?}", place(at))));
-    out.extend(facts.csnames.iter().filter(|(at, _)| own(at)).map(|(at, r)| format!("csname|{}|{r:?}", place(at))));
-    out.extend(facts.slots.iter().filter(|(at, _)| own(at)).map(|(at, slot)| format!("slot|{}|{slot}", place(at))));
-    out.extend(facts.spaces.iter().filter(|(at, _)| own(at)).map(|(at, m)| format!("space|{}|{m:?}", place(at))));
-    out.extend(facts.kept_spaces.iter().filter(|(at, _)| own(at)).map(|(at, _)| format!("kept space|{}", place(at))));
-    let read = facts.lines.keys().filter(|(file, _)| analysis.project_file(*file));
-    out.extend(read.map(|(file, line)| format!("line|{}:{line}", analysis.file_name(*file))));
-    out.sort();
-    let graph = &analysis.graph;
-    let lost = (graph.vertices.iter().enumerate())
-        .filter(|(i, v)| graph.find(v.span, v.name, v.tag).map(|id| id.index()) != Some(*i))
-        .map(|(i, v)| format!("vertex {i} not at its site {}", self::at(analysis, v.span)));
-    out.extend(lost);
-    out
-}
-
-/// The first place `a` and `b` differ, if they do.
-fn first_difference(a: &[String], b: &[String]) -> Option<(usize, Option<String>, Option<String>)> {
-    (0..a.len().max(b.len())).find(|&i| a.get(i) != b.get(i)).map(|i| (i, a.get(i).cloned(), b.get(i).cloned()))
-}
 
 const MAIN: &str = r"\documentclass{article}
 \newcommand\greet[1]{Hello, #1!}
@@ -4169,4 +4104,424 @@ fn the_first_key_in_a_new_place_runs_a_small_share() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What of the documents' mutants a normal test run applies: one in this many (`SATEX_MUTANTS=all`, or `SHARE/SEED`).
+const CI_SHARE: (u64, u64) = (32, 0);
+/// Of the edits applied, one in this many is held against a fresh run; every one is held against its undo.
+const FRESH: u64 = 4;
+
+/// The share of mutants, and of fresh runs, this test run takes.
+fn shares() -> ((u64, u64), (u64, u64)) {
+    match std::env::var("SATEX_MUTANTS") {
+        Ok(s) => {
+            let picked = satex::oracle::truth::parse_share(&s);
+            (picked, (FRESH, picked.1))
+        }
+        Err(_) => (CI_SHARE, (FRESH, CI_SHARE.1)),
+    }
+}
+
+fn doc(id: &str, files: &[(&str, &str)]) -> Doc {
+    let files: Files = files.iter().map(|&(name, text)| (name.to_string(), text.to_string())).collect();
+    Doc { id: id.to_string(), main: "main.tex".to_string(), files, engine: "pdflatex".to_string(), runs: 1 }
+}
+
+/// `old` (the first there is in `file`) becomes `new`.
+fn change(files: &Files, op: &str, class: Class, (file, old, new): (&str, &str, &str)) -> Mutant {
+    let at = files[file].find(old).unwrap_or_else(|| panic!("{op}: no {old:?} in {file}"));
+    let edit = Edit { file: file.to_string(), at, old: old.to_string(), new: new.to_string() };
+    session::unnamed(op, &[edit], files, class)
+}
+
+/// A document opened in a directory of its own, held against `fresh` runs.
+fn opened<'c>(
+    doc: &Doc,
+    tag: &str,
+    cfg: &'c satex::project::config::Config,
+    fresh: (u64, u64),
+) -> Checked<Session<'c>> {
+    let dir = kept_dir(doc, tag);
+    Checked::new(
+        Session::open(doc, &crate::support::scratch_dir(dir), cfg).expect("the document is written"),
+        &doc.id,
+        fresh,
+    )
+}
+
+fn kept_dir(doc: &Doc, tag: &str) -> std::path::PathBuf {
+    let thread = format!("{:?}", std::thread::current().id()).replace(|c: char| !c.is_ascii_alphanumeric(), "");
+    crate::support::tmp_root().join(format!("kept-{tag}-{thread}")).join(doc.id.replace('/', "-"))
+}
+
+/// The failures of `checked`, each with the command that repeats it, the first inequality reduced.
+fn wrongs(doc: &Doc, checked: &Checked<Session>, cfg: &satex::project::config::Config) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for f in &checked.failures {
+        let steps: Vec<String> = f.chain.iter().map(|m| format!("{} {:?}", m.place(&doc.main), m.edits)).collect();
+        out.push(format!("{:?} {}: {}\n  {}\n  {}", f.kind, doc.id, f.what, steps.join("\n  then "), f.command()));
+    }
+    if let Some(f) = checked.failures.iter().find(|f| f.kind == Kind::Incremental) {
+        let dir = kept_dir(doc, "reduce");
+        let smaller =
+            session::reduced(doc, &f.chain, &dir, cfg).or_else(|| session::reduced(doc, &checked.past, &dir, cfg));
+        out.push(format!("reduced:\n{}", smaller.unwrap_or_else(|| "the chain on its own does not repeat it".into())));
+    }
+    out
+}
+
+/// Prints a part's speed line and fails with what was wrong.
+fn conclude(what: &str, tally: &Tally, start: std::time::Instant, wrong: &[String]) {
+    let seconds = start.elapsed().as_secs_f64();
+    println!(
+        "{what}: {} steps, {:.1} a second, {} against a fresh run, {} met the last run, ran {} of {} steps ({:.1} %)",
+        tally.steps,
+        tally.steps as f64 / seconds,
+        tally.fresh,
+        tally.met,
+        tally.ran.0,
+        tally.ran.1,
+        100.0 * tally.ran.0 as f64 / tally.ran.1.max(1) as f64
+    );
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Intuition: an edit's run says what a fresh run of the same text says, and the edit taken back says what stood
+/// before. Each row is a document and edits (the last one's run was wrong), reduced from a long random chain.
+/// Bugs pinned: (1) a paragraph edited on its second or a later line lost where its lines break: items it shares with
+/// later paragraphs (the indent) stood with the later ones' places in the text. (2), (3) a build's rerun that went on
+/// from a state of the run before forgot the sites only it had met, so an expansion or definition met there again
+/// was recorded twice.
+#[test]
+fn edits_whose_run_once_said_otherwise() {
+    if !installed() {
+        return;
+    }
+    const LINE: &str = "Every element has exactly one inverse, and the proof is short and it goes on for a while so that the line is full.\n";
+    let paragraph = format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\n{LINE}{LINE}Then they are equal.\n\nNext paragraph.\n\n\\end{{document}}\n"
+    );
+    let twice = "\\documentclass{article}\n\\newcommand{\\figbox}[1]{%\n  \\begin{figure}[ht]\n    \\label{#1}\n  \\end{figure}}\n\
+                 \\begin{document}\nFigure~\\ref{fig:result}.\n\n\\figbox{fig:setup}\n\n\\end{document}\n";
+    let caption = "\\documentclass{article}\n\\usepackage{caption}\n\\begin{document}\n\\begin{figure}[ht]\n  \
+                   \\caption{Results\\section{S}, the first one still pending.}\\label{fig:res}\n\\end{figure}\n\\end{figure}\n\\end{verbatim}\n\\end{document}\n";
+    let rows = [
+        ("a line of a paragraph deleted", paragraph.as_str(), vec![("Then they are equal.\n", "")]),
+        (
+            "a word typed at a paragraph's end",
+            paragraph.as_str(),
+            vec![("equal.", "equal, x."), ("equal, x.", "equal, xy.")],
+        ),
+        ("a label set twice", twice, vec![("\\figbox{fig:setup}\n", "\\figbox{fig:setup}\n\\figbox{fig:setup}\n")]),
+        ("a heading out of a caption", caption, vec![("\\section{S}", "")]),
+    ];
+    let cfg = crate::support::config();
+    let mut wrong = Vec::new();
+    for (name, text, edits) in rows {
+        let doc = doc(name, &[("main.tex", text)]);
+        let mut checked = opened(&doc, "rows", &cfg, (1, 0));
+        let mut files = doc.files.clone();
+        for (old, new) in &edits {
+            let m = change(&files, "typed", Class::Global, ("main.tex", old, new));
+            files = apply(&files, &m.edits);
+            checked.apply(&m);
+        }
+        for _ in &edits {
+            checked.undo();
+        }
+        wrong.extend(wrongs(&doc, &checked, &cfg));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Intuition: which of a vertex's edges was added first tells which kept effects were replayed, not what the document
+/// does, so no answer may show it.
+/// Bug pinned: `query side-effects` named the first edge's caller and `query dependency-graph` listed edges as they were added, so both
+/// changed with the edits made before.
+#[test]
+fn answers_do_not_tell_the_order_edges_were_added_in() {
+    if !installed() {
+        return;
+    }
+    use satex::queries::query::{Filter, Query, run};
+    let doc = doc("edges", &[("main.tex", MAIN), ("chapter.tex", CHAPTER), ("appendix.tex", APPENDIX)]);
+    let cfg = crate::support::config();
+    let dir = crate::support::scratch_dir(kept_dir(&doc, "edges"));
+    let mut session = Session::open(&doc, &dir, &cfg).expect("the document is written");
+    let m = change(&doc.files, "deleted", Class::Global, ("main.tex", "\\ifodd\\pdfuniformdeviate 7\n", ""));
+    session.edit(&m.edits);
+    let edited = apply(&doc.files, &m.edits);
+    std::fs::write(dir.join("main.tex"), &edited["main.tex"]).unwrap();
+    let full = Machine::build(&mut Checkpoints::new(&cfg), &edited["main.tex"], &dir.join("main.tex"), &cfg, true);
+    let rows = |a: &Analysis, q| -> Vec<String> {
+        let rows = run(a, q, &Filter::Always);
+        rows.into_iter().map(|r| serde_json::Value::Object(r).to_string()).collect()
+    };
+    let last = session.last();
+    assert_eq!(first_difference(&rows(&last, Query::SideEffects), &rows(&full, Query::SideEffects)), None);
+    for row in run(&last, Query::DependencyGraph, &Filter::Always) {
+        let to: Vec<u64> = row["edges"].as_array().unwrap().iter().filter_map(|e| e["to"].as_u64()).collect();
+        assert!(to.is_sorted(), "{row:?}");
+    }
+}
+
+/// The mutants of `doc` the operators make, in document order, those of local effect first.
+fn mutants_of(doc: &Doc, base: &Analysis, corpus: &satex::oracle::mutate::Corpus) -> Vec<Mutant> {
+    let base = satex::oracle::mutate::Base::new(doc, base);
+    let mut skips = Default::default();
+    let sites = corpus.ops.iter().flat_map(|op| satex::oracle::mutate::sites(&base, op, &mut skips));
+    let mut all: Vec<Mutant> = sites.map(|s| s.mutant).collect();
+    all.sort_by_key(|m| (m.class == Class::Global, m.edits.first().map(|e| (e.file.clone(), e.at))));
+    all
+}
+
+fn corpus() -> satex::oracle::mutate::Corpus {
+    satex::oracle::mutate::Corpus::read(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("the operators and the ledger")
+}
+
+/// Intuition: what people do wrong to a document (the operators of `tests/mutants`) is one edit in an open editor, and
+/// taking it back is another. Each run goes on from the kept state, says what a fresh run says (a share of them is
+/// checked), and after the undo what the clean document said, at the cost of the lines the edit reaches.
+/// So what the mutants test says of fresh runs holds in the editor. Pinned: any reuse that is not exact.
+fn mutants_on_the_kept_state(k: usize) {
+    if !installed() {
+        return;
+    }
+    let (corpus, (picked, fresh)) = (corpus(), shares());
+    let cfg = crate::support::config();
+    let (mut wrong, mut tally, start) = (Vec::new(), Tally::default(), std::time::Instant::now());
+    for doc in crate::part(&corpus.docs, k) {
+        let mut checked = opened(doc, "one", &cfg, fresh);
+        let base = checked.runner.analysis.clone();
+        for m in mutants_of(doc, &base, &corpus).iter().filter(|m| pick(picked.1, picked.0, &doc.id, m)) {
+            checked.apply(m);
+            checked.undo();
+        }
+        wrong.extend(wrongs(doc, &checked, &cfg));
+        tally += checked.tally;
+    }
+    conclude("edit and undo", &tally, start, &wrong);
+}
+parts!(a_mutant_on_the_kept_state_says_what_a_fresh_run_says => mutants_on_the_kept_state);
+
+/// Mutants a chain takes at most.
+const CHAIN: usize = 4;
+
+/// Intuition: edits come one after another, and not every one is taken back. Two edits at places that do not touch
+/// give one text in either order, so one answer. A pile of edits taken back in any order leads through the
+/// same texts, and at its end to the clean document.
+/// Pinned: a state kept from an edit two steps ago that still held it, and tables whose rows depend on the order edits came in.
+fn chains(k: usize) {
+    if !installed() {
+        return;
+    }
+    let (corpus, (picked, fresh)) = (corpus(), shares());
+    let cfg = crate::support::config();
+    let (mut wrong, mut tally, start) = (Vec::new(), Tally::default(), std::time::Instant::now());
+    for doc in crate::part(&corpus.docs, k) {
+        let mut rng = Lcg(doc.id.bytes().fold(picked.1, |h, b| h.wrapping_mul(31).wrapping_add(b.into())));
+        if picked.0 > 1 && rng.below(picked.0 as usize / CHAIN) > 0 {
+            continue;
+        }
+        let mut checked = opened(doc, "chains", &cfg, fresh);
+        let base = checked.runner.analysis.clone();
+        let all = mutants_of(doc, &base, &corpus);
+        // mutants whose places do not touch, in the order chosen
+        let mut pile: Vec<Mutant> = Vec::new();
+        for _ in 0..all.len().min(CHAIN * CHAIN) {
+            let m = &all[rng.below(all.len())];
+            let apart = |o: &Mutant| {
+                session::after(&m.edits, &o.edits).is_some() && session::after(&o.edits, &m.edits).is_some()
+            };
+            if pile.len() < CHAIN && pile.iter().all(apart) {
+                pile.push(m.clone());
+            }
+        }
+        // each with its place after those before it
+        let moved = |order: &[&Mutant]| -> Option<Vec<Mutant>> {
+            let mut done: Vec<Mutant> = Vec::new();
+            for m in order {
+                let edits = done.iter().try_fold(m.edits.clone(), |e, d| session::after(&e, &d.edits))?;
+                done.push(Mutant { edits, ..(*m).clone() });
+            }
+            Some(done)
+        };
+        if let [a, b, ..] = pile.as_slice()
+            && let (Some(ab), Some(ba)) = (moved(&[a, b]), moved(&[b, a]))
+        {
+            let last = [ab, ba].map(|two| {
+                let last = two.iter().fold(None, |_, m| Some(checked.apply(m)));
+                two.iter().for_each(|_| drop(checked.undo()));
+                last.expect("two steps")
+            });
+            if let Some(how) = session::differs(&last[0], &last[1]) {
+                checked.fail(
+                    Kind::Order,
+                    format!("{} and {} in the other order: {how}", a.place(&doc.main), b.place(&doc.main)),
+                );
+            }
+        }
+        // all of them, then without one after the other
+        let mut open: Vec<&Mutant> = pile.iter().collect();
+        let mut now = doc.files.clone();
+        for m in moved(&open).unwrap_or_default() {
+            now = apply(&now, &m.edits);
+            checked.apply(&m);
+        }
+        while !open.is_empty() && now != doc.files {
+            let gone = open.remove(rng.below(open.len()));
+            let Some(rest) = moved(&open) else { break };
+            let then = rest.iter().fold(doc.files.clone(), |files, m| apply(&files, &m.edits));
+            let back =
+                session::unnamed(&format!("undo-{}", gone.op), &session::between(&now, &then), &now, Class::Global);
+            let step = checked.apply(&back);
+            now = then;
+            if open.is_empty()
+                && let Some(how) = session::differs(&step, checked.base())
+            {
+                checked.fail(Kind::Incremental, format!("all taken back, not the clean document: {how}"));
+            }
+        }
+        wrong.extend(wrongs(doc, &checked, &cfg));
+        tally += checked.tally;
+    }
+    conclude("chains", &tally, start, &wrong);
+}
+parts!(edits_in_any_order_say_what_a_fresh_run_says => chains);
+
+/// Intuition: a word arrives key by key, and a key often overtakes the run of the one before. Each prefix of an edit
+/// is a text of its own, broken as it may be, with a run that ends; a run stopped at any of its questions leaves the
+/// last finished one to go on from. What the run after it says is what a fresh run says.
+/// Pinned: a stopped run's states taken for a finished one's, and a prefix (`\begin{fi`) no run came back from.
+fn typed(k: usize) {
+    if !installed() {
+        return;
+    }
+    let (corpus, (picked, fresh)) = (corpus(), shares());
+    let cfg = crate::support::config();
+    // stopped at once, at the next question, and later in the run or in the build's next one
+    const ASKS: [u32; 4] = [0, 1, 7, 40];
+    let (mut wrong, mut tally, mut stopped, start) = (Vec::new(), Tally::default(), 0, std::time::Instant::now());
+    for doc in crate::part(&corpus.docs, k) {
+        let mut rng = Lcg(doc.id.bytes().fold(picked.1, |h, b| h.wrapping_mul(31).wrapping_add(b.into())));
+        if picked.0 > 1 && rng.below(picked.0 as usize / CHAIN) > 0 {
+            continue;
+        }
+        let mut checked = opened(doc, "typed", &cfg, fresh);
+        let base = checked.runner.analysis.clone();
+        let short = |m: &&Mutant| matches!(&m.edits[..], [e] if (2..=MOST_KEYS).contains(&e.new.chars().count()));
+        let all = mutants_of(doc, &base, &corpus);
+        let all: Vec<&Mutant> = all.iter().filter(short).collect();
+        if all.is_empty() {
+            continue;
+        }
+        let m = all[rng.below(all.len())];
+        let (whole, mut old) = (&m.edits[0], m.edits[0].old.clone());
+        let ends = whole.new.char_indices().map(|(i, c)| i + c.len_utf8());
+        for end in ends {
+            let key = Edit { old: old.clone(), new: whole.new[..end].to_string(), ..whole.clone() };
+            if rng.below(2) == 0 {
+                stopped += usize::from(checked.runner.overtaken(&[key], ASKS[rng.below(ASKS.len())]));
+                continue;
+            }
+            old = key.new.clone();
+            checked.apply(&Mutant { edits: vec![key], class: Class::Global, ..m.clone() });
+        }
+        if old != whole.new {
+            checked.apply(&Mutant { edits: vec![Edit { old, ..whole.clone() }], ..m.clone() });
+        }
+        let last = checked.runner.said();
+        checked.against_fresh(&last);
+        wrong.extend(wrongs(doc, &checked, &cfg));
+        tally += checked.tally;
+    }
+    println!("{stopped} runs overtaken");
+    conclude("typed", &tally, start, &wrong);
+}
+parts!(a_word_typed_and_overtaken_ends_as_a_fresh_run => typed);
+
+/// Keys of a word typed one by one at most.
+const MOST_KEYS: usize = 12;
+
+/// Intuition: a document's text reaches a run on other ways than through the body of its main file: the preamble, a
+/// file read, included or loaded, a bibliography, an argument kept for later, a line of the second build run. At each
+/// one an edit, the next key there and both taken back say what fresh runs say, and never cost more than one.
+/// Pinned: each place whose reuse rests on a rule of its own.
+#[test]
+fn an_edit_at_every_place_of_a_project_says_what_a_fresh_run_says() {
+    if !installed() {
+        return;
+    }
+    const PROJECT: &str = "\\documentclass{report}\n\\usepackage{own}\n\\newcommand\\term[1]{\\emph{#1}}\n\\includeonly{late}\n\
+        \\begin{document}\n\\tableofcontents\n\\chapter{One}\\label{one}\nThe \\term{first word} stands in \\ref{two}, says \\cite{key}.\n\
+        \\input{part}\nBetween them \\mark a line.\n\n\\include{late}\nAfter all.\n\
+        \\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n";
+    let files = [
+        ("main.tex", PROJECT),
+        ("part.tex", "\\section{Part}\nA part of the text.\nAnd its second line.\n"),
+        ("late.tex", "\\chapter{Late}\\label{two}\nIncluded text\\footnote{Below it.}.\n"),
+        (
+            "own.sty",
+            "\\ProvidesPackage{own}\n\\renewcommand\\mark{\\textbf{marked}}\n\\newcommand\\unread{x}\n\\endinput\n",
+        ),
+        (
+            "refs.bib",
+            "@book{key,\n  author = {A. Author},\n  title = {A Title},\n  publisher = {Press},\n  year = {2001},\n}\n",
+        ),
+    ];
+    // (place, file, before, after one key, after the next)
+    let places = [
+        ("preamble", "main.tex", "\\emph{#1}", "\\textbf{#1}", "\\textbf{#1.}"),
+        ("argument", "main.tex", "first word", "first words", "first wordsy"),
+        ("body", "main.tex", "After all", "Afters all", "After alls all"),
+        ("comment", "main.tex", "After all.", "After all.%", "After all.%x"),
+        ("input", "part.tex", "second line", "second lines", "second linesy"),
+        ("include", "late.tex", "Included text", "Included texts", "Included textsy"),
+        ("footnote", "late.tex", "Below it", "Below its", "Below itsy"),
+        ("package", "own.sty", "{marked}", "{marks}", "{marksy}"),
+        ("package, unused", "own.sty", "\\unread{x}", "\\unread{y}", "\\unread{yz}"),
+        ("bibliography", "refs.bib", "A Title", "A Titles", "A Titlesy"),
+        ("citation", "refs.bib", "{key,", "{kex,", "{key,"),
+        ("heading, read back", "main.tex", "\\chapter{One}", "\\chapter{Ones}", "\\chapter{Onesy}"),
+        ("label, read back", "late.tex", "\\label{two}", "\\label{twos}", "\\label{two}"),
+    ];
+    let cfg = crate::support::config();
+    let (mut wrong, mut tally, start) = (Vec::new(), Tally::default(), std::time::Instant::now());
+    for (place, file, before, one, two) in places {
+        let doc = doc(&format!("project {place}"), &files);
+        let mut checked = opened(&doc, "places", &cfg, (1, 0));
+        let first = change(&doc.files, place, Class::Global, (file, before, one));
+        let second = change(&apply(&doc.files, &first.edits), place, Class::Global, (file, one, two));
+        checked.apply(&first);
+        checked.apply(&second);
+        checked.undo();
+        checked.undo();
+        wrong.extend(wrongs(&doc, &checked, &cfg));
+        tally += checked.tally;
+    }
+    conclude("places", &tally, start, &wrong);
+}
+
+/// Intuition: what repeats a failure is worth reading only when it is small. Edits that do not matter go, then what an
+/// edit keeps, then lines, and the edits left still stand where they stood.
+/// Guards the reducer: a wrong shift would make it stop at once, or reduce to a text that fails for another reason.
+#[test]
+fn a_failing_chain_reduces_to_the_edit_and_the_line_that_matter() {
+    let doc = doc("reduce", &[("main.tex", "one\ntwo\nthree\nfour\nfive\n")]);
+    let first = change(&doc.files, "a", Class::Global, ("main.tex", "one", "on"));
+    let files = apply(&doc.files, &first.edits);
+    let second = change(&files, "b", Class::Global, ("main.tex", "four", "fours"));
+    let files = apply(&files, &second.edits);
+    let third = change(&files, "c", Class::Global, ("main.tex", "two\n", ""));
+    let chain = [first, second, third];
+    // fails where the chain makes a line `fours` below the line `three`
+    let fails = |files: &Files, chain: &[Mutant]| {
+        let made = satex::oracle::shrink::applied(files, chain);
+        !files["main.tex"].contains("fours") && made["main.tex"].contains("three\nfours\n")
+    };
+    assert!(fails(&doc.files, &chain));
+    let (files, chain) = satex::oracle::shrink::smallest(&doc.files, &chain, &fails);
+    assert_eq!(files["main.tex"], "three\nfour\n");
+    let edits: Vec<&Edit> = chain.iter().flat_map(|m| &m.edits).collect();
+    assert_eq!(edits, [&Edit { file: "main.tex".into(), at: 10, old: String::new(), new: "s".into() }]);
 }

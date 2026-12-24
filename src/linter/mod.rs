@@ -1219,7 +1219,7 @@ pub fn decided(r: &Record) -> bool {
 /// calls, graph (never vertex places), definitions, loads, diagnostics, expansions and occurrences. Places are
 /// compared only with each other, source text only via [`fix::Sources`] (checked by [`Analysis::same_but_text`]
 /// and [`Kept`]). Not the typeset text ([`text::View`]).
-const KEPT: [&str; 3] = ["unused-definition", "unguarded-recursion", "duplicate-label"];
+pub const KEPT: [&str; 3] = ["unused-definition", "unguarded-recursion", "duplicate-label"];
 
 /// What a lint leaves for the next run: per [`KEPT`] rule, its findings and the source files it read.
 pub struct Kept {

@@ -11,6 +11,9 @@
 //! file under each PATH is sliced at each line, and each standalone slice
 //! has to typeset its line exactly as the original.  The report goes to
 //! DIR/report.txt, and a second run resumes where one stopped.
+//!
+//! `satex-oracle --mutants record|verify|run …` holds known modifications of clean documents against TeX and SaTeX
+//! ([`satex::oracle::truth::command`]).
 
 use std::path::PathBuf;
 
@@ -18,6 +21,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--slice") {
         std::process::exit(slices(&args[1..]));
+    }
+    if args.first().is_some_and(|a| a == "--mutants") {
+        std::process::exit(satex::oracle::truth::command(&args[1..]));
     }
     let cfg = satex::oracle::config();
     let seeds = [1, 2, 3, 5, 8, 13, 21, 34];

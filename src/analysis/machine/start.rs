@@ -142,7 +142,7 @@ impl<'a> Machine<'a> {
                 output_forks: 0,
                 call_memo: [0; 4],
                 call_memo_carried: [0; 3],
-                hot: HOT.load(std::sync::atomic::Ordering::Relaxed).then(Default::default),
+                hot: super::counted().then(Default::default),
                 joined_slots: 0,
                 memory_reported: 0,
                 untyped: 0,
