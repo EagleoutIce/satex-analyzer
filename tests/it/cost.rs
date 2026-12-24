@@ -83,7 +83,15 @@ fn a_document_trace_holds_only_the_documents_steps() {
         Machine::analyze(&source, None, &cfg)
     };
     let (small, large) = (traced(5000), traced(500_000));
-    assert!(large.trace.iter().all(|e| large.project_file(e.span.file)));
+    // neither the kernel's nor those of the `.aux` read back
+    let other: std::collections::BTreeSet<_> = large
+        .trace
+        .iter()
+        .map(|e| e.span.file)
+        .filter(|&f| !large.project_file(f))
+        .map(|f| large.file_path(f))
+        .collect();
+    assert!(other.is_empty(), "steps of {other:?}");
     let steps = |a: &Analysis| a.trace.iter().map(|e| (e.index, e.span.line, e.span.col)).collect::<Vec<_>>();
     assert_eq!(steps(&small), steps(&large), "{} steps", large.trace.len());
     assert!(small.limits.iter().all(|l| l.key != "trace"));
@@ -154,4 +162,106 @@ fn what_rules_share_is_read_once_per_lint() {
     assert!(made("reference sites") <= 1, "{makes:?}");
     // one per list of `conventions` asked for: the bare references, the plain rules, the naming citations
     assert!((1..=3).contains(&made("kin")), "{makes:?}");
+}
+
+/// Intuition: a macro grown entry by entry holds one text that got longer, and TeX frees each former one. satex keeps
+/// every definition with its text, so the texts share their tokens and an entry costs what it adds, however long the
+/// macro is by then. Bug pinned: `\edef\acc{\acc…}` kept every text whole, 3 GB at 4000 entries.
+#[test]
+fn a_macro_grown_entry_by_entry_holds_what_each_entry_adds() {
+    type Grow = fn(usize) -> String;
+    let ways: [(&str, &str, Grow); 3] = [
+        ("edef", "\\def\\acc{}\n", |i| format!("\\edef\\acc{{\\acc{{key{i}}}{{value{i}}}}}\n")),
+        ("xdef in a group", "\\gdef\\acc{}\n", |i| format!("\\begingroup\\xdef\\acc{{\\acc k{i},}}\\endgroup\n")),
+        ("token list", "\\toksdef\\t=0 \\def\\acc{}\n", |i| {
+            format!("\\t\\expandafter{{\\acc\\k {i}}}\\edef\\acc{{\\the\\t}}\n")
+        }),
+    ];
+    for (way, start, entry) in ways {
+        // Tokens in all the lists the definitions hold, each list once; the texts; the longest.
+        let held = |n: usize| {
+            let source = start.to_string() + &(0..n).map(entry).collect::<String>();
+            let a = Machine::analyze(&source, None, &crate::support::config());
+            let acc = a.interner.lookup("acc").expect("defined");
+            let macs = || a.facts.defs.iter().filter(|d| d.name == acc).filter_map(|d| d.mac.as_ref());
+            let lists: std::collections::BTreeMap<_, _> = macs().map(|m| m.replacement_text.list()).collect();
+            let lengths: Vec<usize> = macs().map(|m| m.replacement_text.len()).collect();
+            assert_eq!(lengths.len(), n + 1, "{way}: one text for each definition");
+            assert!(lengths.windows(2).all(|w| w[0] < w[1]), "{way}: each longer than the last: {lengths:?}");
+            let last = a.env.meaning(acc).as_macro().expect("a macro").replacement_text.len();
+            assert_eq!(lengths.last(), Some(&last), "{way}");
+            (lists.values().sum::<usize>(), last)
+        };
+        let (tokens, longest) = held(300);
+        // Doubled lists come to four times the last, and the texts below the bound are whole.
+        assert!(tokens < 4 * longest + 1500, "{way}: {tokens} tokens held for a text of {longest}");
+    }
+}
+
+/// Intuition: a call cut because it nested to `limits.expansion_depth` nests without end, so the next cut of the same
+/// call comes at half the depth, down to `limits.widen_after`. `\r` calls itself before it ends and writes a longer
+/// `\a` each round, so no round is in the state of the last (TeX's stacks overflow on that arm). Bug pinned: every
+/// use nested to `limits.recursion_depth` or `limits.expansion_depth` again (9238 times to the latter in one thesis,
+/// past `limits.seconds`). Now a hundred later uses cost less than five times the first.
+#[test]
+fn a_call_cut_at_its_nesting_bound_is_cut_sooner_the_next_time() {
+    let run = |uses: usize| {
+        let source = format!(
+            "{}\\def\\a{{}}\\def\\r{{\\edef\\a{{\\a x}}\\r\\relax}}\n{}",
+            crate::support::PRELUDE,
+            "\\ifnum\\pdfuniformdeviate2=0 \\r\\fi\\relax\n".repeat(uses)
+        );
+        Machine::analyze(&source, None, &crate::support::bare())
+    };
+    let (none, one, many, most) = (run(0), run(1), run(120), run(220));
+    let cuts = |a: &Analysis| a.limits.iter().find(|l| l.key == "expansion_depth").map_or(0, |l| l.count);
+    assert!(cuts(&one) > 0, "the first use nests to the bound: {:?}", one.limits);
+    let (first, later) = (one.steps - none.steps, most.steps - many.steps);
+    assert!(later < 5 * first, "{first} steps for the first use, {later} for uses 121 to 220");
+}
+
+/// Intuition: a picture costs what its drawing takes, whatever the engine. Under LuaTeX pgf reads positions satex
+/// does not know, and the cut calls of its number parser drop kernel and pgf text that holds
+/// `\xdef…{\def\noexpand…}`. Bug pinned: `\noexpand` lost its meaning there, the caption's `\protect` expanded
+/// itself to `limits.expansion_depth` at every later use, and the playground's thesis ran past `limits.seconds`.
+/// lualatex writes the caption's `\TeX` to the `.aux` file unexpanded.
+#[test]
+fn a_picture_under_luatex_leaves_protect_to_the_kernel() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-protect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |style: &str| {
+        let figure = format!(
+            "\\begin{{figure}}\n\\begin{{tikzpicture}}[node distance=2.4cm, every node/.style={{{style}}}]\n\
+             \\node (a) {{\\TeX{{}} file}};\n\\node (b) [right of=a] {{B}};\n\\draw[->] (a) -- (b);\n\
+             \\end{{tikzpicture}}\n\\caption{{From \\TeX{{}} to B}}\n\\end{{figure}}\n\
+             \\makeatletter\\def\\f{{F}}\\xdef\\probe{{\\noexpand\\f}}\\protected@xdef\\kept{{a\\protect\\f b}}\\makeatother\n"
+        );
+        std::fs::write(dir.join("fig.tex"), figure).unwrap();
+        let source = "\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\n\\input{fig}\n\
+                      \\section{After}\nText\\\\ more\n\\end{document}\n";
+        let main = dir.join("main.tex");
+        std::fs::write(&main, source).unwrap();
+        let cfg = satex::project::config::Config {
+            engine: Some(satex::project::config::Engine::LuaTeX),
+            ..crate::support::config()
+        };
+        Machine::analyze(source, Some(&main), &cfg)
+    };
+    let (plain, round) = (run("draw"), run("draw, rounded corners"));
+    for analysis in [&plain, &round] {
+        let deep: Vec<_> = analysis.limits.iter().filter(|l| l.key == "expansion_depth").collect();
+        assert!(deep.is_empty(), "{deep:?}");
+        let cut: Vec<_> = (analysis.facts.diagnostics.iter())
+            .filter(|d| d.code == "recursion-widened" && d.message.starts_with("\\protect"))
+            .map(|d| &d.message)
+            .collect();
+        assert!(cut.is_empty(), "{cut:?}");
+        assert_eq!(crate::support::last_body(analysis, "probe").trim(), "\\f");
+        assert_eq!(crate::support::last_body(analysis, "kept").trim(), "a\\protect \\f b");
+    }
+    assert!(2 * round.steps <= 3 * plain.steps, "{} steps without rounded corners, {} with", plain.steps, round.steps);
 }

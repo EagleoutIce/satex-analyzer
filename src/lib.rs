@@ -80,8 +80,6 @@ macro_rules! invariant {
 /// Hash collections with fixed keys: iteration order is the same every run. With the std's
 /// random keys, about one run in eight took other paths.
 pub mod fixed {
-    #[macro_export]
-    macro_rules! probe_sz { ($($n:literal => $e:expr),* $(,)?) => {{ let mut v: Vec<(&'static str, usize)> = Vec::new(); $( let b = $crate::analysis::budget::in_use(); let x = $e.clone(); let d = $crate::analysis::budget::in_use().saturating_sub(b); drop(x); v.push(($n, d >> 10)); )* v }} }
     pub type Hasher = crate::engine::tex::NameHash;
     pub type HashMap<K, V> = std::collections::HashMap<K, V, Hasher>;
     pub type HashSet<K> = std::collections::HashSet<K, Hasher>;
@@ -199,6 +197,7 @@ pub mod fixed {
                 let newer = self.layers.pop().expect("two layers");
                 let older = self.layers.pop().expect("two layers");
                 self.renewed = self.renewed.min(self.layers.len());
+                count_shared::<_, (K, V)>(&older, older.len());
                 let mut merged = std::rc::Rc::unwrap_or_clone(older);
                 merged.reserve(newer.len());
                 match std::rc::Rc::try_unwrap(newer) {
@@ -431,12 +430,13 @@ pub mod fixed {
         /// A small list stays small.
         #[test]
         fn later_chunks_are_made_whole() {
+            const CHUNK: usize = super::Chunked::<u64>::CHUNK;
             let mut list: super::Chunked<u64> = super::Chunked::default();
             list.push(1);
-            assert!(list.0[0].capacity() < super::CHUNK, "the first chunk grows as needed");
-            (1..=super::CHUNK as u64).for_each(|i| list.push(i));
-            assert_eq!(list.0[1].capacity(), super::CHUNK);
-            assert_eq!((list.len(), list[super::CHUNK]), (super::CHUNK + 1, super::CHUNK as u64));
+            assert!(list.0[0].capacity() < CHUNK, "the first chunk grows as needed");
+            (1..=CHUNK as u64).for_each(|i| list.push(i));
+            assert_eq!(list.0[1].capacity(), CHUNK);
+            assert_eq!((list.len(), list[CHUNK]), (CHUNK + 1, CHUNK as u64));
         }
     }
 
@@ -455,13 +455,48 @@ pub mod fixed {
     #[derive(Clone, Debug)]
     pub struct Chunked<T>(Vec<std::rc::Rc<Vec<T>>>, usize, std::marker::PhantomData<T>);
 
+    impl<T> Chunked<T> {
+        /// Elements in a chunk: about [`CHUNK_BYTES`]. The first write after a copy copies the chunk,
+        /// so writes far apart (a binding here and there) must not each copy a thousand neighbours.
+        const CHUNK: usize = {
+            let size = if std::mem::size_of::<T>() == 0 { 1 } else { std::mem::size_of::<T>() };
+            let n = (CHUNK_BYTES / size).next_power_of_two();
+            if n < 8 { 8 } else { n }
+        };
+    }
+
+    thread_local! {
+        static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Bytes this thread copied so far because a copy of the whole still held them: what the copies cost past their own making.
+    pub fn copied() -> usize {
+        COPIED.get()
+    }
+
+    /// Counts a list of `n` about to be written, if something else holds it ([`copied`]).
+    fn count_shared<L, T>(list: &std::rc::Rc<L>, n: usize) {
+        if std::rc::Rc::strong_count(list) > 1 {
+            COPIED.set(COPIED.get() + n * std::mem::size_of::<T>());
+        }
+    }
+
+    /// The chunk to write, its own.
+    fn own<T: Clone>(chunk: &mut std::rc::Rc<Vec<T>>) -> &mut Vec<T> {
+        count_shared::<_, T>(chunk, chunk.len());
+        std::rc::Rc::make_mut(chunk)
+    }
+
+    /// What a chunk of a [`Chunked`] takes at least.
+    const CHUNK_BYTES: usize = 4096;
+
     /// Stored with its chunks shared ([`shared::all`]).
     impl<T: 'static> Chunked<T> {
         fn shared<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error>
         where
             T: serde::Serialize,
         {
-            serde::Serialize::serialize(&(shared::all::Of(&self.0[..self.1.div_ceil(CHUNK)]), self.1), s)
+            serde::Serialize::serialize(&(shared::all::Of(&self.0[..self.1.div_ceil(Self::CHUNK)]), self.1), s)
         }
 
         fn read_shared<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error>
@@ -484,8 +519,6 @@ pub mod fixed {
             Self::read_shared(d)
         }
     }
-
-    const CHUNK: usize = 1024;
 
     /// A `&'static str` field serde does not take for borrowed.
     pub type Str = &'static str;
@@ -640,7 +673,7 @@ pub mod fixed {
         use serde::de::DeserializeOwned;
         use serde::{Deserialize, Deserializer, Serialize, Serializer};
         use std::any::Any;
-        use std::cell::RefCell;
+        use std::cell::{Cell, RefCell};
         use std::rc::Rc;
 
         /// A pointer the table numbered. Held on writing too: no later one takes its address.
@@ -739,29 +772,67 @@ pub mod fixed {
             /// The last interner read ([`read_last`]).
             read: Option<Box<dyn Any>>,
             states: bool,
+            /// Per number written: whether something in it was written otherwise than it stands ([`moved`]).
+            moved: Vec<bool>,
+            /// What an earlier writing met: pointers it wrote as they stand are kept, not written ([`rewritten`]).
+            held: Option<Rc<Table>>,
+        }
+
+        impl Table {
+            /// The number of the pointer at `at`, if it was written with nothing moved.
+            fn whole(&self, at: usize) -> Option<u32> {
+                self.ids.get(&at).copied().filter(|&id| !self.moved[id as usize])
+            }
         }
 
         thread_local! {
             static TABLE: RefCell<Option<Table>> = const { RefCell::new(None) };
+            /// How often a writer called [`moved`].
+            static MOVES: Cell<u64> = const { Cell::new(0) };
         }
 
-        fn within<R>(states: bool, f: impl FnOnce() -> R) -> R {
-            let outer = TABLE.with_borrow_mut(|t| t.replace(Table { states, ..Table::default() }));
+        /// `f` with `table`, and the table after it.
+        fn within<R>(table: Table, f: impl FnOnce() -> R) -> (R, Table) {
+            let outer = TABLE.with_borrow_mut(|t| t.replace(table));
             let result = f();
-            TABLE.with_borrow_mut(|t| *t = outer);
-            result
+            (result, TABLE.with_borrow_mut(|t| std::mem::replace(t, outer)).unwrap_or_default())
         }
 
         /// `f` with a table of its own.
         pub fn with<R>(f: impl FnOnce() -> R) -> R {
-            within(false, f)
+            within(Table::default(), f).0
+        }
+
+        /// Said by a writer that puts something else for a value than it is (a vertex renumbered).
+        pub fn moved() {
+            MOVES.set(MOVES.get() + 1);
+        }
+
+        /// `v` as its writers put it ([`moved`]), read back. A pointer to what none of them changed
+        /// is read back as the same pointer: the copy shares it with `v` as a clone would, and only
+        /// the rest is held twice. `None` where a writer fails.
+        pub fn rewritten<T: Serialize + DeserializeOwned>(v: &T) -> Option<T> {
+            let states = |held| Table { states: true, held, ..Table::default() };
+            // Written once for what moves alone, no bytes kept.
+            let size = postcard::ser_flavors::Size::default();
+            let (met, first) = within(states(None), || postcard::serialize_with_flavor(v, size));
+            met.ok()?;
+            let first = Rc::new(first);
+            let (bytes, _) = within(states(Some(first.clone())), || postcard::to_allocvec(v));
+            let bytes = bytes.ok()?;
+            within(states(Some(first)), || postcard::from_bytes(&bytes).ok()).0
         }
 
         /// [`with`] for whole run states: chunked lists and layered maps are written as chunks and
         /// layers, so states that share them write them once. The bytes then depend on how each
         /// was built.
         pub fn with_states<R>(f: impl FnOnce() -> R) -> R {
-            within(true, f)
+            within(Table { states: true, ..Table::default() }, f).0
+        }
+
+        /// Whether pointers are written once ([`with`]).
+        pub fn shares() -> bool {
+            TABLE.with_borrow(Option::is_some)
         }
 
         /// Whether this is inside [`with_states`].
@@ -788,12 +859,15 @@ pub mod fixed {
         enum Out<T> {
             New(T),
             Seen(u32),
+            Held(u32),
         }
 
         #[derive(Deserialize)]
         enum In<T> {
             New(T),
             Seen(u32),
+            /// The number [`Table::held`] gives it. Only between two steps of [`rewritten`], never stored.
+            Held(u32),
         }
 
         /// How many leading names the last list written here shares with `names`, which then
@@ -819,16 +893,31 @@ pub mod fixed {
 
         pub fn serialize<S: Serializer, P: Put>(p: &P, s: S) -> Result<S::Ok, S::Error> {
             let at = p.addr().rotate_right(4);
-            match TABLE.with_borrow(|t| t.as_ref().map(|t| t.ids.get(&at).copied())) {
+            let known = TABLE.with_borrow(|t| {
+                t.as_ref().map(|t| match (t.held.as_ref().and_then(|h| h.whole(at)), t.ids.get(&at)) {
+                    (Some(id), _) => Some(Out::<Inner<&P>>::Held(id)),
+                    (None, Some(&id)) => {
+                        // What holds it again holds what moved in it.
+                        if t.moved[id as usize] {
+                            moved();
+                        }
+                        Some(Out::Seen(id))
+                    }
+                    (None, None) => None,
+                })
+            });
+            match known {
                 None => p.put(s),
-                Some(Some(id)) => Out::<Inner<&P>>::Seen(id).serialize(s),
+                Some(Some(out)) => out.serialize(s),
                 Some(None) => {
+                    let before = MOVES.get();
                     let out = Out::New(Inner(p)).serialize(s)?;
                     // Numbered once written: what it holds is numbered first, as on reading.
                     TABLE.with_borrow_mut(|t| {
                         let t = t.as_mut().expect("the table it was not found in");
                         t.ids.insert(at, t.all.len() as u32);
                         t.all.push(p.keep());
+                        t.moved.push(MOVES.get() != before);
                     });
                     Ok(out)
                 }
@@ -847,6 +936,9 @@ pub mod fixed {
                 In::Seen(id) => TABLE
                     .with_borrow(|t| t.as_ref().and_then(|t| t.all.get(id as usize).and_then(P::kept)))
                     .ok_or_else(|| serde::de::Error::custom("a shared value out of order")),
+                In::Held(id) => TABLE
+                    .with_borrow(|t| t.as_ref()?.held.as_ref()?.all.get(id as usize).and_then(P::kept))
+                    .ok_or_else(|| serde::de::Error::custom("a kept value out of place")),
             }
         }
 
@@ -1004,8 +1096,8 @@ pub mod fixed {
                 if matches!((a, b), (Some(a), Some(b)) if std::rc::Rc::ptr_eq(a, b)) {
                     continue;
                 }
-                let chunk = (0..CHUNK).filter(|&i| !eq(a.and_then(|x| x.get(i)), b.and_then(|x| x.get(i))));
-                out.extend(chunk.map(|i| c * CHUNK + i));
+                let chunk = (0..Self::CHUNK).filter(|&i| !eq(a.and_then(|x| x.get(i)), b.and_then(|x| x.get(i))));
+                out.extend(chunk.map(|i| c * Self::CHUNK + i));
             }
             out
         }
@@ -1015,7 +1107,7 @@ pub mod fixed {
         }
 
         pub fn get(&self, i: usize) -> Option<&T> {
-            (i < self.1).then(|| &self.0[i / CHUNK][i % CHUNK])
+            (i < self.1).then(|| &self.0[i / Self::CHUNK][i % Self::CHUNK])
         }
 
         /// As `slice::partition_point`: the first index where `pred` stops holding.
@@ -1032,10 +1124,10 @@ pub mod fixed {
         pub fn resize(&mut self, n: usize, value: T) {
             while self.1 < n {
                 if !self.room() {
-                    self.0.push(std::rc::Rc::new(Vec::with_capacity(CHUNK)));
+                    self.0.push(std::rc::Rc::new(Vec::with_capacity(Self::CHUNK)));
                 }
-                let last = std::rc::Rc::make_mut(self.0.last_mut().expect("pushed"));
-                let more = (CHUNK - last.len()).min(n - self.1);
+                let last = own(self.0.last_mut().expect("pushed"));
+                let more = (Self::CHUNK - last.len()).min(n - self.1);
                 last.resize(last.len() + more, value.clone());
                 self.1 += more;
             }
@@ -1056,16 +1148,16 @@ pub mod fixed {
 
         /// Whether the last chunk has room: all chunks but the last are full.
         fn room(&self) -> bool {
-            self.0.len() * CHUNK > self.1
+            self.0.len() * Self::CHUNK > self.1
         }
 
         /// Appends. A chunk a copy still shares is copied first (one chunk at most). Chunks past
         /// the first are made whole at once.
         pub fn push(&mut self, value: T) {
             if !self.room() {
-                self.0.push(std::rc::Rc::new(Vec::with_capacity(if self.1 == 0 { 0 } else { CHUNK })));
+                self.0.push(std::rc::Rc::new(Vec::with_capacity(if self.1 == 0 { 0 } else { Self::CHUNK })));
             }
-            std::rc::Rc::make_mut(self.0.last_mut().expect("pushed")).push(value);
+            own(self.0.last_mut().expect("pushed")).push(value);
             self.1 += 1;
         }
 
@@ -1073,7 +1165,7 @@ pub mod fixed {
             if self.1 == 0 {
                 return None;
             }
-            let last = std::rc::Rc::make_mut(self.0.last_mut()?);
+            let last = own(self.0.last_mut()?);
             let value = last.pop();
             // An empty list keeps its one chunk ([`Chunked::clear`]).
             if last.is_empty() && self.0.len() > 1 {
@@ -1091,10 +1183,10 @@ pub mod fixed {
             if n == 0 {
                 return self.clear();
             }
-            self.0.truncate(n.div_ceil(CHUNK));
-            let keep = n - n.saturating_sub(1) / CHUNK * CHUNK;
+            self.0.truncate(n.div_ceil(Self::CHUNK));
+            let keep = n - n.saturating_sub(1) / Self::CHUNK * Self::CHUNK;
             if let Some(last) = self.0.last_mut().filter(|c| c.len() > keep) {
-                std::rc::Rc::make_mut(last).truncate(keep);
+                own(last).truncate(keep);
             }
             self.1 = n;
         }
@@ -1123,10 +1215,10 @@ pub mod fixed {
         where
             T: PartialEq,
         {
-            let whole = prefix.1 / CHUNK;
+            let whole = prefix.1 / Self::CHUNK;
             prefix.1 <= self.1
                 && self.0.iter().zip(&prefix.0[..whole]).all(|(a, b)| std::rc::Rc::ptr_eq(a, b) || **a == **b)
-                && self.iter_from(whole * CHUNK).zip(prefix.iter_from(whole * CHUNK)).all(|(a, b)| a == b)
+                && self.iter_from(whole * Self::CHUNK).zip(prefix.iter_from(whole * Self::CHUNK)).all(|(a, b)| a == b)
         }
 
         /// These, then what follows `other`'s first `k`.
@@ -1150,17 +1242,17 @@ pub mod fixed {
         pub fn over(&mut self, from: usize, n: usize, mut write: impl FnMut(&mut [T])) {
             let (mut at, end) = (from, (from + n).min(self.1));
             while at < end {
-                let upto = end.min((at / CHUNK + 1) * CHUNK);
-                let chunk = std::rc::Rc::make_mut(&mut self.0[at / CHUNK]);
-                write(&mut chunk[at % CHUNK..upto - at / CHUNK * CHUNK]);
+                let upto = end.min((at / Self::CHUNK + 1) * Self::CHUNK);
+                let chunk = own(&mut self.0[at / Self::CHUNK]);
+                write(&mut chunk[at % Self::CHUNK..upto - at / Self::CHUNK * Self::CHUNK]);
                 at = upto;
             }
         }
 
         /// The elements from `from` on, writable: only their chunks are unshared.
         pub fn iter_mut_from(&mut self, from: usize) -> impl Iterator<Item = &mut T> {
-            let chunks = self.0.get_mut(from / CHUNK..).unwrap_or_default();
-            chunks.iter_mut().flat_map(|c| std::rc::Rc::make_mut(c).iter_mut()).skip(from % CHUNK)
+            let chunks = self.0.get_mut(from / Self::CHUNK..).unwrap_or_default();
+            chunks.iter_mut().flat_map(|c| own(c).iter_mut()).skip(from % Self::CHUNK)
         }
     }
 
@@ -1231,19 +1323,19 @@ pub mod fixed {
     impl<'a, T> Iterator for Iter<'a, T> {
         type Item = &'a T;
         fn next(&mut self) -> Option<&'a T> {
-            self.1.next().map(|i| &self.0.0[i / CHUNK][i % CHUNK])
+            self.1.next().map(|i| &self.0.0[i / Chunked::<T>::CHUNK][i % Chunked::<T>::CHUNK])
         }
         fn size_hint(&self) -> (usize, Option<usize>) {
             self.1.size_hint()
         }
         fn nth(&mut self, n: usize) -> Option<&'a T> {
-            self.1.nth(n).map(|i| &self.0.0[i / CHUNK][i % CHUNK])
+            self.1.nth(n).map(|i| &self.0.0[i / Chunked::<T>::CHUNK][i % Chunked::<T>::CHUNK])
         }
     }
 
     impl<T> DoubleEndedIterator for Iter<'_, T> {
         fn next_back(&mut self) -> Option<Self::Item> {
-            self.1.next_back().map(|i| &self.0.0[i / CHUNK][i % CHUNK])
+            self.1.next_back().map(|i| &self.0.0[i / Chunked::<T>::CHUNK][i % Chunked::<T>::CHUNK])
         }
     }
 
@@ -1309,6 +1401,7 @@ pub mod fixed {
     #[cfg(test)]
     #[test]
     fn chunked_is_a_vec_that_copies_share() {
+        const CHUNK: usize = Chunked::<usize>::CHUNK;
         let n = 3 * CHUNK + 5;
         let (mut c, mut v): (Chunked<usize>, Vec<usize>) = (Chunked::default(), Vec::new());
         for i in 0..n {
@@ -1353,6 +1446,7 @@ pub mod fixed {
             HotMap<u32, u32>,
             #[serde(with = "shared::opt")] Option<Rc<String>>,
         );
+        const CHUNK: usize = Chunked::<u32>::CHUNK;
         let n = 4 * CHUNK as u32;
         let mut map: HotMap<u32, u32> = HotMap::default();
         (0..n).for_each(|i| map.insert_mut(i, i));
@@ -1382,11 +1476,77 @@ pub mod fixed {
         assert_eq!(in_table, postcard::to_allocvec(&plain).expect("encodes"));
     }
 
+    /// Renumbering a state's vertices copies what names a moved vertex and shares the rest, as a
+    /// clone would. Bug pinned: the rerun of a build renumbered its record through its encoding, and
+    /// with it held every binding and macro text of the packages twice (150 MB for biblatex and TikZ).
+    #[cfg(test)]
+    #[test]
+    fn a_renumbered_copy_shares_what_names_no_moved_vertex() {
+        use crate::engine::env::{NodeId, renumbered};
+        use std::rc::Rc;
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct State(
+            #[serde(with = "flat")] Chunked<NodeId>,
+            #[serde(with = "shared::opt")] Option<Rc<String>>,
+            #[serde(with = "shared::all")] Vec<Rc<Named>>,
+        );
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct Named(#[serde(with = "shared")] Rc<NodeId>, u8);
+        let n = 3 * Chunked::<NodeId>::CHUNK;
+        // The last vertex moves, alone, and one no state has a number for in the new numbering.
+        let mut map: Vec<u32> = (0..n as u32 + 1).collect();
+        map[n - 1] = n as u32;
+        let (still, moving) = (Rc::new(NodeId(1)), Rc::new(NodeId(n as u32 - 1)));
+        // The moved vertex is met again behind a second pointer: that one holds it too.
+        let named = |v: &Rc<NodeId>, i| Rc::new(Named(v.clone(), i));
+        let pairs = vec![named(&still, 0), named(&moving, 1), named(&moving, 2)];
+        let state = State((0..n).map(NodeId::at).collect(), Some(Rc::new("text".into())), pairs);
+        let back: State = renumbered(map, || shared::rewritten(&state)).flatten().expect("renumbered");
+        assert!(back.0.iter().map(|v| v.0).eq((0..n as u32 - 1).chain([n as u32])));
+        let same = |c: usize| Rc::ptr_eq(&back.0.0[c], &state.0.0[c]);
+        assert_eq!([same(0), same(1), same(2)], [true, true, false]);
+        assert!(Rc::ptr_eq(back.1.as_ref().expect("read"), state.1.as_ref().expect("wrote")));
+        assert!(Rc::ptr_eq(&back.2[0], &state.2[0]) && Rc::ptr_eq(&back.2[0].0, &still));
+        assert_eq!((back.2[1].0.0, back.2[2].0.0), (n as u32, n as u32));
+        assert!(Rc::ptr_eq(&back.2[1].0, &back.2[2].0), "the copy shares what the state did");
+        // A vertex the numbering lacks fails the whole.
+        assert!(renumbered(vec![0], || shared::rewritten(&state)).is_none());
+    }
+
+    /// Writes far apart after a copy each copy little around them. Bug pinned: every chunk was 1024 elements, so a
+    /// binding set here and there between two checkpoints copied 140 KB each time.
+    #[cfg(test)]
+    #[test]
+    fn a_write_after_a_copy_copies_a_few_kilobytes() {
+        fn copied_for<T: Clone + Default>() -> usize {
+            let n = 16 * Chunked::<T>::CHUNK;
+            let first: Chunked<T> = (0..n).map(|_| T::default()).collect();
+            let mut second = first.clone();
+            let before = copied();
+            // Twice: the second time the chunks are its own.
+            for _ in 0..2 {
+                (0..n).step_by(4 * Chunked::<T>::CHUNK).for_each(|i| second[i] = T::default());
+            }
+            let own = first.0.iter().zip(&second.0).filter(|(a, b)| !std::rc::Rc::ptr_eq(a, b));
+            let bytes = own.map(|(_, b)| b.len() * std::mem::size_of::<T>()).sum::<usize>();
+            assert_eq!(copied() - before, bytes, "what a copy costs is counted");
+            bytes / 4
+        }
+        let one = [
+            copied_for::<u8>(),
+            copied_for::<u64>(),
+            copied_for::<[u64; 20]>(),
+            copied_for::<Option<crate::engine::env::Binding>>(),
+        ];
+        assert!(one.iter().all(|&bytes| bytes <= 8192), "{one:?} bytes copied for one write");
+    }
+
     /// Cutting a list back to a chunk border leaves the chunks a copy shares shared, so a
     /// rewind copies nothing. A log in a `RefCell` (`Env`'s read log) writes a `Vec`'s bytes too.
     #[cfg(test)]
     #[test]
     fn chunked_truncate_keeps_untouched_chunks_shared() {
+        const CHUNK: usize = Chunked::<u32>::CHUNK;
         let mut c: Chunked<u32> = (0..2 * CHUNK as u32).collect();
         let copy = c.clone();
         c.truncate(CHUNK);
@@ -1483,14 +1643,14 @@ pub mod fixed {
         type Output = T;
         fn index(&self, i: usize) -> &T {
             assert!(i < self.1, "index {i} past {}", self.1);
-            &self.0[i / CHUNK][i % CHUNK]
+            &self.0[i / Self::CHUNK][i % Self::CHUNK]
         }
     }
 
     impl<T: Clone> std::ops::IndexMut<usize> for Chunked<T> {
         fn index_mut(&mut self, i: usize) -> &mut T {
             assert!(i < self.1, "index {i} past {}", self.1);
-            &mut std::rc::Rc::make_mut(&mut self.0[i / CHUNK])[i % CHUNK]
+            &mut own(&mut self.0[i / Self::CHUNK])[i % Self::CHUNK]
         }
     }
 
@@ -1519,6 +1679,8 @@ pub mod fixed {
     }
 
     impl Stamps {
+        const CHUNK: usize = Chunked::<u64>::CHUNK;
+
         /// `n` slots stamped `stamp`.
         pub fn filled(n: usize, stamp: u64) -> Self {
             let all = Chunked::filled(n, stamp);
@@ -1544,7 +1706,7 @@ pub mod fixed {
 
         /// Sets slot `i` to `stamp` and returns the old one.
         pub fn set(&mut self, i: usize, stamp: u64) -> u64 {
-            let newest = &mut self.newest[i / CHUNK];
+            let newest = &mut self.newest[i / Self::CHUNK];
             *newest = (*newest).max(stamp);
             std::mem::replace(&mut self.all[i], stamp)
         }
@@ -1553,7 +1715,7 @@ pub mod fixed {
         pub fn after(&self, mark: u64) -> impl Iterator<Item = usize> + '_ {
             self.all.0.iter().zip(&self.newest).enumerate().filter(move |&(_, (_, &n))| n > mark).flat_map(
                 move |(c, (chunk, _))| {
-                    chunk.iter().enumerate().filter(move |&(_, &at)| at > mark).map(move |(i, _)| c * CHUNK + i)
+                    chunk.iter().enumerate().filter(move |&(_, &at)| at > mark).map(move |(i, _)| c * Self::CHUNK + i)
                 },
             )
         }

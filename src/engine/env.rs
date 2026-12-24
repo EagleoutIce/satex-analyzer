@@ -37,6 +37,9 @@ impl serde::Serialize for NodeId {
             },
             _ => Some(self.0),
         });
+        if id != Some(self.0) {
+            crate::fixed::shared::moved();
+        }
         // One lost number fails the whole value.
         s.serialize_u32(id.ok_or_else(|| serde::ser::Error::custom("a vertex numbered apart"))?)
     }
@@ -1165,12 +1168,6 @@ impl Default for Epoch {
     fn default() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Epoch(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-    }
-}
-
-impl Env {
-    pub fn probe(&self) -> Vec<(&'static str, usize)> {
-        crate::probe_sz!("e.slots" => self.slots, "e.level" => self.level, "e.journal" => self.journal, "e.marks" => self.marks, "e.trail" => self.trail, "e.trailed" => self.trailed, "e.lows" => self.lows, "e.floors" => self.floors, "e.changed" => self.changed, "e.recent" => self.recent, "e.stamp" => self.stamp, "e.aliases" => self.aliases, "e.read_log" => self.read_log, "e.reads" => self.reads)
     }
 }
 
@@ -5501,7 +5498,7 @@ fn typed_toks_join(values: &[&Value], typed: &Typed, widen: bool) -> Option<std:
 
 /// The text a meaning copies through: a parameterless, non-`\protected`, non-`\outer` macro whose
 /// non-empty text is characters expansion leaves alone (none active, no `#`). An `\edef` appends it unread.
-pub fn copied_text(meaning: &Meaning) -> Option<&std::rc::Rc<[Token]>> {
+pub fn copied_text(meaning: &Meaning) -> Option<&crate::engine::tex::Body> {
     let Meaning::Macro(m) = meaning else { return None };
     let text = &m.replacement_text;
     let plain = m.arg_spec.is_none()

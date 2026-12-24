@@ -739,6 +739,19 @@ impl<'a> Machine<'a> {
         same
     }
 
+    /// How often `sym` may be open at once before its call at `span` is cut: `limits.expansion_depth`, halved by each
+    /// cut of a nesting that deep there (or `limits.recursion_depth` deep), down to `limits.widen_after`. A call that
+    /// nests without end whenever it is met (a name that expands to itself past an approximation) pays for the depth
+    /// once: N cuts there nest at most twice the bound and N times the floor, whatever state the rounds are in.
+    pub(super) fn depth_bound(&self, span: Span, sym: Sym) -> u16 {
+        let most = self.limits.expansion_depth;
+        if self.scratch.deep_cuts.is_empty() {
+            return most;
+        }
+        let Some(&cuts) = self.scratch.deep_cuts.get(&(span, sym)) else { return most };
+        most.checked_shr(u32::from(cuts)).unwrap_or(0).max(self.limits.widen_after.max(1)).min(most)
+    }
+
     pub(super) fn cut_call(&mut self, sym: Sym, span: Span, key: &'static str, nested: bool, reason: String) {
         self.record_with(Step::Widen, sym, span, || Some("recursion"));
         if self.cfg.verbose >= 4 {
@@ -781,6 +794,10 @@ impl<'a> Machine<'a> {
         // is also reported as a limit. A call site that repeats without nesting is summarized like a loop.
         if key == "expansion_depth" {
             self.limit_reached(key, span);
+        }
+        if nested && self.open_depth(sym) >= self.depth_bound(span, sym).min(self.limits.recursion_depth) {
+            let cuts = self.scratch.deep_cuts.entry((span, sym)).or_default();
+            *cuts = cuts.saturating_add(1);
         }
         if nested {
             let file = self.input.iter().rposition(|f| matches!(f, Frame::File { .. })).map_or(0, |i| i + 1);
@@ -850,7 +867,9 @@ impl<'a> Machine<'a> {
         // Decide on widening before reading the arguments: a cut tail-recursive loop would otherwise have
         // consumed the next round's tokens, and with them the rest of the file.
         self.end_used_up_lists();
-        let watch = self.watch_loops(Some(sym));
+        let bound = self.depth_bound(span, sym);
+        let watch =
+            self.watch_loops(Some(sym)) || (bound < self.limits.expansion_depth && self.open_depth(sym) >= bound);
         if watch {
             let depth = self.open_depth(sym);
             // A round that finds the input under the last round read on (popped, replaced or read further)
@@ -887,9 +906,9 @@ impl<'a> Machine<'a> {
                     return;
                 }
             }
-            if depth >= self.limits.expansion_depth || site > self.limits.site_expansions {
-                let key = if depth >= self.limits.expansion_depth { "expansion_depth" } else { "site_expansions" };
-                let nested = depth >= self.limits.expansion_depth;
+            if depth >= bound || site > self.limits.site_expansions {
+                let key = if depth >= bound { "expansion_depth" } else { "site_expansions" };
+                let nested = depth >= bound;
                 self.cut_call(
                     sym,
                     span,
@@ -1189,9 +1208,9 @@ impl<'a> Machine<'a> {
             // too (tex.web § 366). The factor 16 was measured.
             let never_read = self.limits.site_expansions.saturating_mul(16);
             let spinning = self.approximated && unread > never_read;
-            if depth >= self.limits.expansion_depth || visits > self.limits.site_expansions || stuck || spinning {
+            if depth >= bound || visits > self.limits.site_expansions || stuck || spinning {
                 // No counts in the message, so the same cut met again is one finding.
-                let reason = if depth >= self.limits.expansion_depth {
+                let reason = if depth >= bound {
                     "re-entered past limits.expansion_depth".to_string()
                 } else if spinning {
                     "expanded again and again without reading on, whatever it assigned".to_string()
@@ -1205,7 +1224,7 @@ impl<'a> Machine<'a> {
                     "expanded past limits.site_expansions without reading on".to_string()
                 };
                 let key = match () {
-                    _ if depth >= self.limits.expansion_depth => "expansion_depth",
+                    _ if depth >= bound => "expansion_depth",
                     _ if stuck => "recursion_depth",
                     _ => "site_expansions",
                 };
@@ -1231,7 +1250,7 @@ impl<'a> Machine<'a> {
                     self.halted |= certain;
                     return;
                 }
-                self.cut_call(sym, span, key, nesting || depth >= self.limits.expansion_depth, reason);
+                self.cut_call(sym, span, key, nesting || depth >= bound, reason);
                 return;
             }
         }

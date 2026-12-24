@@ -32,6 +32,8 @@ struct Checkpoint<'a> {
     opens: bool,
     /// What copying the state allocated: the parts it does not share with the run.
     bytes: usize,
+    /// What the run copied after it because this one still holds it ([`crate::fixed::copied`]), up to the next.
+    after: usize,
     /// The slots used since the checkpoint before. A later run that skips the stretch by
     /// [`Machine::rejoin`] knows it leaves a slot alone.
     used: Option<Rc<Uses>>,
@@ -158,6 +160,8 @@ pub(super) struct Taking<'a> {
     last: u64,
     /// Its time of use ([`crate::engine::env::LastUse`]).
     clock: u64,
+    /// [`crate::fixed::copied`] there.
+    copied: usize,
     /// Whether this run already pinned a checkpoint for its edit.
     pinned: bool,
     /// Distance in lines from the last checkpoint on the way to the edit's line.
@@ -225,6 +229,7 @@ impl<'a> Taking<'a> {
             next: m.out.steps + every,
             last: m.out.steps,
             clock: m.env.touched.now(),
+            copied: crate::fixed::copied(),
             pinned: false,
             toward: u32::MAX,
             document: m.out.document_depth.is_some(),
@@ -473,17 +478,6 @@ impl Machine<'_> {
             .as_ref()
             .and_then(|t| t.list.last())
             .is_some_and(|c| c.machine.out.steps == self.out.steps);
-        if std::env::var_os("SATEX_MEMPROBE").is_some() && !again {
-            let o = &self.out;
-            let fa = &o.facts;
-            let mut v = crate::probe_sz!("o.interner" => o.interner, "o.graph" => o.graph, "o.calls" => o.calls, "o.observed" => o.observed, "o.files" => o.files, "o.facts" => o.facts, "o.trace" => o.trace, "o.env" => o.env, "o.kernel_sites" => o.kernel_sites, "o.font_states" => o.font_states, "out" => self.out,
-                "f.defs" => fa.defs, "f.types" => fa.types, "f.length_fonts" => fa.length_fonts, "f.vars" => fa.vars, "f.letters" => fa.letters, "f.expansions" => fa.expansions, "f.loads" => fa.loads, "f.occurrences" => fa.occurrences, "f.literals" => fa.literals, "f.diagnostics" => fa.diagnostics, "f.csnames" => fa.csnames, "f.groups" => fa.groups, "f.raised" => fa.raised, "f.spaces" => fa.spaces, "f.kept_spaces" => fa.kept_spaces, "f.conditionals" => fa.conditionals, "f.text" => fa.text, "f.lines" => fa.lines, "f.shapes" => fa.shapes,
-                "env" => self.env, "kp" => self.kp, "input" => self.input, "catcodes" => self.catcodes, "lua" => self.lua, "carried" => self.carried, "scratch" => self.scratch, "outputs" => self.outputs, "streams" => self.streams, "unknown_chars" => self.unknown_chars, "box_chars" => self.box_chars, "diag_seen" => self.diag_seen, "quantity" => self.quantity, "undo" => self.undo, "choices" => self.choices, "pending" => self.pending, "definition_sites" => self.definition_sites, "expansion_sites" => self.expansion_sites, "site_writes" => self.site_writes, "cond_sites" => self.cond_sites, "call_runs" => self.call_runs, "memos" => self.memos, "memo_codes" => self.memo_codes, "memo_seen" => self.memo_seen, "name_reads" => self.name_reads, "lines_seen" => self.lines_seen, "settings_scopes" => self.settings_scopes, "cfg" => self.cfg, "pinned" => self.pinned, "read_whole" => self.read_whole, "box_saves" => self.box_saves, "diag_raised" => self.diag_raised, "scans" => self.scans, "resolver" => self.resolver, "cds" => self.cds, "whole" => *self);
-            v.extend(self.out.graph.probe());
-            v.extend(self.env.probe());
-            v.sort_by_key(|p| std::cmp::Reverse(p.1));
-            eprintln!("PROBE step {} {:?}", self.out.steps, &v[..v.len().min(30)]);
-        }
         if !again {
             self.settle_sites();
         }
@@ -502,6 +496,9 @@ impl Machine<'_> {
         let Some(taking) = self.checkpoints.on.as_mut() else { return };
         let clock = self.env.touched.now();
         let since = std::mem::replace(&mut taking.clock, clock);
+        let now = crate::fixed::copied();
+        let grown = now.saturating_sub(std::mem::replace(&mut taking.copied, now));
+        taking.list.last_mut().into_iter().for_each(|c| c.after += grown);
         // Only while the run notes its uses ([`Checkpoints::plant`] does not).
         let mut used = (self.cfg.cache.rejoin && self.env.touched.on()).then(|| {
             Rc::new(Uses { since, all: self.env.touched.since(since), kind: self.env.kind_touched.since(since) })
@@ -569,7 +566,7 @@ impl Machine<'_> {
         taking.list.extend(match (machine, again) {
             (Some(machine), _) => {
                 let machine = Rc::new(disk::roundtrip(machine));
-                Some(Checkpoint { machine, drive, reads, pinned, toward, anchor, opens, bytes, used, clock })
+                Some(Checkpoint { machine, drive, reads, pinned, toward, anchor, opens, bytes, after: 0, used, clock })
             }
             // The same state, with the files as this run reads them.
             (None, Some(last)) => {
@@ -585,6 +582,7 @@ impl Machine<'_> {
                     anchor,
                     opens,
                     bytes: last.bytes,
+                    after: last.after,
                     used,
                     clock,
                 })
@@ -1470,9 +1468,9 @@ fn in_run_order(list: &mut [Checkpoint]) {
     list.sort_by_key(|c| c.machine.out.steps);
 }
 
-/// What copying `list` allocated, without its anchors (kept whatever they cost).
+/// What copying `list` allocated, and the run for it since, without its anchors (kept whatever they cost).
 fn held(list: &[Checkpoint]) -> usize {
-    list.iter().filter(|c| !c.anchor).map(|c| c.bytes).sum()
+    list.iter().filter(|c| !c.anchor).map(|c| c.bytes + c.after).sum()
 }
 
 /// The file being read, and whether a lookahead put tokens back above it. Token lists read to their
@@ -1835,7 +1833,7 @@ impl<'a> Checkpoints<'a> {
         self.list.iter().filter(|c| !c.anchor).map(|c| c.bytes).collect()
     }
 
-    /// How many checkpoints the last run kept, and what copying them allocated, without the anchors
+    /// How many checkpoints the last run kept, and what they hold ([`held`]), without the anchors
     /// (which stay outside the budget).
     pub fn kept(&self) -> (usize, usize) {
         (self.list.iter().filter(|c| !c.anchor).count(), held(&self.list))

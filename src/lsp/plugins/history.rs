@@ -11,10 +11,9 @@ use super::{Cx, Hit, TypePlugin, open_link};
 use crate::analysis::facts::Definition;
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::Ty;
-use crate::engine::tex::{Meaning, Sym, Token, detokenize};
+use crate::engine::tex::{Body, Meaning, Sym, detokenize};
 use lsp_types::CodeAction;
 use serde_json::{Value as Json, json};
-use std::rc::Rc;
 
 pub(super) struct History;
 
@@ -90,7 +89,7 @@ fn copied<'a>(a: &'a Analysis, d: &Definition) -> Option<&'a Definition> {
 
 fn same(a: &Definition, b: &Definition) -> bool {
     match (&a.mac, &b.mac) {
-        (Some(x), Some(y)) => Rc::ptr_eq(&x.replacement_text, &y.replacement_text),
+        (Some(x), Some(y)) => x.replacement_text.is(&y.replacement_text),
         _ => false,
     }
 }
@@ -112,18 +111,16 @@ fn history(a: &Analysis, sym: Sym) -> Json {
         }
     }
     // newest first; the meanings in force when the run ended
-    let finals: Vec<Rc<[Token]>> = {
+    let finals: Vec<Body> = {
         let slot = a.env.slot(sym);
         let may = slot.and_then(|s| s.may.clone());
         std::iter::once(a.env.meaning(sym))
             .chain(may.iter().flat_map(|m| m.iter().cloned()))
-            .filter_map(|m| m.as_macro().map(|m| m.replacement_text.rc()))
+            .filter_map(|m| m.as_macro().map(|m| m.replacement_text.clone()))
             .collect()
     };
     let is_final = |d: &Definition| {
-        d.mac
-            .as_ref()
-            .is_some_and(|m| finals.iter().any(|f| Rc::ptr_eq(f, &m.replacement_text) || *f == *m.replacement_text))
+        d.mac.as_ref().is_some_and(|m| finals.iter().any(|f| f.is(&m.replacement_text) || *f == m.replacement_text))
     };
     let head = seen.iter().copied().find(|d| is_final(d)).or_else(|| seen.first().copied());
     let (chain, other): (Vec<&Definition>, Vec<&Definition>) =

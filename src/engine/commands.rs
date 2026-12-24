@@ -12,7 +12,7 @@ use crate::engine::builtins::{CodeTable, Cond, Convert, FontParam, LastItem, Pri
 use crate::engine::env::GroupKind;
 use crate::engine::exec::{Names, primitive_named};
 use crate::engine::mode::group;
-use crate::engine::tex::{Catcode, FROZEN, KeyKind, Meaning, RegKind, Span, Sym, Tok, Token};
+use crate::engine::tex::{Body, Catcode, FROZEN, KeyKind, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{Scaled, UNIT, Value};
 
 /// Keeps font tables and other engine state out of the control-sequence namespace.
@@ -1696,7 +1696,7 @@ impl Machine<'_> {
     }
 
     /// The body of a macro, without recording a read.
-    fn nfss_body(&self, name: Option<Sym>) -> Option<&Rc<[Token]>> {
+    fn nfss_body(&self, name: Option<Sym>) -> Option<&Body> {
         match &self.env.slot(name?)?.meaning {
             Meaning::Macro(m) => Some(&m.replacement_text),
             _ => None,
@@ -1704,8 +1704,8 @@ impl Machine<'_> {
     }
 
     /// Where that body lives, which is all the per-character check needs.
-    fn nfss_at(&self, name: Option<Sym>) -> Option<*const u8> {
-        self.nfss_body(name).map(|body| Rc::as_ptr(body).cast())
+    fn nfss_at(&self, name: Option<Sym>) -> Option<*const [Token]> {
+        self.nfss_body(name).map(|body| std::ptr::from_ref(&**body))
     }
 
     /// Which row of [`crate::analysis::machine::Analysis::font_states`] the character
@@ -1725,7 +1725,7 @@ impl Machine<'_> {
             return self.font_watch.state;
         }
         let bodies = names.map(|name| self.nfss_body(name).cloned());
-        let text = |body: &Option<Rc<[Token]>>| match body {
+        let text = |body: &Option<Body>| match body {
             Some(body) => Rc::from(crate::engine::tex::text_of(body, &self.out.interner)),
             None => Rc::from(""),
         };
@@ -3586,9 +3586,9 @@ impl Machine<'_> {
             return vec![self.unknown_text(Unk::Any, span)];
         };
         // A match takes the pattern's compiled size for each byte of the subject: what they may take together bounds it.
-        const WORK: usize = 1 << 34;
+        const WORK: u64 = 1 << 34;
         self.out.steps += (pattern.len() + subject.len()) as u64;
-        let most = (WORK / (subject.len() + 1)).min(10 << 20);
+        let most = (WORK / (subject.len() as u64 + 1)).min(10 << 20) as usize;
         let re = match regex::RegexBuilder::new(&pattern).case_insensitive(icase).size_limit(most).build() {
             Ok(re) => re,
             Err(regex::Error::CompiledTooBig(_)) => {

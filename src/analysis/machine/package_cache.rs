@@ -42,7 +42,7 @@ use crate::engine::builtins::{DefMode, LoadKind, OccKind};
 use crate::engine::env::{Amb, Binding, Expr, Guard, Hole, NodeId, ReadKind, Src, Touched};
 use crate::engine::tex::codec::{self, Mode, Packed, Packer, Unpacker};
 use crate::engine::tex::{
-    CatcodeTable, EndLineChar, FileId, LineMark, MacroDef, Meaning, Mouth, RegKind, Span, Sym, Texts, Token,
+    Body, CatcodeTable, EndLineChar, FileId, LineMark, MacroDef, Meaning, Mouth, RegKind, Span, Sym, Texts, Token,
 };
 use crate::engine::value::Value;
 
@@ -203,6 +203,17 @@ fn append_target(
     file.trees.insert(0, Tree { root, nodes });
     file.trees.truncate(MAX_TREES);
     Some((0, parent))
+}
+
+/// What of `elapsed` counts toward `limits.seconds`, `built` of it spent on a package's or a class's shared cache:
+/// that one-time work is left out, for as long as the limit itself and no longer. A load that never ends (a package
+/// on values the run does not know) is stopped at twice the limit. 0 is no limit.
+fn counted(elapsed: std::time::Duration, built: std::time::Duration, seconds: u64) -> std::time::Duration {
+    let free = match seconds {
+        0 => built,
+        _ => built.min(std::time::Duration::from_secs(seconds)),
+    };
+    elapsed.saturating_sub(free)
 }
 
 /// What a test hands [`BEFORE_STORE`]: the cache file is its to rewrite.
@@ -3545,7 +3556,7 @@ impl Machine<'_> {
             return Err(("the lists differ", false));
         }
         // Texts the segment copied, as this run has them at segment start.
-        let mut origs: HashMap<Sym, Rc<[Token]>> = HashMap::default();
+        let mut origs: HashMap<Sym, Body> = HashMap::default();
         let spliced =
             st.bindings.iter().filter(|(_, b, _)| b.as_ref().is_some_and(|b| b.splice.is_some())).map(|(sym, ..)| *sym);
         for sym in spliced.chain(st.definitions.iter().filter(|d| d.splice.is_some()).map(|d| d.name)) {
@@ -4439,7 +4450,7 @@ impl Machine<'_> {
             }
             return None;
         };
-        let text = meaning.as_macro().map(|m| m.replacement_text.rc());
+        let text = meaning.as_macro().map(|m| m.replacement_text.clone());
         let old = self.env.slot(name).and_then(|b| crate::engine::env::copied_text(&b.meaning)).cloned();
         let kept = match (&text, &old) {
             (Some(text), Some(old)) => {
@@ -4782,14 +4793,17 @@ impl Machine<'_> {
         self.start_segment();
     }
 
-    /// The time `limits.seconds` counts. None of a shared cache being built (the kernel's, a package's or
-    /// a class's): one-time work with step bounds of its own, which a cut would repeat in every run.
+    /// The time `limits.seconds` counts ([`counted`]). None of the kernel's cache being built: its steps are bounded
+    /// (`limits.format_steps`), and a cut would repeat it in every run.
     pub(crate) fn clocked(&self) -> std::time::Duration {
         let loads = self.suspended.iter().map(|s| (s.kind, s.started));
         let mut loads = loads.chain(self.package_capture.as_ref().map(|r| (r.kind, r.started)));
         let building = loads.find(|(kind, _)| *kind != LoadKind::Input).map(|(_, at)| at.elapsed());
-        let spent = self.started.elapsed().saturating_sub(self.out.caching + building.unwrap_or_default());
-        if self.building_kernel { Default::default() } else { spent }
+        let built = self.out.caching + building.unwrap_or_default();
+        match self.building_kernel {
+            true => Default::default(),
+            false => counted(self.started.elapsed(), built, self.cfg.limits.seconds),
+        }
     }
 
     /// Package file ended or recording stopped: store and finish. The node
@@ -5585,8 +5599,11 @@ impl Machine<'_> {
                 (name.clone(), *kind, found.as_ref().map(|f| PathBuf::from(roots.encode(&f.display().to_string()))))
             })
             .collect();
-        let written = rec.log.written.borrow();
-        let written = written.iter().map(|name| (name.clone(), self.written_digest(&rec.seg_outputs, name))).collect();
+        let written = {
+            let asked = rec.log.written.borrow();
+            let digest = |name: &String| (name.clone(), self.written_digest(&rec.seg_outputs, name));
+            asked.iter().map(digest).collect::<Vec<_>>()
+        };
         let steps = self.out.steps - m.steps;
 
         let encode = || Mode::Encode {
@@ -6008,6 +6025,27 @@ mod tests {
     fn hook(f: impl Fn(&Path) + Send + 'static) -> Hooked {
         BEFORE_STORE.set(Some(Box::new(f)));
         Hooked
+    }
+
+    /// Intuition: building a package's cache is one-time work, so a cold start is not cut by `limits.seconds`. But the
+    /// limit holds: a build is left out for as long as the limit and no longer. Bug pinned: a load that never ended
+    /// (libertinus under LuaTeX, on an unknown font loader) ran 11 minutes at a limit of 10 and was never asked.
+    #[test]
+    fn a_cache_build_is_outside_the_clock_for_the_length_of_the_limit() {
+        let s = std::time::Duration::from_secs;
+        // (elapsed, built, limit) and what counts
+        let rows = [
+            ((90, 80, 600), 10),
+            ((700, 650, 600), 100),
+            ((1200, 1200, 600), 600),
+            ((1199, 1199, 600), 599),
+            ((50, 0, 600), 50),
+            ((5000, 4000, 0), 1000),
+            ((3, 9, 600), 0),
+        ];
+        for ((elapsed, built, limit), counts) in rows {
+            assert_eq!(counted(s(elapsed), s(built), limit), s(counts), "{elapsed} s, {built} s built, limit {limit}");
+        }
     }
 
     /// No wall clock: a debug build on a busy machine reads the kernel

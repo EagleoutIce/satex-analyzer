@@ -515,7 +515,7 @@ impl Machine<'_> {
     /// Interword glue (tex.web §§ 1041-1044): `\spaceskip`, or the font's space, stretch and shrink
     /// scaled by the space factor unless it is 1000. At 2000 or more, `\xspaceskip` or that plus
     /// the font's extra space. A control space takes the first (§ 1045). With an unknown space
-    /// factor the width is known only if both choices agree.
+    /// factor the width is known only if both choices agree. No glue where the font's stretch is not exact.
     pub(crate) fn space_glue(&mut self, control: bool) -> (Option<Scaled>, Option<crate::engine::value::Glue>) {
         use crate::engine::value::{Glue, Stretch};
         let factor = self.natural.and_then(|n| n.space_factor);
@@ -528,10 +528,14 @@ impl Machine<'_> {
                 _ => None,
             }
         };
-        let (Some(space_skip), Some(xspace_skip), [Some(space), Some(stretch), Some(shrink), Some(extra)]) =
-            (skip("spaceskip"), skip("xspaceskip"), font)
-        else {
+        let (Some(space_skip), Some(xspace_skip)) = (skip("spaceskip"), skip("xspaceskip")) else {
             return (None, None);
+        };
+        let [Some(space), Some(stretch), Some(shrink), Some(extra)] = font else {
+            // § 1044: below a factor of 2000 the width is `\spaceskip`'s or the font's space, whatever its stretch
+            // (luaotfload's is known as an interval, [`crate::engine::native::Shaping::lua_param`]).
+            let plain = control || factor.is_some_and(|sf| sf < 2000);
+            return (space_skip.map(|g| g.width).or(font[0]).filter(|_| plain), None);
         };
         let normal = space_skip.unwrap_or(Glue {
             width: space,

@@ -296,12 +296,6 @@ pub struct GraphLog {
     pub extents: Vec<(Span, u32)>,
 }
 
-impl DependencyGraph {
-    pub fn probe(&self) -> Vec<(&'static str, usize)> {
-        crate::probe_sz!("g.vertices" => self.vertices, "g.edges" => self.edges, "g.sites" => self.sites, "g.extents" => self.extents, "g.made_by" => self.made_by, "g.defs_of" => self.defs_of, "g.ends" => self.ends, "g.touched" => self.touched, "g.touched_readers" => self.touched_readers, "g.log" => self.log)
-    }
-}
-
 impl Vertex {
     /// `\foo` for a control sequence, the bare text for a key.
     pub fn render(&self, it: &Interner) -> String {

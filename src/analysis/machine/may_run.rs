@@ -200,6 +200,9 @@ impl<'a> Machine<'a> {
         // The open braces: a group's as `None`. An argument's or a definition's text may run later or never, so the
         // groups it closes count and those it opens do not: the count at its `{`.
         let mut braces: Vec<Option<usize>> = Vec::new();
+        // The braces of texts TeX expands and does not run (tex.web § 477): the body of an `\edef`, the text of a
+        // `\write`. `expands`: such a command waits for its `{`.
+        let (mut expanded, mut expands) = (Vec::<usize>::new(), false);
         // The open conditionals: the groups open before, and the fewest an arm left open.
         let mut conds: Vec<(usize, usize)> = Vec::new();
         // A quantity here is read, not assigned: the value after a target (`\escapechar\m@ne`), the
@@ -223,6 +226,11 @@ impl<'a> Machine<'a> {
             let prim = meaning.as_ref().and_then(|m| m.prim());
             // It only puts its token off: a definer before it still takes the next name.
             if prim == Some(Primitive::ExpandAfter) {
+                continue;
+            }
+            // In expanded text it hands the next token on as it is (§ 367): `\edef\x{\def\noexpand\y{}}` names `\y`.
+            // In text that runs, the definer before it gives `\noexpand` itself a meaning.
+            if prim == Some(Primitive::NoExpand) && !expanded.is_empty() {
                 continue;
             }
             if let Some((kind, n, write)) = numbered {
@@ -270,13 +278,20 @@ impl<'a> Machine<'a> {
                             !expandable(p) && !matches!(p, Primitive::Def { .. } | Primitive::Let { .. })
                         }),
                     };
+                    if std::mem::take(&mut expands) {
+                        expanded.push(braces.len());
+                    }
                     braces.push((!group).then_some(grouped));
                     grouped += usize::from(group);
                 }
-                Tok::Chr(_, Catcode::End) => match braces.pop() {
-                    Some(Some(before)) => grouped = grouped.min(before),
-                    _ => grouped = grouped.saturating_sub(1),
-                },
+                Tok::Chr(_, Catcode::End) => {
+                    match braces.pop() {
+                        Some(Some(before)) => grouped = grouped.min(before),
+                        _ => grouped = grouped.saturating_sub(1),
+                    }
+                    expands = false;
+                    expanded.pop_if(|at| *at == braces.len());
+                }
                 _ => {}
             }
             match t.tok {
@@ -302,6 +317,17 @@ impl<'a> Machine<'a> {
                 definer = None;
                 continue;
             }
+            // A `\let`'s source is copied, not obeyed.
+            expands |= source_at != Some(i)
+                && matches!(
+                    prim,
+                    Some(
+                        Primitive::Def { expand: true, .. }
+                            | Primitive::Write
+                            | Primitive::Message { .. }
+                            | Primitive::Expanded
+                    )
+                );
             match prim {
                 Some(Primitive::BeginGroup) => grouped += 1,
                 Some(Primitive::EndGroup) => grouped = grouped.saturating_sub(1),

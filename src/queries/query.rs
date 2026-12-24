@@ -4,7 +4,6 @@
 use crate::fixed::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use regex::Regex;
 use std::fmt::Write as _;
@@ -6582,7 +6581,7 @@ fn redefinition_chain(analysis: &Analysis, def: &crate::analysis::facts::Definit
     }
     // The kernel's own meaning, which a `\let` before any redefinition copies.
     let kernel_body =
-        analysis.kernel.as_ref().and_then(|k| k.meaning(def.name).as_macro().map(|m| m.replacement_text.rc()));
+        analysis.kernel.as_ref().and_then(|k| k.meaning(def.name).as_macro().map(|m| m.replacement_text.clone()));
     let copies: Vec<&Definition> = analysis
         .facts
         .defs
@@ -6597,13 +6596,13 @@ fn redefinition_chain(analysis: &Analysis, def: &crate::analysis::facts::Definit
             .filter(|c| {
                 let b = &c.mac.as_ref().expect("filtered").replacement_text;
                 let original = match from {
-                    Some(f) => f.mac.as_ref().map(|m| &*m.replacement_text),
+                    Some(f) => f.mac.as_ref().map(|m| &m.replacement_text),
                     None => kernel_body.as_ref(),
                 };
                 // `\let` copies the body: the same tokens from the same places. A body replayed
                 // from a cache is a copy of its own, so identity alone differs cold and warm.
                 original.is_some_and(|a| {
-                    Rc::ptr_eq(a, b)
+                    a.is(b)
                         || !a.is_empty()
                             && a.len() == b.len()
                             && a.iter().zip(b.iter()).all(|(x, y)| x == y && x.span == y.span)

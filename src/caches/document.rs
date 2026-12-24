@@ -17,7 +17,7 @@ use crate::project::overlay::Read;
 use std::path::{Path, PathBuf};
 
 /// The encoding of the files, apart from the interpreter's [`format::cache_key`].
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 /// Most bytes of the project's texts a stored run keeps ([`Head::texts`]).
 const TEXTS_MAX: usize = 8 << 20;

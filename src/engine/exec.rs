@@ -13,7 +13,7 @@ use crate::analysis::graph::EdgeKind;
 use crate::analysis::machine::{Accum, CondFrame, CondLimit, Machine, Narrowed, Step, Unit, Unk};
 use crate::engine::scan::glue_of;
 use crate::engine::tex::TextClass;
-use crate::engine::tex::{Catcode, MacroDef, Meaning, ParameterText, RegKind, Span, Sym, Tok, Token};
+use crate::engine::tex::{Body, Catcode, MacroDef, Meaning, ParameterText, RegKind, Span, Sym, Tok, Token};
 use crate::project::config::Engine;
 
 /// A `\csname` scan: the name or the text around its unknown part, its place, its files, and the names it may be.

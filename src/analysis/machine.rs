@@ -342,9 +342,9 @@ pub type ContextProbes = HashMap<Sym, Vec<(Option<Sym>, Option<String>)>>;
 pub(crate) struct FontWatch {
     pub(crate) names: Option<[Option<Sym>; crate::engine::commands::NFSS.len()]>,
     /// Held, not just pointed at, so a reused address cannot pass for an unchanged body.
-    pub(crate) bodies: [Option<std::rc::Rc<[Token]>>; crate::engine::commands::NFSS.len()],
+    pub(crate) bodies: [Option<crate::engine::tex::Body>; crate::engine::commands::NFSS.len()],
     /// The same bodies as bare addresses, for the per-character comparison.
-    pub(crate) at: [Option<*const u8>; crate::engine::commands::NFSS.len()],
+    pub(crate) at: [Option<*const [Token]>; crate::engine::commands::NFSS.len()],
     pub(crate) state: u16,
     /// The engine's current font at that resolution.
     pub(crate) font: u16,
@@ -1757,7 +1757,7 @@ pub enum CondLimit {
 }
 
 /// Looks at state a package cache may leave open ([`Machine::state_used`]).
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct StateUsed {
     outputs: std::cell::Cell<u64>,
     pending: std::cell::Cell<u64>,
@@ -2537,6 +2537,8 @@ pub(crate) struct Scratch {
     /// widened fixpoint holds every deeper level's writes), so running that text adds nothing.
     /// Elsewhere unknown text runs under a reported assumption.
     pub(crate) summarized: HashSet<Span>,
+    /// How often each call site was cut nested to its bound ([`Machine::depth_bound`]): on every path, never undone.
+    pub(crate) deep_cuts: HashMap<(Span, Sym), u8>,
     /// Per loop identity, across drives: how often it was summarized and entered afresh (capped
     /// in explore.rs).
     pub(crate) loop_summaries: HashMap<LoopId, (u32, u32)>,

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// The encoding, apart from the interpreter's [`format::cache_key`] in the file name.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// The reach of zstd's matches, as a power of two: a whole [`BLOCK`].
 const WINDOW_LOG: u32 = BLOCK.trailing_zeros();
@@ -283,10 +283,9 @@ pub(super) fn compacted(a: &mut crate::analysis::machine::Analysis) {
     }
 }
 
-/// [`renumbered`] for any value.
+/// [`renumbered`] for any value. What names no moved vertex stays shared with `v`.
 pub(super) fn renumbered_value<T: serde::Serialize + serde::de::DeserializeOwned>(v: &T, map: Vec<u32>) -> Option<T> {
-    let bytes = crate::engine::env::renumbered(map, || crate::fixed::shared::with_states(|| postcard::to_allocvec(v)))?;
-    crate::fixed::shared::with_states(|| postcard::from_bytes(&bytes.ok()?).ok())
+    crate::engine::env::renumbered(map, || crate::fixed::shared::rewritten(v))?
 }
 
 /// What a listing reads first.

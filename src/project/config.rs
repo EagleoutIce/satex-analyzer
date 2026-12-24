@@ -388,10 +388,10 @@ pub struct Limits {
         /// left out before any of it is in memory. Zero lifts the limit.
     #[serde(serialize_with = "exact_size")]
     pub file: bytesize::ByteSize = bytesize::ByteSize::mib(256),
-        /// What the checkpoints a run keeps for its reruns may copy together. Past it every other
-        /// one goes, as past their number. Zero leaves only their number as the bound. The ones
-        /// where the document begins stay outside it. Results never depend on it, only how far
-        /// back a rerun resumes.
+        /// What the checkpoints a run keeps for its reruns may hold together: what was copied to make
+        /// them, and since then because they still hold the old. Past it every other one goes, as
+        /// past their number. Zero leaves only their number as the bound. The ones where the document
+        /// begins stay outside it. Results never depend on it, only how far back a rerun resumes.
     #[serde(serialize_with = "exact_size")]
     pub checkpoint_memory: bytesize::ByteSize = bytesize::ByteSize::gib(1),
         /// What the checkpoints kept on disk for the next process may take together, in the cache

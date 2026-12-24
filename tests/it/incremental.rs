@@ -4,7 +4,7 @@
 use crate::support::installed;
 use satex::analysis::machine::{Analysis, Checkpoints, Machine};
 use satex::oracle::mutant::{Class, Doc, Edit, Files, Kind, Mutant, Runner, apply, pick};
-use satex::oracle::session::{self, Checked, Session, Tally, first_difference, said};
+use satex::oracle::session::{self, Checked, Session, Tally, at, first_difference, said};
 use std::path::Path;
 
 const MAIN: &str = r"\documentclass{article}
@@ -1139,6 +1139,10 @@ fn checkpoints_stay_within_their_memory() {
     unbounded.analyze(&text, &main);
     let (count, bytes) = unbounded.kept();
     assert!(count >= 2 && bytes > 0, "{count} checkpoints of {bytes} bytes");
+    // What the run copies later because a state still holds it is that state's too. Bug pinned: 64 states copied
+    // 2 GB in a 300-page document that way, none of it counted.
+    let making: usize = unbounded.copies().iter().sum();
+    assert!(bytes > making, "{bytes} bytes held, {making} for making them");
     let budget = bytes / 3;
     cfg.limits.checkpoint_memory = bytesize::ByteSize::b(budget as u64);
     let mut bounded = Checkpoints::new(&cfg).every(64);

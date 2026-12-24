@@ -1570,17 +1570,19 @@ impl Machine<'_> {
         // The body hash is cached per list, in a slot no level uses.
         let text = &code.replacement_text;
         let slot = ((text.as_ptr() as usize / 8) ^ usize::MAX.wrapping_mul(0x9e37)) % super::SHAPE_MEMO;
-        let body = match &mut self.shape_memo.borrow_mut()[slot] {
-            Some(e) if e.1 == usize::MAX && Rc::ptr_eq(&e.0, text) => e.2,
-            e => {
-                let mut g = crate::engine::tex::NameHash.build_hasher();
-                // Unknown values count as one: a summary joins over them.
-                text.iter().for_each(|t| match t.tok {
-                    crate::engine::tex::Tok::Cs(sym) if self.is_unknown_marker(sym) => {}
-                    _ => g.write_u64(t.key_word()),
-                });
-                e.insert((text.rc(), usize::MAX, g.finish(), None)).2
-            }
+        let hash = || {
+            let mut g = crate::engine::tex::NameHash.build_hasher();
+            // Unknown values count as one: a summary joins over them.
+            text.iter().for_each(|t| match t.tok {
+                crate::engine::tex::Tok::Cs(sym) if self.is_unknown_marker(sym) => {}
+                _ => g.write_u64(t.key_word()),
+            });
+            g.finish()
+        };
+        let body = match (text.whole(), &mut self.shape_memo.borrow_mut()[slot]) {
+            (None, _) => hash(),
+            (Some(list), Some(e)) if e.1 == usize::MAX && Rc::ptr_eq(&e.0, list) => e.2,
+            (Some(list), e) => e.insert((list.clone(), usize::MAX, hash(), None)).2,
         };
         h.write_u64(body);
         for a in arguments {

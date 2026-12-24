@@ -158,6 +158,9 @@ fn a_line_cut_at_its_budget_may_do_what_its_rest_does() {
         ("with a parameter", "\\def\\nxt#1{A}", "\\def\\nxt##1{B}", "\\nxt x", "A"),
         ("fresh name", "", "\\gdef\\late{}", "\\ifx\\late\\nolate U\\else D\\fi", "U"),
         ("the last", "\\toks1={a}", "\\undefinedafter\\toks1={b}", "\\the\\toks1", "a"),
+        // In text that runs, a definer before `\noexpand` defines it (feynmf: `\let\noexpand\relax`).
+        ("a primitive", "\\def\\f{F}", "\\let\\noexpand\\relax", "\\noexpand\\f", "\\f"),
+        ("after an \\edef", "\\def\\f{F}", "\\edef\\t{}\\let\\noexpand\\relax", "\\noexpand\\f", "\\f"),
     ];
     crate::support::table(
         &rows,
@@ -192,6 +195,46 @@ fn a_cut_line_keeps_what_its_rest_leaves_alone() {
             let analysis = cut(&source, |l| (l.line_steps, l.text_line_steps) = (20_000, 20_000));
             let got = crate::support::last_body(&analysis, "R");
             (got.trim() != r.4).then(|| format!("{got:?}"))
+        },
+    );
+}
+
+/// Intuition: an `\edef` body or a `\write`'s text is expanded, not run, and `\noexpand` there hands the next token on
+/// (tex.web §§ 367, 477): in `\edef\t{\def\noexpand\y{}}` the definer names `\y`. Bug pinned: dropped by a cut, such
+/// text made `\noexpand` itself "may be defined" (pgf and the LaTeX kernel hold it), and for the rest of the run
+/// `\noexpand\f` expanded `\f`. Every `\protect` (`\noexpand\protect\noexpand`) then expanded itself up to
+/// `limits.expansion_depth`: 9238 times in a thesis with one TikZ picture under LuaTeX, past `limits.seconds`.
+/// Each row is what pdftex gives when the text does run.
+#[test]
+fn text_a_cut_drops_that_tex_only_expands_leaves_noexpand_its_meaning() {
+    let long = "\\def\\go{\\ifnum\\N<100000 \\advance\\N1 \\expandafter\\go\\fi}";
+    let protect = "\\def\\p{\\noexpand\\p\\noexpand}";
+    let rows = [
+        ("an \\edef", "", "\\edef\\t{\\def\\noexpand\\y{}}", "\\noexpand\\f", "\\f"),
+        ("an \\xdef, \\let", "", "\\xdef\\t{\\let\\noexpand\\y\\noexpand\\f}", "\\noexpand\\f", "\\f"),
+        ("a \\write", "", "\\immediate\\write-1{\\def\\noexpand\\y{}}", "\\noexpand\\f", "\\f"),
+        ("\\expanded", "", "\\edef\\t{\\expanded{\\gdef\\noexpand\\y{}}}", "\\noexpand\\f", "\\f"),
+        ("a name it protects", protect, "\\edef\\t{\\gdef\\noexpand\\y{}}", "a\\p\\f b", "a\\p \\f b"),
+        (
+            "nested",
+            protect,
+            "\\edef\\t{\\edef\\noexpand\\u{\\def\\noexpand\\noexpand\\noexpand\\y{}}}",
+            "\\p\\f",
+            "\\p \\f",
+        ),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |r| {
+            let head = format!("\\def\\f{{F}}{}", r.1);
+            let source = format!("{long}{head}\\def\\work{{\\N=0 \\go {}}}\n\\work\n\\edef\\R{{{}}}\n", r.2, r.3);
+            let analysis = cut(&source, |l| (l.line_steps, l.text_line_steps) = (20_000, 20_000));
+            let cut = all(&analysis).iter().any(|d| d.starts_with("line-budget-cut"));
+            let got = crate::support::last_body(&analysis, "R");
+            let tex = crate::support::engine_out("pdftex", &format!("{head}{}\\edef\\out{{{}}}", r.2, r.3));
+            let tex = tex.map_or(r.4.to_string(), |t| t.trim().to_string());
+            (!cut || got.trim() != r.4 || tex != r.4).then(|| format!("cut {cut}, {got:?}, pdftex {tex:?}"))
         },
     );
 }

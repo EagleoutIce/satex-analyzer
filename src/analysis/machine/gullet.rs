@@ -51,7 +51,7 @@ impl Machine<'_> {
             Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
             Tok::Param(_) => true,
         };
-        if depth >= self.limits.expansion_depth || !rest[..read].iter().all(concrete) {
+        if depth >= self.depth_bound(span, sym) || !rest[..read].iter().all(concrete) {
             return false;
         }
         let shared = arguments.iter().any(|a| a.len() >= SHARED_ARGUMENT);
@@ -67,9 +67,7 @@ impl Machine<'_> {
         }
         // The same bodies again with nothing read: TeX would loop forever. The full machine cuts it.
         let progress = self.loop_progress();
-        if self.fast_loop.round(Rc::as_ptr(&m.replacement_text).cast::<u8>() as usize, progress, read)
-            > self.limits.site_expansions
-        {
+        if self.fast_loop.round(m.replacement_text.place(), progress, read) > self.limits.site_expansions {
             return false;
         }
         let body: Rc<[Token]> = match params {

@@ -609,6 +609,11 @@ impl Machine<'_> {
     }
 
     pub fn make_macro(&self, parameter_text: ParameterText, body: Vec<Token>) -> Meaning {
+        self.macro_after(None, parameter_text, body)
+    }
+
+    /// [`Machine::make_macro`] for a new text of `name` ([`Body::after`]).
+    fn macro_after(&self, name: Option<Sym>, parameter_text: ParameterText, body: Vec<Token>) -> Meaning {
         let mut replacement = crate::engine::tex::parameterize(body, parameter_text.arity, |sym| self.means_param(sym));
         // `\def\a#1#{…}`: the `{` that ended the parameter text belongs to the
         // replacement text as well (tex.web § 476).
@@ -616,10 +621,11 @@ impl Machine<'_> {
             let span = replacement.last().map(|t| t.span).unwrap_or_default();
             replacement.push(Token::new(Tok::Chr('{', Catcode::Begin), span));
         }
+        let former = name.and_then(|name| self.env.peek(name.0)).and_then(|b| b.meaning.as_macro());
         Meaning::Macro(Rc::new(MacroDef {
             parameter_text,
             arg_spec: None,
-            replacement_text: replacement.into(),
+            replacement_text: Body::after(former.map(|m| &m.replacement_text), replacement),
             long: self.prefixes.long,
             outer: self.prefixes.outer,
             protected: self.prefixes.protected,
@@ -728,7 +734,7 @@ impl Machine<'_> {
         let global = self.prefixes.global;
         for body in bodies.into_iter().rev() {
             self.check_parameters(name, &body, parameter_text.arity);
-            let meaning = self.make_macro(parameter_text.clone(), body);
+            let meaning = self.macro_after(Some(name), parameter_text.clone(), body);
             let splice = self.resolve_copies(name, &meaning, &copies, global);
             self.prefixes.global = global;
             self.define(name, meaning, by, DefMode::Declare, span);

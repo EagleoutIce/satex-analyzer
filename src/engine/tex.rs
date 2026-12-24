@@ -73,6 +73,11 @@ pub mod codec {
         (result, mode.expect("the codec mode is still in force"))
     }
 
+    /// Whether what is written is read with this run's numbers, or numbers written along.
+    pub(super) fn this_run() -> bool {
+        MODE.with_borrow(Option::is_none)
+    }
+
     enum Out {
         Plain,
         Text(Rc<str>),
@@ -3612,10 +3617,92 @@ impl RegKind {
 /// The number of a register from `\newcount` and kin. satex does not number these: the value lives on the name.
 pub const UNNUMBERED: u16 = u16::MAX;
 
+/// A list with room behind its tokens, where a longer text that begins as this one does is put. Tokens are only
+/// added, so a text that is its first `n` stays as it is.
+struct Room {
+    tokens: Box<[std::cell::UnsafeCell<std::mem::MaybeUninit<Token>>]>,
+    used: std::cell::Cell<usize>,
+}
+
+impl Room {
+    /// `text`, with as much room again.
+    fn of(text: &[Token]) -> Room {
+        let empty = || std::cell::UnsafeCell::new(std::mem::MaybeUninit::uninit());
+        let room =
+            Room { tokens: std::iter::repeat_with(empty).take(2 * text.len()).collect(), used: Default::default() };
+        room.add(text);
+        room
+    }
+
+    fn first(&self, n: usize) -> &[Token] {
+        assert!(n <= self.used.get(), "{n} tokens of {}", self.used.get());
+        // SAFETY: `add` wrote the first `used` tokens and writes none of them again.
+        unsafe { std::slice::from_raw_parts(self.tokens.as_ptr().cast(), n) }
+    }
+
+    /// Whether `more` now stands behind the first `n`: it did, or there is room.
+    fn holds_after(&self, n: usize, more: &[Token]) -> bool {
+        let there = &self.first(self.used.get())[n..];
+        let known = there.len().min(more.len());
+        same_text(&there[..known], &more[..known]) && self.add(&more[known..])
+    }
+
+    /// Puts `more` behind all it holds, if there is room.
+    fn add(&self, more: &[Token]) -> bool {
+        let used = self.used.get();
+        let Some(free) = self.tokens.get(used..used + more.len()) else { return false };
+        for (slot, &token) in free.iter().zip(more) {
+            // SAFETY: a slot past `used`, which no slice `first` gave out covers.
+            unsafe { (*slot.get()).write(token) };
+        }
+        self.used.set(used + more.len());
+        true
+    }
+}
+
+/// Stored without its room: a text read back is copied when it grows.
+impl Serialize for Room {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        crate::fixed::shared::Listed::write(self.first(self.used.get()), s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Room {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Room, D::Error> {
+        let text: Rc<[Token]> = crate::fixed::shared::Listed::read(d)?;
+        let slot = |&t| std::cell::UnsafeCell::new(std::mem::MaybeUninit::new(t));
+        Ok(Room { tokens: text.iter().map(slot).collect(), used: text.len().into() })
+    }
+}
+
+/// Whether two texts hold the same tokens from the same places.
+fn same_text(a: &[Token], b: &[Token]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x == y && x.span == y.span)
+}
+
+/// How a [`Body`] holds its tokens.
+#[derive(Clone, Serialize, Deserialize)]
+enum Text {
+    Whole(#[serde(with = "crate::fixed::shared")] Rc<[Token]>),
+    /// The first tokens of a list later texts of the macro go on in ([`Body::after`]).
+    Start(#[serde(with = "crate::fixed::shared")] Rc<Room>, usize),
+}
+
+impl std::ops::Deref for Text {
+    type Target = [Token];
+    #[inline]
+    fn deref(&self) -> &[Token] {
+        match self {
+            Text::Whole(text) => text,
+            Text::Start(room, n) => room.first(*n),
+        }
+    }
+}
+
 /// A macro's replacement text. A format's text is decoded on first read, since a document reads few of them.
 #[derive(Clone)]
 pub struct Body {
-    made: std::cell::OnceCell<Rc<[Token]>>,
+    made: std::cell::OnceCell<Text>,
     /// The format's packed texts ([`codec::pack`]), where this one begins, and the name it defined.
     stored: Option<(Rc<Stored>, u32, Sym)>,
     /// [`codec::text_digest`] where no token stands in a project file, so it is the same for every reader. 0 if unasked.
@@ -3665,26 +3752,77 @@ impl Body {
         self.stored.as_ref().map(|s| s.2)
     }
 
+    /// `text`, the macro's text after `former`. One that goes on where `former` ends shares its tokens, so a macro
+    /// grown by `\edef\a{\a …}` costs what is added, though every definition keeps its text.
+    pub(crate) fn after(former: Option<&Body>, text: Vec<Token>) -> Body {
+        /// Shorter texts are copied.
+        const WORTH: usize = 64;
+        let former = former.and_then(|f| f.made.get()).filter(|f| f.len() >= WORTH);
+        let Some(former) = former.filter(|f| text.get(..f.len()).is_some_and(|head| same_text(head, f))) else {
+            return text.into();
+        };
+        let made = match former {
+            _ if former.len() == text.len() => former.clone(),
+            Text::Start(room, n) if room.holds_after(*n, &text[*n..]) => Text::Start(room.clone(), text.len()),
+            _ => Text::Start(Rc::new(Room::of(&text)), text.len()),
+        };
+        Body { made: made.into(), stored: None, digest: Default::default() }
+    }
+
+    fn text(&self) -> &Text {
+        self.made.get().unwrap_or_else(|| self.read())
+    }
+
+    /// The list its tokens stand in and how many that holds, to count what texts share.
+    #[doc(hidden)]
+    pub fn list(&self) -> (*const Token, usize) {
+        match self.text() {
+            Text::Whole(text) => (text.as_ptr(), text.len()),
+            Text::Start(room, _) => (room.tokens.as_ptr().cast(), room.tokens.len()),
+        }
+    }
+
+    /// The list it is alone in.
+    pub(crate) fn whole(&self) -> Option<&Rc<[Token]>> {
+        match self.text() {
+            Text::Whole(text) => Some(text),
+            Text::Start(..) => None,
+        }
+    }
+
+    /// Whether both are one text, not only equal.
+    pub(crate) fn is(&self, other: &Body) -> bool {
+        std::ptr::eq::<[Token]>(&**self, &**other)
+    }
+
+    /// Where it stands, another number for each text of one list.
+    pub(crate) fn place(&self) -> usize {
+        self.as_ptr() as usize ^ self.len() << (usize::BITS * 3 / 4)
+    }
+
     #[cold]
-    fn read(&self) -> &Rc<[Token]> {
+    fn read(&self) -> &Text {
         self.made.get_or_init(|| {
             let text =
                 self.stored.as_ref().and_then(|(of, at, _)| codec::unpack_first(of.bytes.get(*at as usize + 8..)?));
-            Rc::from(text.expect("the format holds the text"))
+            Text::Whole(text.expect("the format holds the text").into())
         })
     }
 
-    /// The text, shared.
+    /// The text as a list of its own, shared unless it is part of a longer one.
     #[inline]
     pub fn rc(&self) -> Rc<[Token]> {
-        Rc::clone(self)
+        match self.text() {
+            Text::Whole(text) => text.clone(),
+            Text::Start(..) => Rc::from(&**self),
+        }
     }
 }
 
 impl std::ops::Deref for Body {
-    type Target = Rc<[Token]>;
+    type Target = [Token];
     #[inline]
-    fn deref(&self) -> &Rc<[Token]> {
+    fn deref(&self) -> &[Token] {
         match self.made.get() {
             Some(text) => text,
             None => self.read(),
@@ -3694,7 +3832,7 @@ impl std::ops::Deref for Body {
 
 impl From<Rc<[Token]>> for Body {
     fn from(text: Rc<[Token]>) -> Body {
-        Body { made: text.into(), stored: None, digest: Default::default() }
+        Body { made: Text::Whole(text).into(), stored: None, digest: Default::default() }
     }
 }
 
@@ -3733,13 +3871,22 @@ impl Serialize for Body {
         if let Some(digest) = codec::body_digest(self) {
             return s.serialize_u64(digest);
         }
-        crate::fixed::shared::serialize(&**self, s)
+        match self.text() {
+            // The list goes on with later texts, which are no part of this one where it is stored or compared alone.
+            Text::Start(..) if !(codec::this_run() && crate::fixed::shared::shares()) => {
+                Text::Whole(self.rc()).serialize(s)
+            }
+            text => text.serialize(s),
+        }
     }
 }
 
 impl<'de> Deserialize<'de> for Body {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Body, D::Error> {
-        crate::fixed::shared::deserialize::<D, Rc<[Token]>>(d).map(Body::from)
+        match Text::deserialize(d)? {
+            Text::Start(room, n) if n > room.used.get() => Err(serde::de::Error::custom("a text cut short")),
+            text => Ok(Body { made: text.into(), stored: None, digest: Default::default() }),
+        }
     }
 }
 
@@ -4215,6 +4362,40 @@ mod token_texts {
 
     fn same(a: &[Token], b: &[Token]) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.tok == b.tok && a.span == b.span)
+    }
+
+    /// A text that goes on where the macro's last one ends stands in the same list, behind it. Two that go on
+    /// differently each keep their own tokens, and a store of one text holds no token of a later one.
+    #[test]
+    fn a_grown_text_shares_its_start_and_changes_no_other() {
+        let long = |from: u32, n: u32| -> Vec<Token> {
+            let token = |i| Token::new(Tok::Cs(Sym(i)), Span { file: 1, line: i, col: 0 });
+            (from..from + n).map(token).collect()
+        };
+        let with = |a: &Body, more: &[Token]| Body::after(Some(a), [&a[..], more].concat());
+        let first = Body::after(None, long(0, 100));
+        let second = with(&first, &long(100, 5));
+        let third = with(&second, &long(105, 5));
+        let other = with(&second, &long(900, 7));
+        let again = with(&second, &long(105, 5));
+        for (text, tokens) in [(&first, long(0, 100)), (&second, long(0, 105)), (&third, long(0, 110))] {
+            assert!(same(text, &tokens));
+        }
+        assert!(same(&other, &[long(0, 105), long(900, 7)].concat()));
+        assert!(second.list() == third.list() && again.is(&third) && other.list() != second.list());
+        assert!(!third.is(&second) && third.place() != second.place());
+        // One token elsewhere: another text.
+        let mut moved = long(0, 110);
+        moved[3].span.line = 7;
+        assert_ne!(Body::after(Some(&second), moved).list(), second.list());
+
+        let alone = postcard::to_allocvec(&second).unwrap();
+        assert_eq!(alone, postcard::to_allocvec(&Body::from(long(0, 105))).unwrap());
+        let both = shared::with(|| postcard::to_allocvec(&[&second, &third])).unwrap();
+        assert!(both.len() < alone.len() + 50, "{} bytes, {} for one", both.len(), alone.len());
+        let [a, b] = shared::with(|| postcard::from_bytes::<[Body; 2]>(&both)).unwrap();
+        assert!(same(&a, &second) && same(&b, &third) && a.list() == b.list());
+        assert!(same(&with(&a, &long(700, 3)), &[long(0, 105), long(700, 3)].concat()) && same(&b, &third));
     }
 
     /// Intuition: a text is one byte string, each place a step from the last. Pins that every token comes back with

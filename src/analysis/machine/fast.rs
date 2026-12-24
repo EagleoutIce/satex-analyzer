@@ -1641,9 +1641,7 @@ impl Machine<'_> {
         }
         // The same few bodies again with nothing read: TeX would go on forever. The full machine cuts it.
         let progress = self.loop_progress();
-        if lists.ring.round(Rc::as_ptr(&m.replacement_text).cast::<u8>() as usize, progress, read)
-            > self.limits.site_expansions
-        {
+        if lists.ring.round(m.replacement_text.place(), progress, read) > self.limits.site_expansions {
             return false;
         }
         *steps += read as u64 + 1;

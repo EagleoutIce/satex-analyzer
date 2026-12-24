@@ -188,6 +188,26 @@ fn luatex_measures_a_native_word_from_its_glyphs() {
     assert_eq!(out, "33.95999pt,7.05pt,2.06pt,10.0pt");
 }
 
+/// Intuition: a space below a space factor of 2000 is as wide as the font's space, whatever its stretch and shrink
+/// (tex.web § 1044), and luaotfload's space is exact where its stretch is one of a few. Bug pinned: a box with a
+/// space had no width under LuaTeX, so a TikZ node of two words made pgf's number parser part and cut, at 30 times
+/// the steps of pdftex. Past 2000 the font's extra space, an interval, is added. Values: `lualatex` (TeX Live 2026).
+#[test]
+fn a_luatex_space_is_as_wide_as_the_fonts_space() {
+    if !installed() {
+        return;
+    }
+    let out = out_in(
+        Engine::LuaTeX,
+        r#"\expandafter\def\csname ver@luaotfload.sty\endcsname{}\font\x="[lmroman10-regular]:+tlig;" at 10pt \x
+        \sfcode`.=3000 \def\m#1{\setbox0\hbox{#1}\the\wd0}
+        \edef\out{\m{a b},\m{a\ b},\m{A b},\m{\spaceskip2pt plus 1pt a b},\m{a. b}}"#,
+    );
+    let (known, wide) = out.rsplit_once(',').unwrap_or_default();
+    assert_eq!(known, "13.89pt,13.89pt,16.39pt,12.56pt");
+    assert!(wide.contains('⟨'), "17.78pt at lualatex, the extra space is one of a few: {out}");
+}
+
 /// `\pdfextension` (pgf's `\pgfsys@invoke`) adds a whatsit or nothing, so a box
 /// keeps its size. It made every LuaTeX TikZ node unknown and forked pgfmath
 /// (`drawing.tex` 300 s → 7 s).
